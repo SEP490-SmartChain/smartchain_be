@@ -1,0 +1,89 @@
+-- ============================================================================
+-- SmartChain — bootstrap Row-Level Security
+--
+-- Chạy MỘT LẦN bằng role owner, sau khi Prisma migrate xong:
+--   psql "$DIRECT_DATABASE_URL" -f scripts/sql/00-rls-bootstrap.sql
+--
+-- CÁI BẪY LỚN NHẤT: RLS KHÔNG có hiệu lực với superuser và với chủ sở hữu bảng
+-- (trừ khi bật FORCE). Nếu ứng dụng kết nối bằng chính role đã tạo bảng, bạn
+-- sẽ viết đủ policy, test thấy "chạy ngon", và không hề biết là RLS chưa từng
+-- được áp dụng. Vì vậy phải có role riêng cho ứng dụng.
+-- ============================================================================
+
+-- 1. Role riêng cho ứng dụng, không phải owner, không có BYPASSRLS
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
+    CREATE ROLE app_user LOGIN PASSWORD 'app_password';
+  END IF;
+END
+$$;
+
+GRANT CONNECT ON DATABASE smartchain TO app_user;
+GRANT USAGE ON SCHEMA public TO app_user;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_user;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_user;
+
+-- Bảng sinh sau này cũng được cấp quyền tự động
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_user;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO app_user;
+
+
+-- 2. Bật RLS + policy cho mọi bảng có cột tenant_id
+--    FORCE ROW LEVEL SECURITY để chính owner cũng bị chặn — tránh việc chạy
+--    migration hay script bảo trì mà vô tình đọc chéo dữ liệu.
+DO $$
+DECLARE
+  t record;
+BEGIN
+  FOR t IN
+    SELECT c.relname AS table_name
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_attribute a ON a.attrelid = c.oid
+    WHERE n.nspname = 'public'
+      AND c.relkind = 'r'
+      AND a.attname = 'tenant_id'
+      AND NOT a.attisdropped
+  LOOP
+    EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t.table_name);
+    EXECUTE format('ALTER TABLE public.%I FORCE  ROW LEVEL SECURITY', t.table_name);
+    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON public.%I', t.table_name);
+    EXECUTE format($f$
+      CREATE POLICY tenant_isolation ON public.%I
+        USING (tenant_id = current_setting('app.current_tenant', true)::uuid)
+        WITH CHECK (tenant_id = current_setting('app.current_tenant', true)::uuid)
+    $f$, t.table_name);
+
+    RAISE NOTICE 'RLS đã bật cho %', t.table_name;
+  END LOOP;
+END
+$$;
+
+
+-- 3. Chỉ mục bắt buộc — mọi truy vấn đều bị lọc theo tenant_id, nên chỉ mục
+--    phức hợp PHẢI bắt đầu bằng tenant_id, nếu không RLS sẽ ép quét toàn bảng.
+--    (Chạy sau khi bảng đã tồn tại; xem SRS Mục 8.4)
+-- CREATE INDEX IF NOT EXISTS idx_orders_tenant_status
+--   ON orders (tenant_id, order_status, created_at DESC);
+
+
+-- ============================================================================
+-- Cách xác minh RLS thật sự hoạt động — đưa vào integration test:
+--
+--   BEGIN;
+--   SELECT set_config('app.current_tenant', '<uuid-cua-tenant-A>', true);
+--   SELECT count(*) FROM orders;   -- chỉ thấy đơn của A
+--   SELECT set_config('app.current_tenant', '<uuid-cua-tenant-B>', true);
+--   SELECT count(*) FROM orders;   -- chỉ thấy đơn của B
+--   COMMIT;
+--
+-- Và quan trọng không kém — test trường hợp KHÔNG set context:
+--   SELECT count(*) FROM orders;   -- PHẢI trả về 0, không phải trả về tất cả
+--
+-- Tham số thứ ba của set_config là `true` = chỉ có hiệu lực trong transaction.
+-- Nếu để `false`, giá trị sẽ dính vào connection và rò sang request kế tiếp
+-- dùng lại connection đó từ pool. Đây là lỗi bảo mật rất khó phát hiện.
+-- ============================================================================

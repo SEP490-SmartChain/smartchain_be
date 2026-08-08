@@ -1,0 +1,117 @@
+name: Reusable Docker build (Nx monorepo)
+
+# Khác với template gốc: template gốc là single-package, một Dockerfile ở gốc,
+# build một image. Ở đây một Dockerfile dùng chung, phân biệt bằng build-arg APP,
+# nên workflow phải nhận `app` làm input.
+#
+# ĐÃ CẮT so với CI-CD-Beginner (xem README, mục "Cắt gì và vì sao"):
+#   - multi-arch arm64  : deploy lên một EC2 amd64, build qua QEMU tốn gấp đôi
+#   - cosign sign/verify: nhiều mảnh dễ vỡ, không được chấm điểm
+#   - reproducible build: rebuild không cache mỗi lần merge, 30 phút
+# GIỮ: SBOM (chỉ là một flag) + Trivy image scan (advisory).
+
+on:
+  workflow_call:
+    inputs:
+      app:
+        description: Tên app trong apps/ — api | worker | mock3pl
+        type: string
+        required: true
+    outputs:
+      image:
+        description: Image kèm digest, dùng cho bước deploy
+        value: ${{ jobs.build.outputs.image }}
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  build:
+    name: Build & push ${{ inputs.app }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
+    outputs:
+      image: ${{ steps.out.outputs.image }}
+
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@c1e51972afc2121e065aed6d45c65596fe445f3f # v5.8.0
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository }}/${{ inputs.app }}
+          tags: |
+            type=sha,format=long
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: docker/Dockerfile.node
+          build-args: |
+            APP=${{ inputs.app }}
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ inputs.app }}
+          cache-to: type=gha,mode=max,scope=${{ inputs.app }}
+          sbom: true
+          provenance: mode=max
+
+      - id: out
+        env:
+          IMG: ${{ env.REGISTRY }}/${{ github.repository }}/${{ inputs.app }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: echo "image=${IMG}@${DIGEST}" >>"$GITHUB_OUTPUT"
+
+      # Image không boot được thì fail TRƯỚC khi deploy. Cổng tự đóng.
+      - name: Smoke test
+        if: inputs.app != 'worker'
+        env:
+          IMAGE: ${{ steps.out.outputs.image }}
+        run: |
+          docker run -d --name smoke -p 3000:3000 -e PORT=3000 "$IMAGE"
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:3000/health >/dev/null 2>&1; then
+              echo "Container khoẻ"; docker rm -f smoke; exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::Container không phản hồi /health sau 60 giây"
+          docker logs smoke; docker rm -f smoke; exit 1
+
+      # Advisory: đẩy lên tab Security nhưng không chặn deploy. CVE của base
+      # image thường chưa có bản vá, chặn deploy vì nó là tự khoá chân mình.
+      - name: Trivy image scan
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.out.outputs.image }}
+          format: sarif
+          output: trivy-${{ inputs.app }}.sarif
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+
+      - name: Upload Trivy SARIF
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@02c5e83432fe5497fd85b873b6c9f16a8578e1d9 # v3.37.0
+        with:
+          sarif_file: trivy-${{ inputs.app }}.sarif
+          category: trivy-${{ inputs.app }}

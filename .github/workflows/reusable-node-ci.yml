@@ -1,0 +1,82 @@
+name: Reusable Node CI (Nx)
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        description: Phiên bản Node dùng cho toàn bộ pipeline
+        type: string
+        default: '22'
+      affected-only:
+        description: Chỉ chạy trên project bị ảnh hưởng. Đặt false để chạy toàn bộ.
+        type: boolean
+        default: true
+
+jobs:
+  quality:
+    name: Lint · Typecheck · Test · Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: smartchain
+          POSTGRES_PASSWORD: smartchain
+          POSTGRES_DB: smartchain_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd="pg_isready -U smartchain"
+          --health-interval=5s --health-timeout=3s --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s --health-timeout=3s --health-retries=10
+
+    env:
+      DATABASE_URL: postgresql://smartchain:smartchain@localhost:5432/smartchain_test
+      REDIS_URL: redis://localhost:6379
+
+    steps:
+      # fetch-depth: 0 là bắt buộc — nx affected cần lịch sử git để tính base
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+
+      - run: npm ci
+
+      # Xác định base/head SHA cho nx affected
+      - uses: nrwl/nx-set-shas@dbe0650947e5f2c81f59190a38512cf49126fe6b # v4.3.0
+        if: inputs.affected-only
+
+      - name: Prisma generate
+        run: npx prisma generate --schema=packages/db/prisma/schema.prisma
+
+      - name: Format check
+        run: npx nx format:check
+
+      - name: Lint · typecheck · test · build (affected)
+        if: inputs.affected-only
+        run: npx nx affected -t lint typecheck test build --parallel=3
+
+      - name: Lint · typecheck · test · build (toàn bộ)
+        if: ${{ !inputs.affected-only }}
+        run: npx nx run-many -t lint typecheck test build --parallel=3
+
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage
+          path: coverage/
+          if-no-files-found: ignore
+          retention-days: 7

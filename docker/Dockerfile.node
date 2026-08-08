@@ -1,0 +1,60 @@
+# syntax=docker/dockerfile:1
+# =============================================================================
+# Dockerfile dùng chung cho api / worker / mock3pl.
+#   docker build -f docker/Dockerfile.node --build-arg APP=api -t smartchain-api .
+#
+# Ba thứ mà Dockerfile trong nestjs-template đang thiếu, đã bổ sung ở đây:
+#   1. USER node        — không chạy container bằng root
+#   2. HEALTHCHECK      — orchestrator biết container sống hay chết
+#   3. Pin base image bằng digest — tag có thể đổi dưới chân một build đã ký
+# =============================================================================
+
+# TODO trước khi merge: thay bằng digest thật, lấy bằng lệnh
+#   docker buildx imagetools inspect node:22-alpine --format '{{.Manifest.Digest}}'
+# Giữ CẢ tag lẫn digest: Dependabot cần tag để biết theo dòng nào, và sẽ tự
+# bump digest hằng tuần.
+ARG NODE_IMAGE=node:22-alpine
+
+# ---- Build ------------------------------------------------------------------
+FROM ${NODE_IMAGE} AS builder
+ARG APP
+WORKDIR /app
+
+# Copy manifest trước để tận dụng cache layer
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts
+
+COPY . .
+
+# Sinh Prisma client trước khi build (api/worker cần, mock3pl thì vô hại)
+RUN npx prisma generate --schema=packages/db/prisma/schema.prisma || true
+
+# Nx prune: build + cắt lockfile + copy workspace module.
+# Kết quả là dist/apps/$APP chứa main.cjs + package.json tối giản.
+RUN npx nx run "${APP}:prune" --configuration=production
+
+WORKDIR /app/dist/apps/${APP}
+RUN npm ci --omit=dev --ignore-scripts
+
+# ---- Runtime ----------------------------------------------------------------
+FROM ${NODE_IMAGE} AS runner
+ARG APP
+WORKDIR /app
+
+ENV NODE_ENV=production
+ENV PORT=3000
+ENV APP_NAME=${APP}
+
+COPY --from=builder --chown=node:node /app/dist/apps/${APP} ./
+
+USER node
+
+EXPOSE 3000
+
+# Worker không mở cổng HTTP — nó dựng một endpoint /health tối giản riêng.
+# Nếu bạn quyết định worker hoàn toàn không có HTTP, đổi HEALTHCHECK của
+# worker sang kiểm tra kết nối Redis thay vì gọi fetch.
+HEALTHCHECK --interval=30s --timeout=3s --start-period=15s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+
+CMD ["node", "main.cjs"]

@@ -1,0 +1,84 @@
+name: CD
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Deploy không được huỷ giữa chừng
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Quality gate
+    uses: ./.github/workflows/reusable-node-ci.yml
+    with:
+      # Trên main chạy toàn bộ, không chỉ affected — main phải luôn xanh thật.
+      affected-only: false
+
+  build:
+    name: Build ${{ matrix.app }}
+    needs: quality
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [api, worker, mock3pl]
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
+    uses: ./.github/workflows/reusable-docker.yml
+    with:
+      app: ${{ matrix.app }}
+
+  deploy:
+    name: Deploy to EC2
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      # Secrets cần khai trong Settings → Environments → production:
+      #   EC2_HOST, EC2_USER, EC2_SSH_KEY, GHCR_PAT (read:packages)
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@2ead5e36573f08b82fbfce1504f1a4b05a647c6f # v1.2.2
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          envs: IMAGE_TAG
+          script: |
+            set -euo pipefail
+            cd /opt/smartchain
+            echo "${{ secrets.GHCR_PAT }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+            export IMAGE_TAG="sha-${IMAGE_TAG}"
+            docker compose -f docker-compose.prod.yml pull
+            docker compose -f docker-compose.prod.yml up -d --remove-orphans
+            docker image prune -f
+
+      # Xác nhận thật sự sống, không chỉ "lệnh đã chạy xong"
+      - name: Verify deployment
+        env:
+          HEALTH_URL: ${{ secrets.HEALTH_URL }}
+        run: |
+          for i in $(seq 1 20); do
+            if curl -fsS "$HEALTH_URL" >/dev/null; then
+              echo "Deploy thành công"; exit 0
+            fi
+            echo "chờ... ($i/20)"; sleep 6
+          done
+          echo "::error::Dịch vụ không phản hồi sau khi deploy"
+          exit 1
