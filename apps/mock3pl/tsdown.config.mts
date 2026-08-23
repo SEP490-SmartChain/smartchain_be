@@ -1,0 +1,17 @@
+import { defineConfig } from 'tsdown';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const here = dirname(fileURLToPath(import.meta.url));
+
+export default defineConfig({
+  entry: [join(here, 'src/main.ts')],
+  format: ['cjs'],
+  platform: 'node',
+  target: 'node22',
+  outDir: join(here, '../../dist/apps/mock3pl'),
+  tsconfig: join(here, 'tsconfig.app.json'),
+  sourcemap: true,
+  clean: true,
+  dts: false,
+});

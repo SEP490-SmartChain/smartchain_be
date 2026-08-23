@@ -1,0 +1,19 @@
+{
+  "name": "orders",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/orders/src",
+  "projectType": "library",
+  "tags": ["type:feature", "scope:orders"],
+  "targets": {
+    "build": {
+      "executor": "@nx/js:tsc",
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "dist/packages/orders",
+        "main": "packages/orders/src/index.ts",
+        "tsConfig": "packages/orders/tsconfig.lib.json",
+        "assets": ["packages/orders/*.md"]
+      }
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "allocation",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/allocation/src",
+  "projectType": "library",
+  "tags": ["type:feature", "scope:allocation"],
+  "targets": {
+    "build": {
+      "executor": "@nx/js:tsc",
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "dist/packages/allocation",
+        "main": "packages/allocation/src/index.ts",
+        "tsConfig": "packages/allocation/tsconfig.lib.json",
+        "assets": ["packages/allocation/*.md"]
+      }
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "tracking",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/tracking/src",
+  "projectType": "library",
+  "tags": ["type:feature", "scope:tracking"],
+  "targets": {
+    "build": {
+      "executor": "@nx/js:tsc",
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "dist/packages/tracking",
+        "main": "packages/tracking/src/index.ts",
+        "tsConfig": "packages/tracking/tsconfig.lib.json",
+        "assets": ["packages/tracking/*.md"]
+      }
+    }
+  }
+}

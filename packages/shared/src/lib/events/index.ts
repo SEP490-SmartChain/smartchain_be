@@ -1,0 +1,11 @@
+/**
+ * Hợp đồng domain event dùng chung. `fanout` chỉ biết tới các kiểu ở đây,
+ * nhờ vậy phát được sự kiện mới mà không phải sửa `fanout`.
+ */
+export interface DomainEvent<TPayload = unknown> {
+  readonly eventId: string;
+  readonly eventType: string;
+  readonly tenantId: string;
+  readonly occurredAt: string;
+  readonly payload: TPayload;
+}

@@ -1,0 +1,13 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_DATABASE_URL")
+}
+
+// Mô hình đầy đủ: xem SRS Mục 8 / SmartChain_Database_Design.md.
+// Mọi bảng thuộc phạm vi tenant PHẢI có tenantId và được bật RLS bằng
+// scripts/sql/00-rls-bootstrap.sql sau khi migrate.

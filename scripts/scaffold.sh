@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# SmartChain — sinh 4 app + 14 lib theo đúng ranh giới module trong SRS Mục 2.4
+# SmartChain — sinh 3 app + 14 lib theo đúng ranh giới module trong SRS Mục 2.4
 #
 # Chạy từ thư mục gốc của repo (nơi có nx.json):
 #   bash scripts/scaffold.sh
@@ -67,10 +67,6 @@ have apps/worker || npx nx g @nx/nest:application apps/worker \
 have apps/mock3pl || npx nx g @nx/nest:application apps/mock3pl \
   --tags="type:app,scope:mock" --unitTestRunner=jest --e2eTestRunner=none --no-interactive
 
-have apps/web || npx nx g @nx/react:application apps/web \
-  --tags="type:app,scope:web" --bundler=vite --style=css \
-  --unitTestRunner=vitest --e2eTestRunner=none --no-interactive
-
 # -----------------------------------------------------------------------------
 # 3. Libraries hạ tầng
 # -----------------------------------------------------------------------------
@@ -123,5 +119,5 @@ fi
 
 echo ""
 echo "Xong. Kiểm tra:"
-echo "  npx nx graph                # phải thấy 4 app + 14 lib"
+echo "  npx nx graph                # phải thấy 3 app + 14 lib"
 echo "  npx nx run-many -t lint     # ranh giới module phải có hiệu lực"

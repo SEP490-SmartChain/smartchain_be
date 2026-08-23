@@ -1,0 +1,19 @@
+{
+  "name": "inventory",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/inventory/src",
+  "projectType": "library",
+  "tags": ["type:feature", "scope:inventory"],
+  "targets": {
+    "build": {
+      "executor": "@nx/js:tsc",
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "dist/packages/inventory",
+        "main": "packages/inventory/src/index.ts",
+        "tsConfig": "packages/inventory/tsconfig.lib.json",
+        "assets": ["packages/inventory/*.md"]
+      }
+    }
+  }
+}

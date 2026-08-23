@@ -1,0 +1,19 @@
+{
+  "name": "iam",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/iam/src",
+  "projectType": "library",
+  "tags": ["type:feature", "scope:iam"],
+  "targets": {
+    "build": {
+      "executor": "@nx/js:tsc",
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "dist/packages/iam",
+        "main": "packages/iam/src/index.ts",
+        "tsConfig": "packages/iam/tsconfig.lib.json",
+        "assets": ["packages/iam/*.md"]
+      }
+    }
+  }
+}

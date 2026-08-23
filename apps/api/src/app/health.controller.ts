@@ -1,5 +1,6 @@
 import { Controller, Get } from '@nestjs/common';
-import type { HealthResponse } from '@nestjs-template/types';
+
+import type { HealthResponse } from '@smartchain/shared';
 
 @Controller('health')
 export class HealthController {

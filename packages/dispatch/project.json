@@ -1,0 +1,19 @@
+{
+  "name": "dispatch",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/dispatch/src",
+  "projectType": "library",
+  "tags": ["type:feature", "scope:dispatch"],
+  "targets": {
+    "build": {
+      "executor": "@nx/js:tsc",
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "dist/packages/dispatch",
+        "main": "packages/dispatch/src/index.ts",
+        "tsConfig": "packages/dispatch/tsconfig.lib.json",
+        "assets": ["packages/dispatch/*.md"]
+      }
+    }
+  }
+}

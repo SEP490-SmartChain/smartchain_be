@@ -1,0 +1,17 @@
+import { Module } from '@nestjs/common';
+
+import { PlatformService } from './services/platform.service';
+
+/**
+ * PlatformModule — public API của package `@smartchain/platform`.
+ *
+ * Chỉ những gì export ở đây (và re-export trong `src/index.ts`) mới được
+ * package khác nhìn thấy. Mọi thứ còn lại là nội bộ của package.
+ */
+@Module({
+  imports: [],
+  controllers: [],
+  providers: [PlatformService],
+  exports: [PlatformService],
+})
+export class PlatformModule {}

@@ -1,0 +1,13 @@
+{
+  "name": "@smartchain/mock3pl",
+  "version": "0.0.1",
+  "private": true,
+  "main": "main.cjs",
+  "dependencies": {
+    "@nestjs/common": "^11.0.0",
+    "@nestjs/core": "^11.0.0",
+    "@nestjs/platform-express": "^11.0.0",
+    "reflect-metadata": "^0.2.0",
+    "rxjs": "^7.8.0"
+  }
+}

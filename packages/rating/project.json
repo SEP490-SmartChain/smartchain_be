@@ -1,0 +1,19 @@
+{
+  "name": "rating",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/rating/src",
+  "projectType": "library",
+  "tags": ["type:feature", "scope:rating"],
+  "targets": {
+    "build": {
+      "executor": "@nx/js:tsc",
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "dist/packages/rating",
+        "main": "packages/rating/src/index.ts",
+        "tsConfig": "packages/rating/tsconfig.lib.json",
+        "assets": ["packages/rating/*.md"]
+      }
+    }
+  }
+}

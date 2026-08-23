@@ -11,8 +11,8 @@ Monorepo Nx, kiến trúc Modular Monolith, hàng đợi BullMQ.
 ## Bắt đầu
 
 ```bash
-# 1. Sinh 4 app + 14 lib
-bash scripts/scaffold.sh
+# 1. Cài dependency (cấu trúc 3 app + 14 lib đã có sẵn trong repo)
+npm install
 
 # 2. Hạ tầng
 cp .env.example .env
@@ -31,19 +31,36 @@ npx nx run-many -t lint
 
 ## Cấu trúc
 
+```text
+smartchain_be/                      # Nx monorepo — 3 app + 14 lib
+├── apps/                           # Nx tag: type:app  (app KHÔNG import app)
+│   ├── api/                        # [01] scope:api    — HTTP đồng bộ: JWT, RBAC, validate DTO,
+│   │                               #                     set RLS context, ghi DB + outbox, đẩy job.
+│   │                               #                     KHÔNG gọi 3PL trong đường đi của request.
+│   ├── worker/                     # [02] scope:worker — BullMQ consumer. Allocation, rating, dispatch,
+│   │                               #                     retry/circuit breaker/fallback, tracking,
+│   │                               #                     đối soát, fan-out. DUY NHẤT được gọi API 3PL.
+│   ├── mock3pl/                    #      scope:mock   — giả lập 3PL có fault injection (dev/test)
+│   └── api-e2e/                    #      e2e smoke test cho apps/api
+└── packages/
+    ├── iam/                        # [03] type:feature — tenant, user, role, RBAC, session, super admin
+    ├── catalog/                    # [04] type:feature — kho logic, SKU, carrier, rate card, BYOA credential
+    ├── inventory/                  # [05] type:feature — tồn kho đa điểm, giữ chỗ nguyên tử, sổ cái
+    ├── rules/                      # [06] type:feature — rule engine JSON, version/rollback, simulator
+    ├── rating/                     # [07] type:feature — chargeable weight + rating engine nội bộ
+    ├── orders/                     # [08] type:feature — ingest đơn, import Excel, idempotency
+    ├── allocation/                 # [09] type:feature — chọn kho, tách đơn con, phân bổ COD
+    ├── dispatch/                   # [10] type:feature — tạo vận đơn 3PL, retry/CB/fallback, redispatch
+    ├── tracking/                   # [11] type:feature — webhook 3PL, chuẩn hoá trạng thái, SLA alert
+    ├── fanout/                     # [12] type:feature — phát domain event ra subscriber (ERP, n8n, notify)
+    ├── reconciliation/             # [13] type:feature — đối soát cước, dispute, xuất báo cáo
+    ├── platform/                   # [14] type:feature — dashboard, audit trail, log lỗi tích hợp
+    ├── db/                         # [15] type:infra   — Prisma + PostgreSQL RLS + outbox, Mongoose
+    └── shared/                     # [16] type:infra   — DTO, enum, domain event, error, port (đáy DAG)
 ```
-apps/
-  api/          HTTP. Chỉ validate, ghi DB, đẩy job. KHÔNG gọi ra ngoài mạng
-  worker/       BullMQ consumer. Nơi DUY NHẤT được gọi API 3PL
-  web/          React + Vite + Tailwind + Zustand
-  mock3pl/      Giả lập GHTK/GHN/VTP có fault injection
-packages/
-  shared/       DTO, enum, domain event, error
-  db/           Prisma schema + client
-  iam/ catalog/ inventory/ rules/ rating/ orders/
-  allocation/ dispatch/ tracking/ fanout/
-  reconciliation/ platform/
-```
+
+Cấu trúc này ánh xạ 1-1 với **BE Package Diagram (Figure 3)**, Report 4 – SDD mục 1.2.2.
+Mỗi thư mục có `README.md` ghi trách nhiệm và Nx tag của package đó.
 
 `api` và `worker` dùng chung toàn bộ `packages/` — đó là lý do chọn monorepo.
 Hai tiến trình, một codebase, không đồng bộ tay.
@@ -55,7 +72,7 @@ Hai tiến trình, một codebase, không đồng bộ tay.
 `eslint.config.mjs` khai báo `depConstraints` cho từng lib. Đồ thị phụ thuộc phải
 là DAG, và ESLint fail build nếu import sai chiều.
 
-Kiểm chứng trong 30 giây — thêm vào `packages/iam/src/lib/iam.ts`:
+Kiểm chứng trong 30 giây — thêm vào `packages/iam/src/lib/services/iam.service.ts`:
 
 ```ts
 import { DispatchService } from '@smartchain/dispatch';
@@ -122,7 +139,7 @@ quét toàn bảng, và bạn sẽ kết luận sai rằng "RLS làm chậm hệ
 
 ## Checklist ngày đầu
 
-- [ ] `npx nx graph` hiện đủ 4 app + 14 lib
+- [ ] `npx nx graph` hiện đủ 3 app + 14 lib
 - [ ] `npx nx run-many -t lint` xanh
 - [ ] Thử import sai chiều → ESLint **phải** báo lỗi
 - [ ] `docker compose up -d` — cả 5 service healthy

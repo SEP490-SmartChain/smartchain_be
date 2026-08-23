@@ -1,0 +1,19 @@
+{
+  "name": "reconciliation",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/reconciliation/src",
+  "projectType": "library",
+  "tags": ["type:feature", "scope:reconciliation"],
+  "targets": {
+    "build": {
+      "executor": "@nx/js:tsc",
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "dist/packages/reconciliation",
+        "main": "packages/reconciliation/src/index.ts",
+        "tsConfig": "packages/reconciliation/tsconfig.lib.json",
+        "assets": ["packages/reconciliation/*.md"]
+      }
+    }
+  }
+}
