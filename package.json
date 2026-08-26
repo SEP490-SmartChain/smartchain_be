@@ -50,7 +50,7 @@
     "ts-node": "10.9.1",
     "tsdown": "^0.22.3",
     "tslib": "^2.3.0",
-    "typescript": "6.0.3",
+    "typescript": "7.0.2",
     "typescript-eslint": "^8.40.0",
     "unrun": "^0.3.1"
   },
