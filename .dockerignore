@@ -4,3 +4,5 @@ dist
 .nx/cache
 tmp
 *.log
+.env
+.env.*

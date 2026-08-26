@@ -21,3 +21,12 @@
 - The `nx-generate` skill handles generator discovery internally - don't call nx_docs just to look up generator syntax
 
 <!-- nx configuration end-->
+
+## Quality gate trước commit và push
+
+- Commit và tiêu đề PR phải theo `type(scope): mô tả`. Type hợp lệ: `feat`, `fix`,
+  `docs`, `perf`, `refactor`, `test`, `build`, `ci`, `chore`, `revert`.
+- Trước khi commit, chạy `npm run check:local` và sửa cho tới khi lệnh xanh.
+- Không dùng `--no-verify` hoặc tắt Husky để né quality gate.
+- Nếu sửa workflow, shell hoặc Compose, chạy thêm các kiểm tra tương ứng trong job
+  `Shell · Compose` của `.github/workflows/ci.yml`.

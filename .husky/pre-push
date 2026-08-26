@@ -1,0 +1,2 @@
+# Bắt cả commit được tạo từ công cụ không chạy pre-commit.
+bash scripts/check-local.sh

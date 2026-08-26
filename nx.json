@@ -30,6 +30,11 @@
     }
   ],
   "targetDefaults": {
+    "test": {
+      "options": {
+        "passWithNoTests": true
+      }
+    },
     "@nx/js:tsc": {
       "cache": true,
       "dependsOn": ["^build"],

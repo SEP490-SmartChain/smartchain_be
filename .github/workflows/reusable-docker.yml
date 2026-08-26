@@ -5,7 +5,7 @@ name: Reusable Docker build (Nx monorepo)
 # nên workflow phải nhận `app` làm input.
 #
 # ĐÃ CẮT so với CI-CD-Beginner (xem README, mục "Cắt gì và vì sao"):
-#   - multi-arch arm64  : deploy lên một EC2 amd64, build qua QEMU tốn gấp đôi
+#   - multi-arch arm64  : VPS hiện dùng amd64, build qua QEMU tốn gấp đôi
 #   - cosign sign/verify: nhiều mảnh dễ vỡ, không được chấm điểm
 #   - reproducible build: rebuild không cache mỗi lần merge, 30 phút
 # GIỮ: SBOM (chỉ là một flag) + Trivy image scan (advisory).

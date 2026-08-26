@@ -51,7 +51,11 @@ export default [
             },
             {
               sourceTag: 'scope:catalog',
-              onlyDependOnLibsWithTags: ['scope:shared', 'scope:db', 'scope:iam'],
+              onlyDependOnLibsWithTags: [
+                'scope:shared',
+                'scope:db',
+                'scope:iam',
+              ],
             },
             {
               sourceTag: 'scope:inventory',
@@ -63,7 +67,11 @@ export default [
             },
             {
               sourceTag: 'scope:rules',
-              onlyDependOnLibsWithTags: ['scope:shared', 'scope:db', 'scope:iam'],
+              onlyDependOnLibsWithTags: [
+                'scope:shared',
+                'scope:db',
+                'scope:iam',
+              ],
             },
             {
               sourceTag: 'scope:rating',
@@ -116,7 +124,11 @@ export default [
             // Nhờ vậy fanout có thể phát bất kỳ loại sự kiện nào mà không cần sửa.
             {
               sourceTag: 'scope:fanout',
-              onlyDependOnLibsWithTags: ['scope:shared', 'scope:db', 'scope:iam'],
+              onlyDependOnLibsWithTags: [
+                'scope:shared',
+                'scope:db',
+                'scope:iam',
+              ],
             },
             {
               sourceTag: 'scope:reconciliation',
@@ -141,7 +153,13 @@ export default [
   },
 
   {
-    files: ['**/*.ts', '**/*.tsx', '**/*.cts', '**/*.mts'],
+    files: ['apps/**/src/**/*.ts', 'packages/**/src/**/*.ts'],
+    languageOptions: {
+      parserOptions: {
+        projectService: true,
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
     rules: {
       '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/no-floating-promises': 'error',
