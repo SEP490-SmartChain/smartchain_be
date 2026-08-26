@@ -8,6 +8,7 @@
 
 ## Tự soát
 
+- [ ] Tên nhánh đúng `<type>/<ticket>-<slug>` hoặc `<type>/<slug>`
 - [ ] Tiêu đề PR theo `type(scope): mô tả`, ví dụ `fix(api): validate webhook signature`
 - [ ] Đã chạy `npm run check:local`
 - [ ] Có sửa Prisma schema thì đã generate client và kiểm tra migration

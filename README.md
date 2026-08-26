@@ -8,11 +8,76 @@ Monorepo Nx, kiến trúc Modular Monolith, hàng đợi BullMQ.
 
 ---
 
+## Tài liệu nội bộ
+
+| Tài liệu                                                       | Dành cho                                                         |
+| -------------------------------------------------------------- | ---------------------------------------------------------------- |
+| [`docs/DEVELOPMENT-WORKFLOW.md`](docs/DEVELOPMENT-WORKFLOW.md) | Quy trình code, đặt tên nhánh, commit, PR, staging và production |
+| [`AGENTS.md`](AGENTS.md)                                       | Quy tắc bắt buộc cho AI agent và quality gate                    |
+| README trong từng `apps/` và `packages/`                       | Trách nhiệm, public API và ranh giới của từng module             |
+
+Thành viên mới phải đọc Development Workflow trước khi tạo nhánh đầu tiên. README gốc này
+giữ thông tin tổng quan và cách chạy dự án; quy trình làm việc chi tiết chỉ duy trì ở tài liệu
+nội bộ để tránh hai bản hướng dẫn bị lệch nhau.
+
+---
+
+## Checkout và tạo nhánh
+
+Tạo nhánh công việc mới từ `main`:
+
+```bash
+git fetch origin
+git switch main
+git pull --ff-only origin main
+git switch -c feat/SC-142-order-allocation
+```
+
+Checkout nhánh đã tồn tại trên remote:
+
+```bash
+git fetch origin
+git switch --track origin/feat/SC-142-order-allocation
+```
+
+Nếu nhánh đã có ở local, chỉ dùng `git switch feat/SC-142-order-allocation`. Tên nhánh theo
+`<type>/<ticket>-<slug>` hoặc `<type>/<slug>`; type cho phép gồm `feat`, `fix`, `hotfix`,
+`refactor`, `perf`, `test`, `docs`, `ci`, `chore`. Chi tiết và ví dụ nằm trong
+[`docs/DEVELOPMENT-WORKFLOW.md`](docs/DEVELOPMENT-WORKFLOW.md).
+
+### Kiểm tra nhánh chưa tin cậy trước khi chạy code
+
+Với nhánh của thành viên trong team, mở PR trên GitHub và xem tab **Files changed** trước.
+Chú ý các thay đổi ở `package.json`, lockfile, `.npmrc`, `.husky/`, `scripts/`, workflow và
+Docker. Lần cài đầu có thể chặn lifecycle script (`preinstall`, `install`, `postinstall`,
+`prepare`) bằng:
+
+```bash
+npm ci --ignore-scripts --no-audit --no-fund
+```
+
+Lệnh này **chưa đủ để bảo vệ khi chạy code**. ESLint/Jest/Nx config và test vẫn là JavaScript;
+`npm run <tên>` còn tự gọi `pre<tên>` và `post<tên>` nếu chúng tồn tại. Quy trình đơn giản:
+
+1. Nhánh của team: xem **Files changed**, đợi CI xanh, rồi mới chạy local.
+2. Nhánh lạ hoặc PR đáng ngờ: không chạy trên máy cá nhân; để CI hoặc container/VM dùng một
+   lần chạy, không cấp `.env`, SSH agent, token, cloud credential hay Docker socket.
+3. Không dùng `sudo npm ...`, `--no-verify` hoặc chạy script chưa hiểu tác dụng.
+
+Sau khi nhánh đã được review và tin cậy, cài đầy đủ để Husky/dependency setup đúng rồi chạy:
+
+```bash
+npm ci
+npm run check:local
+```
+
+---
+
 ## Bắt đầu
 
 ```bash
 # 1. Cài dependency (cấu trúc 3 app + 14 lib đã có sẵn trong repo)
-npm install
+npm ci
 
 # 2. Hạ tầng
 cp .env.example .env
@@ -119,7 +184,7 @@ hỗ trợ.
 Environment variables dùng chung tên nhưng được khai riêng cho từng môi trường:
 `DEPLOY_ROOT=/srv/smartchain` và `VPS_SSH_PORT=22`.
 
-Luồng branch là `feature/* → PR → main → staging`, sau khi xác nhận staging thì fast-forward
+Luồng branch là `feat/* → PR → main → staging`, sau khi xác nhận staging thì fast-forward
 commit đó sang `prod → production`. Production không build lại; workflow kiểm tra commit đã
 có trong `main`, staging của chính SHA đó đã xanh và đủ ba image immutable trước khi deploy.
 
