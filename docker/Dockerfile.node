@@ -11,8 +11,7 @@
 
 # TODO trước khi merge: thay bằng digest thật, lấy bằng lệnh
 #   docker buildx imagetools inspect node:22-alpine --format '{{.Manifest.Digest}}'
-# Giữ CẢ tag lẫn digest: Dependabot cần tag để biết theo dòng nào, và sẽ tự
-# bump digest hằng tuần.
+# Giữ CẢ tag lẫn digest để khóa chính xác base image và vẫn thể hiện phiên bản Node.
 ARG NODE_IMAGE=node:22-alpine
 
 # ---- Build ------------------------------------------------------------------

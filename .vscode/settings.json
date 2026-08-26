@@ -1,0 +1,19 @@
+{
+  "github.copilot.chat.commitMessageGeneration.instructions": [
+    {
+      "text": "Always format commit messages strictly according to Conventional Commits: `<type>(<scope>): <description>`."
+    },
+    {
+      "text": "Allowed types: feat, fix, docs, perf, refactor, test, build, ci, chore, revert."
+    },
+    {
+      "text": "Scope must be the affected module/app (e.g., admin, game, edu, worker, database, auth, shared, deps, ci, deploy)."
+    },
+    {
+      "text": "The description must be in imperative mood (e.g. 'expose' not 'exposed', 'add' not 'adds'), start with a lowercase letter, have NO period at the end, and be concise (under 72 characters)."
+    },
+    {
+      "text": "Do NOT uppercase the first character of the description after `: `."
+    }
+  ]
+}
