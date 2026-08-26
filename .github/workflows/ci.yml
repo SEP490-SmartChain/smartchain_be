@@ -2,10 +2,8 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches-ignore: [main]
 
-# Push liên tục thì huỷ run cũ, không xếp hàng đốt CI minutes
+# PR mới đẩy lên thì huỷ run cũ, không xếp hàng đốt CI minutes.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -18,9 +16,32 @@ jobs:
     name: Quality gate
     uses: ./.github/workflows/reusable-node-ci.yml
 
+  # Tiêu đề PR sẽ thành commit message khi squash merge.
+  pr-title:
+    name: Lint tiêu đề PR
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    steps:
+      - uses: amannn/action-semantic-pull-request@e32d7e603df1aa1ba07e981f2a23455dee596825 # v5.5.3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          types: |
+            feat
+            fix
+            docs
+            perf
+            refactor
+            test
+            build
+            ci
+            chore
+            revert
+
   dependency-review:
     name: Dependency review
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -33,6 +54,35 @@ jobs:
       - uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
         with:
           fail-on-severity: high
+
+  dependency-audit:
+    name: Audit dependency production
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm audit --omit=dev --audit-level=high
+
+  zizmor:
+    name: Zizmor workflow lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - run: pipx run zizmor --format plain .github/workflows/
 
   trivy-fs:
     name: Trivy filesystem scan
@@ -71,3 +121,28 @@ jobs:
         with:
           languages: javascript-typescript
       - uses: github/codeql-action/analyze@02c5e83432fe5497fd85b873b6c9f16a8578e1d9 # v3.37.0
+
+  workflow-syntax:
+    name: Shell · Compose
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: ShellCheck
+        run: shellcheck --severity=error scripts/*.sh
+      - name: Kiểm tra Docker Compose
+        env:
+          IMAGE_PREFIX: ghcr.io/example/smartchain
+          IMAGE_TAG: sha-0000000000000000000000000000000000000000
+        run: |
+          set -euo pipefail
+          install -m 600 /dev/null .env
+          install -m 600 /dev/null .env.staging
+          install -m 600 /dev/null .env.production
+          docker compose -f docker-compose.yml config --quiet
+          docker compose -f docker-compose.staging.yml config --quiet
+          docker compose -f docker-compose.prod.yml config --quiet

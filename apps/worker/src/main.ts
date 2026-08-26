@@ -16,4 +16,4 @@ async function bootstrap() {
   Logger.log('🛠️  SmartChain worker started — consuming BullMQ jobs');
 }
 
-bootstrap();
+void bootstrap();

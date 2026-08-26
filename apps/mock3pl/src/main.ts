@@ -12,4 +12,4 @@ async function bootstrap() {
   Logger.log(`🧪 mock3pl listening on http://localhost:${port}/mock3pl`);
 }
 
-bootstrap();
+void bootstrap();

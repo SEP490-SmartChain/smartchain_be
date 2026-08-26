@@ -82,38 +82,65 @@ rồi `npx nx lint iam`. **Phải** báo lỗi. Nếu không, kiểm tra xem cò
 catch-all `{ sourceTag: '*', onlyDependOnLibsWithTags: ['*'] }` không — chính nó
 vô hiệu hoá mọi ràng buộc phía trên.
 
-Đây là câu trả lời cho *"Modular Monolith thì khác gì monolith thường?"*
+Đây là câu trả lời cho _"Modular Monolith thì khác gì monolith thường?"_
 
 ---
 
 ## Lệnh hay dùng
 
-| Lệnh | Việc |
-|---|---|
-| `npx nx graph` | Xem đồ thị phụ thuộc |
-| `npx nx serve api` | Chạy API ở chế độ watch |
-| `npx nx serve worker` | Chạy worker |
-| `npx nx affected -t lint test build` | Chỉ chạy trên phần thay đổi |
-| `npx nx run-many -t test` | Test toàn bộ |
-| `docker compose --profile app up -d` | + api, worker, mock3pl |
-| `docker compose --profile demo up -d` | + n8n (control plane) |
+| Lệnh                                  | Việc                        |
+| ------------------------------------- | --------------------------- |
+| `npx nx graph`                        | Xem đồ thị phụ thuộc        |
+| `npx nx serve api`                    | Chạy API ở chế độ watch     |
+| `npx nx serve worker`                 | Chạy worker                 |
+| `npx nx affected -t lint test build`  | Chỉ chạy trên phần thay đổi |
+| `npx nx run-many -t test`             | Test toàn bộ                |
+| `docker compose --profile app up -d`  | + api, worker, mock3pl      |
+| `docker compose --profile demo up -d` | + n8n (control plane)       |
 
 ---
 
 ## CI/CD
 
-| Workflow | Kích hoạt | Việc |
-|---|---|---|
-| `ci.yml` | PR, push nhánh non-main | Quality gate (affected) + dependency review + Trivy fs |
-| `cd.yml` | push `main` | Quality gate (toàn bộ) → build 3 image → deploy EC2 → verify health |
-| `reusable-node-ci.yml` | `workflow_call` | Lint, typecheck, test, build. Có Postgres + Redis service |
-| `reusable-docker.yml` | `workflow_call` | Build + push GHCR + SBOM + smoke test + Trivy image |
+| Workflow                  | Kích hoạt       | Việc                                                                     |
+| ------------------------- | --------------- | ------------------------------------------------------------------------ |
+| `ci.yml`                  | pull request    | Quality gate + lint PR title/workflow + dependency audit + security scan |
+| `cd.yml`                  | push `main`     | Quality gate → build 3 image một lần → deploy staging                    |
+| `cd-production.yml`       | push `prod`     | Xác minh commit đã staging xanh → promote đúng artifact lên production   |
+| `reusable-node-ci.yml`    | `workflow_call` | Lint, typecheck, test, build. Có Postgres + Redis service                |
+| `reusable-docker.yml`     | `workflow_call` | Build + push GHCR + SBOM + smoke test + Trivy image                      |
+| `reusable-vps-deploy.yml` | `workflow_call` | Deploy VPS và health-check đúng GitHub Environment                       |
 
-**Secrets cần khai** ở `Settings → Environments → production`:
-`EC2_HOST`, `EC2_USER`, `EC2_SSH_KEY`, `GHCR_PAT` (scope `read:packages`), `HEALTH_URL`.
+Tạo hai GitHub Environments: `staging` và `production`. Mỗi environment phải có bộ secret
+độc lập: `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY`, `GHCR_USERNAME`, `GHCR_PAT` (scope
+`read:packages`) và `HEALTH_URL`. Bật required reviewer cho `production` nếu GitHub plan
+hỗ trợ.
+
+Environment variables dùng chung tên nhưng được khai riêng cho từng môi trường:
+`DEPLOY_ROOT=/srv/smartchain` và `VPS_SSH_PORT=22`.
+
+Luồng branch là `feature/* → PR → main → staging`, sau khi xác nhận staging thì fast-forward
+commit đó sang `prod → production`. Production không build lại; workflow kiểm tra commit đã
+có trong `main`, staging của chính SHA đó đã xanh và đủ ba image immutable trước khi deploy.
+
+Trên VPS, provision `docker-compose.staging.yml`, `docker-compose.prod.yml`, `.env.staging`
+và `.env.production` vào `/srv/smartchain`. Hai env file phải trỏ tới database/Redis/Mongo,
+bucket và domain riêng. Workflow dùng Compose project `smartchain-staging` và
+`smartchain-production` để hai stack không ghi đè nhau. Mặc định API dùng port `3001` ở
+staging và `3000` ở production; mock 3PL dùng `3101` và `3100`.
+
+### Quy ước commit
+
+Commit và tiêu đề PR dùng `type(scope): mô tả`. Type hợp lệ: `feat`, `fix`, `docs`,
+`perf`, `refactor`, `test`, `build`, `ci`, `chore`, `revert`. Scope là tùy chọn;
+ví dụ `feat(orders): add allocation endpoint` hoặc `docs: update deployment guide`.
+
+Husky chạy `lint-staged` và `npm run check:local` trước commit, kiểm tra lại quality gate
+trước push, đồng thời từ chối commit message sai định dạng. Không dùng `--no-verify` để
+bỏ qua lỗi; sửa lỗi rồi commit lại.
 
 **Đã cắt có chủ đích** so với template CI/CD gốc: reproducible build verification,
-multi-arch arm64, cosign signing, release-please, matrix Node 22/24, staging riêng.
+multi-arch arm64, cosign signing, release-please và matrix Node 22/24.
 Lý do và câu trả lời cho hội đồng: xem `docs/` hoặc SRS Mục 2.
 
 ---
@@ -146,7 +173,7 @@ quét toàn bảng, và bạn sẽ kết luận sai rằng "RLS làm chậm hệ
 - [ ] `npx prisma migrate dev` chạy được
 - [ ] Chạy `00-rls-bootstrap.sql`; truy vấn không set context trả về **0 dòng**
 - [ ] Pin digest base image trong `docker/Dockerfile.node`
-  (`docker buildx imagetools inspect node:22-alpine --format '{{.Manifest.Digest}}'`)
+      (`docker buildx imagetools inspect node:22-alpine --format '{{.Manifest.Digest}}'`)
 - [ ] PR đầu tiên, CI xanh
 - [ ] `docker compose --profile demo up -d` → n8n mở được ở `localhost:5678`
 - [ ] Tắt n8n, xác nhận không có gì gãy (bài kiểm tra ranh giới control plane)

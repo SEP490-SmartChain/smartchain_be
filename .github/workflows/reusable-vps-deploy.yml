@@ -1,0 +1,93 @@
+name: Reusable VPS deploy
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        description: staging hoặc production
+        type: string
+        required: true
+      environment:
+        description: GitHub Environment chứa secrets tương ứng
+        type: string
+        required: true
+      compose-file:
+        description: Compose file đã provision tại /srv/smartchain
+        type: string
+        required: true
+      version:
+        description: Immutable image tag cần deploy
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  deploy:
+    name: Deploy ${{ inputs.target }} to VPS
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: ${{ inputs.environment }}
+    env:
+      TARGET: ${{ inputs.target }}
+      COMPOSE_FILE: ${{ inputs.compose-file }}
+      IMAGE_TAG: ${{ inputs.version }}
+      IMAGE_PREFIX: ghcr.io/${{ github.repository }}
+      DEPLOY_ROOT: ${{ vars.DEPLOY_ROOT }}
+      VPS_SSH_PORT: ${{ vars.VPS_SSH_PORT }}
+      GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
+      GHCR_PAT: ${{ secrets.GHCR_PAT }}
+    steps:
+      - name: Kiểm tra input deploy
+        run: |
+          set -euo pipefail
+          [[ "$TARGET" == staging || "$TARGET" == production ]]
+          [[ "$COMPOSE_FILE" == docker-compose.staging.yml || "$COMPOSE_FILE" == docker-compose.prod.yml ]]
+          [[ "$IMAGE_TAG" =~ ^sha-[a-f0-9]{40}$ ]]
+          [[ "$DEPLOY_ROOT" =~ ^/srv/[a-z0-9_-]+$ ]]
+          [[ "$VPS_SSH_PORT" =~ ^[0-9]{1,5}$ ]]
+
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@2ead5e36573f08b82fbfce1504f1a4b05a647c6f # v1.2.2
+        env:
+          TARGET: ${{ env.TARGET }}
+          COMPOSE_FILE: ${{ env.COMPOSE_FILE }}
+          IMAGE_TAG: ${{ env.IMAGE_TAG }}
+          IMAGE_PREFIX: ${{ env.IMAGE_PREFIX }}
+          DEPLOY_ROOT: ${{ env.DEPLOY_ROOT }}
+          GHCR_USERNAME: ${{ env.GHCR_USERNAME }}
+          GHCR_PAT: ${{ env.GHCR_PAT }}
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          port: ${{ env.VPS_SSH_PORT }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          envs: TARGET,COMPOSE_FILE,IMAGE_TAG,IMAGE_PREFIX,DEPLOY_ROOT,GHCR_USERNAME,GHCR_PAT
+          script: |
+            set -euo pipefail
+            cd "$DEPLOY_ROOT"
+            printf '%s' "$GHCR_PAT" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin
+            IMAGE_PREFIX="$(printf '%s' "$IMAGE_PREFIX" | tr '[:upper:]' '[:lower:]')"
+            export IMAGE_TAG IMAGE_PREFIX
+            docker compose --project-name "smartchain-${TARGET}" -f "$COMPOSE_FILE" pull
+            docker compose --project-name "smartchain-${TARGET}" -f "$COMPOSE_FILE" up -d --remove-orphans
+            docker image prune -f
+
+      - name: Verify deployment
+        env:
+          HEALTH_URL: ${{ secrets.HEALTH_URL }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 20); do
+            if curl -fsS "$HEALTH_URL" >/dev/null; then
+              echo "Deploy ${TARGET} thành công"
+              exit 0
+            fi
+            echo "Chờ ${TARGET}... (${attempt}/20)"
+            sleep 6
+          done
+          echo "::error::${TARGET} không phản hồi health check sau 120 giây"
+          exit 1

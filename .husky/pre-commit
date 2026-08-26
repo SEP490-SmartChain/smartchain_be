@@ -1,0 +1,5 @@
+# Format và lint đúng các file sắp commit trước.
+./node_modules/.bin/lint-staged
+
+# Chạy cùng quality gate code như CI.
+bash scripts/check-local.sh

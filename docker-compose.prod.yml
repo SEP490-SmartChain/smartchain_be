@@ -1,0 +1,31 @@
+name: smartchain-production
+
+services:
+  api:
+    image: ${IMAGE_PREFIX:?IMAGE_PREFIX is required}/api:${IMAGE_TAG:?IMAGE_TAG is required}
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+    ports:
+      - '${PRODUCTION_API_PORT:-3000}:3000'
+
+  worker:
+    image: ${IMAGE_PREFIX:?IMAGE_PREFIX is required}/worker:${IMAGE_TAG:?IMAGE_TAG is required}
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      NODE_ENV: production
+    healthcheck:
+      disable: true
+
+  mock3pl:
+    image: ${IMAGE_PREFIX:?IMAGE_PREFIX is required}/mock3pl:${IMAGE_TAG:?IMAGE_TAG is required}
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      NODE_ENV: production
+      PORT: 3100
+    ports:
+      - '${PRODUCTION_MOCK3PL_PORT:-3100}:3100'
