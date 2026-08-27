@@ -1,0 +1,54 @@
+import { randomUUID } from 'node:crypto';
+
+import type { ConfigService } from '@nestjs/config';
+import type { Params } from 'nestjs-pino';
+
+const REDACTED_PATHS = [
+  'req.headers.authorization',
+  'req.headers.cookie',
+  'req.body.password',
+  'req.body.accessToken',
+  'req.body.refreshToken',
+  'req.body.token',
+  'req.body.credentials',
+  'res.headers.set-cookie',
+] as const;
+
+export function createLoggerParams(config: ConfigService): Params {
+  const isDevelopment = config.get<string>('NODE_ENV') === 'development';
+
+  return {
+    pinoHttp: {
+      level: config.get<string>('LOG_LEVEL', 'info'),
+      redact: {
+        paths: [...REDACTED_PATHS],
+        censor: '[REDACTED]',
+      },
+      autoLogging: {
+        ignore: (request) =>
+          request.url === '/api/health' || request.url === '/health',
+      },
+      genReqId: (request, response) => {
+        const incomingId = request.headers['x-request-id'];
+        const requestId =
+          typeof incomingId === 'string' && incomingId.length <= 128
+            ? incomingId
+            : randomUUID();
+        response.setHeader('x-request-id', requestId);
+        return requestId;
+      },
+      ...(isDevelopment
+        ? {
+            transport: {
+              target: 'pino-pretty',
+              options: {
+                colorize: true,
+                singleLine: true,
+                translateTime: 'SYS:standard',
+              },
+            },
+          }
+        : {}),
+    },
+  };
+}

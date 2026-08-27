@@ -6,6 +6,7 @@ import { Mock3plModule } from './app/mock3pl.module';
 
 async function bootstrap() {
   const app = await NestFactory.create(Mock3plModule);
+  app.enableShutdownHooks();
   app.setGlobalPrefix('mock3pl');
   const port = process.env.PORT || 3002;
   await app.listen(port);

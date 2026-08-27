@@ -1,0 +1,216 @@
+import 'reflect-metadata';
+
+import {
+  BadRequestException,
+  type CallHandler,
+  type ExecutionContext,
+} from '@nestjs/common';
+import { HttpAdapterHost, Reflector } from '@nestjs/core';
+import { firstValueFrom, of } from 'rxjs';
+
+import {
+  ApplicationError,
+  type ApiErrorResponse,
+  type ApiSuccessResponse,
+} from '@smartchain/shared';
+
+import { HttpExceptionFilter } from './http-exception.filter';
+import type { HttpRequestContext } from './request-context';
+import { RAW_RESPONSE_METADATA } from './raw-response.decorator';
+import { TransformInterceptor } from './transform.interceptor';
+
+interface TestData {
+  value: string;
+}
+
+class TestController {}
+
+function createExecutionContext(
+  handler: () => unknown,
+  requestId = 'test-request-id',
+): ExecutionContext {
+  const request: HttpRequestContext = {
+    id: requestId,
+    method: 'GET',
+    originalUrl: '/api/test',
+    url: '/api/test',
+    headers: {},
+  };
+
+  return {
+    getClass: () => TestController,
+    getHandler: () => handler,
+    switchToHttp: () => ({
+      getRequest: <T>() => request as T,
+      getResponse: <T>() => ({}) as T,
+      getNext: <T>() => undefined as T,
+    }),
+  } as unknown as ExecutionContext;
+}
+
+function createCallHandler<T>(value: T): CallHandler<T> {
+  return { handle: () => of(value) };
+}
+
+interface FilterHarness {
+  filter: HttpExceptionFilter;
+  host: import('@nestjs/common').ArgumentsHost;
+  reply: jest.Mock<void, [unknown, unknown, number]>;
+}
+
+function createFilterHarness(): FilterHarness {
+  const reply = jest.fn<void, [unknown, unknown, number]>();
+  const response = {};
+  const request: HttpRequestContext = {
+    id: 'error-request-id',
+    method: 'POST',
+    originalUrl: '/api/orders',
+    url: '/api/orders',
+    headers: {},
+  };
+  const adapterHost = {
+    httpAdapter: { reply },
+  } as unknown as HttpAdapterHost;
+  const host = {
+    switchToHttp: () => ({
+      getRequest: <T>() => request as T,
+      getResponse: <T>() => response as T,
+      getNext: <T>() => undefined as T,
+    }),
+  } as import('@nestjs/common').ArgumentsHost;
+
+  return {
+    filter: new HttpExceptionFilter(adapterHost),
+    host,
+    reply,
+  };
+}
+
+function repliedBody(harness: FilterHarness): ApiErrorResponse {
+  const call = harness.reply.mock.calls[0];
+  if (!call) {
+    throw new Error('Expected the HTTP adapter to reply');
+  }
+  return call[1] as ApiErrorResponse;
+}
+
+describe('TransformInterceptor', () => {
+  const interceptor = new TransformInterceptor<unknown>(new Reflector());
+
+  it('wraps successful data with standard metadata', async () => {
+    const handler = () => undefined;
+    const result = (await firstValueFrom(
+      interceptor.intercept(
+        createExecutionContext(handler),
+        createCallHandler<TestData>({ value: 'ok' }),
+      ),
+    )) as ApiSuccessResponse<TestData>;
+
+    expect(result).toMatchObject({
+      success: true,
+      data: { value: 'ok' },
+      meta: {
+        path: '/api/test',
+        requestId: 'test-request-id',
+      },
+    });
+    expect(new Date(result.meta.timestamp).toISOString()).toBe(
+      result.meta.timestamp,
+    );
+  });
+
+  it('normalizes undefined success data to null', async () => {
+    const result = (await firstValueFrom(
+      interceptor.intercept(
+        createExecutionContext(() => undefined),
+        createCallHandler(undefined),
+      ),
+    )) as ApiSuccessResponse<null>;
+
+    expect(result.data).toBeNull();
+  });
+
+  it('supports explicit raw-response routes', async () => {
+    const handler = () => undefined;
+    Reflect.defineMetadata(RAW_RESPONSE_METADATA, true, handler);
+
+    const result = await firstValueFrom(
+      interceptor.intercept(
+        createExecutionContext(handler),
+        createCallHandler<TestData>({ value: 'raw' }),
+      ),
+    );
+
+    expect(result).toEqual({ value: 'raw' });
+  });
+});
+
+describe('HttpExceptionFilter', () => {
+  it('turns validation messages into stable error details', () => {
+    const harness = createFilterHarness();
+
+    harness.filter.catch(
+      new BadRequestException({ message: ['name must be a string'] }),
+      harness.host,
+    );
+
+    expect(harness.reply).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        success: false,
+        error: {
+          code: 'VALIDATION.INVALID_REQUEST',
+          message: 'Validation failed',
+          statusCode: 400,
+          details: { messages: ['name must be a string'] },
+        },
+        meta: expect.objectContaining({
+          path: '/api/orders',
+          requestId: 'error-request-id',
+        }),
+      }),
+      400,
+    );
+  });
+
+  it('maps transport-agnostic application errors to HTTP', () => {
+    const harness = createFilterHarness();
+
+    harness.filter.catch(
+      new ApplicationError({
+        category: 'CONFLICT',
+        code: 'ORDER.ALREADY_ALLOCATED',
+        message: 'Order has already been allocated',
+      }),
+      harness.host,
+    );
+
+    expect(repliedBody(harness).error).toMatchObject({
+      code: 'ORDER.ALREADY_ALLOCATED',
+      message: 'Order has already been allocated',
+      statusCode: 409,
+    });
+    expect(harness.reply).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      409,
+    );
+  });
+
+  it('does not expose unexpected exception details', () => {
+    const harness = createFilterHarness();
+
+    harness.filter.catch(
+      new Error('database password must never leak'),
+      harness.host,
+    );
+
+    const body = repliedBody(harness);
+    expect(body.error).toEqual({
+      code: 'INTERNAL.UNEXPECTED_ERROR',
+      message: 'An unexpected error occurred',
+      statusCode: 500,
+    });
+    expect(JSON.stringify(body)).not.toContain('database password');
+  });
+});

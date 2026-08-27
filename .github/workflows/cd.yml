@@ -21,19 +21,14 @@ jobs:
       affected-only: false
 
   build:
-    name: Build ${{ matrix.app }}
+    name: Build once and sign
     needs: quality
-    strategy:
-      fail-fast: false
-      matrix:
-        app: [api, worker, mock3pl]
     permissions:
+      actions: read
       contents: read
       packages: write
-      security-events: write
+      id-token: write
     uses: ./.github/workflows/reusable-docker.yml
-    with:
-      app: ${{ matrix.app }}
 
   deploy-staging:
     name: Deploy staging
@@ -42,8 +37,16 @@ jobs:
       contents: read
       packages: read
     uses: ./.github/workflows/reusable-vps-deploy.yml
+    secrets:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER }}
+      VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+      VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+      GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
+      GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
     with:
       target: staging
       environment: staging
-      compose-file: docker-compose.staging.yml
-      version: sha-${{ github.sha }}
+      version: staging-${{ github.sha }}
+      git-sha: ${{ github.sha }}
+      images: ${{ needs.build.outputs.images }}

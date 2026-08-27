@@ -1,0 +1,52 @@
+http:
+  routers:
+    production-api:
+      rule: Host(`__PRODUCTION_HOST__`)
+      entryPoints: [websecure]
+      middlewares: [production-marker]
+      service: production-api
+      tls:
+        certResolver: letsencrypt
+
+    staging-api:
+      rule: Host(`__STAGING_HOST__`)
+      entryPoints: [websecure]
+      middlewares: [staging-marker]
+      service: staging-api
+      tls:
+        certResolver: letsencrypt
+
+  middlewares:
+    production-marker:
+      headers:
+        customResponseHeaders:
+          X-Served-By: production
+
+    staging-marker:
+      headers:
+        customResponseHeaders:
+          X-Environment: staging
+
+  services:
+    production-api:
+      loadBalancer:
+        servers:
+          - url: http://production-api:3000
+        healthCheck:
+          path: /api/health
+          interval: 5s
+          timeout: 3s
+
+    staging-api:
+      loadBalancer:
+        servers:
+          - url: http://staging-api:3000
+        healthCheck:
+          path: /api/health
+          interval: 5s
+          timeout: 3s
+
+tls:
+  options:
+    default:
+      minVersion: VersionTLS12

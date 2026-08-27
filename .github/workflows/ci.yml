@@ -118,16 +118,28 @@ jobs:
         with:
           persist-credentials: false
       - name: ShellCheck
-        run: shellcheck --severity=error scripts/*.sh
+        run: shellcheck --severity=error scripts/*.sh infrastructure/vps/*.sh
       - name: Kiểm tra Docker Compose
         env:
-          IMAGE_PREFIX: ghcr.io/example/smartchain
-          IMAGE_TAG: sha-0000000000000000000000000000000000000000
+          SLOT: ci
+          IMAGE_API: example.invalid/api:ci
+          IMAGE_WORKER: example.invalid/worker:ci
+          IMAGE_MOCK3PL: example.invalid/mock3pl:ci
+          POSTGRES_USER: smartchain
+          POSTGRES_PASSWORD: ci-only
+          REDIS_PASSWORD: ci-only
+          MONGO_ROOT_USER: smartchain
+          MONGO_ROOT_PASSWORD: ci-only
+          SMARTCHAIN_API_HOST: api.example.com
+          SMARTCHAIN_STAGING_API_HOST: staging-api.example.com
+          TRAEFIK_ACME_EMAIL: ops@example.com
         run: |
           set -euo pipefail
           install -m 600 /dev/null .env
           install -m 600 /dev/null .env.staging
-          install -m 600 /dev/null .env.production
-          docker compose -f docker-compose.yml config --quiet
-          docker compose -f docker-compose.staging.yml config --quiet
-          docker compose -f docker-compose.prod.yml config --quiet
+          docker compose -f infrastructure/docker/docker-compose.yml config --quiet
+          docker compose -f infrastructure/docker/docker-compose.data.yml config --quiet
+          docker compose -f infrastructure/docker/docker-compose.staging-data.yml config --quiet
+          docker compose -f infrastructure/docker/docker-compose.staging.yml config --quiet
+          docker compose -f infrastructure/docker/docker-compose.prod.yml config --quiet
+          docker compose -f infrastructure/docker/docker-compose.traefik.yml config --quiet

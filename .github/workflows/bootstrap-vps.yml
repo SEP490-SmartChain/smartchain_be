@@ -1,0 +1,54 @@
+name: Bootstrap SmartChain VPS
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type bootstrap to confirm
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  bootstrap:
+    if: inputs.confirm == 'bootstrap'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    env:
+      SSH_PORT: ${{ vars.VPS_SSH_PORT || '22' }}
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Configure pinned SSH connection
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" >~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" >~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+
+      - name: Synchronize bootstrap source
+        run: |
+          set -euo pipefail
+          remote="${VPS_USER}@${VPS_HOST}"
+          ssh_args="ssh -i $HOME/.ssh/id_ed25519 -p $SSH_PORT"
+          ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" 'mkdir -p "$HOME/smartchain-bootstrap"'
+          rsync -az --delete --exclude '.env' -e "$ssh_args" infrastructure scripts "${remote}:smartchain-bootstrap/"
+
+      - name: Install into /srv/smartchain
+        run: |
+          set -euo pipefail
+          [[ "$VPS_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
+          remote="${VPS_USER}@${VPS_HOST}"
+          ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" \
+            "sudo bash -c 'user_home=\$(getent passwd "$VPS_USER" | cut -d: -f6); mkdir -p /srv/smartchain; rsync -a --delete --exclude .env \"\$user_home/smartchain-bootstrap/\" /srv/smartchain/; DEPLOY_USER="$VPS_USER" bash /srv/smartchain/infrastructure/vps/setup-vps.sh'"

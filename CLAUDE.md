@@ -1,3 +1,10 @@
+# Mandatory project instructions
+
+Before analyzing, generating, editing, refactoring, or reviewing code, read `AGENTS.md` and the
+entire [`docs/CODE-CONVENTIONS.md`](docs/CODE-CONVENTIONS.md). These instructions are mandatory.
+Do not claim compliance without reading the complete file. If it cannot be read, stop modifying
+code and report the problem.
+
 <!-- nx configuration start-->
 <!-- Leave the start & end comments to automatically receive updates. -->
 

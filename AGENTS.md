@@ -1,3 +1,16 @@
+# Bắt buộc đọc trước khi làm việc
+
+Mọi AI agent và người đóng góp **BẮT BUỘC đọc toàn bộ**
+[`docs/CODE-CONVENTIONS.md`](docs/CODE-CONVENTIONS.md) trước khi phân tích, sinh, sửa, refactor
+hoặc review code trong repository này. Đây là cổng bắt buộc, không phải tài liệu tham khảo tùy
+chọn.
+
+- Không được bắt đầu sửa code sau khi chỉ đọc `AGENTS.md`; phải đọc hết file convention.
+- Sau khi đọc, phải tuân thủ cả workflow dành cho AI ở mục 1 và Definition of Done của tài liệu.
+- Nếu không đọc được file, phải dừng việc sửa code và báo người dùng.
+- Nếu tạo `AGENTS.md` con, file con được bổ sung quy tắc theo phạm vi nhưng không được làm yếu hoặc
+  bỏ qua convention gốc.
+
 <!-- nx configuration start-->
 <!-- Leave the start & end comments to automatically receive updates. -->
 

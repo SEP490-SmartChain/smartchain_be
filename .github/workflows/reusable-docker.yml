@@ -1,41 +1,38 @@
-name: Reusable Docker build (Nx monorepo)
-
-# Khác với template gốc: template gốc là single-package, một Dockerfile ở gốc,
-# build một image. Ở đây một Dockerfile dùng chung, phân biệt bằng build-arg APP,
-# nên workflow phải nhận `app` làm input.
-#
-# ĐÃ CẮT so với CI-CD-Beginner (xem README, mục "Cắt gì và vì sao"):
-#   - multi-arch arm64  : VPS hiện dùng amd64, build qua QEMU tốn gấp đôi
-#   - cosign sign/verify: nhiều mảnh dễ vỡ, không được chấm điểm
-#   - reproducible build: rebuild không cache mỗi lần merge, 30 phút
-# GIỮ: SBOM (chỉ là một flag) + Trivy image scan (advisory).
+name: Reusable Docker build & publish
 
 on:
   workflow_call:
-    inputs:
-      app:
-        description: Tên app trong apps/ — api | worker | mock3pl
-        type: string
-        required: true
     outputs:
-      image:
-        description: Image kèm digest, dùng cho bước deploy
-        value: ${{ jobs.build.outputs.image }}
+      images:
+        description: Immutable digest map for api, worker, and mock3pl
+        value: ${{ jobs.collect.outputs.images }}
 
 env:
   REGISTRY: ghcr.io
 
+permissions:
+  contents: read
+
 jobs:
   build:
-    name: Build & push ${{ inputs.app }}
+    name: Build ${{ matrix.app }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     permissions:
+      actions: read
       contents: read
       packages: write
-      security-events: write
-    outputs:
-      image: ${{ steps.out.outputs.image }}
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: api
+            port: 3000
+          - app: worker
+            port: ''
+          - app: mock3pl
+            port: ''
 
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
@@ -44,74 +41,146 @@ jobs:
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
-      - name: Log in to GHCR
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Resolve lowercase image name
+        id: name
+        env:
+          REPOSITORY: ${{ github.repository }}
+          APP: ${{ matrix.app }}
+        run: echo "value=${REGISTRY}/${REPOSITORY,,}/${APP}" >>"$GITHUB_OUTPUT"
+
       - id: meta
         uses: docker/metadata-action@c1e51972afc2121e065aed6d45c65596fe445f3f # v5.8.0
         with:
-          images: ${{ env.REGISTRY }}/${{ github.repository }}/${{ inputs.app }}
+          images: ${{ steps.name.outputs.value }}
           tags: |
             type=sha,format=long
             type=raw,value=latest,enable={{is_default_branch}}
+          labels: |
+            org.opencontainers.image.title=smartchain-${{ matrix.app }}
+            org.opencontainers.image.vendor=SmartChain
 
-      - id: build
+      - name: Build and push
+        id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
-          file: docker/Dockerfile.node
+          file: infrastructure/docker/Dockerfile
+          target: runner
           build-args: |
-            APP=${{ inputs.app }}
+            APP=${{ matrix.app }}
+            APP_HEALTH_PORT=${{ matrix.port || '3000' }}
           platforms: linux/amd64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ inputs.app }}
-          cache-to: type=gha,mode=max,scope=${{ inputs.app }}
+          cache-from: type=gha,scope=${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.app }}
           sbom: true
           provenance: mode=max
 
-      - id: out
+      - name: Build immutable reference
+        id: ref
         env:
-          IMG: ${{ env.REGISTRY }}/${{ github.repository }}/${{ inputs.app }}
+          NAME: ${{ steps.name.outputs.value }}
           DIGEST: ${{ steps.build.outputs.digest }}
-        run: echo "image=${IMG}@${DIGEST}" >>"$GITHUB_OUTPUT"
+        run: echo "value=${NAME}@${DIGEST}" >>"$GITHUB_OUTPUT"
 
-      # Image không boot được thì fail TRƯỚC khi deploy. Cổng tự đóng.
-      - name: Smoke test
-        if: inputs.app != 'worker'
+      - name: Smoke test API
+        if: matrix.app == 'api'
         env:
-          IMAGE: ${{ steps.out.outputs.image }}
+          IMAGE: ${{ steps.ref.outputs.value }}
         run: |
-          docker run -d --name smoke -p 3000:3000 -e PORT=3000 "$IMAGE"
-          for i in $(seq 1 30); do
-            if curl -fsS http://localhost:3000/health >/dev/null 2>&1; then
-              echo "Container khoẻ"; docker rm -f smoke; exit 0
-            fi
-            sleep 2
+          set -euo pipefail
+          docker run -d --name smoke -p 3000:3000 \
+            -e NODE_ENV=production -e PORT=3000 -e SWAGGER_ENABLED=false \
+            -e DATABASE_URL=postgresql://x:x@127.0.0.1:5432/x \
+            -e DIRECT_DATABASE_URL=postgresql://x:x@127.0.0.1:5432/x \
+            -e REDIS_URL=redis://127.0.0.1:6379 \
+            -e MONGO_URL=mongodb://127.0.0.1:27017/x \
+            -e JWT_ACCESS_SECRET=ci-smoke-access-secret-at-least-32-characters \
+            -e JWT_REFRESH_SECRET=ci-smoke-refresh-secret-at-least-32-characters \
+            -e CREDENTIAL_ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000 \
+            -e S3_ENDPOINT=https://s3.example.invalid -e S3_REGION=ap-southeast-1 \
+            -e S3_BUCKET=ci -e S3_ACCESS_KEY=ci -e S3_SECRET_KEY=ci "$IMAGE"
+          ok=0
+          for _ in $(seq 45); do
+            if curl -fsS http://localhost:3000/api/health >/dev/null 2>&1; then ok=1; break; fi
+            [ "$(docker inspect -f '{{.State.Running}}' smoke)" = true ] || break
+            sleep 1
           done
-          echo "::error::Container không phản hồi /health sau 60 giây"
-          docker logs smoke; docker rm -f smoke; exit 1
+          if [ "$ok" -ne 1 ]; then docker logs smoke; exit 1; fi
+          docker rm -f smoke
 
-      # Advisory: đẩy lên tab Security nhưng không chặn deploy. CVE của base
-      # image thường chưa có bản vá, chặn deploy vì nó là tự khoá chân mình.
+      - name: Smoke test background process
+        if: matrix.app != 'api'
+        env:
+          IMAGE: ${{ steps.ref.outputs.value }}
+        run: |
+          set -euo pipefail
+          docker run -d --name smoke "$IMAGE"
+          sleep 5
+          [ "$(docker inspect -f '{{.State.Running}}' smoke)" = true ] || {
+            docker logs smoke
+            exit 1
+          }
+          docker rm -f smoke
+
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+
+      - name: Sign immutable image
+        env:
+          IMAGE: ${{ steps.ref.outputs.value }}
+        run: cosign sign --yes "$IMAGE"
+
       - name: Trivy image scan
         continue-on-error: true
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: ${{ steps.out.outputs.image }}
-          format: sarif
-          output: trivy-${{ inputs.app }}.sarif
+          image-ref: ${{ steps.ref.outputs.value }}
           severity: HIGH,CRITICAL
           ignore-unfixed: true
+          format: sarif
+          output: trivy-${{ matrix.app }}.sarif
 
-      - name: Upload Trivy SARIF
-        continue-on-error: true
-        uses: github/codeql-action/upload-sarif@02c5e83432fe5497fd85b873b6c9f16a8578e1d9 # v3.37.0
+      - name: Save immutable reference
+        env:
+          APP: ${{ matrix.app }}
+          IMAGE: ${{ steps.ref.outputs.value }}
+        run: |
+          mkdir -p digests
+          printf '%s' "$IMAGE" >"digests/$APP"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          sarif_file: trivy-${{ inputs.app }}.sarif
-          category: trivy-${{ inputs.app }}
+          name: digest-${{ matrix.app }}
+          path: digests/
+          retention-days: 7
+
+  collect:
+    name: Collect image digests
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      images: ${{ steps.merge.outputs.images }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: digests
+      - id: merge
+        run: |
+          set -euo pipefail
+          json='{}'
+          for file in digests/*; do
+            app="$(basename "$file")"
+            json="$(jq -c --arg app "$app" --arg image "$(cat "$file")" '. + {($app): $image}' <<<"$json")"
+          done
+          echo "images=$json" >>"$GITHUB_OUTPUT"
