@@ -3,91 +3,158 @@ name: Reusable VPS deploy
 on:
   workflow_call:
     inputs:
-      target:
-        description: staging hoặc production
-        type: string
-        required: true
-      environment:
-        description: GitHub Environment chứa secrets tương ứng
-        type: string
-        required: true
-      compose-file:
-        description: Compose file đã provision tại /srv/smartchain
-        type: string
-        required: true
-      version:
-        description: Immutable image tag cần deploy
-        type: string
-        required: true
+      target: { type: string, required: true }
+      environment: { type: string, required: true }
+      version: { type: string, required: true }
+      git-sha: { type: string, required: true }
+      images: { type: string, required: true }
+    secrets:
+      VPS_HOST: { required: true }
+      VPS_USER: { required: true }
+      VPS_SSH_KEY: { required: true }
+      VPS_SSH_KNOWN_HOSTS: { required: true }
+      GHCR_USERNAME: { required: true }
+      GHCR_READ_TOKEN: { required: true }
 
 permissions:
   contents: read
-  packages: read
 
 jobs:
   deploy:
-    name: Deploy ${{ inputs.target }} to VPS
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     environment:
       name: ${{ inputs.environment }}
+      url: https://${{ vars.SMARTCHAIN_API_HOST }}
+    permissions:
+      contents: read
+      packages: read
     env:
       TARGET: ${{ inputs.target }}
-      COMPOSE_FILE: ${{ inputs.compose-file }}
-      IMAGE_TAG: ${{ inputs.version }}
-      IMAGE_PREFIX: ghcr.io/${{ github.repository }}
-      DEPLOY_ROOT: ${{ vars.DEPLOY_ROOT }}
-      VPS_SSH_PORT: ${{ vars.VPS_SSH_PORT }}
-      GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
-      GHCR_PAT: ${{ secrets.GHCR_PAT }}
+      VERSION: ${{ inputs.version }}
+      GIT_SHA: ${{ inputs.git-sha }}
+      IMAGES: ${{ inputs.images }}
+      SSH_PORT: ${{ vars.VPS_SSH_PORT || '22' }}
+      DEPLOY_ROOT: ${{ vars.DEPLOY_ROOT || '/srv/smartchain' }}
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER }}
+
     steps:
-      - name: Kiểm tra input deploy
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Validate immutable inputs
         run: |
           set -euo pipefail
           [[ "$TARGET" == staging || "$TARGET" == production ]]
-          [[ "$COMPOSE_FILE" == docker-compose.staging.yml || "$COMPOSE_FILE" == docker-compose.prod.yml ]]
-          [[ "$IMAGE_TAG" =~ ^sha-[a-f0-9]{40}$ ]]
+          [[ "$VERSION" =~ ^[A-Za-z0-9._+-]+$ ]]
+          [[ "$GIT_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$SSH_PORT" =~ ^[0-9]{1,5}$ ]]
           [[ "$DEPLOY_ROOT" =~ ^/srv/[a-z0-9_-]+$ ]]
-          [[ "$VPS_SSH_PORT" =~ ^[0-9]{1,5}$ ]]
+          for app in api worker mock3pl; do
+            image="$(jq -er --arg app "$app" '.[$app]' <<<"$IMAGES")"
+            [[ "$image" =~ ^ghcr\.io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ ]] || exit 1
+          done
 
-      - name: Deploy over SSH
-        uses: appleboy/ssh-action@2ead5e36573f08b82fbfce1504f1a4b05a647c6f # v1.2.2
-        env:
-          TARGET: ${{ env.TARGET }}
-          COMPOSE_FILE: ${{ env.COMPOSE_FILE }}
-          IMAGE_TAG: ${{ env.IMAGE_TAG }}
-          IMAGE_PREFIX: ${{ env.IMAGE_PREFIX }}
-          DEPLOY_ROOT: ${{ env.DEPLOY_ROOT }}
-          GHCR_USERNAME: ${{ env.GHCR_USERNAME }}
-          GHCR_PAT: ${{ env.GHCR_PAT }}
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
-          host: ${{ secrets.VPS_HOST }}
-          port: ${{ env.VPS_SSH_PORT }}
-          username: ${{ secrets.VPS_USER }}
-          key: ${{ secrets.VPS_SSH_KEY }}
-          envs: TARGET,COMPOSE_FILE,IMAGE_TAG,IMAGE_PREFIX,DEPLOY_ROOT,GHCR_USERNAME,GHCR_PAT
-          script: |
-            set -euo pipefail
-            cd "$DEPLOY_ROOT"
-            printf '%s' "$GHCR_PAT" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin
-            IMAGE_PREFIX="$(printf '%s' "$IMAGE_PREFIX" | tr '[:upper:]' '[:lower:]')"
-            export IMAGE_TAG IMAGE_PREFIX
-            docker compose --project-name "smartchain-${TARGET}" -f "$COMPOSE_FILE" pull
-            docker compose --project-name "smartchain-${TARGET}" -f "$COMPOSE_FILE" up -d --remove-orphans
-            docker image prune -f
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
 
-      - name: Verify deployment
-        env:
-          HEALTH_URL: ${{ secrets.HEALTH_URL }}
+      - name: Verify signatures and SBOMs
         run: |
           set -euo pipefail
-          for attempt in $(seq 1 20); do
-            if curl -fsS "$HEALTH_URL" >/dev/null; then
-              echo "Deploy ${TARGET} thành công"
-              exit 0
-            fi
-            echo "Chờ ${TARGET}... (${attempt}/20)"
-            sleep 6
+          for app in api worker mock3pl; do
+            bash scripts/verify-image.sh "$(jq -r --arg app "$app" '.[$app]' <<<"$IMAGES")"
           done
-          echo "::error::${TARGET} không phản hồi health check sau 120 giây"
-          exit 1
+
+      - name: Configure pinned SSH connection
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$SSH_KEY" && test -n "$KNOWN_HOSTS"
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" >~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" >~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+
+      - name: Check VPS and log in to GHCR
+        env:
+          GHCR_USER: ${{ secrets.GHCR_USERNAME }}
+          GHCR_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          remote="${VPS_USER}@${VPS_HOST}"
+          [[ "$GHCR_USER" =~ ^[A-Za-z0-9_-]+$ ]]
+          printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" \
+            "docker login ghcr.io -u '$GHCR_USER' --password-stdin"
+          ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" \
+            "set -e; test -w '$DEPLOY_ROOT'; docker info >/dev/null; test \$(df -Pk '$DEPLOY_ROOT' | awk 'NR==2 {print \$4}') -ge 5242880"
+
+      - name: Synchronize deployment files
+        run: |
+          set -euo pipefail
+          remote="${VPS_USER}@${VPS_HOST}"
+          ssh_args="ssh -i $HOME/.ssh/id_ed25519 -p $SSH_PORT"
+          ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" \
+            "mkdir -p '$DEPLOY_ROOT/_staging/infrastructure' '$DEPLOY_ROOT/_staging/scripts'"
+          rsync -az --delete --exclude '.env' --exclude 'traefik/dynamic/routes.yml' -e "$ssh_args" \
+            infrastructure/ "${remote}:${DEPLOY_ROOT}/_staging/infrastructure/"
+          rsync -az --delete -e "$ssh_args" scripts/ "${remote}:${DEPLOY_ROOT}/_staging/scripts/"
+          ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" "set -e
+            rsync -a '$DEPLOY_ROOT/_staging/' '$DEPLOY_ROOT/'
+            chmod +x '$DEPLOY_ROOT'/scripts/*.sh '$DEPLOY_ROOT'/infrastructure/vps/*.sh
+            docker network inspect smartchain-edge >/dev/null 2>&1 || docker network create smartchain-edge
+            docker network inspect smartchain-data >/dev/null 2>&1 || docker network create smartchain-data
+            docker network inspect smartchain-staging-data >/dev/null 2>&1 || docker network create smartchain-staging-data
+            bash '$DEPLOY_ROOT/scripts/switch-domain.sh'"
+
+      - name: Start staging data layer
+        if: inputs.target == 'staging'
+        run: |
+          remote="${VPS_USER}@${VPS_HOST}"
+          ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" "set -e
+            test -s '$DEPLOY_ROOT/.env.staging'
+            docker compose -p smartchain-staging-data \
+              -f '$DEPLOY_ROOT/infrastructure/docker/docker-compose.staging-data.yml' \
+              --env-file '$DEPLOY_ROOT/.env.staging' up -d --wait --wait-timeout 90"
+
+      - name: Back up PostgreSQL
+        run: |
+          set -euo pipefail
+          remote="${VPS_USER}@${VPS_HOST}"
+          if [ "$TARGET" = staging ]; then
+            env_file="$DEPLOY_ROOT/.env.staging"
+            network=smartchain-staging-data
+            backup_dir=/var/backups/smartchain/staging
+          else
+            env_file="$DEPLOY_ROOT/.env"
+            network=smartchain-data
+            backup_dir=/var/backups/smartchain/production
+          fi
+          ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" \
+            "ENV_FILE='$env_file' DATA_NETWORK='$network' BACKUP_DIR='$backup_dir' bash '$DEPLOY_ROOT/scripts/backup-db.sh' '$VERSION'"
+
+      # Prisma is still a scaffold in SmartChain. Add a signed migrator image here
+      # when prisma/client and the first reviewed migration are committed.
+      - name: Deploy applications
+        env:
+          IMAGE_API: ${{ fromJSON(inputs.images).api }}
+          IMAGE_WORKER: ${{ fromJSON(inputs.images).worker }}
+          IMAGE_MOCK3PL: ${{ fromJSON(inputs.images).mock3pl }}
+        run: |
+          set -euo pipefail
+          remote="${VPS_USER}@${VPS_HOST}"
+          script=deploy.sh
+          [ "$TARGET" = production ] || script=deploy-staging.sh
+          ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" "set -e
+            cd '$DEPLOY_ROOT'
+            export IMAGE_API='$IMAGE_API' IMAGE_WORKER='$IMAGE_WORKER' IMAGE_MOCK3PL='$IMAGE_MOCK3PL'
+            export GIT_SHA='$GIT_SHA'
+            bash 'scripts/$script' '$VERSION'"

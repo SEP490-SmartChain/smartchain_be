@@ -12,6 +12,7 @@ import { WorkerModule } from './app/worker.module';
 
 async function bootstrap() {
   const app = await NestFactory.createApplicationContext(WorkerModule);
+  app.enableShutdownHooks();
   await app.init();
   Logger.log('🛠️  SmartChain worker started — consuming BullMQ jobs');
 }

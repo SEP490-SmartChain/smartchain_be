@@ -1,0 +1,46 @@
+import Joi from 'joi';
+
+const requiredInProduction = Joi.when('NODE_ENV', {
+  is: 'production',
+  then: Joi.string().required(),
+  otherwise: Joi.string().allow('').optional(),
+});
+
+const secretRequiredInProduction = Joi.when('NODE_ENV', {
+  is: 'production',
+  then: Joi.string().min(32).required(),
+  otherwise: Joi.string().min(16).optional(),
+});
+
+/** Fail fast and report every invalid environment variable in one startup error. */
+export const environmentSchema = Joi.object({
+  NODE_ENV: Joi.string()
+    .valid('development', 'test', 'staging', 'production')
+    .default('development'),
+  PORT: Joi.number().port().default(3000),
+  LOG_LEVEL: Joi.string()
+    .valid('fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent')
+    .default('info'),
+  SWAGGER_ENABLED: Joi.boolean().truthy('true').falsy('false').default(true),
+  DATABASE_URL: requiredInProduction,
+  DIRECT_DATABASE_URL: requiredInProduction,
+  REDIS_URL: requiredInProduction,
+  MONGO_URL: requiredInProduction,
+  JWT_ACCESS_SECRET: secretRequiredInProduction,
+  JWT_REFRESH_SECRET: secretRequiredInProduction,
+  CREDENTIAL_ENCRYPTION_KEY: Joi.when('NODE_ENV', {
+    is: 'production',
+    then: Joi.string().hex().length(64).required(),
+    otherwise: Joi.string().hex().length(64).allow('').optional(),
+  }),
+  S3_ENDPOINT: requiredInProduction,
+  S3_REGION: requiredInProduction,
+  S3_BUCKET: requiredInProduction,
+  S3_ACCESS_KEY: requiredInProduction,
+  S3_SECRET_KEY: requiredInProduction,
+}).unknown(true);
+
+export const environmentValidationOptions = {
+  abortEarly: false,
+  allowUnknown: true,
+} as const;

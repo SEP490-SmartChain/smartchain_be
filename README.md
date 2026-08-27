@@ -1,244 +1,290 @@
-# SmartChain
+# SmartChain Backend
 
-Nền tảng điều phối kho vận và quản trị quy tắc động — Logistics Orchestrator SaaS.
-Monorepo Nx, kiến trúc Modular Monolith, hàng đợi BullMQ.
+SmartChain là nền tảng SaaS đa tenant điều phối kho vận, tự động chọn kho và hãng vận chuyển,
+theo dõi giao nhận, đối soát cước và tích hợp ERP/WMS/3PL. Backend được tổ chức dưới dạng Nx
+monorepo theo kiến trúc Modular Monolith: một codebase, các package nghiệp vụ có ranh giới phụ
+thuộc được kiểm tra tự động, và hai tiến trình production độc lập là `api` và `worker`.
 
-> Repo này bắt nguồn từ `nrwl/nestjs-template`. Trước khi commit đầu tiên, nhớ
-> trỏ lại remote: `git remote set-url origin <repo-cua-nhom>`.
+> [!IMPORTANT]
+> [`docs/CODE-CONVENTIONS.md`](docs/CODE-CONVENTIONS.md) là nguồn sự thật đầy đủ về quy ước code.
+> README này chỉ cung cấp overview và bản tóm tắt để onboarding; khi có khác biệt, phải tuân theo
+> Code Conventions và cấu hình kiểm tra trong repository.
 
----
+> [!NOTE]
+> Repository hiện đã có khung kiến trúc, API foundation và hạ tầng CI/CD. Nhiều package nghiệp vụ
+> vẫn ở mức scaffold; Prisma schema/client/migration runtime chưa hoàn chỉnh nên migration tự động
+> đang bị chặn có chủ đích.
 
-## Tài liệu nội bộ
+## 1. Tổng quan hệ thống
 
-| Tài liệu                                                       | Dành cho                                                         |
-| -------------------------------------------------------------- | ---------------------------------------------------------------- |
-| [`docs/DEVELOPMENT-WORKFLOW.md`](docs/DEVELOPMENT-WORKFLOW.md) | Quy trình code, đặt tên nhánh, commit, PR, staging và production |
-| [`AGENTS.md`](AGENTS.md)                                       | Quy tắc bắt buộc cho AI agent và quality gate                    |
-| README trong từng `apps/` và `packages/`                       | Trách nhiệm, public API và ranh giới của từng module             |
+| Thuộc tính            | Mô tả                                                                |
+| --------------------- | -------------------------------------------------------------------- |
+| Kiến trúc             | Modular Monolith trên Nx, dependency graph phải là DAG               |
+| Quy mô workspace      | 18 Nx projects: 4 application projects và 14 libraries               |
+| Runtime production    | `api` và `worker`                                                    |
+| Runtime staging/dev   | `api`, `worker`, `mock3pl`; có thể bật thêm `n8n` cho demo           |
+| Dữ liệu giao dịch     | PostgreSQL; thiết kế multi-tenant dùng Row-Level Security            |
+| Queue/cache           | Redis; BullMQ là hàng đợi tác vụ bất đồng bộ theo kiến trúc mục tiêu |
+| Log tích hợp          | MongoDB chỉ chứa audit trail và payload/log append-only              |
+| Object storage        | S3-compatible storage; local dùng MinIO                              |
+| Edge proxy            | Traefik; chỉ route production API và staging API                     |
+| Triển khai            | Docker Compose trên VPS, image GHCR dùng immutable digest            |
+| Supply-chain security | Cosign, SBOM, provenance và Trivy                                    |
 
-Thành viên mới phải đọc Development Workflow trước khi tạo nhánh đầu tiên. README gốc này
-giữ thông tin tổng quan và cách chạy dự án; quy trình làm việc chi tiết chỉ duy trì ở tài liệu
-nội bộ để tránh hai bản hướng dẫn bị lệch nhau.
+### Luồng runtime mục tiêu
 
----
+```mermaid
+flowchart LR
+    Client[ERP / WMS / Admin / Partner] -->|HTTPS| Edge[Traefik]
+    Edge --> API[API :3000]
 
-## Checkout và tạo nhánh
+    API -->|transaction + outbox| Postgres[(PostgreSQL)]
+    API -->|enqueue| Redis[(Redis / BullMQ)]
+    Redis -->|consume| Worker[Worker]
 
-Tạo nhánh công việc mới từ `main`:
+    Worker --> Postgres
+    Worker -->|carrier API| Carrier[3PL providers]
+    Worker --> S3[(S3-compatible storage)]
+    API --> Mongo[(MongoDB logs)]
+    Worker --> Mongo
 
-```bash
-git fetch origin
-git switch main
-git pull --ff-only origin main
-git switch -c feat/SC-142-order-allocation
+    Worker -. staging / dev .-> Mock3PL[Mock 3PL :3100]
 ```
 
-Checkout nhánh đã tồn tại trên remote:
+PostgreSQL, Redis, MongoDB, S3 và Traefik là infrastructure dependencies. Chúng không trở thành
+package nghiệp vụ và không làm thay đổi Package Diagram. API không gọi 3PL trong request path;
+`worker` là tiến trình duy nhất thực hiện lời gọi carrier và không mở HTTP server.
 
-```bash
-git fetch origin
-git switch --track origin/feat/SC-142-order-allocation
-```
+## 2. Thành phần runtime
 
-Nếu nhánh đã có ở local, chỉ dùng `git switch feat/SC-142-order-allocation`. Tên nhánh theo
-`<type>/<ticket>-<slug>` hoặc `<type>/<slug>`; type cho phép gồm `feat`, `fix`, `hotfix`,
-`refactor`, `perf`, `test`, `docs`, `ci`, `chore`. Chi tiết và ví dụ nằm trong
-[`docs/DEVELOPMENT-WORKFLOW.md`](docs/DEVELOPMENT-WORKFLOW.md).
+| Project   | Vai trò theo kiến trúc                                                  | Môi trường       | HTTP  |
+| --------- | ----------------------------------------------------------------------- | ---------------- | ----- |
+| `api`     | REST API, validation, auth/RBAC, tenant context, transaction và enqueue | dev/staging/prod | 3000  |
+| `worker`  | Xử lý job, allocation, rating, dispatch, tracking, reconciliation       | dev/staging/prod | Không |
+| `mock3pl` | Giả lập carrier và fault injection                                      | dev/staging      | 3100  |
+| `api-e2e` | Test harness cho API                                                    | test/CI          | Không |
 
-### Kiểm tra nhánh chưa tin cậy trước khi chạy code
+Production chỉ triển khai `api + worker`. `mock3pl` không phải production service và không được
+Traefik publish ra Internet.
 
-Với nhánh của thành viên trong team, mở PR trên GitHub và xem tab **Files changed** trước.
-Chú ý các thay đổi ở `package.json`, lockfile, `.npmrc`, `.husky/`, `scripts/`, workflow và
-Docker. Lần cài đầu có thể chặn lifecycle script (`preinstall`, `install`, `postinstall`,
-`prepare`) bằng:
+## 3. Công nghệ sử dụng
 
-```bash
-npm ci --ignore-scripts --no-audit --no-fund
-```
+| Nhóm                 | Công nghệ                                                         |
+| -------------------- | ----------------------------------------------------------------- |
+| Runtime              | Node.js 22, TypeScript 6                                          |
+| Framework            | NestJS 11, Express adapter                                        |
+| Monorepo/build       | Nx 23, tsdown                                                     |
+| Validation/config    | class-validator, class-transformer, Joi                           |
+| Logging/API docs     | Pino, nestjs-pino, OpenAPI/Swagger                                |
+| Test/quality         | Jest 30, ESLint 9, Prettier 3, Husky, lint-staged                 |
+| Local infrastructure | Docker Compose, PostgreSQL 15, Redis 7, MongoDB 6, MinIO, Mailpit |
+| Production edge      | Traefik 3.7.1                                                     |
+| CI/CD                | GitHub Actions, GHCR, Cosign, SBOM, provenance, Trivy, Zizmor     |
 
-Lệnh này **chưa đủ để bảo vệ khi chạy code**. ESLint/Jest/Nx config và test vẫn là JavaScript;
-`npm run <tên>` còn tự gọi `pre<tên>` và `post<tên>` nếu chúng tồn tại. Quy trình đơn giản:
-
-1. Nhánh của team: xem **Files changed**, đợi CI xanh, rồi mới chạy local.
-2. Nhánh lạ hoặc PR đáng ngờ: không chạy trên máy cá nhân; để CI hoặc container/VM dùng một
-   lần chạy, không cấp `.env`, SSH agent, token, cloud credential hay Docker socket.
-3. Không dùng `sudo npm ...`, `--no-verify` hoặc chạy script chưa hiểu tác dụng.
-
-Sau khi nhánh đã được review và tin cậy, cài đầy đủ để Husky/dependency setup đúng rồi chạy:
-
-```bash
-npm ci
-npm run check:local
-```
-
----
-
-## Bắt đầu
-
-```bash
-# 1. Cài dependency (cấu trúc 3 app + 14 lib đã có sẵn trong repo)
-npm ci
-
-# 2. Hạ tầng
-cp .env.example .env
-docker compose up -d
-
-# 3. Prisma + RLS
-npx prisma migrate dev --name init --schema=packages/db/prisma/schema.prisma
-psql "$DIRECT_DATABASE_URL" -f scripts/sql/00-rls-bootstrap.sql
-
-# 4. Kiểm tra
-npx nx graph
-npx nx run-many -t lint
-```
-
----
-
-## Cấu trúc
+## 4. Cấu trúc repository
 
 ```text
-smartchain_be/                      # Nx monorepo — 3 app + 14 lib
-├── apps/                           # Nx tag: type:app  (app KHÔNG import app)
-│   ├── api/                        # [01] scope:api    — HTTP đồng bộ: JWT, RBAC, validate DTO,
-│   │                               #                     set RLS context, ghi DB + outbox, đẩy job.
-│   │                               #                     KHÔNG gọi 3PL trong đường đi của request.
-│   ├── worker/                     # [02] scope:worker — BullMQ consumer. Allocation, rating, dispatch,
-│   │                               #                     retry/circuit breaker/fallback, tracking,
-│   │                               #                     đối soát, fan-out. DUY NHẤT được gọi API 3PL.
-│   ├── mock3pl/                    #      scope:mock   — giả lập 3PL có fault injection (dev/test)
-│   └── api-e2e/                    #      e2e smoke test cho apps/api
-└── packages/
-    ├── iam/                        # [03] type:feature — tenant, user, role, RBAC, session, super admin
-    ├── catalog/                    # [04] type:feature — kho logic, SKU, carrier, rate card, BYOA credential
-    ├── inventory/                  # [05] type:feature — tồn kho đa điểm, giữ chỗ nguyên tử, sổ cái
-    ├── rules/                      # [06] type:feature — rule engine JSON, version/rollback, simulator
-    ├── rating/                     # [07] type:feature — chargeable weight + rating engine nội bộ
-    ├── orders/                     # [08] type:feature — ingest đơn, import Excel, idempotency
-    ├── allocation/                 # [09] type:feature — chọn kho, tách đơn con, phân bổ COD
-    ├── dispatch/                   # [10] type:feature — tạo vận đơn 3PL, retry/CB/fallback, redispatch
-    ├── tracking/                   # [11] type:feature — webhook 3PL, chuẩn hoá trạng thái, SLA alert
-    ├── fanout/                     # [12] type:feature — phát domain event ra subscriber (ERP, n8n, notify)
-    ├── reconciliation/             # [13] type:feature — đối soát cước, dispute, xuất báo cáo
-    ├── platform/                   # [14] type:feature — dashboard, audit trail, log lỗi tích hợp
-    ├── db/                         # [15] type:infra   — Prisma + PostgreSQL RLS + outbox, Mongoose
-    └── shared/                     # [16] type:infra   — DTO, enum, domain event, error, port (đáy DAG)
+smartchain_be/
+├── apps/
+│   ├── api/                  # HTTP composition root
+│   ├── worker/               # Background composition root, không có HTTP server
+│   ├── mock3pl/              # Carrier simulator cho dev/staging
+│   └── api-e2e/              # API end-to-end tests
+├── packages/
+│   ├── iam/                  # Tenant, user, RBAC, session, platform admin
+│   ├── catalog/              # Warehouse, SKU, carrier, rate card, credential
+│   ├── inventory/            # Multi-location stock, reservation, ledger
+│   ├── rules/                # Rule engine, versioning, rollback, simulator
+│   ├── rating/               # Chargeable weight và internal rating
+│   ├── orders/               # Order ingestion, import, idempotency
+│   ├── allocation/           # Warehouse selection, split order, COD allocation
+│   ├── dispatch/             # 3PL dispatch, retry, circuit breaker, fallback
+│   ├── tracking/             # Carrier webhook, normalized status, SLA
+│   ├── fanout/               # Domain event delivery tới subscriber bên ngoài
+│   ├── reconciliation/       # Carrier settlement và dispute
+│   ├── platform/             # Dashboard, audit và integration log
+│   ├── db/                   # Persistence, transaction, outbox và RLS foundation
+│   └── shared/               # DTO, event, error, primitive và port dùng chung
+├── infrastructure/
+│   ├── docker/               # Local, data, staging, production và Traefik Compose
+│   ├── traefik/              # Dynamic router template
+│   └── vps/                  # VPS bootstrap và environment templates
+├── scripts/                  # Quality gate, deploy, rollback, backup, image verify
+├── docs/                     # Convention, workflow và production runbook
+└── .github/workflows/        # CI, build/sign và staging/production deployment
 ```
 
-Cấu trúc này ánh xạ 1-1 với **BE Package Diagram (Figure 3)**, Report 4 – SDD mục 1.2.2.
-Mỗi thư mục có `README.md` ghi trách nhiệm và Nx tag của package đó.
+### Nhóm package
 
-`api` và `worker` dùng chung toàn bộ `packages/` — đó là lý do chọn monorepo.
-Hai tiến trình, một codebase, không đồng bộ tay.
+| Nhóm                   | Package                                                |
+| ---------------------- | ------------------------------------------------------ |
+| Foundation             | `shared`, `db`                                         |
+| Identity/master data   | `iam`, `catalog`                                       |
+| Order planning         | `inventory`, `rules`, `rating`, `orders`, `allocation` |
+| Fulfillment            | `dispatch`, `tracking`                                 |
+| Integration/operations | `fanout`, `reconciliation`, `platform`                 |
 
----
+### Ranh giới kiến trúc
 
-## Ranh giới module
+- `apps/*` chỉ là composition root: bootstrap, transport, module wiring và runtime config.
+- Nghiệp vụ nằm trong `packages/*`; app không được import app khác.
+- Mỗi package chỉ public API qua `src/index.ts`; import chéo bằng `@smartchain/<scope>`.
+- `shared` là đáy DAG; không phụ thuộc ngược vào feature package.
+- `db` sở hữu persistence primitive nhưng không chứa quyết định nghiệp vụ.
+- Module giao tiếp qua public service/port hoặc domain event, không deep-import vào `src/lib` của
+  package khác.
+- `@nx/enforce-module-boundaries` trong `eslint.config.mjs` làm CI fail khi import sai chiều.
 
-`eslint.config.mjs` khai báo `depConstraints` cho từng lib. Đồ thị phụ thuộc phải
-là DAG, và ESLint fail build nếu import sai chiều.
+## 5. Quy ước code bắt buộc
 
-Kiểm chứng trong 30 giây — thêm vào `packages/iam/src/lib/services/iam.service.ts`:
+Trước khi sửa code, phải đọc toàn bộ [`AGENTS.md`](AGENTS.md),
+[`docs/CODE-CONVENTIONS.md`](docs/CODE-CONVENTIONS.md), README của project liên quan và code/test
+lân cận. Không làm yếu TypeScript, ESLint, test hoặc CI để vượt quality gate.
 
-```ts
-import { DispatchService } from '@smartchain/dispatch';
+### Tra cứu nhanh
+
+| Khu vực           | Quy tắc cốt lõi                                                                 |
+| ----------------- | ------------------------------------------------------------------------------- |
+| File/thư mục      | `kebab-case`                                                                    |
+| Class/type/enum   | `PascalCase`                                                                    |
+| Biến/hàm/property | `camelCase`                                                                     |
+| Hằng số bất biến  | `UPPER_SNAKE_CASE`                                                              |
+| Boolean           | Bắt đầu bằng `is`, `has`, `can`, `should` hoặc `contains`                       |
+| Đơn vị            | Ghi trong tên: `weightG`, `durationMs`, `amountMinor`, `expiresAt`              |
+| TypeScript        | Strict; production không dùng `any`, `@ts-ignore` hoặc floating Promise         |
+| NestJS            | Controller mỏng; service/use case sở hữu orchestration; dependency qua DI       |
+| API               | DTO ở boundary; controller trả payload thuần, không tự bọc response envelope    |
+| Error             | Typed error với code ổn định dạng `<DOMAIN>.<REASON>`                           |
+| Multi-tenancy     | Tenant lấy từ identity; query, cache key, job và event luôn mang tenant context |
+| Database          | Không `db push` ở staging/prod; migration theo expand/contract                  |
+| Queue/webhook     | At-least-once nên consumer/mutation phải idempotent                             |
+| Security          | Không commit secret; không log token, credential hoặc PII chưa mask             |
+| Test              | Bao phủ happy path, boundary, expected error và side effect quan trọng          |
+
+### Hợp đồng phản hồi API
+
+Mọi JSON endpoint dùng một envelope thống nhất:
+
+```text
+Success: { success: true,  data,  meta: { timestamp, path, requestId } }
+Error:   { success: false, error: { code, message, statusCode, details? }, meta }
 ```
 
-rồi `npx nx lint iam`. **Phải** báo lỗi. Nếu không, kiểm tra xem còn sót luật
-catch-all `{ sourceTag: '*', onlyDependOnLibsWithTags: ['*'] }` không — chính nó
-vô hiệu hoá mọi ràng buộc phía trên.
+`TransformInterceptor` chỉ dựng success envelope; `HttpExceptionFilter` chỉ dựng error envelope.
+Controller, service và adapter không tự trả `{ success: ... }`. Xem contract, HTTP mapping và ví
+dụ đầy đủ tại [Code Conventions §7](docs/CODE-CONVENTIONS.md#7-api-contract).
 
-Đây là câu trả lời cho _"Modular Monolith thì khác gì monolith thường?"_
+### Tiêu chí hoàn tất tối thiểu
 
----
+- Thay đổi đúng phạm vi và giữ nguyên Nx/tenant/security boundaries.
+- Hành vi mới hoặc bug fix có scenario test phù hợp.
+- API/event/schema/environment/deployment docs được cập nhật khi bị ảnh hưởng.
+- Không có secret, PII, dead code, skipped test hoặc quality rule bị làm yếu.
+- `npm run check:local` và `git diff --check` đều xanh.
 
-## Lệnh hay dùng
+## 6. Chạy local
 
-| Lệnh                                  | Việc                        |
-| ------------------------------------- | --------------------------- |
-| `npx nx graph`                        | Xem đồ thị phụ thuộc        |
-| `npx nx serve api`                    | Chạy API ở chế độ watch     |
-| `npx nx serve worker`                 | Chạy worker                 |
-| `npx nx affected -t lint test build`  | Chỉ chạy trên phần thay đổi |
-| `npx nx run-many -t test`             | Test toàn bộ                |
-| `docker compose --profile app up -d`  | + api, worker, mock3pl      |
-| `docker compose --profile demo up -d` | + n8n (control plane)       |
+### Yêu cầu
 
----
+- Node.js 22 và npm.
+- Docker Engine cùng Docker Compose plugin.
+- Git.
 
-## CI/CD
+### Khởi tạo
 
-| Workflow                  | Kích hoạt       | Việc                                                                     |
-| ------------------------- | --------------- | ------------------------------------------------------------------------ |
-| `ci.yml`                  | pull request    | Quality gate + lint PR title/workflow + dependency audit + security scan |
-| `cd.yml`                  | push `main`     | Quality gate → build 3 image một lần → deploy staging                    |
-| `cd-production.yml`       | push `prod`     | Xác minh commit đã staging xanh → promote đúng artifact lên production   |
-| `reusable-node-ci.yml`    | `workflow_call` | Lint, typecheck, test, build. Có Postgres + Redis service                |
-| `reusable-docker.yml`     | `workflow_call` | Build + push GHCR + SBOM + smoke test + Trivy image                      |
-| `reusable-vps-deploy.yml` | `workflow_call` | Deploy VPS và health-check đúng GitHub Environment                       |
+```bash
+npm ci
+cp .env.example .env
+docker compose -f infrastructure/docker/docker-compose.yml up -d --wait
+npm exec nx -- serve api
+```
 
-Tạo hai GitHub Environments: `staging` và `production`. Mỗi environment phải có bộ secret
-độc lập: `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY`, `GHCR_USERNAME`, `GHCR_PAT` (scope
-`read:packages`) và `HEALTH_URL`. Bật required reviewer cho `production` nếu GitHub plan
-hỗ trợ.
+API chạy tại `http://localhost:3000/api`, health check tại
+`http://localhost:3000/api/health`, Swagger UI tại `http://localhost:3000/docs` khi
+`SWAGGER_ENABLED=true`.
 
-Environment variables dùng chung tên nhưng được khai riêng cho từng môi trường:
-`DEPLOY_ROOT=/srv/smartchain` và `VPS_SSH_PORT=22`.
+### Docker Compose profiles
 
-Luồng branch là `feat/* → PR → main → staging`, sau khi xác nhận staging thì fast-forward
-commit đó sang `prod → production`. Production không build lại; workflow kiểm tra commit đã
-có trong `main`, staging của chính SHA đó đã xanh và đủ ba image immutable trước khi deploy.
+| Lệnh                                                                                     | Thành phần                                 |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `docker compose -f infrastructure/docker/docker-compose.yml up -d`                       | PostgreSQL, Redis, MongoDB, MinIO, Mailpit |
+| `docker compose -f infrastructure/docker/docker-compose.yml --profile app up -d --build` | Hạ tầng + API + worker + mock3pl           |
+| `docker compose -f infrastructure/docker/docker-compose.yml --profile demo up -d`        | Hạ tầng + n8n                              |
+| `docker compose -f infrastructure/docker/docker-compose.yml --profile all up -d --build` | Toàn bộ local stack                        |
 
-Trên VPS, provision `docker-compose.staging.yml`, `docker-compose.prod.yml`, `.env.staging`
-và `.env.production` vào `/srv/smartchain`. Hai env file phải trỏ tới database/Redis/Mongo,
-bucket và domain riêng. Workflow dùng Compose project `smartchain-staging` và
-`smartchain-production` để hai stack không ghi đè nhau. Mặc định API dùng port `3001` ở
-staging và `3000` ở production; mock 3PL dùng `3101` và `3100`.
+Không commit `.env`. Khi thêm hoặc đổi biến môi trường, cập nhật `.env.example` và environment
+template liên quan trong cùng PR.
 
-### Quy ước commit
+## 7. Lệnh thường dùng
 
-Commit và tiêu đề PR dùng `type(scope): mô tả`. Type hợp lệ: `feat`, `fix`, `docs`,
-`perf`, `refactor`, `test`, `build`, `ci`, `chore`, `revert`. Scope là tùy chọn;
-ví dụ `feat(orders): add allocation endpoint` hoặc `docs: update deployment guide`.
+| Lệnh                                         | Mục đích                                 |
+| -------------------------------------------- | ---------------------------------------- |
+| `npm exec nx -- show projects`               | Liệt kê Nx projects                      |
+| `npm exec nx -- graph`                       | Xem dependency graph                     |
+| `npm exec nx -- serve api`                   | Chạy API ở chế độ watch                  |
+| `npm exec nx -- serve worker`                | Chạy worker                              |
+| `npm exec nx -- serve mock3pl`               | Chạy carrier simulator                   |
+| `npm exec nx -- affected -t lint test build` | Kiểm tra project bị ảnh hưởng            |
+| `npm exec nx -- run-many -t lint test build` | Kiểm tra toàn workspace                  |
+| `npm run format:check`                       | Kiểm tra Prettier                        |
+| `npm run check:local`                        | Format + lint + typecheck + test + build |
+| `git diff --check`                           | Kiểm tra whitespace/error trong diff     |
 
-Husky chạy `lint-staged` và `npm run check:local` trước commit, kiểm tra lại quality gate
-trước push, đồng thời từ chối commit message sai định dạng. Không dùng `--no-verify` để
-bỏ qua lỗi; sửa lỗi rồi commit lại.
+Nếu sửa shell, workflow hoặc Compose, chạy thêm các kiểm tra trong job `Shell · Compose` của
+`.github/workflows/ci.yml`.
 
-**Đã cắt có chủ đích** so với template CI/CD gốc: reproducible build verification,
-multi-arch arm64, cosign signing, release-please và matrix Node 22/24.
-Lý do và câu trả lời cho hội đồng: xem `docs/` hoặc SRS Mục 2.
+## 8. Quy trình phát triển
 
----
+```text
+feature/fix branch -> pull request -> main -> staging
+                                             |
+                                             +-> fast-forward same SHA -> prod -> production
+```
 
-## Ba cái bẫy sẽ mất nhiều giờ nếu không biết trước
+- Nhánh công việc tạo từ `main`, đặt theo `<type>/<ticket>-<slug>` hoặc `<type>/<slug>`.
+- Commit và PR title dùng Conventional Commits: `type(scope): mô tả`.
+- Không push trực tiếp vào `main` hoặc `prod`; không dùng `--no-verify`.
+- `main` tự deploy staging; `prod` chỉ fast-forward tới đúng SHA đã chạy staging thành công.
+- Chi tiết checkout an toàn, PR, hotfix và promotion nằm trong
+  [`docs/DEVELOPMENT-WORKFLOW.md`](docs/DEVELOPMENT-WORKFLOW.md).
 
-**RLS không áp dụng cho superuser và cho chủ sở hữu bảng.** Nếu ứng dụng kết nối
-bằng chính role đã tạo bảng, bạn sẽ viết đủ policy, test thấy chạy ngon, mà RLS
-chưa từng có hiệu lực. `scripts/sql/00-rls-bootstrap.sql` tạo role `app_user`
-riêng và bật `FORCE ROW LEVEL SECURITY`. `DATABASE_URL` phải dùng role đó;
-`DIRECT_DATABASE_URL` (role owner) chỉ dành cho migration.
+## 9. CI/CD và production
 
-**`set_config(..., false)` làm rò dữ liệu giữa các request.** Tham số thứ ba là
-phạm vi: `true` = chỉ trong transaction, `false` = dính vào connection. Với
-connection pool, `false` nghĩa là request sau dùng lại connection sẽ thừa hưởng
-`tenant_id` của request trước. Lỗi này chỉ lộ ra khi có tải.
+| Workflow                  | Trách nhiệm                                                              |
+| ------------------------- | ------------------------------------------------------------------------ |
+| `ci.yml`                  | Nx quality gate, dependency/security scan, workflow/shell/Compose checks |
+| `reusable-docker.yml`     | Build `api`, `worker`, `mock3pl`; smoke, SBOM, provenance và ký Cosign   |
+| `cd.yml`                  | Build một lần và deploy đúng artifact đó lên staging                     |
+| `cd-production.yml`       | Xác minh staging evidence và promote cùng immutable digest               |
+| `reusable-vps-deploy.yml` | Verify image, đồng bộ infra, backup, deploy và rollback                  |
+| `bootstrap-vps.yml`       | Bootstrap `/srv/smartchain` và Docker networks                           |
 
-**Chỉ mục phức hợp phải bắt đầu bằng `tenant_id`.** RLS thêm điều kiện lọc theo
-`tenant_id` vào mọi truy vấn. Chỉ mục không mở đầu bằng cột đó sẽ khiến Postgres
-quét toàn bảng, và bạn sẽ kết luận sai rằng "RLS làm chậm hệ thống".
+Production có các đặc điểm bắt buộc:
 
----
+- Chỉ chạy `api + worker`; `mock3pl` chỉ dùng ở staging/dev.
+- Traefik dùng file provider, chỉ route hai API và không mount Docker socket.
+- PostgreSQL, Redis và MongoDB chạy trong data stack sống lâu hơn application deployment.
+- Application images được deploy bằng immutable digest sau khi xác minh Cosign và SBOM.
+- Backup PostgreSQL/MongoDB chạy trước application replacement.
+- Worker vẫn là background process; không thêm HTTP server chỉ để health check.
 
-## Checklist ngày đầu
+Runbook đầy đủ: [`docs/SETUP-PRODUCTION-VPS.md`](docs/SETUP-PRODUCTION-VPS.md). Cấu hình GitHub
+Environments và artifact promotion: [`.github/workflows/README.md`](.github/workflows/README.md).
 
-- [ ] `npx nx graph` hiện đủ 3 app + 14 lib
-- [ ] `npx nx run-many -t lint` xanh
-- [ ] Thử import sai chiều → ESLint **phải** báo lỗi
-- [ ] `docker compose up -d` — cả 5 service healthy
-- [ ] `npx prisma migrate dev` chạy được
-- [ ] Chạy `00-rls-bootstrap.sql`; truy vấn không set context trả về **0 dòng**
-- [ ] Pin digest base image trong `docker/Dockerfile.node`
-      (`docker buildx imagetools inspect node:22-alpine --format '{{.Manifest.Digest}}'`)
-- [ ] PR đầu tiên, CI xanh
-- [ ] `docker compose --profile demo up -d` → n8n mở được ở `localhost:5678`
-- [ ] Tắt n8n, xác nhận không có gì gãy (bài kiểm tra ranh giới control plane)
+### Giới hạn migration hiện tại
+
+Không chạy `npx prisma`, `prisma migrate deploy`, `db push` hoặc migration từ API/worker cho tới
+khi project có Prisma schema/runtime và migration executable đã được review. Khi database
+implementation sẵn sàng, phải thêm migrator image riêng, ký/xác minh như application image và chạy
+sau backup nhưng trước application replacement.
+
+## 10. Tài liệu
+
+| Tài liệu                                                       | Nội dung                                                          |
+| -------------------------------------------------------------- | ----------------------------------------------------------------- |
+| [`docs/CODE-CONVENTIONS.md`](docs/CODE-CONVENTIONS.md)         | Nguồn sự thật về architecture, code, API, security và test        |
+| [`docs/DEVELOPMENT-WORKFLOW.md`](docs/DEVELOPMENT-WORKFLOW.md) | Branch, commit, PR, staging, production và hotfix                 |
+| [`docs/SETUP-PRODUCTION-VPS.md`](docs/SETUP-PRODUCTION-VPS.md) | VPS, Traefik, data stack, backup, deploy và migration gate        |
+| [`.github/workflows/README.md`](.github/workflows/README.md)   | CI/CD, GitHub Environments, secrets và artifact promotion         |
+| [`db.md`](db.md)                                               | Data dictionary/thiết kế DB; không thay thế schema hoặc migration |
+| `apps/*/README.md`, `packages/*/README.md`                     | Trách nhiệm, Nx tags và ranh giới của từng project                |

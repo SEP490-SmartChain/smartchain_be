@@ -19,6 +19,8 @@ export default defineConfig({
   tsconfig: join(here, 'tsconfig.app.json'),
   sourcemap: true,
   clean: true,
-  // node_modules deps are externalized by default; nothing to inline for a Nest server.
+  // Runtime packages declared in apps/api/package.json stay external. Pino
+  // transports spawn worker files from their package directory, so they must
+  // not be folded into the single server artifact.
   dts: false,
 });

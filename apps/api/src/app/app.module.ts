@@ -1,4 +1,7 @@
 import { Module } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
+import { LoggerModule } from 'nestjs-pino';
 
 import { AllocationModule } from '@smartchain/allocation';
 import { CatalogModule } from '@smartchain/catalog';
@@ -15,6 +18,13 @@ import { RulesModule } from '@smartchain/rules';
 import { TrackingModule } from '@smartchain/tracking';
 
 import { HealthController } from './health.controller';
+import { HttpExceptionFilter } from './common/http/http-exception.filter';
+import { TransformInterceptor } from './common/http/transform.interceptor';
+import {
+  environmentSchema,
+  environmentValidationOptions,
+} from './config/environment.schema';
+import { createLoggerParams } from './config/logger.config';
 
 /**
  * apps/api — composition root đồng bộ.
@@ -25,6 +35,15 @@ import { HealthController } from './health.controller';
  */
 @Module({
   imports: [
+    ConfigModule.forRoot({
+      isGlobal: true,
+      validationSchema: environmentSchema,
+      validationOptions: environmentValidationOptions,
+    }),
+    LoggerModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: createLoggerParams,
+    }),
     DbModule,
     IamModule,
     CatalogModule,
@@ -40,6 +59,15 @@ import { HealthController } from './health.controller';
     PlatformModule,
   ],
   controllers: [HealthController],
-  providers: [],
+  providers: [
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: TransformInterceptor,
+    },
+    {
+      provide: APP_FILTER,
+      useClass: HttpExceptionFilter,
+    },
+  ],
 })
 export class AppModule {}

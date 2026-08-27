@@ -88,10 +88,11 @@ lúc cài đặt, không bảo vệ khỏi code độc hại trong test, linter 
 
 Trước khi code:
 
-1. Đọc README của app/package sẽ sửa.
-2. Kiểm tra dependency graph và ranh giới module liên quan.
-3. Xác định thay đổi có ảnh hưởng schema, biến môi trường, API contract hoặc deploy không.
-4. Chia PR nếu thay đổi gồm nhiều mục tiêu không phụ thuộc nhau.
+1. Đọc toàn bộ `AGENTS.md` và `docs/CODE-CONVENTIONS.md`.
+2. Đọc README của app/package sẽ sửa.
+3. Kiểm tra dependency graph và ranh giới module liên quan.
+4. Xác định thay đổi có ảnh hưởng schema, biến môi trường, API contract hoặc deploy không.
+5. Chia PR nếu thay đổi gồm nhiều mục tiêu không phụ thuộc nhau.
 
 ## 4. Trong khi code
 
@@ -156,7 +157,7 @@ Không mở PR tính năng trực tiếp vào `prod`.
 Sau khi PR merge vào `main`:
 
 1. `cd.yml` chạy full quality gate.
-2. Ba image `api`, `worker`, `mock3pl` được build với tag immutable `sha-<commit>`.
+2. Ba image `api`, `worker`, `mock3pl` được build, ký và tham chiếu bằng immutable digest.
 3. Cùng artifact đó được deploy vào GitHub Environment `staging`.
 4. Team kiểm tra health check và acceptance criteria trên staging.
 
@@ -176,7 +177,8 @@ Production workflow xác minh ba điều trước khi SSH vào VPS:
 
 - SHA của `prod` là tổ tiên/có trong `main`.
 - `cd.yml` đã deploy staging thành công cho đúng SHA đó.
-- Đủ ba image immutable trên GHCR.
+- Đủ ba image immutable, chữ ký và SBOM trên GHCR. Production chỉ chạy `api + worker`;
+  `mock3pl` là bằng chứng staging/dev, không phải production service.
 
 ## 9. Hotfix
 

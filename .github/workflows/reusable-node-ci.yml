@@ -60,8 +60,13 @@ jobs:
       - uses: nrwl/nx-set-shas@dbe0650947e5f2c81f59190a38512cf49126fe6b # v4.3.0
         if: inputs.affected-only
 
-      - name: Prisma generate
-        run: npx prisma generate --schema=packages/db/prisma/schema.prisma
+      - name: Prisma generate when the client is installed
+        run: |
+          if [ -x node_modules/.bin/prisma ]; then
+            npx prisma generate --schema=packages/db/prisma/schema.prisma
+          else
+            echo '::notice::Prisma is still scaffolded; skipping client generation.'
+          fi
 
       - name: Format check
         run: npx nx format:check
