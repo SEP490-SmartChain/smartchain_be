@@ -63,6 +63,53 @@ END
 $$;
 
 
+-- 2A. Một số bảng cấu hình cho phép tenant đọc cả dòng dùng chung (tenant_id IS NULL),
+--     nhưng application role chỉ được ghi các dòng thuộc đúng tenant hiện tại.
+DO $$
+DECLARE
+  table_name text;
+BEGIN
+  FOREACH table_name IN ARRAY ARRAY[
+    'carrier_blackout_zones',
+    'carrier_rate_cards',
+    'notification_templates'
+  ]
+  LOOP
+    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON public.%I', table_name);
+    EXECUTE format('DROP POLICY IF EXISTS tenant_or_global_read ON public.%I', table_name);
+    EXECUTE format('DROP POLICY IF EXISTS tenant_owned_insert ON public.%I', table_name);
+    EXECUTE format('DROP POLICY IF EXISTS tenant_owned_update ON public.%I', table_name);
+    EXECUTE format('DROP POLICY IF EXISTS tenant_owned_delete ON public.%I', table_name);
+
+    EXECUTE format($policy$
+      CREATE POLICY tenant_or_global_read ON public.%I
+        FOR SELECT
+        USING (
+          tenant_id IS NULL
+          OR tenant_id = current_setting('app.current_tenant', true)::uuid
+        )
+    $policy$, table_name);
+    EXECUTE format($policy$
+      CREATE POLICY tenant_owned_insert ON public.%I
+        FOR INSERT
+        WITH CHECK (tenant_id = current_setting('app.current_tenant', true)::uuid)
+    $policy$, table_name);
+    EXECUTE format($policy$
+      CREATE POLICY tenant_owned_update ON public.%I
+        FOR UPDATE
+        USING (tenant_id = current_setting('app.current_tenant', true)::uuid)
+        WITH CHECK (tenant_id = current_setting('app.current_tenant', true)::uuid)
+    $policy$, table_name);
+    EXECUTE format($policy$
+      CREATE POLICY tenant_owned_delete ON public.%I
+        FOR DELETE
+        USING (tenant_id = current_setting('app.current_tenant', true)::uuid)
+    $policy$, table_name);
+  END LOOP;
+END
+$$;
+
+
 -- 3. Chỉ mục bắt buộc — mọi truy vấn đều bị lọc theo tenant_id, nên chỉ mục
 --    phức hợp PHẢI bắt đầu bằng tenant_id, nếu không RLS sẽ ép quét toàn bảng.
 --    (Chạy sau khi bảng đã tồn tại; xem SRS Mục 8.4)
