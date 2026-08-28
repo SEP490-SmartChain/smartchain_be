@@ -1,15 +1,31 @@
-import { Injectable } from '@nestjs/common';
+import {
+  Injectable,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from '@nestjs/common';
+import { Prisma, PrismaClient } from '@prisma/client';
 
-/**
- * Bọc Prisma client. Sau khi chạy `prisma generate`, đổi thành:
- *
- *   export class PrismaService extends PrismaClient
- *     implements OnModuleInit, OnModuleDestroy { ... }
- *
- * `withTenant()` là chỗ set RLS context cho mỗi request:
- *   SET LOCAL app.current_tenant = '<tenantId>'
- */
 @Injectable()
-export class PrismaService {
-  // TODO: nối Prisma client sau khi có schema.
+export class PrismaService
+  extends PrismaClient
+  implements OnModuleInit, OnModuleDestroy
+{
+  async onModuleInit(): Promise<void> {
+    await this.$connect();
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.$disconnect();
+  }
+
+  async withTenant<TResult>(
+    tenantId: string,
+    operation: (transaction: Prisma.TransactionClient) => Promise<TResult>,
+  ): Promise<TResult> {
+    return this.$transaction(async (transaction) => {
+      await transaction.$queryRaw`SELECT set_config('app.current_tenant', ${tenantId}, true)`;
+
+      return operation(transaction);
+    });
+  }
 }

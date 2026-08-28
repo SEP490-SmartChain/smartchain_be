@@ -8,6 +8,1474 @@ datasource db {
   directUrl = env("DIRECT_DATABASE_URL")
 }
 
-// Mô hình đầy đủ: xem SRS Mục 8 / SmartChain_Database_Design.md.
-// Mọi bảng thuộc phạm vi tenant PHẢI có tenantId và được bật RLS bằng
-// scripts/sql/00-rls-bootstrap.sql sau khi migrate.
+enum TenantStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+}
+
+enum UserStatus {
+  ACTIVE
+  LOCKED
+}
+
+enum UserTokenType {
+  EMAIL_VERIFY
+  PASSWORD_RESET
+  INVITATION
+}
+
+enum WebhookDeliveryStatus {
+  PENDING
+  DELIVERED
+  FAILED
+  EXHAUSTED
+}
+
+enum ApiKeyStatus {
+  ACTIVE
+  REVOKED
+}
+
+enum DeploymentEnvironment {
+  SANDBOX
+  PRODUCTION
+}
+
+enum IntegrationAuthType {
+  API_KEY
+  BASIC
+  OAUTH2
+}
+
+enum IntegrationConnectionStatus {
+  UNVERIFIED
+  CONNECTED
+  FAILED
+  REVOKED
+}
+
+enum WarehouseStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum AdminDivisionType {
+  PROVINCE
+  DISTRICT
+  WARD
+}
+
+enum TransportMode {
+  ROAD
+  AIR
+  SEA
+  MULTIMODAL
+}
+
+enum CarrierCredentialAuthType {
+  API_TOKEN
+  BASIC
+  OAUTH2
+}
+
+enum CarrierCredentialStatus {
+  UNVERIFIED
+  CONNECTED
+  FAILED
+}
+
+enum InventoryReservationStatus {
+  ACTIVE
+  RELEASED
+  CONSUMED
+  EXPIRED
+}
+
+enum InventoryTransactionType {
+  IN
+  OUT
+  ADJUST
+  RESERVE
+  RELEASE
+  RETURN
+}
+
+enum ShippingFeePayer {
+  SENDER
+  RECIPIENT
+}
+
+enum OrderStatus {
+  RECEIVED
+  MANUAL_REVIEW
+  ALLOCATING
+  ALLOCATED
+  DISPATCHED
+  IN_TRANSIT
+  PARTIALLY_DELIVERED
+  DELIVERED
+  RETURNED
+  CANCELLED
+  FAILED
+}
+
+enum FulfillmentOrderStatus {
+  CREATED
+  STOCK_RESERVED
+  RATED
+  DISPATCHED
+  ALLOCATION_FAILED
+  DISPATCH_FAILED
+  CANCELLED
+}
+
+enum DispatchAttemptOutcome {
+  SUCCESS
+  TIMEOUT
+  HTTP_ERROR
+  VALIDATION_ERROR
+  CIRCUIT_OPEN
+}
+
+enum ReconciliationBatchStatus {
+  PROCESSING
+  COMPLETED
+  CANCELLED
+}
+
+enum ReconciliationMatchStatus {
+  AUTO_MATCHED
+  NOT_FOUND
+}
+
+enum DisputeTicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  REJECTED
+}
+
+enum DisputeTicketItemStatus {
+  PENDING
+  ACCEPTED
+  PARTIALLY_ACCEPTED
+  REJECTED
+}
+
+enum JobExecutionStatus {
+  RUNNING
+  COMPLETED
+  FAILED
+  DLQ
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum OutboxStatus {
+  PENDING
+  PUBLISHED
+  FAILED
+}
+
+model Tenant {
+  id                      String                        @id @default(uuid()) @db.Uuid
+  name                    String
+  slug                    String                        @unique
+  status                  TenantStatus                  @default(ACTIVE)
+  createdAt               DateTime                      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime                      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt               DateTime?                     @map("deleted_at") @db.Timestamptz(6)
+  subscriptions           TenantSubscription[]
+  usageCounters           TenantUsageCounter[]
+  users                   User[]
+  userTokens              UserToken[]
+  userRoles               UserRole[]
+  refreshTokens           RefreshToken[]
+  settings                TenantSetting[]
+  webhookEndpoints        WebhookEndpoint[]
+  webhookDeliveries       WebhookDelivery[]
+  apiKeys                 TenantApiKey[]
+  integrationConnections  IntegrationConnection[]
+  warehouses              Warehouse[]
+  warehouseBlackouts      WarehouseBlackout[]
+  products                Product[]
+  carrierBlackoutZones    CarrierBlackoutZone[]
+  carrierCredentials      TenantCarrierCredential[]
+  warehouseCredentials    WarehouseCarrierCredential[]
+  inventoryStocks         InventoryStock[]
+  inventoryReservations   InventoryReservation[]
+  inventoryTransactions   InventoryTransaction[]
+  routingRules            RoutingRule[]
+  routingRuleVersions     RoutingRuleVersion[]
+  ruleSimulationLogs      RuleSimulationLog[]
+  fallbackChains          FallbackChain[]
+  orders                  Order[]
+  orderItems              OrderItem[]
+  fulfillmentOrders       FulfillmentOrder[]
+  fulfillmentOrderItems   FulfillmentOrderItem[]
+  orderStatusHistory      OrderStatusHistory[]
+  idempotencyKeys         IdempotencyKey[]
+  carrierRateCards        CarrierRateCard[]
+  rateQuotes              RateQuote[]
+  dispatchDecisions       DispatchDecision[]
+  dispatchAttempts        DispatchAttempt[]
+  shipments               Shipment[]
+  trackingEvents          TrackingEvent[]
+  reconciliationBatches   ReconciliationBatch[]
+  reconciliationRecords   ReconciliationRecord[]
+  reconciliationOverrides ReconciliationMatchOverride[]
+  disputeTickets          DisputeTicket[]
+  disputeTicketItems      DisputeTicketItem[]
+  integrationFailures     IntegrationFailure[]
+  jobExecutions           JobExecution[]
+  notificationTemplates   NotificationTemplate[]
+  notificationLogs        NotificationLog[]
+  outboxEvents            OutboxEvent[]
+
+  @@map("tenants")
+}
+
+model SubscriptionPlan {
+  id            String               @id @default(uuid()) @db.Uuid
+  code          String               @unique
+  name          String
+  orderQuota    Int                  @map("order_quota")
+  apiCallQuota  Int                  @map("api_call_quota")
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime?            @map("deleted_at") @db.Timestamptz(6)
+  subscriptions TenantSubscription[]
+
+  @@map("subscription_plans")
+}
+
+model TenantSubscription {
+  id        String             @id @default(uuid()) @db.Uuid
+  tenantId  String             @map("tenant_id") @db.Uuid
+  planId    String             @map("plan_id") @db.Uuid
+  status    SubscriptionStatus
+  startDate DateTime           @map("start_date") @db.Date
+  endDate   DateTime?          @map("end_date") @db.Date
+  createdAt DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant    Tenant             @relation(fields: [tenantId], references: [id])
+  plan      SubscriptionPlan   @relation(fields: [planId], references: [id])
+
+  @@index([tenantId, status])
+  @@index([planId])
+  @@map("tenant_subscriptions")
+}
+
+model TenantUsageCounter {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  period       String
+  orderCount   Int      @default(0) @map("order_count")
+  apiCallCount Int      @default(0) @map("api_call_count")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant       Tenant   @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, period])
+  @@map("tenant_usage_counters")
+}
+
+model User {
+  id                      String                        @id @default(uuid()) @db.Uuid
+  tenantId                String                        @map("tenant_id") @db.Uuid
+  email                   String
+  passwordHash            String                        @map("password_hash")
+  fullName                String                        @map("full_name")
+  status                  UserStatus                    @default(ACTIVE)
+  emailVerifiedAt         DateTime?                     @map("email_verified_at") @db.Timestamptz(6)
+  lastLoginAt             DateTime?                     @map("last_login_at") @db.Timestamptz(6)
+  createdAt               DateTime                      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime                      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt               DateTime?                     @map("deleted_at") @db.Timestamptz(6)
+  tenant                  Tenant                        @relation(fields: [tenantId], references: [id])
+  tokens                  UserToken[]
+  roles                   UserRole[]
+  refreshTokens           RefreshToken[]
+  ruleVersions            RoutingRuleVersion[]          @relation("RuleVersionCreator")
+  simulationLogs          RuleSimulationLog[]           @relation("SimulationCreator")
+  statusChanges           OrderStatusHistory[]          @relation("OrderStatusChanger")
+  uploadedBatches         ReconciliationBatch[]         @relation("BatchUploader")
+  reconciliationOverrides ReconciliationMatchOverride[] @relation("OverrideMatcher")
+  createdDisputes         DisputeTicket[]               @relation("DisputeCreator")
+
+  @@unique([tenantId, email])
+  @@index([tenantId, status])
+  @@map("users")
+}
+
+model PlatformUser {
+  id           String     @id @default(uuid()) @db.Uuid
+  email        String     @unique
+  passwordHash String     @map("password_hash")
+  fullName     String     @map("full_name")
+  status       UserStatus @default(ACTIVE)
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt    DateTime?  @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("platform_users")
+}
+
+model UserToken {
+  id        String        @id @default(uuid()) @db.Uuid
+  userId    String        @map("user_id") @db.Uuid
+  tenantId  String        @map("tenant_id") @db.Uuid
+  type      UserTokenType
+  tokenHash String        @unique @map("token_hash")
+  expiresAt DateTime      @map("expires_at") @db.Timestamptz(6)
+  usedAt    DateTime?     @map("used_at") @db.Timestamptz(6)
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user      User          @relation(fields: [userId], references: [id])
+  tenant    Tenant        @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, userId, type])
+  @@map("user_tokens")
+}
+
+model Role {
+  id          String           @id @default(uuid()) @db.Uuid
+  code        String           @unique
+  name        String
+  description String?
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt   DateTime?        @map("deleted_at") @db.Timestamptz(6)
+  permissions RolePermission[]
+  users       UserRole[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String           @id @default(uuid()) @db.Uuid
+  code        String           @unique
+  description String?
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt   DateTime?        @map("deleted_at") @db.Timestamptz(6)
+  roles       RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String     @map("role_id") @db.Uuid
+  permissionId String     @map("permission_id") @db.Uuid
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  role         Role       @relation(fields: [roleId], references: [id])
+  permission   Permission @relation(fields: [permissionId], references: [id])
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  userId    String   @map("user_id") @db.Uuid
+  roleId    String   @map("role_id") @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user      User     @relation(fields: [userId], references: [id])
+  role      Role     @relation(fields: [roleId], references: [id])
+  tenant    Tenant   @relation(fields: [tenantId], references: [id])
+
+  @@id([userId, roleId])
+  @@index([tenantId, userId])
+  @@index([roleId])
+  @@map("user_roles")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user      User      @relation(fields: [userId], references: [id])
+  tenant    Tenant    @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, userId])
+  @@map("refresh_tokens")
+}
+
+model TenantSetting {
+  id        String    @id @default(uuid()) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  key       String
+  value     String
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+  tenant    Tenant    @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, key])
+  @@map("tenant_settings")
+}
+
+model SystemSetting {
+  key       String   @id
+  value     String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("system_settings")
+}
+
+model WebhookEndpoint {
+  id         String            @id @default(uuid()) @db.Uuid
+  tenantId   String            @map("tenant_id") @db.Uuid
+  url        String
+  secret     String
+  eventTypes String[]          @map("event_types")
+  isActive   Boolean           @default(true) @map("is_active")
+  createdAt  DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt  DateTime?         @map("deleted_at") @db.Timestamptz(6)
+  tenant     Tenant            @relation(fields: [tenantId], references: [id])
+  deliveries WebhookDelivery[]
+
+  @@index([tenantId, isActive])
+  @@map("webhook_endpoints")
+}
+
+model WebhookDelivery {
+  id            String                @id @default(uuid()) @db.Uuid
+  tenantId      String                @map("tenant_id") @db.Uuid
+  endpointId    String                @map("endpoint_id") @db.Uuid
+  eventId       String                @map("event_id") @db.Uuid
+  status        WebhookDeliveryStatus @default(PENDING)
+  attempts      Int                   @default(0)
+  responseCode  Int?                  @map("response_code")
+  lastError     String?               @map("last_error")
+  nextAttemptAt DateTime?             @map("next_attempt_at") @db.Timestamptz(6)
+  createdAt     DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant        Tenant                @relation(fields: [tenantId], references: [id])
+  endpoint      WebhookEndpoint       @relation(fields: [endpointId], references: [id])
+  event         OutboxEvent           @relation(fields: [eventId], references: [id])
+
+  @@index([tenantId, status, nextAttemptAt])
+  @@index([endpointId])
+  @@index([eventId])
+  @@map("webhook_deliveries")
+}
+
+model TenantApiKey {
+  id         String       @id @default(uuid()) @db.Uuid
+  tenantId   String       @map("tenant_id") @db.Uuid
+  name       String
+  keyPrefix  String       @unique @map("key_prefix")
+  keyHash    String       @map("key_hash")
+  scopes     String[]
+  status     ApiKeyStatus @default(ACTIVE)
+  expiresAt  DateTime?    @map("expires_at") @db.Timestamptz(6)
+  lastUsedAt DateTime?    @map("last_used_at") @db.Timestamptz(6)
+  revokedAt  DateTime?    @map("revoked_at") @db.Timestamptz(6)
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt  DateTime?    @map("deleted_at") @db.Timestamptz(6)
+  tenant     Tenant       @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, status])
+  @@map("tenant_api_keys")
+}
+
+model IntegrationConnection {
+  id                   String                      @id @default(uuid()) @db.Uuid
+  tenantId             String                      @map("tenant_id") @db.Uuid
+  provider             String
+  name                 String
+  environment          DeploymentEnvironment
+  authType             IntegrationAuthType         @map("auth_type")
+  encryptedCredentials Json                        @map("encrypted_credentials") @db.JsonB
+  accessTokenExpiresAt DateTime?                   @map("access_token_expires_at") @db.Timestamptz(6)
+  status               IntegrationConnectionStatus @default(UNVERIFIED)
+  lastSyncAt           DateTime?                   @map("last_sync_at") @db.Timestamptz(6)
+  lastError            String?                     @map("last_error")
+  createdAt            DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime                    @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt            DateTime?                   @map("deleted_at") @db.Timestamptz(6)
+  tenant               Tenant                      @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, provider, status])
+  @@map("integration_connections")
+}
+
+model Warehouse {
+  id                    String                       @id @default(uuid()) @db.Uuid
+  tenantId              String                       @map("tenant_id") @db.Uuid
+  code                  String
+  name                  String
+  address               String
+  provinceCode          String                       @map("province_code")
+  districtCode          String                       @map("district_code")
+  wardCode              String                       @map("ward_code")
+  latitude              Float
+  longitude             Float
+  dailyCapacity         Int                          @map("daily_capacity")
+  priority              Int                          @default(0)
+  status                WarehouseStatus              @default(ACTIVE)
+  createdAt             DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime                     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt             DateTime?                    @map("deleted_at") @db.Timestamptz(6)
+  tenant                Tenant                       @relation(fields: [tenantId], references: [id])
+  blackouts             WarehouseBlackout[]
+  credentials           WarehouseCarrierCredential[]
+  inventoryStocks       InventoryStock[]
+  inventoryReservations InventoryReservation[]
+  inventoryTransactions InventoryTransaction[]
+  fulfillmentOrders     FulfillmentOrder[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, status, priority])
+  @@map("warehouses")
+}
+
+model WarehouseBlackout {
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  warehouseId String    @map("warehouse_id") @db.Uuid
+  startAt     DateTime  @map("start_at") @db.Timestamptz(6)
+  endAt       DateTime  @map("end_at") @db.Timestamptz(6)
+  reason      String
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant      Tenant    @relation(fields: [tenantId], references: [id])
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id])
+
+  @@index([tenantId, warehouseId, startAt, endAt])
+  @@map("warehouse_blackouts")
+}
+
+model Product {
+  id                    String                 @id @default(uuid()) @db.Uuid
+  tenantId              String                 @map("tenant_id") @db.Uuid
+  sku                   String
+  name                  String
+  weightG               Int                    @map("weight_g")
+  lengthCm              Decimal                @map("length_cm") @db.Decimal(8, 2)
+  widthCm               Decimal                @map("width_cm") @db.Decimal(8, 2)
+  heightCm              Decimal                @map("height_cm") @db.Decimal(8, 2)
+  declaredValue         Decimal                @map("declared_value") @db.Decimal(14, 2)
+  isFragile             Boolean                @default(false) @map("is_fragile")
+  containsLiquid        Boolean                @default(false) @map("contains_liquid")
+  containsBattery       Boolean                @default(false) @map("contains_battery")
+  isMagnetic            Boolean                @default(false) @map("is_magnetic")
+  isDangerousGoods      Boolean                @default(false) @map("is_dangerous_goods")
+  dangerousGoodsCode    String?                @map("dangerous_goods_code")
+  isActive              Boolean                @default(true) @map("is_active")
+  createdAt             DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt             DateTime?              @map("deleted_at") @db.Timestamptz(6)
+  tenant                Tenant                 @relation(fields: [tenantId], references: [id])
+  inventoryStocks       InventoryStock[]
+  inventoryReservations InventoryReservation[]
+  inventoryTransactions InventoryTransaction[]
+  orderItems            OrderItem[]
+  fulfillmentItems      FulfillmentOrderItem[]
+
+  @@index([tenantId, sku])
+  @@index([tenantId, isActive])
+  @@map("products")
+}
+
+model AdminDivision {
+  code             String                   @id
+  type             AdminDivisionType
+  parentCode       String?                  @map("parent_code")
+  name             String
+  nameNormalized   String                   @map("name_normalized")
+  createdAt        DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+  parent           AdminDivision?           @relation("DivisionTree", fields: [parentCode], references: [code])
+  children         AdminDivision[]          @relation("DivisionTree")
+  locationMappings CarrierLocationMapping[]
+  blackoutZones    CarrierBlackoutZone[]
+
+  @@index([parentCode])
+  @@index([type, nameNormalized])
+  @@map("admin_divisions")
+}
+
+model Carrier {
+  id                    String                    @id @default(uuid()) @db.Uuid
+  code                  String                    @unique
+  name                  String
+  logoUrl               String?                   @map("logo_url")
+  isActive              Boolean                   @default(true) @map("is_active")
+  createdAt             DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt             DateTime?                 @map("deleted_at") @db.Timestamptz(6)
+  endpoints             CarrierEndpoint[]
+  services              CarrierService[]
+  statusMappings        CarrierStatusMapping[]
+  locationMappings      CarrierLocationMapping[]
+  blackoutZones         CarrierBlackoutZone[]
+  credentials           TenantCarrierCredential[]
+  fallbackItems         FallbackChainItem[]
+  zones                 CarrierZone[]
+  rateCards             CarrierRateCard[]
+  rateQuotes            RateQuote[]
+  dispatchDecisions     DispatchDecision[]
+  dispatchAttempts      DispatchAttempt[]
+  shipments             Shipment[]
+  reconciliationBatches ReconciliationBatch[]
+  disputeTickets        DisputeTicket[]
+  integrationFailures   IntegrationFailure[]
+
+  @@map("carriers")
+}
+
+model CarrierEndpoint {
+  id          String                @id @default(uuid()) @db.Uuid
+  carrierId   String                @map("carrier_id") @db.Uuid
+  environment DeploymentEnvironment
+  baseUrl     String                @map("base_url")
+  apiVersion  String?               @map("api_version")
+  isActive    Boolean               @default(true) @map("is_active")
+  createdAt   DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt   DateTime?             @map("deleted_at") @db.Timestamptz(6)
+  carrier     Carrier               @relation(fields: [carrierId], references: [id])
+
+  @@unique([carrierId, environment, apiVersion])
+  @@index([carrierId, environment, isActive])
+  @@map("carrier_endpoints")
+}
+
+model CarrierService {
+  id                String              @id @default(uuid()) @db.Uuid
+  carrierId         String              @map("carrier_id") @db.Uuid
+  code              String
+  name              String
+  transportMode     TransportMode       @map("transport_mode")
+  volumetricDivisor Int                 @map("volumetric_divisor")
+  maxWeightG        Int?                @map("max_weight_g")
+  maxLengthCm       Decimal?            @map("max_length_cm") @db.Decimal(8, 2)
+  maxWidthCm        Decimal?            @map("max_width_cm") @db.Decimal(8, 2)
+  maxHeightCm       Decimal?            @map("max_height_cm") @db.Decimal(8, 2)
+  maxDimensionSumCm Decimal?            @map("max_dimension_sum_cm") @db.Decimal(8, 2)
+  isActive          Boolean             @default(true) @map("is_active")
+  createdAt         DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt         DateTime?           @map("deleted_at") @db.Timestamptz(6)
+  carrier           Carrier             @relation(fields: [carrierId], references: [id])
+  fallbackItems     FallbackChainItem[]
+  rateCards         CarrierRateCard[]
+  rateQuotes        RateQuote[]
+  dispatchDecisions DispatchDecision[]
+  shipments         Shipment[]
+
+  @@unique([carrierId, code])
+  @@index([carrierId, isActive])
+  @@map("carrier_services")
+}
+
+model StandardShipmentStatus {
+  code                   String                 @id
+  name                   String
+  isTerminal             Boolean                @default(false) @map("is_terminal")
+  triggersReconciliation Boolean                @default(false) @map("triggers_reconciliation")
+  createdAt              DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  carrierMappings        CarrierStatusMapping[]
+  shipments              Shipment[]
+  trackingEvents         TrackingEvent[]
+
+  @@map("standard_shipment_statuses")
+}
+
+model CarrierStatusMapping {
+  id             String                 @id @default(uuid()) @db.Uuid
+  carrierId      String                 @map("carrier_id") @db.Uuid
+  carrierCode    String                 @map("carrier_code")
+  standardStatus String                 @map("standard_status")
+  createdAt      DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  carrier        Carrier                @relation(fields: [carrierId], references: [id])
+  standard       StandardShipmentStatus @relation(fields: [standardStatus], references: [code])
+
+  @@unique([carrierId, carrierCode])
+  @@index([standardStatus])
+  @@map("carrier_status_mappings")
+}
+
+model CarrierLocationMapping {
+  id                  String        @id @default(uuid()) @db.Uuid
+  carrierId           String        @map("carrier_id") @db.Uuid
+  divisionCode        String        @map("division_code")
+  carrierLocationCode String        @map("carrier_location_code")
+  createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  carrier             Carrier       @relation(fields: [carrierId], references: [id])
+  division            AdminDivision @relation(fields: [divisionCode], references: [code])
+
+  @@unique([carrierId, divisionCode])
+  @@map("carrier_location_mappings")
+}
+
+model CarrierBlackoutZone {
+  id           String        @id @default(uuid()) @db.Uuid
+  tenantId     String?       @map("tenant_id") @db.Uuid
+  carrierId    String        @map("carrier_id") @db.Uuid
+  divisionCode String        @map("division_code")
+  reason       String
+  isActive     Boolean       @default(true) @map("is_active")
+  startAt      DateTime?     @map("start_at") @db.Timestamptz(6)
+  endAt        DateTime?     @map("end_at") @db.Timestamptz(6)
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant       Tenant?       @relation(fields: [tenantId], references: [id])
+  carrier      Carrier       @relation(fields: [carrierId], references: [id])
+  division     AdminDivision @relation(fields: [divisionCode], references: [code])
+
+  @@index([tenantId, carrierId, divisionCode, isActive])
+  @@map("carrier_blackout_zones")
+}
+
+model TenantCarrierCredential {
+  id                   String                       @id @default(uuid()) @db.Uuid
+  tenantId             String                       @map("tenant_id") @db.Uuid
+  carrierId            String                       @map("carrier_id") @db.Uuid
+  name                 String
+  environment          DeploymentEnvironment
+  authType             CarrierCredentialAuthType    @map("auth_type")
+  encryptedCredentials Json                         @map("encrypted_credentials") @db.JsonB
+  accessTokenExpiresAt DateTime?                    @map("access_token_expires_at") @db.Timestamptz(6)
+  maskedPreview        String                       @map("masked_preview")
+  status               CarrierCredentialStatus      @default(UNVERIFIED)
+  lastPingAt           DateTime?                    @map("last_ping_at") @db.Timestamptz(6)
+  lastPingMessage      String?                      @map("last_ping_message")
+  createdAt            DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime                     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt            DateTime?                    @map("deleted_at") @db.Timestamptz(6)
+  tenant               Tenant                       @relation(fields: [tenantId], references: [id])
+  carrier              Carrier                      @relation(fields: [carrierId], references: [id])
+  warehouses           WarehouseCarrierCredential[]
+  dispatchDecisions    DispatchDecision[]
+  dispatchAttempts     DispatchAttempt[]
+  shipments            Shipment[]
+
+  @@index([tenantId, carrierId, environment, name])
+  @@index([tenantId, status])
+  @@map("tenant_carrier_credentials")
+}
+
+model WarehouseCarrierCredential {
+  tenantId     String                  @map("tenant_id") @db.Uuid
+  warehouseId  String                  @map("warehouse_id") @db.Uuid
+  credentialId String                  @map("credential_id") @db.Uuid
+  isDefault    Boolean                 @default(false) @map("is_default")
+  isActive     Boolean                 @default(true) @map("is_active")
+  createdAt    DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant       Tenant                  @relation(fields: [tenantId], references: [id])
+  warehouse    Warehouse               @relation(fields: [warehouseId], references: [id])
+  credential   TenantCarrierCredential @relation(fields: [credentialId], references: [id])
+
+  @@id([warehouseId, credentialId])
+  @@index([tenantId, warehouseId, isActive])
+  @@index([credentialId])
+  @@map("warehouse_carrier_credentials")
+}
+
+model InventoryStock {
+  id           String    @id @default(uuid()) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  warehouseId  String    @map("warehouse_id") @db.Uuid
+  productId    String    @map("product_id") @db.Uuid
+  onHandQty    Int       @default(0) @map("on_hand_qty")
+  reservedQty  Int       @default(0) @map("reserved_qty")
+  availableQty Int       @default(dbgenerated()) @map("available_qty")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant       Tenant    @relation(fields: [tenantId], references: [id])
+  warehouse    Warehouse @relation(fields: [warehouseId], references: [id])
+  product      Product   @relation(fields: [productId], references: [id])
+
+  @@unique([warehouseId, productId])
+  @@index([tenantId, productId, availableQty])
+  @@map("inventory_stocks")
+}
+
+model InventoryReservation {
+  id                 String                     @id @default(uuid()) @db.Uuid
+  tenantId           String                     @map("tenant_id") @db.Uuid
+  fulfillmentOrderId String                     @map("fulfillment_order_id") @db.Uuid
+  productId          String                     @map("product_id") @db.Uuid
+  warehouseId        String                     @map("warehouse_id") @db.Uuid
+  qty                Int
+  status             InventoryReservationStatus @default(ACTIVE)
+  expiresAt          DateTime                   @map("expires_at") @db.Timestamptz(6)
+  createdAt          DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant             Tenant                     @relation(fields: [tenantId], references: [id])
+  fulfillmentOrder   FulfillmentOrder           @relation(fields: [fulfillmentOrderId], references: [id])
+  product            Product                    @relation(fields: [productId], references: [id])
+  warehouse          Warehouse                  @relation(fields: [warehouseId], references: [id])
+
+  @@index([tenantId, status, expiresAt])
+  @@index([fulfillmentOrderId])
+  @@index([warehouseId, productId])
+  @@map("inventory_reservations")
+}
+
+model InventoryTransaction {
+  id            String                   @id @default(uuid()) @db.Uuid
+  tenantId      String                   @map("tenant_id") @db.Uuid
+  productId     String                   @map("product_id") @db.Uuid
+  warehouseId   String                   @map("warehouse_id") @db.Uuid
+  type          InventoryTransactionType
+  onHandDelta   Int                      @map("on_hand_delta")
+  reservedDelta Int                      @map("reserved_delta")
+  onHandAfter   Int                      @map("on_hand_after")
+  reservedAfter Int                      @map("reserved_after")
+  refType       String                   @map("ref_type")
+  refId         String                   @map("ref_id") @db.Uuid
+  createdAt     DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant        Tenant                   @relation(fields: [tenantId], references: [id])
+  product       Product                  @relation(fields: [productId], references: [id])
+  warehouse     Warehouse                @relation(fields: [warehouseId], references: [id])
+
+  @@index([tenantId, productId, warehouseId, createdAt])
+  @@index([tenantId, refType, refId])
+  @@map("inventory_transactions")
+}
+
+model RoutingRule {
+  id                String               @id @default(uuid()) @db.Uuid
+  tenantId          String               @map("tenant_id") @db.Uuid
+  name              String
+  condition         Json                 @db.JsonB
+  action            Json                 @db.JsonB
+  priority          Int
+  stopOnMatch       Boolean              @default(true) @map("stop_on_match")
+  currentVersion    Int                  @default(1) @map("current_version")
+  isActive          Boolean              @default(true) @map("is_active")
+  createdAt         DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt         DateTime?            @map("deleted_at") @db.Timestamptz(6)
+  tenant            Tenant               @relation(fields: [tenantId], references: [id])
+  versions          RoutingRuleVersion[]
+  simulationLogs    RuleSimulationLog[]
+  dispatchDecisions DispatchDecision[]
+
+  @@index([tenantId, isActive, priority])
+  @@map("routing_rules")
+}
+
+model RoutingRuleVersion {
+  id        String      @id @default(uuid()) @db.Uuid
+  tenantId  String      @map("tenant_id") @db.Uuid
+  ruleId    String      @map("rule_id") @db.Uuid
+  version   Int
+  snapshot  Json        @db.JsonB
+  createdBy String      @map("created_by") @db.Uuid
+  createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant    Tenant      @relation(fields: [tenantId], references: [id])
+  rule      RoutingRule @relation(fields: [ruleId], references: [id])
+  creator   User        @relation("RuleVersionCreator", fields: [createdBy], references: [id])
+
+  @@unique([ruleId, version])
+  @@index([tenantId, ruleId])
+  @@index([createdBy])
+  @@map("routing_rule_versions")
+}
+
+model RuleSimulationLog {
+  id        String      @id @default(uuid()) @db.Uuid
+  tenantId  String      @map("tenant_id") @db.Uuid
+  ruleId    String      @map("rule_id") @db.Uuid
+  input     Json        @db.JsonB
+  output    Json        @db.JsonB
+  createdBy String      @map("created_by") @db.Uuid
+  createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant    Tenant      @relation(fields: [tenantId], references: [id])
+  rule      RoutingRule @relation(fields: [ruleId], references: [id])
+  creator   User        @relation("SimulationCreator", fields: [createdBy], references: [id])
+
+  @@index([tenantId, ruleId, createdAt])
+  @@index([createdBy])
+  @@map("rule_simulation_logs")
+}
+
+model FallbackChain {
+  id        String              @id @default(uuid()) @db.Uuid
+  tenantId  String              @map("tenant_id") @db.Uuid
+  name      String
+  isDefault Boolean             @default(false) @map("is_default")
+  isActive  Boolean             @default(true) @map("is_active")
+  createdAt DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt DateTime?           @map("deleted_at") @db.Timestamptz(6)
+  tenant    Tenant              @relation(fields: [tenantId], references: [id])
+  items     FallbackChainItem[]
+
+  @@index([tenantId, isActive, isDefault])
+  @@map("fallback_chains")
+}
+
+model FallbackChainItem {
+  chainId   String         @map("chain_id") @db.Uuid
+  position  Int
+  carrierId String         @map("carrier_id") @db.Uuid
+  serviceId String         @map("service_id") @db.Uuid
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  chain     FallbackChain  @relation(fields: [chainId], references: [id])
+  carrier   Carrier        @relation(fields: [carrierId], references: [id])
+  service   CarrierService @relation(fields: [serviceId], references: [id])
+
+  @@id([chainId, position])
+  @@index([carrierId])
+  @@index([serviceId])
+  @@map("fallback_chain_items")
+}
+
+model Order {
+  id                  String               @id @default(uuid()) @db.Uuid
+  tenantId            String               @map("tenant_id") @db.Uuid
+  externalOrderCode   String               @map("external_order_code")
+  sourceChannel       String               @map("source_channel")
+  recipientName       String               @map("recipient_name")
+  recipientPhone      String               @map("recipient_phone")
+  recipientAddress    String               @map("recipient_address")
+  toProvinceCode      String               @map("to_province_code")
+  toDistrictCode      String               @map("to_district_code")
+  toWardCode          String               @map("to_ward_code")
+  addressNormalizedAt DateTime?            @map("address_normalized_at") @db.Timestamptz(6)
+  declaredValue       Decimal              @map("declared_value") @db.Decimal(14, 2)
+  codAmount           Decimal              @map("cod_amount") @db.Decimal(14, 2)
+  totalAmount         Decimal              @map("total_amount") @db.Decimal(14, 2)
+  shippingFeePayer    ShippingFeePayer     @map("shipping_fee_payer")
+  customerShippingFee Decimal              @map("customer_shipping_fee") @db.Decimal(14, 2)
+  deliveryNote        String?              @map("delivery_note")
+  internalNote        String?              @map("internal_note")
+  status              OrderStatus          @default(RECEIVED)
+  createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant              Tenant               @relation(fields: [tenantId], references: [id])
+  items               OrderItem[]
+  fulfillmentOrders   FulfillmentOrder[]
+  statusHistory       OrderStatusHistory[]
+
+  @@unique([tenantId, externalOrderCode])
+  @@index([tenantId, status, createdAt])
+  @@map("orders")
+}
+
+model OrderItem {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  orderId   String   @map("order_id") @db.Uuid
+  productId String   @map("product_id") @db.Uuid
+  qty       Int
+  unitPrice Decimal  @map("unit_price") @db.Decimal(14, 2)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant    Tenant   @relation(fields: [tenantId], references: [id])
+  order     Order    @relation(fields: [orderId], references: [id])
+  product   Product  @relation(fields: [productId], references: [id])
+
+  @@unique([orderId, productId])
+  @@index([tenantId, orderId])
+  @@index([productId])
+  @@map("order_items")
+}
+
+model FulfillmentOrder {
+  id                    String                 @id @default(uuid()) @db.Uuid
+  tenantId              String                 @map("tenant_id") @db.Uuid
+  parentOrderId         String                 @map("parent_order_id") @db.Uuid
+  warehouseId           String                 @map("warehouse_id") @db.Uuid
+  sequenceNo            Int                    @map("sequence_no")
+  codAmount             Decimal                @map("cod_amount") @db.Decimal(14, 2)
+  chargeableWeightG     Int                    @map("chargeable_weight_g")
+  status                FulfillmentOrderStatus @default(CREATED)
+  createdAt             DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant                Tenant                 @relation(fields: [tenantId], references: [id])
+  parentOrder           Order                  @relation(fields: [parentOrderId], references: [id])
+  warehouse             Warehouse              @relation(fields: [warehouseId], references: [id])
+  items                 FulfillmentOrderItem[]
+  inventoryReservations InventoryReservation[]
+  rateQuotes            RateQuote[]
+  dispatchDecision      DispatchDecision?
+  dispatchAttempts      DispatchAttempt[]
+  shipment              Shipment?
+  integrationFailures   IntegrationFailure[]
+
+  @@unique([parentOrderId, sequenceNo])
+  @@index([tenantId, status, createdAt])
+  @@index([warehouseId])
+  @@map("fulfillment_orders")
+}
+
+model FulfillmentOrderItem {
+  id                 String           @id @default(uuid()) @db.Uuid
+  tenantId           String           @map("tenant_id") @db.Uuid
+  fulfillmentOrderId String           @map("fulfillment_order_id") @db.Uuid
+  productId          String           @map("product_id") @db.Uuid
+  qty                Int
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant             Tenant           @relation(fields: [tenantId], references: [id])
+  fulfillmentOrder   FulfillmentOrder @relation(fields: [fulfillmentOrderId], references: [id])
+  product            Product          @relation(fields: [productId], references: [id])
+
+  @@unique([fulfillmentOrderId, productId])
+  @@index([tenantId, fulfillmentOrderId])
+  @@index([productId])
+  @@map("fulfillment_order_items")
+}
+
+model OrderStatusHistory {
+  id         String       @id @default(uuid()) @db.Uuid
+  tenantId   String       @map("tenant_id") @db.Uuid
+  orderId    String       @map("order_id") @db.Uuid
+  fromStatus OrderStatus? @map("from_status")
+  toStatus   OrderStatus  @map("to_status")
+  changedBy  String?      @map("changed_by") @db.Uuid
+  reason     String?
+  changedAt  DateTime     @default(now()) @map("changed_at") @db.Timestamptz(6)
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant     Tenant       @relation(fields: [tenantId], references: [id])
+  order      Order        @relation(fields: [orderId], references: [id])
+  changer    User?        @relation("OrderStatusChanger", fields: [changedBy], references: [id])
+
+  @@index([tenantId, orderId, changedAt])
+  @@index([changedBy])
+  @@map("order_status_history")
+}
+
+model IdempotencyKey {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  scope          String
+  key            String
+  responseStatus Int      @map("response_status")
+  responseBody   Json     @map("response_body") @db.JsonB
+  expiresAt      DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant         Tenant   @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, scope, key])
+  @@index([tenantId, expiresAt])
+  @@map("idempotency_keys")
+}
+
+model CarrierZone {
+  id           String   @id @default(uuid()) @db.Uuid
+  carrierId    String   @map("carrier_id") @db.Uuid
+  fromProvince String   @map("from_province")
+  toProvince   String   @map("to_province")
+  zone         String
+  etaDays      Int      @map("eta_days")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  carrier      Carrier  @relation(fields: [carrierId], references: [id])
+
+  @@unique([carrierId, fromProvince, toProvince])
+  @@map("carrier_zones")
+}
+
+model CarrierRateCard {
+  id          String         @id @default(uuid()) @db.Uuid
+  carrierId   String         @map("carrier_id") @db.Uuid
+  tenantId    String?        @map("tenant_id") @db.Uuid
+  serviceId   String         @map("service_id") @db.Uuid
+  zone        String
+  baseWeightG Int            @map("base_weight_g")
+  basePrice   Decimal        @map("base_price") @db.Decimal(14, 2)
+  stepWeightG Int            @map("step_weight_g")
+  stepPrice   Decimal        @map("step_price") @db.Decimal(14, 2)
+  maxWeightG  Int?           @map("max_weight_g")
+  effectiveAt DateTime       @map("effective_at") @db.Timestamptz(6)
+  effectiveTo DateTime?      @map("effective_to") @db.Timestamptz(6)
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt   DateTime?      @map("deleted_at") @db.Timestamptz(6)
+  carrier     Carrier        @relation(fields: [carrierId], references: [id])
+  tenant      Tenant?        @relation(fields: [tenantId], references: [id])
+  service     CarrierService @relation(fields: [serviceId], references: [id])
+
+  @@index([tenantId, carrierId, serviceId, zone, effectiveAt])
+  @@map("carrier_rate_cards")
+}
+
+model RateQuote {
+  id                 String           @id @default(uuid()) @db.Uuid
+  tenantId           String           @map("tenant_id") @db.Uuid
+  fulfillmentOrderId String           @map("fulfillment_order_id") @db.Uuid
+  carrierId          String           @map("carrier_id") @db.Uuid
+  serviceId          String           @map("service_id") @db.Uuid
+  quotedPrice        Decimal?         @map("quoted_price") @db.Decimal(14, 2)
+  isSelected         Boolean          @default(false) @map("is_selected")
+  errorCode          String?          @map("error_code")
+  durationMs         Int              @map("duration_ms")
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant             Tenant           @relation(fields: [tenantId], references: [id])
+  fulfillmentOrder   FulfillmentOrder @relation(fields: [fulfillmentOrderId], references: [id])
+  carrier            Carrier          @relation(fields: [carrierId], references: [id])
+  service            CarrierService   @relation(fields: [serviceId], references: [id])
+
+  @@index([tenantId, fulfillmentOrderId])
+  @@index([carrierId, serviceId])
+  @@map("rate_quotes")
+}
+
+model DispatchDecision {
+  id                   String                  @id @default(uuid()) @db.Uuid
+  tenantId             String                  @map("tenant_id") @db.Uuid
+  fulfillmentOrderId   String                  @unique @map("fulfillment_order_id") @db.Uuid
+  matchedRuleId        String?                 @map("matched_rule_id") @db.Uuid
+  ruleVersion          Int?                    @map("rule_version")
+  selectedCarrierId    String                  @map("selected_carrier_id") @db.Uuid
+  selectedServiceId    String                  @map("selected_service_id") @db.Uuid
+  selectedCredentialId String                  @map("selected_credential_id") @db.Uuid
+  decisionReason       String                  @map("decision_reason")
+  createdAt            DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant               Tenant                  @relation(fields: [tenantId], references: [id])
+  fulfillmentOrder     FulfillmentOrder        @relation(fields: [fulfillmentOrderId], references: [id])
+  matchedRule          RoutingRule?            @relation(fields: [matchedRuleId], references: [id])
+  selectedCarrier      Carrier                 @relation(fields: [selectedCarrierId], references: [id])
+  selectedService      CarrierService          @relation(fields: [selectedServiceId], references: [id])
+  selectedCredential   TenantCarrierCredential @relation(fields: [selectedCredentialId], references: [id])
+
+  @@index([tenantId, createdAt])
+  @@index([matchedRuleId])
+  @@index([selectedCarrierId])
+  @@index([selectedServiceId])
+  @@index([selectedCredentialId])
+  @@map("dispatch_decisions")
+}
+
+model DispatchAttempt {
+  id                 String                  @id @default(uuid()) @db.Uuid
+  tenantId           String                  @map("tenant_id") @db.Uuid
+  fulfillmentOrderId String                  @map("fulfillment_order_id") @db.Uuid
+  attemptNo          Int                     @map("attempt_no")
+  carrierId          String                  @map("carrier_id") @db.Uuid
+  credentialId       String                  @map("credential_id") @db.Uuid
+  isFallback         Boolean                 @default(false) @map("is_fallback")
+  outcome            DispatchAttemptOutcome
+  durationMs         Int                     @map("duration_ms")
+  createdAt          DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant             Tenant                  @relation(fields: [tenantId], references: [id])
+  fulfillmentOrder   FulfillmentOrder        @relation(fields: [fulfillmentOrderId], references: [id])
+  carrier            Carrier                 @relation(fields: [carrierId], references: [id])
+  credential         TenantCarrierCredential @relation(fields: [credentialId], references: [id])
+
+  @@unique([fulfillmentOrderId, attemptNo])
+  @@index([tenantId, createdAt])
+  @@index([carrierId, outcome])
+  @@index([credentialId])
+  @@map("dispatch_attempts")
+}
+
+model Shipment {
+  id                      String                        @id @default(uuid()) @db.Uuid
+  tenantId                String                        @map("tenant_id") @db.Uuid
+  fulfillmentOrderId      String                        @unique @map("fulfillment_order_id") @db.Uuid
+  carrierId               String                        @map("carrier_id") @db.Uuid
+  serviceId               String                        @map("service_id") @db.Uuid
+  credentialId            String                        @map("credential_id") @db.Uuid
+  trackingNumber          String                        @map("tracking_number")
+  labelUrl                String?                       @map("label_url")
+  chargeableWeightG       Int                           @map("chargeable_weight_g")
+  shippingFee             Decimal                       @map("shipping_fee") @db.Decimal(14, 2)
+  status                  String
+  pickedUpAt              DateTime?                     @map("picked_up_at") @db.Timestamptz(6)
+  deliveredAt             DateTime?                     @map("delivered_at") @db.Timestamptz(6)
+  cancelledAt             DateTime?                     @map("cancelled_at") @db.Timestamptz(6)
+  createdAt               DateTime                      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime                      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant                  Tenant                        @relation(fields: [tenantId], references: [id])
+  fulfillmentOrder        FulfillmentOrder              @relation(fields: [fulfillmentOrderId], references: [id])
+  carrier                 Carrier                       @relation(fields: [carrierId], references: [id])
+  service                 CarrierService                @relation(fields: [serviceId], references: [id])
+  credential              TenantCarrierCredential       @relation(fields: [credentialId], references: [id])
+  standardStatus          StandardShipmentStatus        @relation(fields: [status], references: [code])
+  trackingEvents          TrackingEvent[]
+  reconciliationRecords   ReconciliationRecord[]
+  reconciliationOverrides ReconciliationMatchOverride[]
+
+  @@unique([carrierId, trackingNumber])
+  @@index([tenantId, status, createdAt])
+  @@index([credentialId])
+  @@map("shipments")
+}
+
+model TrackingEvent {
+  id              String                 @id @default(uuid()) @db.Uuid
+  tenantId        String                 @map("tenant_id") @db.Uuid
+  shipmentId      String                 @map("shipment_id") @db.Uuid
+  externalEventId String                 @map("external_event_id")
+  eventCode       String                 @map("event_code")
+  standardStatus  String                 @map("standard_status")
+  eventTime       DateTime               @map("event_time") @db.Timestamptz(6)
+  location        String?
+  description     String?
+  createdAt       DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant          Tenant                 @relation(fields: [tenantId], references: [id])
+  shipment        Shipment               @relation(fields: [shipmentId], references: [id])
+  standard        StandardShipmentStatus @relation(fields: [standardStatus], references: [code])
+
+  @@unique([shipmentId, externalEventId])
+  @@index([tenantId, shipmentId, eventTime])
+  @@index([standardStatus])
+  @@map("tracking_events")
+}
+
+model ReconciliationBatch {
+  id            String                    @id @default(uuid()) @db.Uuid
+  tenantId      String                    @map("tenant_id") @db.Uuid
+  carrierId     String                    @map("carrier_id") @db.Uuid
+  filePath      String                    @map("file_path")
+  fileName      String                    @map("file_name")
+  totalRows     Int                       @default(0) @map("total_rows")
+  processedRows Int                       @default(0) @map("processed_rows")
+  status        ReconciliationBatchStatus @default(PROCESSING)
+  uploadedBy    String                    @map("uploaded_by") @db.Uuid
+  createdAt     DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant        Tenant                    @relation(fields: [tenantId], references: [id])
+  carrier       Carrier                   @relation(fields: [carrierId], references: [id])
+  uploader      User                      @relation("BatchUploader", fields: [uploadedBy], references: [id])
+  records       ReconciliationRecord[]
+
+  @@index([tenantId, status, createdAt])
+  @@index([carrierId])
+  @@index([uploadedBy])
+  @@map("reconciliation_batches")
+}
+
+model ReconciliationRecord {
+  id                        String                       @id @default(uuid()) @db.Uuid
+  tenantId                  String                       @map("tenant_id") @db.Uuid
+  batchId                   String                       @map("batch_id") @db.Uuid
+  rowNumber                 Int                          @map("row_number")
+  trackingNumber            String                       @map("tracking_number")
+  shipmentId                String?                      @map("shipment_id") @db.Uuid
+  expectedFee               Decimal                      @map("expected_fee") @db.Decimal(14, 2)
+  actualFee                 Decimal                      @map("actual_fee") @db.Decimal(14, 2)
+  feeDifference             Decimal                      @map("fee_difference") @db.Decimal(14, 2)
+  expectedCodAmount         Decimal                      @map("expected_cod_amount") @db.Decimal(14, 2)
+  actualCollectedCodAmount  Decimal?                     @map("actual_collected_cod_amount") @db.Decimal(14, 2)
+  actualRemittedCodAmount   Decimal?                     @map("actual_remitted_cod_amount") @db.Decimal(14, 2)
+  codDifference             Decimal?                     @map("cod_difference") @db.Decimal(14, 2)
+  expectedChargeableWeightG Int                          @map("expected_chargeable_weight_g")
+  actualChargeableWeightG   Int?                         @map("actual_chargeable_weight_g")
+  weightDifferenceG         Int?                         @map("weight_difference_g")
+  matchStatus               ReconciliationMatchStatus    @map("match_status")
+  discrepancyTypes          String[]                     @map("discrepancy_types")
+  rawData                   Json                         @map("raw_data") @db.JsonB
+  createdAt                 DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                 DateTime                     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant                    Tenant                       @relation(fields: [tenantId], references: [id])
+  batch                     ReconciliationBatch          @relation(fields: [batchId], references: [id])
+  shipment                  Shipment?                    @relation(fields: [shipmentId], references: [id])
+  override                  ReconciliationMatchOverride?
+  disputeItems              DisputeTicketItem[]
+
+  @@unique([batchId, rowNumber])
+  @@index([tenantId, matchStatus])
+  @@index([tenantId, trackingNumber])
+  @@index([shipmentId])
+  @@map("reconciliation_records")
+}
+
+model ReconciliationMatchOverride {
+  id                     String               @id @default(uuid()) @db.Uuid
+  tenantId               String               @map("tenant_id") @db.Uuid
+  recordId               String               @unique @map("record_id") @db.Uuid
+  shipmentId             String               @map("shipment_id") @db.Uuid
+  originalTrackingNumber String               @map("original_tracking_number")
+  reason                 String
+  matchedBy              String               @map("matched_by") @db.Uuid
+  matchedAt              DateTime             @default(now()) @map("matched_at") @db.Timestamptz(6)
+  createdAt              DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant                 Tenant               @relation(fields: [tenantId], references: [id])
+  record                 ReconciliationRecord @relation(fields: [recordId], references: [id])
+  shipment               Shipment             @relation(fields: [shipmentId], references: [id])
+  matcher                User                 @relation("OverrideMatcher", fields: [matchedBy], references: [id])
+
+  @@index([tenantId, matchedAt])
+  @@index([shipmentId])
+  @@index([matchedBy])
+  @@map("reconciliation_match_overrides")
+}
+
+model DisputeTicket {
+  id              String              @id @default(uuid()) @db.Uuid
+  tenantId        String              @map("tenant_id") @db.Uuid
+  code            String
+  carrierId       String              @map("carrier_id") @db.Uuid
+  status          DisputeTicketStatus @default(OPEN)
+  totalDifference Decimal             @map("total_difference") @db.Decimal(14, 2)
+  note            String?
+  createdBy       String              @map("created_by") @db.Uuid
+  resolvedAt      DateTime?           @map("resolved_at") @db.Timestamptz(6)
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant          Tenant              @relation(fields: [tenantId], references: [id])
+  carrier         Carrier             @relation(fields: [carrierId], references: [id])
+  creator         User                @relation("DisputeCreator", fields: [createdBy], references: [id])
+  items           DisputeTicketItem[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, status, createdAt])
+  @@index([carrierId])
+  @@index([createdBy])
+  @@map("dispute_tickets")
+}
+
+model DisputeTicketItem {
+  ticketId       String                  @map("ticket_id") @db.Uuid
+  recordId       String                  @map("record_id") @db.Uuid
+  tenantId       String                  @map("tenant_id") @db.Uuid
+  itemStatus     DisputeTicketItemStatus @default(PENDING) @map("item_status")
+  acceptedAmount Decimal?                @map("accepted_amount") @db.Decimal(14, 2)
+  rejectedAmount Decimal?                @map("rejected_amount") @db.Decimal(14, 2)
+  resolutionNote String?                 @map("resolution_note")
+  resolvedAt     DateTime?               @map("resolved_at") @db.Timestamptz(6)
+  createdAt      DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+  ticket         DisputeTicket           @relation(fields: [ticketId], references: [id])
+  record         ReconciliationRecord    @relation(fields: [recordId], references: [id])
+  tenant         Tenant                  @relation(fields: [tenantId], references: [id])
+
+  @@id([ticketId, recordId])
+  @@index([tenantId, itemStatus])
+  @@index([recordId])
+  @@map("dispute_ticket_items")
+}
+
+model IntegrationFailure {
+  id                 String            @id @default(uuid()) @db.Uuid
+  tenantId           String            @map("tenant_id") @db.Uuid
+  carrierId          String            @map("carrier_id") @db.Uuid
+  errorCode          String            @map("error_code")
+  httpStatus         Int?              @map("http_status")
+  endpoint           String
+  fulfillmentOrderId String?           @map("fulfillment_order_id") @db.Uuid
+  occurredAt         DateTime          @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  createdAt          DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant             Tenant            @relation(fields: [tenantId], references: [id])
+  carrier            Carrier           @relation(fields: [carrierId], references: [id])
+  fulfillmentOrder   FulfillmentOrder? @relation(fields: [fulfillmentOrderId], references: [id])
+
+  @@index([tenantId, carrierId, occurredAt])
+  @@index([tenantId, errorCode, occurredAt])
+  @@index([fulfillmentOrderId])
+  @@map("integration_failures")
+}
+
+model JobExecution {
+  id         String             @id @default(uuid()) @db.Uuid
+  tenantId   String?            @map("tenant_id") @db.Uuid
+  queueName  String             @map("queue_name")
+  jobId      String             @map("job_id")
+  status     JobExecutionStatus
+  attempts   Int                @default(0)
+  error      String?
+  startedAt  DateTime           @map("started_at") @db.Timestamptz(6)
+  finishedAt DateTime?          @map("finished_at") @db.Timestamptz(6)
+  createdAt  DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant     Tenant?            @relation(fields: [tenantId], references: [id])
+
+  @@unique([queueName, jobId])
+  @@index([tenantId, status, startedAt])
+  @@map("job_executions")
+}
+
+model NotificationTemplate {
+  id        String    @id @default(uuid()) @db.Uuid
+  tenantId  String?   @map("tenant_id") @db.Uuid
+  key       String
+  channel   String
+  subject   String?
+  body      String
+  isActive  Boolean   @default(true) @map("is_active")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+  tenant    Tenant?   @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, key, channel, isActive])
+  @@map("notification_templates")
+}
+
+model NotificationLog {
+  id          String             @id @default(uuid()) @db.Uuid
+  tenantId    String             @map("tenant_id") @db.Uuid
+  channel     String
+  templateKey String             @map("template_key")
+  recipient   String
+  payload     Json               @db.JsonB
+  status      NotificationStatus @default(PENDING)
+  error       String?
+  attempts    Int                @default(0)
+  sentAt      DateTime?          @map("sent_at") @db.Timestamptz(6)
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant      Tenant             @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, status, createdAt])
+  @@map("notification_logs")
+}
+
+model OutboxEvent {
+  id            String            @id @default(uuid()) @db.Uuid
+  tenantId      String            @map("tenant_id") @db.Uuid
+  aggregateType String            @map("aggregate_type")
+  aggregateId   String            @map("aggregate_id") @db.Uuid
+  type          String
+  payload       Json              @db.JsonB
+  status        OutboxStatus      @default(PENDING)
+  attempts      Int               @default(0)
+  availableAt   DateTime          @default(now()) @map("available_at") @db.Timestamptz(6)
+  publishedAt   DateTime?         @map("published_at") @db.Timestamptz(6)
+  lastError     String?           @map("last_error")
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant        Tenant            @relation(fields: [tenantId], references: [id])
+  deliveries    WebhookDelivery[]
+
+  @@index([tenantId, status, availableAt])
+  @@index([tenantId, aggregateType, aggregateId])
+  @@map("outbox_events")
+}
