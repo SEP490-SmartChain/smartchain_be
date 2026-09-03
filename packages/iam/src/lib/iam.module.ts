@@ -1,6 +1,10 @@
 import { Module } from '@nestjs/common';
 
+import { DbModule } from '@smartchain/db';
+
+import { RegistrationController } from './controllers/registration.controller';
 import { IamService } from './services/iam.service';
+import { RegistrationService } from './services/registration.service';
 
 /**
  * IamModule — public API của package `@smartchain/iam`.
@@ -9,9 +13,9 @@ import { IamService } from './services/iam.service';
  * package khác nhìn thấy. Mọi thứ còn lại là nội bộ của package.
  */
 @Module({
-  imports: [],
-  controllers: [],
-  providers: [IamService],
-  exports: [IamService],
+  imports: [DbModule],
+  controllers: [RegistrationController],
+  providers: [IamService, RegistrationService],
+  exports: [IamService, RegistrationService],
 })
 export class IamModule {}

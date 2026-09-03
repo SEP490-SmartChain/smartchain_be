@@ -22,7 +22,7 @@ export class PrismaService
     tenantId: string,
     operation: (transaction: Prisma.TransactionClient) => Promise<TResult>,
   ): Promise<TResult> {
-    return this.$transaction(async (transaction) => {
+    return this.$transaction(async (transaction: Prisma.TransactionClient) => {
       await transaction.$queryRaw`SELECT set_config('app.current_tenant', ${tenantId}, true)`;
 
       return operation(transaction);

@@ -5,8 +5,10 @@ import {
   HttpException,
   HttpStatus,
   Logger,
+  type ValidationError,
 } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
+import { I18nValidationException } from 'nestjs-i18n';
 
 import {
   ApplicationError,
@@ -106,9 +108,31 @@ function normalizeHttpException(error: HttpException): NormalizedException {
   };
 }
 
+function extractValidationMessages(errors: ValidationError[]): string[] {
+  const messages: string[] = [];
+  for (const error of errors) {
+    if (error.constraints) {
+      messages.push(...Object.values(error.constraints));
+    }
+    if (error.children && error.children.length > 0) {
+      messages.push(...extractValidationMessages(error.children));
+    }
+  }
+  return messages;
+}
+
 function normalizeException(error: unknown): NormalizedException {
   if (error instanceof ApplicationError) {
     return normalizeApplicationError(error);
+  }
+
+  if (error instanceof I18nValidationException) {
+    return {
+      code: 'VALIDATION.INVALID_REQUEST',
+      message: 'Validation failed',
+      statusCode: HttpStatus.BAD_REQUEST,
+      details: { messages: extractValidationMessages(error.errors) },
+    };
   }
 
   if (error instanceof HttpException) {

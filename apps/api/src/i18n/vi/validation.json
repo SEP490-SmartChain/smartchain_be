@@ -1,0 +1,9 @@
+{
+  "NOT_EMPTY": "Trường này không được để trống",
+  "MIN_LENGTH": "Tối thiểu $constraint1 ký tự",
+  "MAX_LENGTH": "Tối đa $constraint1 ký tự",
+  "IS_EMAIL": "Email không hợp lệ",
+  "MATCHES": "Định dạng không hợp lệ",
+  "IS_STRING": "Phải là chuỗi ký tự",
+  "SLUG_ALREADY_TAKEN": "Tên công ty \"{companyName}\" đã được sử dụng. Vui lòng chọn tên khác."
+}

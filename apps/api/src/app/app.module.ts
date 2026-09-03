@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 import { LoggerModule } from 'nestjs-pino';
+import { AcceptLanguageResolver, I18nModule } from 'nestjs-i18n';
+import * as path from 'path';
 
 import { AllocationModule } from '@smartchain/allocation';
 import { CatalogModule } from '@smartchain/catalog';
@@ -43,6 +45,14 @@ import { createLoggerParams } from './config/logger.config';
     LoggerModule.forRootAsync({
       inject: [ConfigService],
       useFactory: createLoggerParams,
+    }),
+    I18nModule.forRoot({
+      fallbackLanguage: 'vi',
+      loaderOptions: {
+        path: path.join(process.cwd(), 'src/i18n/'),
+        watch: true,
+      },
+      resolvers: [AcceptLanguageResolver],
     }),
     DbModule,
     IamModule,

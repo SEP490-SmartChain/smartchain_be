@@ -1,0 +1,9 @@
+{
+  "NOT_EMPTY": "This field is required",
+  "MIN_LENGTH": "Minimum $constraint1 characters",
+  "MAX_LENGTH": "Maximum $constraint1 characters",
+  "IS_EMAIL": "Invalid email address",
+  "MATCHES": "Invalid format",
+  "IS_STRING": "Must be a string",
+  "SLUG_ALREADY_TAKEN": "The company name \"{companyName}\" is already taken. Please choose another one."
+}

@@ -341,8 +341,9 @@ Mọi API error dùng nhánh lỗi của envelope tại mục 7.1:
 ```
 
 `error.details` là optional. Không đổi shape theo từng controller. Validation error dùng cùng
-envelope, với `error.details.fields` là danh sách field lỗi đã chuẩn hoá, không trả nguyên
-exception của thư viện.
+envelope, với `error.details.messages` là danh sách chuỗi lỗi đã chuẩn hoá thông qua `nestjs-i18n`, không trả nguyên exception của thư viện class-validator. Mọi Validation Messages trong DTO **BẮT BUỘC** phải được cấu hình đa ngôn ngữ bằng `i18nValidationMessage`, tuyệt đối không hardcode tiếng Việt. File dịch thuật được lưu tại `apps/api/src/i18n/`.
+
+- **Tái sử dụng Message:** Các chuỗi thông báo giống nhau (như "Trường này không được để trống", "Định dạng không hợp lệ") **BẮT BUỘC** phải gom chung lại (ví dụ trong file `validation.json` với các key như `NOT_EMPTY`, `MATCHES`) để tái sử dụng thông qua `$constraint1`, tuyệt đối không khai báo trùng lặp cho mỗi DTO.
 
 ### 12.2 HTTP mapping chuẩn
 
