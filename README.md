@@ -186,22 +186,80 @@ dụ đầy đủ tại [Code Conventions §7](docs/CODE-CONVENTIONS.md#7-api-co
 
 ### Yêu cầu
 
-- Node.js 22 và npm.
-- Docker Engine cùng Docker Compose plugin.
-- Git.
+- Node.js 22 LTS và npm 10. Kiểm tra bằng `node --version`; kết quả phải bắt đầu bằng `v22.`.
+- Docker Desktop trên Windows/macOS, hoặc Docker Engine cùng Docker Compose plugin trên Linux.
+- Git. Trên Windows, cài Git for Windows nếu muốn chạy các quality script viết bằng Bash.
 
-### Khởi tạo
+### Khởi tạo lần đầu
+
+Các lệnh npm và Docker bên dưới giống nhau trên macOS Terminal và Windows PowerShell:
 
 ```bash
 npm ci
-cp .env.example .env
+```
+
+Tạo `.env` từ file mẫu nếu máy chưa có file này.
+
+macOS/Linux:
+
+```bash
+[ -f .env ] || cp .env.example .env
+```
+
+Windows PowerShell:
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+Sau khi đã có `.env`, khởi động hạ tầng local:
+
+```bash
 docker compose -f infrastructure/docker/docker-compose.yml up -d --wait
+```
+
+Chạy API ở chế độ watch:
+
+```bash
 npm exec nx -- serve api
 ```
 
 API chạy tại `http://localhost:3000/api`, health check tại
 `http://localhost:3000/api/health`, Swagger UI tại `http://localhost:3000/docs` khi
 `SWAGGER_ENABLED=true`.
+
+Kiểm tra health trên macOS/Linux:
+
+```bash
+curl http://localhost:3000/api/health
+```
+
+Kiểm tra health trên Windows PowerShell:
+
+```powershell
+Invoke-RestMethod http://localhost:3000/api/health
+```
+
+Nếu chế độ watch báo `EMFILE: too many open files, watch`, dùng chế độ không watch sau đây. Khi
+sửa source, chạy lại hai lệnh để rebuild và restart API:
+
+```bash
+npm exec nx -- build api
+node dist/apps/api/main.cjs
+```
+
+Worker và Mock 3PL chạy trong terminal riêng khi cần:
+
+```bash
+npm exec nx -- serve worker
+npm exec nx -- serve mock3pl
+```
+
+Để dừng hạ tầng nhưng giữ lại dữ liệu trong volume:
+
+```bash
+docker compose -f infrastructure/docker/docker-compose.yml down
+```
 
 ### Docker Compose profiles
 
@@ -215,20 +273,40 @@ API chạy tại `http://localhost:3000/api`, health check tại
 Không commit `.env`. Khi thêm hoặc đổi biến môi trường, cập nhật `.env.example` và environment
 template liên quan trong cùng PR.
 
+### Quality gate local
+
+Trên macOS/Linux hoặc Git Bash trên Windows:
+
+```bash
+npm run check:local
+git diff --check
+```
+
+`check:local` hiện dùng Bash. Nếu chỉ dùng Windows PowerShell, chạy các bước đa nền tảng tương
+đương sau:
+
+```powershell
+npm run format:check
+npm run lint
+npm run test
+npm run build
+git diff --check
+```
+
 ## 7. Lệnh thường dùng
 
-| Lệnh                                         | Mục đích                                 |
-| -------------------------------------------- | ---------------------------------------- |
-| `npm exec nx -- show projects`               | Liệt kê Nx projects                      |
-| `npm exec nx -- graph`                       | Xem dependency graph                     |
-| `npm exec nx -- serve api`                   | Chạy API ở chế độ watch                  |
-| `npm exec nx -- serve worker`                | Chạy worker                              |
-| `npm exec nx -- serve mock3pl`               | Chạy carrier simulator                   |
-| `npm exec nx -- affected -t lint test build` | Kiểm tra project bị ảnh hưởng            |
-| `npm exec nx -- run-many -t lint test build` | Kiểm tra toàn workspace                  |
-| `npm run format:check`                       | Kiểm tra Prettier                        |
-| `npm run check:local`                        | Format + lint + typecheck + test + build |
-| `git diff --check`                           | Kiểm tra whitespace/error trong diff     |
+| Lệnh                                         | Mục đích                             |
+| -------------------------------------------- | ------------------------------------ |
+| `npm exec nx -- show projects`               | Liệt kê Nx projects                  |
+| `npm exec nx -- graph`                       | Xem dependency graph                 |
+| `npm exec nx -- serve api`                   | Chạy API ở chế độ watch              |
+| `npm exec nx -- serve worker`                | Chạy worker                          |
+| `npm exec nx -- serve mock3pl`               | Chạy carrier simulator               |
+| `npm exec nx -- affected -t lint test build` | Kiểm tra project bị ảnh hưởng        |
+| `npm exec nx -- run-many -t lint test build` | Kiểm tra toàn workspace              |
+| `npm run format:check`                       | Kiểm tra Prettier                    |
+| `npm run check:local`                        | Quality gate local; yêu cầu Bash     |
+| `git diff --check`                           | Kiểm tra whitespace/error trong diff |
 
 Nếu sửa shell, workflow hoặc Compose, chạy thêm các kiểm tra trong job `Shell · Compose` của
 `.github/workflows/ci.yml`.
