@@ -5,12 +5,13 @@
   "implicitDependencies": ["api"],
   "targets": {
     "e2e": {
-      "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/{e2eProjectRoot}"],
-      "dependsOn": ["api:build", "api:serve"],
+      "executor": "nx:run-commands",
+      "cache": false,
+      "outputs": ["{workspaceRoot}/coverage/api-e2e"],
+      "dependsOn": ["api:build"],
       "options": {
-        "jestConfig": "apps/api-e2e/jest.config.cts",
-        "passWithNoTests": true
+        "cwd": ".",
+        "command": "bash scripts/run-api-e2e.sh"
       }
     }
   }
