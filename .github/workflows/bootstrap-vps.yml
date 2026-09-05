@@ -43,12 +43,17 @@ jobs:
           remote="${VPS_USER}@${VPS_HOST}"
           ssh_args="ssh -i $HOME/.ssh/id_ed25519 -p $SSH_PORT"
           ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" 'mkdir -p "$HOME/smartchain-bootstrap"'
-          rsync -az --delete --exclude '.env' -e "$ssh_args" infrastructure scripts "${remote}:smartchain-bootstrap/"
+          rsync -az --delete --exclude '/.env*' -e "$ssh_args" infrastructure scripts "${remote}:smartchain-bootstrap/"
 
       - name: Install into /srv/smartchain
         run: |
           set -euo pipefail
           [[ "$VPS_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
           remote="${VPS_USER}@${VPS_HOST}"
-          ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" \
-            "sudo bash -c 'user_home=\$(getent passwd "$VPS_USER" | cut -d: -f6); mkdir -p /srv/smartchain; rsync -a --delete --exclude .env \"\$user_home/smartchain-bootstrap/\" /srv/smartchain/; DEPLOY_USER="$VPS_USER" bash /srv/smartchain/infrastructure/vps/setup-vps.sh'"
+          ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" "set -e
+            user_home=\$(getent passwd '$VPS_USER' | cut -d: -f6)
+            sudo mkdir -p /srv/smartchain
+            sudo rsync -a --delete --exclude '/.env*' \
+              \"\$user_home/smartchain-bootstrap/\" /srv/smartchain/
+            sudo env DEPLOY_USER='$VPS_USER' \
+              bash /srv/smartchain/infrastructure/vps/setup-vps.sh"

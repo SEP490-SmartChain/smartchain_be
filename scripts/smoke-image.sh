@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Smoke-test the exact immutable artifact before it is signed for production.
+
+set -euo pipefail
+
+APP="${1:?missing artifact name}"
+IMAGE="${2:?missing immutable image reference}"
+NETWORK=smartchain-smoke
+POSTGRES=smartchain-smoke-postgres
+CONTAINER=smartchain-smoke-app
+
+case "$APP" in
+  api | worker | migrator) ;;
+  *) echo "Unsupported artifact: $APP"; exit 1 ;;
+esac
+if [[ "$IMAGE" != *@sha256:* ]] && [ "${ALLOW_MUTABLE_IMAGE:-false}" != true ]; then
+  echo 'Image must be referenced by digest.'
+  exit 1
+fi
+
+cleanup() {
+  docker rm -f "$CONTAINER" "$POSTGRES" >/dev/null 2>&1 || true
+  docker network rm "$NETWORK" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+cleanup
+
+docker network create "$NETWORK" >/dev/null
+docker run -d --name "$POSTGRES" --network "$NETWORK" \
+  -e POSTGRES_USER=smartchain \
+  -e POSTGRES_PASSWORD=smartchain \
+  -e POSTGRES_DB=smartchain_smoke \
+  postgres:15-alpine >/dev/null
+
+for _ in $(seq 30); do
+  if docker exec "$POSTGRES" pg_isready -U smartchain -d smartchain_smoke >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+docker exec "$POSTGRES" pg_isready -U smartchain -d smartchain_smoke >/dev/null
+
+database_url="postgresql://smartchain:smartchain@${POSTGRES}:5432/smartchain_smoke?schema=public"
+
+if [ "$APP" = migrator ]; then
+  docker run --rm --network "$NETWORK" \
+    -e DATABASE_URL="$database_url" \
+    -e DIRECT_DATABASE_URL="$database_url" \
+    "$IMAGE"
+  exit 0
+fi
+
+args=(
+  --network "$NETWORK"
+  -e NODE_ENV=production
+  -e DATABASE_URL="$database_url"
+  -e DIRECT_DATABASE_URL="$database_url"
+)
+
+if [ "$APP" = api ]; then
+  args+=(
+    -p 3000:3000
+    -e PORT=3000
+    -e SWAGGER_ENABLED=false
+    -e REDIS_URL=redis://127.0.0.1:6379
+    -e MONGO_URL=mongodb://127.0.0.1:27017/smartchain_smoke
+    -e JWT_ACCESS_SECRET=ci-smoke-access-secret-at-least-32-characters
+    -e JWT_REFRESH_SECRET=ci-smoke-refresh-secret-at-least-32-characters
+    -e CREDENTIAL_ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000
+    -e S3_ENDPOINT=https://s3.example.invalid
+    -e S3_REGION=ap-southeast-1
+    -e S3_BUCKET=ci
+    -e S3_ACCESS_KEY=ci
+    -e S3_SECRET_KEY=ci
+  )
+fi
+
+docker run -d --name "$CONTAINER" "${args[@]}" "$IMAGE" >/dev/null
+
+if [ "$APP" = api ]; then
+  for _ in $(seq 45); do
+    if curl -fsS http://localhost:3000/api/health >/dev/null 2>&1; then
+      exit 0
+    fi
+    [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER")" = true ] || break
+    sleep 1
+  done
+else
+  sleep 5
+  [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER")" = true ] && exit 0
+fi
+
+docker logs "$CONTAINER" || true
+exit 1

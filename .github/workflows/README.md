@@ -3,35 +3,44 @@
 ## Supported flow
 
 ```text
-feature/* -> pull request -> main -> staging
-                                  |
-                                  +-> promote the same SHA -> prod -> production
+feature/* -> pull request -> main -> production
 ```
 
-Production never rebuilds an image. It resolves the `sha-<commit>` images already exercised by
-staging to immutable digests, verifies their keyless Cosign signatures and SBOMs, then deploys
-those exact artifacts.
+There is one deployed runtime environment. A push to `main` runs the full quality gate, prepares
+immutable `api`, `worker`, and `migrator` artifacts, verifies supply-chain evidence, backs up data,
+applies migrations once, and deploys production. A manual run is allowed only from `main` and acts
+as a force-rebuild path.
 
-| Workflow                  | Responsibility                                                   |
-| ------------------------- | ---------------------------------------------------------------- |
-| `ci.yml`                  | Nx quality gate, dependency/security/workflow/Compose checks     |
-| `reusable-docker.yml`     | Build `api`, `worker`, `mock3pl`; smoke, SBOM, provenance, sign  |
-| `cd.yml`                  | Build once and deploy staging                                    |
-| `cd-production.yml`       | Require successful staging for the same SHA and promote digests  |
-| `reusable-vps-deploy.yml` | Verify artifacts, sync deployment files, backup, deploy/rollback |
-| `bootstrap-vps.yml`       | One-time `/srv/smartchain` and Docker-network bootstrap          |
+| Workflow                  | Responsibility                                                     |
+| ------------------------- | ------------------------------------------------------------------ |
+| `ci.yml`                  | Nx quality gate, dependency/security/workflow/Compose checks       |
+| `reusable-node-ci.yml`    | Quality/E2E gate, migration check, Nx cache, affected Docker plan  |
+| `reusable-docker.yml`     | Build affected images, reuse unchanged digests, scan/sign new ones |
+| `cd.yml`                  | Validate `main`, prepare artifacts, and deploy production          |
+| `reusable-vps-deploy.yml` | Verify artifacts, sync files, backup, deploy, and rollback         |
+| `bootstrap-vps.yml`       | One-time `/srv/smartchain` and Docker-network bootstrap            |
 
-`mock3pl` is built and deployed only to staging. Production Compose intentionally contains only
-`api` and `worker`, matching the runtime Package Diagram; the simulator artifact is still verified
-during promotion because it belongs to the staging evidence for that commit.
+## Affected Docker builds
 
-Traefik is the long-lived edge proxy. It reads only the rendered file-provider routes and has no
-Docker socket access. Only `production-api` and `staging-api` are routed; workers and `mock3pl`
-remain internal processes/services.
+For a `main` push, `reusable-node-ci.yml` compares the current commit with the most recent
+successful `cd.yml` push on `main`. Nx maps that complete change range to the production
+artifacts:
 
-## GitHub Environments
+- Affected images are built, smoke-tested, scanned, given an SBOM/provenance, and signed.
+- Unchanged images reuse the previously signed digest and receive the new commit tag. The workflow
+  verifies that retagging did not change the digest.
+- `api` and `worker` follow the Nx dependency graph. Prisma schema/migration changes also rebuild
+  `migrator`; root dependency/build inputs force every artifact to rebuild.
+- If no successful baseline exists or a previous registry tag is unavailable, the safe fallback is
+  to rebuild. `workflow_dispatch` always rebuilds all three images.
 
-Create `staging` and `production`. Each environment needs independent values.
+`mock3pl` remains a local/dev project and participates in the code quality gate, but CD does not
+publish or deploy it. Traefik routes only `production-api`; it has no Docker socket access.
+
+## GitHub Environment
+
+Create one Environment named `production`. Enable required reviewers if the deployment needs a
+manual approval after `main` passes the build stages.
 
 Secrets:
 
@@ -43,18 +52,18 @@ Variables:
 
 - `DEPLOY_ROOT=/srv/smartchain`
 - `VPS_SSH_PORT=22`
-- `SMARTCHAIN_API_HOST` (`staging-api...` or production `api...`)
+- `SMARTCHAIN_API_HOST=api.example.com`
 
-The VPS `/srv/smartchain/.env` also defines both API hostnames and `TRAEFIK_ACME_EMAIL`, as shown
-in `infrastructure/vps/.env.production.example`.
+The VPS `/srv/smartchain/.env` defines the application/data secrets, `SMARTCHAIN_API_HOST`, and
+`TRAEFIK_ACME_EMAIL`, as shown in `infrastructure/vps/.env.production.example`.
 
-Protect `main` with required CI checks. Protect `prod` against force-push/deletion and only
-fast-forward it to a SHA from `main` that has completed `cd.yml` successfully.
+Protect `main` with pull requests, reviews, all checks from `ci.yml`, blocked force pushes, and
+blocked deletion. Merging into `main` is the production release action.
 
-## Deliberate migration gate
+## Database migration gate
 
-The current Prisma schema/client are still scaffold code and Prisma is not installed in the
-workspace. Therefore the deploy workflow performs a verified PostgreSQL backup but does not claim
-to run migrations. Before the first executable migration is merged, add a dedicated signed
-`migrator` image and insert `prisma migrate deploy` between backup and application deploy. Never run
-migrations concurrently from API/worker entrypoints.
+CI applies all committed migrations to a clean PostgreSQL service. CD then verifies the dedicated
+signed `migrator` image and runs `prisma migrate deploy` exactly once after the database backup and
+before replacing API/worker containers. Never move migration commands into API/worker entrypoints.
+Schema changes must remain backward compatible with the previous application version so rollback
+is still possible.
