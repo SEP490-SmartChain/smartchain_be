@@ -1,23 +1,21 @@
 # Quy trình phát triển nội bộ SmartChain Backend
 
 Tài liệu này là nguồn sự thật cho cách tạo nhánh, viết code, commit, mở PR và đưa thay đổi
-qua staging lên production. Nếu hướng dẫn ở nơi khác mâu thuẫn với file này, sửa tài liệu
+từ `main` lên production. Nếu hướng dẫn ở nơi khác mâu thuẫn với file này, sửa tài liệu
 trong cùng PR hoặc hỏi tech lead trước khi tiếp tục.
 
 ## 1. Các nhánh dài hạn
 
 | Nhánh  | Mục đích                               | Deploy                      |
 | ------ | -------------------------------------- | --------------------------- |
-| `main` | Trunk tích hợp; mọi thay đổi đã review | Tự động deploy `staging`    |
-| `prod` | Đúng commit đang/chuẩn bị chạy thật    | Tự động deploy `production` |
+| `main` | Trunk tích hợp; mọi thay đổi đã review | Tự động deploy `production` |
 
 Luật bắt buộc:
 
-- Không push trực tiếp vào `main` hoặc `prod`.
+- Không push trực tiếp vào `main`.
 - Nhánh công việc tạo từ `main`, tồn tại ngắn và được xoá sau khi merge.
-- `prod` chỉ được fast-forward tới một commit đã có trong `main` và đã deploy staging xanh.
-- Không squash, rebase hoặc tạo merge commit khi promote `main` sang `prod`, vì production
-  workflow kiểm tra chính xác SHA đã chạy trên staging.
+- Branch protection phải buộc PR, review và toàn bộ CI check trước khi merge vào `main`.
+- GitHub Environment `production` có thể bật required reviewer nếu cần cổng duyệt thủ công.
 
 ## 2. Quy tắc đặt tên nhánh
 
@@ -35,17 +33,17 @@ Nếu công việc không có ticket:
 
 Type hợp lệ:
 
-| Type       | Dùng khi                                             |
-| ---------- | ---------------------------------------------------- |
-| `feat`     | Thêm hành vi hoặc khả năng mới                       |
-| `fix`      | Sửa lỗi                                              |
-| `hotfix`   | Lỗi production cần ưu tiên cao; vẫn phải qua staging |
-| `refactor` | Đổi cấu trúc nhưng không đổi hành vi                 |
-| `perf`     | Tối ưu hiệu năng có số liệu hoặc lý do rõ ràng       |
-| `test`     | Chỉ thêm/sửa test                                    |
-| `docs`     | Chỉ sửa tài liệu                                     |
-| `ci`       | Workflow, Docker, Husky hoặc automation              |
-| `chore`    | Bảo trì không thuộc các nhóm trên                    |
+| Type       | Dùng khi                                        |
+| ---------- | ----------------------------------------------- |
+| `feat`     | Thêm hành vi hoặc khả năng mới                  |
+| `fix`      | Sửa lỗi                                         |
+| `hotfix`   | Lỗi production cần ưu tiên cao; vẫn phải qua PR |
+| `refactor` | Đổi cấu trúc nhưng không đổi hành vi            |
+| `perf`     | Tối ưu hiệu năng có số liệu hoặc lý do rõ ràng  |
+| `test`     | Chỉ thêm/sửa test                               |
+| `docs`     | Chỉ sửa tài liệu                                |
+| `ci`       | Workflow, Docker, Husky hoặc automation         |
+| `chore`    | Bảo trì không thuộc các nhóm trên               |
 
 Quy tắc cho slug:
 
@@ -59,7 +57,7 @@ Ví dụ đúng:
 ```text
 feat/SC-142-order-allocation
 fix/SC-203-webhook-signature
-ci/staging-production-promotion
+ci/main-production-deploy
 docs/development-workflow
 ```
 
@@ -120,7 +118,7 @@ Ví dụ:
 ```text
 feat(orders): add idempotent order ingestion
 fix(dispatch): reject invalid carrier webhook signatures
-ci: add staging to production promotion gate
+ci: deploy main directly to production
 docs: document branch naming convention
 ```
 
@@ -150,47 +148,34 @@ Nếu sửa workflow, shell hoặc Compose, chạy thêm kiểm tra tương ứn
 5. Mọi CI check phải xanh và review comment phải được xử lý trước merge.
 6. Dùng squash merge vào `main`, sau đó xoá nhánh công việc.
 
-Không mở PR tính năng trực tiếp vào `prod`.
-
-## 8. Staging và production
+## 8. Production deployment
 
 Sau khi PR merge vào `main`:
 
-1. `cd.yml` chạy full quality gate.
-2. Ba image `api`, `worker`, `mock3pl` được build, ký và tham chiếu bằng immutable digest.
-3. Cùng artifact đó được deploy vào GitHub Environment `staging`.
-4. Team kiểm tra health check và acceptance criteria trên staging.
+1. `cd.yml` chạy full quality gate, migration check và API E2E.
+2. Nx xác định artifact bị ảnh hưởng kể từ lần production xanh gần nhất. Artifact thay đổi được
+   build, kiểm tra, quét và ký; artifact không đổi reuse đúng digest đã ký. Thiếu baseline/tag thì
+   build lại.
+3. Workflow xác minh đủ `api`, `worker`, `migrator`, chữ ký Cosign và SBOM theo immutable digest.
+4. PostgreSQL/MongoDB được backup, sau đó migrator chạy `prisma migrate deploy` đúng một lần.
+5. `api` và `worker` được deploy; nếu health check lỗi thì script khôi phục digest trước đó. Vì
+   database migration không tự rollback, migration phải tương thích ngược theo expand/contract.
 
-Khi commit đã được chấp nhận, promote đúng SHA sang `prod`:
+`mock3pl` chỉ được build bởi quality gate như một project dev; CD không publish hoặc deploy image
+này. `workflow_dispatch` là đường force-rebuild nhưng release guard chỉ cho phép chạy từ `main`.
 
-```bash
-git fetch origin main prod
-git switch prod
-git merge --ff-only <sha-da-xac-nhan-tren-staging>
-git push origin prod
-```
-
-Không bấm squash/merge PR `main → prod`. Các cách đó có thể tạo SHA mới chưa từng chạy trên
-staging và `cd-production.yml` sẽ chủ động từ chối deploy.
-
-Production workflow xác minh ba điều trước khi SSH vào VPS:
-
-- SHA của `prod` là tổ tiên/có trong `main`.
-- `cd.yml` đã deploy staging thành công cho đúng SHA đó.
-- Đủ ba image immutable, chữ ký và SBOM trên GHCR. Production chỉ chạy `api + worker`;
-  `mock3pl` là bằng chứng staging/dev, không phải production service.
+Vì không có staging runtime, thay đổi cần acceptance test phải được kiểm tra ở local/preview trước
+khi merge. Không tắt branch protection hoặc quality gate để rút ngắn đường deploy production.
 
 ## 9. Hotfix
 
-Hotfix không được bỏ qua staging:
+Hotfix vẫn phải đi qua PR và CI:
 
-1. Tạo `hotfix/<ticket>-<slug>` từ commit production cần sửa.
+1. Tạo `hotfix/<ticket>-<slug>` từ `main`.
 2. Sửa lỗi, test và mở PR vào `main`.
-3. Đợi `main` deploy staging và kiểm tra lỗi đã hết.
-4. Fast-forward `prod` tới đúng SHA staging xanh theo mục 8.
+3. Sau khi review và CI xanh, merge để `main` tự deploy production.
 
-Nếu `main` đang chứa thay đổi chưa sẵn sàng production, dừng lại và trao đổi tech lead;
-không tự cherry-pick thẳng vào `prod`, tắt workflow guard hoặc dùng `--no-verify`.
+Không push thẳng vào `main`, tắt workflow guard hoặc dùng `--no-verify` cho hotfix.
 
 ## 10. Checklist hoàn tất
 
@@ -200,4 +185,4 @@ không tự cherry-pick thẳng vào `prod`, tắt workflow guard hoặc dùng `
 - [ ] Migration và `.env.example` được cập nhật nếu cần.
 - [ ] Không có secret hoặc file cá nhân trong diff.
 - [ ] CI và review xanh trước merge.
-- [ ] Staging đã xác nhận trước khi fast-forward `prod`.
+- [ ] Production deployment xanh hoặc đã xác nhận rollback hoạt động.

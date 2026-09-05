@@ -3,18 +3,18 @@ name: Reusable VPS deploy
 on:
   workflow_call:
     inputs:
-      target: { type: string, required: true }
-      environment: { type: string, required: true }
       version: { type: string, required: true }
       git-sha: { type: string, required: true }
       images: { type: string, required: true }
+    # Values come from the production Environment attached to the deploy job.
+    # Keeping these optional documents the contract without inheriting every repo secret.
     secrets:
-      VPS_HOST: { required: true }
-      VPS_USER: { required: true }
-      VPS_SSH_KEY: { required: true }
-      VPS_SSH_KNOWN_HOSTS: { required: true }
-      GHCR_USERNAME: { required: true }
-      GHCR_READ_TOKEN: { required: true }
+      VPS_HOST: { required: false }
+      VPS_USER: { required: false }
+      VPS_SSH_KEY: { required: false }
+      VPS_SSH_KNOWN_HOSTS: { required: false }
+      GHCR_USERNAME: { required: false }
+      GHCR_READ_TOKEN: { required: false }
 
 permissions:
   contents: read
@@ -24,13 +24,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment:
-      name: ${{ inputs.environment }}
+      name: production
       url: https://${{ vars.SMARTCHAIN_API_HOST }}
     permissions:
       contents: read
       packages: read
     env:
-      TARGET: ${{ inputs.target }}
       VERSION: ${{ inputs.version }}
       GIT_SHA: ${{ inputs.git-sha }}
       IMAGES: ${{ inputs.images }}
@@ -47,14 +46,20 @@ jobs:
       - name: Validate immutable inputs
         run: |
           set -euo pipefail
-          [[ "$TARGET" == staging || "$TARGET" == production ]]
           [[ "$VERSION" =~ ^[A-Za-z0-9._+-]+$ ]]
           [[ "$GIT_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$SSH_PORT" =~ ^[0-9]{1,5}$ ]]
+          (( SSH_PORT >= 1 && SSH_PORT <= 65535 ))
           [[ "$DEPLOY_ROOT" =~ ^/srv/[a-z0-9_-]+$ ]]
-          for app in api worker mock3pl; do
+          [[ "$VPS_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
+          test -n "$VPS_HOST"
+          jq -e 'keys == ["api", "migrator", "worker"]' <<<"$IMAGES" >/dev/null
+          repository="ghcr.io/${GITHUB_REPOSITORY,,}"
+          for app in api worker migrator; do
             image="$(jq -er --arg app "$app" '.[$app]' <<<"$IMAGES")"
-            [[ "$image" =~ ^ghcr\.io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ ]] || exit 1
+            prefix="$repository/$app@sha256:"
+            digest="${image#"$prefix"}"
+            [ "$image" != "$digest" ] && [[ "$digest" =~ ^[a-f0-9]{64}$ ]] || exit 1
           done
 
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -68,7 +73,7 @@ jobs:
       - name: Verify signatures and SBOMs
         run: |
           set -euo pipefail
-          for app in api worker mock3pl; do
+          for app in api worker migrator; do
             bash scripts/verify-image.sh "$(jq -r --arg app "$app" '.[$app]' <<<"$IMAGES")"
           done
 
@@ -103,58 +108,46 @@ jobs:
           remote="${VPS_USER}@${VPS_HOST}"
           ssh_args="ssh -i $HOME/.ssh/id_ed25519 -p $SSH_PORT"
           ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" \
-            "mkdir -p '$DEPLOY_ROOT/_staging/infrastructure' '$DEPLOY_ROOT/_staging/scripts'"
+            "mkdir -p '$DEPLOY_ROOT/_incoming/infrastructure' '$DEPLOY_ROOT/_incoming/scripts'"
           rsync -az --delete --exclude '.env' --exclude 'traefik/dynamic/routes.yml' -e "$ssh_args" \
-            infrastructure/ "${remote}:${DEPLOY_ROOT}/_staging/infrastructure/"
-          rsync -az --delete -e "$ssh_args" scripts/ "${remote}:${DEPLOY_ROOT}/_staging/scripts/"
+            infrastructure/ "${remote}:${DEPLOY_ROOT}/_incoming/infrastructure/"
+          rsync -az --delete -e "$ssh_args" scripts/ "${remote}:${DEPLOY_ROOT}/_incoming/scripts/"
           ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" "set -e
-            rsync -a '$DEPLOY_ROOT/_staging/' '$DEPLOY_ROOT/'
+            rsync -a --delete --exclude 'traefik/dynamic/routes.yml' \
+              '$DEPLOY_ROOT/_incoming/infrastructure/' '$DEPLOY_ROOT/infrastructure/'
+            rsync -a --delete '$DEPLOY_ROOT/_incoming/scripts/' '$DEPLOY_ROOT/scripts/'
             chmod +x '$DEPLOY_ROOT'/scripts/*.sh '$DEPLOY_ROOT'/infrastructure/vps/*.sh
             docker network inspect smartchain-edge >/dev/null 2>&1 || docker network create smartchain-edge
             docker network inspect smartchain-data >/dev/null 2>&1 || docker network create smartchain-data
-            docker network inspect smartchain-staging-data >/dev/null 2>&1 || docker network create smartchain-staging-data
             bash '$DEPLOY_ROOT/scripts/switch-domain.sh'"
 
-      - name: Start staging data layer
-        if: inputs.target == 'staging'
-        run: |
-          remote="${VPS_USER}@${VPS_HOST}"
-          ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" "set -e
-            test -s '$DEPLOY_ROOT/.env.staging'
-            docker compose -p smartchain-staging-data \
-              -f '$DEPLOY_ROOT/infrastructure/docker/docker-compose.staging-data.yml' \
-              --env-file '$DEPLOY_ROOT/.env.staging' up -d --wait --wait-timeout 90"
-
-      - name: Back up PostgreSQL
+      - name: Back up databases
         run: |
           set -euo pipefail
           remote="${VPS_USER}@${VPS_HOST}"
-          if [ "$TARGET" = staging ]; then
-            env_file="$DEPLOY_ROOT/.env.staging"
-            network=smartchain-staging-data
-            backup_dir=/var/backups/smartchain/staging
-          else
-            env_file="$DEPLOY_ROOT/.env"
-            network=smartchain-data
-            backup_dir=/var/backups/smartchain/production
-          fi
           ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" \
-            "ENV_FILE='$env_file' DATA_NETWORK='$network' BACKUP_DIR='$backup_dir' bash '$DEPLOY_ROOT/scripts/backup-db.sh' '$VERSION'"
+            "ENV_FILE='$DEPLOY_ROOT/.env' DATA_NETWORK=smartchain-data BACKUP_DIR=/var/backups/smartchain/production bash '$DEPLOY_ROOT/scripts/backup-db.sh' '$VERSION'"
 
-      # Prisma is still a scaffold in SmartChain. Add a signed migrator image here
-      # when prisma/client and the first reviewed migration are committed.
+      - name: Apply production migrations
+        env:
+          IMAGE_MIGRATOR: ${{ fromJSON(inputs.images).migrator }}
+        run: |
+          set -euo pipefail
+          remote="${VPS_USER}@${VPS_HOST}"
+          ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" "set -e
+            cd '$DEPLOY_ROOT'
+            docker pull '$IMAGE_MIGRATOR'
+            docker run --rm --network smartchain-data --env-file .env '$IMAGE_MIGRATOR'"
+
       - name: Deploy applications
         env:
           IMAGE_API: ${{ fromJSON(inputs.images).api }}
           IMAGE_WORKER: ${{ fromJSON(inputs.images).worker }}
-          IMAGE_MOCK3PL: ${{ fromJSON(inputs.images).mock3pl }}
         run: |
           set -euo pipefail
           remote="${VPS_USER}@${VPS_HOST}"
-          script=deploy.sh
-          [ "$TARGET" = production ] || script=deploy-staging.sh
           ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" "set -e
             cd '$DEPLOY_ROOT'
-            export IMAGE_API='$IMAGE_API' IMAGE_WORKER='$IMAGE_WORKER' IMAGE_MOCK3PL='$IMAGE_MOCK3PL'
+            export IMAGE_API='$IMAGE_API' IMAGE_WORKER='$IMAGE_WORKER'
             export GIT_SHA='$GIT_SHA'
-            bash 'scripts/$script' '$VERSION'"
+            bash 'scripts/deploy.sh' '$VERSION'"

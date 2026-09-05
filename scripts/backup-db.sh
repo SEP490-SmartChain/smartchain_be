@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run on the VPS before a production or staging schema migration.
+# Run on the VPS before a production schema migration or application deployment.
 
 set -euo pipefail
 
