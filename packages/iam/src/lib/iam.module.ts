@@ -1,17 +1,19 @@
 import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { DbModule } from '@smartchain/db';
 
+import { IamController } from './controllers/iam.controller';
+import { EmailService } from './services/email.service';
+import { EmailVerificationService } from './services/email-verification.service';
 import { IamService } from './services/iam.service';
 
 /**
  * IamModule — public API của package `@smartchain/iam`.
- *
- * Chỉ những gì export ở đây (và re-export trong `src/index.ts`) mới được
- * package khác nhìn thấy. Mọi thứ còn lại là nội bộ của package.
  */
 @Module({
-  imports: [],
-  controllers: [],
-  providers: [IamService],
-  exports: [IamService],
+  imports: [ConfigModule, DbModule],
+  controllers: [IamController],
+  providers: [IamService, EmailService, EmailVerificationService],
+  exports: [IamService, EmailService, EmailVerificationService],
 })
 export class IamModule {}
