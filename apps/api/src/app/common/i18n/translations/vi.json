@@ -31,6 +31,11 @@
     "passwordLength": "Mật khẩu phải có từ 8 đến 128 ký tự.",
     "boolean": "Giá trị phải là boolean.",
     "workspaceSlug": "Vui lòng nhập mã workspace hợp lệ.",
-    "workspaceRequired": "Vui lòng nhập mã workspace để chọn tài khoản."
+    "workspaceRequired": "Vui lòng nhập mã workspace để chọn tài khoản.",
+    "cooldownActive": "Email xác thực đã được gửi. Vui lòng chờ trước khi yêu cầu mã mới.",
+    "invalidOtp": "Mã xác thực không chính xác.",
+    "otpExpired": "Mã xác thực đã hết hạn. Vui lòng yêu cầu mã mới.",
+    "otpSentSuccess": "Gửi mã xác thực thành công.",
+    "emailVerifiedSuccess": "Xác thực email thành công."
   }
 }

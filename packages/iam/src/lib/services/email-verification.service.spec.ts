@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { BadRequestException } from '@nestjs/common';
+
 import { PrismaService } from '@smartchain/db';
+
 import { EmailVerificationService } from './email-verification.service';
 import { EmailService } from './email.service';
 
@@ -32,40 +33,44 @@ describe('EmailVerificationService', () => {
     prismaService = module.get(PrismaService);
   });
 
-  it('gửi OTP thành công', async () => {
+  it('sends verification OTP successfully', async () => {
     const res = await service.sendVerificationOtp('test@example.com');
-    expect(res.message).toBe('OTP_SENT_SUCCESS');
+    expect(res.messageKey).toBe('auth.otpSentSuccess');
     expect(emailService.sendOtpEmail).toHaveBeenCalledWith({
       toEmail: 'test@example.com',
       otp: expect.any(String),
     });
   });
 
-  it('xác thực OTP thành công và cập nhật DB', async () => {
+  it('verifies OTP successfully and updates database', async () => {
     await service.sendVerificationOtp('test@example.com');
     const sentOtp = (
       emailService.sendOtpEmail.mock.calls[0]?.[0] as { otp: string }
     ).otp;
 
     const res = await service.verifyOtp('test@example.com', sentOtp);
-    expect(res.message).toBe('EMAIL_VERIFIED_SUCCESS');
+    expect(res.messageKey).toBe('auth.emailVerifiedSuccess');
     expect(prismaService.user.updateMany).toHaveBeenCalledWith({
       where: { email: 'test@example.com' },
       data: { emailVerifiedAt: expect.any(Date) },
     });
   });
 
-  it('từ chối khi gửi lại quá nhanh (< 60s cooldown)', async () => {
+  it('rejects when sending OTP again within 60s cooldown period', async () => {
     await service.sendVerificationOtp('test@example.com');
     await expect(
       service.sendVerificationOtp('test@example.com'),
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toMatchObject({
+      code: 'AUTH.COOLDOWN_ACTIVE',
+    });
   });
 
-  it('xác thực thất bại khi OTP không đúng', async () => {
+  it('rejects with AUTH.INVALID_OTP when OTP code is incorrect', async () => {
     await service.sendVerificationOtp('test@example.com');
     await expect(
       service.verifyOtp('test@example.com', '000000'),
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toMatchObject({
+      code: 'AUTH.INVALID_OTP',
+    });
   });
 });

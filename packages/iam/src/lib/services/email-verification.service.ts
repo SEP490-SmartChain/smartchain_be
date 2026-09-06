@@ -1,5 +1,8 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
+
 import { PrismaService } from '@smartchain/db';
+
+import { cooldownActive, invalidOtp, otpExpired } from '../domain/auth.errors';
 import { EmailService } from './email.service';
 
 @Injectable()
@@ -15,10 +18,10 @@ export class EmailVerificationService {
     private readonly emailService: EmailService,
   ) {}
 
-  async sendVerificationOtp(email: string): Promise<{ message: string }> {
+  async sendVerificationOtp(email: string): Promise<{ messageKey: string }> {
     const lastSent = this.cooldownStore.get(email);
     if (lastSent && Date.now() - lastSent < 60_000) {
-      throw new BadRequestException('AUTH.COOLDOWN_ACTIVE');
+      throw cooldownActive();
     }
 
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
@@ -32,26 +35,26 @@ export class EmailVerificationService {
 
     await this.emailService.sendOtpEmail({ toEmail: email, otp });
 
-    return { message: 'OTP_SENT_SUCCESS' };
+    return { messageKey: 'auth.otpSentSuccess' };
   }
 
   async verifyOtp(
     email: string,
     inputOtp: string,
-  ): Promise<{ message: string }> {
+  ): Promise<{ messageKey: string }> {
     const record = this.otpStore.get(`otp:${email}`);
 
     if (!record) {
-      throw new BadRequestException('AUTH.INVALID_OTP');
+      throw invalidOtp();
     }
 
     if (Date.now() > record.expiresAt) {
       this.otpStore.delete(`otp:${email}`);
-      throw new BadRequestException('AUTH.OTP_EXPIRED');
+      throw otpExpired();
     }
 
     if (record.otp !== inputOtp) {
-      throw new BadRequestException('AUTH.INVALID_OTP');
+      throw invalidOtp();
     }
 
     await this.prisma.user.updateMany({
@@ -61,6 +64,6 @@ export class EmailVerificationService {
 
     this.otpStore.delete(`otp:${email}`);
 
-    return { message: 'EMAIL_VERIFIED_SUCCESS' };
+    return { messageKey: 'auth.emailVerifiedSuccess' };
   }
 }

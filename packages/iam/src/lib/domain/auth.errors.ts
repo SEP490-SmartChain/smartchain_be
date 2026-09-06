@@ -32,3 +32,28 @@ export function accountSuspended(): ApplicationError {
     messageKey: 'auth.accountSuspended',
   });
 }
+export function cooldownActive(): ApplicationError {
+  return new ApplicationError({
+    category: 'RATE_LIMIT',
+    code: 'AUTH.COOLDOWN_ACTIVE',
+    message:
+      'Verification email sent recently. Please wait before requesting another code.',
+    messageKey: 'auth.cooldownActive',
+  });
+}
+export function invalidOtp(): ApplicationError {
+  return new ApplicationError({
+    category: 'AUTHENTICATION',
+    code: 'AUTH.INVALID_OTP',
+    message: 'Invalid verification code.',
+    messageKey: 'auth.invalidOtp',
+  });
+}
+export function otpExpired(): ApplicationError {
+  return new ApplicationError({
+    category: 'AUTHENTICATION',
+    code: 'AUTH.OTP_EXPIRED',
+    message: 'Verification code has expired. Please request a new code.',
+    messageKey: 'auth.otpExpired',
+  });
+}

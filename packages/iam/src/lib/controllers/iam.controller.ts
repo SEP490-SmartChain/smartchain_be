@@ -1,33 +1,40 @@
-import { Controller, Post, Body, HttpCode, HttpStatus } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
-import { EmailVerificationService } from '../services/email-verification.service';
+import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+
 import { SendVerificationDto } from '../dto/send-verification.dto';
 import { VerifyEmailDto } from '../dto/verify-email.dto';
+import { PublicRoute } from '../guards/auth.guard';
+import { EmailVerificationService } from '../services/email-verification.service';
 
-@ApiTags('Authentication')
-@Controller('auth')
+@ApiTags('auth')
+@Controller('v1/auth')
 export class IamController {
   constructor(private readonly verificationService: EmailVerificationService) {}
 
+  @PublicRoute()
   @Post('send-verification')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Gửi mã OTP xác thực tới Email' })
-  @ApiResponse({ status: 200, description: 'Gửi OTP thành công' })
+  @ApiOperation({ summary: 'Send email verification OTP code' })
+  @ApiResponse({
+    status: 200,
+    description: 'Verification OTP sent successfully',
+  })
   @ApiResponse({
     status: 400,
-    description: 'Đang trong thời gian chờ gửi lại (Cooldown 60s)',
+    description: 'Invalid input parameters or cooldown active',
   })
   async sendVerification(@Body() dto: SendVerificationDto) {
     return this.verificationService.sendVerificationOtp(dto.email);
   }
 
+  @PublicRoute()
   @Post('verify-email')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Xác thực mã OTP 6 số' })
-  @ApiResponse({ status: 200, description: 'Xác thực Email thành công' })
+  @ApiOperation({ summary: 'Verify email with 6-digit OTP' })
+  @ApiResponse({ status: 200, description: 'Email verified successfully' })
   @ApiResponse({
     status: 400,
-    description: 'Mã OTP không đúng hoặc đã hết hạn',
+    description: 'Invalid or expired OTP code',
   })
   async verifyEmail(@Body() dto: VerifyEmailDto) {
     return this.verificationService.verifyOtp(dto.email, dto.otp);

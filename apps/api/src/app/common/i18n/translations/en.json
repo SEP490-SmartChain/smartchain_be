@@ -31,6 +31,11 @@
     "passwordLength": "Password must contain 8–128 characters.",
     "boolean": "The value must be a boolean.",
     "workspaceSlug": "Enter a valid workspace slug.",
-    "workspaceRequired": "Enter your workspace slug to select an account."
+    "workspaceRequired": "Enter your workspace slug to select an account.",
+    "cooldownActive": "Verification email sent recently. Please wait before requesting another code.",
+    "invalidOtp": "Invalid verification code.",
+    "otpExpired": "Verification code has expired. Please request a new code.",
+    "otpSentSuccess": "Verification code sent successfully.",
+    "emailVerifiedSuccess": "Email verified successfully."
   }
 }

@@ -1,22 +1,30 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsEmail, IsNotEmpty, IsNumberString, Length } from 'class-validator';
+import {
+  IsEmail,
+  IsNotEmpty,
+  IsString,
+  Length,
+  Matches,
+} from 'class-validator';
+
 import { i18nMessage } from '@smartchain/shared';
 
 export class VerifyEmailDto {
   @ApiProperty({
     example: 'user@example.com',
-    description: 'Email người dùng cần xác thực',
+    description: 'User email address to verify',
   })
-  @IsEmail({}, { message: i18nMessage('validation.email') })
+  @IsEmail({}, { message: i18nMessage('auth.validEmail') })
   @IsNotEmpty({ message: i18nMessage('validation.required') })
   readonly email!: string;
 
   @ApiProperty({
     example: '849201',
-    description: 'Mã OTP 6 chữ số nhận từ Email',
+    description: '6-digit OTP verification code received via email',
   })
   @IsNotEmpty({ message: i18nMessage('validation.required') })
+  @IsString({ message: i18nMessage('validation.string') })
   @Length(6, 6, { message: i18nMessage('validation.otpLength') })
-  @IsNumberString({}, { message: i18nMessage('validation.otpDigits') })
+  @Matches(/^\d{6}$/, { message: i18nMessage('validation.otpDigits') })
   readonly otp!: string;
 }
