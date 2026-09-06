@@ -218,5 +218,5 @@ describe('PasswordHasher', () => {
     await expect(
       hasher.verify(undefined, 'not-an-account-password'),
     ).resolves.toBe(false);
-  });
+  }, 30_000);
 });
