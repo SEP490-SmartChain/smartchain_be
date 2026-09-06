@@ -119,22 +119,17 @@ export class EmailService {
       );
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : String(error);
-      const isDev = ['development', 'test'].includes(
-        this.configService.get<string>('NODE_ENV', 'development'),
+
+      this.logger.error(
+        `[EmailService] Failed to send email via SMTP to ${toEmail}: ${errorMsg}`,
       );
 
-      this.logger.warn(
-        `[EmailService] Could not send email via SMTP (${errorMsg}). Verification OTP code for ${toEmail} is: [ ${otp} ]`,
-      );
-
-      if (!isDev) {
-        throw new ApplicationError({
-          category: 'DEPENDENCY_UNAVAILABLE',
-          code: 'EMAIL.SERVICE_UNAVAILABLE',
-          message: `Failed to send verification email via SMTP: ${errorMsg}`,
-          messageKey: 'common.dependencyUnavailable',
-        });
-      }
+      throw new ApplicationError({
+        category: 'DEPENDENCY_UNAVAILABLE',
+        code: 'EMAIL.SERVICE_UNAVAILABLE',
+        message: `Failed to send verification email via SMTP: ${errorMsg}`,
+        messageKey: 'common.dependencyUnavailable',
+      });
     }
   }
 }
