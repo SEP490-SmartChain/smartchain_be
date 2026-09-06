@@ -14,6 +14,9 @@ permissions:
 jobs:
   quality:
     name: Quality gate
+    permissions:
+      actions: read
+      contents: read
     uses: ./.github/workflows/reusable-node-ci.yml
 
   # Tiêu đề PR sẽ thành commit message khi squash merge.
@@ -67,15 +70,16 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
-      - run: pipx run zizmor --format plain .github/workflows/
+      # Pin tool version so a new upstream release cannot break an unrelated PR.
+      - run: pipx run zizmor==1.29.0 --format plain .github/workflows/
 
   trivy-fs:
     name: Trivy filesystem scan
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      actions: read
       contents: read
-      security-events: write
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -84,20 +88,29 @@ jobs:
         with:
           scan-type: fs
           scan-ref: .
+          skip-dirs: node_modules,dist
+          scanners: vuln,secret
           severity: HIGH,CRITICAL
           exit-code: '1'
           ignore-unfixed: true
+          format: sarif
+          output: trivy-source.sarif
 
-  # CodeQL miễn phí cho repo PUBLIC. Repo private cần GitHub Advanced Security.
-  # Nếu repo đồ án để private, xoá job này — nó sẽ luôn fail.
+      - name: Save Trivy report
+        if: always() && hashFiles('trivy-source.sarif') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trivy-source-sarif
+          path: trivy-source.sarif
+          retention-days: 14
+
   codeql:
     name: CodeQL
-    if: github.event.repository.visibility == 'public'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: read
-      security-events: write
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -105,7 +118,19 @@ jobs:
       - uses: github/codeql-action/init@02c5e83432fe5497fd85b873b6c9f16a8578e1d9 # v3.37.0
         with:
           languages: javascript-typescript
+          queries: security-extended,security-and-quality
       - uses: github/codeql-action/analyze@02c5e83432fe5497fd85b873b6c9f16a8578e1d9 # v3.37.0
+        with:
+          upload: never
+          output: codeql-results
+
+      - name: Save CodeQL report
+        if: always() && hashFiles('codeql-results/*.sarif') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: codeql-sarif
+          path: codeql-results/*.sarif
+          retention-days: 14
 
   workflow-syntax:
     name: Shell · Compose
@@ -131,15 +156,11 @@ jobs:
           MONGO_ROOT_USER: smartchain
           MONGO_ROOT_PASSWORD: ci-only
           SMARTCHAIN_API_HOST: api.example.com
-          SMARTCHAIN_STAGING_API_HOST: staging-api.example.com
           TRAEFIK_ACME_EMAIL: ops@example.com
         run: |
           set -euo pipefail
           install -m 600 /dev/null .env
-          install -m 600 /dev/null .env.staging
           docker compose -f infrastructure/docker/docker-compose.yml config --quiet
           docker compose -f infrastructure/docker/docker-compose.data.yml config --quiet
-          docker compose -f infrastructure/docker/docker-compose.staging-data.yml config --quiet
-          docker compose -f infrastructure/docker/docker-compose.staging.yml config --quiet
           docker compose -f infrastructure/docker/docker-compose.prod.yml config --quiet
           docker compose -f infrastructure/docker/docker-compose.traefik.yml config --quiet

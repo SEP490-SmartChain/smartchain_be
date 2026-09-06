@@ -12,8 +12,8 @@ thuộc được kiểm tra tự động, và hai tiến trình production độ
 
 > [!NOTE]
 > Repository hiện đã có khung kiến trúc, API foundation và hạ tầng CI/CD. Nhiều package nghiệp vụ
-> vẫn ở mức scaffold; Prisma schema/client/migration runtime chưa hoàn chỉnh nên migration tự động
-> đang bị chặn có chủ đích.
+> vẫn ở mức scaffold; Prisma schema và migration đã được CI kiểm tra và chạy qua migrator image
+> riêng trước mỗi application deployment.
 
 ## 1. Tổng quan hệ thống
 
@@ -22,12 +22,12 @@ thuộc được kiểm tra tự động, và hai tiến trình production độ
 | Kiến trúc             | Modular Monolith trên Nx, dependency graph phải là DAG               |
 | Quy mô workspace      | 18 Nx projects: 4 application projects và 14 libraries               |
 | Runtime production    | `api` và `worker`                                                    |
-| Runtime staging/dev   | `api`, `worker`, `mock3pl`; có thể bật thêm `n8n` cho demo           |
+| Runtime local/dev     | `api`, `worker`, `mock3pl`; có thể bật thêm `n8n` cho demo           |
 | Dữ liệu giao dịch     | PostgreSQL; thiết kế multi-tenant dùng Row-Level Security            |
 | Queue/cache           | Redis; BullMQ là hàng đợi tác vụ bất đồng bộ theo kiến trúc mục tiêu |
 | Log tích hợp          | MongoDB chỉ chứa audit trail và payload/log append-only              |
 | Object storage        | S3-compatible storage; local dùng MinIO                              |
-| Edge proxy            | Traefik; chỉ route production API và staging API                     |
+| Edge proxy            | Traefik; chỉ route production API                                    |
 | Triển khai            | Docker Compose trên VPS, image GHCR dùng immutable digest            |
 | Supply-chain security | Cosign, SBOM, provenance và Trivy                                    |
 
@@ -48,7 +48,7 @@ flowchart LR
     API --> Mongo[(MongoDB logs)]
     Worker --> Mongo
 
-    Worker -. staging / dev .-> Mock3PL[Mock 3PL :3100]
+    Worker -. local / dev .-> Mock3PL[Mock 3PL :3100]
 ```
 
 PostgreSQL, Redis, MongoDB, S3 và Traefik là infrastructure dependencies. Chúng không trở thành
@@ -57,12 +57,12 @@ package nghiệp vụ và không làm thay đổi Package Diagram. API không g�
 
 ## 2. Thành phần runtime
 
-| Project   | Vai trò theo kiến trúc                                                  | Môi trường       | HTTP  |
-| --------- | ----------------------------------------------------------------------- | ---------------- | ----- |
-| `api`     | REST API, validation, auth/RBAC, tenant context, transaction và enqueue | dev/staging/prod | 3000  |
-| `worker`  | Xử lý job, allocation, rating, dispatch, tracking, reconciliation       | dev/staging/prod | Không |
-| `mock3pl` | Giả lập carrier và fault injection                                      | dev/staging      | 3100  |
-| `api-e2e` | Test harness cho API                                                    | test/CI          | Không |
+| Project   | Vai trò theo kiến trúc                                                  | Môi trường | HTTP  |
+| --------- | ----------------------------------------------------------------------- | ---------- | ----- |
+| `api`     | REST API, validation, auth/RBAC, tenant context, transaction và enqueue | dev/prod   | 3000  |
+| `worker`  | Xử lý job, allocation, rating, dispatch, tracking, reconciliation       | dev/prod   | Không |
+| `mock3pl` | Giả lập carrier và fault injection                                      | dev        | 3100  |
+| `api-e2e` | Test harness cho API                                                    | test/CI    | Không |
 
 Production chỉ triển khai `api + worker`. `mock3pl` không phải production service và không được
 Traefik publish ra Internet.
@@ -88,7 +88,7 @@ smartchain_be/
 ├── apps/
 │   ├── api/                  # HTTP composition root
 │   ├── worker/               # Background composition root, không có HTTP server
-│   ├── mock3pl/              # Carrier simulator cho dev/staging
+│   ├── mock3pl/              # Carrier simulator cho local/dev
 │   └── api-e2e/              # API end-to-end tests
 ├── packages/
 │   ├── iam/                  # Tenant, user, RBAC, session, platform admin
@@ -106,12 +106,12 @@ smartchain_be/
 │   ├── db/                   # Persistence, transaction, outbox và RLS foundation
 │   └── shared/               # DTO, event, error, primitive và port dùng chung
 ├── infrastructure/
-│   ├── docker/               # Local, data, staging, production và Traefik Compose
+│   ├── docker/               # Local, data, production và Traefik Compose
 │   ├── traefik/              # Dynamic router template
 │   └── vps/                  # VPS bootstrap và environment templates
 ├── scripts/                  # Quality gate, deploy, rollback, backup, image verify
 ├── docs/                     # Convention, workflow và production runbook
-└── .github/workflows/        # CI, build/sign và staging/production deployment
+└── .github/workflows/        # CI, build/sign và production deployment
 ```
 
 ### Nhóm package
@@ -156,7 +156,7 @@ lân cận. Không làm yếu TypeScript, ESLint, test hoặc CI để vượt q
 | API               | DTO ở boundary; controller trả payload thuần, không tự bọc response envelope    |
 | Error             | Typed error với code ổn định dạng `<DOMAIN>.<REASON>`                           |
 | Multi-tenancy     | Tenant lấy từ identity; query, cache key, job và event luôn mang tenant context |
-| Database          | Không `db push` ở staging/prod; migration theo expand/contract                  |
+| Database          | Không `db push` ở production; migration theo expand/contract                    |
 | Queue/webhook     | At-least-once nên consumer/mutation phải idempotent                             |
 | Security          | Không commit secret; không log token, credential hoặc PII chưa mask             |
 | Test              | Bao phủ happy path, boundary, expected error và side effect quan trọng          |
@@ -186,22 +186,80 @@ dụ đầy đủ tại [Code Conventions §7](docs/CODE-CONVENTIONS.md#7-api-co
 
 ### Yêu cầu
 
-- Node.js 22 và npm.
-- Docker Engine cùng Docker Compose plugin.
-- Git.
+- Node.js 22 LTS và npm 10. Kiểm tra bằng `node --version`; kết quả phải bắt đầu bằng `v22.`.
+- Docker Desktop trên Windows/macOS, hoặc Docker Engine cùng Docker Compose plugin trên Linux.
+- Git. Trên Windows, cài Git for Windows nếu muốn chạy các quality script viết bằng Bash.
 
-### Khởi tạo
+### Khởi tạo lần đầu
+
+Các lệnh npm và Docker bên dưới giống nhau trên macOS Terminal và Windows PowerShell:
 
 ```bash
 npm ci
-cp .env.example .env
+```
+
+Tạo `.env` từ file mẫu nếu máy chưa có file này.
+
+macOS/Linux:
+
+```bash
+[ -f .env ] || cp .env.example .env
+```
+
+Windows PowerShell:
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+Sau khi đã có `.env`, khởi động hạ tầng local:
+
+```bash
 docker compose -f infrastructure/docker/docker-compose.yml up -d --wait
+```
+
+Chạy API ở chế độ watch:
+
+```bash
 npm exec nx -- serve api
 ```
 
 API chạy tại `http://localhost:3000/api`, health check tại
 `http://localhost:3000/api/health`, Swagger UI tại `http://localhost:3000/docs` khi
 `SWAGGER_ENABLED=true`.
+
+Kiểm tra health trên macOS/Linux:
+
+```bash
+curl http://localhost:3000/api/health
+```
+
+Kiểm tra health trên Windows PowerShell:
+
+```powershell
+Invoke-RestMethod http://localhost:3000/api/health
+```
+
+Nếu chế độ watch báo `EMFILE: too many open files, watch`, dùng chế độ không watch sau đây. Khi
+sửa source, chạy lại hai lệnh để rebuild và restart API:
+
+```bash
+npm exec nx -- build api
+node dist/apps/api/main.cjs
+```
+
+Worker và Mock 3PL chạy trong terminal riêng khi cần:
+
+```bash
+npm exec nx -- serve worker
+npm exec nx -- serve mock3pl
+```
+
+Để dừng hạ tầng nhưng giữ lại dữ liệu trong volume:
+
+```bash
+docker compose -f infrastructure/docker/docker-compose.yml down
+```
 
 ### Docker Compose profiles
 
@@ -215,20 +273,40 @@ API chạy tại `http://localhost:3000/api`, health check tại
 Không commit `.env`. Khi thêm hoặc đổi biến môi trường, cập nhật `.env.example` và environment
 template liên quan trong cùng PR.
 
+### Quality gate local
+
+Trên macOS/Linux hoặc Git Bash trên Windows:
+
+```bash
+npm run check:local
+git diff --check
+```
+
+`check:local` hiện dùng Bash. Nếu chỉ dùng Windows PowerShell, chạy các bước đa nền tảng tương
+đương sau:
+
+```powershell
+npm run format:check
+npm run lint
+npm run test
+npm run build
+git diff --check
+```
+
 ## 7. Lệnh thường dùng
 
-| Lệnh                                         | Mục đích                                 |
-| -------------------------------------------- | ---------------------------------------- |
-| `npm exec nx -- show projects`               | Liệt kê Nx projects                      |
-| `npm exec nx -- graph`                       | Xem dependency graph                     |
-| `npm exec nx -- serve api`                   | Chạy API ở chế độ watch                  |
-| `npm exec nx -- serve worker`                | Chạy worker                              |
-| `npm exec nx -- serve mock3pl`               | Chạy carrier simulator                   |
-| `npm exec nx -- affected -t lint test build` | Kiểm tra project bị ảnh hưởng            |
-| `npm exec nx -- run-many -t lint test build` | Kiểm tra toàn workspace                  |
-| `npm run format:check`                       | Kiểm tra Prettier                        |
-| `npm run check:local`                        | Format + lint + typecheck + test + build |
-| `git diff --check`                           | Kiểm tra whitespace/error trong diff     |
+| Lệnh                                         | Mục đích                             |
+| -------------------------------------------- | ------------------------------------ |
+| `npm exec nx -- show projects`               | Liệt kê Nx projects                  |
+| `npm exec nx -- graph`                       | Xem dependency graph                 |
+| `npm exec nx -- serve api`                   | Chạy API ở chế độ watch              |
+| `npm exec nx -- serve worker`                | Chạy worker                          |
+| `npm exec nx -- serve mock3pl`               | Chạy carrier simulator               |
+| `npm exec nx -- affected -t lint test build` | Kiểm tra project bị ảnh hưởng        |
+| `npm exec nx -- run-many -t lint test build` | Kiểm tra toàn workspace              |
+| `npm run format:check`                       | Kiểm tra Prettier                    |
+| `npm run check:local`                        | Quality gate local; yêu cầu Bash     |
+| `git diff --check`                           | Kiểm tra whitespace/error trong diff |
 
 Nếu sửa shell, workflow hoặc Compose, chạy thêm các kiểm tra trong job `Shell · Compose` của
 `.github/workflows/ci.yml`.
@@ -236,55 +314,53 @@ Nếu sửa shell, workflow hoặc Compose, chạy thêm các kiểm tra trong j
 ## 8. Quy trình phát triển
 
 ```text
-feature/fix branch -> pull request -> main -> staging
-                                             |
-                                             +-> fast-forward same SHA -> prod -> production
+feature/fix branch -> pull request -> main -> production
 ```
 
 - Nhánh công việc tạo từ `main`, đặt theo `<type>/<ticket>-<slug>` hoặc `<type>/<slug>`.
 - Commit và PR title dùng Conventional Commits: `type(scope): mô tả`.
-- Không push trực tiếp vào `main` hoặc `prod`; không dùng `--no-verify`.
-- `main` tự deploy staging; `prod` chỉ fast-forward tới đúng SHA đã chạy staging thành công.
+- Không push trực tiếp vào `main`; không dùng `--no-verify`.
+- Merge vào `main` kích hoạt quality gate, build artifact và deploy production.
 - Chi tiết checkout an toàn, PR, hotfix và promotion nằm trong
   [`docs/DEVELOPMENT-WORKFLOW.md`](docs/DEVELOPMENT-WORKFLOW.md).
 
 ## 9. CI/CD và production
 
-| Workflow                  | Trách nhiệm                                                              |
-| ------------------------- | ------------------------------------------------------------------------ |
-| `ci.yml`                  | Nx quality gate, dependency/security scan, workflow/shell/Compose checks |
-| `reusable-docker.yml`     | Build `api`, `worker`, `mock3pl`; smoke, SBOM, provenance và ký Cosign   |
-| `cd.yml`                  | Build một lần và deploy đúng artifact đó lên staging                     |
-| `cd-production.yml`       | Xác minh staging evidence và promote cùng immutable digest               |
-| `reusable-vps-deploy.yml` | Verify image, đồng bộ infra, backup, deploy và rollback                  |
-| `bootstrap-vps.yml`       | Bootstrap `/srv/smartchain` và Docker networks                           |
+| Workflow                  | Trách nhiệm                                                             |
+| ------------------------- | ----------------------------------------------------------------------- |
+| `ci.yml`                  | Nx quality/E2E, dependency/security scan, workflow/shell/Compose checks |
+| `reusable-docker.yml`     | Build `api`/`worker`/`migrator` bị ảnh hưởng, reuse digest và ký        |
+| `cd.yml`                  | Full quality gate, chuẩn bị immutable artifact và deploy production     |
+| `reusable-vps-deploy.yml` | Verify image, đồng bộ infra, backup, deploy và rollback                 |
+| `bootstrap-vps.yml`       | Bootstrap `/srv/smartchain` và Docker networks                          |
 
 Production có các đặc điểm bắt buộc:
 
-- Chỉ chạy `api + worker`; `mock3pl` chỉ dùng ở staging/dev.
-- Traefik dùng file provider, chỉ route hai API và không mount Docker socket.
+- Chỉ chạy `api + worker`; `mock3pl` chỉ dùng ở local/dev và không publish lên GHCR bởi CD.
+- Traefik dùng file provider, chỉ route production API và không mount Docker socket.
 - PostgreSQL, Redis và MongoDB chạy trong data stack sống lâu hơn application deployment.
-- Application images được deploy bằng immutable digest sau khi xác minh Cosign và SBOM.
-- Backup PostgreSQL/MongoDB chạy trước application replacement.
+- Docker plan dùng Nx so với lần production xanh gần nhất; thiếu baseline/tag cũ thì build lại.
+- Mọi artifact được deploy bằng immutable digest sau khi xác minh Cosign và SBOM.
+- Backup PostgreSQL/MongoDB chạy trước migrator; migration chạy trước application replacement.
 - Worker vẫn là background process; không thêm HTTP server chỉ để health check.
 
 Runbook đầy đủ: [`docs/SETUP-PRODUCTION-VPS.md`](docs/SETUP-PRODUCTION-VPS.md). Cấu hình GitHub
 Environments và artifact promotion: [`.github/workflows/README.md`](.github/workflows/README.md).
 
-### Giới hạn migration hiện tại
+### Migration production
 
-Không chạy `npx prisma`, `prisma migrate deploy`, `db push` hoặc migration từ API/worker cho tới
-khi project có Prisma schema/runtime và migration executable đã được review. Khi database
-implementation sẵn sàng, phải thêm migrator image riêng, ký/xác minh như application image và chạy
-sau backup nhưng trước application replacement.
+CI áp toàn bộ migration lên PostgreSQL sạch để phát hiện SQL lỗi. CD build/ký image `migrator`,
+backup dữ liệu rồi chạy `prisma migrate deploy` đúng một lần trước khi thay `api`/`worker`. Không
+chạy `db push` hoặc nhét migration vào entrypoint của application; migration phải tương thích ngược
+với phiên bản app trước để rollback vẫn an toàn.
 
 ## 10. Tài liệu
 
 | Tài liệu                                                       | Nội dung                                                          |
 | -------------------------------------------------------------- | ----------------------------------------------------------------- |
 | [`docs/CODE-CONVENTIONS.md`](docs/CODE-CONVENTIONS.md)         | Nguồn sự thật về architecture, code, API, security và test        |
-| [`docs/DEVELOPMENT-WORKFLOW.md`](docs/DEVELOPMENT-WORKFLOW.md) | Branch, commit, PR, staging, production và hotfix                 |
-| [`docs/SETUP-PRODUCTION-VPS.md`](docs/SETUP-PRODUCTION-VPS.md) | VPS, Traefik, data stack, backup, deploy và migration gate        |
+| [`docs/DEVELOPMENT-WORKFLOW.md`](docs/DEVELOPMENT-WORKFLOW.md) | Branch, commit, PR, production deployment và hotfix               |
+| [`docs/SETUP-PRODUCTION-VPS.md`](docs/SETUP-PRODUCTION-VPS.md) | VPS, Traefik, data stack, backup, migration và deploy             |
 | [`.github/workflows/README.md`](.github/workflows/README.md)   | CI/CD, GitHub Environments, secrets và artifact promotion         |
 | [`db.md`](db.md)                                               | Data dictionary/thiết kế DB; không thay thế schema hoặc migration |
 | `apps/*/README.md`, `packages/*/README.md`                     | Trách nhiệm, Nx tags và ranh giới của từng project                |

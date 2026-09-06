@@ -21,7 +21,7 @@ install -d -m 750 -o "$DEPLOY_USER" -g "$DEPLOY_GROUP" "$DEPLOY_ROOT/infrastruct
 install -d -m 750 -o "$DEPLOY_USER" -g "$DEPLOY_GROUP" /var/backups/smartchain
 
 log '2/5 · Docker networks'
-for network in smartchain-edge smartchain-data smartchain-staging-data; do
+for network in smartchain-edge smartchain-data; do
   docker network inspect "$network" >/dev/null 2>&1 || docker network create "$network"
 done
 
@@ -32,14 +32,13 @@ if ! id -nG "$DEPLOY_USER" | tr ' ' '\n' | grep -qx docker; then
 fi
 
 log '4/5 · Protected environment files'
-for env_file in "$DEPLOY_ROOT/.env" "$DEPLOY_ROOT/.env.staging"; do
-  if [ ! -f "$env_file" ]; then
-    install -m 600 -o "$DEPLOY_USER" -g "$DEPLOY_GROUP" /dev/null "$env_file"
-  else
-    chmod 600 "$env_file"
-    chown "$DEPLOY_USER:$DEPLOY_GROUP" "$env_file"
-  fi
-done
+env_file="$DEPLOY_ROOT/.env"
+if [ ! -f "$env_file" ]; then
+  install -m 600 -o "$DEPLOY_USER" -g "$DEPLOY_GROUP" /dev/null "$env_file"
+else
+  chmod 600 "$env_file"
+  chown "$DEPLOY_USER:$DEPLOY_GROUP" "$env_file"
+fi
 
 log '5/5 · Traefik route directory'
 ROUTES_TEMPLATE="$DEPLOY_ROOT/infrastructure/traefik/routes.yml.template"
@@ -51,4 +50,4 @@ else
   echo 'Infrastructure has not been synchronized yet; run bootstrap again after sync.'
 fi
 
-echo "Bootstrap complete. Fill $DEPLOY_ROOT/.env and .env.staging, then start data and Traefik."
+echo "Bootstrap complete. Fill $DEPLOY_ROOT/.env, then start data and Traefik."

@@ -1,10 +1,22 @@
 name: Reusable Docker build & publish
 
+# Chỉ build image bị Nx đánh dấu là ảnh hưởng. Image không đổi được gắn tag SHA
+# mới từ digest của lần production xanh gần nhất; deploy vẫn luôn dùng digest bất biến.
+
 on:
   workflow_call:
+    inputs:
+      build_apps:
+        description: JSON array gồm các artifact cần build; artifact còn lại reuse digest cũ
+        type: string
+        default: '["api","worker","migrator"]'
+      reuse_sha:
+        description: SHA của lần deploy production thành công gần nhất để reuse image
+        type: string
+        default: ''
     outputs:
       images:
-        description: Immutable digest map for api, worker, and mock3pl
+        description: Immutable digest map for api, worker, and migrator
         value: ${{ jobs.collect.outputs.images }}
 
 env:
@@ -28,17 +40,16 @@ jobs:
       matrix:
         include:
           - app: api
+            target: runner
             port: 3000
           - app: worker
+            target: runner
             port: ''
-          - app: mock3pl
+          - app: migrator
+            target: migrator
             port: ''
 
     steps:
-      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
-        with:
-          persist-credentials: false
-
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -65,13 +76,49 @@ jobs:
             org.opencontainers.image.title=smartchain-${{ matrix.app }}
             org.opencontainers.image.vendor=SmartChain
 
+      - name: Select build or reuse
+        id: mode
+        env:
+          APP: ${{ matrix.app }}
+          BUILD_APPS: ${{ inputs.build_apps }}
+          NAME: ${{ steps.name.outputs.value }}
+          REUSE_SHA: ${{ inputs.reuse_sha }}
+        run: |
+          set -euo pipefail
+          jq -e '
+            type == "array"
+            and length == (unique | length)
+            and all(.[]; . == "api" or . == "worker" or . == "migrator")
+          ' <<<"$BUILD_APPS" >/dev/null
+
+          if jq -e --arg app "$APP" 'index($app) != null' <<<"$BUILD_APPS" >/dev/null; then
+            echo 'build=true' >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          source="${NAME}:sha-${REUSE_SHA}"
+          if [[ "$REUSE_SHA" =~ ^[0-9a-f]{40}$ ]] && \
+             docker buildx imagetools inspect "$source" >/dev/null 2>&1; then
+            echo 'build=false' >>"$GITHUB_OUTPUT"
+            echo "source=$source" >>"$GITHUB_OUTPUT"
+          else
+            echo "::warning::Previous image for $APP is unavailable; falling back to build."
+            echo 'build=true' >>"$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        if: steps.mode.outputs.build == 'true'
+        with:
+          persist-credentials: false
+
       - name: Build and push
+        if: steps.mode.outputs.build == 'true'
         id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: infrastructure/docker/Dockerfile
-          target: runner
+          target: ${{ matrix.target }}
           build-args: |
             APP=${{ matrix.app }}
             APP_HEALTH_PORT=${{ matrix.port || '3000' }}
@@ -84,61 +131,63 @@ jobs:
           sbom: true
           provenance: mode=max
 
-      - name: Build immutable reference
+      - name: Retag unchanged digest
+        if: steps.mode.outputs.build == 'false'
+        id: reuse
+        env:
+          HEAD_SHA: ${{ github.sha }}
+          NAME: ${{ steps.name.outputs.value }}
+          SOURCE: ${{ steps.mode.outputs.source }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          args=()
+          while IFS= read -r tag; do
+            [ -n "$tag" ] && args+=(--tag "$tag")
+          done <<<"$TAGS"
+
+          [ "${#args[@]}" -gt 0 ]
+          source_digest="$(docker buildx imagetools inspect "$SOURCE" | awk '/^Digest:/ {print $2; exit}')"
+          [[ "$source_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          docker buildx imagetools create "${args[@]}" "$SOURCE"
+          target_digest="$(docker buildx imagetools inspect "${NAME}:sha-${HEAD_SHA}" | awk '/^Digest:/ {print $2; exit}')"
+          if [ "$target_digest" != "$source_digest" ]; then
+            echo '::error::Retag changed the digest; refusing to reuse an unsigned artifact.'
+            exit 1
+          fi
+          echo "value=${NAME}@${source_digest}" >>"$GITHUB_OUTPUT"
+
+      - name: Resolve immutable reference
         id: ref
         env:
           NAME: ${{ steps.name.outputs.value }}
           DIGEST: ${{ steps.build.outputs.digest }}
-        run: echo "value=${NAME}@${DIGEST}" >>"$GITHUB_OUTPUT"
-
-      - name: Smoke test API
-        if: matrix.app == 'api'
-        env:
-          IMAGE: ${{ steps.ref.outputs.value }}
+          REUSED_REF: ${{ steps.reuse.outputs.value }}
         run: |
-          set -euo pipefail
-          docker run -d --name smoke -p 3000:3000 \
-            -e NODE_ENV=production -e PORT=3000 -e SWAGGER_ENABLED=false \
-            -e DATABASE_URL=postgresql://x:x@127.0.0.1:5432/x \
-            -e DIRECT_DATABASE_URL=postgresql://x:x@127.0.0.1:5432/x \
-            -e REDIS_URL=redis://127.0.0.1:6379 \
-            -e MONGO_URL=mongodb://127.0.0.1:27017/x \
-            -e JWT_ACCESS_SECRET=ci-smoke-access-secret-at-least-32-characters \
-            -e JWT_REFRESH_SECRET=ci-smoke-refresh-secret-at-least-32-characters \
-            -e CREDENTIAL_ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000 \
-            -e S3_ENDPOINT=https://s3.example.invalid -e S3_REGION=ap-southeast-1 \
-            -e S3_BUCKET=ci -e S3_ACCESS_KEY=ci -e S3_SECRET_KEY=ci "$IMAGE"
-          ok=0
-          for _ in $(seq 45); do
-            if curl -fsS http://localhost:3000/api/health >/dev/null 2>&1; then ok=1; break; fi
-            [ "$(docker inspect -f '{{.State.Running}}' smoke)" = true ] || break
-            sleep 1
-          done
-          if [ "$ok" -ne 1 ]; then docker logs smoke; exit 1; fi
-          docker rm -f smoke
+          if [ -n "$REUSED_REF" ]; then
+            echo "value=$REUSED_REF" >>"$GITHUB_OUTPUT"
+          else
+            echo "value=${NAME}@${DIGEST}" >>"$GITHUB_OUTPUT"
+          fi
 
-      - name: Smoke test background process
-        if: matrix.app != 'api'
+      - name: Smoke test immutable artifact
+        if: steps.mode.outputs.build == 'true'
         env:
+          APP: ${{ matrix.app }}
           IMAGE: ${{ steps.ref.outputs.value }}
-        run: |
-          set -euo pipefail
-          docker run -d --name smoke "$IMAGE"
-          sleep 5
-          [ "$(docker inspect -f '{{.State.Running}}' smoke)" = true ] || {
-            docker logs smoke
-            exit 1
-          }
-          docker rm -f smoke
+        run: bash scripts/smoke-image.sh "$APP" "$IMAGE"
 
-      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+      - if: steps.mode.outputs.build == 'true'
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
 
       - name: Sign immutable image
+        if: steps.mode.outputs.build == 'true'
         env:
           IMAGE: ${{ steps.ref.outputs.value }}
         run: cosign sign --yes "$IMAGE"
 
       - name: Trivy image scan
+        if: steps.mode.outputs.build == 'true'
         continue-on-error: true
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -147,6 +196,14 @@ jobs:
           ignore-unfixed: true
           format: sarif
           output: trivy-${{ matrix.app }}.sarif
+
+      - name: Save image scan
+        if: always() && hashFiles(format('trivy-{0}.sarif', matrix.app)) != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trivy-image-${{ matrix.app }}-sarif
+          path: trivy-${{ matrix.app }}.sarif
+          retention-days: 14
 
       - name: Save immutable reference
         env:
@@ -183,4 +240,5 @@ jobs:
             app="$(basename "$file")"
             json="$(jq -c --arg app "$app" --arg image "$(cat "$file")" '. + {($app): $image}' <<<"$json")"
           done
+          jq -e 'keys == ["api", "migrator", "worker"]' <<<"$json" >/dev/null
           echo "images=$json" >>"$GITHUB_OUTPUT"

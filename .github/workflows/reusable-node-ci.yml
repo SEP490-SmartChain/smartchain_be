@@ -11,12 +11,29 @@ on:
         description: Chỉ chạy trên project bị ảnh hưởng. Đặt false để chạy toàn bộ.
         type: boolean
         default: true
+    outputs:
+      docker_apps:
+        description: JSON array các artifact production cần build cho lần deploy này
+        value: ${{ jobs.quality.outputs.docker_apps }}
+      docker_base_sha:
+        description: Commit của lần deploy production thành công gần nhất để tái sử dụng image
+        value: ${{ jobs.quality.outputs.docker_base_sha }}
+
+permissions:
+  actions: read
+  contents: read
 
 jobs:
   quality:
     name: Lint · Typecheck · Test · Build
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      docker_apps: ${{ steps.docker-plan.outputs.apps }}
+      docker_base_sha: ${{ steps.docker-plan.outputs.base_sha }}
 
     services:
       postgres:
@@ -38,7 +55,9 @@ jobs:
 
     env:
       DATABASE_URL: postgresql://smartchain:smartchain@localhost:5432/smartchain_test
+      DIRECT_DATABASE_URL: postgresql://smartchain:smartchain@localhost:5432/smartchain_test
       REDIS_URL: redis://localhost:6379
+      NX_DAEMON: 'false'
 
     steps:
       # fetch-depth: 0 là bắt buộc — nx affected cần lịch sử git để tính base
@@ -52,6 +71,15 @@ jobs:
           node-version: ${{ inputs.node-version }}
           cache: npm
 
+      - name: Cache Nx task outputs
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .nx/cache
+          key: nx-${{ runner.os }}-node-${{ inputs.node-version }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            nx-${{ runner.os }}-node-${{ inputs.node-version }}-${{ hashFiles('package-lock.json') }}-
+            nx-${{ runner.os }}-node-${{ inputs.node-version }}-
+
       # CI không cần lifecycle hooks như Husky. Chặn pre/install/postinstall/prepare
       # từ dependency hoặc package.json của PR; các bước cần thiết được gọi tường minh bên dưới.
       - run: npm ci --ignore-scripts --no-audit --no-fund
@@ -60,13 +88,79 @@ jobs:
       - uses: nrwl/nx-set-shas@dbe0650947e5f2c81f59190a38512cf49126fe6b # v4.3.0
         if: inputs.affected-only
 
-      - name: Prisma generate when the client is installed
+      # So với lần production xanh gần nhất thay vì commit liền trước. Nếu một lần CD
+      # thất bại, thay đổi của lần đó vẫn được tính ở lần chạy kế tiếp.
+      - name: Plan Docker images affected since last successful production deploy
+        id: docker-plan
+        env:
+          BRANCH: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.sha }}
         run: |
-          if [ -x node_modules/.bin/prisma ]; then
-            npx prisma generate --schema=packages/db/prisma/schema.prisma
-          else
-            echo '::notice::Prisma is still scaffolded; skipping client generation.'
+          set -euo pipefail
+          all_apps='["api","worker","migrator"]'
+
+          # workflow_dispatch cũng là đường force-rebuild khi cache/tag registry có sự cố.
+          if [ "$EVENT_NAME" != push ]; then
+            echo "apps=$all_apps" >>"$GITHUB_OUTPUT"
+            echo 'base_sha=' >>"$GITHUB_OUTPUT"
+            exit 0
           fi
+
+          base_sha="$(gh api --method GET \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/cd.yml/runs" \
+            -f branch="$BRANCH" -f event=push -f status=success -f per_page=1 \
+            --jq '.workflow_runs[0].head_sha // empty' 2>/dev/null || true)"
+
+          if [[ ! "$base_sha" =~ ^[0-9a-f]{40}$ ]] || \
+             ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+            echo '::notice::No successful production baseline; building every image.'
+            echo "apps=$all_apps" >>"$GITHUB_OUTPUT"
+            echo 'base_sha=' >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          force_all=false
+          migrator=false
+          while IFS= read -r file; do
+            case "$file" in
+              package.json|package-lock.json|nx.json|tsconfig.base.json|.dockerignore|\
+              infrastructure/docker/Dockerfile|.github/workflows/reusable-docker.yml)
+                force_all=true
+                ;;
+            esac
+            case "$file" in
+              package.json|package-lock.json|infrastructure/docker/Dockerfile|\
+              packages/db/prisma/*)
+                migrator=true
+                ;;
+            esac
+          done < <(git diff --name-only "$base_sha" "$HEAD_SHA")
+
+          if [ "$force_all" = true ]; then
+            apps="$all_apps"
+          else
+            affected="$(npm exec nx -- show projects --affected \
+              --base="$base_sha" --head="$HEAD_SHA" --json)"
+            apps="$(jq -cn --argjson affected "$affected" '
+              ["api","worker"]
+              | map(select(. as $app | $affected | index($app)))
+            ')"
+            if [ "$migrator" = true ]; then
+              apps="$(jq -c '. + ["migrator"] | unique' <<<"$apps")"
+            fi
+          fi
+
+          echo "apps=$apps" >>"$GITHUB_OUTPUT"
+          echo "base_sha=$base_sha" >>"$GITHUB_OUTPUT"
+          echo "Docker images to build: $apps"
+
+      - name: Generate Prisma client
+        run: npx prisma generate --schema=packages/db/prisma/schema.prisma
+
+      - name: Apply migrations to CI PostgreSQL
+        run: npx prisma migrate deploy --schema=packages/db/prisma/schema.prisma
 
       - name: Format check
         run: npx nx format:check
@@ -78,6 +172,14 @@ jobs:
       - name: Lint · typecheck · test · build (toàn bộ)
         if: ${{ !inputs.affected-only }}
         run: npx nx run-many -t lint typecheck test build --parallel=3
+
+      - name: API E2E (affected)
+        if: inputs.affected-only
+        run: npx nx affected -t e2e --parallel=1
+
+      - name: API E2E (toàn bộ)
+        if: ${{ !inputs.affected-only }}
+        run: npx nx run-many -t e2e --parallel=1
 
       - name: Upload coverage
         if: always()
