@@ -14,6 +14,11 @@ gốc repo (`@nx/enforce-module-boundaries`). Import sai chiều sẽ làm ESLin
 - MongoDB schemas: `packages/db/src/lib/mongo`
 - Kiểm tra schema: `npm run db:validate`
 - Sinh Prisma Client: `npm run db:generate`
+- Kiểm tra native engine từ bundle API/worker: `npm exec nx -- run-many -t runtime-check`
+
+API và worker phải khai báo `@prisma/client` trong runtime dependencies và giữ Prisma external
+trong tsdown. Engine được generate cho hệ điều hành hiện tại trong `node_modules/.prisma/client`;
+không bundle generated client vào `main.cjs`, không chia sẻ `node_modules` giữa các hệ điều hành.
 
 Sau khi chạy Prisma migration, chạy `scripts/sql/00-rls-bootstrap.sql` bằng database owner để
 tạo application role và bật Row-Level Security cho các bảng có `tenant_id`.

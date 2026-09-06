@@ -20,6 +20,10 @@ as a force-rebuild path.
 | `reusable-vps-deploy.yml` | Verify artifacts, sync files, backup, deploy, and rollback         |
 | `bootstrap-vps.yml`       | One-time `/srv/smartchain` and Docker-network bootstrap            |
 
+`ci.yml` also runs the full format/lint/test/build gate and the Prisma `runtime-check` targets
+on Windows and macOS with Node 22. Each runner generates its own native client; the runtime checks
+verify engine loading from the built API/worker paths without an application database.
+
 ## Affected Docker builds
 
 For a `main` push, `reusable-node-ci.yml` compares the current commit with the most recent

@@ -167,11 +167,11 @@ jobs:
 
       - name: Lint · typecheck · test · build (affected)
         if: inputs.affected-only
-        run: npx nx affected -t lint typecheck test build --parallel=3
+        run: npx nx affected -t lint typecheck test build runtime-check --parallel=3
 
       - name: Lint · typecheck · test · build (toàn bộ)
         if: ${{ !inputs.affected-only }}
-        run: npx nx run-many -t lint typecheck test build --parallel=3
+        run: npx nx run-many -t lint typecheck test build runtime-check --parallel=3
 
       - name: API E2E (affected)
         if: inputs.affected-only
