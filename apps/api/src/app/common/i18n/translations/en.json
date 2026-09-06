@@ -18,15 +18,21 @@
     "minimum": "The value must be at least {min}.",
     "maximum": "The value must not exceed {max}.",
     "string": "The value must be a string.",
-    "maxLength": "The value must not exceed {max} characters."
+    "maxLength": "The value must not exceed {max} characters.",
+    "minLength": "The value must be at least {min} characters.",
+    "notEmpty": "This field must not be empty."
   },
   "auth": {
     "invalidCredentials": "Invalid email or password.",
     "accountSuspended": "Your workspace or account is currently suspended.",
     "validEmail": "Enter a valid work email.",
     "passwordLength": "Password must contain 8–128 characters.",
+    "passwordComplexity": "Password must contain at least 1 uppercase letter, 1 lowercase letter, 1 number, and 1 special character.",
+    "phoneFormat": "Phone number must be 10 digits starting with 0.",
+    "taxIdFormat": "Tax ID must be 10 or 14 digits.",
     "boolean": "The value must be a boolean.",
     "workspaceSlug": "Enter a valid workspace slug.",
-    "workspaceRequired": "Enter your workspace slug to select an account."
+    "workspaceRequired": "Enter your workspace slug to select an account.",
+    "taxIdAlreadyTaken": "Tax ID \"{taxId}\" is already registered by another workspace. Please check again or contact support."
   }
 }

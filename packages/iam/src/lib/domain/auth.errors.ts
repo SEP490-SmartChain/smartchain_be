@@ -32,3 +32,11 @@ export function accountSuspended(): ApplicationError {
     messageKey: 'auth.accountSuspended',
   });
 }
+export function taxIdAlreadyTaken(taxId: string): ApplicationError {
+  return new ApplicationError({
+    category: 'CONFLICT',
+    code: 'AUTH.TAX_ID_ALREADY_TAKEN',
+    message: `Tax ID "${taxId}" is already registered.`,
+    messageKey: 'auth.taxIdAlreadyTaken',
+  });
+}

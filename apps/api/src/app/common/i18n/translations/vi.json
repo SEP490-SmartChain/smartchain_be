@@ -18,15 +18,21 @@
     "minimum": "Giá trị phải lớn hơn hoặc bằng {min}.",
     "maximum": "Giá trị không được vượt quá {max}.",
     "string": "Giá trị phải là chuỗi.",
-    "maxLength": "Giá trị không được dài quá {max} ký tự."
+    "maxLength": "Giá trị không được dài quá {max} ký tự.",
+    "minLength": "Giá trị phải có ít nhất {min} ký tự.",
+    "notEmpty": "Trường này không được để trống."
   },
   "auth": {
     "invalidCredentials": "Email hoặc mật khẩu không chính xác.",
     "accountSuspended": "Tài khoản hoặc workspace của bạn đang bị khóa.",
     "validEmail": "Vui lòng nhập email hợp lệ.",
     "passwordLength": "Mật khẩu phải có từ 8 đến 128 ký tự.",
+    "passwordComplexity": "Mật khẩu phải chứa ít nhất 1 chữ hoa, 1 chữ thường, 1 số và 1 ký tự đặc biệt.",
+    "phoneFormat": "Số điện thoại phải gồm 10 chữ số và bắt đầu bằng số 0.",
+    "taxIdFormat": "Mã số thuế phải gồm 10 hoặc 14 chữ số.",
     "boolean": "Giá trị phải là boolean.",
     "workspaceSlug": "Vui lòng nhập mã workspace hợp lệ.",
-    "workspaceRequired": "Vui lòng nhập mã workspace để chọn tài khoản."
+    "workspaceRequired": "Vui lòng nhập mã workspace để chọn tài khoản.",
+    "taxIdAlreadyTaken": "Mã số thuế \"{taxId}\" đã được đăng ký bởi một doanh nghiệp khác. Vui lòng kiểm tra lại hoặc liên hệ hỗ trợ."
   }
 }
