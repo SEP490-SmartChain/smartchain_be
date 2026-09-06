@@ -8,6 +8,7 @@
     "lint": "nx run-many -t lint",
     "test": "nx run-many -t test",
     "build": "nx run-many -t build",
+    "dev": "npm exec nx -- serve api",
     "check:local": "bash scripts/check-local.sh",
     "db:generate": "prisma generate --schema packages/db/prisma/schema.prisma",
     "db:validate": "prisma validate --schema packages/db/prisma/schema.prisma",

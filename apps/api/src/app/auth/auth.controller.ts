@@ -25,6 +25,7 @@ import { ApplicationError } from '@smartchain/shared';
 import {
   ApiErrorEnvelope,
   ApiOkEnvelope,
+  ApiOkNullEnvelope,
 } from '../common/openapi/api-envelope.decorator';
 
 const COOKIE_NAME = 'smartchain_refresh';
@@ -87,6 +88,7 @@ export class AuthController {
   @PublicRoute()
   @Post('logout')
   @HttpCode(200)
+  @ApiOkNullEnvelope()
   async logout(
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,

@@ -21,3 +21,20 @@ CREATE POLICY platform_session_owner ON refresh_tokens USING (
 ) WITH CHECK (
   tenant_id IS NULL AND platform_user_id = nullif(current_setting('app.platform_user', true), '')::uuid
 );
+
+-- Pools may reuse a connection whose transaction-local custom setting reset to ''.
+-- Update existing installations without requiring another bootstrap invocation.
+DO $$
+DECLARE auth_table text;
+BEGIN
+  FOREACH auth_table IN ARRAY ARRAY['users', 'refresh_tokens'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = auth_table AND policyname = 'tenant_isolation') THEN
+      EXECUTE format($policy$
+        ALTER POLICY tenant_isolation ON public.%I
+          USING (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid)
+          WITH CHECK (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid)
+      $policy$, auth_table);
+    END IF;
+  END LOOP;
+END
+$$;
