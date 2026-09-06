@@ -128,25 +128,6 @@ describe('RegistrationController HTTP contract', () => {
     expect(mockRegistration.registerBusiness).not.toHaveBeenCalled();
   });
 
-  it('returns 409 when tax ID is already registered by another workspace', async () => {
-    mockRegistration.registerBusiness.mockRejectedValue(
-      new ApplicationError({
-        category: 'CONFLICT',
-        code: 'AUTH.TAX_ID_ALREADY_TAKEN',
-        message: 'Tax ID is already registered.',
-        messageKey: 'auth.taxIdAlreadyTaken',
-      }),
-    );
-
-    const response = await post(validBody);
-
-    expect(response.status).toBe(409);
-    expect(await response.json()).toMatchObject({
-      success: false,
-      error: { code: 'AUTH.TAX_ID_ALREADY_TAKEN' },
-    });
-  });
-
   it('returns 409 when company name or workspace is already in use', async () => {
     mockRegistration.registerBusiness.mockRejectedValue(
       new ApplicationError({
@@ -163,6 +144,25 @@ describe('RegistrationController HTTP contract', () => {
     expect(await response.json()).toMatchObject({
       success: false,
       error: { code: 'AUTH.COMPANY_NAME_ALREADY_TAKEN' },
+    });
+  });
+
+  it('returns 409 when tax ID is already registered by another workspace', async () => {
+    mockRegistration.registerBusiness.mockRejectedValue(
+      new ApplicationError({
+        category: 'CONFLICT',
+        code: 'AUTH.TAX_ID_ALREADY_TAKEN',
+        message: 'Tax ID is already registered.',
+        messageKey: 'auth.taxIdAlreadyTaken',
+      }),
+    );
+
+    const response = await post(validBody);
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      success: false,
+      error: { code: 'AUTH.TAX_ID_ALREADY_TAKEN' },
     });
   });
 

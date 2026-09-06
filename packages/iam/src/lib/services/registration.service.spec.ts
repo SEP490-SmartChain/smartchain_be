@@ -138,6 +138,7 @@ describe('RegistrationService', () => {
       messageKey: 'auth.companyNameAlreadyTaken',
     });
     expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    expect(mockPrisma.tenantSetting.findFirst).not.toHaveBeenCalled();
   });
 
   it('should throw CONFLICT if taxId is already registered by another workspace', async () => {

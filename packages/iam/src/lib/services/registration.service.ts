@@ -32,7 +32,19 @@ export class RegistrationService {
   ): Promise<RegisterBusinessResponseData> {
     const { fullName, email, phone, companyName, taxId, password } = dto;
 
-    // 1. If taxId is provided, check uniqueness across active tenants
+    // 1. Generate slug and ensure company name / workspace slug is unique
+    const rawSlug = this.generateSlug(companyName);
+    const slug = rawSlug || 'workspace';
+
+    const existingTenant = await this.prisma.tenant.findUnique({
+      where: { slug },
+    });
+
+    if (existingTenant) {
+      throw companyNameAlreadyTaken();
+    }
+
+    // 2. If taxId is provided, check uniqueness across active tenants
     const sanitizedTaxId = taxId?.trim();
     if (sanitizedTaxId) {
       const existingTaxSetting = await this.prisma.tenantSetting.findFirst({
@@ -47,18 +59,6 @@ export class RegistrationService {
       if (existingTaxSetting) {
         throw taxIdAlreadyTaken(sanitizedTaxId);
       }
-    }
-
-    // 2. Generate slug and ensure company name / workspace slug is unique
-    const rawSlug = this.generateSlug(companyName);
-    const slug = rawSlug || 'workspace';
-
-    const existingTenant = await this.prisma.tenant.findUnique({
-      where: { slug },
-    });
-
-    if (existingTenant) {
-      throw companyNameAlreadyTaken();
     }
 
     // 3. Hash password via shared PasswordHasher adapter
