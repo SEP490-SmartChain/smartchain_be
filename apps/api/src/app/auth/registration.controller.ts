@@ -36,7 +36,7 @@ export class RegistrationController {
   @ApiOkEnvelope(RegisterBusinessResponseData)
   @ApiErrorEnvelope(400, 'Invalid registration data')
   @ApiErrorEnvelope(403, 'Request origin is not allowed')
-  @ApiErrorEnvelope(409, 'Company name is already taken by another workspace')
+  @ApiErrorEnvelope(409, 'Tax ID is already registered to another business')
   async register(
     @Body() input: RegisterBusinessDto,
     @Req() request: Request,
