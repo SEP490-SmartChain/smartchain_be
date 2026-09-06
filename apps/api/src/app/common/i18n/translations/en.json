@@ -1,0 +1,23 @@
+{
+  "common": {
+    "badRequest": "The request is invalid.",
+    "unauthenticated": "Authentication is required to perform this action.",
+    "forbidden": "You do not have permission to perform this action.",
+    "notFound": "The requested resource was not found.",
+    "conflict": "The request conflicts with the current resource state.",
+    "businessRule": "The request violates a business rule.",
+    "rateLimited": "Too many requests. Please try again later.",
+    "invalidDependencyResponse": "An upstream service returned an invalid response.",
+    "dependencyUnavailable": "A required service is temporarily unavailable.",
+    "dependencyTimeout": "A required service did not respond in time.",
+    "unexpected": "An unexpected error occurred. Please try again later."
+  },
+  "validation": {
+    "failed": "Validation failed.",
+    "integer": "The value must be an integer.",
+    "minimum": "The value must be at least {min}.",
+    "maximum": "The value must not exceed {max}.",
+    "string": "The value must be a string.",
+    "maxLength": "The value must not exceed {max} characters."
+  }
+}

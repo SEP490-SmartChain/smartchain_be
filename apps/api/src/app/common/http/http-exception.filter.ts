@@ -13,8 +13,10 @@ import {
   type ApplicationErrorCategory,
   type ApiErrorBody,
   type ApiErrorResponse,
+  type LocalizedMessageArgs,
 } from '@smartchain/shared';
 
+import { I18nMessageService } from '../i18n/i18n-message.service';
 import {
   getRequestId,
   getRequestPath,
@@ -22,6 +24,8 @@ import {
 } from './request-context';
 
 interface NormalizedException extends ApiErrorBody {
+  messageKey?: string;
+  messageArgs?: LocalizedMessageArgs;
   logStack?: string;
 }
 
@@ -52,6 +56,20 @@ const STATUS_CODE: Partial<Record<number, string>> = {
   [HttpStatus.GATEWAY_TIMEOUT]: 'DEPENDENCY.TIMEOUT',
 };
 
+const STATUS_MESSAGE_KEY: Partial<Record<number, string>> = {
+  [HttpStatus.BAD_REQUEST]: 'common.badRequest',
+  [HttpStatus.UNAUTHORIZED]: 'common.unauthenticated',
+  [HttpStatus.FORBIDDEN]: 'common.forbidden',
+  [HttpStatus.NOT_FOUND]: 'common.notFound',
+  [HttpStatus.CONFLICT]: 'common.conflict',
+  [HttpStatus.UNPROCESSABLE_ENTITY]: 'common.businessRule',
+  [HttpStatus.TOO_MANY_REQUESTS]: 'common.rateLimited',
+  [HttpStatus.BAD_GATEWAY]: 'common.invalidDependencyResponse',
+  [HttpStatus.SERVICE_UNAVAILABLE]: 'common.dependencyUnavailable',
+  [HttpStatus.GATEWAY_TIMEOUT]: 'common.dependencyTimeout',
+  [HttpStatus.INTERNAL_SERVER_ERROR]: 'common.unexpected',
+};
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
@@ -60,14 +78,24 @@ function normalizeApplicationError(
   error: ApplicationError,
 ): NormalizedException {
   const statusCode = CATEGORY_STATUS[error.category];
+  const isUnexpected =
+    statusCode >= HttpStatus.INTERNAL_SERVER_ERROR &&
+    error.category === 'UNEXPECTED';
+
   return {
     code: error.code,
-    message:
-      statusCode >= HttpStatus.INTERNAL_SERVER_ERROR &&
-      error.category === 'UNEXPECTED'
-        ? 'An unexpected error occurred'
-        : error.message,
+    message: isUnexpected ? 'An unexpected error occurred' : error.message,
     statusCode,
+    ...(isUnexpected
+      ? { messageKey: 'common.unexpected' }
+      : error.messageKey === undefined
+        ? {}
+        : {
+            messageKey: error.messageKey,
+            ...(error.messageArgs === undefined
+              ? {}
+              : { messageArgs: error.messageArgs }),
+          }),
     ...(error.details === undefined ? {} : { details: error.details }),
     ...(error.stack === undefined ? {} : { logStack: error.stack }),
   };
@@ -93,6 +121,18 @@ function normalizeHttpException(error: HttpException): NormalizedException {
     ? { messages: responseMessage }
     : body?.['details'];
   const explicitCode = body?.['code'];
+  const explicitMessageKey = body?.['messageKey'];
+  const explicitMessageArgs = body?.['messageArgs'];
+  const isServerError = statusCode >= HttpStatus.INTERNAL_SERVER_ERROR;
+  const messageKey = isServerError
+    ? 'common.unexpected'
+    : Array.isArray(responseMessage)
+      ? 'validation.failed'
+      : typeof explicitMessageKey === 'string'
+        ? explicitMessageKey
+        : typeof explicitCode === 'string'
+          ? undefined
+          : STATUS_MESSAGE_KEY[statusCode];
 
   return {
     code:
@@ -101,6 +141,10 @@ function normalizeHttpException(error: HttpException): NormalizedException {
         : (STATUS_CODE[statusCode] ?? 'INTERNAL.UNEXPECTED_ERROR'),
     message,
     statusCode,
+    ...(messageKey === undefined ? {} : { messageKey }),
+    ...(isRecord(explicitMessageArgs)
+      ? { messageArgs: explicitMessageArgs }
+      : {}),
     ...(details === undefined ? {} : { details }),
     ...(error.stack === undefined ? {} : { logStack: error.stack }),
   };
@@ -118,7 +162,27 @@ function normalizeException(error: unknown): NormalizedException {
   return {
     code: 'INTERNAL.UNEXPECTED_ERROR',
     message: 'An unexpected error occurred',
+    messageKey: 'common.unexpected',
     statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+  };
+}
+
+function translateDetails(details: unknown, i18n: I18nMessageService): unknown {
+  if (Array.isArray(details)) {
+    return details.map((item) =>
+      typeof item === 'string' ? i18n.translateText(item) : item,
+    );
+  }
+
+  if (!isRecord(details) || !Array.isArray(details['messages'])) {
+    return details;
+  }
+
+  return {
+    ...details,
+    messages: details['messages'].map((item) =>
+      typeof item === 'string' ? i18n.translateText(item) : item,
+    ),
   };
 }
 
@@ -126,7 +190,10 @@ function normalizeException(error: unknown): NormalizedException {
 export class HttpExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(HttpExceptionFilter.name);
 
-  constructor(private readonly adapterHost: HttpAdapterHost) {}
+  constructor(
+    private readonly adapterHost: HttpAdapterHost,
+    private readonly i18n: I18nMessageService,
+  ) {}
 
   catch(exception: unknown, host: ArgumentsHost): void {
     const { httpAdapter } = this.adapterHost;
@@ -135,6 +202,15 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const response = http.getResponse<unknown>();
     const normalized = normalizeException(exception);
     const requestId = getRequestId(request);
+    const message =
+      normalized.messageKey === undefined
+        ? this.i18n.translateText(normalized.message)
+        : this.i18n.translate(
+            normalized.messageKey,
+            normalized.message,
+            normalized.messageArgs,
+          );
+    const details = translateDetails(normalized.details, this.i18n);
 
     if (normalized.statusCode >= HttpStatus.INTERNAL_SERVER_ERROR) {
       this.logger.error(
@@ -153,11 +229,9 @@ export class HttpExceptionFilter implements ExceptionFilter {
       success: false,
       error: {
         code: normalized.code,
-        message: normalized.message,
+        message,
         statusCode: normalized.statusCode,
-        ...(normalized.details === undefined
-          ? {}
-          : { details: normalized.details }),
+        ...(details === undefined ? {} : { details }),
       },
       meta: {
         timestamp: new Date().toISOString(),

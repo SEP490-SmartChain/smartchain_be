@@ -20,6 +20,7 @@ import { TrackingModule } from '@smartchain/tracking';
 import { HealthController } from './health.controller';
 import { HttpExceptionFilter } from './common/http/http-exception.filter';
 import { TransformInterceptor } from './common/http/transform.interceptor';
+import { I18nModule } from './common/i18n/i18n.module';
 import {
   environmentSchema,
   environmentValidationOptions,
@@ -44,6 +45,7 @@ import { createLoggerParams } from './config/logger.config';
       inject: [ConfigService],
       useFactory: createLoggerParams,
     }),
+    I18nModule,
     DbModule,
     IamModule,
     CatalogModule,
