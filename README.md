@@ -237,6 +237,23 @@ npm run format:check
 
 `npm run format` sẽ sửa toàn bộ file được Prettier quản lý về cùng format thay vì bỏ qua lỗi.
 
+Nếu API/worker báo `Prisma Client could not locate the Query Engine` trên Windows hoặc macOS,
+hãy dừng tiến trình watch, cập nhật code rồi chạy bằng Node 22/npm 10:
+
+```bash
+npm ci
+npm run db:generate
+npm exec nx -- reset
+npm exec nx -- run-many -t runtime-check --projects=api,worker --skip-nx-cache
+npm exec nx -- serve api
+```
+
+API và worker giữ `@prisma/client` ngoài bundle để Node tìm generated client và native engine
+trong `node_modules`. Không copy `node_modules` hoặc engine giữa Windows, macOS và Linux.
+`runtime-check` build app, kiểm tra Prisma còn là dependency runtime và thử nạp engine bằng kết
+nối tới cổng loopback đóng; chỉ chấp nhận lỗi database-unreachable `P1001`, không chấp nhận lỗi
+thiếu engine. Kiểm tra này không dùng `.env` hay truy cập database của ứng dụng.
+
 Tạo `.env` từ file mẫu nếu máy chưa có file này.
 
 macOS/Linux:
@@ -256,6 +273,22 @@ Sau khi đã có `.env`, khởi động hạ tầng local:
 ```bash
 docker compose -f infrastructure/docker/docker-compose.yml up -d --wait
 ```
+
+Khởi tạo bảng và role ứng dụng trước lần chạy API đầu tiên. Với cấu hình local mặc định trong
+`.env.example`, các lệnh sau dùng được trên cả macOS và Windows PowerShell:
+
+```bash
+npm exec prisma -- migrate deploy --schema packages/db/prisma/schema.prisma
+docker compose -f infrastructure/docker/docker-compose.yml cp scripts/sql/00-rls-bootstrap.sql postgres:/tmp/smartchain-rls-bootstrap.sql
+docker compose -f infrastructure/docker/docker-compose.yml exec -T postgres psql -v ON_ERROR_STOP=1 -U smartchain -d smartchain -f /tmp/smartchain-rls-bootstrap.sql
+```
+
+Migration dùng `DIRECT_DATABASE_URL` của database owner; API dùng `DATABASE_URL` của role
+`app_user` để RLS có hiệu lực. Docker chỉ tự tạo owner `smartchain`; role `app_user` và quyền RLS
+được tạo bởi bước bootstrap ở trên. Thiếu bước này sẽ gây `P1000` dù PostgreSQL đã healthy.
+Script bootstrap dùng tài khoản/mật khẩu local mẫu, không dùng nguyên trạng cho production.
+Nếu `app_user` đã tồn tại, script giữ nguyên mật khẩu; cần đảm bảo `DATABASE_URL` khớp với role
+hiện có. Thay `.env` không tự đổi mật khẩu trong volume PostgreSQL đã khởi tạo.
 
 Chạy API ở chế độ watch:
 
@@ -329,6 +362,7 @@ npm run format:check
 npm run lint
 npm run test
 npm run build
+npm exec nx -- run-many -t runtime-check
 git diff --check
 ```
 

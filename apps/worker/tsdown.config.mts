@@ -13,5 +13,9 @@ export default defineConfig({
   tsconfig: join(here, 'tsconfig.app.json'),
   sourcemap: true,
   clean: true,
+  // Keep Prisma beside its generated client and platform-specific native engine.
+  deps: {
+    neverBundle: [/^@prisma\/client(?:\/|$)/, /^\.prisma\/client(?:\/|$)/],
+  },
   dts: false,
 });
