@@ -43,7 +43,7 @@ export function cooldownActive(): ApplicationError {
 }
 export function invalidOtp(): ApplicationError {
   return new ApplicationError({
-    category: 'AUTHENTICATION',
+    category: 'VALIDATION',
     code: 'AUTH.INVALID_OTP',
     message: 'Invalid verification code.',
     messageKey: 'auth.invalidOtp',
@@ -51,7 +51,7 @@ export function invalidOtp(): ApplicationError {
 }
 export function otpExpired(): ApplicationError {
   return new ApplicationError({
-    category: 'AUTHENTICATION',
+    category: 'VALIDATION',
     code: 'AUTH.OTP_EXPIRED',
     message: 'Verification code has expired. Please request a new code.',
     messageKey: 'auth.otpExpired',
