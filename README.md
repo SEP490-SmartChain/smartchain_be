@@ -75,6 +75,7 @@ Traefik publish ra Internet.
 | Framework            | NestJS 11, Express adapter                                        |
 | Monorepo/build       | Nx 23, tsdown                                                     |
 | Validation/config    | class-validator, class-transformer, Joi                           |
+| API localization     | nestjs-i18n; tiếng Việt và tiếng Anh                              |
 | Logging/API docs     | Pino, nestjs-pino, OpenAPI/Swagger                                |
 | Test/quality         | Jest 30, ESLint 9, Prettier 3, Husky, lint-staged                 |
 | Local infrastructure | Docker Compose, PostgreSQL 15, Redis 7, MongoDB 6, MinIO, Mailpit |
@@ -174,6 +175,22 @@ Error:   { success: false, error: { code, message, statusCode, details? }, meta 
 Controller, service và adapter không tự trả `{ success: ... }`. Xem contract, HTTP mapping và ví
 dụ đầy đủ tại [Code Conventions §7](docs/CODE-CONVENTIONS.md#7-api-contract).
 
+### Ngôn ngữ thông báo lỗi
+
+API dịch `error.message` theo thứ tự ưu tiên `?lang` → header `x-lang` → cookie `lang` →
+`Accept-Language`; mặc định là tiếng Việt. Hiện hỗ trợ `vi` và `en`. `error.code` không được dịch
+và vẫn là contract ổn định để client phân nhánh.
+
+```bash
+curl -H "x-lang: en" http://localhost:3000/api/not-found
+curl -H "Accept-Language: vi" http://localhost:3000/api/not-found
+```
+
+Service khai `messageKey`/`messageArgs` trong `ApplicationError`; DTO dùng `i18nMessage(...)` cho
+message của `class-validator`. Việc dịch chỉ diễn ra trong HTTP exception filter, nên domain và
+worker không phụ thuộc request context. Catalog nằm tại
+`apps/api/src/app/common/i18n/translations/{vi,en}.json`.
+
 ### Tiêu chí hoàn tất tối thiểu
 
 - Thay đổi đúng phạm vi và giữ nguyên Nx/tenant/security boundaries.
@@ -190,13 +207,35 @@ dụ đầy đủ tại [Code Conventions §7](docs/CODE-CONVENTIONS.md#7-api-co
 - Docker Desktop trên Windows/macOS, hoặc Docker Engine cùng Docker Compose plugin trên Linux.
 - Git. Trên Windows, cài Git for Windows nếu muốn chạy các quality script viết bằng Bash.
 
+Repository dùng LF thống nhất trên Windows, macOS và Linux. Quy tắc này được khóa đồng thời trong
+`.gitattributes`, `.editorconfig`, cấu hình VS Code và Prettier; không tắt hoặc bỏ qua format check
+theo hệ điều hành.
+
 ### Khởi tạo lần đầu
 
 Các lệnh npm và Docker bên dưới giống nhau trên macOS Terminal và Windows PowerShell:
 
 ```bash
 npm ci
+npm run db:generate
 ```
+
+`db:generate` là bước bắt buộc sau khi clone repository hoặc cài lại `node_modules`. Prisma schema
+nằm tại `packages/db/prisma/schema.prisma`, còn Prisma Client được sinh cục bộ theo hệ điều hành
+và không được commit vào Git. Nếu bỏ qua bước này, TypeScript có thể báo lỗi như
+`Parameter 'transaction' implicitly has an 'any' type` khi build package `db`.
+
+Nếu bản clone Windows được tạo trước khi repository có quy tắc LF, lưu hoặc commit thay đổi đang
+làm rồi chạy một lần:
+
+```powershell
+git pull
+git config --local core.autocrlf false
+npm run format
+npm run format:check
+```
+
+`npm run format` sẽ sửa toàn bộ file được Prettier quản lý về cùng format thay vì bỏ qua lỗi.
 
 Tạo `.env` từ file mẫu nếu máy chưa có file này.
 
@@ -304,6 +343,7 @@ git diff --check
 | `npm exec nx -- serve mock3pl`               | Chạy carrier simulator               |
 | `npm exec nx -- affected -t lint test build` | Kiểm tra project bị ảnh hưởng        |
 | `npm exec nx -- run-many -t lint test build` | Kiểm tra toàn workspace              |
+| `npm run db:generate`                        | Sinh Prisma Client từ schema         |
 | `npm run format:check`                       | Kiểm tra Prettier                    |
 | `npm run check:local`                        | Quality gate local; yêu cầu Bash     |
 | `git diff --check`                           | Kiểm tra whitespace/error trong diff |
