@@ -18,6 +18,10 @@
     "minimum": "The value must be at least {min}.",
     "maximum": "The value must not exceed {max}.",
     "string": "The value must be a string.",
-    "maxLength": "The value must not exceed {max} characters."
+    "maxLength": "The value must not exceed {max} characters.",
+    "email": "Invalid email address format.",
+    "required": "This field is required.",
+    "otpLength": "OTP code must be exactly 6 digits.",
+    "otpDigits": "OTP code must contain numbers only."
   }
 }

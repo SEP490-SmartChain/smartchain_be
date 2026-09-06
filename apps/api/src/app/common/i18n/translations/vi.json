@@ -18,6 +18,10 @@
     "minimum": "Giá trị phải lớn hơn hoặc bằng {min}.",
     "maximum": "Giá trị không được vượt quá {max}.",
     "string": "Giá trị phải là chuỗi.",
-    "maxLength": "Giá trị không được dài quá {max} ký tự."
+    "maxLength": "Giá trị không được dài quá {max} ký tự.",
+    "email": "Email không đúng định dạng.",
+    "required": "Trường này không được để trống.",
+    "otpLength": "Mã OTP phải có đúng 6 chữ số.",
+    "otpDigits": "Mã OTP chỉ được chứa chữ số."
   }
 }
