@@ -26,6 +26,9 @@ export const environmentSchema = Joi.object({
   DIRECT_DATABASE_URL: requiredInProduction,
   REDIS_URL: requiredInProduction,
   MONGO_URL: requiredInProduction,
+  AUTH_WEB_ORIGIN: Joi.string()
+    .uri({ scheme: ['http', 'https'] })
+    .default('http://localhost:2324'),
   JWT_ACCESS_SECRET: secretRequiredInProduction,
   JWT_REFRESH_SECRET: secretRequiredInProduction,
   CREDENTIAL_ENCRYPTION_KEY: Joi.when('NODE_ENV', {

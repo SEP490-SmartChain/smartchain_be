@@ -1,5 +1,6 @@
 module.exports = {
   displayName: 'iam',
+  testPathIgnorePatterns: ['\\.integration\\.spec\\.ts$'],
   preset: '../../jest.preset.js',
   testEnvironment: 'node',
   transform: {

@@ -27,6 +27,10 @@ async function bootstrap() {
   const globalPrefix = 'api';
   app.setGlobalPrefix(globalPrefix);
   const config = app.get(ConfigService);
+  app.enableCors({
+    origin: config.getOrThrow<string>('AUTH_WEB_ORIGIN'),
+    credentials: true,
+  });
   if (config.get<boolean>('SWAGGER_ENABLED', true)) {
     setupSwagger(app);
   }

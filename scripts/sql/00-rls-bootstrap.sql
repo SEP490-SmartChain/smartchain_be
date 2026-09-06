@@ -53,8 +53,8 @@ BEGIN
     EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON public.%I', t.table_name);
     EXECUTE format($f$
       CREATE POLICY tenant_isolation ON public.%I
-        USING (tenant_id = current_setting('app.current_tenant', true)::uuid)
-        WITH CHECK (tenant_id = current_setting('app.current_tenant', true)::uuid)
+        USING (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid)
+        WITH CHECK (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid)
     $f$, t.table_name);
 
     RAISE NOTICE 'RLS đã bật cho %', t.table_name;
@@ -86,24 +86,24 @@ BEGIN
         FOR SELECT
         USING (
           tenant_id IS NULL
-          OR tenant_id = current_setting('app.current_tenant', true)::uuid
+          OR tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid
         )
     $policy$, table_name);
     EXECUTE format($policy$
       CREATE POLICY tenant_owned_insert ON public.%I
         FOR INSERT
-        WITH CHECK (tenant_id = current_setting('app.current_tenant', true)::uuid)
+        WITH CHECK (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid)
     $policy$, table_name);
     EXECUTE format($policy$
       CREATE POLICY tenant_owned_update ON public.%I
         FOR UPDATE
-        USING (tenant_id = current_setting('app.current_tenant', true)::uuid)
-        WITH CHECK (tenant_id = current_setting('app.current_tenant', true)::uuid)
+        USING (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid)
+        WITH CHECK (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid)
     $policy$, table_name);
     EXECUTE format($policy$
       CREATE POLICY tenant_owned_delete ON public.%I
         FOR DELETE
-        USING (tenant_id = current_setting('app.current_tenant', true)::uuid)
+        USING (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid)
     $policy$, table_name);
   END LOOP;
 END

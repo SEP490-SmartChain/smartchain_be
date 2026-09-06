@@ -19,5 +19,14 @@
     "maximum": "The value must not exceed {max}.",
     "string": "The value must be a string.",
     "maxLength": "The value must not exceed {max} characters."
+  },
+  "auth": {
+    "invalidCredentials": "Invalid email or password.",
+    "accountSuspended": "Your workspace or account is currently suspended.",
+    "validEmail": "Enter a valid work email.",
+    "passwordLength": "Password must contain 8–128 characters.",
+    "boolean": "The value must be a boolean.",
+    "workspaceSlug": "Enter a valid workspace slug.",
+    "workspaceRequired": "Enter your workspace slug to select an account."
   }
 }

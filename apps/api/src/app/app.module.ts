@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_FILTER, APP_INTERCEPTOR, APP_GUARD } from '@nestjs/core';
 import { LoggerModule } from 'nestjs-pino';
 
 import { AllocationModule } from '@smartchain/allocation';
@@ -8,7 +8,7 @@ import { CatalogModule } from '@smartchain/catalog';
 import { DbModule } from '@smartchain/db';
 import { DispatchModule } from '@smartchain/dispatch';
 import { FanoutModule } from '@smartchain/fanout';
-import { IamModule } from '@smartchain/iam';
+import { AuthGuard, IamModule } from '@smartchain/iam';
 import { InventoryModule } from '@smartchain/inventory';
 import { OrdersModule } from '@smartchain/orders';
 import { PlatformModule } from '@smartchain/platform';
@@ -16,6 +16,8 @@ import { RatingModule } from '@smartchain/rating';
 import { ReconciliationModule } from '@smartchain/reconciliation';
 import { RulesModule } from '@smartchain/rules';
 import { TrackingModule } from '@smartchain/tracking';
+
+import { AuthController } from './auth/auth.controller';
 
 import { HealthController } from './health.controller';
 import { HttpExceptionFilter } from './common/http/http-exception.filter';
@@ -60,8 +62,9 @@ import { createLoggerParams } from './config/logger.config';
     ReconciliationModule,
     PlatformModule,
   ],
-  controllers: [HealthController],
+  controllers: [HealthController, AuthController],
   providers: [
+    { provide: APP_GUARD, useClass: AuthGuard },
     {
       provide: APP_INTERCEPTOR,
       useClass: TransformInterceptor,
