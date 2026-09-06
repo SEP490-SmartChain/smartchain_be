@@ -12,8 +12,10 @@ import {
   ApplicationError,
   type ApiErrorResponse,
   type ApiSuccessResponse,
+  i18nMessage,
 } from '@smartchain/shared';
 
+import { I18nMessageService } from '../i18n/i18n-message.service';
 import { HttpExceptionFilter } from './http-exception.filter';
 import type { HttpRequestContext } from './request-context';
 import { RAW_RESPONSE_METADATA } from './raw-response.decorator';
@@ -55,10 +57,13 @@ function createCallHandler<T>(value: T): CallHandler<T> {
 interface FilterHarness {
   filter: HttpExceptionFilter;
   host: import('@nestjs/common').ArgumentsHost;
+  i18n: I18nMessageService;
   reply: jest.Mock<void, [unknown, unknown, number]>;
 }
 
-function createFilterHarness(): FilterHarness {
+function createFilterHarness(
+  translations: Readonly<Record<string, string>> = {},
+): FilterHarness {
   const reply = jest.fn<void, [unknown, unknown, number]>();
   const response = {};
   const request: HttpRequestContext = {
@@ -71,6 +76,10 @@ function createFilterHarness(): FilterHarness {
   const adapterHost = {
     httpAdapter: { reply },
   } as unknown as HttpAdapterHost;
+  const i18n = new I18nMessageService();
+  jest
+    .spyOn(i18n, 'translate')
+    .mockImplementation((key, fallback) => translations[key] ?? fallback);
   const host = {
     switchToHttp: () => ({
       getRequest: <T>() => request as T,
@@ -80,8 +89,9 @@ function createFilterHarness(): FilterHarness {
   } as import('@nestjs/common').ArgumentsHost;
 
   return {
-    filter: new HttpExceptionFilter(adapterHost),
+    filter: new HttpExceptionFilter(adapterHost, i18n),
     host,
+    i18n,
     reply,
   };
 }
@@ -174,20 +184,23 @@ describe('HttpExceptionFilter', () => {
   });
 
   it('maps transport-agnostic application errors to HTTP', () => {
-    const harness = createFilterHarness();
+    const harness = createFilterHarness({
+      'common.conflict': 'Yêu cầu đang xung đột với trạng thái hiện tại.',
+    });
 
     harness.filter.catch(
       new ApplicationError({
         category: 'CONFLICT',
         code: 'ORDER.ALREADY_ALLOCATED',
         message: 'Order has already been allocated',
+        messageKey: 'common.conflict',
       }),
       harness.host,
     );
 
     expect(repliedBody(harness).error).toMatchObject({
       code: 'ORDER.ALREADY_ALLOCATED',
-      message: 'Order has already been allocated',
+      message: 'Yêu cầu đang xung đột với trạng thái hiện tại.',
       statusCode: 409,
     });
     expect(harness.reply).toHaveBeenCalledWith(
@@ -195,6 +208,27 @@ describe('HttpExceptionFilter', () => {
       expect.anything(),
       409,
     );
+  });
+
+  it('translates validation markers in the summary and details', () => {
+    const harness = createFilterHarness({
+      'validation.failed': 'Dữ liệu không hợp lệ.',
+      'validation.integer': 'Giá trị phải là số nguyên.',
+    });
+
+    harness.filter.catch(
+      new BadRequestException({
+        message: [i18nMessage('validation.integer')],
+      }),
+      harness.host,
+    );
+
+    expect(repliedBody(harness).error).toEqual({
+      code: 'VALIDATION.INVALID_REQUEST',
+      message: 'Dữ liệu không hợp lệ.',
+      statusCode: 400,
+      details: { messages: ['Giá trị phải là số nguyên.'] },
+    });
   });
 
   it('does not expose unexpected exception details', () => {

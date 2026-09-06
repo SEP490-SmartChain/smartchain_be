@@ -8,6 +8,8 @@ import {
   Min,
 } from 'class-validator';
 
+import { i18nMessage } from '../i18n';
+
 export interface HealthResponse {
   status: 'ok' | 'degraded' | 'down';
   timestamp: string;
@@ -54,16 +56,18 @@ export interface CursorPaginatedData<T> {
 export class CursorPaginationQueryDto {
   @IsOptional()
   @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  @Max(100)
+  @IsInt({ message: i18nMessage('validation.integer') })
+  @Min(1, { message: i18nMessage('validation.minimum', { min: 1 }) })
+  @Max(100, { message: i18nMessage('validation.maximum', { max: 100 }) })
   limit = 20;
 
   @IsOptional()
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim() : value,
   )
-  @IsString()
-  @MaxLength(512)
+  @IsString({ message: i18nMessage('validation.string') })
+  @MaxLength(512, {
+    message: i18nMessage('validation.maxLength', { max: 512 }),
+  })
   cursor?: string;
 }

@@ -1,4 +1,5 @@
-export {};
+import type { LocalizedMessageArgs } from '../i18n';
+
 export type ApplicationErrorCategory =
   | 'VALIDATION'
   | 'AUTHENTICATION'
@@ -15,7 +16,11 @@ export type ApplicationErrorCategory =
 export interface ApplicationErrorOptions {
   category: ApplicationErrorCategory;
   code: string;
+  /** Safe fallback for logs and non-HTTP consumers. */
   message: string;
+  /** Optional user-facing translation resolved only at the transport boundary. */
+  messageKey?: string;
+  messageArgs?: LocalizedMessageArgs;
   details?: unknown;
   retryable?: boolean;
   cause?: unknown;
@@ -29,6 +34,8 @@ export class ApplicationError extends Error {
   override readonly name = 'ApplicationError';
   readonly category: ApplicationErrorCategory;
   readonly code: string;
+  readonly messageKey?: string;
+  readonly messageArgs?: LocalizedMessageArgs;
   readonly details?: unknown;
   readonly retryable: boolean;
 
@@ -36,6 +43,8 @@ export class ApplicationError extends Error {
     super(options.message, { cause: options.cause });
     this.category = options.category;
     this.code = options.code;
+    this.messageKey = options.messageKey;
+    this.messageArgs = options.messageArgs;
     this.details = options.details;
     this.retryable = options.retryable ?? false;
   }

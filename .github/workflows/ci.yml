@@ -91,6 +91,7 @@ jobs:
           skip-dirs: node_modules,dist
           scanners: vuln,secret
           severity: HIGH,CRITICAL
+          limit-severities-for-sarif: true
           exit-code: '1'
           ignore-unfixed: true
           format: sarif

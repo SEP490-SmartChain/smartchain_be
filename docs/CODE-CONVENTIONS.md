@@ -363,28 +363,73 @@ exception của thư viện.
 Không dùng `404` để che mọi lỗi authorization nếu việc đó làm client không thể sửa request; quyết
 định chống enumeration phải nhất quán theo endpoint và được ghi thành security requirement.
 
-### 12.3 Mẫu typed error
+### 12.3 i18n cho thông báo lỗi
+
+- API hỗ trợ `vi` và `en`; thứ tự chọn ngôn ngữ là `?lang` → `x-lang` → cookie `lang` →
+  `Accept-Language`, mặc định `vi`.
+- `error.code` là contract ổn định và **không được dịch**. Chỉ `error.message` là nội dung trình
+  bày theo ngôn ngữ request; client không được phân nhánh theo message.
+- Domain/application service không inject `I18nService` và không đọc request. Khi tạo
+  `ApplicationError`, giữ `message` làm fallback an toàn cho log/worker và khai thêm
+  `messageKey`/`messageArgs` cho HTTP boundary.
+- DTO dùng `i18nMessage('validation.key', args?)` cho message của `class-validator`; helper chỉ tạo
+  marker, không thực hiện dịch trong package dùng chung.
+- Chỉ `HttpExceptionFilter` được resolve bản dịch theo request context. Worker và code ngoài HTTP
+  dùng fallback message hoặc stable error code.
+- Key mới phải được thêm vào cả `vi.json` và `en.json`; placeholder `{name}` phải giống nhau ở hai
+  ngôn ngữ. Test coverage i18n phải xanh trước khi merge.
+- Catalog được import tĩnh từ `apps/api/src/app/common/i18n/translations` để nằm trong bundle;
+  không đọc đường dẫn locale tương đối ở runtime.
+
+Ví dụ service:
+
+```ts
+throw new ApplicationError({
+  category: 'CONFLICT',
+  code: 'ORDERS.ALREADY_ALLOCATED',
+  message: 'Order has already been allocated',
+  messageKey: 'common.conflict',
+});
+```
+
+Ví dụ DTO:
+
+```ts
+@IsInt({ message: i18nMessage('validation.integer') })
+quantity!: number;
+```
+
+### 12.4 Mẫu typed error
 
 Typed error dùng cấu trúc tương đương mẫu sau; tên class cụ thể thuộc module sở hữu lỗi:
 
 ```ts
 export interface ApplicationErrorOptions {
+  readonly category: ApplicationErrorCategory;
   readonly code: string;
   readonly message: string;
+  readonly messageKey?: string;
+  readonly messageArgs?: Readonly<Record<string, unknown>>;
   readonly details?: Readonly<Record<string, unknown>>;
   readonly retryable?: boolean;
   readonly cause?: unknown;
 }
 
 export class ApplicationError extends Error {
+  readonly category: ApplicationErrorCategory;
   readonly code: string;
+  readonly messageKey?: string;
+  readonly messageArgs?: Readonly<Record<string, unknown>>;
   readonly details?: Readonly<Record<string, unknown>>;
   readonly retryable: boolean;
 
   constructor(options: ApplicationErrorOptions) {
     super(options.message, { cause: options.cause });
     this.name = new.target.name;
+    this.category = options.category;
     this.code = options.code;
+    this.messageKey = options.messageKey;
+    this.messageArgs = options.messageArgs;
     this.details = options.details;
     this.retryable = options.retryable ?? false;
   }
