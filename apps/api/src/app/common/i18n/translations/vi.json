@@ -23,5 +23,14 @@
     "required": "Trường này không được để trống.",
     "otpLength": "Mã OTP phải có đúng 6 chữ số.",
     "otpDigits": "Mã OTP chỉ được chứa chữ số."
+  },
+  "auth": {
+    "invalidCredentials": "Email hoặc mật khẩu không chính xác.",
+    "accountSuspended": "Tài khoản hoặc workspace của bạn đang bị khóa.",
+    "validEmail": "Vui lòng nhập email hợp lệ.",
+    "passwordLength": "Mật khẩu phải có từ 8 đến 128 ký tự.",
+    "boolean": "Giá trị phải là boolean.",
+    "workspaceSlug": "Vui lòng nhập mã workspace hợp lệ.",
+    "workspaceRequired": "Vui lòng nhập mã workspace để chọn tài khoản."
   }
 }

@@ -6,3 +6,18 @@ Tenant, người dùng, vai trò, quyền RBAC, phiên đăng nhập, xác thự
 
 Ranh giới phụ thuộc của package này được khai báo trong `eslint.config.mjs` ở
 gốc repo (`@nx/enforce-module-boundaries`). Import sai chiều sẽ làm ESLint fail.
+
+## Authentication (SS-338)
+
+`IamService` exposes login, refresh, authenticate and logout. `AuthGuard` denies anonymous
+requests by default; opt public routes in with `PublicRoute`. Use `RequireRoles` (any role)
+and `RequirePermissions` (all grants), then `CurrentUser` for the verified identity.
+Workspace role assignments cannot confer SUPER_ADMIN. Platform users have no tenant identity.
+Downstream repositories must pass `user.tenantId` to `PrismaService.withTenant`; never use
+client tenant headers. Permission codes are loaded from the existing RBAC tables, not JWT claims.
+
+See `docs/AUTH-SCOPE.md` for scope and acceptance scenarios. Access TTL is 900 seconds;
+refresh lifetime is 7 days, with atomic rotation and immediate server-side session revocation.
+Apply migration `20260906000000_auth_sessions` and the existing RLS bootstrap using the owner
+before starting API with the restricted application role. Configure `JWT_ACCESS_SECRET`,
+`JWT_REFRESH_SECRET` and `AUTH_WEB_ORIGIN`; deploy API and SPA on the same site for strict cookies.
