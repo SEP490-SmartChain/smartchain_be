@@ -3,7 +3,10 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '@smartchain/db';
 
 import { PasswordHasher } from '../adapters/password-hasher';
-import { taxIdAlreadyTaken } from '../domain/auth.errors';
+import {
+  companyNameAlreadyTaken,
+  taxIdAlreadyTaken,
+} from '../domain/auth.errors';
 import type {
   RegisterBusinessDto,
   RegisterBusinessResponseData,
@@ -46,8 +49,17 @@ export class RegistrationService {
       }
     }
 
-    // 2. Generate unique slug with auto-suffix (e.g. cong-ty-abc, cong-ty-abc-1, cong-ty-abc-2)
-    const slug = await this.generateUniqueSlug(companyName);
+    // 2. Generate slug and ensure company name / workspace slug is unique
+    const rawSlug = this.generateSlug(companyName);
+    const slug = rawSlug || 'workspace';
+
+    const existingTenant = await this.prisma.tenant.findUnique({
+      where: { slug },
+    });
+
+    if (existingTenant) {
+      throw companyNameAlreadyTaken();
+    }
 
     // 3. Hash password via shared PasswordHasher adapter
     const passwordHash = await this.passwords.hash(password);
@@ -134,36 +146,6 @@ export class RegistrationService {
     );
 
     return result;
-  }
-
-  /**
-   * Generates a guaranteed-unique workspace slug.
-   * If the base slug already exists, automatically appends an incremental suffix (-1, -2...).
-   */
-  private async generateUniqueSlug(companyName: string): Promise<string> {
-    const rawSlug = this.generateSlug(companyName);
-    const baseSlug = rawSlug || 'workspace';
-
-    const existingTenants = await this.prisma.tenant.findMany({
-      where: {
-        slug: {
-          startsWith: baseSlug,
-        },
-      },
-      select: { slug: true },
-    });
-
-    const slugSet = new Set(existingTenants.map((t) => t.slug));
-    if (!slugSet.has(baseSlug)) {
-      return baseSlug;
-    }
-
-    let counter = 1;
-    while (slugSet.has(`${baseSlug}-${counter}`)) {
-      counter++;
-    }
-
-    return `${baseSlug}-${counter}`;
   }
 
   /**

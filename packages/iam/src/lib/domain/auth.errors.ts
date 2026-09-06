@@ -40,3 +40,12 @@ export function taxIdAlreadyTaken(taxId: string): ApplicationError {
     messageKey: 'auth.taxIdAlreadyTaken',
   });
 }
+export function companyNameAlreadyTaken(): ApplicationError {
+  return new ApplicationError({
+    category: 'CONFLICT',
+    code: 'AUTH.COMPANY_NAME_ALREADY_TAKEN',
+    message:
+      'This company or workspace name is already in use. Please enter your full legal name or add a branch/region.',
+    messageKey: 'auth.companyNameAlreadyTaken',
+  });
+}

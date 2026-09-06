@@ -147,6 +147,25 @@ describe('RegistrationController HTTP contract', () => {
     });
   });
 
+  it('returns 409 when company name or workspace is already in use', async () => {
+    mockRegistration.registerBusiness.mockRejectedValue(
+      new ApplicationError({
+        category: 'CONFLICT',
+        code: 'AUTH.COMPANY_NAME_ALREADY_TAKEN',
+        message: 'This company or workspace name is already in use.',
+        messageKey: 'auth.companyNameAlreadyTaken',
+      }),
+    );
+
+    const response = await post(validBody);
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      success: false,
+      error: { code: 'AUTH.COMPANY_NAME_ALREADY_TAKEN' },
+    });
+  });
+
   it('returns 403 when request comes from an untrusted cross-origin', async () => {
     const response = await post(validBody, {
       origin: 'https://evil.attacker.com',

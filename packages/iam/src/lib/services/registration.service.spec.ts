@@ -45,6 +45,8 @@ function createMockPrisma(): MockPrisma {
 
 function harness() {
   const mockPrisma = createMockPrisma();
+  mockPrisma.tenant.findUnique.mockResolvedValue(null);
+  mockPrisma.tenantSetting.findFirst.mockResolvedValue(null);
   const passwords = new PasswordHasher();
   jest.spyOn(passwords, 'hash').mockResolvedValue('mock_hashed_password');
 
@@ -108,7 +110,7 @@ describe('RegistrationService', () => {
   it('should successfully register a new business with base slug if not taken', async () => {
     const { service, mockPrisma, passwords } = harness();
     mockPrisma.tenantSetting.findFirst.mockResolvedValue(null);
-    mockPrisma.tenant.findMany.mockResolvedValue([]);
+    mockPrisma.tenant.findUnique.mockResolvedValue(null);
     const { mockTenant, mockUser } = setupSuccessfulTransaction(mockPrisma);
 
     const result = await service.registerBusiness(validDto);
@@ -122,34 +124,20 @@ describe('RegistrationService', () => {
     expect(mockPrisma.$transaction).toHaveBeenCalled();
   });
 
-  it('should auto-suffix slug (-1, -2) when base slug is already taken without blocking registration', async () => {
+  it('should throw CONFLICT if company name or workspace slug is already taken', async () => {
     const { service, mockPrisma } = harness();
     mockPrisma.tenantSetting.findFirst.mockResolvedValue(null);
-    // Simulate cong-ty-tnhh-abc already exists
-    mockPrisma.tenant.findMany.mockResolvedValue([
-      { slug: 'cong-ty-tnhh-abc' },
-    ]);
-    setupSuccessfulTransaction(mockPrisma);
+    mockPrisma.tenant.findUnique.mockResolvedValue({
+      id: 'existing-tenant-id',
+      slug: 'cong-ty-tnhh-abc',
+    });
 
-    const result = await service.registerBusiness(validDto);
-
-    // Should not throw error, should register with suffixed slug
-    expect(result.tenantSlug).toBe('cong-ty-tnhh-abc-1');
-  });
-
-  it('should increment suffix correctly when multiple suffixed slugs exist', async () => {
-    const { service, mockPrisma } = harness();
-    mockPrisma.tenantSetting.findFirst.mockResolvedValue(null);
-    // Simulate base and suffix -1 already exist
-    mockPrisma.tenant.findMany.mockResolvedValue([
-      { slug: 'cong-ty-tnhh-abc' },
-      { slug: 'cong-ty-tnhh-abc-1' },
-    ]);
-    setupSuccessfulTransaction(mockPrisma);
-
-    const result = await service.registerBusiness(validDto);
-
-    expect(result.tenantSlug).toBe('cong-ty-tnhh-abc-2');
+    await expect(service.registerBusiness(validDto)).rejects.toMatchObject({
+      category: 'CONFLICT',
+      code: 'AUTH.COMPANY_NAME_ALREADY_TAKEN',
+      messageKey: 'auth.companyNameAlreadyTaken',
+    });
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
   });
 
   it('should throw CONFLICT if taxId is already registered by another workspace', async () => {
@@ -168,24 +156,6 @@ describe('RegistrationService', () => {
       messageKey: 'auth.taxIdAlreadyTaken',
     });
     expect(mockPrisma.$transaction).not.toHaveBeenCalled();
-  });
-
-  it('should allow same company name when taxId is different or absent', async () => {
-    const { service, mockPrisma } = harness();
-    // Tax ID is not in DB
-    mockPrisma.tenantSetting.findFirst.mockResolvedValue(null);
-    // Base slug already exists
-    mockPrisma.tenant.findMany.mockResolvedValue([
-      { slug: 'cong-ty-tnhh-abc' },
-    ]);
-    setupSuccessfulTransaction(mockPrisma);
-
-    const result = await service.registerBusiness({
-      ...validDto,
-      taxId: '9876543210',
-    });
-
-    expect(result.tenantSlug).toBe('cong-ty-tnhh-abc-1');
   });
 
   it('should generate correct slug from Vietnamese company name', async () => {

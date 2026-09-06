@@ -33,6 +33,7 @@
     "boolean": "The value must be a boolean.",
     "workspaceSlug": "Enter a valid workspace slug.",
     "workspaceRequired": "Enter your workspace slug to select an account.",
-    "taxIdAlreadyTaken": "Tax ID \"{taxId}\" is already registered by another workspace. Please check again or contact support."
+    "taxIdAlreadyTaken": "Tax ID \"{taxId}\" is already registered by another workspace. Please check again or contact support.",
+    "companyNameAlreadyTaken": "This company or workspace name is already in use. Please enter your full legal name or add a branch/region (e.g. Company Name - Hanoi Branch)."
   }
 }

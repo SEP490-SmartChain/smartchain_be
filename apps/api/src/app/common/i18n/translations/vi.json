@@ -33,6 +33,7 @@
     "boolean": "Giá trị phải là boolean.",
     "workspaceSlug": "Vui lòng nhập mã workspace hợp lệ.",
     "workspaceRequired": "Vui lòng nhập mã workspace để chọn tài khoản.",
-    "taxIdAlreadyTaken": "Mã số thuế \"{taxId}\" đã được đăng ký bởi một doanh nghiệp khác. Vui lòng kiểm tra lại hoặc liên hệ hỗ trợ."
+    "taxIdAlreadyTaken": "Mã số thuế \"{taxId}\" đã được đăng ký bởi một doanh nghiệp khác. Vui lòng kiểm tra lại hoặc liên hệ hỗ trợ.",
+    "companyNameAlreadyTaken": "Tên công ty hoặc không gian làm việc này đã được sử dụng. Vui lòng nhập tên pháp lý đầy đủ hoặc thêm chi nhánh/khu vực (Ví dụ: Tên Công Ty - Chi nhánh Hà Nội)."
   }
 }
