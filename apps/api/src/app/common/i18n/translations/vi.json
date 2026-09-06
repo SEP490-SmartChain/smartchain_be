@@ -19,5 +19,14 @@
     "maximum": "Giá trị không được vượt quá {max}.",
     "string": "Giá trị phải là chuỗi.",
     "maxLength": "Giá trị không được dài quá {max} ký tự."
+  },
+  "auth": {
+    "invalidCredentials": "Email hoặc mật khẩu không chính xác.",
+    "accountSuspended": "Tài khoản hoặc workspace của bạn đang bị khóa.",
+    "validEmail": "Vui lòng nhập email hợp lệ.",
+    "passwordLength": "Mật khẩu phải có từ 8 đến 128 ký tự.",
+    "boolean": "Giá trị phải là boolean.",
+    "workspaceSlug": "Vui lòng nhập mã workspace hợp lệ.",
+    "workspaceRequired": "Vui lòng nhập mã workspace để chọn tài khoản."
   }
 }

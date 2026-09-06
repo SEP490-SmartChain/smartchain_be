@@ -1066,3 +1066,16 @@ lại vì khi mapping trạng thái sai, cần dựng lại từ dữ liệu g�
 
 Trường: `tenant_id`, `carrier_id`, `shipment_id`, `headers`, `body`, `signature_valid`,
 `received_at`.
+
+## Auth session update (SS-338)
+
+Migration `20260906000000_auth_sessions` extends `refresh_tokens` with nullable
+`platform_user_id` and `remember_session`. A CHECK requires exactly one owner:
+`user_id + tenant_id` or `platform_user_id`. The existing tenant owner stays unchanged.
+Only hashes of refresh JWTs are stored. Rotation replaces the hash with a conditional update;
+logout sets `revoked_at`, which is checked for access JWTs as well as refreshes.
+The RLS policies `auth_email_lookup` and `platform_session_owner` allow narrowly scoped
+pre-login identity discovery and platform-owned sessions. Runtime uses transaction-local
+`app.login_email` or verified `app.platform_user`; it never uses the migration connection.
+Rollback requires stopping new auth traffic and removing platform sessions before restoring
+NOT NULL columns. Prefer reverting application code while leaving additive columns in place.

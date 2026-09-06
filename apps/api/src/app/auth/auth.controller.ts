@@ -1,0 +1,179 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Post,
+  Req,
+  Res,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { ApiBearerAuth, ApiProperty, ApiTags } from '@nestjs/swagger';
+import type { CookieOptions, Request, Response } from 'express';
+
+import {
+  CurrentUser,
+  IamService,
+  LoginDto,
+  PublicRoute,
+  type AuthPrincipal,
+  type AuthProfile,
+  type SessionResult,
+} from '@smartchain/iam';
+import { ApplicationError } from '@smartchain/shared';
+
+import {
+  ApiErrorEnvelope,
+  ApiOkEnvelope,
+} from '../common/openapi/api-envelope.decorator';
+
+const COOKIE_NAME = 'smartchain_refresh';
+const COOKIE_PATH = '/api/v1/auth';
+
+class AuthUserDto implements AuthProfile {
+  @ApiProperty({ format: 'uuid' }) userId!: string;
+  @ApiProperty({ format: 'uuid', nullable: true }) tenantId!: string | null;
+  @ApiProperty() email!: string;
+  @ApiProperty() fullName!: string;
+  @ApiProperty({ type: [String] }) roles!: AuthProfile['roles'];
+  @ApiProperty({ type: [String] }) permissions!: readonly string[];
+}
+class AuthDataDto {
+  @ApiProperty() accessToken!: string;
+  @ApiProperty({ example: 900 }) expiresIn!: number;
+  @ApiProperty({ type: AuthUserDto }) user!: AuthUserDto;
+}
+
+@ApiTags('auth')
+@ApiErrorEnvelope(400, 'Invalid request')
+@ApiErrorEnvelope(401, 'Invalid credentials or session')
+@ApiErrorEnvelope(403, 'Suspended account or insufficient permission')
+@Controller('v1/auth')
+export class AuthController {
+  constructor(
+    private readonly iam: IamService,
+    private readonly config: ConfigService,
+  ) {}
+
+  @PublicRoute()
+  @Post('login')
+  @HttpCode(200)
+  @ApiOkEnvelope(AuthDataDto)
+  @ApiErrorEnvelope(409, 'Provide workspaceSlug to disambiguate the account')
+  async login(
+    @Body() input: LoginDto,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<AuthDataDto> {
+    this.verifyOrigin(request);
+    return this.deliver(await this.iam.login(input), response);
+  }
+
+  @PublicRoute()
+  @Post('refresh')
+  @HttpCode(200)
+  @ApiOkEnvelope(AuthDataDto)
+  async refresh(
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<AuthDataDto> {
+    this.verifyOrigin(request);
+    return this.deliver(
+      await this.iam.refresh(this.readCookie(request)),
+      response,
+    );
+  }
+
+  @PublicRoute()
+  @Post('logout')
+  @HttpCode(200)
+  async logout(
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<null> {
+    this.verifyOrigin(request);
+    try {
+      await this.iam.logout(this.readCookie(request));
+    } catch (error) {
+      // Logout stays idempotent when a browser holds an expired or invalid cookie.
+      if (
+        !(
+          error instanceof ApplicationError &&
+          error.category === 'AUTHENTICATION'
+        )
+      )
+        throw error;
+    }
+    response.clearCookie(COOKIE_NAME, this.cookieOptions());
+    response.setHeader('Cache-Control', 'no-store');
+    return null;
+  }
+
+  @Get('me')
+  @ApiBearerAuth()
+  @ApiOkEnvelope(AuthUserDto)
+  me(
+    @CurrentUser() user: AuthPrincipal,
+    @Res({ passthrough: true }) response: Response,
+  ): AuthProfile {
+    response.setHeader('Cache-Control', 'no-store');
+    return {
+      userId: user.userId,
+      tenantId: user.tenantId,
+      email: user.email,
+      fullName: user.fullName,
+      roles: user.roles,
+      permissions: user.permissions,
+    };
+  }
+
+  private deliver(result: SessionResult, response: Response): AuthDataDto {
+    response.cookie(COOKIE_NAME, result.refreshToken, {
+      ...this.cookieOptions(),
+      ...(result.rememberSession ? { expires: result.expiresAt } : {}),
+    });
+    response.setHeader('Cache-Control', 'no-store');
+    return {
+      accessToken: result.accessToken,
+      expiresIn: result.expiresIn,
+      user: result.user,
+    };
+  }
+
+  private cookieOptions(): CookieOptions {
+    return {
+      httpOnly: true,
+      secure: !['development', 'test'].includes(
+        this.config.get<string>('NODE_ENV', 'production'),
+      ),
+      sameSite: 'strict',
+      path: COOKIE_PATH,
+    };
+  }
+
+  private readCookie(request: Request): string {
+    return (
+      request.headers.cookie
+        ?.split(';')
+        .map((item) => item.trim())
+        .find((item) => item.startsWith(`${COOKIE_NAME}=`))
+        ?.slice(COOKIE_NAME.length + 1) ?? ''
+    );
+  }
+
+  private verifyOrigin(request: Request): void {
+    const origin = request.headers.origin;
+    const isJson = request.is('application/json');
+    if (
+      !isJson ||
+      (origin && origin !== this.config.getOrThrow<string>('AUTH_WEB_ORIGIN'))
+    ) {
+      throw new ApplicationError({
+        category: 'AUTHORIZATION',
+        code: 'AUTH.FORBIDDEN',
+        message: 'Request origin is not allowed.',
+        messageKey: 'common.forbidden',
+      });
+    }
+  }
+}
