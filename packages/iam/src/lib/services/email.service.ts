@@ -20,11 +20,22 @@ export class EmailService {
   private readonly transporter: nodemailer.Transporter;
 
   constructor(private readonly configService: ConfigService) {
+    const rawHost = this.configService.get<string>('SMTP_HOST', '127.0.0.1');
+    const port =
+      Number(this.configService.get<number>('SMTP_PORT', 1025)) || 1025;
+    const host = rawHost === 'localhost' ? '127.0.0.1' : rawHost;
+
+    this.logger.log(
+      `[EmailService] Initializing transporter with host=${host}, port=${port}`,
+    );
+
     this.transporter = nodemailer.createTransport({
-      host: this.configService.get<string>('SMTP_HOST', 'localhost'),
-      port: this.configService.get<number>('SMTP_PORT', 1025),
+      host,
+      port,
       secure: false,
-    });
+      ignoreTLS: true,
+      family: 4,
+    } as nodemailer.TransportOptions);
   }
 
   private renderTemplate(
@@ -32,16 +43,31 @@ export class EmailService {
     data: Record<string, unknown>,
   ): string {
     const candidatePaths = [
-      path.join(__dirname, '..', 'templates', `${templateName}.hbs`),
-      path.join(__dirname, 'templates', `${templateName}.hbs`),
       path.resolve(
         process.cwd(),
         'packages/iam/src/lib/templates',
         `${templateName}.hbs`,
       ),
+      path.resolve(__dirname, 'templates', `${templateName}.hbs`),
+      path.resolve(__dirname, '../templates', `${templateName}.hbs`),
+      path.resolve(
+        __dirname,
+        '../../packages/iam/src/lib/templates',
+        `${templateName}.hbs`,
+      ),
+      path.resolve(
+        __dirname,
+        '../../../packages/iam/src/lib/templates',
+        `${templateName}.hbs`,
+      ),
       path.resolve(
         process.cwd(),
         'dist/packages/iam/src/lib/templates',
+        `${templateName}.hbs`,
+      ),
+      path.resolve(
+        process.cwd(),
+        'dist/apps/api/templates',
         `${templateName}.hbs`,
       ),
     ];
@@ -51,6 +77,9 @@ export class EmailService {
         if (fs.existsSync(templatePath)) {
           const source = fs.readFileSync(templatePath, 'utf8');
           const compiledTemplate = handlebars.compile(source);
+          this.logger.log(
+            `[EmailService] Loaded template '${templateName}' from: ${templatePath}`,
+          );
           return compiledTemplate(data);
         }
       } catch (err) {
@@ -58,22 +87,9 @@ export class EmailService {
       }
     }
 
-    return `
-      <!DOCTYPE html>
-      <html>
-      <head><meta charset="utf-8" /></head>
-      <body style="font-family: Arial, sans-serif; padding: 20px; background-color: #f9fafb;">
-        <div style="max-width: 500px; margin: 0 auto; background: #ffffff; border-radius: 16px; padding: 32px; border: 1px solid #f3f4f6;">
-          <div style="text-align: center; font-size: 24px; font-weight: bold; color: #2563eb;">SmartChain</div>
-          <h2 style="color: #111827; font-size: 20px;">Email Verification</h2>
-          <p style="color: #4b5563;">Hello <strong>${data['fullName'] ?? 'User'}</strong>,</p>
-          <p style="color: #4b5563;">Here is your verification OTP code:</p>
-          <div style="background: #eff6ff; border: 1px dashed #bfdbfe; border-radius: 12px; padding: 20px; text-align: center; font-size: 36px; font-weight: 800; letter-spacing: 10px; color: #1e40af; margin: 24px 0;">${data['otp']}</div>
-          <p style="font-size: 13px; color: #6b7280;">This OTP is valid for ${data['expiresInMinutes'] ?? 10} minutes.</p>
-        </div>
-      </body>
-      </html>
-    `;
+    throw new Error(
+      `[EmailService] Email template '${templateName}.hbs' not found in templates directory. Searched: ${candidatePaths.join(', ')}`,
+    );
   }
 
   async sendOtpEmail(options: SendOtpEmailOptions): Promise<void> {
@@ -102,19 +118,20 @@ export class EmailService {
         `[EmailService] Verification OTP email sent successfully to: ${toEmail}`,
       );
     } catch (error) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
       const isDev = ['development', 'test'].includes(
         this.configService.get<string>('NODE_ENV', 'development'),
       );
 
       this.logger.warn(
-        `[EmailService] Could not send OTP email (${error instanceof Error ? error.message : 'Unknown error'}). Verification OTP code for ${toEmail} is: [ ${otp} ]`,
+        `[EmailService] Could not send email via SMTP (${errorMsg}). Verification OTP code for ${toEmail} is: [ ${otp} ]`,
       );
 
       if (!isDev) {
         throw new ApplicationError({
           category: 'DEPENDENCY_UNAVAILABLE',
           code: 'EMAIL.SERVICE_UNAVAILABLE',
-          message: 'Email service is temporarily unavailable.',
+          message: `Failed to send verification email via SMTP: ${errorMsg}`,
           messageKey: 'common.dependencyUnavailable',
         });
       }
