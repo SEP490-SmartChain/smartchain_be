@@ -19,6 +19,10 @@ export default defineConfig({
   tsconfig: join(here, 'tsconfig.app.json'),
   sourcemap: true,
   clean: true,
+  // Prisma must resolve its generated client and native engine from node_modules.
+  deps: {
+    neverBundle: [/^@prisma\/client(?:\/|$)/, /^\.prisma\/client(?:\/|$)/],
+  },
   // Runtime packages declared in apps/api/package.json stay external. Pino
   // transports spawn worker files from their package directory, so they must
   // not be folded into the single server artifact.

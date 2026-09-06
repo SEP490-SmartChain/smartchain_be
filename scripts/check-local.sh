@@ -17,4 +17,4 @@ node_modules/.bin/prettier --check .
 
 # CI=true tắt Nx TUI để hook không treo terminal. Chạy toàn bộ vì hook local
 # không luôn có NX_BASE/NX_HEAD đáng tin cậy như GitHub Actions.
-CI=true node_modules/.bin/nx run-many -t lint typecheck test build --parallel=3
+CI=true node_modules/.bin/nx run-many -t lint typecheck test build runtime-check --parallel=3
