@@ -21,15 +21,12 @@ import { TrackingModule } from '@smartchain/tracking';
     BullModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => {
-        const redisUrl = config.get<string>(
-          'REDIS_URL',
-          'redis://localhost:6379',
-        );
+        const redisUrl = config.getOrThrow<string>('REDIS_URL');
         const url = new URL(redisUrl);
         return {
           connection: {
-            host: url.hostname || 'localhost',
-            port: Number(url.port) || 6379,
+            host: url.hostname,
+            port: Number(url.port),
           },
         };
       },
