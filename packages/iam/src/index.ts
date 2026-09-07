@@ -6,6 +6,7 @@ export * from './lib/services/registration.service';
 export * from './lib/controllers/iam.controller';
 export * from './lib/dto/send-verification.dto';
 export * from './lib/dto/verify-email.dto';
+export * from './lib/dto/verification-response.dto';
 
 export * from './lib/guards/auth.guard';
 export * from './lib/domain/auth.types';
