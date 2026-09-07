@@ -7,16 +7,13 @@ import { DbModule } from '@smartchain/db';
 import { AuthClock } from './adapters/auth-clock';
 import { AuthTokens } from './adapters/auth-tokens';
 import { PasswordHasher } from './adapters/password-hasher';
-import { IamController } from './controllers/iam.controller';
+import { RedisOtpStore } from './adapters/redis-otp.store';
 import { AuthGuard } from './guards/auth.guard';
-import {
-  EMAIL_VERIFICATION_QUEUE,
-  EmailProcessor,
-} from './processors/email.processor';
+import { OtpStore } from './ports/otp-store.port';
+import { EMAIL_VERIFICATION_QUEUE } from './processors/email.processor';
 import { AuthRepository } from './repositories/auth.repository';
 import { PrismaAuthRepository } from './repositories/prisma-auth.repository';
 import { EmailVerificationService } from './services/email-verification.service';
-import { EmailService } from './services/email.service';
 import { IamService } from './services/iam.service';
 import { RegistrationService } from './services/registration.service';
 
@@ -26,26 +23,25 @@ import { RegistrationService } from './services/registration.service';
     DbModule,
     BullModule.registerQueue({ name: EMAIL_VERIFICATION_QUEUE }),
   ],
-  controllers: [IamController],
+  controllers: [],
   providers: [
     IamService,
     RegistrationService,
-    EmailService,
     EmailVerificationService,
-    EmailProcessor,
     AuthClock,
     AuthTokens,
     PasswordHasher,
     AuthGuard,
     { provide: AuthRepository, useClass: PrismaAuthRepository },
+    { provide: OtpStore, useClass: RedisOtpStore },
   ],
-
   exports: [
     IamService,
     RegistrationService,
-    EmailService,
     EmailVerificationService,
     AuthGuard,
+    OtpStore,
+    BullModule,
   ],
 })
 export class IamModule {}

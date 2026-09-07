@@ -1,14 +1,15 @@
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
-import { ConfigModule, ConfigService } from '@nestjs/config';
+import { ConfigModule } from '@nestjs/config';
 
 import { AllocationModule } from '@smartchain/allocation';
 import { DbModule } from '@smartchain/db';
 import { DispatchModule } from '@smartchain/dispatch';
 import { FanoutModule } from '@smartchain/fanout';
-import { IamModule } from '@smartchain/iam';
+import { IamWorkerModule } from '@smartchain/iam';
 import { RatingModule } from '@smartchain/rating';
 import { ReconciliationModule } from '@smartchain/reconciliation';
+import { createBullAsyncOptions } from '@smartchain/shared';
 import { TrackingModule } from '@smartchain/tracking';
 
 /**
@@ -18,21 +19,9 @@ import { TrackingModule } from '@smartchain/tracking';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
-    BullModule.forRootAsync({
-      inject: [ConfigService],
-      useFactory: (config: ConfigService) => {
-        const redisUrl = config.getOrThrow<string>('REDIS_URL');
-        const url = new URL(redisUrl);
-        return {
-          connection: {
-            host: url.hostname,
-            port: Number(url.port),
-          },
-        };
-      },
-    }),
+    BullModule.forRootAsync(createBullAsyncOptions()),
     DbModule,
-    IamModule,
+    IamWorkerModule,
     AllocationModule,
     RatingModule,
     DispatchModule,

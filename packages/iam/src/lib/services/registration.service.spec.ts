@@ -4,6 +4,7 @@ import { PrismaService } from '@smartchain/db';
 
 import { PasswordHasher } from '../adapters/password-hasher';
 import type { RegisterBusinessDto } from '../dto/register.dto';
+import { EmailVerificationService } from './email-verification.service';
 import { RegistrationService } from './registration.service';
 
 const validDto: RegisterBusinessDto = {
@@ -52,14 +53,14 @@ function harness() {
   jest.spyOn(passwords, 'hash').mockResolvedValue('mock_hashed_password');
 
   const mockVerificationService = {
-    isEmailVerified: jest.fn().mockReturnValue(true),
-    consumeVerifiedEmail: jest.fn(),
+    isEmailVerified: jest.fn().mockResolvedValue(true),
+    consumeVerifiedEmail: jest.fn().mockResolvedValue(undefined),
   };
 
   const service = new RegistrationService(
     mockPrisma as unknown as PrismaService,
     passwords,
-    mockVerificationService as any,
+    mockVerificationService as unknown as EmailVerificationService,
   );
 
   return { service, mockPrisma, passwords, mockVerificationService };
@@ -120,7 +121,7 @@ describe('RegistrationService', () => {
 
   it('should throw VALIDATION error if email has not been pre-verified via OTP', async () => {
     const { service, mockVerificationService } = harness();
-    mockVerificationService.isEmailVerified.mockReturnValue(false);
+    mockVerificationService.isEmailVerified.mockResolvedValue(false);
 
     await expect(service.registerBusiness(validDto)).rejects.toMatchObject({
       category: 'VALIDATION',

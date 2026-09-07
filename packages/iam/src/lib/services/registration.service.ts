@@ -38,7 +38,8 @@ export class RegistrationService {
     const { fullName, email, phone, companyName, taxId, password } = dto;
 
     // 0. Ensure email has been pre-verified via OTP
-    if (!this.verificationService.isEmailVerified(email)) {
+    const isVerified = await this.verificationService.isEmailVerified(email);
+    if (!isVerified) {
       throw emailNotVerified();
     }
 
@@ -76,7 +77,8 @@ export class RegistrationService {
 
     // 4. Transaction: Verify Email Not Taken → Create Tenant → TenantSetting → Role fallback → User → UserRole
     const result = await this.prisma.$transaction(async (tx) => {
-      // 4.0. Enforce 1 email = 1 workspace rule
+      // 4.0. Concurrency control & enforce 1 email = 1 workspace rule
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'reg:' + email.toLowerCase()}))`;
       await tx.$queryRaw`SELECT set_config('app.login_email', ${email.toLowerCase()}, true)`;
       const existingUser = await tx.user.findFirst({
         where: {
@@ -170,7 +172,7 @@ export class RegistrationService {
     });
 
     // 5. Consume verified email status (prevent replay attacks)
-    this.verificationService.consumeVerifiedEmail(email);
+    await this.verificationService.consumeVerifiedEmail(email);
 
     this.logger.log(
       `Business registered: ${result.tenantSlug} (${result.tenantId})`,

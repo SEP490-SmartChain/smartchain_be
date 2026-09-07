@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import {
   IsEmail,
   IsNotEmpty,
@@ -14,6 +15,9 @@ export class VerifyEmailDto {
     example: 'user@example.com',
     description: 'User email address to verify',
   })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().toLowerCase() : value,
+  )
   @IsEmail({}, { message: i18nMessage('auth.validEmail') })
   @IsNotEmpty({ message: i18nMessage('validation.required') })
   readonly email!: string;

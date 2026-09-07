@@ -151,12 +151,18 @@ function normalizeHttpException(error: HttpException): NormalizedException {
 }
 
 function isApplicationError(error: unknown): error is ApplicationError {
+  if (error instanceof ApplicationError) {
+    return true;
+  }
   return (
-    error instanceof ApplicationError ||
-    (typeof error === 'object' &&
-      error !== null &&
-      'name' in error &&
-      (error as Error).name === 'ApplicationError')
+    typeof error === 'object' &&
+    error !== null &&
+    'name' in error &&
+    (error as Record<string, unknown>).name === 'ApplicationError' &&
+    'code' in error &&
+    typeof (error as Record<string, unknown>).code === 'string' &&
+    'category' in error &&
+    typeof (error as Record<string, unknown>).category === 'string'
   );
 }
 

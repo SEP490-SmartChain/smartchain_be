@@ -2,6 +2,8 @@ import { Test, TestingModule } from '@nestjs/testing';
 
 import { PrismaService } from '@smartchain/db';
 
+import { MemoryOtpStore } from '../adapters/memory-otp.store';
+import { OtpStore } from '../ports/otp-store.port';
 import { EmailVerificationService } from './email-verification.service';
 import { EmailService } from './email.service';
 
@@ -9,20 +11,23 @@ describe('EmailVerificationService', () => {
   let service: EmailVerificationService;
   let emailService: jest.Mocked<EmailService>;
   let prismaService: jest.Mocked<PrismaService>;
+  let otpStore: OtpStore;
 
   beforeEach(async () => {
     const mockEmailService = {
       sendOtpEmail: jest.fn().mockResolvedValue(undefined),
     };
     const mockPrismaService = {
-      $transaction: jest.fn().mockImplementation((fn) =>
-        fn({
-          $queryRaw: jest.fn().mockResolvedValue([]),
-          user: {
-            findFirst: jest.fn().mockResolvedValue(null),
-          },
-        }),
-      ),
+      $transaction: jest
+        .fn()
+        .mockImplementation((fn: (tx: unknown) => unknown) =>
+          fn({
+            $queryRaw: jest.fn().mockResolvedValue([]),
+            user: {
+              findFirst: jest.fn().mockResolvedValue(null),
+            },
+          }),
+        ),
       user: {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
@@ -31,6 +36,7 @@ describe('EmailVerificationService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         EmailVerificationService,
+        { provide: OtpStore, useClass: MemoryOtpStore },
         { provide: EmailService, useValue: mockEmailService },
         { provide: PrismaService, useValue: mockPrismaService },
       ],
@@ -39,6 +45,7 @@ describe('EmailVerificationService', () => {
     service = module.get<EmailVerificationService>(EmailVerificationService);
     emailService = module.get(EmailService);
     prismaService = module.get(PrismaService);
+    otpStore = module.get<OtpStore>(OtpStore);
   });
 
   it('sends verification OTP successfully', async () => {
@@ -48,6 +55,20 @@ describe('EmailVerificationService', () => {
       toEmail: 'test@example.com',
       otp: expect.any(String),
     });
+  });
+
+  it('normalizes uppercase email and verifies OTP successfully', async () => {
+    await service.sendVerificationOtp('User@Example.COM');
+    const sentOtp = (
+      emailService.sendOtpEmail.mock.calls[0]?.[0] as { otp: string }
+    ).otp;
+
+    const res = await service.verifyOtp('user@example.com', sentOtp);
+    expect(res.messageKey).toBe('auth.emailVerifiedSuccess');
+    expect(await service.isEmailVerified('USER@EXAMPLE.COM')).toBe(true);
+
+    await service.consumeVerifiedEmail('USER@example.com');
+    expect(await service.isEmailVerified('user@example.com')).toBe(false);
   });
 
   it('verifies OTP successfully and updates database', async () => {
@@ -83,16 +104,46 @@ describe('EmailVerificationService', () => {
   });
 
   it('rejects with AUTH.EMAIL_ALREADY_TAKEN when email already registered', async () => {
-    prismaService.$transaction.mockImplementationOnce((fn: any) =>
-      fn({
-        $queryRaw: jest.fn().mockResolvedValue([]),
-        user: { findFirst: jest.fn().mockResolvedValue({ id: 'existing-id' }) },
-      }),
+    prismaService.$transaction.mockImplementationOnce(
+      async (callback: unknown) =>
+        (
+          callback as (tx: {
+            $queryRaw: jest.Mock;
+            user: { findFirst: jest.Mock };
+          }) => Promise<unknown>
+        )({
+          $queryRaw: jest.fn().mockResolvedValue([]),
+          user: {
+            findFirst: jest.fn().mockResolvedValue({ id: 'existing-id' }),
+          },
+        }),
     );
     await expect(
       service.sendVerificationOtp('existing@example.com'),
     ).rejects.toMatchObject({
       code: 'AUTH.EMAIL_ALREADY_TAKEN',
     });
+  });
+
+  it('enqueues job to email queue when queue is injected', async () => {
+    const mockQueue = {
+      add: jest.fn().mockResolvedValue({ id: 'job-1' }),
+    };
+
+    const queueService = new EmailVerificationService(
+      prismaService,
+      otpStore,
+      emailService,
+      mockQueue as unknown as import('bullmq').Queue,
+    );
+
+    const res = await queueService.sendVerificationOtp('queue@example.com');
+    expect(res.messageKey).toBe('auth.otpSentSuccess');
+    expect(mockQueue.add).toHaveBeenCalledWith(
+      'send-otp',
+      { toEmail: 'queue@example.com', otp: expect.any(String) },
+      expect.objectContaining({ attempts: 3 }),
+    );
+    expect(emailService.sendOtpEmail).not.toHaveBeenCalled();
   });
 });

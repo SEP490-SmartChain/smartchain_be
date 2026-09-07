@@ -2,21 +2,22 @@ import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import {
+  EmailVerificationService,
+  PublicRoute,
+  SendVerificationDto,
+  SendVerificationResponseData,
+  VerifyEmailDto,
+  VerifyEmailResponseData,
+} from '@smartchain/iam';
+
+import {
   ApiErrorEnvelope,
   ApiOkEnvelope,
-} from '../decorators/api-envelope.decorator';
-import { SendVerificationDto } from '../dto/send-verification.dto';
-import {
-  SendVerificationResponseData,
-  VerifyEmailResponseData,
-} from '../dto/verification-response.dto';
-import { VerifyEmailDto } from '../dto/verify-email.dto';
-import { PublicRoute } from '../guards/auth.guard';
-import { EmailVerificationService } from '../services/email-verification.service';
+} from '../common/openapi/api-envelope.decorator';
 
 @ApiTags('auth')
 @Controller('v1/auth')
-export class IamController {
+export class EmailVerificationController {
   constructor(private readonly verificationService: EmailVerificationService) {}
 
   @PublicRoute()

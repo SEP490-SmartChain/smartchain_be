@@ -16,9 +16,11 @@ import { PlatformModule } from '@smartchain/platform';
 import { RatingModule } from '@smartchain/rating';
 import { ReconciliationModule } from '@smartchain/reconciliation';
 import { RulesModule } from '@smartchain/rules';
+import { createBullAsyncOptions } from '@smartchain/shared';
 import { TrackingModule } from '@smartchain/tracking';
 
 import { AuthController } from './auth/auth.controller';
+import { EmailVerificationController } from './auth/email-verification.controller';
 import { RegistrationController } from './auth/registration.controller';
 
 import { HealthController } from './health.controller';
@@ -49,19 +51,7 @@ import { createLoggerParams } from './config/logger.config';
       inject: [ConfigService],
       useFactory: createLoggerParams,
     }),
-    BullModule.forRootAsync({
-      inject: [ConfigService],
-      useFactory: (config: ConfigService) => {
-        const redisUrl = config.getOrThrow<string>('REDIS_URL');
-        const url = new URL(redisUrl);
-        return {
-          connection: {
-            host: url.hostname,
-            port: Number(url.port),
-          },
-        };
-      },
-    }),
+    BullModule.forRootAsync(createBullAsyncOptions()),
     I18nModule,
     DbModule,
     IamModule,
@@ -77,7 +67,12 @@ import { createLoggerParams } from './config/logger.config';
     ReconciliationModule,
     PlatformModule,
   ],
-  controllers: [HealthController, AuthController, RegistrationController],
+  controllers: [
+    HealthController,
+    AuthController,
+    RegistrationController,
+    EmailVerificationController,
+  ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },
     {

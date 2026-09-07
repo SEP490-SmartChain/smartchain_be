@@ -8,33 +8,37 @@ import {
   cooldownActive,
   emailAlreadyTaken,
   invalidOtp,
-  otpExpired,
 } from '../domain/auth.errors';
+import { OtpStore } from '../ports/otp-store.port';
 import { EMAIL_VERIFICATION_QUEUE } from '../processors/email.processor';
 import { EmailService } from './email.service';
 
+const OTP_TTL_SECONDS = 10 * 60; // 10 minutes
+const COOLDOWN_TTL_SECONDS = 60; // 60 seconds
+const VERIFIED_TTL_SECONDS = 15 * 60; // 15 minutes
+
 @Injectable()
 export class EmailVerificationService {
-  private readonly otpStore = new Map<
-    string,
-    { otp: string; expiresAt: number }
-  >();
-  private readonly cooldownStore = new Map<string, number>();
-
-  private readonly verifiedEmailsStore = new Map<string, number>();
-
   constructor(
     private readonly prisma: PrismaService,
-    private readonly emailService: EmailService,
+    private readonly otpStore: OtpStore,
+    @Optional()
+    private readonly emailService?: EmailService,
     @Optional()
     @InjectQueue(EMAIL_VERIFICATION_QUEUE)
     private readonly emailQueue?: Queue,
   ) {}
 
-  async sendVerificationOtp(email: string): Promise<{ messageKey: string }> {
+  private normalizeEmail(email: string): string {
+    return email.trim().toLowerCase();
+  }
+
+  async sendVerificationOtp(rawEmail: string): Promise<{ messageKey: string }> {
+    const email = this.normalizeEmail(rawEmail);
+
     // Enforce 1 email = 1 workspace: check if email is already registered
     const existingUser = await this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT set_config('app.login_email', ${email.toLowerCase()}, true)`;
+      await tx.$queryRaw`SELECT set_config('app.login_email', ${email}, true)`;
       return tx.user.findFirst({
         where: {
           email: { equals: email, mode: 'insensitive' },
@@ -48,19 +52,15 @@ export class EmailVerificationService {
       throw emailAlreadyTaken();
     }
 
-    const lastSent = this.cooldownStore.get(email);
-    if (lastSent && Date.now() - lastSent < 60_000) {
+    const cooldown = await this.otpStore.getCooldown(email);
+    if (cooldown) {
       throw cooldownActive();
     }
 
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
 
-    this.otpStore.set(`otp:${email}`, {
-      otp,
-      expiresAt: Date.now() + 10 * 60_000,
-    });
-
-    this.cooldownStore.set(email, Date.now());
+    await this.otpStore.setOtp(email, otp, OTP_TTL_SECONDS);
+    await this.otpStore.setCooldown(email, COOLDOWN_TTL_SECONDS);
 
     if (this.emailQueue) {
       await this.emailQueue.add(
@@ -68,7 +68,7 @@ export class EmailVerificationService {
         { toEmail: email, otp },
         { attempts: 3, backoff: { type: 'exponential', delay: 2000 } },
       );
-    } else {
+    } else if (this.emailService) {
       await this.emailService.sendOtpEmail({ toEmail: email, otp });
     }
 
@@ -76,21 +76,17 @@ export class EmailVerificationService {
   }
 
   async verifyOtp(
-    email: string,
+    rawEmail: string,
     inputOtp: string,
   ): Promise<{ messageKey: string }> {
-    const record = this.otpStore.get(`otp:${email}`);
+    const email = this.normalizeEmail(rawEmail);
+    const storedOtp = await this.otpStore.getOtp(email);
 
-    if (!record) {
+    if (!storedOtp) {
       throw invalidOtp();
     }
 
-    if (Date.now() > record.expiresAt) {
-      this.otpStore.delete(`otp:${email}`);
-      throw otpExpired();
-    }
-
-    if (record.otp !== inputOtp) {
+    if (storedOtp !== inputOtp.trim()) {
       throw invalidOtp();
     }
 
@@ -103,27 +99,21 @@ export class EmailVerificationService {
       // Ignored for pre-registration where user row is not yet created
     }
 
-    this.otpStore.delete(`otp:${email}`);
+    await this.otpStore.deleteOtp(email);
 
     // Mark email as verified for 15 minutes to complete registration
-    this.verifiedEmailsStore.set(email, Date.now() + 15 * 60_000);
+    await this.otpStore.setVerified(email, VERIFIED_TTL_SECONDS);
 
     return { messageKey: 'auth.emailVerifiedSuccess' };
   }
 
-  isEmailVerified(email: string): boolean {
-    const expiresAt = this.verifiedEmailsStore.get(email);
-    if (!expiresAt) {
-      return false;
-    }
-    if (Date.now() > expiresAt) {
-      this.verifiedEmailsStore.delete(email);
-      return false;
-    }
-    return true;
+  async isEmailVerified(rawEmail: string): Promise<boolean> {
+    const email = this.normalizeEmail(rawEmail);
+    return this.otpStore.isVerified(email);
   }
 
-  consumeVerifiedEmail(email: string): void {
-    this.verifiedEmailsStore.delete(email);
+  async consumeVerifiedEmail(rawEmail: string): Promise<void> {
+    const email = this.normalizeEmail(rawEmail);
+    await this.otpStore.consumeVerified(email);
   }
 }

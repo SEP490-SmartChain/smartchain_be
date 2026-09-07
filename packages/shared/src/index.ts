@@ -4,3 +4,5 @@ export * from './lib/events';
 export * from './lib/errors';
 export * from './lib/i18n';
 export * from './lib/ports';
+export * from './lib/utils/redis';
+export * from './lib/queue/bull.config';
