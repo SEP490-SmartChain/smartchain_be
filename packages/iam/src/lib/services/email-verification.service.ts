@@ -1,8 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Injectable, Optional } from '@nestjs/common';
+import type { Queue } from 'bullmq';
 
 import { PrismaService } from '@smartchain/db';
 
 import { cooldownActive, invalidOtp, otpExpired } from '../domain/auth.errors';
+import { EMAIL_VERIFICATION_QUEUE } from '../processors/email.processor';
 import { EmailService } from './email.service';
 
 @Injectable()
@@ -16,6 +19,9 @@ export class EmailVerificationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly emailService: EmailService,
+    @Optional()
+    @InjectQueue(EMAIL_VERIFICATION_QUEUE)
+    private readonly emailQueue?: Queue,
   ) {}
 
   async sendVerificationOtp(email: string): Promise<{ messageKey: string }> {
@@ -33,7 +39,15 @@ export class EmailVerificationService {
 
     this.cooldownStore.set(email, Date.now());
 
-    await this.emailService.sendOtpEmail({ toEmail: email, otp });
+    if (this.emailQueue) {
+      await this.emailQueue.add(
+        'send-otp',
+        { toEmail: email, otp },
+        { attempts: 3, backoff: { type: 'exponential', delay: 2000 } },
+      );
+    } else {
+      await this.emailService.sendOtpEmail({ toEmail: email, otp });
+    }
 
     return { messageKey: 'auth.otpSentSuccess' };
   }

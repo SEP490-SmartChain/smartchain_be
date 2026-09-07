@@ -3,6 +3,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_INTERCEPTOR, APP_GUARD } from '@nestjs/core';
 import { LoggerModule } from 'nestjs-pino';
 
+import { BullModule } from '@nestjs/bullmq';
 import { AllocationModule } from '@smartchain/allocation';
 import { CatalogModule } from '@smartchain/catalog';
 import { DbModule } from '@smartchain/db';
@@ -46,6 +47,22 @@ import { createLoggerParams } from './config/logger.config';
     LoggerModule.forRootAsync({
       inject: [ConfigService],
       useFactory: createLoggerParams,
+    }),
+    BullModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => {
+        const redisUrl = config.get<string>(
+          'REDIS_URL',
+          'redis://localhost:6379',
+        );
+        const url = new URL(redisUrl);
+        return {
+          connection: {
+            host: url.hostname || 'localhost',
+            port: Number(url.port) || 6379,
+          },
+        };
+      },
     }),
     I18nModule,
     DbModule,
