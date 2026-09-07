@@ -22,13 +22,18 @@
     "email": "Invalid email address format.",
     "required": "This field is required.",
     "otpLength": "OTP code must be exactly 6 digits.",
-    "otpDigits": "OTP code must contain numbers only."
+    "otpDigits": "OTP code must contain numbers only.",
+    "minLength": "The value must be at least {min} characters.",
+    "notEmpty": "This field must not be empty."
   },
   "auth": {
     "invalidCredentials": "Invalid email or password.",
     "accountSuspended": "Your workspace or account is currently suspended.",
     "validEmail": "Enter a valid work email.",
     "passwordLength": "Password must contain 8–128 characters.",
+    "passwordComplexity": "Password must contain at least 1 uppercase letter, 1 lowercase letter, 1 number, and 1 special character.",
+    "phoneFormat": "Phone number must be 10 digits starting with 0.",
+    "taxIdFormat": "Tax ID must be 10 or 14 digits.",
     "boolean": "The value must be a boolean.",
     "workspaceSlug": "Enter a valid workspace slug.",
     "workspaceRequired": "Enter your workspace slug to select an account.",
@@ -36,6 +41,8 @@
     "invalidOtp": "Invalid verification code.",
     "otpExpired": "Verification code has expired. Please request a new code.",
     "otpSentSuccess": "Verification code sent successfully.",
-    "emailVerifiedSuccess": "Email verified successfully."
+    "emailVerifiedSuccess": "Email verified successfully.",
+    "taxIdAlreadyTaken": "Tax ID \"{taxId}\" is already registered by another workspace. Please check again or contact support.",
+    "companyNameAlreadyTaken": "This company or workspace name is already in use. Please enter your full legal name or add a branch/region (e.g. Company Name - Hanoi Branch)."
   }
 }

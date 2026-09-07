@@ -19,6 +19,7 @@ import { RulesModule } from '@smartchain/rules';
 import { TrackingModule } from '@smartchain/tracking';
 
 import { AuthController } from './auth/auth.controller';
+import { RegistrationController } from './auth/registration.controller';
 
 import { HealthController } from './health.controller';
 import { HttpExceptionFilter } from './common/http/http-exception.filter';
@@ -79,7 +80,7 @@ import { createLoggerParams } from './config/logger.config';
     ReconciliationModule,
     PlatformModule,
   ],
-  controllers: [HealthController, AuthController],
+  controllers: [HealthController, AuthController, RegistrationController],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },
     {

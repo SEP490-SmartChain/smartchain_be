@@ -18,6 +18,7 @@ import { PrismaAuthRepository } from './repositories/prisma-auth.repository';
 import { EmailVerificationService } from './services/email-verification.service';
 import { EmailService } from './services/email.service';
 import { IamService } from './services/iam.service';
+import { RegistrationService } from './services/registration.service';
 
 @Module({
   imports: [
@@ -27,7 +28,7 @@ import { IamService } from './services/iam.service';
   ],
   controllers: [IamController],
   providers: [
-    IamService,
+    RegistrationService,
     EmailService,
     EmailVerificationService,
     EmailProcessor,
@@ -37,6 +38,12 @@ import { IamService } from './services/iam.service';
     AuthGuard,
     { provide: AuthRepository, useClass: PrismaAuthRepository },
   ],
-  exports: [IamService, EmailService, EmailVerificationService, AuthGuard],
+  exports: [
+    IamService,
+    RegistrationService,
+    EmailService,
+    EmailVerificationService,
+    AuthGuard,
+  ],
 })
 export class IamModule {}

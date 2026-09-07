@@ -57,3 +57,20 @@ export function otpExpired(): ApplicationError {
     messageKey: 'auth.otpExpired',
   });
 }
+export function taxIdAlreadyTaken(taxId: string): ApplicationError {
+  return new ApplicationError({
+    category: 'CONFLICT',
+    code: 'AUTH.TAX_ID_ALREADY_TAKEN',
+    message: `Tax ID "${taxId}" is already registered.`,
+    messageKey: 'auth.taxIdAlreadyTaken',
+  });
+}
+export function companyNameAlreadyTaken(): ApplicationError {
+  return new ApplicationError({
+    category: 'CONFLICT',
+    code: 'AUTH.COMPANY_NAME_ALREADY_TAKEN',
+    message:
+      'This company or workspace name is already in use. Please enter your full legal name or add a branch/region.',
+    messageKey: 'auth.companyNameAlreadyTaken',
+  });
+}
