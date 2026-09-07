@@ -28,6 +28,7 @@ import { RegistrationService } from './services/registration.service';
   ],
   controllers: [IamController],
   providers: [
+    IamService,
     RegistrationService,
     EmailService,
     EmailVerificationService,
@@ -38,6 +39,7 @@ import { RegistrationService } from './services/registration.service';
     AuthGuard,
     { provide: AuthRepository, useClass: PrismaAuthRepository },
   ],
+
   exports: [
     IamService,
     RegistrationService,

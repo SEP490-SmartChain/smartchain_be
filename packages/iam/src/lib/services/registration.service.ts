@@ -5,12 +5,15 @@ import { PrismaService } from '@smartchain/db';
 import { PasswordHasher } from '../adapters/password-hasher';
 import {
   companyNameAlreadyTaken,
+  emailAlreadyTaken,
+  emailNotVerified,
   taxIdAlreadyTaken,
 } from '../domain/auth.errors';
 import type {
   RegisterBusinessDto,
   RegisterBusinessResponseData,
 } from '../dto/register.dto';
+import { EmailVerificationService } from './email-verification.service';
 
 @Injectable()
 export class RegistrationService {
@@ -19,11 +22,13 @@ export class RegistrationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly passwords: PasswordHasher,
+    private readonly verificationService: EmailVerificationService,
   ) {}
 
   /**
    * Registers a new business workspace and its initial tenant administrator account (Self-Service SaaS).
    *
+   * Enforces pre-registration email verification via OTP.
    * Creates Tenant, User, TenantSettings (phone, taxId), and assigns the TENANT_ADMIN role.
    * Supports cross-tenant email (the same email can register under multiple distinct tenants).
    */
@@ -31,6 +36,11 @@ export class RegistrationService {
     dto: RegisterBusinessDto,
   ): Promise<RegisterBusinessResponseData> {
     const { fullName, email, phone, companyName, taxId, password } = dto;
+
+    // 0. Ensure email has been pre-verified via OTP
+    if (!this.verificationService.isEmailVerified(email)) {
+      throw emailNotVerified();
+    }
 
     // 1. Generate slug and ensure company name / workspace slug is unique
     const rawSlug = this.generateSlug(companyName);
@@ -64,8 +74,22 @@ export class RegistrationService {
     // 3. Hash password via shared PasswordHasher adapter
     const passwordHash = await this.passwords.hash(password);
 
-    // 4. Transaction: Create Tenant → TenantSetting → Role fallback → User → UserRole
+    // 4. Transaction: Verify Email Not Taken → Create Tenant → TenantSetting → Role fallback → User → UserRole
     const result = await this.prisma.$transaction(async (tx) => {
+      // 4.0. Enforce 1 email = 1 workspace rule
+      await tx.$queryRaw`SELECT set_config('app.login_email', ${email.toLowerCase()}, true)`;
+      const existingUser = await tx.user.findFirst({
+        where: {
+          email: { equals: email, mode: 'insensitive' },
+          deletedAt: null,
+        },
+        select: { id: true },
+      });
+
+      if (existingUser) {
+        throw emailAlreadyTaken();
+      }
+
       // 4.1. Create Tenant
       const tenant = await tx.tenant.create({
         data: {
@@ -74,6 +98,9 @@ export class RegistrationService {
           status: 'ACTIVE',
         },
       });
+
+      // Set PostgreSQL RLS context for subsequent table inserts
+      await tx.$queryRaw`SELECT set_config('app.current_tenant', ${tenant.id}, true)`;
 
       // 4.2. Save phone and taxId to TenantSetting
       await tx.tenantSetting.createMany({
@@ -121,6 +148,7 @@ export class RegistrationService {
           email,
           passwordHash,
           fullName,
+          emailVerifiedAt: new Date(),
           status: 'ACTIVE',
         },
       });
@@ -140,6 +168,9 @@ export class RegistrationService {
         tenantSlug: tenant.slug,
       };
     });
+
+    // 5. Consume verified email status (prevent replay attacks)
+    this.verificationService.consumeVerifiedEmail(email);
 
     this.logger.log(
       `Business registered: ${result.tenantSlug} (${result.tenantId})`,

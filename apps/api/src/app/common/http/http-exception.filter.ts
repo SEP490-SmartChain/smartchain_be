@@ -150,8 +150,18 @@ function normalizeHttpException(error: HttpException): NormalizedException {
   };
 }
 
+function isApplicationError(error: unknown): error is ApplicationError {
+  return (
+    error instanceof ApplicationError ||
+    (typeof error === 'object' &&
+      error !== null &&
+      'name' in error &&
+      (error as Error).name === 'ApplicationError')
+  );
+}
+
 function normalizeException(error: unknown): NormalizedException {
-  if (error instanceof ApplicationError) {
+  if (isApplicationError(error)) {
     return normalizeApplicationError(error);
   }
 
@@ -164,6 +174,7 @@ function normalizeException(error: unknown): NormalizedException {
     message: 'An unexpected error occurred',
     messageKey: 'common.unexpected',
     statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+    logStack: error instanceof Error ? error.stack : String(error),
   };
 }
 
@@ -197,6 +208,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
 
   catch(exception: unknown, host: ArgumentsHost): void {
     const { httpAdapter } = this.adapterHost;
+
     const http = host.switchToHttp();
     const request = http.getRequest<HttpRequestContext>();
     const response = http.getResponse<unknown>();

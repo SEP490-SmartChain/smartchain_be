@@ -15,6 +15,14 @@ describe('EmailVerificationService', () => {
       sendOtpEmail: jest.fn().mockResolvedValue(undefined),
     };
     const mockPrismaService = {
+      $transaction: jest.fn().mockImplementation((fn) =>
+        fn({
+          $queryRaw: jest.fn().mockResolvedValue([]),
+          user: {
+            findFirst: jest.fn().mockResolvedValue(null),
+          },
+        }),
+      ),
       user: {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
@@ -71,6 +79,20 @@ describe('EmailVerificationService', () => {
       service.verifyOtp('test@example.com', '000000'),
     ).rejects.toMatchObject({
       code: 'AUTH.INVALID_OTP',
+    });
+  });
+
+  it('rejects with AUTH.EMAIL_ALREADY_TAKEN when email already registered', async () => {
+    prismaService.$transaction.mockImplementationOnce((fn: any) =>
+      fn({
+        $queryRaw: jest.fn().mockResolvedValue([]),
+        user: { findFirst: jest.fn().mockResolvedValue({ id: 'existing-id' }) },
+      }),
+    );
+    await expect(
+      service.sendVerificationOtp('existing@example.com'),
+    ).rejects.toMatchObject({
+      code: 'AUTH.EMAIL_ALREADY_TAKEN',
     });
   });
 });

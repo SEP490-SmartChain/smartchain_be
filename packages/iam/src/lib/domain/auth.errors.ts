@@ -74,3 +74,19 @@ export function companyNameAlreadyTaken(): ApplicationError {
     messageKey: 'auth.companyNameAlreadyTaken',
   });
 }
+export function emailNotVerified(): ApplicationError {
+  return new ApplicationError({
+    category: 'VALIDATION',
+    code: 'AUTH.EMAIL_NOT_VERIFIED',
+    message: 'Email has not been verified. Please verify your OTP first.',
+    messageKey: 'auth.emailNotVerified',
+  });
+}
+export function emailAlreadyTaken(): ApplicationError {
+  return new ApplicationError({
+    category: 'CONFLICT',
+    code: 'AUTH.EMAIL_ALREADY_TAKEN',
+    message: 'This email is already registered to a workspace.',
+    messageKey: 'auth.emailAlreadyTaken',
+  });
+}

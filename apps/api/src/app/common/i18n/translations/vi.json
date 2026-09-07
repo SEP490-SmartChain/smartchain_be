@@ -43,6 +43,8 @@
     "otpSentSuccess": "Gửi mã xác thực thành công.",
     "emailVerifiedSuccess": "Xác thực email thành công.",
     "taxIdAlreadyTaken": "Mã số thuế \"{taxId}\" đã được đăng ký bởi một doanh nghiệp khác. Vui lòng kiểm tra lại hoặc liên hệ hỗ trợ.",
-    "companyNameAlreadyTaken": "Tên công ty hoặc không gian làm việc này đã được sử dụng. Vui lòng nhập tên pháp lý đầy đủ hoặc thêm chi nhánh/khu vực (Ví dụ: Tên Công Ty - Chi nhánh Hà Nội)."
+    "companyNameAlreadyTaken": "Tên công ty hoặc không gian làm việc này đã được sử dụng. Vui lòng nhập tên pháp lý đầy đủ hoặc thêm chi nhánh/khu vực (Ví dụ: Tên Công Ty - Chi nhánh Hà Nội).",
+    "emailNotVerified": "Email chưa được xác thực. Vui lòng xác thực mã OTP trước khi đăng ký.",
+    "emailAlreadyTaken": "Email này đã được đăng ký cho một doanh nghiệp khác."
   }
 }

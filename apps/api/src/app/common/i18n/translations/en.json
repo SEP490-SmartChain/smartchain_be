@@ -43,6 +43,8 @@
     "otpSentSuccess": "Verification code sent successfully.",
     "emailVerifiedSuccess": "Email verified successfully.",
     "taxIdAlreadyTaken": "Tax ID \"{taxId}\" is already registered by another workspace. Please check again or contact support.",
-    "companyNameAlreadyTaken": "This company or workspace name is already in use. Please enter your full legal name or add a branch/region (e.g. Company Name - Hanoi Branch)."
+    "companyNameAlreadyTaken": "This company or workspace name is already in use. Please enter your full legal name or add a branch/region (e.g. Company Name - Hanoi Branch).",
+    "emailNotVerified": "Email has not been verified. Please verify your OTP code first.",
+    "emailAlreadyTaken": "This email is already registered to another workspace."
   }
 }

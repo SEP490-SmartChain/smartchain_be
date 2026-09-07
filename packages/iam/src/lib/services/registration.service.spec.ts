@@ -16,10 +16,11 @@ const validDto: RegisterBusinessDto = {
 };
 
 type MockTx = {
+  $queryRaw: jest.Mock;
   tenant: { create: jest.Mock };
   tenantSetting: { createMany: jest.Mock };
   role: { findUnique: jest.Mock; create: jest.Mock };
-  user: { create: jest.Mock };
+  user: { create: jest.Mock; findFirst?: jest.Mock };
   userRole: { create: jest.Mock };
 };
 
@@ -27,7 +28,7 @@ type MockPrisma = {
   tenant: { findUnique: jest.Mock; findMany: jest.Mock };
   tenantSetting: { createMany: jest.Mock; findFirst: jest.Mock };
   role: { findUnique: jest.Mock; create: jest.Mock };
-  user: { create: jest.Mock };
+  user: { create: jest.Mock; findFirst?: jest.Mock };
   userRole: { create: jest.Mock };
   $transaction: jest.Mock;
 };
@@ -37,7 +38,7 @@ function createMockPrisma(): MockPrisma {
     tenant: { findUnique: jest.fn(), findMany: jest.fn() },
     tenantSetting: { createMany: jest.fn(), findFirst: jest.fn() },
     role: { findUnique: jest.fn(), create: jest.fn() },
-    user: { create: jest.fn() },
+    user: { create: jest.fn(), findFirst: jest.fn().mockResolvedValue(null) },
     userRole: { create: jest.fn() },
     $transaction: jest.fn(),
   };
@@ -50,12 +51,18 @@ function harness() {
   const passwords = new PasswordHasher();
   jest.spyOn(passwords, 'hash').mockResolvedValue('mock_hashed_password');
 
+  const mockVerificationService = {
+    isEmailVerified: jest.fn().mockReturnValue(true),
+    consumeVerifiedEmail: jest.fn(),
+  };
+
   const service = new RegistrationService(
     mockPrisma as unknown as PrismaService,
     passwords,
+    mockVerificationService as any,
   );
 
-  return { service, mockPrisma, passwords };
+  return { service, mockPrisma, passwords, mockVerificationService };
 }
 
 function setupSuccessfulTransaction(
@@ -79,6 +86,7 @@ function setupSuccessfulTransaction(
   mockPrisma.$transaction.mockImplementation(
     async (callback: (tx: MockTx) => Promise<unknown>) =>
       callback({
+        $queryRaw: jest.fn().mockResolvedValue([]),
         tenant: {
           create: jest.fn().mockImplementation(async ({ data }) => ({
             ...mockTenant,
@@ -94,7 +102,10 @@ function setupSuccessfulTransaction(
             .fn()
             .mockResolvedValue({ id: 'new-role-id', code: 'TENANT_ADMIN' }),
         },
-        user: { create: jest.fn().mockResolvedValue(mockUser) },
+        user: {
+          create: jest.fn().mockResolvedValue(mockUser),
+          findFirst: jest.fn().mockResolvedValue(null),
+        },
         userRole: { create: jest.fn().mockResolvedValue({}) },
       }),
   );
@@ -105,6 +116,17 @@ function setupSuccessfulTransaction(
 describe('RegistrationService', () => {
   afterEach(() => {
     jest.clearAllMocks();
+  });
+
+  it('should throw VALIDATION error if email has not been pre-verified via OTP', async () => {
+    const { service, mockVerificationService } = harness();
+    mockVerificationService.isEmailVerified.mockReturnValue(false);
+
+    await expect(service.registerBusiness(validDto)).rejects.toMatchObject({
+      category: 'VALIDATION',
+      code: 'AUTH.EMAIL_NOT_VERIFIED',
+      messageKey: 'auth.emailNotVerified',
+    });
   });
 
   it('should successfully register a new business with base slug if not taken', async () => {
@@ -193,6 +215,7 @@ describe('RegistrationService', () => {
     mockPrisma.$transaction.mockImplementation(
       async (callback: (tx: MockTx) => Promise<unknown>) =>
         callback({
+          $queryRaw: jest.fn().mockResolvedValue([]),
           tenant: {
             create: jest
               .fn()
@@ -203,7 +226,10 @@ describe('RegistrationService', () => {
             findUnique: jest.fn().mockResolvedValue({ id: 'role-id' }),
             create: jest.fn(),
           },
-          user: { create: jest.fn().mockResolvedValue({ id: 'user-id' }) },
+          user: {
+            create: jest.fn().mockResolvedValue({ id: 'user-id' }),
+            findFirst: jest.fn().mockResolvedValue(null),
+          },
           userRole: { create: jest.fn() },
         }),
     );
@@ -232,6 +258,7 @@ describe('RegistrationService', () => {
     mockPrisma.$transaction.mockImplementation(
       async (callback: (tx: MockTx) => Promise<unknown>) =>
         callback({
+          $queryRaw: jest.fn().mockResolvedValue([]),
           tenant: {
             create: jest
               .fn()
@@ -242,7 +269,10 @@ describe('RegistrationService', () => {
             findUnique: jest.fn().mockResolvedValue({ id: 'role-id' }),
             create: jest.fn(),
           },
-          user: { create: jest.fn().mockResolvedValue({ id: 'user-id' }) },
+          user: {
+            create: jest.fn().mockResolvedValue({ id: 'user-id' }),
+            findFirst: jest.fn().mockResolvedValue(null),
+          },
           userRole: { create: jest.fn() },
         }),
     );
@@ -266,6 +296,7 @@ describe('RegistrationService', () => {
     mockPrisma.$transaction.mockImplementation(
       async (callback: (tx: MockTx) => Promise<unknown>) =>
         callback({
+          $queryRaw: jest.fn().mockResolvedValue([]),
           tenant: {
             create: jest
               .fn()
@@ -276,7 +307,10 @@ describe('RegistrationService', () => {
             findUnique: jest.fn().mockResolvedValue(null),
             create: createRoleSpy,
           },
-          user: { create: jest.fn().mockResolvedValue({ id: 'user-id' }) },
+          user: {
+            create: jest.fn().mockResolvedValue({ id: 'user-id' }),
+            findFirst: jest.fn().mockResolvedValue(null),
+          },
           userRole: { create: jest.fn() },
         }),
     );
@@ -285,6 +319,29 @@ describe('RegistrationService', () => {
 
     expect(createRoleSpy).toHaveBeenCalledWith({
       data: expect.objectContaining({ code: 'TENANT_ADMIN' }),
+    });
+  });
+
+  it('should throw AUTH.EMAIL_ALREADY_TAKEN when email already belongs to a workspace', async () => {
+    const { service, mockPrisma } = harness();
+
+    mockPrisma.$transaction.mockImplementation(
+      async (callback: (tx: MockTx) => Promise<unknown>) =>
+        callback({
+          $queryRaw: jest.fn().mockResolvedValue([]),
+          tenant: { create: jest.fn() },
+          tenantSetting: { createMany: jest.fn() },
+          role: { findUnique: jest.fn(), create: jest.fn() },
+          user: {
+            create: jest.fn(),
+            findFirst: jest.fn().mockResolvedValue({ id: 'existing-user-id' }),
+          },
+          userRole: { create: jest.fn() },
+        }),
+    );
+
+    await expect(service.registerBusiness(validDto)).rejects.toMatchObject({
+      code: 'AUTH.EMAIL_ALREADY_TAKEN',
     });
   });
 });
