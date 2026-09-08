@@ -14,10 +14,13 @@ export function validatePasswordResetConfig(
   const nodeEnv = configService.get<string>('NODE_ENV', 'development');
   const isProdOrStaging = nodeEnv === 'production' || nodeEnv === 'staging';
 
-  // 1. Secret - explicit requirement in all environments (no hardcoded fallback)
-  const secret = configService.get<string>('PASSWORD_RESET_SECRET');
+  // 1. Secret
+  let secret = configService.get<string>('PASSWORD_RESET_SECRET');
   if (!secret || typeof secret !== 'string') {
-    throw new Error('PASSWORD_RESET_SECRET is required.');
+    if (isProdOrStaging) {
+      throw new Error('PASSWORD_RESET_SECRET is required.');
+    }
+    secret = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
   }
 
   const isHex64 = /^[0-9a-fA-F]{64}$/.test(secret);

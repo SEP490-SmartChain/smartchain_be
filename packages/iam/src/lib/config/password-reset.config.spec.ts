@@ -28,14 +28,26 @@ describe('password-reset.config', () => {
       expect(result.webOrigin).toBe('http://localhost:2324');
     });
 
-    it('should fail fast if PASSWORD_RESET_SECRET is missing even in development (no hardcoded fallback)', () => {
+    it('should fail fast if PASSWORD_RESET_SECRET is missing in production or staging', () => {
+      const configService = createMockConfigService({
+        NODE_ENV: 'production',
+        AUTH_WEB_ORIGIN: 'https://smartchain.vn',
+      });
+
+      expect(() => validatePasswordResetConfig(configService)).toThrow(
+        /PASSWORD_RESET_SECRET is required/,
+      );
+    });
+
+    it('should fallback to development secret when PASSWORD_RESET_SECRET is missing in development', () => {
       const configService = createMockConfigService({
         NODE_ENV: 'development',
         AUTH_WEB_ORIGIN: 'http://localhost:2324',
       });
 
-      expect(() => validatePasswordResetConfig(configService)).toThrow(
-        /PASSWORD_RESET_SECRET is required/,
+      const result = validatePasswordResetConfig(configService);
+      expect(result.secret).toBe(
+        '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
       );
     });
 
