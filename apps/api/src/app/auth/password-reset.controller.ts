@@ -91,10 +91,18 @@ export class PasswordResetController {
   private verifyOrigin(request: Request): void {
     const origin = request.headers.origin;
     const isJson = request.is('application/json');
-    if (
-      !isJson ||
-      (origin && origin !== this.config.getOrThrow<string>('AUTH_WEB_ORIGIN'))
-    ) {
+    const configuredOrigin = this.config.getOrThrow<string>('AUTH_WEB_ORIGIN');
+    const port = this.config.get<number>('PORT', 3000);
+    const nodeEnv = this.config.get<string>('NODE_ENV', 'development');
+    const isDev = nodeEnv === 'development' || nodeEnv === 'test';
+
+    const isAllowed =
+      origin === configuredOrigin ||
+      (isDev &&
+        (origin === `http://localhost:${port}` ||
+          origin === `http://127.0.0.1:${port}`));
+
+    if (!isJson || (origin && !isAllowed)) {
       throw new ApplicationError({
         category: 'AUTHORIZATION',
         code: 'AUTH.FORBIDDEN',

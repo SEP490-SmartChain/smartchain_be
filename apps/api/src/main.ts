@@ -27,14 +27,20 @@ async function bootstrap() {
   const globalPrefix = 'api';
   app.setGlobalPrefix(globalPrefix);
   const config = app.get(ConfigService);
+  const allowedOrigin = config.getOrThrow<string>('AUTH_WEB_ORIGIN');
+  const port = config.getOrThrow<number>('PORT');
+  const nodeEnv = config.get<string>('NODE_ENV', 'development');
+  const isDev = nodeEnv === 'development' || nodeEnv === 'test';
+
   app.enableCors({
-    origin: config.getOrThrow<string>('AUTH_WEB_ORIGIN'),
+    origin: isDev
+      ? [allowedOrigin, `http://localhost:${port}`, `http://127.0.0.1:${port}`]
+      : allowedOrigin,
     credentials: true,
   });
   if (config.get<boolean>('SWAGGER_ENABLED', true)) {
     setupSwagger(app);
   }
-  const port = config.getOrThrow<number>('PORT');
   await app.listen(port);
   Logger.log(
     `🚀 Application is running on: http://localhost:${port}/${globalPrefix}`,
