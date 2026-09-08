@@ -1,11 +1,15 @@
+import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
 
 import { AllocationModule } from '@smartchain/allocation';
 import { DbModule } from '@smartchain/db';
 import { DispatchModule } from '@smartchain/dispatch';
 import { FanoutModule } from '@smartchain/fanout';
+import { IamWorkerModule } from '@smartchain/iam';
 import { RatingModule } from '@smartchain/rating';
 import { ReconciliationModule } from '@smartchain/reconciliation';
+import { createBullAsyncOptions } from '@smartchain/shared';
 import { TrackingModule } from '@smartchain/tracking';
 
 /**
@@ -14,7 +18,10 @@ import { TrackingModule } from '@smartchain/tracking';
  */
 @Module({
   imports: [
+    ConfigModule.forRoot({ isGlobal: true }),
+    BullModule.forRootAsync(createBullAsyncOptions()),
     DbModule,
+    IamWorkerModule,
     AllocationModule,
     RatingModule,
     DispatchModule,

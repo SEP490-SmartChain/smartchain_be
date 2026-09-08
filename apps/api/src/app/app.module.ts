@@ -3,6 +3,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_INTERCEPTOR, APP_GUARD } from '@nestjs/core';
 import { LoggerModule } from 'nestjs-pino';
 
+import { BullModule } from '@nestjs/bullmq';
 import { AllocationModule } from '@smartchain/allocation';
 import { CatalogModule } from '@smartchain/catalog';
 import { DbModule } from '@smartchain/db';
@@ -15,9 +16,11 @@ import { PlatformModule } from '@smartchain/platform';
 import { RatingModule } from '@smartchain/rating';
 import { ReconciliationModule } from '@smartchain/reconciliation';
 import { RulesModule } from '@smartchain/rules';
+import { createBullAsyncOptions } from '@smartchain/shared';
 import { TrackingModule } from '@smartchain/tracking';
 
 import { AuthController } from './auth/auth.controller';
+import { EmailVerificationController } from './auth/email-verification.controller';
 import { RegistrationController } from './auth/registration.controller';
 
 import { HealthController } from './health.controller';
@@ -48,6 +51,7 @@ import { createLoggerParams } from './config/logger.config';
       inject: [ConfigService],
       useFactory: createLoggerParams,
     }),
+    BullModule.forRootAsync(createBullAsyncOptions()),
     I18nModule,
     DbModule,
     IamModule,
@@ -63,7 +67,12 @@ import { createLoggerParams } from './config/logger.config';
     ReconciliationModule,
     PlatformModule,
   ],
-  controllers: [HealthController, AuthController, RegistrationController],
+  controllers: [
+    HealthController,
+    AuthController,
+    RegistrationController,
+    EmailVerificationController,
+  ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },
     {

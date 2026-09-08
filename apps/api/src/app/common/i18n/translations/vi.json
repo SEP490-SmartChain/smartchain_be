@@ -19,6 +19,10 @@
     "maximum": "Giá trị không được vượt quá {max}.",
     "string": "Giá trị phải là chuỗi.",
     "maxLength": "Giá trị không được dài quá {max} ký tự.",
+    "email": "Email không đúng định dạng.",
+    "required": "Trường này không được để trống.",
+    "otpLength": "Mã OTP phải có đúng 6 chữ số.",
+    "otpDigits": "Mã OTP chỉ được chứa chữ số.",
     "minLength": "Giá trị phải có ít nhất {min} ký tự.",
     "notEmpty": "Trường này không được để trống."
   },
@@ -33,7 +37,15 @@
     "boolean": "Giá trị phải là boolean.",
     "workspaceSlug": "Vui lòng nhập mã workspace hợp lệ.",
     "workspaceRequired": "Vui lòng nhập mã workspace để chọn tài khoản.",
+    "cooldownActive": "Email xác thực đã được gửi. Vui lòng chờ trước khi yêu cầu mã mới.",
+    "invalidOtp": "Mã xác thực không chính xác.",
+    "otpExpired": "Mã xác thực đã hết hạn. Vui lòng yêu cầu mã mới.",
+    "otpSentSuccess": "Gửi mã xác thực thành công.",
+    "emailVerifiedSuccess": "Xác thực email thành công.",
     "taxIdAlreadyTaken": "Mã số thuế \"{taxId}\" đã được đăng ký bởi một doanh nghiệp khác. Vui lòng kiểm tra lại hoặc liên hệ hỗ trợ.",
-    "companyNameAlreadyTaken": "Tên công ty hoặc không gian làm việc này đã được sử dụng. Vui lòng nhập tên pháp lý đầy đủ hoặc thêm chi nhánh/khu vực (Ví dụ: Tên Công Ty - Chi nhánh Hà Nội)."
+    "companyNameAlreadyTaken": "Tên công ty hoặc không gian làm việc này đã được sử dụng. Vui lòng nhập tên pháp lý đầy đủ hoặc thêm chi nhánh/khu vực (Ví dụ: Tên Công Ty - Chi nhánh Hà Nội).",
+    "emailNotVerified": "Email chưa được xác thực. Vui lòng xác thực mã OTP trước khi đăng ký.",
+    "emailAlreadyTaken": "Email này đã được đăng ký cho một doanh nghiệp khác.",
+    "emailSendFailed": "Gửi email xác thực thất bại. Vui lòng thử lại sau."
   }
 }
