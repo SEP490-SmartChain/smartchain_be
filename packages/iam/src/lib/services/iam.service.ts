@@ -16,6 +16,7 @@ import {
 } from '../domain/auth.types';
 import type { LoginDto } from '../dto/login.dto';
 import { AuthRepository } from '../repositories/auth.repository';
+import { TokenBlacklist } from '../ports/token-blacklist.port';
 
 @Injectable()
 export class IamService {
@@ -24,6 +25,7 @@ export class IamService {
     private readonly passwords: PasswordHasher,
     private readonly tokens: AuthTokens,
     private readonly clock: AuthClock,
+    private readonly blacklist: TokenBlacklist,
   ) {}
 
   async login(input: LoginDto): Promise<SessionResult> {
@@ -105,6 +107,9 @@ export class IamService {
   }
 
   async authenticate(accessToken: string): Promise<AuthPrincipal> {
+    if (await this.blacklist.has(accessToken)) {
+      throw invalidCredentials();
+    }
     const claims = this.tokens.verify(accessToken, 'access');
     const { user } = await this.repository.findSession(
       claims,
@@ -114,12 +119,20 @@ export class IamService {
     return { ...user, sessionId: claims.sessionId };
   }
 
-  async logout(refreshToken: string): Promise<void> {
+  async logout(refreshToken: string, accessToken?: string): Promise<void> {
     const claims = this.tokens.verify(refreshToken, 'refresh');
     await this.repository.revokeSession(
       claims,
       claims.sessionId,
       this.clock.now(),
     );
+    if (accessToken) {
+      try {
+        this.tokens.verify(accessToken, 'access');
+        await this.blacklist.add(accessToken, ACCESS_TTL_SECONDS);
+      } catch {
+        // Ignored if access token is already expired or invalid
+      }
+    }
   }
 }

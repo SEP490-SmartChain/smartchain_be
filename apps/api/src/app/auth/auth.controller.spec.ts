@@ -195,7 +195,7 @@ describe('AuthController HTTP contract', () => {
       { cookie: 'smartchain_refresh=old-token' },
     );
 
-    expect(iam.logout).toHaveBeenCalledWith('old-token');
+    expect(iam.logout).toHaveBeenCalledWith('old-token', undefined);
     expect(response.headers.get('set-cookie')).toContain(
       'Expires=Thu, 01 Jan 1970',
     );
