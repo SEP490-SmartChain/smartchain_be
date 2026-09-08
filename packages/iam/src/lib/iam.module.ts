@@ -11,6 +11,7 @@ import { PasswordHasher } from './adapters/password-hasher';
 import { PasswordResetCrypto } from './adapters/password-reset-crypto';
 import { RedisOtpStore } from './adapters/redis-otp.store';
 import { RedisPasswordResetRateLimiter } from './adapters/redis-password-reset-rate-limiter';
+import { RedisTokenBlacklist } from './adapters/redis-token-blacklist';
 import {
   PASSWORD_RESET_CONFIG,
   validatePasswordResetConfig,
@@ -20,12 +21,17 @@ import { AuthGuard } from './guards/auth.guard';
 import { OtpStore } from './ports/otp-store.port';
 import { PasswordResetQueue } from './ports/password-reset-queue.port';
 import { PasswordResetRateLimiter } from './ports/password-reset-rate-limiter.port';
-import { EMAIL_VERIFICATION_QUEUE } from './processors/email.processor';
+import { TokenBlacklist } from './ports/token-blacklist.port';
+import {
+  EMAIL_VERIFICATION_QUEUE,
+  EmailProcessor,
+} from './processors/email.processor';
 import { AuthRepository } from './repositories/auth.repository';
 import { PasswordResetRepository } from './repositories/password-reset.repository';
 import { PrismaAuthRepository } from './repositories/prisma-auth.repository';
 import { PrismaPasswordResetRepository } from './repositories/prisma-password-reset.repository';
 import { EmailVerificationService } from './services/email-verification.service';
+import { EmailService } from './services/email.service';
 import { IamService } from './services/iam.service';
 import { PasswordResetRequestService } from './services/password-reset-request.service';
 import { RegistrationService } from './services/registration.service';
@@ -44,6 +50,8 @@ import { RegistrationService } from './services/registration.service';
     IamService,
     RegistrationService,
     EmailVerificationService,
+    EmailService,
+    EmailProcessor,
     PasswordResetRequestService,
     AuthClock,
     AuthTokens,
@@ -58,6 +66,7 @@ import { RegistrationService } from './services/registration.service';
     },
     { provide: AuthRepository, useClass: PrismaAuthRepository },
     { provide: OtpStore, useClass: RedisOtpStore },
+    { provide: TokenBlacklist, useClass: RedisTokenBlacklist },
     {
       provide: PasswordResetRepository,
       useClass: PrismaPasswordResetRepository,

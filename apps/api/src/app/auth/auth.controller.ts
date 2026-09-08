@@ -94,7 +94,11 @@ export class AuthController {
   ): Promise<null> {
     this.verifyOrigin(request);
     try {
-      await this.iam.logout(this.readCookie(request));
+      const authHeader = request.headers.authorization;
+      const accessToken = authHeader?.startsWith('Bearer ')
+        ? authHeader.slice(7)
+        : undefined;
+      await this.iam.logout(this.readCookie(request), accessToken);
     } catch (error) {
       // Logout stays idempotent when a browser holds an expired or invalid cookie.
       if (
