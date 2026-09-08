@@ -30,3 +30,18 @@ not grant pre-authentication writes or access to other tenant tables. Runtime us
 The email is a login selector, never an authenticated tenant context. If credentials match
 multiple accounts, login fails closed; an optional workspace slug disambiguates tenant login.
 Platform accounts use a separate session owner and never enter a tenant context.
+
+## Password Reset Request Scope — SS-346
+
+SS-346 implements the password reset request endpoint (`POST /api/v1/auth/password-reset-requests`)
+for tenant accounts. Token consumption / confirmation, password changes, and platform account password
+recovery are separate stories.
+
+Acceptance scenarios:
+
+- Request accepts `{ "email": string }` and returns generic 200 with `auth.passwordResetRequested` and `Cache-Control: no-store`.
+- Pre-auth user lookup uses `set_config('app.login_email', ...)` in a dedicated transaction.
+- If email matches an eligible active tenant user, BullMQ command is enqueued; worker issues HMAC-SHA256 token, records tokenHash and outbox event atomically with advisory lock in `withTenant`, and sends email via SMTP.
+- If email is unknown, deleted, locked, platform-only, or belongs to a suspended tenant, generic 200 is still returned; no email is sent.
+- Rate limiting: 20 req/15 min per IP (429), 1 req/60s cooldown per email, 5 req/1 hour per email (suppressed silently).
+- No plaintext token or email/IP digests stored in database or logs. Link passes token in URL fragment (`#token=...`).

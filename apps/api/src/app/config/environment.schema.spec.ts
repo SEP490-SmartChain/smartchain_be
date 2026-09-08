@@ -14,6 +14,7 @@ describe('environmentSchema', () => {
         expect.stringContaining('DATABASE_URL'),
         expect.stringContaining('JWT_ACCESS_SECRET'),
         expect.stringContaining('CREDENTIAL_ENCRYPTION_KEY'),
+        expect.stringContaining('PASSWORD_RESET_SECRET'),
         expect.stringContaining('S3_SECRET_KEY'),
       ]),
     );

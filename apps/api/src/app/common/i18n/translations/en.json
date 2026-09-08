@@ -46,6 +46,16 @@
     "companyNameAlreadyTaken": "This company or workspace name is already in use. Please enter your full legal name or add a branch/region (e.g. Company Name - Hanoi Branch).",
     "emailNotVerified": "Email has not been verified. Please verify your OTP code first.",
     "emailAlreadyTaken": "This email is already registered to another workspace.",
-    "emailSendFailed": "Failed to send verification email. Please try again later."
+    "emailSendFailed": "Failed to send verification email. Please try again later.",
+    "passwordResetRequested": "If the email belongs to an eligible account, you will receive a password reset link.",
+    "passwordResetRateLimited": "Too many requests. Please try again later.",
+    "passwordResetUnavailable": "The request could not be accepted. Please try again after 60 seconds.",
+    "passwordResetDeliveryFailed": "The password reset email could not be sent.",
+    "passwordResetJobInvalid": "The email delivery request is invalid.",
+    "passwordResetStateConflict": "The password reset request state is invalid.",
+    "passwordResetSuccess": "Password reset successfully. Please log in with your new password.",
+    "passwordResetInvalidToken": "Invalid password reset link.",
+    "passwordResetTokenExpired": "Password reset link has expired.",
+    "passwordResetTokenAlreadyUsed": "Password reset link has already been used."
   }
 }
