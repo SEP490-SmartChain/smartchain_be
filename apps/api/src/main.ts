@@ -12,6 +12,7 @@ import { NestFactory } from '@nestjs/core';
 import { Logger as PinoLogger } from 'nestjs-pino';
 import { AppModule } from './app/app.module';
 import { setupSwagger } from './app/common/openapi/swagger';
+import { configureTrustedProxy } from './app/config/trusted-proxy';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
@@ -27,20 +28,15 @@ async function bootstrap() {
   const globalPrefix = 'api';
   app.setGlobalPrefix(globalPrefix);
   const config = app.get(ConfigService);
-  const allowedOrigin = config.getOrThrow<string>('AUTH_WEB_ORIGIN');
-  const port = config.getOrThrow<number>('PORT');
-  const nodeEnv = config.get<string>('NODE_ENV', 'development');
-  const isDev = nodeEnv === 'development' || nodeEnv === 'test';
-
+  configureTrustedProxy(app, config);
   app.enableCors({
-    origin: isDev
-      ? [allowedOrigin, `http://localhost:${port}`, `http://127.0.0.1:${port}`]
-      : allowedOrigin,
+    origin: config.getOrThrow<string>('AUTH_WEB_ORIGIN'),
     credentials: true,
   });
   if (config.get<boolean>('SWAGGER_ENABLED', true)) {
     setupSwagger(app);
   }
+  const port = config.getOrThrow<number>('PORT');
   await app.listen(port);
   Logger.log(
     `🚀 Application is running on: http://localhost:${port}/${globalPrefix}`,

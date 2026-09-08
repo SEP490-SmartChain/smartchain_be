@@ -52,10 +52,6 @@
     "passwordResetUnavailable": "The request could not be accepted. Please try again after 60 seconds.",
     "passwordResetDeliveryFailed": "The password reset email could not be sent.",
     "passwordResetJobInvalid": "The email delivery request is invalid.",
-    "passwordResetStateConflict": "The password reset request state is invalid.",
-    "passwordResetSuccess": "Password reset successfully. Please log in with your new password.",
-    "passwordResetInvalidToken": "Invalid password reset link.",
-    "passwordResetTokenExpired": "Password reset link has expired.",
-    "passwordResetTokenAlreadyUsed": "Password reset link has already been used."
+    "passwordResetStateConflict": "The password reset request state is invalid."
   }
 }

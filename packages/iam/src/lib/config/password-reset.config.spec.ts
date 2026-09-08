@@ -1,9 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 
-import {
-  parseBoolean,
-  validatePasswordResetConfig,
-} from './password-reset.config';
+import { validatePasswordResetConfig } from './password-reset.config';
 
 describe('password-reset.config', () => {
   const validSecret =
@@ -19,73 +16,34 @@ describe('password-reset.config', () => {
     } as unknown as ConfigService;
   }
 
-  describe('parseBoolean', () => {
-    it("should parse 'false' string as false", () => {
-      expect(parseBoolean('false', true)).toBe(false);
-      expect(parseBoolean('0', true)).toBe(false);
-      expect(parseBoolean(false, true)).toBe(false);
-    });
-
-    it("should parse 'true' string as true", () => {
-      expect(parseBoolean('true', false)).toBe(true);
-      expect(parseBoolean('1', false)).toBe(true);
-      expect(parseBoolean(true, false)).toBe(true);
-    });
-
-    it('should return defaultValue when value is undefined or empty', () => {
-      expect(parseBoolean(undefined, true)).toBe(true);
-      expect(parseBoolean(null, false)).toBe(false);
-      expect(parseBoolean('', true)).toBe(true);
-    });
-  });
-
   describe('validatePasswordResetConfig', () => {
     it('should validate valid configuration successfully', () => {
       const configService = createMockConfigService({
         PASSWORD_RESET_SECRET: validSecret,
-        AUTH_WEB_ORIGIN: 'http://localhost:3000',
-        SMTP_HOST: '127.0.0.1',
-        SMTP_PORT: 1025,
-        SMTP_FROM: 'no-reply@smartchain.local',
-        SMTP_SECURE: 'false',
-        SMTP_REQUIRE_TLS: 'false',
+        AUTH_WEB_ORIGIN: 'http://localhost:2324',
       });
 
       const result = validatePasswordResetConfig(configService);
       expect(result.secret).toBe(validSecret);
-      expect(result.webOrigin).toBe('http://localhost:3000');
-      expect(result.smtp.host).toBe('127.0.0.1');
-      expect(result.smtp.port).toBe(1025);
-      expect(result.smtp.secure).toBe(false);
-      expect(result.smtp.requireTls).toBe(false);
+      expect(result.webOrigin).toBe('http://localhost:2324');
     });
 
-    it('should fail fast if PASSWORD_RESET_SECRET is missing in production', () => {
+    it('should fail fast if PASSWORD_RESET_SECRET is missing even in development (no hardcoded fallback)', () => {
       const configService = createMockConfigService({
-        NODE_ENV: 'production',
-        AUTH_WEB_ORIGIN: 'https://app.example.com',
+        NODE_ENV: 'development',
+        AUTH_WEB_ORIGIN: 'http://localhost:2324',
       });
 
       expect(() => validatePasswordResetConfig(configService)).toThrow(
-        /PASSWORD_RESET_SECRET/,
+        /PASSWORD_RESET_SECRET is required/,
       );
-    });
-
-    it('should fallback to development secret when PASSWORD_RESET_SECRET is missing in non-production', () => {
-      const configService = createMockConfigService({
-        NODE_ENV: 'development',
-        AUTH_WEB_ORIGIN: 'http://localhost:3000',
-      });
-
-      const result = validatePasswordResetConfig(configService);
-      expect(result.secret).toBe(validSecret);
     });
 
     it('should fail fast and not echo secret value if PASSWORD_RESET_SECRET is invalid length or non-hex', () => {
       const badSecret = 'super-secret-that-is-not-hex-and-bad';
       const configService = createMockConfigService({
         PASSWORD_RESET_SECRET: badSecret,
-        AUTH_WEB_ORIGIN: 'http://localhost:3000',
+        AUTH_WEB_ORIGIN: 'http://localhost:2324',
       });
 
       let errorThrown: Error | null = null;
@@ -162,52 +120,6 @@ describe('password-reset.config', () => {
       expect(() => validatePasswordResetConfig(configService)).toThrow(
         /AUTH_WEB_ORIGIN/,
       );
-    });
-
-    it('should reject SMTP_USER without SMTP_PASSWORD and vice-versa', () => {
-      expect(() =>
-        validatePasswordResetConfig(
-          createMockConfigService({
-            PASSWORD_RESET_SECRET: validSecret,
-            AUTH_WEB_ORIGIN: 'http://localhost:3000',
-            SMTP_USER: 'admin',
-          }),
-        ),
-      ).toThrow(/SMTP_USER and SMTP_PASSWORD/);
-
-      expect(() =>
-        validatePasswordResetConfig(
-          createMockConfigService({
-            PASSWORD_RESET_SECRET: validSecret,
-            AUTH_WEB_ORIGIN: 'http://localhost:3000',
-            SMTP_PASSWORD: 'secret',
-          }),
-        ),
-      ).toThrow(/SMTP_USER and SMTP_PASSWORD/);
-    });
-
-    it('should reject SMTP_FROM with CR/LF', () => {
-      expect(() =>
-        validatePasswordResetConfig(
-          createMockConfigService({
-            PASSWORD_RESET_SECRET: validSecret,
-            AUTH_WEB_ORIGIN: 'http://localhost:3000',
-            SMTP_FROM: 'attacker@evil.com\r\nBcc: victim@example.com',
-          }),
-        ),
-      ).toThrow(/SMTP_FROM/);
-    });
-
-    it('should reject invalid SMTP_PORT', () => {
-      expect(() =>
-        validatePasswordResetConfig(
-          createMockConfigService({
-            PASSWORD_RESET_SECRET: validSecret,
-            AUTH_WEB_ORIGIN: 'http://localhost:3000',
-            SMTP_PORT: 99999,
-          }),
-        ),
-      ).toThrow(/SMTP_PORT/);
     });
   });
 });

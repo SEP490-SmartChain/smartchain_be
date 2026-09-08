@@ -1,10 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import {
-  createHash,
-  createHmac,
-  randomUUID,
-  timingSafeEqual,
-} from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 
 import {
   PASSWORD_RESET_CONFIG,
@@ -63,36 +58,6 @@ export class PasswordResetCrypto {
       .update(context)
       .digest('base64url');
     return `${command.deliveryId}.${mac}`;
-  }
-
-  verify(
-    token: string,
-    target: { tenantId: string; userId: string; email: string },
-  ): boolean {
-    const dotIndex = token.indexOf('.');
-    if (dotIndex === -1) return false;
-    const deliveryId = token.slice(0, dotIndex);
-    const mac = token.slice(dotIndex + 1);
-    if (!deliveryId || !mac) return false;
-
-    const selectorDigest = this.emailDigest(target.email);
-    const context = JSON.stringify([
-      'smartchain.password-reset.v1',
-      deliveryId,
-      target.tenantId,
-      target.userId,
-      selectorDigest,
-    ]);
-    const expectedMac = createHmac('sha256', this.secretBuffer)
-      .update(context)
-      .digest('base64url');
-
-    if (mac.length !== expectedMac.length) return false;
-    try {
-      return timingSafeEqual(Buffer.from(mac), Buffer.from(expectedMac));
-    } catch {
-      return false;
-    }
   }
 
   hash(token: string): string {

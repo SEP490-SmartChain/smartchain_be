@@ -26,10 +26,10 @@ describe('PasswordResetRequestService', () => {
       findTarget: jest.fn(),
       prepare: jest.fn(),
       loadReadyRecipient: jest.fn(),
-      markPublished: jest.fn(),
+      claim: jest.fn(),
+      markSent: jest.fn(),
+      markSuppressed: jest.fn(),
       recordFailure: jest.fn(),
-      findTokenForRedemption: jest.fn(),
-      redeemPassword: jest.fn(),
     };
     queue = {
       enqueue: jest.fn().mockResolvedValue(undefined),
@@ -37,13 +37,6 @@ describe('PasswordResetRequestService', () => {
     crypto = new PasswordResetCrypto({
       secret: testSecret,
       webOrigin: 'http://localhost:3000',
-      smtp: {
-        host: '127.0.0.1',
-        port: 1025,
-        from: 'no-reply@smartchain.local',
-        secure: false,
-        requireTls: false,
-      },
     });
     clock = {
       now: jest.fn().mockReturnValue(fixedNow),

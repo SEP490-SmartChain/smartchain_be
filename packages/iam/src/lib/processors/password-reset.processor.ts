@@ -1,10 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Injectable, Logger } from '@nestjs/common';
 import { type Job, UnrecoverableError } from 'bullmq';
 
 import { AuthClock } from '../adapters/auth-clock';
+import { PasswordResetCrypto } from '../adapters/password-reset-crypto';
+import { PASSWORD_RESET_DELIVERY_SUPPRESSED } from '../domain/password-reset.errors';
 import {
   PASSWORD_RESET_QUEUE,
+  PASSWORD_RESET_TTL_SECONDS,
   type ResetCommand,
 } from '../domain/password-reset.types';
 import { PasswordResetRepository } from '../repositories/password-reset.repository';
@@ -22,6 +26,7 @@ export class PasswordResetProcessor extends WorkerHost {
   constructor(
     private readonly deliveryService: PasswordResetDeliveryService,
     private readonly repository: PasswordResetRepository,
+    private readonly crypto: PasswordResetCrypto,
     private readonly clock: AuthClock,
   ) {
     super();
@@ -33,12 +38,117 @@ export class PasswordResetProcessor extends WorkerHost {
 
     this.validateCommand(command);
 
+    if (command.target === null) {
+      this.logger.log(
+        JSON.stringify({
+          event: 'password_reset_job_completed',
+          deliveryId: command.deliveryId,
+          requestId: command.requestId,
+          tenantId: null,
+          skipped: 'no_target',
+        }),
+      );
+      return;
+    }
+
+    const target = command.target;
+    const commandWithTarget = {
+      ...command,
+      target,
+    };
+
+    const requestedAtMs = Date.parse(command.requestedAt);
+    const now = this.clock.now();
+    const expiresAt = new Date(
+      requestedAtMs + PASSWORD_RESET_TTL_SECONDS * 1000,
+    );
+
+    if (now.getTime() >= expiresAt.getTime()) {
+      this.logger.log(
+        JSON.stringify({
+          event: 'password_reset_job_completed',
+          deliveryId: command.deliveryId,
+          requestId: command.requestId,
+          tenantId: target.tenantId,
+          skipped: 'expired',
+        }),
+      );
+      return;
+    }
+
+    const token = this.crypto.issue(commandWithTarget);
+    const tokenHash = this.crypto.hash(token);
+
+    const prepared = await this.repository.prepare({
+      command: commandWithTarget,
+      tokenHash,
+      expiresAt,
+      now,
+    });
+
+    if (
+      prepared.outcome === 'sent' ||
+      prepared.outcome === 'failed' ||
+      prepared.outcome === 'suppressed'
+    ) {
+      this.logger.log(
+        JSON.stringify({
+          event: 'password_reset_job_completed',
+          deliveryId: command.deliveryId,
+          requestId: command.requestId,
+          tenantId: target.tenantId,
+          skipped: prepared.outcome,
+        }),
+      );
+      return;
+    }
+
+    const leaseId = randomUUID();
+    const claimed = await this.repository.claim(
+      target,
+      command.deliveryId,
+      leaseId,
+      this.clock.now(),
+    );
+
+    if (!claimed) {
+      this.logger.warn(
+        JSON.stringify({
+          event: 'password_reset_claim_failed',
+          deliveryId: command.deliveryId,
+          requestId: command.requestId,
+          tenantId: target.tenantId,
+        }),
+      );
+      throw new Error('AUTH.PASSWORD_RESET_LEASE_ACTIVE');
+    }
+
     const attemptsMade = job.attemptsMade ?? 0;
     const maxAttempts = job.opts?.attempts ?? 1;
     const isLastAttempt = attemptsMade + 1 >= maxAttempts;
 
     try {
-      await this.deliveryService.deliver(command);
+      const outcome = await this.deliveryService.deliver(
+        commandWithTarget,
+        token,
+        expiresAt,
+      );
+
+      if (outcome === 'sent') {
+        await this.repository.markSent(
+          target,
+          command.deliveryId,
+          leaseId,
+          this.clock.now(),
+        );
+      } else if (outcome === 'suppressed') {
+        await this.repository.markSuppressed(
+          target,
+          command.deliveryId,
+          leaseId,
+          PASSWORD_RESET_DELIVERY_SUPPRESSED,
+        );
+      }
 
       const durationMs = Number((process.hrtime.bigint() - start) / 1_000_000n);
       this.logger.log(
@@ -46,7 +156,8 @@ export class PasswordResetProcessor extends WorkerHost {
           event: 'password_reset_job_completed',
           deliveryId: command.deliveryId,
           requestId: command.requestId,
-          tenantId: command.target?.tenantId ?? null,
+          tenantId: target.tenantId,
+          outcome,
           durationMs,
         }),
       );
@@ -63,34 +174,35 @@ export class PasswordResetProcessor extends WorkerHost {
         ? String((error as { code?: string }).code)
         : 'INTERNAL.UNEXPECTED_ERROR';
 
+      const isFinal = !isRetryable || isLastAttempt;
+
       this.logger.error(
         JSON.stringify({
           event: 'password_reset_job_failed',
           deliveryId: command.deliveryId,
           requestId: command.requestId,
-          tenantId: command.target?.tenantId ?? null,
+          tenantId: target.tenantId,
           code: errorCode,
           retryable: isRetryable && !isLastAttempt,
           durationMs,
         }),
       );
 
-      if (!isRetryable || isLastAttempt) {
-        if (command.target) {
-          try {
-            await this.repository.recordFailure(
-              command.target,
-              command.deliveryId,
-              errorCode,
-              true,
-              this.clock.now(),
-            );
-          } catch (repoErr) {
-            this.logger.error(
-              `Failed to record terminal failure in repository: ${repoErr}`,
-            );
-          }
-        }
+      try {
+        await this.repository.recordFailure(
+          target,
+          command.deliveryId,
+          leaseId,
+          errorCode,
+          isFinal,
+        );
+      } catch (repoErr) {
+        this.logger.error(
+          `Failed to record failure in repository for deliveryId=${command.deliveryId}: ${repoErr}`,
+        );
+      }
+
+      if (isFinal) {
         throw new UnrecoverableError(errorCode);
       }
 

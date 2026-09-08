@@ -1,11 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import * as fs from 'fs';
 import * as handlebars from 'handlebars';
-import * as nodemailer from 'nodemailer';
 import * as path from 'path';
 
-import { ApplicationError } from '@smartchain/shared';
+import { SmtpEmailTransport } from '../adapters/smtp-email-transport';
 
 export interface SendOtpEmailOptions {
   toEmail: string;
@@ -34,30 +32,12 @@ const DEFAULT_OTP_TEMPLATE = `
 @Injectable()
 export class EmailService {
   private readonly logger = new Logger(EmailService.name);
-  private readonly transporter: nodemailer.Transporter;
   private readonly compiledTemplates = new Map<
     string,
     handlebars.TemplateDelegate
   >();
 
-  constructor(private readonly configService: ConfigService) {
-    const rawHost = this.configService.get<string>('SMTP_HOST', '127.0.0.1');
-    const port =
-      Number(this.configService.get<number>('SMTP_PORT', 1025)) || 1025;
-    const host = rawHost === 'localhost' ? '127.0.0.1' : rawHost;
-
-    this.logger.log(
-      `[EmailService] Initializing transporter with host=${host}, port=${port}`,
-    );
-
-    this.transporter = nodemailer.createTransport({
-      host,
-      port,
-      secure: false,
-      ignoreTLS: true,
-      family: 4,
-    } as nodemailer.TransportOptions);
-  }
+  constructor(private readonly transport: SmtpEmailTransport) {}
 
   private getCompiledTemplate(
     templateName: string,
@@ -83,9 +63,6 @@ export class EmailService {
           const source = fs.readFileSync(templatePath, 'utf8');
           const compiled = handlebars.compile(source);
           this.compiledTemplates.set(templateName, compiled);
-          this.logger.log(
-            `[EmailService] Compiled and cached template '${templateName}' from: ${templatePath}`,
-          );
           return compiled;
         }
       } catch (err) {
@@ -96,9 +73,6 @@ export class EmailService {
     if (templateName === 'verify-otp') {
       const compiled = handlebars.compile(DEFAULT_OTP_TEMPLATE);
       this.compiledTemplates.set(templateName, compiled);
-      this.logger.log(
-        `[EmailService] Compiled and cached default fallback template for '${templateName}'`,
-      );
       return compiled;
     }
 
@@ -118,40 +92,18 @@ export class EmailService {
   async sendOtpEmail(options: SendOtpEmailOptions): Promise<void> {
     const { toEmail, otp, fullName = 'User', expiresInMinutes = 10 } = options;
 
-    try {
-      const from = this.configService.get<string>(
-        'SMTP_FROM',
-        'no-reply@smartchain.local',
-      );
+    const htmlContent = this.renderTemplate('verify-otp', {
+      fullName,
+      otp,
+      expiresInMinutes,
+    });
 
-      const htmlContent = this.renderTemplate('verify-otp', {
-        fullName,
-        otp,
-        expiresInMinutes,
-      });
+    await this.transport.sendMail({
+      to: toEmail,
+      subject: `[SmartChain] Your Verification Code: ${otp}`,
+      html: htmlContent,
+    });
 
-      await this.transporter.sendMail({
-        from,
-        to: toEmail,
-        subject: `[SmartChain] Your Verification Code: ${otp}`,
-        html: htmlContent,
-      });
-
-      this.logger.log(
-        `[EmailService] Sent OTP verification email to ${toEmail}`,
-      );
-    } catch (error) {
-      this.logger.error(
-        `[EmailService] Failed to send email to ${toEmail}: ${error}`,
-      );
-      throw new ApplicationError({
-        category: 'DEPENDENCY_UNAVAILABLE',
-        code: 'EMAIL.SEND_FAILED',
-        message: `Failed to send email verification to ${toEmail}`,
-        messageKey: 'auth.emailSendFailed',
-        cause: error,
-        retryable: true,
-      });
-    }
+    this.logger.log(`[EmailService] Sent OTP verification email`);
   }
 }

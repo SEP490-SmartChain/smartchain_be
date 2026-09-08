@@ -2,7 +2,11 @@ import 'reflect-metadata';
 import { UnrecoverableError, type Job } from 'bullmq';
 
 import { AuthClock } from '../adapters/auth-clock';
-import { passwordResetDeliveryFailed } from '../domain/password-reset.errors';
+import { PasswordResetCrypto } from '../adapters/password-reset-crypto';
+import {
+  PASSWORD_RESET_DELIVERY_SUPPRESSED,
+  passwordResetDeliveryFailed,
+} from '../domain/password-reset.errors';
 import type { ResetCommand } from '../domain/password-reset.types';
 import type { PasswordResetRepository } from '../repositories/password-reset.repository';
 import type { PasswordResetDeliveryService } from '../services/password-reset-delivery.service';
@@ -12,6 +16,7 @@ describe('PasswordResetProcessor', () => {
   let processor: PasswordResetProcessor;
   let mockDeliveryService: jest.Mocked<PasswordResetDeliveryService>;
   let mockRepository: jest.Mocked<PasswordResetRepository>;
+  let mockCrypto: jest.Mocked<PasswordResetCrypto>;
   let clock: AuthClock;
 
   const now = new Date('2026-09-08T12:00:00.000Z');
@@ -44,16 +49,29 @@ describe('PasswordResetProcessor', () => {
   beforeEach(() => {
     clock = { now: () => new Date(now) } as unknown as AuthClock;
     mockDeliveryService = {
-      deliver: jest.fn().mockResolvedValue(undefined),
+      deliver: jest.fn().mockResolvedValue('sent'),
     } as unknown as jest.Mocked<PasswordResetDeliveryService>;
 
     mockRepository = {
-      recordFailure: jest.fn().mockResolvedValue(undefined),
+      findTarget: jest.fn(),
+      prepare: jest.fn().mockResolvedValue({ outcome: 'ready' }),
+      loadReadyRecipient: jest.fn(),
+      claim: jest.fn().mockResolvedValue(true),
+      markSent: jest.fn().mockResolvedValue(true),
+      markSuppressed: jest.fn().mockResolvedValue(true),
+      recordFailure: jest.fn().mockResolvedValue(true),
     } as unknown as jest.Mocked<PasswordResetRepository>;
+
+    mockCrypto = {
+      issue: jest.fn().mockReturnValue('mock-token'),
+      hash: jest.fn().mockReturnValue('mock-hash'),
+      emailDigest: jest.fn().mockReturnValue('mock-digest'),
+    } as unknown as jest.Mocked<PasswordResetCrypto>;
 
     processor = new PasswordResetProcessor(
       mockDeliveryService,
       mockRepository,
+      mockCrypto,
       clock,
     );
   });
@@ -101,15 +119,51 @@ describe('PasswordResetProcessor', () => {
   });
 
   describe('execution and error handling', () => {
-    it('successfully calls deliver on valid command', async () => {
+    it('skips no-op job when target is null', async () => {
+      const job = createMockJob({ ...validCommand, target: null });
+      await processor.process(job);
+
+      expect(mockRepository.prepare).not.toHaveBeenCalled();
+      expect(mockRepository.claim).not.toHaveBeenCalled();
+      expect(mockDeliveryService.deliver).not.toHaveBeenCalled();
+    });
+
+    it('successfully claims and marks sent on valid delivery', async () => {
       const job = createMockJob(validCommand);
       await processor.process(job);
 
-      expect(mockDeliveryService.deliver).toHaveBeenCalledWith(validCommand);
+      expect(mockRepository.prepare).toHaveBeenCalled();
+      expect(mockRepository.claim).toHaveBeenCalledWith(
+        validCommand.target,
+        validCommand.deliveryId,
+        expect.any(String),
+        expect.any(Date),
+      );
+      expect(mockDeliveryService.deliver).toHaveBeenCalled();
+      expect(mockRepository.markSent).toHaveBeenCalledWith(
+        validCommand.target,
+        validCommand.deliveryId,
+        expect.any(String),
+        expect.any(Date),
+      );
       expect(mockRepository.recordFailure).not.toHaveBeenCalled();
     });
 
-    it('re-throws standard error for retryable failures before max attempts', async () => {
+    it('marks suppressed when delivery outcome is suppressed', async () => {
+      mockDeliveryService.deliver.mockResolvedValueOnce('suppressed');
+      const job = createMockJob(validCommand);
+      await processor.process(job);
+
+      expect(mockRepository.markSuppressed).toHaveBeenCalledWith(
+        validCommand.target,
+        validCommand.deliveryId,
+        expect.any(String),
+        PASSWORD_RESET_DELIVERY_SUPPRESSED,
+      );
+      expect(mockRepository.markSent).not.toHaveBeenCalled();
+    });
+
+    it('re-throws standard error for retryable failures before max attempts and records failure', async () => {
       mockDeliveryService.deliver.mockRejectedValue(
         passwordResetDeliveryFailed('Temporary SMTP glitch', undefined, true),
       );
@@ -119,8 +173,13 @@ describe('PasswordResetProcessor', () => {
       await expect(processor.process(job)).rejects.toThrow(
         'AUTH.PASSWORD_RESET_DELIVERY_FAILED',
       );
-      await expect(processor.process(job)).rejects.not.toThrow(
-        UnrecoverableError,
+
+      expect(mockRepository.recordFailure).toHaveBeenCalledWith(
+        validCommand.target,
+        validCommand.deliveryId,
+        expect.any(String),
+        'AUTH.PASSWORD_RESET_DELIVERY_FAILED',
+        false, // isFinal
       );
     });
 
@@ -136,9 +195,9 @@ describe('PasswordResetProcessor', () => {
       expect(mockRepository.recordFailure).toHaveBeenCalledWith(
         validCommand.target,
         validCommand.deliveryId,
+        expect.any(String),
         'AUTH.PASSWORD_RESET_DELIVERY_FAILED',
         true, // isFinal
-        expect.any(Date),
       );
     });
 
@@ -154,21 +213,9 @@ describe('PasswordResetProcessor', () => {
       expect(mockRepository.recordFailure).toHaveBeenCalledWith(
         validCommand.target,
         validCommand.deliveryId,
+        expect.any(String),
         'AUTH.PASSWORD_RESET_DELIVERY_FAILED',
         true, // isFinal
-        expect.any(Date),
-      );
-    });
-
-    it('sanitizes unexpected exceptions to INTERNAL.UNEXPECTED_ERROR', async () => {
-      mockDeliveryService.deliver.mockRejectedValue(
-        new TypeError('Unexpected null dereference'),
-      );
-
-      const job = createMockJob(validCommand, 0, 3);
-
-      await expect(processor.process(job)).rejects.toThrow(
-        'INTERNAL.UNEXPECTED_ERROR',
       );
     });
   });

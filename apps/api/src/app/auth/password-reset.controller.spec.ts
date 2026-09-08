@@ -9,17 +9,17 @@ import { Test } from '@nestjs/testing';
 import {
   AuthGuard,
   IamService,
-  PasswordResetConfirmService,
   PasswordResetRequestService,
-  passwordResetInvalidToken,
   passwordResetRateLimited,
   passwordResetUnavailable,
   type ResetRequestResult,
 } from '@smartchain/iam';
 
+import { LoggerModule, Logger as PinoLogger } from 'nestjs-pino';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { I18nMessageService } from '../common/i18n/i18n-message.service';
+import { createLoggerParams } from '../config/logger.config';
 import { PasswordResetController } from './password-reset.controller';
 
 const mockIam = {
@@ -28,10 +28,6 @@ const mockIam = {
 
 const mockPasswordResetService = {
   requestPasswordReset: jest.fn(),
-};
-
-const mockPasswordResetConfirmService = {
-  confirm: jest.fn(),
 };
 
 const successResponse: ResetRequestResult = {
@@ -43,7 +39,18 @@ describe('PasswordResetController HTTP contract', () => {
   let baseUrl: string;
 
   beforeAll(async () => {
+    const testConfig = new ConfigService({
+      NODE_ENV: 'production',
+      AUTH_WEB_ORIGIN: 'https://app.example.test',
+      LOG_LEVEL: 'silent',
+    });
+
     const module = await Test.createTestingModule({
+      imports: [
+        LoggerModule.forRootAsync({
+          useFactory: () => createLoggerParams(testConfig),
+        }),
+      ],
       controllers: [PasswordResetController],
       providers: [
         { provide: IamService, useValue: mockIam },
@@ -52,15 +59,8 @@ describe('PasswordResetController HTTP contract', () => {
           useValue: mockPasswordResetService,
         },
         {
-          provide: PasswordResetConfirmService,
-          useValue: mockPasswordResetConfirmService,
-        },
-        {
           provide: ConfigService,
-          useValue: new ConfigService({
-            NODE_ENV: 'production',
-            AUTH_WEB_ORIGIN: 'https://app.example.test',
-          }),
+          useValue: testConfig,
         },
         I18nMessageService,
         { provide: APP_GUARD, useClass: AuthGuard },
@@ -70,6 +70,7 @@ describe('PasswordResetController HTTP contract', () => {
     }).compile();
 
     app = module.createNestApplication();
+    app.useLogger(app.get(PinoLogger));
     app.useGlobalPipes(
       new ValidationPipe({
         transform: true,
@@ -132,51 +133,60 @@ describe('PasswordResetController HTTP contract', () => {
     );
   });
 
-  it('propagates custom valid x-request-id and sanitizes invalid/long IDs', async () => {
+  it('propagates custom valid x-request-id matching response header and envelope meta', async () => {
     const validCustomId = 'custom-correlation-id-999';
     const response = await post(validBody, { 'x-request-id': validCustomId });
+    const body = (await response.json()) as { meta: { requestId: string } };
 
     expect(response.status).toBe(200);
     expect(response.headers.get('x-request-id')).toBe(validCustomId);
+    expect(body.meta.requestId).toBe(validCustomId);
     expect(mockPasswordResetService.requestPasswordReset).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ requestId: validCustomId }),
     );
+  });
 
-    // Over-length ID should trigger generation of a safe UUID
-    const tooLongId = 'a'.repeat(129);
-    const longResponse = await post(validBody, { 'x-request-id': tooLongId });
-    const generatedId = longResponse.headers.get('x-request-id');
-    expect(generatedId).not.toBe(tooLongId);
-    expect(generatedId).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
-    );
+  it('normalizes malformed x-request-id (overly long) via logger middleware, aligning response header and envelope meta', async () => {
+    const malformedId = 'a'.repeat(129);
+    const response = await post(validBody, { 'x-request-id': malformedId });
+    const body = (await response.json()) as { meta: { requestId: string } };
 
-    // Test controller directly for CRLF sanitization
-    const controller = app.get(PasswordResetController);
-    const mockRes = {
-      setHeader: jest.fn(),
-    } as unknown as import('express').Response;
-    const mockReq = {
-      headers: {
-        'x-request-id': 'bad-id\r\nX-Injected: true',
-        origin: 'https://app.example.test',
-      },
-      is: () => true,
-      ip: '127.0.0.1',
-      socket: { remoteAddress: '127.0.0.1' },
-    } as unknown as import('express').Request;
-
-    await controller.requestPasswordReset(validBody, mockReq, mockRes);
-    expect(mockRes.setHeader).toHaveBeenCalledWith(
-      'x-request-id',
-      expect.stringMatching(
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
-      ),
+    expect(response.status).toBe(200);
+    const assignedId = response.headers.get('x-request-id');
+    expect(assignedId).toBeDefined();
+    expect(assignedId).not.toBe(malformedId);
+    expect(body.meta.requestId).toBe(assignedId);
+    expect(mockPasswordResetService.requestPasswordReset).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ requestId: assignedId }),
     );
   });
 
-  it('returns 400 when email is missing or malformed', async () => {
+  it('normalizes uppercase email and strips whitespace via DTO transform', async () => {
+    await post({ email: '  MIXED.case@EXAMPLE.test  ' });
+
+    expect(mockPasswordResetService.requestPasswordReset).toHaveBeenCalledWith(
+      expect.objectContaining({ email: 'mixed.case@example.test' }),
+      expect.anything(),
+    );
+  });
+
+  it('returns 400 with VALIDATION.INVALID_REQUEST when email is missing', async () => {
+    const response = await post({});
+    expect(response.status).toBe(400);
+
+    const body = await response.json();
+    expect(body).toMatchObject({
+      success: false,
+      error: { code: 'VALIDATION.INVALID_REQUEST' },
+    });
+    expect(
+      mockPasswordResetService.requestPasswordReset,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 when email format is invalid', async () => {
     const response = await post({ email: 'not-an-email' });
     expect(response.status).toBe(400);
 
@@ -219,13 +229,26 @@ describe('PasswordResetController HTTP contract', () => {
     expect(mockPasswordResetService.requestPasswordReset).toHaveBeenCalled();
   });
 
-  it('returns 429 when rate limiter triggers', async () => {
+  it('returns 403 when Content-Type is not application/json', async () => {
+    const response = await post(
+      'email=user%40example.test',
+      {},
+      'application/x-www-form-urlencoded',
+    );
+    expect(response.status).toBe(403);
+    expect(
+      mockPasswordResetService.requestPasswordReset,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('maps rate limit domain error to 429 with retry-after header', async () => {
     mockPasswordResetService.requestPasswordReset.mockRejectedValue(
-      passwordResetRateLimited(),
+      passwordResetRateLimited(60),
     );
 
     const response = await post(validBody);
     expect(response.status).toBe(429);
+    expect(response.headers.get('retry-after')).toBe('60');
 
     const body = await response.json();
     expect(body).toMatchObject({
@@ -236,7 +259,7 @@ describe('PasswordResetController HTTP contract', () => {
     });
   });
 
-  it('returns 503 when service is unavailable (e.g. Redis/queue down)', async () => {
+  it('maps unavailable domain error to 503 without leaking details', async () => {
     mockPasswordResetService.requestPasswordReset.mockRejectedValue(
       passwordResetUnavailable('Redis connection lost'),
     );
@@ -250,81 +273,6 @@ describe('PasswordResetController HTTP contract', () => {
       error: {
         code: 'AUTH.PASSWORD_RESET_UNAVAILABLE',
       },
-    });
-  });
-
-  describe('POST /v1/auth/password-resets', () => {
-    const validResetBody = {
-      token:
-        '54b1f6d3-9bc0-4e3e-862d-9860b73ca593.dGhpcy1pcy1hLXNhbXBsZS1zaWduYXR1cmU',
-      newPassword: 'NewValidPassword@123',
-    };
-
-    const postReset = (body: unknown, headers?: Record<string, string>) =>
-      fetch(`${baseUrl}/v1/auth/password-resets`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Origin: 'https://app.example.test',
-          ...headers,
-        },
-        body: typeof body === 'string' ? body : JSON.stringify(body),
-      });
-
-    it('returns 200 and messageKey when reset succeeds', async () => {
-      mockPasswordResetConfirmService.confirm.mockResolvedValueOnce({
-        messageKey: 'auth.passwordResetSuccess',
-      });
-
-      const response = await postReset(validResetBody);
-      expect(response.status).toBe(200);
-
-      const body = await response.json();
-      expect(body).toMatchObject({
-        success: true,
-        data: {
-          messageKey: 'auth.passwordResetSuccess',
-        },
-      });
-      expect(mockPasswordResetConfirmService.confirm).toHaveBeenCalledWith(
-        validResetBody,
-      );
-    });
-
-    it('returns 400 when body has invalid password or token', async () => {
-      const response = await postReset({
-        token: 'invalid-token-format',
-        newPassword: 'short',
-      });
-      expect(response.status).toBe(400);
-
-      const body = (await response.json()) as any;
-      expect(body.success).toBe(false);
-      expect(body.error.code).toBe('VALIDATION.INVALID_REQUEST');
-    });
-
-    it('returns 400 when confirm service throws invalid token domain error', async () => {
-      mockPasswordResetConfirmService.confirm.mockRejectedValueOnce(
-        passwordResetInvalidToken('Token not found.'),
-      );
-
-      const response = await postReset(validResetBody);
-      expect(response.status).toBe(400);
-
-      const body = await response.json();
-      expect(body).toMatchObject({
-        success: false,
-        error: {
-          code: 'AUTH.PASSWORD_RESET_INVALID_TOKEN',
-        },
-      });
-    });
-
-    it('returns 403 when origin is unauthorized', async () => {
-      const response = await postReset(validResetBody, {
-        Origin: 'https://evil.attacker.com',
-      });
-      expect(response.status).toBe(403);
     });
   });
 });

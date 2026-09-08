@@ -32,13 +32,6 @@ describe('PrismaPasswordResetRepository with PostgreSQL RLS', () => {
     const testConfig: PasswordResetConfig = {
       secret: 'c'.repeat(64),
       webOrigin: 'https://app.example.test',
-      smtp: {
-        host: '127.0.0.1',
-        port: 1025,
-        from: 'no-reply@example.test',
-        secure: false,
-        requireTls: false,
-      },
     };
 
     const ids = {
@@ -122,6 +115,9 @@ describe('PrismaPasswordResetRepository with PostgreSQL RLS', () => {
 
     afterAll(async () => {
       // Clean up fixture data
+      await ownerDb.passwordResetDelivery.deleteMany({
+        where: { tenantId: { in: [ids.tenantA, ids.tenantB] } },
+      });
       await ownerDb.outboxEvent.deleteMany({
         where: { tenantId: { in: [ids.tenantA, ids.tenantB] } },
       });
@@ -167,14 +163,15 @@ describe('PrismaPasswordResetRepository with PostgreSQL RLS', () => {
       });
     });
 
-    describe('prepare and markPublished lifecycle', () => {
+    describe('prepare and delivery lifecycle', () => {
       const deliveryId = randomUUID();
+      const leaseId = randomUUID();
       const requestId = 'integration-req-1';
       const requestedAt = new Date().toISOString();
       const expiresAt = new Date(Date.now() + 900_000);
       const now = new Date();
 
-      it('atomically creates userToken and outboxEvent with advisory lock', async () => {
+      it('atomically creates userToken and passwordResetDelivery with advisory lock without creating outboxEvent', async () => {
         const command = {
           version: 1 as const,
           deliveryId,
@@ -194,34 +191,51 @@ describe('PrismaPasswordResetRepository with PostgreSQL RLS', () => {
         });
 
         expect(prepared.outcome).toBe('ready');
-        if (prepared.outcome === 'ready') {
-          expect(prepared.recipient).toEqual({
-            userId: ids.userA,
-            tenantId: ids.tenantA,
-            email: emailA,
-          });
-        }
 
-        // Verify outbox record created with PENDING
+        // Verify delivery record created with PENDING
+        const delivery = await ownerDb.passwordResetDelivery.findUnique({
+          where: { id: deliveryId },
+        });
+        expect(delivery).not.toBeNull();
+        expect(delivery?.status).toBe('PENDING');
+        expect(delivery?.failures).toBe(0);
+
+        // Verify zero reset outbox events created
         const outbox = await ownerDb.outboxEvent.findUnique({
           where: { id: deliveryId },
         });
-        expect(outbox).not.toBeNull();
-        expect(outbox?.status).toBe('PENDING');
-        expect(outbox?.eventType).toBe('PASSWORD_RESET_REQUESTED');
+        expect(outbox).toBeNull();
 
-        // Mark published
-        await repo.markPublished(
+        // Claim delivery
+        const claimed = await repo.claim(
           { userId: ids.userA, tenantId: ids.tenantA },
           deliveryId,
+          leaseId,
           new Date(),
         );
+        expect(claimed).toBe(true);
 
-        const updatedOutbox = await ownerDb.outboxEvent.findUnique({
+        const claimedDelivery = await ownerDb.passwordResetDelivery.findUnique({
           where: { id: deliveryId },
         });
-        expect(updatedOutbox?.status).toBe('PUBLISHED');
-        expect(updatedOutbox?.publishedAt).not.toBeNull();
+        expect(claimedDelivery?.status).toBe('SENDING');
+        expect(claimedDelivery?.leaseId).toBe(leaseId);
+
+        // Mark sent
+        const sent = await repo.markSent(
+          { userId: ids.userA, tenantId: ids.tenantA },
+          deliveryId,
+          leaseId,
+          new Date(),
+        );
+        expect(sent).toBe(true);
+
+        const updatedDelivery = await ownerDb.passwordResetDelivery.findUnique({
+          where: { id: deliveryId },
+        });
+        expect(updatedDelivery?.status).toBe('SENT');
+        expect(updatedDelivery?.sentAt).not.toBeNull();
+        expect(updatedDelivery?.leaseId).toBeNull();
 
         // Check userToken is unchanged (password, usedAt untouched)
         const userToken = await ownerDb.userToken.findFirst({

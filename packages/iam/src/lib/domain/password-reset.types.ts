@@ -37,41 +37,9 @@ export interface ResetPreparation {
 }
 
 export type ResetPrepared =
-  | { readonly outcome: 'ready'; readonly recipient: ResetRecipient }
-  | { readonly outcome: 'suppressed' | 'published' | 'failed' };
+  | { readonly outcome: 'ready' }
+  | { readonly outcome: 'suppressed' | 'sent' | 'failed' };
 
 export const PASSWORD_RESET_QUEUE = 'password-reset';
 export const PASSWORD_RESET_JOB = 'send-password-reset-link';
 export const PASSWORD_RESET_TTL_SECONDS = 900;
-
-export interface TokenLookupResult {
-  readonly id: string;
-  readonly userId: string;
-  readonly tenantId: string;
-  readonly tokenHash: string;
-  readonly expiresAt: Date;
-  readonly usedAt: Date | null;
-  readonly user: {
-    readonly id: string;
-    readonly email: string;
-    readonly status: string;
-    readonly deletedAt: Date | null;
-    readonly tenant: {
-      readonly id: string;
-      readonly status: string;
-      readonly deletedAt: Date | null;
-    };
-  };
-}
-
-export interface RedeemPasswordInput {
-  readonly deliveryId: string;
-  readonly tenantId: string;
-  readonly userId: string;
-  readonly newPasswordHash: string;
-  readonly now: Date;
-}
-
-export interface ResetConfirmResult {
-  readonly messageKey: 'auth.passwordResetSuccess';
-}

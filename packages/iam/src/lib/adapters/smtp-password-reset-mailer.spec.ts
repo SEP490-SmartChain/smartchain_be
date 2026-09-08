@@ -1,26 +1,13 @@
-import type * as nodemailer from 'nodemailer';
-
-import type { PasswordResetConfig } from '../config/password-reset.config';
-import {
-  SmtpPasswordResetMailer,
-  createSmtpTransporter,
-  isRetryableSmtpError,
-} from './smtp-password-reset-mailer';
+import type { SmtpEmailTransport } from './smtp-email-transport';
+import { SmtpPasswordResetMailer } from './smtp-password-reset-mailer';
 
 describe('SmtpPasswordResetMailer', () => {
-  const config: PasswordResetConfig = {
-    secret: 'a'.repeat(64),
-    webOrigin: 'https://app.example.com',
-    smtp: {
-      host: 'mail.smartchain.local',
-      port: 587,
+  const mockTransport = {
+    config: {
       from: 'SmartChain Support <noreply@smartchain.local>',
-      user: 'smtp-user',
-      pass: 'smtp-pass',
-      secure: false,
-      requireTls: true,
     },
-  };
+    sendMail: jest.fn(),
+  } as unknown as jest.Mocked<SmtpEmailTransport>;
 
   const sampleMail = {
     deliveryId: '550e8400-e29b-41d4-a716-446655440000',
@@ -30,26 +17,22 @@ describe('SmtpPasswordResetMailer', () => {
     expiresAt: new Date('2026-09-08T15:00:00.000Z'),
   };
 
-  let mockTransporter: { sendMail: jest.Mock };
-
   beforeEach(() => {
-    mockTransporter = {
-      sendMail: jest.fn().mockResolvedValue({ messageId: 'accepted-1' }),
-    };
+    jest.clearAllMocks();
   });
 
   it('sends email with correct fields and messageId using sender domain', async () => {
-    const mailer = new SmtpPasswordResetMailer(
-      config,
-      mockTransporter as unknown as nodemailer.Transporter,
-    );
+    mockTransport.sendMail.mockResolvedValueOnce(undefined);
+    const mailer = new SmtpPasswordResetMailer(mockTransport);
 
     await mailer.send(sampleMail);
 
-    expect(mockTransporter.sendMail).toHaveBeenCalledTimes(1);
-    const callArg = mockTransporter.sendMail.mock.calls[0][0];
+    expect(mockTransport.sendMail).toHaveBeenCalledTimes(1);
+    const firstCall = mockTransport.sendMail.mock.calls[0];
+    expect(firstCall).toBeDefined();
+    if (!firstCall) throw new Error('Expected sendMail to have been called');
+    const callArg = firstCall[0];
 
-    expect(callArg.from).toBe(config.smtp.from);
     expect(callArg.to).toBe(sampleMail.toEmail);
     expect(callArg.subject).toBe('[SmartChain] Đặt lại mật khẩu');
     expect(callArg.html).toContain('sample-token-abc');
@@ -66,82 +49,9 @@ describe('SmtpPasswordResetMailer', () => {
     expect(callArg.messageId).not.toContain('external-domain.org');
   });
 
-  it('maps 4xx response codes to retryable ApplicationError', async () => {
-    mockTransporter.sendMail.mockRejectedValue({
-      responseCode: 451,
-      message: 'Temporary local problem',
-      code: 'EMESSAGE',
-    });
-
-    const mailer = new SmtpPasswordResetMailer(
-      config,
-      mockTransporter as unknown as nodemailer.Transporter,
-    );
-
-    await expect(mailer.send(sampleMail)).rejects.toMatchObject({
-      code: 'AUTH.PASSWORD_RESET_DELIVERY_FAILED',
-      retryable: true,
-    });
-  });
-
-  it('maps network timeouts to retryable ApplicationError', async () => {
-    mockTransporter.sendMail.mockRejectedValue({
-      code: 'ETIMEDOUT',
-      message: 'Connection timed out',
-    });
-
-    const mailer = new SmtpPasswordResetMailer(
-      config,
-      mockTransporter as unknown as nodemailer.Transporter,
-    );
-
-    await expect(mailer.send(sampleMail)).rejects.toMatchObject({
-      code: 'AUTH.PASSWORD_RESET_DELIVERY_FAILED',
-      retryable: true,
-    });
-  });
-
-  it('maps 5xx response codes to permanent non-retryable ApplicationError', async () => {
-    mockTransporter.sendMail.mockRejectedValue({
-      responseCode: 550,
-      message: 'Mailbox unavailable',
-    });
-
-    const mailer = new SmtpPasswordResetMailer(
-      config,
-      mockTransporter as unknown as nodemailer.Transporter,
-    );
-
-    await expect(mailer.send(sampleMail)).rejects.toMatchObject({
-      code: 'AUTH.PASSWORD_RESET_DELIVERY_FAILED',
-      retryable: false,
-    });
-  });
-
-  it('maps auth errors to non-retryable ApplicationError', async () => {
-    mockTransporter.sendMail.mockRejectedValue({
-      code: 'EAUTH',
-      message: 'Invalid login',
-    });
-
-    const mailer = new SmtpPasswordResetMailer(
-      config,
-      mockTransporter as unknown as nodemailer.Transporter,
-    );
-
-    await expect(mailer.send(sampleMail)).rejects.toMatchObject({
-      code: 'AUTH.PASSWORD_RESET_DELIVERY_FAILED',
-      retryable: false,
-    });
-  });
-
-  it('does not leak recipient email or reset token in error message', async () => {
-    mockTransporter.sendMail.mockRejectedValue(new Error('SMTP down'));
-
-    const mailer = new SmtpPasswordResetMailer(
-      config,
-      mockTransporter as unknown as nodemailer.Transporter,
-    );
+  it('re-throws error from transport without leaking reset token in error message', async () => {
+    mockTransport.sendMail.mockRejectedValueOnce(new Error('SMTP down'));
+    const mailer = new SmtpPasswordResetMailer(mockTransport);
 
     try {
       await mailer.send(sampleMail);
@@ -151,20 +61,5 @@ describe('SmtpPasswordResetMailer', () => {
       expect(error.message).not.toContain(sampleMail.toEmail);
       expect(error.message).not.toContain(sampleMail.resetUrl);
     }
-  });
-
-  it('isRetryableSmtpError correctly categorizes error types', () => {
-    expect(isRetryableSmtpError({ responseCode: 421 })).toBe(true);
-    expect(isRetryableSmtpError({ responseCode: 554 })).toBe(false);
-    expect(isRetryableSmtpError({ code: 'ECONNRESET' })).toBe(true);
-    expect(isRetryableSmtpError({ code: 'EENVELOPE' })).toBe(false);
-    expect(isRetryableSmtpError(null)).toBe(false);
-    expect(isRetryableSmtpError(new Error('plain error'))).toBe(false);
-  });
-
-  it('createSmtpTransporter creates transporter with specified config', () => {
-    const transporter = createSmtpTransporter(config.smtp);
-    expect(transporter).toBeDefined();
-    expect(typeof transporter.sendMail).toBe('function');
   });
 });

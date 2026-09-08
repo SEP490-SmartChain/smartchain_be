@@ -12,13 +12,6 @@ describe('PasswordResetCrypto', () => {
   const mockConfig: PasswordResetConfig = {
     secret: testSecret,
     webOrigin: testOrigin,
-    smtp: {
-      host: '127.0.0.1',
-      port: 1025,
-      from: 'no-reply@smartchain.test',
-      secure: false,
-      requireTls: false,
-    },
   };
 
   let crypto: PasswordResetCrypto;
@@ -158,101 +151,6 @@ describe('PasswordResetCrypto', () => {
       expect(parsed.pathname).toBe('/reset-password');
       expect(parsed.search).toBe('');
       expect(parsed.hash).toBe('#token=sample-delivery-id.sample-signature');
-    });
-  });
-
-  describe('verify', () => {
-    const owner: ResetOwner = {
-      userId: '74c99732-c128-4ad0-b072-a7a505b95874',
-      tenantId: 'bf59bc6b-3129-4d64-9694-82ee1cb1e784',
-    };
-
-    let command: ResetCommand & { readonly target: ResetOwner };
-
-    beforeEach(() => {
-      command = {
-        version: 1,
-        deliveryId: '54b1f6d3-9bc0-4e3e-862d-9860b73ca593',
-        requestId: 'req-1234',
-        requestedAt: '2026-09-08T10:00:00.000Z',
-        selectorDigest: crypto.emailDigest('user@example.com'),
-        target: owner,
-      };
-    });
-
-    it('should return true for a valid token issued for the same target', () => {
-      const token = crypto.issue(command);
-      const isValid = crypto.verify(token, {
-        tenantId: command.target.tenantId,
-        userId: command.target.userId,
-        email: 'User@example.com', // case-insensitive check
-      });
-      expect(isValid).toBe(true);
-    });
-
-    it('should return false if token signature is tampered', () => {
-      const token = crypto.issue(command);
-      const tampered = token.slice(0, -4) + 'abcd';
-      const isValid = crypto.verify(tampered, {
-        tenantId: command.target.tenantId,
-        userId: command.target.userId,
-        email: 'user@example.com',
-      });
-      expect(isValid).toBe(false);
-    });
-
-    it('should return false if tenantId does not match', () => {
-      const token = crypto.issue(command);
-      const isValid = crypto.verify(token, {
-        tenantId: '99999999-9999-4999-9999-999999999999',
-        userId: command.target.userId,
-        email: 'user@example.com',
-      });
-      expect(isValid).toBe(false);
-    });
-
-    it('should return false if userId does not match', () => {
-      const token = crypto.issue(command);
-      const isValid = crypto.verify(token, {
-        tenantId: command.target.tenantId,
-        userId: '88888888-8888-4888-8888-888888888888',
-        email: 'user@example.com',
-      });
-      expect(isValid).toBe(false);
-    });
-
-    it('should return false if email does not match', () => {
-      const token = crypto.issue(command);
-      const isValid = crypto.verify(token, {
-        tenantId: command.target.tenantId,
-        userId: command.target.userId,
-        email: 'other@example.com',
-      });
-      expect(isValid).toBe(false);
-    });
-
-    it('should return false for malformed tokens without dot or empty parts', () => {
-      expect(
-        crypto.verify('not-a-valid-token', {
-          tenantId: command.target.tenantId,
-          userId: command.target.userId,
-          email: 'user@example.com',
-        }),
-      ).toBe(false);
-      expect(
-        crypto.verify('.signature', {
-          tenantId: command.target.tenantId,
-          userId: command.target.userId,
-          email: 'user@example.com',
-        }),
-      ).toBe(false);
-      expect(
-        crypto.verify('deliveryId.', {
-          tenantId: command.target.tenantId,
-          userId: command.target.userId,
-          email: 'user@example.com',
-        }),
-      ).toBe(false);
     });
   });
 });

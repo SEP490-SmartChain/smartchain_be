@@ -3,12 +3,15 @@ import { ApplicationError } from '@smartchain/shared';
 export const PASSWORD_RESET_DELIVERY_SUPPRESSED =
   'AUTH.PASSWORD_RESET_DELIVERY_SUPPRESSED';
 
-export function passwordResetRateLimited(): ApplicationError {
+export function passwordResetRateLimited(
+  retryAfterSeconds = 60,
+): ApplicationError {
   return new ApplicationError({
     category: 'RATE_LIMIT',
     code: 'AUTH.PASSWORD_RESET_RATE_LIMITED',
     message: 'Too many password reset requests. Please try again later.',
     messageKey: 'auth.passwordResetRateLimited',
+    details: { retryAfter: retryAfterSeconds },
   });
 }
 
@@ -55,36 +58,6 @@ export function passwordResetStateConflict(message?: string): ApplicationError {
     code: 'AUTH.PASSWORD_RESET_STATE_CONFLICT',
     message: message ?? 'Password reset delivery state conflict.',
     messageKey: 'auth.passwordResetStateConflict',
-    retryable: false,
-  });
-}
-
-export function passwordResetInvalidToken(message?: string): ApplicationError {
-  return new ApplicationError({
-    category: 'VALIDATION',
-    code: 'AUTH.PASSWORD_RESET_INVALID_TOKEN',
-    message: message ?? 'Invalid password reset token.',
-    messageKey: 'auth.passwordResetInvalidToken',
-    retryable: false,
-  });
-}
-
-export function passwordResetTokenExpired(): ApplicationError {
-  return new ApplicationError({
-    category: 'VALIDATION',
-    code: 'AUTH.PASSWORD_RESET_TOKEN_EXPIRED',
-    message: 'Password reset token has expired.',
-    messageKey: 'auth.passwordResetTokenExpired',
-    retryable: false,
-  });
-}
-
-export function passwordResetTokenAlreadyUsed(): ApplicationError {
-  return new ApplicationError({
-    category: 'VALIDATION',
-    code: 'AUTH.PASSWORD_RESET_TOKEN_ALREADY_USED',
-    message: 'Password reset token has already been used.',
-    messageKey: 'auth.passwordResetTokenAlreadyUsed',
     retryable: false,
   });
 }

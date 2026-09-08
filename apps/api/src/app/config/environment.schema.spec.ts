@@ -32,6 +32,23 @@ describe('environmentSchema', () => {
       PORT: 3100,
       LOG_LEVEL: 'info',
       SWAGGER_ENABLED: true,
+      TRUST_PROXY_HOPS: 0,
     });
+  });
+
+  it('validates TRUST_PROXY_HOPS is 0 or 1, rejecting other values', () => {
+    const validZero = environmentSchema.validate({ TRUST_PROXY_HOPS: 0 });
+    expect(validZero.error).toBeUndefined();
+
+    const validOne = environmentSchema.validate({ TRUST_PROXY_HOPS: 1 });
+    expect(validOne.error).toBeUndefined();
+
+    const invalidTwo = environmentSchema.validate({ TRUST_PROXY_HOPS: 2 });
+    expect(invalidTwo.error).toBeDefined();
+
+    const invalidNegative = environmentSchema.validate({
+      TRUST_PROXY_HOPS: -1,
+    });
+    expect(invalidNegative.error).toBeDefined();
   });
 });

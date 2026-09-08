@@ -1,18 +1,16 @@
 import 'reflect-metadata';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import * as net from 'node:net';
+
+import { ConfigService } from '@nestjs/config';
 
 import { AuthClock } from '../adapters/auth-clock';
 import { PasswordResetCrypto } from '../adapters/password-reset-crypto';
-import {
-  SmtpPasswordResetMailer,
-  createSmtpTransporter,
-} from '../adapters/smtp-password-reset-mailer';
+import { SmtpEmailTransport } from '../adapters/smtp-email-transport';
+import { SmtpPasswordResetMailer } from '../adapters/smtp-password-reset-mailer';
 import type { PasswordResetConfig } from '../config/password-reset.config';
 import type {
   ResetCommand,
-  ResetPreparation,
-  ResetPrepared,
   ResetRecipient,
 } from '../domain/password-reset.types';
 import { PasswordResetRepository } from '../repositories/password-reset.repository';
@@ -118,7 +116,6 @@ describe('PasswordResetDeliveryService with loopback SMTP', () => {
   let crypto: PasswordResetCrypto;
   let clock: AuthClock;
   let config: PasswordResetConfig;
-  let capturedTokenHash: string | null = null;
 
   const now = new Date('2026-09-08T14:00:00.000Z');
   const targetUser = {
@@ -134,36 +131,30 @@ describe('PasswordResetDeliveryService with loopback SMTP', () => {
     config = {
       secret: 'd'.repeat(64),
       webOrigin: 'https://portal.smartchain.vn',
-      smtp: {
-        host: '127.0.0.1',
-        port,
-        from: 'SmartChain Support <noreply@smartchain.vn>',
-        secure: false,
-        requireTls: false,
-      },
     };
 
     crypto = new PasswordResetCrypto(config);
     clock = { now: () => new Date(now) } as unknown as AuthClock;
 
-    const transporter = createSmtpTransporter(config.smtp);
-    const mailer = new SmtpPasswordResetMailer(config, transporter);
+    const configService = new ConfigService({
+      SMTP_HOST: '127.0.0.1',
+      SMTP_PORT: port,
+      SMTP_FROM: 'SmartChain Support <noreply@smartchain.vn>',
+      SMTP_SECURE: false,
+      SMTP_REQUIRE_TLS: false,
+    });
+    const transport = new SmtpEmailTransport(configService);
+    const mailer = new SmtpPasswordResetMailer(transport);
 
     mockRepo = {
       findTarget: jest.fn(),
-      prepare: jest.fn(
-        async (input: ResetPreparation): Promise<ResetPrepared> => {
-          capturedTokenHash = input.tokenHash;
-          return {
-            outcome: 'ready',
-            recipient: targetUser,
-          };
-        },
-      ),
+      prepare: jest.fn(),
+      claim: jest.fn(),
       loadReadyRecipient: jest.fn(
         async (): Promise<ResetRecipient | null> => targetUser,
       ),
-      markPublished: jest.fn().mockResolvedValue(undefined),
+      markSent: jest.fn().mockResolvedValue(true),
+      markSuppressed: jest.fn().mockResolvedValue(true),
       recordFailure: jest.fn().mockResolvedValue(undefined),
     } as unknown as jest.Mocked<PasswordResetRepository>;
 
@@ -176,16 +167,23 @@ describe('PasswordResetDeliveryService with loopback SMTP', () => {
 
   it('delivers email via SMTP loopback and verifies cryptographic token binding', async () => {
     const deliveryId = randomUUID();
-    const command: ResetCommand = {
+    const command: ResetCommand & { readonly target: ResetRecipient } = {
       version: 1,
       deliveryId,
       requestId: 'integration-req-loopback',
       requestedAt: new Date(now.getTime() - 60_000).toISOString(),
       selectorDigest: crypto.emailDigest(targetUser.email),
-      target: { userId: targetUser.userId, tenantId: targetUser.tenantId },
+      target: {
+        userId: targetUser.userId,
+        tenantId: targetUser.tenantId,
+        email: targetUser.email,
+      },
     };
 
-    await service.deliver(command);
+    const token = crypto.issue(command);
+    const expiresAt = new Date(now.getTime() + 900_000);
+    const outcome = await service.deliver(command, token, expiresAt);
+    expect(outcome).toBe('sent');
 
     expect(smtpServer.capturedEmails.length).toBe(1);
     const email = smtpServer.capturedEmails[0];
@@ -214,19 +212,12 @@ describe('PasswordResetDeliveryService with loopback SMTP', () => {
     const rawToken = match?.[1] ?? '';
     expect(rawToken).toBeTruthy();
 
-    // Verify SHA-256 of extracted token matches the tokenHash stored in repository
-    const calculatedHash = createHash('sha256').update(rawToken).digest('hex');
-    expect(calculatedHash).toBe(capturedTokenHash);
+    // Verify extracted token matches issued token
+    expect(rawToken).toBe(token);
+    expect(crypto.hash(rawToken)).toBe(crypto.hash(token));
 
     // Verify token does not leak plain user or tenant IDs
     expect(rawToken).not.toContain(targetUser.userId);
     expect(rawToken).not.toContain(targetUser.tenantId);
-
-    // Verify repository marked as published
-    expect(mockRepo.markPublished).toHaveBeenCalledWith(
-      command.target,
-      deliveryId,
-      expect.any(Date),
-    );
   });
 });

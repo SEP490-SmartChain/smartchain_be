@@ -1,11 +1,9 @@
 import type {
-  RedeemPasswordInput,
   ResetCommand,
   ResetOwner,
   ResetPreparation,
   ResetPrepared,
   ResetRecipient,
-  TokenLookupResult,
 } from '../domain/password-reset.types';
 
 export abstract class PasswordResetRepository {
@@ -15,20 +13,29 @@ export abstract class PasswordResetRepository {
     command: ResetCommand & { readonly target: ResetOwner },
     now: Date,
   ): Promise<ResetRecipient | null>;
-  abstract markPublished(
+  abstract claim(
     owner: ResetOwner,
     deliveryId: string,
+    leaseId: string,
     now: Date,
-  ): Promise<void>;
+  ): Promise<boolean>;
+  abstract markSent(
+    owner: ResetOwner,
+    deliveryId: string,
+    leaseId: string,
+    now: Date,
+  ): Promise<boolean>;
+  abstract markSuppressed(
+    owner: ResetOwner,
+    deliveryId: string,
+    leaseId: string,
+    code: string,
+  ): Promise<boolean>;
   abstract recordFailure(
     owner: ResetOwner,
     deliveryId: string,
+    leaseId: string,
     code: string,
     isFinal: boolean,
-    now: Date,
-  ): Promise<void>;
-  abstract findTokenForRedemption(
-    deliveryId: string,
-  ): Promise<TokenLookupResult | null>;
-  abstract redeemPassword(input: RedeemPasswordInput): Promise<void>;
+  ): Promise<boolean>;
 }

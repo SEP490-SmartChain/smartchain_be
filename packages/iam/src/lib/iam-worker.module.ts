@@ -5,11 +5,8 @@ import { DbModule } from '@smartchain/db';
 
 import { AuthClock } from './adapters/auth-clock';
 import { PasswordResetCrypto } from './adapters/password-reset-crypto';
-import {
-  SMTP_TRANSPORTER,
-  SmtpPasswordResetMailer,
-  createSmtpTransporter,
-} from './adapters/smtp-password-reset-mailer';
+import { SmtpEmailTransport } from './adapters/smtp-email-transport';
+import { SmtpPasswordResetMailer } from './adapters/smtp-password-reset-mailer';
 import {
   PASSWORD_RESET_CONFIG,
   PasswordResetConfigService,
@@ -39,6 +36,7 @@ import { PasswordResetDeliveryService } from './services/password-reset-delivery
     BullModule.registerQueue({ name: PASSWORD_RESET_QUEUE }),
   ],
   providers: [
+    SmtpEmailTransport,
     EmailService,
     EmailProcessor,
     AuthClock,
@@ -53,23 +51,12 @@ import { PasswordResetDeliveryService } from './services/password-reset-delivery
       useClass: PrismaPasswordResetRepository,
     },
     {
-      provide: SMTP_TRANSPORTER,
-      inject: [PasswordResetConfigService],
-      useFactory: (cfg: PasswordResetConfigService) =>
-        createSmtpTransporter(cfg.smtp),
-    },
-    {
       provide: PasswordResetMailer,
       useClass: SmtpPasswordResetMailer,
     },
     PasswordResetDeliveryService,
     PasswordResetProcessor,
   ],
-  exports: [
-    EmailService,
-    EmailProcessor,
-    PasswordResetDeliveryService,
-    PasswordResetProcessor,
-  ],
+  exports: [EmailService, EmailProcessor],
 })
 export class IamWorkerModule {}

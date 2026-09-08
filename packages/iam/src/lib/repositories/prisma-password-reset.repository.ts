@@ -1,5 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
 
 import { PrismaService } from '@smartchain/db';
 
@@ -9,13 +8,11 @@ import {
   passwordResetStateConflict,
 } from '../domain/password-reset.errors';
 import type {
-  RedeemPasswordInput,
   ResetCommand,
   ResetOwner,
   ResetPreparation,
   ResetPrepared,
   ResetRecipient,
-  TokenLookupResult,
 } from '../domain/password-reset.types';
 import { PasswordResetRepository } from './password-reset.repository';
 
@@ -71,15 +68,14 @@ export class PrismaPasswordResetRepository extends PasswordResetRepository {
         },
       });
 
-      const existingEvent = await tx.outboxEvent.findFirst({
+      const existingDelivery = await tx.passwordResetDelivery.findFirst({
         where: {
           id: command.deliveryId,
           tenantId,
-          type: 'user.password_reset_requested',
         },
       });
 
-      if (existingToken && existingEvent) {
+      if (existingToken && existingDelivery) {
         if (existingToken.userId !== userId) {
           throw passwordResetStateConflict('Token owner mismatch.');
         }
@@ -87,22 +83,25 @@ export class PrismaPasswordResetRepository extends PasswordResetRepository {
           throw passwordResetStateConflict('Token hash mismatch.');
         }
 
-        if (existingEvent.status === 'PUBLISHED') {
-          return { outcome: 'published' };
+        if (existingDelivery.status === 'SENT') {
+          return { outcome: 'sent' };
         }
-        if (existingEvent.status === 'FAILED') {
+        if (existingDelivery.status === 'FAILED') {
           return { outcome: 'failed' };
+        }
+        if (existingDelivery.status === 'SUPPRESSED') {
+          return { outcome: 'suppressed' };
         }
 
         if (existingToken.usedAt !== null || existingToken.expiresAt <= now) {
-          await tx.outboxEvent.updateMany({
+          await tx.passwordResetDelivery.updateMany({
             where: {
               id: command.deliveryId,
               tenantId,
               status: 'PENDING',
             },
             data: {
-              status: 'FAILED',
+              status: 'SUPPRESSED',
               lastError: PASSWORD_RESET_DELIVERY_SUPPRESSED,
             },
           });
@@ -121,31 +120,24 @@ export class PrismaPasswordResetRepository extends PasswordResetRepository {
           user.tenant.deletedAt !== null ||
           this.crypto.emailDigest(user.email) !== command.selectorDigest
         ) {
-          await tx.outboxEvent.updateMany({
+          await tx.passwordResetDelivery.updateMany({
             where: {
               id: command.deliveryId,
               tenantId,
               status: 'PENDING',
             },
             data: {
-              status: 'FAILED',
+              status: 'SUPPRESSED',
               lastError: PASSWORD_RESET_DELIVERY_SUPPRESSED,
             },
           });
           return { outcome: 'suppressed' };
         }
 
-        return {
-          outcome: 'ready',
-          recipient: {
-            userId: user.id,
-            tenantId: user.tenantId,
-            email: user.email,
-          },
-        };
+        return { outcome: 'ready' };
       }
 
-      if (existingToken || existingEvent) {
+      if (existingToken || existingDelivery) {
         throw passwordResetStateConflict(
           'Inconsistent delivery state: partial record exists.',
         );
@@ -185,33 +177,18 @@ export class PrismaPasswordResetRepository extends PasswordResetRepository {
         },
       });
 
-      await tx.outboxEvent.create({
+      await tx.passwordResetDelivery.create({
         data: {
           id: command.deliveryId,
           tenantId,
-          aggregateType: 'user',
-          aggregateId: userId,
-          type: 'user.password_reset_requested',
-          payload: {
-            version: 1,
-            deliveryId: command.deliveryId,
-            requestId: command.requestId,
-            selectorDigest: command.selectorDigest,
-            requestedAt: command.requestedAt,
-          },
           status: 'PENDING',
-          availableAt: now,
+          failures: 0,
+          createdAt: now,
+          updatedAt: now,
         },
       });
 
-      return {
-        outcome: 'ready',
-        recipient: {
-          userId: user.id,
-          tenantId: user.tenantId,
-          email: user.email,
-        },
-      };
+      return { outcome: 'ready' };
     });
   }
 
@@ -234,15 +211,17 @@ export class PrismaPasswordResetRepository extends PasswordResetRepository {
         return null;
       }
 
-      const event = await tx.outboxEvent.findFirst({
+      const delivery = await tx.passwordResetDelivery.findFirst({
         where: {
           id: command.deliveryId,
           tenantId,
-          type: 'user.password_reset_requested',
         },
       });
 
-      if (!event || event.status !== 'PENDING') {
+      if (
+        !delivery ||
+        (delivery.status !== 'PENDING' && delivery.status !== 'SENDING')
+      ) {
         return null;
       }
 
@@ -272,153 +251,95 @@ export class PrismaPasswordResetRepository extends PasswordResetRepository {
     });
   }
 
-  override async markPublished(
+  override async claim(
     owner: ResetOwner,
     deliveryId: string,
+    leaseId: string,
     now: Date,
-  ): Promise<void> {
-    await this.db.withTenant(owner.tenantId, async (tx) => {
-      await tx.outboxEvent.updateMany({
-        where: {
-          id: deliveryId,
-          tenantId: owner.tenantId,
-          type: 'user.password_reset_requested',
-          status: 'PENDING',
-        },
-        data: {
-          status: 'PUBLISHED',
-          publishedAt: now,
-        },
-      });
+  ): Promise<boolean> {
+    return this.db.withTenant(owner.tenantId, async (tx) => {
+      const count = await tx.$executeRaw`
+        UPDATE password_reset_deliveries
+        SET status = 'SENDING',
+            lease_id = ${leaseId}::uuid,
+            lease_expires_at = ${now}::timestamptz + interval '120 seconds',
+            updated_at = ${now}::timestamptz
+        WHERE id = ${deliveryId}::uuid
+          AND tenant_id = ${owner.tenantId}::uuid
+          AND (status = 'PENDING' OR (status = 'SENDING' AND lease_expires_at <= ${now}::timestamptz))
+      `;
+      return count === 1;
+    });
+  }
+
+  override async markSent(
+    owner: ResetOwner,
+    deliveryId: string,
+    leaseId: string,
+    now: Date,
+  ): Promise<boolean> {
+    return this.db.withTenant(owner.tenantId, async (tx) => {
+      const count = await tx.$executeRaw`
+        UPDATE password_reset_deliveries
+        SET status = 'SENT',
+            sent_at = ${now}::timestamptz,
+            lease_id = NULL,
+            lease_expires_at = NULL,
+            updated_at = ${now}::timestamptz
+        WHERE id = ${deliveryId}::uuid
+          AND tenant_id = ${owner.tenantId}::uuid
+          AND status = 'SENDING'
+          AND lease_id = ${leaseId}::uuid
+      `;
+      return count === 1;
+    });
+  }
+
+  override async markSuppressed(
+    owner: ResetOwner,
+    deliveryId: string,
+    leaseId: string,
+    code: string,
+  ): Promise<boolean> {
+    return this.db.withTenant(owner.tenantId, async (tx) => {
+      const count = await tx.$executeRaw`
+        UPDATE password_reset_deliveries
+        SET status = 'SUPPRESSED',
+            last_error = ${code},
+            lease_id = NULL,
+            lease_expires_at = NULL,
+            updated_at = NOW()
+        WHERE id = ${deliveryId}::uuid
+          AND tenant_id = ${owner.tenantId}::uuid
+          AND status = 'SENDING'
+          AND lease_id = ${leaseId}::uuid
+      `;
+      return count === 1;
     });
   }
 
   override async recordFailure(
     owner: ResetOwner,
     deliveryId: string,
+    leaseId: string,
     code: string,
     isFinal: boolean,
-    now: Date,
-  ): Promise<void> {
-    void now;
-    await this.db.withTenant(owner.tenantId, async (tx) => {
-      await tx.outboxEvent.updateMany({
-        where: {
-          id: deliveryId,
-          tenantId: owner.tenantId,
-          type: 'user.password_reset_requested',
-          status: 'PENDING',
-        },
-        data: {
-          lastError: code,
-          attempts: { increment: 1 },
-          ...(isFinal ? { status: 'FAILED' } : {}),
-        },
-      });
-    });
-  }
-
-  override async findTokenForRedemption(
-    deliveryId: string,
-  ): Promise<TokenLookupResult | null> {
-    return this.db.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT set_config('app.reset_token_id', ${deliveryId}, true)`;
-      const token = await tx.userToken.findFirst({
-        where: {
-          id: deliveryId,
-          type: 'PASSWORD_RESET',
-        },
-      });
-
-      if (!token) {
-        return null;
-      }
-
-      await tx.$executeRaw`SELECT set_config('app.current_tenant', ${token.tenantId}, true)`;
-      const user = await tx.user.findFirst({
-        where: {
-          id: token.userId,
-          tenantId: token.tenantId,
-        },
-        include: {
-          tenant: true,
-        },
-      });
-
-      if (!user) {
-        return null;
-      }
-
-      return {
-        id: token.id,
-        userId: token.userId,
-        tenantId: token.tenantId,
-        tokenHash: token.tokenHash,
-        expiresAt: token.expiresAt,
-        usedAt: token.usedAt,
-        user: {
-          id: user.id,
-          email: user.email,
-          status: user.status,
-          deletedAt: user.deletedAt,
-          tenant: {
-            id: user.tenant.id,
-            status: user.tenant.status,
-            deletedAt: user.tenant.deletedAt,
-          },
-        },
-      };
-    });
-  }
-
-  override async redeemPassword(input: RedeemPasswordInput): Promise<void> {
-    const { deliveryId, tenantId, userId, newPasswordHash, now } = input;
-    await this.db.withTenant(tenantId, async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'password-reset:' + deliveryId}))`;
-
-      await tx.user.update({
-        where: { id: userId, tenantId },
-        data: {
-          passwordHash: newPasswordHash,
-          updatedAt: now,
-        },
-      });
-
-      await tx.userToken.update({
-        where: { id: deliveryId, tenantId },
-        data: {
-          usedAt: now,
-          updatedAt: now,
-        },
-      });
-
-      await tx.refreshToken.updateMany({
-        where: {
-          userId,
-          tenantId,
-          revokedAt: null,
-        },
-        data: {
-          revokedAt: now,
-        },
-      });
-
-      await tx.outboxEvent.create({
-        data: {
-          id: randomUUID(),
-          tenantId,
-          aggregateType: 'user',
-          aggregateId: userId,
-          type: 'user.password_reset_confirmed',
-          payload: {
-            userId,
-            deliveryId,
-            confirmedAt: now.toISOString(),
-          },
-          status: 'PENDING',
-          availableAt: now,
-        },
-      });
+  ): Promise<boolean> {
+    return this.db.withTenant(owner.tenantId, async (tx) => {
+      const count = await tx.$executeRaw`
+        UPDATE password_reset_deliveries
+        SET status = ${isFinal ? 'FAILED' : 'PENDING'}::"PasswordResetDeliveryStatus",
+          failures = failures + 1,
+          last_error = ${code},
+          lease_id = NULL,
+          lease_expires_at = NULL,
+          updated_at = NOW()
+        WHERE id = ${deliveryId}::uuid
+          AND tenant_id = ${owner.tenantId}::uuid
+          AND status = 'SENDING'
+          AND lease_id = ${leaseId}::uuid
+      `;
+      return count === 1;
     });
   }
 }

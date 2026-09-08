@@ -1,7 +1,7 @@
 import type { PrismaService } from '@smartchain/db';
 
 import type { PasswordResetCrypto } from '../adapters/password-reset-crypto';
-import {
+import type {
   ResetCommand,
   ResetOwner,
   ResetPreparation,
@@ -16,20 +16,6 @@ describe('PrismaPasswordResetRepository (Unit)', () => {
   let mockCrypto: Partial<PasswordResetCrypto>;
   let repository: PrismaPasswordResetRepository;
 
-  beforeEach(() => {
-    mockDb = {
-      $transaction: jest.fn((cb) => cb(mockTx)),
-      withTenant: jest.fn((tenantId, cb) => cb(mockTx)),
-    };
-    mockCrypto = {
-      emailDigest: jest.fn((email) => `digest-${email.toLowerCase()}`),
-    };
-    repository = new PrismaPasswordResetRepository(
-      mockDb as unknown as PrismaService,
-      mockCrypto as PasswordResetCrypto,
-    );
-  });
-
   const mockTx = {
     $executeRaw: jest.fn().mockResolvedValue(1),
     user: {
@@ -42,15 +28,27 @@ describe('PrismaPasswordResetRepository (Unit)', () => {
       create: jest.fn(),
       update: jest.fn(),
     },
-    refreshToken: {
-      updateMany: jest.fn(),
-    },
-    outboxEvent: {
+    passwordResetDelivery: {
       findFirst: jest.fn(),
       create: jest.fn(),
       updateMany: jest.fn(),
     },
   };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockDb = {
+      $transaction: jest.fn((cb) => cb(mockTx)),
+      withTenant: jest.fn((tenantId, cb) => cb(mockTx)),
+    };
+    mockCrypto = {
+      emailDigest: jest.fn((email) => `digest-${email.toLowerCase()}`),
+    };
+    repository = new PrismaPasswordResetRepository(
+      mockDb as unknown as PrismaService,
+      mockCrypto as PasswordResetCrypto,
+    );
+  });
 
   describe('findTarget', () => {
     it('should return ResetOwner when exactly one active user is found', async () => {
@@ -105,9 +103,9 @@ describe('PrismaPasswordResetRepository (Unit)', () => {
       now: new Date(),
     };
 
-    it('should create token and outbox event when record does not exist and user is active', async () => {
+    it('should create token and delivery record when neither exists and user is active', async () => {
       mockTx.userToken.findFirst.mockResolvedValue(null);
-      mockTx.outboxEvent.findFirst.mockResolvedValue(null);
+      mockTx.passwordResetDelivery.findFirst.mockResolvedValue(null);
       mockTx.user.findFirst.mockResolvedValue({
         id: 'user-123',
         tenantId: 'tenant-456',
@@ -118,11 +116,8 @@ describe('PrismaPasswordResetRepository (Unit)', () => {
 
       const res = await repository.prepare(input);
       expect(res.outcome).toBe('ready');
-      if (res.outcome === 'ready') {
-        expect(res.recipient.email).toBe('user@example.com');
-      }
       expect(mockTx.userToken.create).toHaveBeenCalled();
-      expect(mockTx.outboxEvent.create).toHaveBeenCalledWith(
+      expect(mockTx.passwordResetDelivery.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
             id: 'delivery-uuid',
@@ -132,181 +127,113 @@ describe('PrismaPasswordResetRepository (Unit)', () => {
       );
     });
 
-    it('should return published when delivery event is already PUBLISHED', async () => {
+    it('should return sent when delivery status is already SENT', async () => {
       mockTx.userToken.findFirst.mockResolvedValue({
         id: 'delivery-uuid',
         userId: 'user-123',
         tokenHash: 'token-hash-hex',
       });
-      mockTx.outboxEvent.findFirst.mockResolvedValue({
+      mockTx.passwordResetDelivery.findFirst.mockResolvedValue({
         id: 'delivery-uuid',
-        status: 'PUBLISHED',
+        status: 'SENT',
       });
 
       const res = await repository.prepare(input);
-      expect(res.outcome).toBe('published');
+      expect(res.outcome).toBe('sent');
     });
 
     it('should throw state conflict on owner or hash mismatch', async () => {
       mockTx.userToken.findFirst.mockResolvedValue({
         id: 'delivery-uuid',
-        userId: 'different-user',
+        userId: 'user-diff',
         tokenHash: 'token-hash-hex',
       });
-      mockTx.outboxEvent.findFirst.mockResolvedValue({
+      mockTx.passwordResetDelivery.findFirst.mockResolvedValue({
         id: 'delivery-uuid',
         status: 'PENDING',
       });
 
-      await expect(repository.prepare(input)).rejects.toThrow(
-        /Token owner mismatch/,
-      );
-    });
-  });
-
-  describe('markPublished and recordFailure', () => {
-    it('should mark outbox event PUBLISHED conditionally from PENDING', async () => {
-      await repository.markPublished(
-        { userId: 'u1', tenantId: 't1' },
-        'deliv-1',
-        new Date(),
-      );
-      expect(mockTx.outboxEvent.updateMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({
-            id: 'deliv-1',
-            status: 'PENDING',
-          }),
-          data: expect.objectContaining({ status: 'PUBLISHED' }),
-        }),
-      );
+      await expect(repository.prepare(input)).rejects.toMatchObject({
+        code: 'AUTH.PASSWORD_RESET_STATE_CONFLICT',
+      });
     });
 
-    it('should record failure and increment attempts', async () => {
-      await repository.recordFailure(
-        { userId: 'u1', tenantId: 't1' },
-        'deliv-1',
-        'SMTP_ERROR',
-        true,
-        new Date(),
-      );
-      expect(mockTx.outboxEvent.updateMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({
-            id: 'deliv-1',
-            status: 'PENDING',
-          }),
-          data: expect.objectContaining({
-            lastError: 'SMTP_ERROR',
-            status: 'FAILED',
-          }),
-        }),
-      );
-    });
-  });
-
-  describe('findTokenForRedemption', () => {
-    it('should set transaction config app.reset_token_id and app.current_tenant and return token with user', async () => {
-      const mockRecord = {
-        id: 'deliv-1',
-        userId: 'u1',
-        tenantId: 't1',
-        tokenHash: 'hash123',
-        expiresAt: new Date(Date.now() + 60000),
-        usedAt: null,
-        user: {
-          id: 'u1',
-          email: 'test@example.com',
-          status: 'ACTIVE',
-          deletedAt: null,
-          tenant: {
-            id: 't1',
-            status: 'ACTIVE',
-            deletedAt: null,
-          },
-        },
-      };
-      mockTx.userToken.findFirst.mockResolvedValue(mockRecord);
-      mockTx.user.findFirst.mockResolvedValue(mockRecord.user);
-
-      const result = await repository.findTokenForRedemption('deliv-1');
-      expect(mockDb.$transaction).toHaveBeenCalled();
-      expect(mockTx.$executeRaw).toHaveBeenCalled();
-      expect(result).toEqual(mockRecord);
-    });
-
-    it('should return null when token is not found', async () => {
-      mockTx.userToken.findFirst.mockResolvedValue(null);
-      const result = await repository.findTokenForRedemption('deliv-unknown');
-      expect(result).toBeNull();
-    });
-
-    it('should return null when user is not found under tenant', async () => {
+    it('should throw state conflict on partial record existence (token without delivery)', async () => {
       mockTx.userToken.findFirst.mockResolvedValue({
-        id: 'deliv-1',
-        userId: 'u1',
-        tenantId: 't1',
-        tokenHash: 'hash123',
-        expiresAt: new Date(Date.now() + 60000),
-        usedAt: null,
+        id: 'delivery-uuid',
+        userId: 'user-123',
+        tokenHash: 'token-hash-hex',
       });
-      mockTx.user.findFirst.mockResolvedValue(null);
-      const result = await repository.findTokenForRedemption('deliv-1');
-      expect(result).toBeNull();
+      mockTx.passwordResetDelivery.findFirst.mockResolvedValue(null);
+
+      await expect(repository.prepare(input)).rejects.toMatchObject({
+        code: 'AUTH.PASSWORD_RESET_STATE_CONFLICT',
+      });
     });
   });
 
-  describe('redeemPassword', () => {
-    it('should update password, mark token used, revoke sessions, and record outbox event within tenant', async () => {
-      const now = new Date('2026-09-08T12:00:00.000Z');
-      await repository.redeemPassword({
-        deliveryId: 'deliv-1',
-        tenantId: 't1',
-        userId: 'u1',
-        newPasswordHash: 'argon2-new-hash',
-        now,
-      });
-
-      expect(mockDb.withTenant).toHaveBeenCalledWith(
-        't1',
-        expect.any(Function),
+  describe('claim', () => {
+    it('returns true when atomic update matches exactly one row', async () => {
+      mockTx.$executeRaw.mockResolvedValue(1);
+      const claimed = await repository.claim(
+        { userId: 'u1', tenantId: 't1' },
+        'deliv-1',
+        'lease-1',
+        new Date(),
       );
-      expect(mockTx.$executeRaw).toHaveBeenCalled(); // advisory lock
-      expect(mockTx.user.update).toHaveBeenCalledWith({
-        where: { id: 'u1', tenantId: 't1' },
-        data: {
-          passwordHash: 'argon2-new-hash',
-          updatedAt: now,
-        },
-      });
-      expect(mockTx.userToken.update).toHaveBeenCalledWith({
-        where: { id: 'deliv-1', tenantId: 't1' },
-        data: {
-          usedAt: now,
-          updatedAt: now,
-        },
-      });
-      expect(mockTx.refreshToken.updateMany).toHaveBeenCalledWith({
-        where: {
-          userId: 'u1',
-          tenantId: 't1',
-          revokedAt: null,
-        },
-        data: {
-          revokedAt: now,
-        },
-      });
-      expect(mockTx.outboxEvent.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({
-          tenantId: 't1',
-          type: 'user.password_reset_confirmed',
-          payload: expect.objectContaining({
-            userId: 'u1',
-            deliveryId: 'deliv-1',
-          }),
-          status: 'PENDING',
-        }),
-      });
+      expect(claimed).toBe(true);
+      expect(mockTx.$executeRaw).toHaveBeenCalled();
+    });
+
+    it('returns false when no row was updated (competing lease active)', async () => {
+      mockTx.$executeRaw.mockResolvedValue(0);
+      const claimed = await repository.claim(
+        { userId: 'u1', tenantId: 't1' },
+        'deliv-1',
+        'lease-1',
+        new Date(),
+      );
+      expect(claimed).toBe(false);
+    });
+  });
+
+  describe('markSent', () => {
+    it('returns true when row was updated to SENT', async () => {
+      mockTx.$executeRaw.mockResolvedValue(1);
+      const res = await repository.markSent(
+        { userId: 'u1', tenantId: 't1' },
+        'deliv-1',
+        'lease-1',
+        new Date(),
+      );
+      expect(res).toBe(true);
+    });
+  });
+
+  describe('markSuppressed', () => {
+    it('returns true when row was updated to SUPPRESSED', async () => {
+      mockTx.$executeRaw.mockResolvedValue(1);
+      const res = await repository.markSuppressed(
+        { userId: 'u1', tenantId: 't1' },
+        'deliv-1',
+        'lease-1',
+        'SUPPRESSED',
+      );
+      expect(res).toBe(true);
+    });
+  });
+
+  describe('recordFailure', () => {
+    it('returns true when row was updated with failure count', async () => {
+      mockTx.$executeRaw.mockResolvedValue(1);
+      const res = await repository.recordFailure(
+        { userId: 'u1', tenantId: 't1' },
+        'deliv-1',
+        'lease-1',
+        'SMTP_ERROR',
+        false,
+      );
+      expect(res).toBe(true);
     });
   });
 });
