@@ -78,8 +78,8 @@ export class RegistrationService {
     // 4. Transaction: Verify Email Not Taken → Create Tenant → TenantSetting → Role fallback → User → UserRole
     const result = await this.prisma.$transaction(async (tx) => {
       // 4.0. Concurrency control & enforce 1 email = 1 workspace rule
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'reg:' + email.toLowerCase()}))`;
-      await tx.$queryRaw`SELECT set_config('app.login_email', ${email.toLowerCase()}, true)`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'reg:' + email.toLowerCase()}))`;
+      await tx.$executeRaw`SELECT set_config('app.login_email', ${email.toLowerCase()}, true)`;
       const existingUser = await tx.user.findFirst({
         where: {
           email: { equals: email, mode: 'insensitive' },
@@ -102,7 +102,7 @@ export class RegistrationService {
       });
 
       // Set PostgreSQL RLS context for subsequent table inserts
-      await tx.$queryRaw`SELECT set_config('app.current_tenant', ${tenant.id}, true)`;
+      await tx.$executeRaw`SELECT set_config('app.current_tenant', ${tenant.id}, true)`;
 
       // 4.2. Save phone and taxId to TenantSetting
       await tx.tenantSetting.createMany({

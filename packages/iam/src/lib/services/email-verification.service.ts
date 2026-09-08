@@ -38,7 +38,7 @@ export class EmailVerificationService {
 
     // Enforce 1 email = 1 workspace: check if email is already registered
     const existingUser = await this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT set_config('app.login_email', ${email}, true)`;
+      await tx.$executeRaw`SELECT set_config('app.login_email', ${email}, true)`;
       return tx.user.findFirst({
         where: {
           email: { equals: email, mode: 'insensitive' },

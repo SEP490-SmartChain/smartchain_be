@@ -2,9 +2,6 @@ import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 
-import { DbModule } from '@smartchain/db';
-
-import { IamModule } from './iam.module';
 import {
   EMAIL_VERIFICATION_QUEUE,
   EmailProcessor,
@@ -19,9 +16,7 @@ import { EmailService } from './services/email.service';
 @Module({
   imports: [
     ConfigModule,
-    DbModule,
     BullModule.registerQueue({ name: EMAIL_VERIFICATION_QUEUE }),
-    IamModule,
   ],
   providers: [EmailService, EmailProcessor],
   exports: [EmailService, EmailProcessor],

@@ -23,6 +23,7 @@ describe('EmailVerificationService', () => {
         .mockImplementation((fn: (tx: unknown) => unknown) =>
           fn({
             $queryRaw: jest.fn().mockResolvedValue([]),
+            $executeRaw: jest.fn().mockResolvedValue(1),
             user: {
               findFirst: jest.fn().mockResolvedValue(null),
             },
@@ -108,11 +109,13 @@ describe('EmailVerificationService', () => {
       async (callback: unknown) =>
         (
           callback as (tx: {
-            $queryRaw: jest.Mock;
+            $queryRaw?: jest.Mock;
+            $executeRaw: jest.Mock;
             user: { findFirst: jest.Mock };
           }) => Promise<unknown>
         )({
           $queryRaw: jest.fn().mockResolvedValue([]),
+          $executeRaw: jest.fn().mockResolvedValue(1),
           user: {
             findFirst: jest.fn().mockResolvedValue({ id: 'existing-id' }),
           },
