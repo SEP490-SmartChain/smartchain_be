@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import axios, { AxiosError } from 'axios';
 
 interface PasswordResetEnvelope {
@@ -16,6 +17,11 @@ interface PasswordResetEnvelope {
   };
 }
 
+const validOrigin =
+  process.env['AUTH_WEB_ORIGIN'] && process.env['AUTH_WEB_ORIGIN'].trim()
+    ? process.env['AUTH_WEB_ORIGIN'].trim()
+    : 'http://localhost:2324';
+
 describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
   const endpoint = '/api/v1/auth/password-reset-requests';
 
@@ -26,7 +32,7 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
       {
         headers: {
           'Content-Type': 'application/json',
-          Origin: 'http://localhost:3000',
+          Origin: validOrigin,
         },
       },
     );
@@ -50,7 +56,7 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
         {
           headers: {
             'Content-Type': 'application/json',
-            Origin: 'http://localhost:3000',
+            Origin: validOrigin,
           },
         },
       );
@@ -101,7 +107,7 @@ describe('POST /api/v1/auth/password-resets (E2E)', () => {
         {
           headers: {
             'Content-Type': 'application/json',
-            Origin: 'http://localhost:3000',
+            Origin: validOrigin,
           },
         },
       );
@@ -130,7 +136,7 @@ describe('POST /api/v1/auth/password-resets (E2E)', () => {
         {
           headers: {
             'Content-Type': 'application/json',
-            Origin: 'http://localhost:3000',
+            Origin: validOrigin,
           },
         },
       );
@@ -159,7 +165,7 @@ describe('POST /api/v1/auth/password-resets (E2E)', () => {
         {
           headers: {
             'Content-Type': 'application/json',
-            Origin: 'http://localhost:3000',
+            Origin: validOrigin,
           },
         },
       );

@@ -41,9 +41,12 @@ export function validatePasswordResetConfig(
   const isProdOrStaging = nodeEnv === 'production' || nodeEnv === 'staging';
 
   // 1. Secret
-  const secret = configService.get<string>('PASSWORD_RESET_SECRET');
+  let secret = configService.get<string>('PASSWORD_RESET_SECRET');
   if (!secret || typeof secret !== 'string') {
-    throw new Error('PASSWORD_RESET_SECRET is required.');
+    if (isProdOrStaging) {
+      throw new Error('PASSWORD_RESET_SECRET is required.');
+    }
+    secret = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
   }
   const isHex64 = /^[0-9a-fA-F]{64}$/.test(secret);
   if (!isHex64) {
@@ -55,7 +58,7 @@ export function validatePasswordResetConfig(
   // 2. Web Origin
   const webOrigin = configService.get<string>(
     'AUTH_WEB_ORIGIN',
-    'http://localhost:3000',
+    'http://localhost:2324',
   );
   let parsedUrl: URL;
   try {

@@ -60,14 +60,25 @@ describe('password-reset.config', () => {
       expect(result.smtp.requireTls).toBe(false);
     });
 
-    it('should fail fast if PASSWORD_RESET_SECRET is missing', () => {
+    it('should fail fast if PASSWORD_RESET_SECRET is missing in production', () => {
       const configService = createMockConfigService({
-        AUTH_WEB_ORIGIN: 'http://localhost:3000',
+        NODE_ENV: 'production',
+        AUTH_WEB_ORIGIN: 'https://app.example.com',
       });
 
       expect(() => validatePasswordResetConfig(configService)).toThrow(
         /PASSWORD_RESET_SECRET/,
       );
+    });
+
+    it('should fallback to development secret when PASSWORD_RESET_SECRET is missing in non-production', () => {
+      const configService = createMockConfigService({
+        NODE_ENV: 'development',
+        AUTH_WEB_ORIGIN: 'http://localhost:3000',
+      });
+
+      const result = validatePasswordResetConfig(configService);
+      expect(result.secret).toBe(validSecret);
     });
 
     it('should fail fast and not echo secret value if PASSWORD_RESET_SECRET is invalid length or non-hex', () => {
