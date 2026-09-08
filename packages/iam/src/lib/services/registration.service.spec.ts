@@ -17,7 +17,8 @@ const validDto: RegisterBusinessDto = {
 };
 
 type MockTx = {
-  $queryRaw: jest.Mock;
+  $queryRaw?: jest.Mock;
+  $executeRaw: jest.Mock;
   tenant: { create: jest.Mock };
   tenantSetting: { createMany: jest.Mock };
   role: { findUnique: jest.Mock; create: jest.Mock };
@@ -87,7 +88,7 @@ function setupSuccessfulTransaction(
   mockPrisma.$transaction.mockImplementation(
     async (callback: (tx: MockTx) => Promise<unknown>) =>
       callback({
-        $queryRaw: jest.fn().mockResolvedValue([]),
+        $executeRaw: jest.fn().mockResolvedValue(1),
         tenant: {
           create: jest.fn().mockImplementation(async ({ data }) => ({
             ...mockTenant,
@@ -216,7 +217,7 @@ describe('RegistrationService', () => {
     mockPrisma.$transaction.mockImplementation(
       async (callback: (tx: MockTx) => Promise<unknown>) =>
         callback({
-          $queryRaw: jest.fn().mockResolvedValue([]),
+          $executeRaw: jest.fn().mockResolvedValue(1),
           tenant: {
             create: jest
               .fn()
@@ -259,7 +260,7 @@ describe('RegistrationService', () => {
     mockPrisma.$transaction.mockImplementation(
       async (callback: (tx: MockTx) => Promise<unknown>) =>
         callback({
-          $queryRaw: jest.fn().mockResolvedValue([]),
+          $executeRaw: jest.fn().mockResolvedValue(1),
           tenant: {
             create: jest
               .fn()
@@ -297,7 +298,7 @@ describe('RegistrationService', () => {
     mockPrisma.$transaction.mockImplementation(
       async (callback: (tx: MockTx) => Promise<unknown>) =>
         callback({
-          $queryRaw: jest.fn().mockResolvedValue([]),
+          $executeRaw: jest.fn().mockResolvedValue(1),
           tenant: {
             create: jest
               .fn()
@@ -329,7 +330,7 @@ describe('RegistrationService', () => {
     mockPrisma.$transaction.mockImplementation(
       async (callback: (tx: MockTx) => Promise<unknown>) =>
         callback({
-          $queryRaw: jest.fn().mockResolvedValue([]),
+          $executeRaw: jest.fn().mockResolvedValue(1),
           tenant: { create: jest.fn() },
           tenantSetting: { createMany: jest.fn() },
           role: { findUnique: jest.fn(), create: jest.fn() },
