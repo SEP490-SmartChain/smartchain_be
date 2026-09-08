@@ -22,16 +22,12 @@ import { OtpStore } from './ports/otp-store.port';
 import { PasswordResetQueue } from './ports/password-reset-queue.port';
 import { PasswordResetRateLimiter } from './ports/password-reset-rate-limiter.port';
 import { TokenBlacklist } from './ports/token-blacklist.port';
-import {
-  EMAIL_VERIFICATION_QUEUE,
-  EmailProcessor,
-} from './processors/email.processor';
+import { EMAIL_VERIFICATION_QUEUE } from './processors/email.processor';
 import { AuthRepository } from './repositories/auth.repository';
 import { PasswordResetRepository } from './repositories/password-reset.repository';
 import { PrismaAuthRepository } from './repositories/prisma-auth.repository';
 import { PrismaPasswordResetRepository } from './repositories/prisma-password-reset.repository';
 import { EmailVerificationService } from './services/email-verification.service';
-import { EmailService } from './services/email.service';
 import { IamService } from './services/iam.service';
 import { PasswordResetRequestService } from './services/password-reset-request.service';
 import { RegistrationService } from './services/registration.service';
@@ -50,8 +46,6 @@ import { RegistrationService } from './services/registration.service';
     IamService,
     RegistrationService,
     EmailVerificationService,
-    EmailService,
-    EmailProcessor,
     PasswordResetRequestService,
     AuthClock,
     AuthTokens,
