@@ -75,36 +75,38 @@ BEGIN
     'notification_templates'
   ]
   LOOP
-    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON public.%I', table_name);
-    EXECUTE format('DROP POLICY IF EXISTS tenant_or_global_read ON public.%I', table_name);
-    EXECUTE format('DROP POLICY IF EXISTS tenant_owned_insert ON public.%I', table_name);
-    EXECUTE format('DROP POLICY IF EXISTS tenant_owned_update ON public.%I', table_name);
-    EXECUTE format('DROP POLICY IF EXISTS tenant_owned_delete ON public.%I', table_name);
+    IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = table_name) THEN
+      EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON public.%I', table_name);
+      EXECUTE format('DROP POLICY IF EXISTS tenant_or_global_read ON public.%I', table_name);
+      EXECUTE format('DROP POLICY IF EXISTS tenant_owned_insert ON public.%I', table_name);
+      EXECUTE format('DROP POLICY IF EXISTS tenant_owned_update ON public.%I', table_name);
+      EXECUTE format('DROP POLICY IF EXISTS tenant_owned_delete ON public.%I', table_name);
 
-    EXECUTE format($policy$
-      CREATE POLICY tenant_or_global_read ON public.%I
-        FOR SELECT
-        USING (
-          tenant_id IS NULL
-          OR tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid
-        )
-    $policy$, table_name);
-    EXECUTE format($policy$
-      CREATE POLICY tenant_owned_insert ON public.%I
-        FOR INSERT
-        WITH CHECK (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid)
-    $policy$, table_name);
-    EXECUTE format($policy$
-      CREATE POLICY tenant_owned_update ON public.%I
-        FOR UPDATE
-        USING (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid)
-        WITH CHECK (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid)
-    $policy$, table_name);
-    EXECUTE format($policy$
-      CREATE POLICY tenant_owned_delete ON public.%I
-        FOR DELETE
-        USING (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid)
-    $policy$, table_name);
+      EXECUTE format($policy$
+        CREATE POLICY tenant_or_global_read ON public.%I
+          FOR SELECT
+          USING (
+            tenant_id IS NULL
+            OR tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid
+          )
+      $policy$, table_name);
+      EXECUTE format($policy$
+        CREATE POLICY tenant_owned_insert ON public.%I
+          FOR INSERT
+          WITH CHECK (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid)
+      $policy$, table_name);
+      EXECUTE format($policy$
+        CREATE POLICY tenant_owned_update ON public.%I
+          FOR UPDATE
+          USING (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid)
+          WITH CHECK (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid)
+      $policy$, table_name);
+      EXECUTE format($policy$
+        CREATE POLICY tenant_owned_delete ON public.%I
+          FOR DELETE
+          USING (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid)
+      $policy$, table_name);
+    END IF;
   END LOOP;
 END
 $$;
