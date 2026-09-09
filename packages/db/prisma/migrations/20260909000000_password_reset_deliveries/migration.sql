@@ -1,6 +1,3 @@
--- Drop confirm lookup policy created in 20260908010000_reset_token_lookup_policy
-DROP POLICY IF EXISTS reset_token_lookup ON user_tokens;
-
 -- CreateEnum
 CREATE TYPE "PasswordResetDeliveryStatus" AS ENUM ('PENDING', 'SENDING', 'SENT', 'FAILED', 'SUPPRESSED');
 

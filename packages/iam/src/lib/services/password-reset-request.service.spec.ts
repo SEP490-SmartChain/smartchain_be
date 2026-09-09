@@ -30,6 +30,7 @@ describe('PasswordResetRequestService', () => {
       markSent: jest.fn(),
       markSuppressed: jest.fn(),
       recordFailure: jest.fn(),
+      getDeliveryState: jest.fn(),
     };
     queue = {
       enqueue: jest.fn().mockResolvedValue(undefined),

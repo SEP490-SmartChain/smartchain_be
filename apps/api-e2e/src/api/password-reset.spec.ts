@@ -1,5 +1,8 @@
 import 'dotenv/config';
+import * as net from 'node:net';
+import { randomUUID } from 'node:crypto';
 import axios, { AxiosError } from 'axios';
+import { PrismaClient } from '@prisma/client';
 
 interface PasswordResetEnvelope {
   success: boolean;
@@ -90,5 +93,178 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
       const error = err as AxiosError<PasswordResetEnvelope>;
       expect(error.response?.status).toBe(403);
     }
+  });
+
+  describe('Scenario 4: Full dispatch happy path (HTTP request -> worker -> SMTP fixture -> SENT)', () => {
+    const hasDatabase = Boolean(
+      process.env['DATABASE_URL'] && process.env['REDIS_URL'],
+    );
+
+    const itWithEnv = hasDatabase ? it : it.skip;
+
+    itWithEnv(
+      'dispatches email to active tenant and verifies password hash and sessions remain unchanged',
+      async () => {
+        const prisma = new PrismaClient({
+          datasources: { db: { url: process.env['DATABASE_URL'] } },
+        });
+
+        const tenantId = randomUUID();
+        const userId = randomUUID();
+        const email = `active-e2e-${userId.slice(0, 8)}@smartchain.vn`;
+        const initialPasswordHash =
+          '$argon2id$v=19$m=65536,t=3,p=4$original_e2e_password_hash_1234567890';
+
+        // 1. Seed active tenant and active user
+        await prisma.tenant.create({
+          data: {
+            id: tenantId,
+            name: 'E2E Tenant',
+            slug: `e2e-${tenantId.slice(0, 8)}`,
+            status: 'ACTIVE',
+          },
+        });
+
+        await prisma.user.create({
+          data: {
+            id: userId,
+            tenantId,
+            email,
+            passwordHash: initialPasswordHash,
+            fullName: 'E2E Active User',
+            status: 'ACTIVE',
+          },
+        });
+
+        // Seed an active session in refreshToken
+        const sessionId = randomUUID();
+        await prisma.refreshToken.create({
+          data: {
+            id: sessionId,
+            tokenHash: sessionId,
+            userId,
+            tenantId,
+            expiresAt: new Date(Date.now() + 86_400_000),
+          },
+        });
+
+        // 2. Snapshot user state before dispatch
+        const userBefore = await prisma.user.findUniqueOrThrow({
+          where: { id: userId },
+        });
+        const sessionsBefore = await prisma.refreshToken.findMany({
+          where: { userId },
+        });
+
+        // 3. Start local loopback SMTP server fixture to capture reset email
+        let capturedEmail = '';
+        let signalEmailReceived!: () => void;
+        const emailReceivedPromise = new Promise<void>((resolve) => {
+          signalEmailReceived = resolve;
+        });
+
+        const smtpServer = net.createServer((socket) => {
+          socket.setEncoding('utf8');
+          socket.write('220 127.0.0.1 ESMTP TestSmtp\r\n');
+          let inData = false;
+          socket.on('data', (chunk: string) => {
+            if (inData) {
+              capturedEmail += chunk;
+              if (chunk.includes('\r\n.\r\n') || chunk.endsWith('.\r\n')) {
+                inData = false;
+                socket.write('250 2.0.0 Ok: queued\r\n');
+                signalEmailReceived();
+              }
+            } else {
+              const upper = chunk.toUpperCase();
+              if (upper.startsWith('EHLO') || upper.startsWith('HELO')) {
+                socket.write('250-127.0.0.1\r\n250 HELP\r\n');
+              } else if (
+                upper.startsWith('MAIL FROM') ||
+                upper.startsWith('RCPT TO') ||
+                upper.startsWith('RSET')
+              ) {
+                socket.write('250 2.0.0 Ok\r\n');
+              } else if (upper.startsWith('DATA')) {
+                inData = true;
+                socket.write('354 End data with <CR><LF>.<CR><LF>\r\n');
+              } else if (upper.startsWith('QUIT')) {
+                socket.write('221 Bye\r\n');
+                socket.end();
+              } else {
+                socket.write('250 Ok\r\n');
+              }
+            }
+          });
+        });
+
+        await new Promise<number>((resolve) => {
+          smtpServer.listen(0, '127.0.0.1', () => {
+            const addr = smtpServer.address() as net.AddressInfo;
+            resolve(addr.port);
+          });
+        });
+
+        // 4. Send HTTP request
+        const res = await axios.post<PasswordResetEnvelope>(
+          endpoint,
+          { email },
+          {
+            headers: {
+              'Content-Type': 'application/json',
+              Origin: validOrigin,
+            },
+          },
+        );
+
+        expect(res.status).toBe(200);
+        expect(res.data.success).toBe(true);
+
+        try {
+          // Wait for worker to deliver and SMTP fixture to receive link (with deadline)
+          const timeoutPromise = new Promise((_, reject) =>
+            setTimeout(
+              () => reject(new Error('SMTP receipt timed out')),
+              15_000,
+            ),
+          );
+          await Promise.race([emailReceivedPromise, timeoutPromise]);
+
+          expect(capturedEmail).toContain('token=');
+
+          // Find the delivery record in DB
+          const delivery = await prisma.passwordResetDelivery.findFirst({
+            where: { tenantId },
+          });
+          expect(delivery).not.toBeNull();
+          expect(delivery?.status).toBe('SENT');
+
+          // 5. Invariant: password hash and sessions MUST NOT CHANGE
+          const userAfter = await prisma.user.findUniqueOrThrow({
+            where: { id: userId },
+          });
+          expect(userAfter.passwordHash).toBe(userBefore.passwordHash);
+          expect(userAfter.updatedAt).toEqual(userBefore.updatedAt);
+
+          const sessionsAfter = await prisma.refreshToken.findMany({
+            where: { userId },
+          });
+          expect(sessionsAfter).toHaveLength(sessionsBefore.length);
+          expect(sessionsAfter[0]?.id).toBe(sessionsBefore[0]?.id);
+        } finally {
+          // Clean up fixture and seeded data
+          smtpServer.close();
+          await prisma.passwordResetDelivery.deleteMany({
+            where: { tenantId },
+          });
+          await prisma.userToken.deleteMany({ where: { tenantId } });
+          await prisma.refreshToken.deleteMany({ where: { tenantId } });
+          await prisma.user.deleteMany({ where: { id: userId } });
+          await prisma.tenant.deleteMany({ where: { id: tenantId } });
+          await prisma.$disconnect();
+        }
+      },
+      25_000,
+    );
   });
 });

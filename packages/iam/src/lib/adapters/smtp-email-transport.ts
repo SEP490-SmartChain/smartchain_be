@@ -1,4 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import * as net from 'node:net';
+import * as tls from 'node:tls';
+import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 
@@ -60,6 +62,7 @@ export function isRetryableSmtpError(error: unknown): boolean {
     'ETIMED',
     'EDNS',
     'SMTP_TIMEOUT',
+    'EMAIL.TIMEOUT',
   ]);
 
   if (transientCodes.has(code)) {
@@ -74,19 +77,29 @@ export function isRetryableSmtpError(error: unknown): boolean {
   return false;
 }
 
-export function parseBoolean(value: unknown, defaultValue: boolean): boolean {
-  if (value === undefined || value === null || value === '') {
+export function parseBoolean(
+  value: unknown,
+  defaultValue: boolean,
+  varName = 'boolean variable',
+): boolean {
+  if (value === undefined || value === null) {
     return defaultValue;
   }
   if (typeof value === 'boolean') {
     return value;
+  }
+  if (typeof value === 'number') {
+    if (value === 1) return true;
+    if (value === 0) return false;
   }
   if (typeof value === 'string') {
     const trimmed = value.trim().toLowerCase();
     if (trimmed === 'true' || trimmed === '1') return true;
     if (trimmed === 'false' || trimmed === '0') return false;
   }
-  return defaultValue;
+  throw new Error(
+    `Invalid boolean value for ${varName}. Expected true/false or 1/0.`,
+  );
 }
 
 export function validateSmtpConfig(configService: ConfigService): SmtpConfig {
@@ -124,11 +137,16 @@ export function validateSmtpConfig(configService: ConfigService): SmtpConfig {
     );
   }
 
-  const secure = parseBoolean(configService.get('SMTP_SECURE'), false);
+  const secure = parseBoolean(
+    configService.get('SMTP_SECURE'),
+    false,
+    'SMTP_SECURE',
+  );
   const defaultRequireTls = isProdOrStaging;
   const requireTls = parseBoolean(
     configService.get('SMTP_REQUIRE_TLS'),
     defaultRequireTls,
+    'SMTP_REQUIRE_TLS',
   );
 
   if (isProdOrStaging && !requireTls && !secure) {
@@ -150,15 +168,25 @@ export function validateSmtpConfig(configService: ConfigService): SmtpConfig {
 
 @Injectable()
 export class SmtpEmailTransport {
-  private readonly logger = new Logger(SmtpEmailTransport.name);
   readonly config: SmtpConfig;
+  private testCa?: string | Buffer;
 
   constructor(configService: ConfigService) {
     this.config = validateSmtpConfig(configService);
   }
 
-  createTransporter(): nodemailer.Transporter {
-    return nodemailer.createTransport({
+  /** Internal test seam for integration testing with custom TLS CA fixtures */
+  setTestCa(ca: string | Buffer | undefined): void {
+    this.testCa = ca;
+  }
+
+  async sendMail(options: SendMailOptions, timeoutMs = 30000): Promise<void> {
+    let timer: NodeJS.Timeout | null = null;
+    let ownedSocket: net.Socket | null = null;
+    let aborted = false;
+    let settled = false;
+
+    const transporter = nodemailer.createTransport({
       host: this.config.host,
       port: this.config.port,
       secure: this.config.secure,
@@ -167,23 +195,112 @@ export class SmtpEmailTransport {
         this.config.user && this.config.pass
           ? { user: this.config.user, pass: this.config.pass }
           : undefined,
+      tls: {
+        rejectUnauthorized: true,
+        ...(this.testCa ? { ca: this.testCa } : {}),
+      },
       connectionTimeout: 10000,
       greetingTimeout: 10000,
       socketTimeout: 15000,
-    } as nodemailer.TransportOptions);
-  }
+      getSocket: (
+        opts: nodemailer.TransportOptions,
+        callback: (
+          err: Error | null,
+          res?: { connection: net.Socket; secured?: boolean } | boolean,
+        ) => void,
+      ) => {
+        if (aborted || settled) {
+          callback(new Error('Send operation already timed out or aborted.'));
+          return;
+        }
 
-  async sendMail(options: SendMailOptions, timeoutMs = 30000): Promise<void> {
-    const transporter = this.createTransporter();
-    let timer: NodeJS.Timeout | null = null;
+        try {
+          const socketHost =
+            (opts as { host?: string }).host || this.config.host;
+          const socketPort =
+            (opts as { port?: number }).port || this.config.port;
+
+          let sock: net.Socket;
+          if (this.config.secure) {
+            sock = tls.connect({
+              host: socketHost,
+              port: socketPort,
+              servername: socketHost,
+              rejectUnauthorized: true,
+              ...(this.testCa ? { ca: this.testCa } : {}),
+            });
+          } else {
+            sock = net.connect({
+              host: socketHost,
+              port: socketPort,
+            });
+          }
+
+          ownedSocket = sock;
+
+          if (aborted || settled) {
+            sock.destroy();
+            callback(new Error('Send operation already timed out or aborted.'));
+            return;
+          }
+
+          let callbackFired = false;
+          const onConnect = () => {
+            if (callbackFired) return;
+            callbackFired = true;
+            if (aborted || settled) {
+              sock.destroy();
+              callback(
+                new Error('Send operation already timed out or aborted.'),
+              );
+              return;
+            }
+            callback(null, {
+              connection: sock,
+              secured: this.config.secure,
+            });
+          };
+
+          const onError = (err: Error) => {
+            if (callbackFired) return;
+            callbackFired = true;
+            sock.destroy();
+            callback(err);
+          };
+
+          sock.once(
+            this.config.secure ? 'secureConnect' : 'connect',
+            onConnect,
+          );
+          sock.once('error', onError);
+        } catch (syncErr) {
+          callback(syncErr as Error);
+        }
+      },
+    } as nodemailer.TransportOptions);
 
     try {
       await new Promise<void>((resolve, reject) => {
-        let settled = false;
+        const settle = (fn: () => void) => {
+          if (settled) return;
+          settled = true;
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
+          fn();
+        };
 
         timer = setTimeout(() => {
-          if (!settled) {
-            settled = true;
+          settle(() => {
+            aborted = true;
+            if (ownedSocket) {
+              try {
+                ownedSocket.destroy();
+              } catch {
+                // ignore
+              }
+            }
             try {
               transporter.close();
             } catch {
@@ -192,60 +309,112 @@ export class SmtpEmailTransport {
             reject(
               new ApplicationError({
                 category: 'DEPENDENCY_UNAVAILABLE',
-                code: 'SMTP_TIMEOUT',
-                message: 'SMTP send operation timed out after 30 seconds.',
+                code: 'EMAIL.TIMEOUT',
+                message: `SMTP send operation timed out after ${timeoutMs / 1000} seconds.`,
                 messageKey: 'auth.emailSendFailed',
                 retryable: true,
               }),
             );
-          }
+          });
         }, timeoutMs);
 
-        transporter.sendMail(
-          {
-            from: this.config.from,
-            to: options.to,
-            subject: options.subject,
-            html: options.html,
-            text: options.text,
-            messageId: options.messageId,
-            headers: options.headers,
-          },
-          (err) => {
-            if (settled) return;
-            settled = true;
-            if (timer) clearTimeout(timer);
+        try {
+          transporter.sendMail(
+            {
+              from: this.config.from,
+              to: options.to,
+              subject: options.subject,
+              html: options.html,
+              text: options.text,
+              messageId: options.messageId,
+              headers: options.headers,
+            },
+            (err) => {
+              settle(() => {
+                try {
+                  transporter.close();
+                } catch {
+                  // ignore
+                }
+
+                if (err) {
+                  const isTimeout =
+                    aborted ||
+                    (isSmtpLikeError(err) &&
+                      (err.code === 'ETIMEDOUT' ||
+                        err.code === 'SMTP_TIMEOUT' ||
+                        err.code === 'EMAIL.TIMEOUT'));
+
+                  const code = isTimeout
+                    ? 'EMAIL.TIMEOUT'
+                    : 'EMAIL.SEND_FAILED';
+                  const retryable = isTimeout
+                    ? true
+                    : isRetryableSmtpError(err);
+
+                  reject(
+                    new ApplicationError({
+                      category: 'DEPENDENCY_UNAVAILABLE',
+                      code,
+                      message: isTimeout
+                        ? `SMTP send operation timed out after ${timeoutMs / 1000} seconds.`
+                        : 'Failed to send email via SMTP.',
+                      messageKey: 'auth.emailSendFailed',
+                      cause: err,
+                      retryable,
+                    }),
+                  );
+                } else {
+                  resolve();
+                }
+              });
+            },
+          );
+        } catch (syncErr) {
+          settle(() => {
+            aborted = true;
+            if (ownedSocket) {
+              try {
+                ownedSocket.destroy();
+              } catch {
+                // ignore
+              }
+            }
             try {
               transporter.close();
             } catch {
               // ignore
             }
-
-            if (err) {
-              const retryable = isRetryableSmtpError(err);
-              const code =
-                isSmtpLikeError(err) && typeof err.code === 'string'
-                  ? err.code
-                  : 'SMTP_SEND_FAILED';
-
-              reject(
-                new ApplicationError({
-                  category: 'DEPENDENCY_UNAVAILABLE',
-                  code,
-                  message: 'Failed to send email via SMTP.',
-                  messageKey: 'auth.emailSendFailed',
-                  cause: err,
-                  retryable,
-                }),
-              );
-            } else {
-              resolve();
-            }
-          },
-        );
+            reject(
+              new ApplicationError({
+                category: 'DEPENDENCY_UNAVAILABLE',
+                code: 'EMAIL.SEND_FAILED',
+                message: 'Failed to send email via SMTP.',
+                messageKey: 'auth.emailSendFailed',
+                cause: syncErr,
+                retryable: false,
+              }),
+            );
+          });
+        }
+      });
+    } catch (outerErr) {
+      if (outerErr instanceof ApplicationError) {
+        throw outerErr;
+      }
+      throw new ApplicationError({
+        category: 'DEPENDENCY_UNAVAILABLE',
+        code: 'EMAIL.SEND_FAILED',
+        message: 'Failed to send email via SMTP.',
+        messageKey: 'auth.emailSendFailed',
+        cause: outerErr,
+        retryable: false,
       });
     } finally {
-      if (timer) clearTimeout(timer);
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
     }
   }
 }

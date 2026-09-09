@@ -14,6 +14,7 @@ import {
   ApiErrorEnvelope,
   ApiOkEnvelope,
 } from '../common/openapi/api-envelope.decorator';
+import { getRequestId } from '../common/http/request-context';
 import { verifyAuthOrigin } from './verify-auth-origin';
 
 @ApiTags('auth')
@@ -48,12 +49,12 @@ export class PasswordResetController {
     );
     response.setHeader('Cache-Control', 'no-store');
 
-    const requestId = (request as { id?: string }).id ?? '';
+    const requestId = getRequestId(request);
 
     const peerIp = request.ip || request.socket.remoteAddress || '127.0.0.1';
 
     return this.service.requestPasswordReset(input, {
-      requestId: String(requestId),
+      requestId,
       peerIp,
     });
   }

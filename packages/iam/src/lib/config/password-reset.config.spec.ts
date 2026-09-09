@@ -39,15 +39,14 @@ describe('password-reset.config', () => {
       );
     });
 
-    it('should fallback to development secret when PASSWORD_RESET_SECRET is missing in development', () => {
+    it('should fail fast if PASSWORD_RESET_SECRET is missing even in development (no hardcoded fallback)', () => {
       const configService = createMockConfigService({
         NODE_ENV: 'development',
         AUTH_WEB_ORIGIN: 'http://localhost:2324',
       });
 
-      const result = validatePasswordResetConfig(configService);
-      expect(result.secret).toBe(
-        '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      expect(() => validatePasswordResetConfig(configService)).toThrow(
+        /PASSWORD_RESET_SECRET is required/,
       );
     });
 
@@ -127,6 +126,18 @@ describe('password-reset.config', () => {
         NODE_ENV: 'development',
         PASSWORD_RESET_SECRET: validSecret,
         AUTH_WEB_ORIGIN: 'http://evil.example.com',
+      });
+
+      expect(() => validatePasswordResetConfig(configService)).toThrow(
+        /AUTH_WEB_ORIGIN/,
+      );
+    });
+
+    it('should reject non-HTTP/HTTPS protocols like ftp://localhost even in development', () => {
+      const configService = createMockConfigService({
+        NODE_ENV: 'development',
+        PASSWORD_RESET_SECRET: validSecret,
+        AUTH_WEB_ORIGIN: 'ftp://localhost',
       });
 
       expect(() => validatePasswordResetConfig(configService)).toThrow(

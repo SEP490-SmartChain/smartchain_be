@@ -15,12 +15,9 @@ export function validatePasswordResetConfig(
   const isProdOrStaging = nodeEnv === 'production' || nodeEnv === 'staging';
 
   // 1. Secret
-  let secret = configService.get<string>('PASSWORD_RESET_SECRET');
+  const secret = configService.get<string>('PASSWORD_RESET_SECRET');
   if (!secret || typeof secret !== 'string') {
-    if (isProdOrStaging) {
-      throw new Error('PASSWORD_RESET_SECRET is required.');
-    }
-    secret = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    throw new Error('PASSWORD_RESET_SECRET is required.');
   }
 
   const isHex64 = /^[0-9a-fA-F]{64}$/.test(secret);
@@ -59,11 +56,12 @@ export function validatePasswordResetConfig(
       );
     }
   } else {
-    if (
-      parsedUrl.protocol !== 'https:' &&
-      parsedUrl.hostname !== 'localhost' &&
-      parsedUrl.hostname !== '127.0.0.1'
-    ) {
+    const isHttps = parsedUrl.protocol === 'https:';
+    const isHttpLocal =
+      parsedUrl.protocol === 'http:' &&
+      (parsedUrl.hostname === 'localhost' ||
+        parsedUrl.hostname === '127.0.0.1');
+    if (!isHttps && !isHttpLocal) {
       throw new Error(
         'AUTH_WEB_ORIGIN must use HTTPS or localhost/127.0.0.1 in non-production environments.',
       );

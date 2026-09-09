@@ -37,9 +37,30 @@ export interface ResetPreparation {
 }
 
 export type ResetPrepared =
-  | { readonly outcome: 'ready' }
+  | { readonly outcome: 'ready'; readonly expiresAt: Date }
   | { readonly outcome: 'suppressed' | 'sent' | 'failed' };
+
+export type ResetClaimResult =
+  | { readonly status: 'claimed'; readonly leaseId: string }
+  | { readonly status: 'busy'; readonly retryAfterMs: number }
+  | {
+      readonly status: 'terminal';
+      readonly deliveryStatus: 'SENT' | 'SUPPRESSED' | 'FAILED';
+    }
+  | { readonly status: 'conflict' };
+
+export type LoadRecipientResult =
+  | {
+      readonly status: 'ready';
+      readonly recipient: ResetRecipient;
+      readonly leaseRemainingMs: number;
+      readonly tokenRemainingMs: number;
+    }
+  | { readonly status: 'busy'; readonly retryAfterMs: number }
+  | { readonly status: 'suppressed' };
 
 export const PASSWORD_RESET_QUEUE = 'password-reset';
 export const PASSWORD_RESET_JOB = 'send-password-reset-link';
 export const PASSWORD_RESET_TTL_SECONDS = 900;
+export const PASSWORD_RESET_LEASE_SECONDS = 120;
+export const PASSWORD_RESET_SMTP_DEADLINE_MS = 30_000;

@@ -16,8 +16,11 @@ describe('PrismaPasswordResetRepository (Unit)', () => {
   let mockCrypto: Partial<PasswordResetCrypto>;
   let repository: PrismaPasswordResetRepository;
 
+  const dbNow = new Date('2026-09-08T10:00:05.000Z');
+
   const mockTx = {
     $executeRaw: jest.fn().mockResolvedValue(1),
+    $queryRaw: jest.fn(),
     user: {
       findMany: jest.fn(),
       findFirst: jest.fn(),
@@ -43,7 +46,26 @@ describe('PrismaPasswordResetRepository (Unit)', () => {
     };
     mockCrypto = {
       emailDigest: jest.fn((email) => `digest-${email.toLowerCase()}`),
+      issue: jest.fn(() => 'issued-token'),
+      hash: jest.fn(() => 'hash'),
     };
+    mockTx.$queryRaw.mockImplementation(
+      async (strings: TemplateStringsArray) => {
+        const sql = Array.isArray(strings)
+          ? strings.join(' ')
+          : String(strings);
+        if (
+          sql.includes('clock_timestamp() AS db_now') &&
+          !sql.includes('password_reset_deliveries')
+        ) {
+          return [{ db_now: dbNow }];
+        }
+        if (sql.includes('FOR UPDATE')) {
+          return [{ id: 'deliv-1' }];
+        }
+        return [];
+      },
+    );
     repository = new PrismaPasswordResetRepository(
       mockDb as unknown as PrismaService,
       mockCrypto as PasswordResetCrypto,
@@ -79,6 +101,27 @@ describe('PrismaPasswordResetRepository (Unit)', () => {
       const target = await repository.findTarget('ambiguous@example.com');
       expect(target).toBeNull();
     });
+
+    it('wraps Prisma transient errors in ApplicationError with code AUTH.PASSWORD_RESET_UNAVAILABLE', async () => {
+      mockDb.$transaction.mockRejectedValueOnce({ code: 'P1001' });
+      await expect(
+        repository.findTarget('err@example.com'),
+      ).rejects.toMatchObject({
+        code: 'AUTH.PASSWORD_RESET_UNAVAILABLE',
+        retryable: true,
+      });
+    });
+
+    it('passes through Prisma non-transient schema/constraint errors without wrapping as unavailable', async () => {
+      const constraintErr = {
+        code: 'P2002',
+        message: 'Unique constraint failed',
+      };
+      mockDb.$transaction.mockRejectedValueOnce(constraintErr);
+      await expect(repository.findTarget('err@example.com')).rejects.toBe(
+        constraintErr,
+      );
+    });
   });
 
   describe('prepare', () => {
@@ -96,11 +139,14 @@ describe('PrismaPasswordResetRepository (Unit)', () => {
       target: owner,
     };
 
+    const requestedAtMs = Date.parse(command.requestedAt);
+    const expectedExpiresAt = new Date(requestedAtMs + 900_000);
+
     const input: ResetPreparation = {
       command,
       tokenHash: 'token-hash-hex',
-      expiresAt: new Date(Date.now() + 900000),
-      now: new Date(),
+      expiresAt: expectedExpiresAt,
+      now: new Date('2026-09-08T10:00:05.000Z'),
     };
 
     it('should create token and delivery record when neither exists and user is active', async () => {
@@ -132,6 +178,7 @@ describe('PrismaPasswordResetRepository (Unit)', () => {
         id: 'delivery-uuid',
         userId: 'user-123',
         tokenHash: 'token-hash-hex',
+        expiresAt: expectedExpiresAt,
       });
       mockTx.passwordResetDelivery.findFirst.mockResolvedValue({
         id: 'delivery-uuid',
@@ -142,11 +189,48 @@ describe('PrismaPasswordResetRepository (Unit)', () => {
       expect(res.outcome).toBe('sent');
     });
 
+    it('should return ready with expiresAt when delivery is PENDING', async () => {
+      mockTx.userToken.findFirst.mockResolvedValue({
+        id: 'delivery-uuid',
+        userId: 'user-123',
+        tokenHash: 'token-hash-hex',
+        expiresAt: expectedExpiresAt,
+      });
+      mockTx.passwordResetDelivery.findFirst.mockResolvedValue({
+        id: 'delivery-uuid',
+        status: 'PENDING',
+      });
+
+      const res = await repository.prepare(input);
+      expect(res.outcome).toBe('ready');
+      if (res.outcome === 'ready') {
+        expect(res.expiresAt).toEqual(expectedExpiresAt);
+      }
+    });
+
     it('should throw state conflict on owner or hash mismatch', async () => {
       mockTx.userToken.findFirst.mockResolvedValue({
         id: 'delivery-uuid',
         userId: 'user-diff',
         tokenHash: 'token-hash-hex',
+        expiresAt: expectedExpiresAt,
+      });
+      mockTx.passwordResetDelivery.findFirst.mockResolvedValue({
+        id: 'delivery-uuid',
+        status: 'PENDING',
+      });
+
+      await expect(repository.prepare(input)).rejects.toMatchObject({
+        code: 'AUTH.PASSWORD_RESET_STATE_CONFLICT',
+      });
+    });
+
+    it('should throw state conflict on expiresAt mismatch', async () => {
+      mockTx.userToken.findFirst.mockResolvedValue({
+        id: 'delivery-uuid',
+        userId: 'user-123',
+        tokenHash: 'token-hash-hex',
+        expiresAt: new Date(expectedExpiresAt.getTime() + 60_000), // mismatched expiry
       });
       mockTx.passwordResetDelivery.findFirst.mockResolvedValue({
         id: 'delivery-uuid',
@@ -163,6 +247,7 @@ describe('PrismaPasswordResetRepository (Unit)', () => {
         id: 'delivery-uuid',
         userId: 'user-123',
         tokenHash: 'token-hash-hex',
+        expiresAt: expectedExpiresAt,
       });
       mockTx.passwordResetDelivery.findFirst.mockResolvedValue(null);
 
@@ -173,27 +258,196 @@ describe('PrismaPasswordResetRepository (Unit)', () => {
   });
 
   describe('claim', () => {
-    it('returns true when atomic update matches exactly one row', async () => {
-      mockTx.$executeRaw.mockResolvedValue(1);
-      const claimed = await repository.claim(
-        { userId: 'u1', tenantId: 't1' },
-        'deliv-1',
-        'lease-1',
-        new Date(),
+    const owner: ResetOwner = { userId: 'u1', tenantId: 't1' };
+    const tokenExpiresAt = new Date('2026-09-08T10:15:00.000Z');
+
+    it('returns claimed when row is pending and atomic update succeeds', async () => {
+      mockTx.$queryRaw.mockImplementation(
+        async (strings: TemplateStringsArray) => {
+          const sql = Array.isArray(strings)
+            ? strings.join(' ')
+            : String(strings);
+          if (sql.includes('FOR UPDATE')) {
+            return [{ id: 'deliv-1' }];
+          }
+          return [
+            {
+              delivery_id: 'deliv-1',
+              delivery_status: 'PENDING',
+              delivery_lease_id: null,
+              delivery_lease_expires_at: null,
+              db_now: dbNow,
+              token_expires_at: tokenExpiresAt,
+              token_used_at: null,
+              token_user_id: 'u1',
+            },
+          ];
+        },
       );
-      expect(claimed).toBe(true);
-      expect(mockTx.$executeRaw).toHaveBeenCalled();
+      mockTx.$executeRaw.mockResolvedValue(1);
+
+      const res = await repository.claim(owner, 'deliv-1', 'lease-1');
+      expect(res).toEqual({ status: 'claimed', leaseId: 'lease-1' });
     });
 
-    it('returns false when no row was updated (competing lease active)', async () => {
-      mockTx.$executeRaw.mockResolvedValue(0);
-      const claimed = await repository.claim(
-        { userId: 'u1', tenantId: 't1' },
-        'deliv-1',
-        'lease-1',
-        new Date(),
+    it('returns busy when live lease is active', async () => {
+      const liveLeaseExpiresAt = new Date(dbNow.getTime() + 45_000);
+      mockTx.$queryRaw.mockImplementation(
+        async (strings: TemplateStringsArray) => {
+          const sql = Array.isArray(strings)
+            ? strings.join(' ')
+            : String(strings);
+          if (sql.includes('FOR UPDATE')) {
+            return [{ id: 'deliv-1' }];
+          }
+          return [
+            {
+              delivery_id: 'deliv-1',
+              delivery_status: 'SENDING',
+              delivery_lease_id: 'other-lease',
+              delivery_lease_expires_at: liveLeaseExpiresAt,
+              db_now: dbNow,
+              token_expires_at: tokenExpiresAt,
+              token_used_at: null,
+              token_user_id: 'u1',
+            },
+          ];
+        },
       );
-      expect(claimed).toBe(false);
+
+      const res = await repository.claim(owner, 'deliv-1', 'lease-1');
+      expect(res).toEqual({ status: 'busy', retryAfterMs: 45_000 });
+    });
+
+    it('returns terminal when delivery is already SENT', async () => {
+      mockTx.$queryRaw.mockImplementation(
+        async (strings: TemplateStringsArray) => {
+          const sql = Array.isArray(strings)
+            ? strings.join(' ')
+            : String(strings);
+          if (sql.includes('FOR UPDATE')) {
+            return [{ id: 'deliv-1' }];
+          }
+          return [
+            {
+              delivery_id: 'deliv-1',
+              delivery_status: 'SENT',
+              delivery_lease_id: null,
+              delivery_lease_expires_at: null,
+              db_now: dbNow,
+              token_expires_at: tokenExpiresAt,
+              token_used_at: null,
+              token_user_id: 'u1',
+            },
+          ];
+        },
+      );
+
+      const res = await repository.claim(owner, 'deliv-1', 'lease-1');
+      expect(res).toEqual({ status: 'terminal', deliveryStatus: 'SENT' });
+    });
+
+    it('returns conflict when row not found', async () => {
+      mockTx.$queryRaw.mockResolvedValue([]);
+      const res = await repository.claim(owner, 'deliv-1', 'lease-1');
+      expect(res).toEqual({ status: 'conflict' });
+    });
+  });
+
+  describe('loadReadyRecipient', () => {
+    const owner: ResetOwner = { userId: 'u1', tenantId: 't1' };
+    const command: ResetCommand & { readonly target: ResetOwner } = {
+      version: 1,
+      deliveryId: 'deliv-1',
+      requestId: 'req-1',
+      requestedAt: '2026-09-08T12:00:00.000Z',
+      selectorDigest: 'digest-user@example.com',
+      target: owner,
+    };
+    const testNow = new Date('2026-09-08T12:00:05.000Z');
+    const tokenExpiresAt = new Date('2026-09-08T12:15:00.000Z');
+    const leaseExpiresAt = new Date('2026-09-08T12:02:00.000Z');
+
+    it('returns ready with recipient, leaseRemainingMs and tokenRemainingMs when valid lease and user active', async () => {
+      mockTx.$queryRaw.mockResolvedValue([
+        {
+          delivery_status: 'SENDING',
+          delivery_lease_id: 'lease-1',
+          delivery_lease_expires_at: leaseExpiresAt,
+          db_now: testNow,
+          token_expires_at: tokenExpiresAt,
+          token_used_at: null,
+          token_hash: 'hash',
+          user_status: 'ACTIVE',
+          user_email: 'user@example.com',
+          user_deleted_at: null,
+          tenant_status: 'ACTIVE',
+          tenant_deleted_at: null,
+        },
+      ]);
+
+      const res = await repository.loadReadyRecipient(command, 'lease-1');
+      expect(res).toEqual({
+        status: 'ready',
+        recipient: {
+          userId: 'u1',
+          tenantId: 't1',
+          email: 'user@example.com',
+        },
+        leaseRemainingMs: leaseExpiresAt.getTime() - testNow.getTime(),
+        tokenRemainingMs: tokenExpiresAt.getTime() - testNow.getTime(),
+      });
+    });
+
+    it('returns busy when remaining lease is less than 30s', async () => {
+      const shortLease = new Date(testNow.getTime() + 20_000); // 20s remaining (< 30s)
+      mockTx.$queryRaw.mockResolvedValue([
+        {
+          delivery_status: 'SENDING',
+          delivery_lease_id: 'lease-1',
+          delivery_lease_expires_at: shortLease,
+          db_now: testNow,
+          token_expires_at: tokenExpiresAt,
+          token_used_at: null,
+          token_hash: 'hash',
+          user_status: 'ACTIVE',
+          user_email: 'user@example.com',
+          user_deleted_at: null,
+          tenant_status: 'ACTIVE',
+          tenant_deleted_at: null,
+        },
+      ]);
+
+      const res = await repository.loadReadyRecipient(command, 'lease-1');
+      expect(res).toEqual({
+        status: 'busy',
+        retryAfterMs: 20_000,
+      });
+    });
+
+    it('throws state conflict when leaseId does not match', async () => {
+      mockTx.$queryRaw.mockResolvedValue([
+        {
+          delivery_status: 'SENDING',
+          delivery_lease_id: 'different-lease',
+          delivery_lease_expires_at: leaseExpiresAt,
+          db_now: testNow,
+          token_expires_at: tokenExpiresAt,
+          token_used_at: null,
+          token_hash: 'hash',
+          user_status: 'ACTIVE',
+          user_email: 'user@example.com',
+          user_deleted_at: null,
+          tenant_status: 'ACTIVE',
+          tenant_deleted_at: null,
+        },
+      ]);
+
+      await expect(
+        repository.loadReadyRecipient(command, 'lease-1'),
+      ).rejects.toMatchObject({
+        code: 'AUTH.PASSWORD_RESET_STATE_CONFLICT',
+      });
     });
   });
 
@@ -204,7 +458,6 @@ describe('PrismaPasswordResetRepository (Unit)', () => {
         { userId: 'u1', tenantId: 't1' },
         'deliv-1',
         'lease-1',
-        new Date(),
       );
       expect(res).toBe(true);
     });
@@ -234,6 +487,21 @@ describe('PrismaPasswordResetRepository (Unit)', () => {
         false,
       );
       expect(res).toBe(true);
+    });
+  });
+
+  describe('getDeliveryState', () => {
+    it('returns delivery status and leaseId', async () => {
+      mockTx.passwordResetDelivery.findFirst.mockResolvedValue({
+        status: 'SENT',
+        leaseId: null,
+      });
+
+      const res = await repository.getDeliveryState(
+        { userId: 'u1', tenantId: 't1' },
+        'deliv-1',
+      );
+      expect(res).toEqual({ status: 'SENT', leaseId: null });
     });
   });
 });

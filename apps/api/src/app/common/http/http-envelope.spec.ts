@@ -17,7 +17,7 @@ import {
 
 import { I18nMessageService } from '../i18n/i18n-message.service';
 import { HttpExceptionFilter } from './http-exception.filter';
-import type { HttpRequestContext } from './request-context';
+import { getRequestId, type HttpRequestContext } from './request-context';
 import { RAW_RESPONSE_METADATA } from './raw-response.decorator';
 import { TransformInterceptor } from './transform.interceptor';
 
@@ -246,5 +246,45 @@ describe('HttpExceptionFilter', () => {
       statusCode: 500,
     });
     expect(JSON.stringify(body)).not.toContain('database password');
+  });
+});
+
+describe('getRequestId', () => {
+  it('returns request.id when already present and does not overwrite', () => {
+    const request: HttpRequestContext = {
+      id: 'existing-id-123',
+      method: 'GET',
+      url: '/test',
+      headers: { 'x-request-id': 'different-header-id' },
+    };
+    expect(getRequestId(request)).toBe('existing-id-123');
+    expect(request.id).toBe('existing-id-123');
+  });
+
+  it('uses valid x-request-id header and caches to request.id', () => {
+    const request: HttpRequestContext = {
+      method: 'GET',
+      url: '/test',
+      headers: { 'x-request-id': 'custom-req-id-456' },
+    };
+    const resolved = getRequestId(request);
+    expect(resolved).toBe('custom-req-id-456');
+    expect(request.id).toBe('custom-req-id-456');
+  });
+
+  it('generates random UUID and caches to request.id when header is missing or malformed', () => {
+    const request: HttpRequestContext = {
+      method: 'GET',
+      url: '/test',
+      headers: { 'x-request-id': 'invalid\r\nid' },
+    };
+    const resolved = getRequestId(request);
+    expect(resolved).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    );
+    expect(request.id).toBe(resolved);
+
+    // Repeated call returns identical cached id
+    expect(getRequestId(request)).toBe(resolved);
   });
 });

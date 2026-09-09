@@ -57,6 +57,5 @@ import { PasswordResetDeliveryService } from './services/password-reset-delivery
     PasswordResetDeliveryService,
     PasswordResetProcessor,
   ],
-  exports: [EmailService, EmailProcessor],
 })
 export class IamWorkerModule {}

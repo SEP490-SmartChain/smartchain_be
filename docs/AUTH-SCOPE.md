@@ -54,4 +54,4 @@ Acceptance scenarios:
   - On error, transitions to `FAILED`, increments `failures`, and records `lastError`.
 - If email is unknown, deleted, locked, platform-only, or belongs to a suspended tenant, generic 200 is still returned; no email is sent.
 - Rate limiting: 20 req/15 min per IP (429), 1 req/60s cooldown per email, 5 req/1 hour per email (suppressed silently).
-- No plaintext token or email/IP digests stored in database or logs. Link passes deterministic token (`v1.<tokenId>.<signature>`) in URL fragment (`#token=...`). Token secret is configured via `AUTH_RESET_TOKEN_SECRET`.
+- No plaintext token or email/IP digests stored in database or logs. Link passes deterministic token (`<deliveryId>.<mac>`) in URL fragment (`#token=...`). Token secret is configured via `PASSWORD_RESET_SECRET`.

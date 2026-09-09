@@ -1,9 +1,10 @@
 import type {
+  LoadRecipientResult,
+  ResetClaimResult,
   ResetCommand,
   ResetOwner,
   ResetPreparation,
   ResetPrepared,
-  ResetRecipient,
 } from '../domain/password-reset.types';
 
 export abstract class PasswordResetRepository {
@@ -11,19 +12,17 @@ export abstract class PasswordResetRepository {
   abstract prepare(input: ResetPreparation): Promise<ResetPrepared>;
   abstract loadReadyRecipient(
     command: ResetCommand & { readonly target: ResetOwner },
-    now: Date,
-  ): Promise<ResetRecipient | null>;
+    leaseId: string,
+  ): Promise<LoadRecipientResult>;
   abstract claim(
     owner: ResetOwner,
     deliveryId: string,
     leaseId: string,
-    now: Date,
-  ): Promise<boolean>;
+  ): Promise<ResetClaimResult>;
   abstract markSent(
     owner: ResetOwner,
     deliveryId: string,
     leaseId: string,
-    now: Date,
   ): Promise<boolean>;
   abstract markSuppressed(
     owner: ResetOwner,
@@ -38,4 +37,8 @@ export abstract class PasswordResetRepository {
     code: string,
     isFinal: boolean,
   ): Promise<boolean>;
+  abstract getDeliveryState(
+    owner: ResetOwner,
+    deliveryId: string,
+  ): Promise<{ status: string; leaseId: string | null } | null>;
 }

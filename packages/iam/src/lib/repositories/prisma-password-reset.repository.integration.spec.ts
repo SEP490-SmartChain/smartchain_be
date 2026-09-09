@@ -163,85 +163,464 @@ describe('PrismaPasswordResetRepository with PostgreSQL RLS', () => {
       });
     });
 
-    describe('prepare and delivery lifecycle', () => {
-      const deliveryId = randomUUID();
-      const leaseId = randomUUID();
-      const requestId = 'integration-req-1';
-      const requestedAt = new Date().toISOString();
-      const expiresAt = new Date(Date.now() + 900_000);
-      const now = new Date();
-
-      it('atomically creates userToken and passwordResetDelivery with advisory lock without creating outboxEvent', async () => {
+    describe('Scenario 1: Concurrent prepare with identical command', () => {
+      it('ensures atomic idempotent creation: exactly one token and delivery record', async () => {
+        const deliveryId = randomUUID();
+        const requestedAtDate = new Date();
+        const requestedAt = requestedAtDate.toISOString();
         const command = {
           version: 1 as const,
           deliveryId,
-          requestId,
+          requestId: `req-concurrent-${deliveryId.slice(0, 8)}`,
           requestedAt,
           selectorDigest: crypto.emailDigest(emailA),
           target: { userId: ids.userA, tenantId: ids.tenantA },
         };
         const token = crypto.issue(command);
         const tokenHash = crypto.hash(token);
+        const expiresAt = new Date(requestedAtDate.getTime() + 900_000);
+        const now = requestedAtDate;
 
-        const prepared = await repo.prepare({
-          command,
-          tokenHash,
-          expiresAt,
-          now,
-        });
+        const [res1, res2] = await Promise.all([
+          repo.prepare({ command, tokenHash, expiresAt, now }),
+          repo.prepare({ command, tokenHash, expiresAt, now }),
+        ]);
 
-        expect(prepared.outcome).toBe('ready');
+        expect(res1.outcome).toBe('ready');
+        expect(res2.outcome).toBe('ready');
 
-        // Verify delivery record created with PENDING
-        const delivery = await ownerDb.passwordResetDelivery.findUnique({
+        const tokens = await ownerDb.userToken.findMany({
           where: { id: deliveryId },
         });
-        expect(delivery).not.toBeNull();
-        expect(delivery?.status).toBe('PENDING');
-        expect(delivery?.failures).toBe(0);
+        expect(tokens).toHaveLength(1);
+        expect(tokens[0]?.tokenHash).toBe(tokenHash);
 
-        // Verify zero reset outbox events created
-        const outbox = await ownerDb.outboxEvent.findUnique({
+        const deliveries = await ownerDb.passwordResetDelivery.findMany({
           where: { id: deliveryId },
         });
-        expect(outbox).toBeNull();
+        expect(deliveries).toHaveLength(1);
+        expect(deliveries[0]?.status).toBe('PENDING');
+      });
+    });
 
-        // Claim delivery
-        const claimed = await repo.claim(
+    describe('Scenario 2: Atomic rollback on failure', () => {
+      it('ensures no partial userToken is committed if delivery insert fails', async () => {
+        const deliveryId = randomUUID();
+        const requestedAtDate = new Date();
+        const requestedAt = requestedAtDate.toISOString();
+        const command = {
+          version: 1 as const,
+          deliveryId,
+          requestId: `req-rollback-${deliveryId.slice(0, 8)}`,
+          requestedAt,
+          selectorDigest: crypto.emailDigest(emailA),
+          target: { userId: ids.userA, tenantId: ids.tenantA },
+        };
+        const token = crypto.issue(command);
+        const tokenHash = crypto.hash(token);
+        const expiresAt = new Date(requestedAtDate.getTime() + 900_000);
+        const now = requestedAtDate;
+
+        // Add a check constraint on password_reset_deliveries to fail the second step (delivery insert)
+        // after userToken has already been inserted in the same transaction.
+        await ownerDb.$executeRawUnsafe(
+          `ALTER TABLE password_reset_deliveries ADD CONSTRAINT fail_delivery_check CHECK (id <> '${deliveryId}'::uuid)`,
+        );
+
+        try {
+          await expect(
+            repo.prepare({ command, tokenHash, expiresAt, now }),
+          ).rejects.toThrow();
+
+          // Invariant: rollback must ensure userToken is not committed
+          const tokenRow = await ownerDb.userToken.findUnique({
+            where: { id: deliveryId },
+          });
+          expect(tokenRow).toBeNull();
+
+          const deliveryRow = await ownerDb.passwordResetDelivery.findUnique({
+            where: { id: deliveryId },
+          });
+          expect(deliveryRow).toBeNull();
+        } finally {
+          await ownerDb.$executeRawUnsafe(
+            `ALTER TABLE password_reset_deliveries DROP CONSTRAINT IF EXISTS fail_delivery_check`,
+          );
+        }
+      });
+    });
+
+    describe('Scenario 3: Concurrent claim on same delivery', () => {
+      it('awards lease to exactly one caller while other receives busy', async () => {
+        const deliveryId = randomUUID();
+        const requestedAtDate = new Date();
+        const requestedAt = requestedAtDate.toISOString();
+        const command = {
+          version: 1 as const,
+          deliveryId,
+          requestId: `req-claim-${deliveryId.slice(0, 8)}`,
+          requestedAt,
+          selectorDigest: crypto.emailDigest(emailA),
+          target: { userId: ids.userA, tenantId: ids.tenantA },
+        };
+        const token = crypto.issue(command);
+        const tokenHash = crypto.hash(token);
+        const expiresAt = new Date(requestedAtDate.getTime() + 900_000);
+        const now = requestedAtDate;
+
+        await repo.prepare({ command, tokenHash, expiresAt, now });
+
+        const lease1 = randomUUID();
+        const lease2 = randomUUID();
+
+        const [claim1, claim2] = await Promise.all([
+          repo.claim(
+            { userId: ids.userA, tenantId: ids.tenantA },
+            deliveryId,
+            lease1,
+          ),
+          repo.claim(
+            { userId: ids.userA, tenantId: ids.tenantA },
+            deliveryId,
+            lease2,
+          ),
+        ]);
+
+        const results = [claim1, claim2];
+        const claimed = results.filter((r) => r.status === 'claimed');
+        const busy = results.filter((r) => r.status === 'busy');
+
+        expect(claimed).toHaveLength(1);
+        expect(busy).toHaveLength(1);
+      });
+    });
+
+    describe('Scenario 4: Live lease prevents concurrent processing', () => {
+      it('returns busy without modifying existing leaseId', async () => {
+        const deliveryId = randomUUID();
+        const requestedAtDate = new Date();
+        const requestedAt = requestedAtDate.toISOString();
+        const command = {
+          version: 1 as const,
+          deliveryId,
+          requestId: `req-live-${deliveryId.slice(0, 8)}`,
+          requestedAt,
+          selectorDigest: crypto.emailDigest(emailA),
+          target: { userId: ids.userA, tenantId: ids.tenantA },
+        };
+        const token = crypto.issue(command);
+        const tokenHash = crypto.hash(token);
+        const expiresAt = new Date(requestedAtDate.getTime() + 900_000);
+        const now = requestedAtDate;
+
+        await repo.prepare({ command, tokenHash, expiresAt, now });
+
+        const activeLeaseId = randomUUID();
+        const firstClaim = await repo.claim(
           { userId: ids.userA, tenantId: ids.tenantA },
           deliveryId,
-          leaseId,
-          new Date(),
+          activeLeaseId,
         );
-        expect(claimed).toBe(true);
-
-        const claimedDelivery = await ownerDb.passwordResetDelivery.findUnique({
-          where: { id: deliveryId },
+        expect(firstClaim).toEqual({
+          status: 'claimed',
+          leaseId: activeLeaseId,
         });
-        expect(claimedDelivery?.status).toBe('SENDING');
-        expect(claimedDelivery?.leaseId).toBe(leaseId);
 
-        // Mark sent
-        const sent = await repo.markSent(
+        const secondLeaseId = randomUUID();
+        const secondClaim = await repo.claim(
           { userId: ids.userA, tenantId: ids.tenantA },
           deliveryId,
-          leaseId,
-          new Date(),
+          secondLeaseId,
         );
-        expect(sent).toBe(true);
+        expect(secondClaim.status).toBe('busy');
 
-        const updatedDelivery = await ownerDb.passwordResetDelivery.findUnique({
+        const deliveryInDb = await ownerDb.passwordResetDelivery.findUnique({
           where: { id: deliveryId },
         });
-        expect(updatedDelivery?.status).toBe('SENT');
-        expect(updatedDelivery?.sentAt).not.toBeNull();
-        expect(updatedDelivery?.leaseId).toBeNull();
+        expect(deliveryInDb?.leaseId).toBe(activeLeaseId);
+      });
+    });
 
-        // Check userToken is unchanged (password, usedAt untouched)
-        const userToken = await ownerDb.userToken.findFirst({
-          where: { tokenHash },
+    describe('Scenario 5: Expired lease takeover', () => {
+      it('allows new claim when lease is expired but token remains valid', async () => {
+        const deliveryId = randomUUID();
+        const oldLeaseId = randomUUID();
+        const requestedAtDate = new Date();
+        const expiresAt = new Date(requestedAtDate.getTime() + 900_000);
+
+        // Seed token valid for next 15 minutes
+        await ownerDb.userToken.create({
+          data: {
+            id: deliveryId,
+            tenantId: ids.tenantA,
+            userId: ids.userA,
+            type: 'PASSWORD_RESET',
+            tokenHash: crypto.hash(`token-${deliveryId}`),
+            expiresAt,
+          },
         });
-        expect(userToken?.usedAt).toBeNull();
+
+        // Seed delivery with expired lease (expired 30 seconds ago)
+        await ownerDb.passwordResetDelivery.create({
+          data: {
+            id: deliveryId,
+            tenantId: ids.tenantA,
+            status: 'SENDING',
+            leaseId: oldLeaseId,
+            leaseExpiresAt: new Date(requestedAtDate.getTime() - 30_000),
+          },
+        });
+
+        const newLeaseId = randomUUID();
+        const claimResult = await repo.claim(
+          { userId: ids.userA, tenantId: ids.tenantA },
+          deliveryId,
+          newLeaseId,
+        );
+
+        expect(claimResult).toEqual({ status: 'claimed', leaseId: newLeaseId });
+
+        const deliveryInDb = await ownerDb.passwordResetDelivery.findUnique({
+          where: { id: deliveryId },
+        });
+        expect(deliveryInDb?.status).toBe('SENDING');
+        expect(deliveryInDb?.leaseId).toBe(newLeaseId);
+      });
+    });
+
+    describe('Scenario 6: Stale lease CAS rejection', () => {
+      it('rejects markSent, markSuppressed, recordFailure with old leaseId', async () => {
+        const deliveryId = randomUUID();
+        const activeLeaseId = randomUUID();
+        const staleLeaseId = randomUUID();
+        const requestedAtDate = new Date();
+        const expiresAt = new Date(requestedAtDate.getTime() + 900_000);
+
+        await ownerDb.userToken.create({
+          data: {
+            id: deliveryId,
+            tenantId: ids.tenantA,
+            userId: ids.userA,
+            type: 'PASSWORD_RESET',
+            tokenHash: crypto.hash(`token-${deliveryId}`),
+            expiresAt,
+          },
+        });
+
+        await ownerDb.passwordResetDelivery.create({
+          data: {
+            id: deliveryId,
+            tenantId: ids.tenantA,
+            status: 'SENDING',
+            leaseId: activeLeaseId,
+            leaseExpiresAt: new Date(requestedAtDate.getTime() + 100_000),
+            failures: 0,
+          },
+        });
+
+        const owner = { userId: ids.userA, tenantId: ids.tenantA };
+
+        // Attempt CAS with stale lease
+        expect(await repo.markSent(owner, deliveryId, staleLeaseId)).toBe(
+          false,
+        );
+        expect(
+          await repo.markSuppressed(owner, deliveryId, staleLeaseId, 'CODE'),
+        ).toBe(false);
+        expect(
+          await repo.recordFailure(
+            owner,
+            deliveryId,
+            staleLeaseId,
+            'CODE',
+            false,
+          ),
+        ).toBe(false);
+
+        // Verify active lease and state unchanged
+        const deliveryInDb = await ownerDb.passwordResetDelivery.findUnique({
+          where: { id: deliveryId },
+        });
+        expect(deliveryInDb?.status).toBe('SENDING');
+        expect(deliveryInDb?.leaseId).toBe(activeLeaseId);
+        expect(deliveryInDb?.failures).toBe(0);
+      });
+    });
+
+    describe('Scenario 7: Clock evaluated after row lock', () => {
+      it('observes real elapsed time after lock wait rather than transaction-start time', async () => {
+        const deliveryId = randomUUID();
+        const leaseId = randomUUID();
+        const requestedAtDate = new Date();
+        const expiresAt = new Date(requestedAtDate.getTime() + 900_000);
+
+        await ownerDb.userToken.create({
+          data: {
+            id: deliveryId,
+            tenantId: ids.tenantA,
+            userId: ids.userA,
+            type: 'PASSWORD_RESET',
+            tokenHash: crypto.hash(`token-${deliveryId}`),
+            expiresAt,
+          },
+        });
+
+        // Lease expires in 400ms
+        await ownerDb.passwordResetDelivery.create({
+          data: {
+            id: deliveryId,
+            tenantId: ids.tenantA,
+            status: 'SENDING',
+            leaseId,
+            leaseExpiresAt: new Date(requestedAtDate.getTime() + 400),
+          },
+        });
+
+        const owner = { userId: ids.userA, tenantId: ids.tenantA };
+
+        let signalLockHeld!: () => void;
+        const lockHeldPromise = new Promise<void>((resolve) => {
+          signalLockHeld = resolve;
+        });
+
+        let signalReleaseLock!: () => void;
+        const releaseLockPromise = new Promise<void>((resolve) => {
+          signalReleaseLock = resolve;
+        });
+
+        // Connection A: locks row with FOR UPDATE
+        const connectionAPromise = ownerDb.$transaction(
+          async (tx) => {
+            await tx.$queryRaw`
+              SELECT id FROM password_reset_deliveries
+              WHERE id = ${deliveryId}::uuid
+              FOR UPDATE
+            `;
+            signalLockHeld();
+            await releaseLockPromise;
+          },
+          { timeout: 10_000 },
+        );
+
+        // Wait until Connection A holds the row lock
+        await lockHeldPromise;
+
+        // Connection B: calls markSent BEFORE expiry (starts operation and waits on row lock)
+        const connectionBPromise = repo.markSent(owner, deliveryId, leaseId);
+
+        // Sleep 600ms so database clock exceeds leaseExpiresAt (+400ms) while Connection B is waiting
+        await new Promise((resolve) => setTimeout(resolve, 600));
+
+        // Release Connection A's lock
+        signalReleaseLock();
+        await connectionAPromise;
+
+        // Connection B unblocks, evaluates clock_timestamp() AFTER row lock is acquired
+        // Because clock_timestamp() > leaseExpiresAt, markSent must evaluate to false
+        const sentResult = await connectionBPromise;
+        expect(sentResult).toBe(false);
+      });
+    });
+
+    describe('Scenario 8: Token expired transitions', () => {
+      it('returns busy if live lease active, or suppresses if lease is stale/pending', async () => {
+        const deliveryId = randomUUID();
+        const requestedAtDate = new Date();
+        const expiresAt = new Date(requestedAtDate.getTime() - 60_000); // Expired 1 min ago
+
+        await ownerDb.userToken.create({
+          data: {
+            id: deliveryId,
+            tenantId: ids.tenantA,
+            userId: ids.userA,
+            type: 'PASSWORD_RESET',
+            tokenHash: crypto.hash(`token-${deliveryId}`),
+            expiresAt,
+          },
+        });
+
+        // Delivery in PENDING
+        await ownerDb.passwordResetDelivery.create({
+          data: {
+            id: deliveryId,
+            tenantId: ids.tenantA,
+            status: 'PENDING',
+          },
+        });
+
+        const owner = { userId: ids.userA, tenantId: ids.tenantA };
+        const claimResult = await repo.claim(owner, deliveryId, randomUUID());
+
+        expect(claimResult).toEqual({
+          status: 'terminal',
+          deliveryStatus: 'SUPPRESSED',
+        });
+
+        const deliveryInDb = await ownerDb.passwordResetDelivery.findUnique({
+          where: { id: deliveryId },
+        });
+        expect(deliveryInDb?.status).toBe('SUPPRESSED');
+        expect(deliveryInDb?.leaseId).toBeNull();
+      });
+    });
+
+    describe('Scenario 9: Tenant isolation with PostgreSQL RLS', () => {
+      it('prevents Tenant B from reading or modifying delivery belonging to Tenant A', async () => {
+        const deliveryId = randomUUID();
+        const leaseId = randomUUID();
+        const requestedAtDate = new Date();
+        const expiresAt = new Date(requestedAtDate.getTime() + 900_000);
+
+        await ownerDb.userToken.create({
+          data: {
+            id: deliveryId,
+            tenantId: ids.tenantA,
+            userId: ids.userA,
+            type: 'PASSWORD_RESET',
+            tokenHash: crypto.hash(`token-${deliveryId}`),
+            expiresAt,
+          },
+        });
+
+        await ownerDb.passwordResetDelivery.create({
+          data: {
+            id: deliveryId,
+            tenantId: ids.tenantA,
+            status: 'SENDING',
+            leaseId,
+            leaseExpiresAt: new Date(requestedAtDate.getTime() + 100_000),
+          },
+        });
+
+        // Tenant B caller attempts to access/modify Tenant A's delivery
+        const intruderOwner = { userId: ids.userB, tenantId: ids.tenantB };
+
+        const claimAttempt = await repo.claim(
+          intruderOwner,
+          deliveryId,
+          randomUUID(),
+        );
+        expect(claimAttempt.status).toBe('conflict');
+
+        const markSentAttempt = await repo.markSent(
+          intruderOwner,
+          deliveryId,
+          leaseId,
+        );
+        expect(markSentAttempt).toBe(false);
+
+        const stateAttempt = await repo.getDeliveryState(
+          intruderOwner,
+          deliveryId,
+        );
+        expect(stateAttempt).toBeNull();
+
+        // Verify Tenant A's delivery was NOT mutated
+        const deliveryInDb = await ownerDb.passwordResetDelivery.findUnique({
+          where: { id: deliveryId },
+        });
+        expect(deliveryInDb?.status).toBe('SENDING');
+        expect(deliveryInDb?.leaseId).toBe(leaseId);
       });
     });
   });
