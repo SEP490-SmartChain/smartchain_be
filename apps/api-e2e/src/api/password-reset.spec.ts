@@ -1,5 +1,8 @@
 import 'dotenv/config';
 import * as net from 'node:net';
+import * as path from 'node:path';
+import * as fs from 'node:fs';
+import { fork, ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import axios, { AxiosError } from 'axios';
 import { PrismaClient } from '@prisma/client';
@@ -96,11 +99,17 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
   });
 
   describe('Scenario 4: Full dispatch happy path (HTTP request -> worker -> SMTP fixture -> SENT)', () => {
-    const hasDatabase = Boolean(
-      process.env['DATABASE_URL'] && process.env['REDIS_URL'],
+    const workerDistPath = path.resolve(
+      __dirname,
+      '../../../../dist/apps/worker/main.cjs',
+    );
+    const hasEnvironment = Boolean(
+      process.env['DATABASE_URL'] &&
+        process.env['REDIS_URL'] &&
+        fs.existsSync(workerDistPath),
     );
 
-    const itWithEnv = hasDatabase ? it : it.skip;
+    const itWithEnv = hasEnvironment ? it : it.skip;
 
     itWithEnv(
       'dispatches email to active tenant and verifies password hash and sessions remain unchanged',
@@ -198,29 +207,47 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
           });
         });
 
-        await new Promise<number>((resolve) => {
+        const smtpPort = await new Promise<number>((resolve) => {
           smtpServer.listen(0, '127.0.0.1', () => {
             const addr = smtpServer.address() as net.AddressInfo;
             resolve(addr.port);
           });
         });
 
-        // 4. Send HTTP request
-        const res = await axios.post<PasswordResetEnvelope>(
-          endpoint,
-          { email },
-          {
-            headers: {
-              'Content-Type': 'application/json',
-              Origin: validOrigin,
-            },
-          },
-        );
-
-        expect(res.status).toBe(200);
-        expect(res.data.success).toBe(true);
-
+        // 4. Start worker process pointed to our local SMTP fixture
+        let workerProcess: ChildProcess | undefined;
         try {
+          workerProcess = fork(workerDistPath, [], {
+            env: {
+              ...process.env,
+              NODE_ENV: 'development',
+              SMTP_HOST: '127.0.0.1',
+              SMTP_PORT: String(smtpPort),
+              SMTP_FROM: 'noreply@smartchain.vn',
+              SMTP_SECURE: 'false',
+              SMTP_REQUIRE_TLS: 'false',
+            },
+            stdio: 'pipe',
+          });
+
+          // Wait brief moment for worker to subscribe to BullMQ queue
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+
+          // 5. Send HTTP request
+          const res = await axios.post<PasswordResetEnvelope>(
+            endpoint,
+            { email },
+            {
+              headers: {
+                'Content-Type': 'application/json',
+                Origin: validOrigin,
+              },
+            },
+          );
+
+          expect(res.status).toBe(200);
+          expect(res.data.success).toBe(true);
+
           // Wait for worker to deliver and SMTP fixture to receive link (with deadline)
           const timeoutPromise = new Promise((_, reject) =>
             setTimeout(
@@ -239,7 +266,7 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
           expect(delivery).not.toBeNull();
           expect(delivery?.status).toBe('SENT');
 
-          // 5. Invariant: password hash and sessions MUST NOT CHANGE
+          // 6. Invariant: password hash and sessions MUST NOT CHANGE
           const userAfter = await prisma.user.findUniqueOrThrow({
             where: { id: userId },
           });
@@ -250,9 +277,14 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
             where: { userId },
           });
           expect(sessionsAfter).toHaveLength(sessionsBefore.length);
-          expect(sessionsAfter[0]?.id).toBe(sessionsBefore[0]?.id);
+          const firstSession = sessionsAfter[0];
+          const initialFirstSession = sessionsBefore[0];
+          expect(firstSession?.id).toBe(initialFirstSession?.id);
         } finally {
-          // Clean up fixture and seeded data
+          // Clean up fixture, worker and seeded data
+          if (workerProcess) {
+            workerProcess.kill('SIGTERM');
+          }
           smtpServer.close();
           await prisma.passwordResetDelivery.deleteMany({
             where: { tenantId },
