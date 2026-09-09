@@ -259,12 +259,13 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
 
           expect(capturedEmail).toContain('token=');
 
-          // Find the delivery record in DB
-          const delivery = await prisma.passwordResetDelivery.findFirst({
-            where: { tenantId },
+          // A hashed PASSWORD_RESET token is persisted for the tenant.
+          const resetToken = await prisma.userToken.findFirst({
+            where: { tenantId, type: 'PASSWORD_RESET' },
           });
-          expect(delivery).not.toBeNull();
-          expect(delivery?.status).toBe('SENT');
+          expect(resetToken).not.toBeNull();
+          expect(resetToken?.tokenHash).toMatch(/^[0-9a-f]{64}$/);
+          expect(capturedEmail).not.toContain(resetToken?.tokenHash ?? 'n/a');
 
           // 6. Invariant: password hash and sessions MUST NOT CHANGE
           const userAfter = await prisma.user.findUniqueOrThrow({
@@ -286,9 +287,6 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
             workerProcess.kill('SIGTERM');
           }
           smtpServer.close();
-          await prisma.passwordResetDelivery.deleteMany({
-            where: { tenantId },
-          });
           await prisma.userToken.deleteMany({ where: { tenantId } });
           await prisma.refreshToken.deleteMany({ where: { tenantId } });
           await prisma.user.deleteMany({ where: { id: userId } });

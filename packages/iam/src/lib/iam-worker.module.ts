@@ -21,7 +21,6 @@ import { PasswordResetProcessor } from './processors/password-reset.processor';
 import { PasswordResetRepository } from './repositories/password-reset.repository';
 import { PrismaPasswordResetRepository } from './repositories/prisma-password-reset.repository';
 import { EmailService } from './services/email.service';
-import { PasswordResetDeliveryService } from './services/password-reset-delivery.service';
 
 /**
  * Worker-specific IAM module:
@@ -54,7 +53,6 @@ import { PasswordResetDeliveryService } from './services/password-reset-delivery
       provide: PasswordResetMailer,
       useClass: SmtpPasswordResetMailer,
     },
-    PasswordResetDeliveryService,
     PasswordResetProcessor,
   ],
 })

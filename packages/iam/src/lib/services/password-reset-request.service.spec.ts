@@ -24,13 +24,7 @@ describe('PasswordResetRequestService', () => {
     };
     repository = {
       findTarget: jest.fn(),
-      prepare: jest.fn(),
-      loadReadyRecipient: jest.fn(),
-      claim: jest.fn(),
-      markSent: jest.fn(),
-      markSuppressed: jest.fn(),
-      recordFailure: jest.fn(),
-      getDeliveryState: jest.fn(),
+      createResetToken: jest.fn(),
     };
     queue = {
       enqueue: jest.fn().mockResolvedValue(undefined),

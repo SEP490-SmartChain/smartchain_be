@@ -49,9 +49,6 @@
     "emailSendFailed": "Gửi email xác thực thất bại. Vui lòng thử lại sau.",
     "passwordResetRequested": "Nếu email thuộc tài khoản đủ điều kiện, bạn sẽ nhận được liên kết đặt lại mật khẩu.",
     "passwordResetRateLimited": "Bạn gửi quá nhiều yêu cầu. Vui lòng thử lại sau.",
-    "passwordResetUnavailable": "Chưa thể tiếp nhận yêu cầu. Vui lòng thử lại sau 60 giây.",
-    "passwordResetDeliveryFailed": "Chưa thể gửi email đặt lại mật khẩu.",
-    "passwordResetJobInvalid": "Yêu cầu gửi email không hợp lệ.",
-    "passwordResetStateConflict": "Trạng thái yêu cầu đặt lại mật khẩu không hợp lệ."
+    "passwordResetUnavailable": "Chưa thể tiếp nhận yêu cầu. Vui lòng thử lại sau 60 giây."
   }
 }

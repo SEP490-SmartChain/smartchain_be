@@ -25,42 +25,18 @@ export interface ResetCommand {
   readonly target: ResetOwner | null;
 }
 
-export interface ResetRecipient extends ResetOwner {
-  readonly email: string;
-}
-
-export interface ResetPreparation {
-  readonly command: ResetCommand & { readonly target: ResetOwner };
+export interface ResetTokenInput {
+  readonly owner: ResetOwner;
+  readonly deliveryId: string;
   readonly tokenHash: string;
   readonly expiresAt: Date;
-  readonly now: Date;
+  readonly selectorDigest: string;
 }
 
-export type ResetPrepared =
-  | { readonly outcome: 'ready'; readonly expiresAt: Date }
-  | { readonly outcome: 'suppressed' | 'sent' | 'failed' };
-
-export type ResetClaimResult =
-  | { readonly status: 'claimed'; readonly leaseId: string }
-  | { readonly status: 'busy'; readonly retryAfterMs: number }
-  | {
-      readonly status: 'terminal';
-      readonly deliveryStatus: 'SENT' | 'SUPPRESSED' | 'FAILED';
-    }
-  | { readonly status: 'conflict' };
-
-export type LoadRecipientResult =
-  | {
-      readonly status: 'ready';
-      readonly recipient: ResetRecipient;
-      readonly leaseRemainingMs: number;
-      readonly tokenRemainingMs: number;
-    }
-  | { readonly status: 'busy'; readonly retryAfterMs: number }
-  | { readonly status: 'suppressed' };
+export type ResetTokenResult =
+  | { readonly outcome: 'created' | 'exists'; readonly email: string }
+  | { readonly outcome: 'suppressed' };
 
 export const PASSWORD_RESET_QUEUE = 'password-reset';
 export const PASSWORD_RESET_JOB = 'send-password-reset-link';
 export const PASSWORD_RESET_TTL_SECONDS = 900;
-export const PASSWORD_RESET_LEASE_SECONDS = 120;
-export const PASSWORD_RESET_SMTP_DEADLINE_MS = 30_000;

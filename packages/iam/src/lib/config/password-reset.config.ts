@@ -8,71 +8,30 @@ export interface PasswordResetConfig {
 
 export const PASSWORD_RESET_CONFIG = Symbol('PASSWORD_RESET_CONFIG');
 
+const HEX_64 = /^[0-9a-f]{64}$/i;
+
 export function validatePasswordResetConfig(
   configService: ConfigService,
 ): PasswordResetConfig {
-  const nodeEnv = configService.get<string>('NODE_ENV', 'development');
-  const isProdOrStaging = nodeEnv === 'production' || nodeEnv === 'staging';
-
-  // 1. Secret
   const secret = configService.get<string>('PASSWORD_RESET_SECRET');
-  if (!secret || typeof secret !== 'string') {
-    throw new Error('PASSWORD_RESET_SECRET is required.');
-  }
-
-  const isHex64 = /^[0-9a-fA-F]{64}$/.test(secret);
-  if (!isHex64) {
+  if (!secret || !HEX_64.test(secret)) {
     throw new Error(
       'PASSWORD_RESET_SECRET must be a 64-character hexadecimal string.',
     );
   }
 
-  // 2. Web Origin
-  const webOrigin = configService.get<string>(
+  const rawOrigin = configService.get<string>(
     'AUTH_WEB_ORIGIN',
     'http://localhost:2324',
   );
-  let parsedUrl: URL;
+  let webOrigin: string;
   try {
-    parsedUrl = new URL(webOrigin);
+    webOrigin = new URL(rawOrigin).origin;
   } catch {
     throw new Error('AUTH_WEB_ORIGIN must be a valid URL.');
   }
 
-  if (parsedUrl.username || parsedUrl.password) {
-    throw new Error('AUTH_WEB_ORIGIN must not contain credentials.');
-  }
-  if (parsedUrl.search || parsedUrl.hash) {
-    throw new Error('AUTH_WEB_ORIGIN must not contain query or fragment.');
-  }
-  if (parsedUrl.pathname !== '/' && parsedUrl.pathname !== '') {
-    throw new Error('AUTH_WEB_ORIGIN must not contain a path.');
-  }
-
-  if (isProdOrStaging) {
-    if (parsedUrl.protocol !== 'https:') {
-      throw new Error(
-        'AUTH_WEB_ORIGIN must use HTTPS in production or staging.',
-      );
-    }
-  } else {
-    const isHttps = parsedUrl.protocol === 'https:';
-    const isHttpLocal =
-      parsedUrl.protocol === 'http:' &&
-      (parsedUrl.hostname === 'localhost' ||
-        parsedUrl.hostname === '127.0.0.1');
-    if (!isHttps && !isHttpLocal) {
-      throw new Error(
-        'AUTH_WEB_ORIGIN must use HTTPS or localhost/127.0.0.1 in non-production environments.',
-      );
-    }
-  }
-  const cleanOrigin = parsedUrl.origin;
-
-  return {
-    secret: secret.toLowerCase(),
-    webOrigin: cleanOrigin,
-  };
+  return { secret: secret.toLowerCase(), webOrigin };
 }
 
 @Injectable()

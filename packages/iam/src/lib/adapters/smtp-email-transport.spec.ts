@@ -1,419 +1,155 @@
-import { EventEmitter } from 'node:events';
-import * as net from 'node:net';
-import * as tls from 'node:tls';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
+
+import { ApplicationError } from '@smartchain/shared';
 
 import {
   SmtpEmailTransport,
   isRetryableSmtpError,
-  parseBoolean,
   validateSmtpConfig,
 } from './smtp-email-transport';
 
 jest.mock('nodemailer');
-jest.mock('node:net', () => ({
-  connect: jest.fn(() => ({
-    once: jest.fn(),
-    destroy: jest.fn(),
-  })),
-}));
-jest.mock('node:tls', () => ({
-  connect: jest.fn(() => ({
-    once: jest.fn(),
-    destroy: jest.fn(),
-  })),
-}));
 
-describe('SmtpEmailTransport', () => {
-  const mockCreateTransport = nodemailer.createTransport as jest.Mock;
+const mockCreateTransport = nodemailer.createTransport as jest.Mock;
+
+function configOf(values: Record<string, unknown>): ConfigService {
+  return {
+    get: jest.fn((key: string, defaultValue?: unknown) =>
+      key in values ? values[key] : defaultValue,
+    ),
+  } as unknown as ConfigService;
+}
+
+const BASE_ENV = {
+  SMTP_HOST: 'smtp.example.test',
+  SMTP_PORT: 587,
+  SMTP_FROM: 'no-reply@smartchain.test',
+};
+
+describe('validateSmtpConfig', () => {
+  it('normalizes localhost and applies defaults', () => {
+    const config = validateSmtpConfig(
+      configOf({ SMTP_HOST: 'localhost', SMTP_PORT: 1025 }),
+    );
+
+    expect(config).toMatchObject({
+      host: '127.0.0.1',
+      port: 1025,
+      from: 'no-reply@smartchain.local',
+      secure: false,
+      requireTls: false,
+    });
+  });
+
+  it('rejects an out-of-range port', () => {
+    expect(() =>
+      validateSmtpConfig(configOf({ ...BASE_ENV, SMTP_PORT: 70000 })),
+    ).toThrow(/SMTP_PORT/);
+  });
+
+  it('rejects a partial credential pair', () => {
+    expect(() =>
+      validateSmtpConfig(configOf({ ...BASE_ENV, SMTP_USER: 'mailer' })),
+    ).toThrow(/SMTP_USER and SMTP_PASSWORD/);
+  });
+
+  it('requires TLS in production when it is explicitly disabled', () => {
+    expect(() =>
+      validateSmtpConfig(
+        configOf({
+          ...BASE_ENV,
+          NODE_ENV: 'production',
+          SMTP_SECURE: 'false',
+          SMTP_REQUIRE_TLS: 'false',
+        }),
+      ),
+    ).toThrow(/production and staging/);
+  });
+
+  it('defaults requireTls on in production', () => {
+    expect(
+      validateSmtpConfig(configOf({ ...BASE_ENV, NODE_ENV: 'production' }))
+        .requireTls,
+    ).toBe(true);
+  });
+});
+
+describe('isRetryableSmtpError', () => {
+  it('treats SMTP 4xx and transient socket codes as retryable', () => {
+    expect(isRetryableSmtpError({ responseCode: 421 })).toBe(true);
+    expect(isRetryableSmtpError({ code: 'ECONNRESET' })).toBe(true);
+  });
+
+  it('treats SMTP 5xx and auth failures as terminal', () => {
+    expect(isRetryableSmtpError({ responseCode: 550 })).toBe(false);
+    expect(isRetryableSmtpError({ code: 'EAUTH' })).toBe(false);
+    expect(isRetryableSmtpError('nope')).toBe(false);
+  });
+});
+
+describe('SmtpEmailTransport.sendMail', () => {
+  const sendMail = jest.fn();
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockCreateTransport.mockReturnValue({ sendMail });
   });
 
-  describe('parseBoolean', () => {
-    it('returns default value when unset or null', () => {
-      expect(parseBoolean(undefined, true, 'TEST_VAR')).toBe(true);
-      expect(parseBoolean(undefined, false, 'TEST_VAR')).toBe(false);
-      expect(parseBoolean(null, true, 'TEST_VAR')).toBe(true);
+  function build(): SmtpEmailTransport {
+    return new SmtpEmailTransport(configOf(BASE_ENV));
+  }
+
+  it('sends with the configured from address', async () => {
+    sendMail.mockResolvedValue({ messageId: '<x@smartchain.test>' });
+
+    await build().sendMail({
+      to: 'user@example.test',
+      subject: 'Subject',
+      html: '<p>Body</p>',
     });
 
-    it('parses valid boolean, string, and numeric values', () => {
-      expect(parseBoolean(true, false, 'TEST_VAR')).toBe(true);
-      expect(parseBoolean(false, true, 'TEST_VAR')).toBe(false);
-      expect(parseBoolean('true', false, 'TEST_VAR')).toBe(true);
-      expect(parseBoolean('false', true, 'TEST_VAR')).toBe(false);
-      expect(parseBoolean('TRUE', false, 'TEST_VAR')).toBe(true);
-      expect(parseBoolean('1', false, 'TEST_VAR')).toBe(true);
-      expect(parseBoolean('0', true, 'TEST_VAR')).toBe(false);
-      expect(parseBoolean(1, false, 'TEST_VAR')).toBe(true);
-      expect(parseBoolean(0, true, 'TEST_VAR')).toBe(false);
-    });
-
-    it('throws with variable name on empty string, whitespace, or invalid value without echoing secret', () => {
-      expect(() => parseBoolean('', false, 'SMTP_SECURE')).toThrow(
-        /Invalid boolean value for SMTP_SECURE/,
-      );
-      expect(() => parseBoolean('   ', false, 'SMTP_SECURE')).toThrow(
-        /Invalid boolean value for SMTP_SECURE/,
-      );
-      expect(() => parseBoolean('yes', false, 'SMTP_SECURE')).toThrow(
-        /Invalid boolean value for SMTP_SECURE/,
-      );
-      expect(() =>
-        parseBoolean('secret_value_123', false, 'SMTP_PASSWORD'),
-      ).toThrow(/Invalid boolean value for SMTP_PASSWORD/);
-      expect(() =>
-        parseBoolean('secret_value_123', false, 'SMTP_PASSWORD'),
-      ).not.toThrow(/secret_value_123/);
-    });
-  });
-
-  describe('validateSmtpConfig', () => {
-    it('validates and parses valid config in development', () => {
-      const config = new ConfigService({
-        NODE_ENV: 'development',
-        SMTP_HOST: 'localhost',
-        SMTP_PORT: '1025',
-        SMTP_FROM: 'no-reply@example.test',
-      });
-      const result = validateSmtpConfig(config);
-      expect(result.host).toBe('127.0.0.1');
-      expect(result.port).toBe(1025);
-      expect(result.from).toBe('no-reply@example.test');
-      expect(result.secure).toBe(false);
-      expect(result.requireTls).toBe(false);
-    });
-
-    it('requires credentials to be paired', () => {
-      const configWithOnlyUser = new ConfigService({
-        SMTP_USER: 'admin',
-      });
-      expect(() => validateSmtpConfig(configWithOnlyUser)).toThrow(
-        'SMTP_USER and SMTP_PASSWORD must either both be provided or both be omitted.',
-      );
-    });
-
-    it('enforces TLS in production when neither secure nor requireTls is enabled', () => {
-      const config = new ConfigService({
-        NODE_ENV: 'production',
-        SMTP_HOST: 'smtp.mailgun.org',
-        SMTP_PORT: '587',
-        SMTP_FROM: 'no-reply@example.test',
-        SMTP_SECURE: 'false',
-        SMTP_REQUIRE_TLS: 'false',
-      });
-      expect(() => validateSmtpConfig(config)).toThrow(
-        'SMTP must use secure or requireTLS in production and staging environments.',
-      );
-    });
-  });
-
-  describe('isRetryableSmtpError', () => {
-    it('treats network/transient codes as retryable', () => {
-      expect(isRetryableSmtpError({ code: 'ETIMEDOUT' })).toBe(true);
-      expect(isRetryableSmtpError({ code: 'ECONNREFUSED' })).toBe(true);
-      expect(isRetryableSmtpError({ code: 'ECONNRESET' })).toBe(true);
-      expect(isRetryableSmtpError({ code: 'SMTP_TIMEOUT' })).toBe(true);
-      expect(isRetryableSmtpError({ code: 'EMAIL.TIMEOUT' })).toBe(true);
-      expect(isRetryableSmtpError({ responseCode: 451 })).toBe(true);
-    });
-
-    it('treats permanent/auth errors as non-retryable', () => {
-      expect(isRetryableSmtpError({ code: 'EAUTH' })).toBe(false);
-      expect(isRetryableSmtpError({ code: 'EENVELOPE' })).toBe(false);
-      expect(isRetryableSmtpError({ responseCode: 550 })).toBe(false);
-      expect(isRetryableSmtpError(new Error('something else'))).toBe(false);
-    });
-  });
-
-  describe('sendMail', () => {
-    it('sends email successfully via transporter', async () => {
-      const mockTransporter = {
-        sendMail: jest.fn((options, callback) =>
-          callback(null, { messageId: '123' }),
-        ),
-        close: jest.fn(),
-      };
-      mockCreateTransport.mockReturnValue(mockTransporter);
-
-      const configService = new ConfigService({
-        NODE_ENV: 'development',
-        SMTP_HOST: '127.0.0.1',
-        SMTP_PORT: 1025,
-        SMTP_FROM: 'test@example.test',
-      });
-
-      const transport = new SmtpEmailTransport(configService);
-      await expect(
-        transport.sendMail({
-          to: 'user@example.test',
-          subject: 'Test',
-          html: '<p>Hello</p>',
-        }),
-      ).resolves.toBeUndefined();
-
-      expect(mockTransporter.sendMail).toHaveBeenCalledWith(
-        expect.objectContaining({
-          from: 'test@example.test',
-          to: 'user@example.test',
-          subject: 'Test',
-        }),
-        expect.any(Function),
-      );
-      expect(mockTransporter.close).toHaveBeenCalled();
-    });
-
-    it('times out, destroys socket, and rejects with EMAIL.TIMEOUT if send exceeds deadline', async () => {
-      jest.useFakeTimers();
-
-      let capturedGetSocket:
-        | ((
-            options: unknown,
-            callback: (err: Error | null, socket?: unknown) => void,
-          ) => void)
-        | undefined;
-
-      const mockTransporter = {
-        sendMail: jest.fn(), // never calls callback
-        close: jest.fn(),
-      };
-      mockCreateTransport.mockImplementation((opts) => {
-        capturedGetSocket = opts.getSocket;
-        return mockTransporter;
-      });
-
-      const configService = new ConfigService({
-        NODE_ENV: 'development',
-        SMTP_HOST: '127.0.0.1',
-        SMTP_PORT: 1025,
-        SMTP_FROM: 'test@example.test',
-      });
-
-      const transport = new SmtpEmailTransport(configService);
-      const sendPromise = transport.sendMail(
-        {
-          to: 'user@example.test',
-          subject: 'Test',
-          html: '<p>Hello</p>',
-        },
-        5000,
-      );
-
-      // Simulate getSocket callback giving an owned socket
-      if (capturedGetSocket) {
-        capturedGetSocket({}, () => {
-          /* no-op */
-        });
-      }
-
-      jest.advanceTimersByTime(5001);
-
-      await expect(sendPromise).rejects.toMatchObject({
-        code: 'EMAIL.TIMEOUT',
-        retryable: true,
-      });
-
-      expect(mockTransporter.close).toHaveBeenCalled();
-
-      jest.useRealTimers();
-    });
-
-    it('wraps transient SMTP failures in ApplicationError with EMAIL.SEND_FAILED', async () => {
-      const mockTransporter = {
-        sendMail: jest.fn((options, callback) =>
-          callback({ code: 'ECONNREFUSED', responseCode: 421 }),
-        ),
-        close: jest.fn(),
-      };
-      mockCreateTransport.mockReturnValue(mockTransporter);
-
-      const configService = new ConfigService({
-        NODE_ENV: 'development',
-        SMTP_HOST: '127.0.0.1',
-        SMTP_PORT: 1025,
-        SMTP_FROM: 'test@example.test',
-      });
-
-      const transport = new SmtpEmailTransport(configService);
-      await expect(
-        transport.sendMail({
-          to: 'user@example.test',
-          subject: 'Test',
-          html: '<p>Hello</p>',
-        }),
-      ).rejects.toMatchObject({
-        code: 'EMAIL.SEND_FAILED',
-        retryable: true,
-      });
-    });
-
-    it('wraps permanent EAUTH failures in ApplicationError with EMAIL.SEND_FAILED and retryable=false', async () => {
-      const mockTransporter = {
-        sendMail: jest.fn((options, callback) =>
-          callback({ code: 'EAUTH', responseCode: 535 }),
-        ),
-        close: jest.fn(),
-      };
-      mockCreateTransport.mockReturnValue(mockTransporter);
-
-      const configService = new ConfigService({
-        NODE_ENV: 'development',
-        SMTP_HOST: '127.0.0.1',
-        SMTP_PORT: 1025,
-        SMTP_FROM: 'test@example.test',
-      });
-
-      const transport = new SmtpEmailTransport(configService);
-      await expect(
-        transport.sendMail({
-          to: 'user@example.test',
-          subject: 'Test',
-          html: '<p>Hello</p>',
-        }),
-      ).rejects.toMatchObject({
-        code: 'EMAIL.SEND_FAILED',
-        retryable: false,
-      });
-    });
-
-    it('sets secured: true in getSocket callback when SMTP_SECURE is true', async () => {
-      const mockSocket = Object.assign(new EventEmitter(), {
-        destroy: jest.fn(),
-      });
-      (tls.connect as jest.Mock).mockReturnValue(mockSocket);
-
-      let capturedGetSocket:
-        | ((
-            options: unknown,
-            callback: (err: Error | null, socket?: unknown) => void,
-          ) => void)
-        | undefined;
-
-      let sendMailCb: ((err: unknown) => void) | undefined;
-      const mockTransporter = {
-        sendMail: jest.fn((_options, callback) => {
-          sendMailCb = callback;
-        }),
-        close: jest.fn(),
-      };
-      mockCreateTransport.mockImplementation((opts) => {
-        capturedGetSocket = opts.getSocket;
-        return mockTransporter;
-      });
-
-      const configService = new ConfigService({
-        NODE_ENV: 'development',
-        SMTP_HOST: '127.0.0.1',
-        SMTP_PORT: 465,
-        SMTP_FROM: 'test@example.test',
-        SMTP_SECURE: true,
-      });
-
-      const transport = new SmtpEmailTransport(configService);
-      const sendPromise = transport.sendMail({
+    expect(sendMail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        from: 'no-reply@smartchain.test',
         to: 'user@example.test',
-        subject: 'Test',
-        html: '<p>Hello</p>',
-      });
+        subject: 'Subject',
+      }),
+    );
+  });
 
-      expect(capturedGetSocket).toBeDefined();
-      let callbackResult: unknown;
-      if (capturedGetSocket) {
-        capturedGetSocket({}, (_err: Error | null, res?: unknown) => {
-          callbackResult = res;
-        });
-      }
-      mockSocket.emit('secureConnect');
+  it('maps a timeout to a retryable EMAIL.TIMEOUT error', async () => {
+    sendMail.mockRejectedValue(
+      Object.assign(new Error('timed out'), {
+        code: 'ETIMEDOUT',
+      }),
+    );
 
-      sendMailCb?.(null);
-      await expect(sendPromise).resolves.toBeUndefined();
-      expect(callbackResult).toMatchObject({ secured: true });
-    });
+    await expect(
+      build().sendMail({ to: 'user@example.test', subject: 's', html: 'h' }),
+    ).rejects.toMatchObject({ code: 'EMAIL.TIMEOUT', retryable: true });
+  });
 
-    it('sets secured: false in getSocket callback when SMTP_SECURE is false', async () => {
-      const mockSocket = Object.assign(new EventEmitter(), {
-        destroy: jest.fn(),
-      });
-      (net.connect as jest.Mock).mockReturnValue(mockSocket);
+  it('maps an SMTP 5xx to a non-retryable EMAIL.SEND_FAILED error without leaking recipient', async () => {
+    sendMail.mockRejectedValue(
+      Object.assign(new Error('550 mailbox unavailable user@example.test'), {
+        responseCode: 550,
+      }),
+    );
 
-      let capturedGetSocket:
-        | ((
-            options: unknown,
-            callback: (err: Error | null, socket?: unknown) => void,
-          ) => void)
-        | undefined;
-
-      let sendMailCb: ((err: unknown) => void) | undefined;
-      const mockTransporter = {
-        sendMail: jest.fn((_options, callback) => {
-          sendMailCb = callback;
-        }),
-        close: jest.fn(),
-      };
-      mockCreateTransport.mockImplementation((opts) => {
-        capturedGetSocket = opts.getSocket;
-        return mockTransporter;
-      });
-
-      const configService = new ConfigService({
-        NODE_ENV: 'development',
-        SMTP_HOST: '127.0.0.1',
-        SMTP_PORT: 587,
-        SMTP_FROM: 'test@example.test',
-        SMTP_SECURE: false,
-      });
-
-      const transport = new SmtpEmailTransport(configService);
-      const sendPromise = transport.sendMail({
+    let error: ApplicationError | null = null;
+    try {
+      await build().sendMail({
         to: 'user@example.test',
-        subject: 'Test',
-        html: '<p>Hello</p>',
+        subject: 's',
+        html: 'h',
       });
+    } catch (err) {
+      error = err as ApplicationError;
+    }
 
-      expect(capturedGetSocket).toBeDefined();
-      let callbackResult: unknown;
-      if (capturedGetSocket) {
-        capturedGetSocket({}, (_err: Error | null, res?: unknown) => {
-          callbackResult = res;
-        });
-      }
-      mockSocket.emit('connect');
-
-      sendMailCb?.(null);
-      await expect(sendPromise).resolves.toBeUndefined();
-      expect(callbackResult).toMatchObject({ secured: false });
-    });
-
-    it('handles synchronous throw during sendMail and rejects with safe EMAIL.SEND_FAILED', async () => {
-      const mockTransporter = {
-        sendMail: jest.fn(() => {
-          throw new Error('Immediate sync socket failure');
-        }),
-        close: jest.fn(),
-      };
-      mockCreateTransport.mockReturnValue(mockTransporter);
-
-      const configService = new ConfigService({
-        NODE_ENV: 'development',
-        SMTP_HOST: '127.0.0.1',
-        SMTP_PORT: 1025,
-        SMTP_FROM: 'test@example.test',
-      });
-
-      const transport = new SmtpEmailTransport(configService);
-      await expect(
-        transport.sendMail({
-          to: 'user@example.test',
-          subject: 'Test',
-          html: '<p>Hello</p>',
-        }),
-      ).rejects.toMatchObject({
-        code: 'EMAIL.SEND_FAILED',
-        retryable: false,
-      });
-      expect(mockTransporter.close).toHaveBeenCalled();
-    });
+    expect(error?.code).toBe('EMAIL.SEND_FAILED');
+    expect(error?.retryable).toBe(false);
+    expect(error?.message).not.toContain('user@example.test');
   });
 });

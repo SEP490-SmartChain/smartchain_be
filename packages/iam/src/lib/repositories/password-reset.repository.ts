@@ -1,44 +1,20 @@
 import type {
-  LoadRecipientResult,
-  ResetClaimResult,
-  ResetCommand,
   ResetOwner,
-  ResetPreparation,
-  ResetPrepared,
+  ResetTokenInput,
+  ResetTokenResult,
 } from '../domain/password-reset.types';
 
 export abstract class PasswordResetRepository {
+  /**
+   * Pre-authentication lookup: resolves the single eligible tenant account for an
+   * email, or `null` when there is no match or the match is ambiguous.
+   */
   abstract findTarget(email: string): Promise<ResetOwner | null>;
-  abstract prepare(input: ResetPreparation): Promise<ResetPrepared>;
-  abstract loadReadyRecipient(
-    command: ResetCommand & { readonly target: ResetOwner },
-    leaseId: string,
-  ): Promise<LoadRecipientResult>;
-  abstract claim(
-    owner: ResetOwner,
-    deliveryId: string,
-    leaseId: string,
-  ): Promise<ResetClaimResult>;
-  abstract markSent(
-    owner: ResetOwner,
-    deliveryId: string,
-    leaseId: string,
-  ): Promise<boolean>;
-  abstract markSuppressed(
-    owner: ResetOwner,
-    deliveryId: string,
-    leaseId: string,
-    code: string,
-  ): Promise<boolean>;
-  abstract recordFailure(
-    owner: ResetOwner,
-    deliveryId: string,
-    leaseId: string,
-    code: string,
-    isFinal: boolean,
-  ): Promise<boolean>;
-  abstract getDeliveryState(
-    owner: ResetOwner,
-    deliveryId: string,
-  ): Promise<{ status: string; leaseId: string | null } | null>;
+
+  /**
+   * Persists the hashed reset token for a delivery. Re-checks account eligibility
+   * inside the tenant transaction so an account disabled between request and
+   * delivery is suppressed. Idempotent on retry via the delivery id.
+   */
+  abstract createResetToken(input: ResetTokenInput): Promise<ResetTokenResult>;
 }

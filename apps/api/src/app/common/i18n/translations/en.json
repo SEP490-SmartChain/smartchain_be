@@ -49,9 +49,6 @@
     "emailSendFailed": "Failed to send verification email. Please try again later.",
     "passwordResetRequested": "If the email belongs to an eligible account, you will receive a password reset link.",
     "passwordResetRateLimited": "Too many requests. Please try again later.",
-    "passwordResetUnavailable": "The request could not be accepted. Please try again after 60 seconds.",
-    "passwordResetDeliveryFailed": "The password reset email could not be sent.",
-    "passwordResetJobInvalid": "The email delivery request is invalid.",
-    "passwordResetStateConflict": "The password reset request state is invalid."
+    "passwordResetUnavailable": "The request could not be accepted. Please try again after 60 seconds."
   }
 }

@@ -30,14 +30,6 @@ enum UserTokenType {
   INVITATION
 }
 
-enum PasswordResetDeliveryStatus {
-  PENDING
-  SENDING
-  SENT
-  FAILED
-  SUPPRESSED
-}
-
 enum WebhookDeliveryStatus {
   PENDING
   DELIVERED
@@ -207,7 +199,6 @@ model Tenant {
   usageCounters           TenantUsageCounter[]
   users                   User[]
   userTokens              UserToken[]
-  passwordResetDeliveries PasswordResetDelivery[]
   userRoles               UserRole[]
   refreshTokens           RefreshToken[]
   settings                TenantSetting[]
@@ -352,33 +343,11 @@ model UserToken {
   usedAt    DateTime?     @map("used_at") @db.Timestamptz(6)
   createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
-  user      User                   @relation(fields: [userId], references: [id])
-  tenant    Tenant                 @relation(fields: [tenantId], references: [id])
-  delivery  PasswordResetDelivery?
+  user      User          @relation(fields: [userId], references: [id])
+  tenant    Tenant        @relation(fields: [tenantId], references: [id])
 
-  @@unique([id, tenantId])
   @@index([tenantId, userId, type])
   @@map("user_tokens")
-}
-
-model PasswordResetDelivery {
-  id             String                      @id @db.Uuid
-  tenantId       String                      @map("tenant_id") @db.Uuid
-  status         PasswordResetDeliveryStatus @default(PENDING)
-  failures       Int                         @default(0)
-  lastError      String?                     @map("last_error")
-  leaseId        String?                     @map("lease_id") @db.Uuid
-  leaseExpiresAt DateTime?                   @map("lease_expires_at") @db.Timestamptz(6)
-  sentAt         DateTime?                   @map("sent_at") @db.Timestamptz(6)
-  createdAt      DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime                    @updatedAt @map("updated_at") @db.Timestamptz(6)
-
-  token          UserToken                   @relation(fields: [id, tenantId], references: [id, tenantId], onDelete: Restrict)
-  tenant         Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-
-  @@unique([id, tenantId])
-  @@index([tenantId, status])
-  @@map("password_reset_deliveries")
 }
 
 model Role {
