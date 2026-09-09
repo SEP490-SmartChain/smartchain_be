@@ -15,6 +15,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
+if [ -z "${PASSWORD_RESET_SECRET:-}" ]; then
+  PASSWORD_RESET_SECRET="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
+  export PASSWORD_RESET_SECRET
+fi
+
 NODE_ENV=development node dist/apps/api/main.cjs &
 SERVER_PID=$!
 

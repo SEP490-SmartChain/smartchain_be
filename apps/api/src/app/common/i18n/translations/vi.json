@@ -46,6 +46,9 @@
     "companyNameAlreadyTaken": "Tên công ty hoặc không gian làm việc này đã được sử dụng. Vui lòng nhập tên pháp lý đầy đủ hoặc thêm chi nhánh/khu vực (Ví dụ: Tên Công Ty - Chi nhánh Hà Nội).",
     "emailNotVerified": "Email chưa được xác thực. Vui lòng xác thực mã OTP trước khi đăng ký.",
     "emailAlreadyTaken": "Email này đã được đăng ký cho một doanh nghiệp khác.",
-    "emailSendFailed": "Gửi email xác thực thất bại. Vui lòng thử lại sau."
+    "emailSendFailed": "Gửi email xác thực thất bại. Vui lòng thử lại sau.",
+    "passwordResetRequested": "Nếu email thuộc tài khoản đủ điều kiện, bạn sẽ nhận được liên kết đặt lại mật khẩu.",
+    "passwordResetRateLimited": "Bạn gửi quá nhiều yêu cầu. Vui lòng thử lại sau.",
+    "passwordResetUnavailable": "Chưa thể tiếp nhận yêu cầu. Vui lòng thử lại sau 60 giây."
   }
 }

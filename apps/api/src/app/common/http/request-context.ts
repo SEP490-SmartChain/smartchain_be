@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 export interface HttpRequestContext {
-  id?: string;
+  id?: unknown;
   method: string;
   originalUrl?: string;
   url: string;
@@ -9,16 +9,26 @@ export interface HttpRequestContext {
 }
 
 export function getRequestId(request: HttpRequestContext): string {
-  if (request.id) {
+  if (typeof request.id === 'string' && request.id.length > 0) {
     return request.id;
+  }
+  if (typeof request.id === 'number') {
+    const stringId = String(request.id);
+    request.id = stringId;
+    return stringId;
   }
 
   const header = request.headers['x-request-id'];
-  if (typeof header === 'string' && header.length > 0) {
-    return header;
-  }
+  const rawId = Array.isArray(header) ? header[0] : header;
+  const isValid =
+    typeof rawId === 'string' &&
+    rawId.length >= 1 &&
+    rawId.length <= 128 &&
+    !/[\r\n]/.test(rawId);
 
-  return randomUUID();
+  const requestId = isValid ? rawId : randomUUID();
+  request.id = requestId;
+  return requestId;
 }
 
 export function getRequestPath(request: HttpRequestContext): string {

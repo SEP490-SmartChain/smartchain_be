@@ -1,51 +1,84 @@
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 
 import { DbModule } from '@smartchain/db';
 
 import { AuthClock } from './adapters/auth-clock';
 import { AuthTokens } from './adapters/auth-tokens';
+import { BullPasswordResetQueue } from './adapters/bull-password-reset-queue';
 import { PasswordHasher } from './adapters/password-hasher';
+import { PasswordResetCrypto } from './adapters/password-reset-crypto';
 import { RedisOtpStore } from './adapters/redis-otp.store';
+import { RedisPasswordResetRateLimiter } from './adapters/redis-password-reset-rate-limiter';
 import { RedisTokenBlacklist } from './adapters/redis-token-blacklist';
+import {
+  PASSWORD_RESET_CONFIG,
+  validatePasswordResetConfig,
+} from './config/password-reset.config';
+import { PASSWORD_RESET_QUEUE } from './domain/password-reset.types';
 import { AuthGuard } from './guards/auth.guard';
 import { OtpStore } from './ports/otp-store.port';
+import { PasswordResetQueue } from './ports/password-reset-queue.port';
+import { PasswordResetRateLimiter } from './ports/password-reset-rate-limiter.port';
 import { TokenBlacklist } from './ports/token-blacklist.port';
 import { EMAIL_VERIFICATION_QUEUE } from './processors/email.processor';
 import { AuthRepository } from './repositories/auth.repository';
+import { PasswordResetRepository } from './repositories/password-reset.repository';
 import { PrismaAuthRepository } from './repositories/prisma-auth.repository';
+import { PrismaPasswordResetRepository } from './repositories/prisma-password-reset.repository';
 import { EmailVerificationService } from './services/email-verification.service';
-import { EmailService } from './services/email.service';
 import { IamService } from './services/iam.service';
+import { PasswordResetRequestService } from './services/password-reset-request.service';
 import { RegistrationService } from './services/registration.service';
-import { EmailProcessor } from './processors/email.processor';
 
 @Module({
   imports: [
     ConfigModule,
     DbModule,
-    BullModule.registerQueue({ name: EMAIL_VERIFICATION_QUEUE }),
+    BullModule.registerQueue(
+      { name: EMAIL_VERIFICATION_QUEUE },
+      { name: PASSWORD_RESET_QUEUE },
+    ),
   ],
   controllers: [],
   providers: [
     IamService,
     RegistrationService,
     EmailVerificationService,
-    EmailService,
-    EmailProcessor,
+    PasswordResetRequestService,
     AuthClock,
     AuthTokens,
     PasswordHasher,
+    PasswordResetCrypto,
     AuthGuard,
+    {
+      provide: PASSWORD_RESET_CONFIG,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) =>
+        validatePasswordResetConfig(config),
+    },
     { provide: AuthRepository, useClass: PrismaAuthRepository },
     { provide: OtpStore, useClass: RedisOtpStore },
     { provide: TokenBlacklist, useClass: RedisTokenBlacklist },
+    {
+      provide: PasswordResetRepository,
+      useClass: PrismaPasswordResetRepository,
+    },
+    {
+      provide: PasswordResetRateLimiter,
+      useClass: RedisPasswordResetRateLimiter,
+    },
+    {
+      provide: PasswordResetQueue,
+      useClass: BullPasswordResetQueue,
+    },
   ],
   exports: [
     IamService,
     RegistrationService,
     EmailVerificationService,
+    PasswordResetRequestService,
     AuthGuard,
     OtpStore,
     BullModule,
