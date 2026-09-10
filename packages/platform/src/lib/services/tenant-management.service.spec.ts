@@ -200,6 +200,65 @@ describe('TenantManagementService', () => {
         }),
       );
     });
+
+    it('returns empty items and null nextCursor when no tenants match query', async () => {
+      mockPrisma.tenant.findMany.mockResolvedValue([]);
+
+      const result = await service.listTenants({ limit: 10 } as any);
+
+      expect(result.items).toEqual([]);
+      expect(result.pagination).toEqual({
+        limit: 10,
+        hasNext: false,
+        nextCursor: null,
+      });
+    });
+
+    it('applies skip 1 and cursor pointer when cursor is passed in query', async () => {
+      mockPrisma.tenant.findMany.mockResolvedValue([]);
+
+      await service.listTenants({
+        cursor: '123e4567-e89b-12d3-a456-426614174099',
+        limit: 10,
+      } as any);
+
+      expect(mockPrisma.tenant.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          take: 11,
+          skip: 1,
+          cursor: { id: '123e4567-e89b-12d3-a456-426614174099' },
+        }),
+      );
+    });
+
+    it('safely handles tenant with empty relations and missing optional settings', async () => {
+      const bareTenant = createMockTenant({
+        settings: [],
+        subscriptions: [],
+        _count: { users: 0, warehouses: 0, orders: 0 },
+      });
+      mockPrisma.tenant.findMany.mockResolvedValue([bareTenant]);
+
+      const result = await service.listTenants({ limit: 10 } as any);
+
+      expect(result.items).toHaveLength(1);
+      expect(result.items[0]).toMatchObject({
+        phone: null,
+        taxId: null,
+        subscription: {
+          planCode: null,
+          planName: null,
+          status: null,
+          startDate: null,
+          endDate: null,
+        },
+        stats: {
+          userCount: 0,
+          warehouseCount: 0,
+          orderCount: 0,
+        },
+      });
+    });
   });
 
   describe('getTenantByIdOrSlug', () => {
