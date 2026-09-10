@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
+import { DbModule } from '@smartchain/db';
 
 import { PlatformService } from './services/platform.service';
+import { TenantManagementService } from './services/tenant-management.service';
 
 /**
  * PlatformModule — public API của package `@smartchain/platform`.
@@ -9,9 +11,9 @@ import { PlatformService } from './services/platform.service';
  * package khác nhìn thấy. Mọi thứ còn lại là nội bộ của package.
  */
 @Module({
-  imports: [],
+  imports: [DbModule],
   controllers: [],
-  providers: [PlatformService],
-  exports: [PlatformService],
+  providers: [PlatformService, TenantManagementService],
+  exports: [PlatformService, TenantManagementService],
 })
 export class PlatformModule {}

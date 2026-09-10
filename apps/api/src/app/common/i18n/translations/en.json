@@ -50,5 +50,9 @@
     "passwordResetRequested": "If the email belongs to an eligible account, you will receive a password reset link.",
     "passwordResetRateLimited": "Too many requests. Please try again later.",
     "passwordResetUnavailable": "The request could not be accepted. Please try again after 60 seconds."
+  },
+  "platform": {
+    "tenantNotFound": "Tenant was not found.",
+    "invalidStatusTransition": "Cannot transition tenant to the requested status."
   }
 }

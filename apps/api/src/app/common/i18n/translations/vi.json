@@ -50,5 +50,9 @@
     "passwordResetRequested": "Nếu email thuộc tài khoản đủ điều kiện, bạn sẽ nhận được liên kết đặt lại mật khẩu.",
     "passwordResetRateLimited": "Bạn gửi quá nhiều yêu cầu. Vui lòng thử lại sau.",
     "passwordResetUnavailable": "Chưa thể tiếp nhận yêu cầu. Vui lòng thử lại sau 60 giây."
+  },
+  "platform": {
+    "tenantNotFound": "Không tìm thấy doanh nghiệp (tenant).",
+    "invalidStatusTransition": "Chuyển đổi trạng thái doanh nghiệp không hợp lệ."
   }
 }
