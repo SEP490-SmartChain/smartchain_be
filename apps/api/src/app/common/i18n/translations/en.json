@@ -24,7 +24,9 @@
     "otpLength": "OTP code must be exactly 6 digits.",
     "otpDigits": "OTP code must contain numbers only.",
     "minLength": "The value must be at least {min} characters.",
-    "notEmpty": "This field must not be empty."
+    "notEmpty": "This field must not be empty.",
+    "uuid": "The value must be a valid UUID.",
+    "tenantIdOrSlug": "Tenant identifier must be a valid UUID or slug format (e.g. acme-logistics)."
   },
   "auth": {
     "invalidCredentials": "Invalid email or password.",

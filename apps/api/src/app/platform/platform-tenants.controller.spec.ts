@@ -59,7 +59,7 @@ describe('PlatformTenantsController', () => {
       const expectedDetail = { id: 'uuid-1', name: 'Acme', slug: 'acme' };
       mockTenantService.getTenantByIdOrSlug.mockResolvedValue(expectedDetail);
 
-      const result = await controller.getTenantDetail('uuid-1');
+      const result = await controller.getTenantDetail({ idOrSlug: 'uuid-1' });
 
       expect(result).toBe(expectedDetail);
       expect(mockTenantService.getTenantByIdOrSlug).toHaveBeenCalledWith(
@@ -69,18 +69,36 @@ describe('PlatformTenantsController', () => {
   });
 
   describe('updateTenantStatus', () => {
-    it('delegates to tenantService.updateTenantStatus with id and status', async () => {
+    it('delegates to tenantService.updateTenantStatus with id, status, and audit context', async () => {
       const expectedSummary = { id: 'uuid-1', status: 'SUSPENDED' };
       mockTenantService.updateTenantStatus.mockResolvedValue(expectedSummary);
 
-      const result = await controller.updateTenantStatus('uuid-1', {
-        status: 'SUSPENDED' as any,
-      });
+      const mockUser = {
+        userId: 'admin-uuid-1',
+        email: 'admin@smartchain.vn',
+      };
+      const mockReq = {
+        ip: '127.0.0.1',
+        headers: { 'x-request-id': 'req-999' },
+      };
+
+      const result = await controller.updateTenantStatus(
+        'uuid-1',
+        { status: 'SUSPENDED' as any },
+        mockUser as any,
+        mockReq as any,
+      );
 
       expect(result).toBe(expectedSummary);
       expect(mockTenantService.updateTenantStatus).toHaveBeenCalledWith(
         'uuid-1',
         'SUSPENDED',
+        expect.objectContaining({
+          actorId: 'admin-uuid-1',
+          actorEmail: 'admin@smartchain.vn',
+          requestId: 'req-999',
+          ip: '127.0.0.1',
+        }),
       );
     });
   });

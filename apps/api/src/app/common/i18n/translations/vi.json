@@ -24,7 +24,9 @@
     "otpLength": "Mã OTP phải có đúng 6 chữ số.",
     "otpDigits": "Mã OTP chỉ được chứa chữ số.",
     "minLength": "Giá trị phải có ít nhất {min} ký tự.",
-    "notEmpty": "Trường này không được để trống."
+    "notEmpty": "Trường này không được để trống.",
+    "uuid": "Giá trị phải là định dạng UUID hợp lệ.",
+    "tenantIdOrSlug": "Định danh doanh nghiệp phải là UUID hoặc mã định danh hợp lệ (ví dụ: acme-logistics)."
   },
   "auth": {
     "invalidCredentials": "Email hoặc mật khẩu không chính xác.",

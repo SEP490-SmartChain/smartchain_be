@@ -4,21 +4,29 @@ import {
   Get,
   HttpCode,
   Param,
+  ParseUUIDPipe,
   Patch,
   Query,
+  Req,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import type { Request } from 'express';
 
-import { RequireRoles } from '@smartchain/iam';
+import { CurrentUser, RequireRoles, type AuthPrincipal } from '@smartchain/iam';
 import {
   TenantDetailResponseDto,
   TenantListQueryDto,
   TenantManagementService,
+  TenantIdOrSlugParamDto,
   TenantSummaryResponseDto,
   UpdateTenantStatusDto,
 } from '@smartchain/platform';
 import type { CursorPaginatedData } from '@smartchain/shared';
 
+import {
+  getRequestId,
+  type HttpRequestContext,
+} from '../common/http/request-context';
 import {
   ApiErrorEnvelope,
   ApiOkEnvelope,
@@ -54,11 +62,12 @@ export class PlatformTenantsController {
   @ApiOkEnvelope(TenantDetailResponseDto, {
     description: 'Detailed tenant information',
   })
+  @ApiErrorEnvelope(400, 'Invalid UUID or slug format')
   @ApiErrorEnvelope(404, 'Tenant not found')
   async getTenantDetail(
-    @Param('idOrSlug') idOrSlug: string,
+    @Param() params: TenantIdOrSlugParamDto,
   ): Promise<TenantDetailResponseDto> {
-    return this.tenantService.getTenantByIdOrSlug(idOrSlug);
+    return this.tenantService.getTenantByIdOrSlug(params.idOrSlug);
   }
 
   @Patch(':id/status')
@@ -69,11 +78,23 @@ export class PlatformTenantsController {
   @ApiOkEnvelope(TenantSummaryResponseDto, {
     description: 'Updated tenant information',
   })
+  @ApiErrorEnvelope(400, 'Invalid UUID parameter or validation failed')
   @ApiErrorEnvelope(404, 'Tenant not found')
+  @ApiErrorEnvelope(409, 'Tenant already in requested status')
   async updateTenantStatus(
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Body() dto: UpdateTenantStatusDto,
+    @CurrentUser() user: AuthPrincipal,
+    @Req() req: Request & HttpRequestContext,
   ): Promise<TenantSummaryResponseDto> {
-    return this.tenantService.updateTenantStatus(id, dto.status);
+    const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown';
+    const requestId = getRequestId(req);
+
+    return this.tenantService.updateTenantStatus(id, dto.status, {
+      actorId: user.userId,
+      actorEmail: user.email,
+      requestId,
+      ip,
+    });
   }
 }

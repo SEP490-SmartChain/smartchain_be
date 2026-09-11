@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { DbModule } from '@smartchain/db';
 
+import { PlatformTenantRepository } from './repositories/platform-tenant.repository';
 import { PlatformService } from './services/platform.service';
 import { TenantManagementService } from './services/tenant-management.service';
 
@@ -13,7 +14,11 @@ import { TenantManagementService } from './services/tenant-management.service';
 @Module({
   imports: [DbModule],
   controllers: [],
-  providers: [PlatformService, TenantManagementService],
-  exports: [PlatformService, TenantManagementService],
+  providers: [
+    PlatformService,
+    TenantManagementService,
+    PlatformTenantRepository,
+  ],
+  exports: [PlatformService, TenantManagementService, PlatformTenantRepository],
 })
 export class PlatformModule {}

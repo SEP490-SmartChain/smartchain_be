@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { Prisma, TenantStatus } from '@prisma/client';
-import { PrismaService } from '@smartchain/db';
+import type { TenantStatus } from '@prisma/client';
 import type { CursorPaginatedData } from '@smartchain/shared';
 
 import { tenantNotFound } from '../domain/platform.errors';
@@ -9,116 +8,43 @@ import type {
   TenantDetailResponseDto,
   TenantSummaryResponseDto,
 } from '../dto/tenant-response.dto';
+import {
+  PlatformTenantRepository,
+  type TenantDetailData,
+  type TenantSummaryData,
+} from '../repositories/platform-tenant.repository';
 
-const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-type TenantWithRelations = Prisma.TenantGetPayload<{
-  include: {
-    settings: true;
-    subscriptions: {
-      include: { plan: true };
-    };
-    _count: {
-      select: { users: true; warehouses: true; orders: true };
-    };
-  };
-}>;
-
-type TenantDetailWithRelations = Prisma.TenantGetPayload<{
-  include: {
-    settings: true;
-    subscriptions: {
-      include: { plan: true };
-    };
-    usageCounters: true;
-    users: {
-      select: {
-        id: true;
-        email: true;
-        fullName: true;
-        status: true;
-        lastLoginAt: true;
-        createdAt: true;
-      };
-    };
-    _count: {
-      select: { users: true; warehouses: true; orders: true };
-    };
-  };
-}>;
+export interface TenantStatusMutationContext {
+  readonly actorId: string;
+  readonly actorEmail: string;
+  readonly requestId: string;
+  readonly ip: string;
+}
 
 @Injectable()
 export class TenantManagementService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly repository: PlatformTenantRepository) {}
 
   async listTenants(
     query: TenantListQueryDto,
   ): Promise<CursorPaginatedData<TenantSummaryResponseDto>> {
-    const {
+    const { cursor, limit = 20, search, status, sortBy, sortOrder } = query;
+
+    const result = await this.repository.findPaginatedTenants({
       cursor,
-      limit = 20,
+      limit,
       search,
       status,
-      sortBy = 'createdAt',
-      sortOrder = 'desc',
-    } = query;
-
-    const where: Prisma.TenantWhereInput = {
-      deletedAt: null,
-      ...(status ? { status } : {}),
-      ...(search
-        ? {
-            OR: [
-              { name: { contains: search, mode: 'insensitive' } },
-              { slug: { contains: search, mode: 'insensitive' } },
-              {
-                settings: {
-                  some: {
-                    key: { in: ['COMPANY_PHONE', 'COMPANY_TAX_ID'] },
-                    value: { contains: search, mode: 'insensitive' },
-                    deletedAt: null,
-                  },
-                },
-              },
-            ],
-          }
-        : {}),
-    };
-
-    const tenants = await this.prisma.tenant.findMany({
-      where,
-      take: limit + 1,
-      skip: cursor ? 1 : 0,
-      cursor: cursor ? { id: cursor } : undefined,
-      orderBy: { [sortBy]: sortOrder },
-      include: {
-        settings: {
-          where: { deletedAt: null },
-        },
-        subscriptions: {
-          where: { status: 'ACTIVE' },
-          include: { plan: true },
-          orderBy: { createdAt: 'desc' },
-          take: 1,
-        },
-        _count: {
-          select: { users: true, warehouses: true, orders: true },
-        },
-      },
+      sortBy,
+      sortOrder,
     });
 
-    const hasNext = tenants.length > limit;
-    const items = hasNext ? tenants.slice(0, -1) : tenants;
-    const lastItem = items[items.length - 1];
-    const nextCursor = hasNext && lastItem ? lastItem.id : null;
-
     return {
-      items: items.map((tenant) => this.mapToSummaryDto(tenant)),
+      items: result.items.map((item) => this.mapToSummaryDto(item)),
       pagination: {
         limit,
-        hasNext,
-        nextCursor,
+        hasNext: result.hasNext,
+        nextCursor: result.nextCursor,
       },
     };
   }
@@ -126,44 +52,7 @@ export class TenantManagementService {
   async getTenantByIdOrSlug(
     idOrSlug: string,
   ): Promise<TenantDetailResponseDto> {
-    const isUuid = UUID_REGEX.test(idOrSlug);
-
-    const tenant = await this.prisma.tenant.findFirst({
-      where: {
-        deletedAt: null,
-        ...(isUuid
-          ? { OR: [{ id: idOrSlug }, { slug: idOrSlug }] }
-          : { slug: idOrSlug }),
-      },
-      include: {
-        settings: {
-          where: { deletedAt: null },
-        },
-        subscriptions: {
-          include: { plan: true },
-          orderBy: { createdAt: 'desc' },
-        },
-        usageCounters: {
-          orderBy: { createdAt: 'desc' },
-          take: 12,
-        },
-        users: {
-          where: { deletedAt: null },
-          select: {
-            id: true,
-            email: true,
-            fullName: true,
-            status: true,
-            lastLoginAt: true,
-            createdAt: true,
-          },
-          take: 50,
-        },
-        _count: {
-          select: { users: true, warehouses: true, orders: true },
-        },
-      },
-    });
+    const tenant = await this.repository.findTenantDetailByIdOrSlug(idOrSlug);
 
     if (!tenant) {
       throw tenantNotFound(idOrSlug);
@@ -175,84 +64,56 @@ export class TenantManagementService {
   async updateTenantStatus(
     id: string,
     status: TenantStatus,
+    context?: TenantStatusMutationContext,
   ): Promise<TenantSummaryResponseDto> {
-    const existing = await this.prisma.tenant.findFirst({
-      where: { id, deletedAt: null },
-    });
-
-    if (!existing) {
-      throw tenantNotFound(id);
-    }
-
-    const updated = await this.prisma.tenant.update({
-      where: { id },
-      data: { status },
-      include: {
-        settings: {
-          where: { deletedAt: null },
-        },
-        subscriptions: {
-          where: { status: 'ACTIVE' },
-          include: { plan: true },
-          orderBy: { createdAt: 'desc' },
-          take: 1,
-        },
-        _count: {
-          select: { users: true, warehouses: true, orders: true },
-        },
-      },
-    });
+    const updated = await this.repository.updateTenantStatus(
+      id,
+      status,
+      context,
+    );
 
     return this.mapToSummaryDto(updated);
   }
 
-  private mapToSummaryDto(
-    tenant: TenantWithRelations,
-  ): TenantSummaryResponseDto {
-    const phoneSetting = tenant.settings.find((s) => s.key === 'COMPANY_PHONE');
-    const taxIdSetting = tenant.settings.find(
-      (s) => s.key === 'COMPANY_TAX_ID',
-    );
-    const activeSub = tenant.subscriptions[0];
-
+  private mapToSummaryDto(data: TenantSummaryData): TenantSummaryResponseDto {
     return {
-      id: tenant.id,
-      name: tenant.name,
-      slug: tenant.slug,
-      status: tenant.status,
-      phone: phoneSetting?.value ?? null,
-      taxId: taxIdSetting?.value ?? null,
+      id: data.id,
+      name: data.name,
+      slug: data.slug,
+      status: data.status,
+      phone: data.phone,
+      taxId: data.taxId,
       subscription: {
-        planCode: activeSub?.plan?.code ?? null,
-        planName: activeSub?.plan?.name ?? null,
-        status: activeSub?.status ?? null,
-        startDate: activeSub?.startDate
-          ? activeSub.startDate.toISOString()
+        planCode: data.subscription.planCode,
+        planName: data.subscription.planName,
+        status: data.subscription.status,
+        startDate: data.subscription.startDate
+          ? data.subscription.startDate.toISOString()
           : null,
-        endDate: activeSub?.endDate ? activeSub.endDate.toISOString() : null,
+        endDate: data.subscription.endDate
+          ? data.subscription.endDate.toISOString()
+          : null,
       },
       stats: {
-        userCount: tenant._count.users,
-        warehouseCount: tenant._count.warehouses,
-        orderCount: tenant._count.orders,
+        userCount: data.stats.userCount,
+        warehouseCount: data.stats.warehouseCount,
+        orderCount: data.stats.orderCount,
       },
-      createdAt: tenant.createdAt.toISOString(),
-      updatedAt: tenant.updatedAt.toISOString(),
+      createdAt: data.createdAt.toISOString(),
+      updatedAt: data.updatedAt.toISOString(),
     };
   }
 
-  private mapToDetailDto(
-    tenant: TenantDetailWithRelations,
-  ): TenantDetailResponseDto {
-    const summary = this.mapToSummaryDto(tenant);
+  private mapToDetailDto(data: TenantDetailData): TenantDetailResponseDto {
+    const summary = this.mapToSummaryDto(data);
 
     return {
       ...summary,
-      settings: tenant.settings.map((s) => ({
+      settings: data.settings.map((s) => ({
         key: s.key,
         value: s.value,
       })),
-      users: tenant.users.map((u) => ({
+      users: data.users.map((u) => ({
         id: u.id,
         email: u.email,
         fullName: u.fullName,
@@ -260,17 +121,17 @@ export class TenantManagementService {
         lastLoginAt: u.lastLoginAt ? u.lastLoginAt.toISOString() : null,
         createdAt: u.createdAt.toISOString(),
       })),
-      subscriptions: tenant.subscriptions.map((sub) => ({
+      subscriptions: data.subscriptions.map((sub) => ({
         id: sub.id,
-        planCode: sub.plan.code,
-        planName: sub.plan.name,
+        planCode: sub.planCode,
+        planName: sub.planName,
         status: sub.status,
         startDate: sub.startDate.toISOString(),
         endDate: sub.endDate ? sub.endDate.toISOString() : null,
-        orderQuota: sub.plan.orderQuota,
-        apiCallQuota: sub.plan.apiCallQuota,
+        orderQuota: sub.orderQuota,
+        apiCallQuota: sub.apiCallQuota,
       })),
-      usageCounters: tenant.usageCounters.map((u) => ({
+      usageCounters: data.usageCounters.map((u) => ({
         period: u.period,
         orderCount: u.orderCount,
         apiCallCount: u.apiCallCount,

@@ -2,9 +2,23 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import { TenantStatus } from '@prisma/client';
 import { CursorPaginationQueryDto, i18nMessage } from '@smartchain/shared';
 import { Transform } from 'class-transformer';
-import { IsEnum, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import {
+  IsEnum,
+  IsIn,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+} from 'class-validator';
 
 export class TenantListQueryDto extends CursorPaginationQueryDto {
+  @ApiPropertyOptional({
+    description: 'Tenant UUID cursor for keyset pagination',
+    format: 'uuid',
+  })
+  @IsOptional()
+  @IsUUID('4', { message: i18nMessage('validation.uuid') })
+  override cursor?: string = undefined;
   @ApiPropertyOptional({
     description: 'Search term matching name, slug, phone or tax ID',
     example: 'acme',
