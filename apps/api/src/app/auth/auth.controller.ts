@@ -27,6 +27,7 @@ import {
   ApiOkEnvelope,
   ApiOkNullEnvelope,
 } from '../common/openapi/api-envelope.decorator';
+import { verifyAuthOrigin } from './verify-auth-origin';
 
 const COOKIE_NAME = 'smartchain_refresh';
 const COOKIE_PATH = '/api/v1/auth';
@@ -95,7 +96,11 @@ export class AuthController {
   ): Promise<null> {
     this.verifyOrigin(request);
     try {
-      await this.iam.logout(this.readCookie(request));
+      const authHeader = request.headers.authorization;
+      const accessToken = authHeader?.startsWith('Bearer ')
+        ? authHeader.slice(7)
+        : undefined;
+      await this.iam.logout(this.readCookie(request), accessToken);
     } catch (error) {
       // Logout stays idempotent when a browser holds an expired or invalid cookie.
       if (
@@ -164,18 +169,9 @@ export class AuthController {
   }
 
   private verifyOrigin(request: Request): void {
-    const origin = request.headers.origin;
-    const isJson = request.is('application/json');
-    if (
-      !isJson ||
-      (origin && origin !== this.config.getOrThrow<string>('AUTH_WEB_ORIGIN'))
-    ) {
-      throw new ApplicationError({
-        category: 'AUTHORIZATION',
-        code: 'AUTH.FORBIDDEN',
-        message: 'Request origin is not allowed.',
-        messageKey: 'common.forbidden',
-      });
-    }
+    verifyAuthOrigin(
+      request,
+      this.config.getOrThrow<string>('AUTH_WEB_ORIGIN'),
+    );
   }
 }

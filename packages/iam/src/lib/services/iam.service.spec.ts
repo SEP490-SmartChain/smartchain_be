@@ -45,12 +45,20 @@ function harness() {
     { ...owner, passwordHash: 'test-hash' },
   ]);
   repository.createSession.mockResolvedValue(user);
+  const blacklist = { add: jest.fn(), has: jest.fn().mockResolvedValue(false) };
   return {
     repository,
     passwords,
     clock,
     tokens,
-    service: new IamService(repository, passwords, tokens, clock),
+    blacklist,
+    service: new IamService(
+      repository,
+      passwords,
+      tokens,
+      clock,
+      blacklist as any,
+    ),
   };
 }
 

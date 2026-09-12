@@ -7,6 +7,7 @@ APP="${1:?missing artifact name}"
 IMAGE="${2:?missing immutable image reference}"
 NETWORK=smartchain-smoke
 POSTGRES=smartchain-smoke-postgres
+REDIS=smartchain-smoke-redis
 CONTAINER=smartchain-smoke-app
 
 case "$APP" in
@@ -19,7 +20,7 @@ if [[ "$IMAGE" != *@sha256:* ]] && [ "${ALLOW_MUTABLE_IMAGE:-false}" != true ]; 
 fi
 
 cleanup() {
-  docker rm -f "$CONTAINER" "$POSTGRES" >/dev/null 2>&1 || true
+  docker rm -f "$CONTAINER" "$POSTGRES" "$REDIS" >/dev/null 2>&1 || true
   docker network rm "$NETWORK" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -50,11 +51,26 @@ if [ "$APP" = migrator ]; then
   exit 0
 fi
 
+if [ "$APP" = worker ]; then
+  docker run -d --name "$REDIS" --network "$NETWORK" --network-alias redis \
+    redis:7-alpine >/dev/null
+
+  for _ in $(seq 30); do
+    if docker exec "$REDIS" redis-cli ping 2>/dev/null | grep -q PONG; then
+      break
+    fi
+    sleep 1
+  done
+  docker exec "$REDIS" redis-cli ping >/dev/null
+fi
+
 args=(
   --network "$NETWORK"
   -e NODE_ENV=production
   -e DATABASE_URL="$database_url"
   -e DIRECT_DATABASE_URL="$database_url"
+  -e AUTH_WEB_ORIGIN=https://app.smartchain.vn
+  -e PASSWORD_RESET_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 )
 
 if [ "$APP" = api ]; then
@@ -75,6 +91,17 @@ if [ "$APP" = api ]; then
   )
 fi
 
+if [ "$APP" = worker ]; then
+  args+=(
+    -e REDIS_URL="redis://${REDIS}:6379"
+    -e SMTP_HOST=127.0.0.1
+    -e SMTP_PORT=587
+    -e SMTP_FROM="SmartChain Support <noreply@smartchain.vn>"
+    -e SMTP_SECURE=false
+    -e SMTP_REQUIRE_TLS=true
+  )
+fi
+
 docker run -d --name "$CONTAINER" "${args[@]}" "$IMAGE" >/dev/null
 
 if [ "$APP" = api ]; then
@@ -86,8 +113,15 @@ if [ "$APP" = api ]; then
     sleep 1
   done
 else
-  sleep 5
-  [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER")" = true ] && exit 0
+  for _ in $(seq 30); do
+    if docker logs "$CONTAINER" 2>&1 | grep -q 'SmartChain worker started — consuming BullMQ jobs'; then
+      if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER")" = true ]; then
+        exit 0
+      fi
+    fi
+    [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER")" = true ] || break
+    sleep 1
+  done
 fi
 
 docker logs "$CONTAINER" || true

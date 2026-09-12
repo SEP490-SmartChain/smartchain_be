@@ -258,6 +258,19 @@ export class HttpExceptionFilter implements ExceptionFilter {
       },
     };
 
+    if (
+      normalized.statusCode === HttpStatus.TOO_MANY_REQUESTS &&
+      isRecord(normalized.details) &&
+      'retryAfter' in normalized.details &&
+      typeof normalized.details['retryAfter'] !== 'undefined'
+    ) {
+      httpAdapter.setHeader(
+        response,
+        'retry-after',
+        String(normalized.details['retryAfter']),
+      );
+    }
+
     httpAdapter.reply(response, body, normalized.statusCode);
   }
 }

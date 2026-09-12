@@ -21,6 +21,7 @@ import { TrackingModule } from '@smartchain/tracking';
 
 import { AuthController } from './auth/auth.controller';
 import { EmailVerificationController } from './auth/email-verification.controller';
+import { PasswordResetController } from './auth/password-reset.controller';
 import { RegistrationController } from './auth/registration.controller';
 import { StaffAccountsController } from './iam/staff-accounts.controller';
 
@@ -74,6 +75,7 @@ import { createLoggerParams } from './config/logger.config';
     RegistrationController,
     EmailVerificationController,
     StaffAccountsController,
+    PasswordResetController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },

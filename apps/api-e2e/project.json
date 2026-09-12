@@ -2,13 +2,13 @@
   "name": "api-e2e",
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "projectType": "application",
-  "implicitDependencies": ["api"],
+  "implicitDependencies": ["api", "worker"],
   "targets": {
     "e2e": {
       "executor": "nx:run-commands",
       "cache": false,
       "outputs": ["{workspaceRoot}/coverage/api-e2e"],
-      "dependsOn": ["api:build"],
+      "dependsOn": ["api:build", "worker:build"],
       "options": {
         "cwd": ".",
         "command": "bash scripts/run-api-e2e.sh"

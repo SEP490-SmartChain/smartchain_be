@@ -11,6 +11,9 @@ gốc repo (`@nx/enforce-module-boundaries`). Import sai chiều sẽ làm ESLin
 
 - Prisma schema: `packages/db/prisma/schema.prisma`
 - Migration khởi tạo: `packages/db/prisma/migrations/20260829000000_initial_schema`
+- Migration auth sessions: `packages/db/prisma/migrations/20260906000000_auth_sessions`
+- Migration unique active email: `packages/db/prisma/migrations/20260908000000_unique_active_user_email`
+- Password reset request: chỉ dùng bảng `user_tokens` (type `PASSWORD_RESET`, lưu `token_hash`); độ tin cậy khi gửi mail do queue BullMQ `password-reset` đảm nhiệm (`attempts: 3`, `jobId = deliveryId`), không có bảng `password_reset_deliveries` và không ghi `outbox_events`.
 - MongoDB schemas: `packages/db/src/lib/mongo`
 - Kiểm tra schema: `npm run db:validate`
 - Sinh Prisma Client: `npm run db:generate`
