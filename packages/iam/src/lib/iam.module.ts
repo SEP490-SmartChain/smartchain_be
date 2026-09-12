@@ -13,9 +13,12 @@ import { OtpStore } from './ports/otp-store.port';
 import { EMAIL_VERIFICATION_QUEUE } from './processors/email.processor';
 import { AuthRepository } from './repositories/auth.repository';
 import { PrismaAuthRepository } from './repositories/prisma-auth.repository';
+import { PrismaStaffAccountRepository } from './repositories/prisma-staff-account.repository';
+import { StaffAccountRepository } from './repositories/staff-account.repository';
 import { EmailVerificationService } from './services/email-verification.service';
 import { IamService } from './services/iam.service';
 import { RegistrationService } from './services/registration.service';
+import { StaffAccountService } from './services/staff-account.service';
 
 @Module({
   imports: [
@@ -26,6 +29,7 @@ import { RegistrationService } from './services/registration.service';
   controllers: [],
   providers: [
     IamService,
+    StaffAccountService,
     RegistrationService,
     EmailVerificationService,
     AuthClock,
@@ -33,10 +37,15 @@ import { RegistrationService } from './services/registration.service';
     PasswordHasher,
     AuthGuard,
     { provide: AuthRepository, useClass: PrismaAuthRepository },
+    {
+      provide: StaffAccountRepository,
+      useClass: PrismaStaffAccountRepository,
+    },
     { provide: OtpStore, useClass: RedisOtpStore },
   ],
   exports: [
     IamService,
+    StaffAccountService,
     RegistrationService,
     EmailVerificationService,
     AuthGuard,

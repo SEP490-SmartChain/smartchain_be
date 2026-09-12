@@ -24,7 +24,9 @@
     "otpLength": "Mã OTP phải có đúng 6 chữ số.",
     "otpDigits": "Mã OTP chỉ được chứa chữ số.",
     "minLength": "Giá trị phải có ít nhất {min} ký tự.",
-    "notEmpty": "Trường này không được để trống."
+    "notEmpty": "Trường này không được để trống.",
+    "enum": "Giá trị không thuộc danh sách được phép.",
+    "uuid": "Giá trị phải là UUID hợp lệ."
   },
   "auth": {
     "invalidCredentials": "Email hoặc mật khẩu không chính xác.",
@@ -47,5 +49,9 @@
     "emailNotVerified": "Email chưa được xác thực. Vui lòng xác thực mã OTP trước khi đăng ký.",
     "emailAlreadyTaken": "Email này đã được đăng ký cho một doanh nghiệp khác.",
     "emailSendFailed": "Gửi email xác thực thất bại. Vui lòng thử lại sau."
+  },
+  "iam": {
+    "selfLockForbidden": "Bạn không thể khóa tài khoản quản trị của chính mình.",
+    "staffAccountNotFound": "Không tìm thấy tài khoản nhân viên trong workspace này."
   }
 }

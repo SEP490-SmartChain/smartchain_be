@@ -1,0 +1,204 @@
+import 'reflect-metadata';
+import type { AddressInfo } from 'node:net';
+
+import { ValidationPipe, type INestApplication } from '@nestjs/common';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { Test } from '@nestjs/testing';
+
+import {
+  AuthGuard,
+  IamService,
+  StaffAccountService,
+  type AuthPrincipal,
+  type StaffAccount,
+} from '@smartchain/iam';
+import { ApplicationError } from '@smartchain/shared';
+
+import { HttpExceptionFilter } from '../common/http/http-exception.filter';
+import { TransformInterceptor } from '../common/http/transform.interceptor';
+import { I18nMessageService } from '../common/i18n/i18n-message.service';
+import { StaffAccountsController } from './staff-accounts.controller';
+
+const admin: AuthPrincipal = {
+  userId: '00000000-0000-4000-8000-000000000001',
+  tenantId: '00000000-0000-4000-8000-000000000002',
+  sessionId: '00000000-0000-4000-8000-000000000003',
+  email: 'admin@example.test',
+  fullName: 'Tenant Admin',
+  roles: ['TENANT_ADMIN'],
+  permissions: [],
+};
+const staff: StaffAccount = {
+  userId: '00000000-0000-4000-8000-000000000004',
+  fullName: 'Test Staff',
+  email: 'staff@example.test',
+  roles: ['DISPATCHER'],
+  lastSessionAt: new Date('2026-09-10T02:00:00.000Z'),
+  status: 'ACTIVE',
+};
+
+describe('StaffAccountsController HTTP contract', () => {
+  let app: INestApplication;
+  let baseUrl: string;
+  const iam = { authenticate: jest.fn() };
+  const staffAccounts = {
+    list: jest.fn(),
+    changeStatus: jest.fn(),
+  };
+
+  beforeAll(async () => {
+    const module = await Test.createTestingModule({
+      controllers: [StaffAccountsController],
+      providers: [
+        { provide: IamService, useValue: iam },
+        { provide: StaffAccountService, useValue: staffAccounts },
+        I18nMessageService,
+        { provide: APP_GUARD, useClass: AuthGuard },
+        { provide: APP_FILTER, useClass: HttpExceptionFilter },
+        { provide: APP_INTERCEPTOR, useClass: TransformInterceptor },
+      ],
+    }).compile();
+    app = module.createNestApplication();
+    app.useGlobalPipes(
+      new ValidationPipe({
+        transform: true,
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      }),
+    );
+    app.setGlobalPrefix('api');
+    await app.listen(0, '127.0.0.1');
+    baseUrl = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}/api`;
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    iam.authenticate.mockResolvedValue(admin);
+    staffAccounts.list.mockResolvedValue({
+      items: [staff],
+      pagination: { limit: 20, hasNext: false, nextCursor: null },
+    });
+    staffAccounts.changeStatus.mockResolvedValue({
+      ...staff,
+      status: 'LOCKED',
+    });
+  });
+
+  const authorization = { authorization: 'Bearer access-token' };
+
+  it('returns a tenant-scoped paginated directory', async () => {
+    const response = await fetch(
+      `${baseUrl}/v1/iam/users?limit=20&search=staff&role=DISPATCHER&status=ACTIVE`,
+      { headers: authorization },
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      success: true,
+      data: {
+        items: [{ userId: staff.userId, status: 'ACTIVE' }],
+        pagination: { limit: 20, hasNext: false, nextCursor: null },
+      },
+    });
+    expect(staffAccounts.list).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: admin.userId }),
+      expect.objectContaining({
+        limit: 20,
+        search: 'staff',
+        role: 'DISPATCHER',
+        status: 'ACTIVE',
+      }),
+    );
+  });
+
+  it('locks a staff account and returns the standard success envelope', async () => {
+    const response = await fetch(
+      `${baseUrl}/v1/iam/users/${staff.userId}/status`,
+      {
+        method: 'PATCH',
+        headers: { ...authorization, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'LOCKED' }),
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      success: true,
+      data: { userId: staff.userId, status: 'LOCKED' },
+    });
+    expect(staffAccounts.changeStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: admin.userId }),
+      staff.userId,
+      'LOCKED',
+    );
+  });
+
+  it('rejects invalid status input before calling the service', async () => {
+    const response = await fetch(
+      `${baseUrl}/v1/iam/users/${staff.userId}/status`,
+      {
+        method: 'PATCH',
+        headers: { ...authorization, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'SUSPENDED' }),
+      },
+    );
+
+    expect(response.status).toBe(400);
+    expect(staffAccounts.changeStatus).not.toHaveBeenCalled();
+  });
+
+  it('maps the self-lock business rule to HTTP 422', async () => {
+    staffAccounts.changeStatus.mockRejectedValue(
+      new ApplicationError({
+        category: 'BUSINESS_RULE',
+        code: 'IAM.SELF_LOCK_FORBIDDEN',
+        message: 'You cannot lock your own administrative account.',
+      }),
+    );
+    const response = await fetch(
+      `${baseUrl}/v1/iam/users/${admin.userId}/status`,
+      {
+        method: 'PATCH',
+        headers: { ...authorization, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'LOCKED' }),
+      },
+    );
+
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({
+      error: { code: 'IAM.SELF_LOCK_FORBIDDEN', statusCode: 422 },
+    });
+  });
+
+  it('rejects authenticated users without the Tenant Admin role', async () => {
+    iam.authenticate.mockResolvedValue({ ...admin, roles: ['DISPATCHER'] });
+
+    const response = await fetch(`${baseUrl}/v1/iam/users`, {
+      headers: authorization,
+    });
+
+    expect(response.status).toBe(403);
+    expect(staffAccounts.list).not.toHaveBeenCalled();
+  });
+
+  it('publishes list and lock contracts in OpenAPI', () => {
+    const document = SwaggerModule.createDocument(
+      app,
+      new DocumentBuilder().setTitle('SmartChain').build(),
+    );
+    const list = document.paths['/api/v1/iam/users']?.get;
+    const change = document.paths['/api/v1/iam/users/{userId}/status']?.patch;
+
+    expect(list?.responses['200']).toBeDefined();
+    expect(change?.responses['200']).toBeDefined();
+    expect(change?.responses['403']).toBeDefined();
+    expect(change?.responses['404']).toBeDefined();
+    expect(change?.responses['422']).toBeDefined();
+  });
+});

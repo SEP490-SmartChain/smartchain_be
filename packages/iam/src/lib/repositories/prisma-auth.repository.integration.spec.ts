@@ -11,6 +11,7 @@ import { AuthTokens } from '../adapters/auth-tokens';
 import { PasswordHasher } from '../adapters/password-hasher';
 import { IamService } from '../services/iam.service';
 import { PrismaAuthRepository } from './prisma-auth.repository';
+import { PrismaStaffAccountRepository } from './prisma-staff-account.repository';
 
 function requiredTestUrl(name: string): string {
   const value = process.env[name];
@@ -36,6 +37,7 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
     clock,
   );
   const repo = new PrismaAuthRepository(db);
+  const staffRepo = new PrismaStaffAccountRepository(db);
   const service = new IamService(repo, passwords, tokens, clock);
   const ids = {
     tenant: randomUUID(),
@@ -43,6 +45,7 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
     user: randomUUID(),
     otherUser: randomUUID(),
     platform: randomUUID(),
+    admin: randomUUID(),
   };
   const email = `auth-${ids.user}@example.test`;
   const password = 'TestOnly!42';
@@ -99,6 +102,9 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
     });
   });
   afterAll(async () => {
+    await ownerDb.outboxEvent.deleteMany({
+      where: { tenantId: { in: [ids.tenant, ids.otherTenant] } },
+    });
     await ownerDb.refreshToken.deleteMany({
       where: {
         OR: [
@@ -121,6 +127,9 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
     await ownerDb.$disconnect();
   });
   beforeEach(async () => {
+    await ownerDb.outboxEvent.deleteMany({
+      where: { tenantId: { in: [ids.tenant, ids.otherTenant] } },
+    });
     await ownerDb.user.update({
       where: { id: ids.user },
       data: { status: 'ACTIVE', deletedAt: null },
@@ -197,6 +206,53 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
     await expect(service.refresh(result.refreshToken)).rejects.toMatchObject({
       code: 'AUTH.UNAUTHENTICATED',
     });
+  });
+  it('locks a tenant user with RLS, revokes every session and commits an audit event', async () => {
+    const result = await login();
+
+    await expect(
+      staffRepo.changeStatus({
+        tenantId: ids.tenant,
+        actorUserId: ids.admin,
+        targetUserId: ids.user,
+        status: 'LOCKED',
+        changedAt: clock.now(),
+      }),
+    ).resolves.toMatchObject({ userId: ids.user, status: 'LOCKED' });
+
+    expect(
+      await ownerDb.refreshToken.count({
+        where: { userId: ids.user, revokedAt: null },
+      }),
+    ).toBe(0);
+    await expect(
+      service.authenticate(result.accessToken),
+    ).rejects.toMatchObject({ code: 'AUTH.UNAUTHENTICATED' });
+    expect(
+      await ownerDb.outboxEvent.findFirst({
+        where: {
+          tenantId: ids.tenant,
+          aggregateId: ids.user,
+          type: 'user.account_locked',
+        },
+      }),
+    ).toMatchObject({ status: 'PENDING' });
+  });
+  it('does not change a user from another tenant', async () => {
+    await expect(
+      staffRepo.changeStatus({
+        tenantId: ids.tenant,
+        actorUserId: ids.admin,
+        targetUserId: ids.otherUser,
+        status: 'LOCKED',
+        changedAt: clock.now(),
+      }),
+    ).resolves.toBeNull();
+
+    expect(
+      await ownerDb.user.findUnique({ where: { id: ids.otherUser } }),
+    ).toMatchObject({ status: 'ACTIVE' });
+    expect(await ownerDb.outboxEvent.count()).toBe(0);
   });
   it('rejects locked accounts, suspended workspaces and deleted accounts before session creation', async () => {
     const before = await ownerDb.refreshToken.count({

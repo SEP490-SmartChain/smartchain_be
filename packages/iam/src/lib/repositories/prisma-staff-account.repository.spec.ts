@@ -1,0 +1,155 @@
+import type { Prisma } from '@prisma/client';
+
+import { PrismaService } from '@smartchain/db';
+
+import { PrismaStaffAccountRepository } from './prisma-staff-account.repository';
+
+const tenantId = '00000000-0000-4000-8000-000000000001';
+const actorUserId = '00000000-0000-4000-8000-000000000002';
+const targetUserId = '00000000-0000-4000-8000-000000000003';
+const roleId = '00000000-0000-4000-8000-000000000004';
+const changedAt = new Date('2026-09-11T02:00:00.000Z');
+const createdAt = new Date('2026-09-01T02:00:00.000Z');
+const current: Prisma.UserGetPayload<{
+  include: { roles: { include: { role: true } } };
+}> = {
+  id: targetUserId,
+  tenantId,
+  email: 'staff@example.test',
+  passwordHash: 'not-returned-by-the-repository',
+  fullName: 'Test Staff',
+  status: 'ACTIVE',
+  emailVerifiedAt: createdAt,
+  lastLoginAt: createdAt,
+  createdAt,
+  updatedAt: createdAt,
+  deletedAt: null,
+  roles: [
+    {
+      userId: targetUserId,
+      tenantId,
+      roleId,
+      createdAt,
+      updatedAt: createdAt,
+      role: {
+        id: roleId,
+        code: 'DISPATCHER',
+        name: 'Dispatcher',
+        description: null,
+        createdAt,
+        updatedAt: createdAt,
+        deletedAt: null,
+      },
+    },
+  ],
+};
+
+function harness() {
+  const tx = {
+    user: {
+      findFirst: jest.fn().mockResolvedValue(current),
+      findMany: jest.fn(),
+      update: jest.fn().mockResolvedValue({ ...current, status: 'LOCKED' }),
+    },
+    refreshToken: { updateMany: jest.fn().mockResolvedValue({ count: 2 }) },
+    outboxEvent: { create: jest.fn().mockResolvedValue({ id: 'event-id' }) },
+  };
+  const withTenant = jest.fn(
+    async (
+      _tenantId: string,
+      operation: (transaction: Prisma.TransactionClient) => Promise<unknown>,
+    ) => operation(tx as unknown as Prisma.TransactionClient),
+  );
+  const db = { withTenant } as unknown as PrismaService;
+
+  return {
+    tx,
+    withTenant,
+    repository: new PrismaStaffAccountRepository(db),
+  };
+}
+
+describe('PrismaStaffAccountRepository.changeStatus', () => {
+  it('locks the user, revokes all active sessions and writes an audit outbox event atomically', async () => {
+    const h = harness();
+
+    await expect(
+      h.repository.changeStatus({
+        tenantId,
+        actorUserId,
+        targetUserId,
+        status: 'LOCKED',
+        changedAt,
+      }),
+    ).resolves.toMatchObject({ userId: targetUserId, status: 'LOCKED' });
+
+    expect(h.withTenant).toHaveBeenCalledWith(tenantId, expect.any(Function));
+    expect(h.tx.user.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: targetUserId, tenantId, deletedAt: null },
+      }),
+    );
+    expect(h.tx.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: targetUserId },
+        data: { status: 'LOCKED' },
+      }),
+    );
+    expect(h.tx.refreshToken.updateMany).toHaveBeenCalledWith({
+      where: { tenantId, userId: targetUserId, revokedAt: null },
+      data: { revokedAt: changedAt },
+    });
+    expect(h.tx.outboxEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        tenantId,
+        aggregateType: 'user',
+        aggregateId: targetUserId,
+        type: 'user.account_locked',
+        payload: {
+          actorUserId,
+          beforeStatus: 'ACTIVE',
+          afterStatus: 'LOCKED',
+          changedAt: changedAt.toISOString(),
+        },
+      }),
+    });
+  });
+
+  it('unlocks the user without revoking sessions and records the status transition', async () => {
+    const h = harness();
+    h.tx.user.findFirst.mockResolvedValue({ ...current, status: 'LOCKED' });
+    h.tx.user.update.mockResolvedValue({ ...current, status: 'ACTIVE' });
+
+    await h.repository.changeStatus({
+      tenantId,
+      actorUserId,
+      targetUserId,
+      status: 'ACTIVE',
+      changedAt,
+    });
+
+    expect(h.tx.refreshToken.updateMany).not.toHaveBeenCalled();
+    expect(h.tx.outboxEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ type: 'user.account_unlocked' }),
+    });
+  });
+
+  it('returns null without side effects when RLS cannot find the target user', async () => {
+    const h = harness();
+    h.tx.user.findFirst.mockResolvedValue(null);
+
+    await expect(
+      h.repository.changeStatus({
+        tenantId,
+        actorUserId,
+        targetUserId,
+        status: 'LOCKED',
+        changedAt,
+      }),
+    ).resolves.toBeNull();
+
+    expect(h.tx.user.update).not.toHaveBeenCalled();
+    expect(h.tx.refreshToken.updateMany).not.toHaveBeenCalled();
+    expect(h.tx.outboxEvent.create).not.toHaveBeenCalled();
+  });
+});

@@ -24,7 +24,9 @@
     "otpLength": "OTP code must be exactly 6 digits.",
     "otpDigits": "OTP code must contain numbers only.",
     "minLength": "The value must be at least {min} characters.",
-    "notEmpty": "This field must not be empty."
+    "notEmpty": "This field must not be empty.",
+    "enum": "The value is not one of the allowed options.",
+    "uuid": "The value must be a valid UUID."
   },
   "auth": {
     "invalidCredentials": "Invalid email or password.",
@@ -47,5 +49,9 @@
     "emailNotVerified": "Email has not been verified. Please verify your OTP code first.",
     "emailAlreadyTaken": "This email is already registered to another workspace.",
     "emailSendFailed": "Failed to send verification email. Please try again later."
+  },
+  "iam": {
+    "selfLockForbidden": "You cannot lock your own administrative account.",
+    "staffAccountNotFound": "Staff account was not found in this workspace."
   }
 }
