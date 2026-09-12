@@ -20,3 +20,8 @@ export * from './lib/dto/request-password-reset.dto';
 export * from './lib/services/password-reset-request.service';
 export * from './lib/domain/password-reset.errors';
 export type { ResetRequestResult } from './lib/domain/password-reset.types';
+
+// Webhook Endpoint Configuration (Task 1-9) public contract
+export * from './lib/dto/webhook-endpoint.dto';
+export * from './lib/services/webhook-endpoint.service';
+export * from './lib/repositories/webhook-endpoint.repository';

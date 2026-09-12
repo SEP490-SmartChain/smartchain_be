@@ -27,10 +27,13 @@ import { AuthRepository } from './repositories/auth.repository';
 import { PasswordResetRepository } from './repositories/password-reset.repository';
 import { PrismaAuthRepository } from './repositories/prisma-auth.repository';
 import { PrismaPasswordResetRepository } from './repositories/prisma-password-reset.repository';
+import { WebhookEndpointRepository } from './repositories/webhook-endpoint.repository';
+import { PrismaWebhookEndpointRepository } from './repositories/prisma-webhook-endpoint.repository';
 import { EmailVerificationService } from './services/email-verification.service';
 import { IamService } from './services/iam.service';
 import { PasswordResetRequestService } from './services/password-reset-request.service';
 import { RegistrationService } from './services/registration.service';
+import { WebhookEndpointService } from './services/webhook-endpoint.service';
 
 @Module({
   imports: [
@@ -47,6 +50,7 @@ import { RegistrationService } from './services/registration.service';
     RegistrationService,
     EmailVerificationService,
     PasswordResetRequestService,
+    WebhookEndpointService,
     AuthClock,
     AuthTokens,
     PasswordHasher,
@@ -73,12 +77,17 @@ import { RegistrationService } from './services/registration.service';
       provide: PasswordResetQueue,
       useClass: BullPasswordResetQueue,
     },
+    {
+      provide: WebhookEndpointRepository,
+      useClass: PrismaWebhookEndpointRepository,
+    },
   ],
   exports: [
     IamService,
     RegistrationService,
     EmailVerificationService,
     PasswordResetRequestService,
+    WebhookEndpointService,
     AuthGuard,
     OtpStore,
     BullModule,

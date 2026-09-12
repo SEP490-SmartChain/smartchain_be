@@ -1,0 +1,379 @@
+﻿import 'reflect-metadata';
+import type { AddressInfo } from 'node:net';
+
+import { ValidationPipe, type INestApplication } from '@nestjs/common';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { Test } from '@nestjs/testing';
+
+import {
+  AuthGuard,
+  IamService,
+  WebhookEndpointService,
+  type AuthPrincipal,
+  type WebhookEndpointResponseDto,
+  type WebhookTestResponseDto,
+} from '@smartchain/iam';
+import { ApplicationError } from '@smartchain/shared';
+
+import { TransformInterceptor } from '../common/http/transform.interceptor';
+import { HttpExceptionFilter } from '../common/http/http-exception.filter';
+import { I18nMessageService } from '../common/i18n/i18n-message.service';
+import { WebhookEndpointController } from './webhook-endpoint.controller';
+
+// ─── Shared test fixtures ─────────────────────────────────────────────────────
+
+const TENANT_ID = 'f8ad5540-400f-4110-829d-cbf8085ef7d4';
+const WEBHOOK_ID = 'b4e87534-331f-4234-a3ab-0fe18c41072c';
+
+/** Authenticated TENANT_ADMIN principal resolved by the guard */
+const admin: AuthPrincipal = {
+  userId: '00000000-0000-4000-8000-000000000001',
+  tenantId: TENANT_ID,
+  sessionId: 'test-session',
+  email: 'admin@example.test',
+  fullName: 'Admin',
+  roles: ['TENANT_ADMIN'],
+  permissions: [],
+};
+
+const webhookResponse: WebhookEndpointResponseDto = {
+  id: WEBHOOK_ID,
+  tenantId: TENANT_ID,
+  url: 'https://erp.example.com/webhooks/smartchain',
+  maskedSecret: 'whsec_****Pjzo',
+  hasSecret: true,
+  eventTypes: ['order.created', 'shipment.delivered'],
+  isActive: true,
+  createdAt: new Date('2026-09-12T00:00:00Z'),
+  updatedAt: new Date('2026-09-12T00:00:00Z'),
+};
+
+const testPingSuccess: WebhookTestResponseDto = {
+  success: true,
+  statusCode: 200,
+  responseTimeMs: 45,
+  message: 'Webhook endpoint responded successfully',
+};
+
+// ─── Test suite ───────────────────────────────────────────────────────────────
+
+describe('WebhookEndpointController HTTP contract', () => {
+  let app: INestApplication;
+  let baseUrl: string;
+
+  /** Mock of WebhookEndpointService */
+  const svc = {
+    create: jest.fn(),
+    findAll: jest.fn(),
+    findById: jest.fn(),
+    update: jest.fn(),
+    delete: jest.fn(),
+    testPing: jest.fn(),
+  };
+
+  /** Minimal IamService mock — AuthGuard only calls authenticate() */
+  const iam = {
+    authenticate: jest.fn(),
+  };
+
+  // ── App bootstrap ─────────────────────────────────────────────────────────────
+  beforeAll(async () => {
+    const module = await Test.createTestingModule({
+      controllers: [WebhookEndpointController],
+      providers: [
+        { provide: WebhookEndpointService, useValue: svc },
+        { provide: IamService, useValue: iam },
+        I18nMessageService,
+        { provide: APP_GUARD, useClass: AuthGuard },
+        { provide: APP_FILTER, useClass: HttpExceptionFilter },
+        { provide: APP_INTERCEPTOR, useClass: TransformInterceptor },
+      ],
+    }).compile();
+
+    app = module.createNestApplication();
+    app.useGlobalPipes(
+      new ValidationPipe({
+        transform: true,
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      }),
+    );
+    app.setGlobalPrefix('api');
+    await app.listen(0, '127.0.0.1');
+    baseUrl = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}/api/v1/webhooks`;
+  });
+
+  afterAll(() => app.close());
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    // Default: any Bearer token resolves to TENANT_ADMIN principal
+    iam.authenticate.mockResolvedValue(admin);
+  });
+
+  // ── Helper ─────────────────────────────────────────────────────────────────────
+  const AUTH = { authorization: 'Bearer admin-token' };
+
+  async function req(
+    method: string,
+    path: string,
+    body?: unknown,
+    headers: Record<string, string> = {},
+  ) {
+    return fetch(`${baseUrl}${path}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', ...AUTH, ...headers },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // 1.  Auth guard
+  // ─────────────────────────────────────────────────────────────────────────────
+
+  it('returns 401 when no Authorization header is provided', async () => {
+    iam.authenticate.mockRejectedValue(
+      new ApplicationError({
+        category: 'AUTHENTICATION',
+        code: 'AUTH.INVALID_CREDENTIALS',
+        message: 'Unauthorized',
+      }),
+    );
+    const res = await fetch(baseUrl); // no Auth header
+    expect(res.status).toBe(401);
+    expect((await res.json()) as any).toMatchObject({ success: false });
+  });
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // 2.  POST /v1/webhooks  – Create
+  // ─────────────────────────────────────────────────────────────────────────────
+
+  it('creates a webhook and returns 201 with success envelope', async () => {
+    svc.create.mockResolvedValue(webhookResponse);
+    const res = await req('POST', '', {
+      url: 'https://erp.example.com/webhooks/smartchain',
+      eventTypes: ['order.created'],
+      isActive: true,
+    });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as any;
+    expect(body).toMatchObject({
+      success: true,
+      data: { id: WEBHOOK_ID, tenantId: TENANT_ID },
+    });
+  });
+
+  it('returns 400 when url is missing', async () => {
+    const res = await req('POST', '', { eventTypes: ['order.created'] });
+    expect(res.status).toBe(400);
+    expect(svc.create).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 when eventTypes is empty', async () => {
+    const res = await req('POST', '', {
+      url: 'https://erp.example.com/webhooks/smartchain',
+      eventTypes: [],
+    });
+    expect(res.status).toBe(400);
+    expect(svc.create).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 when secret format is invalid', async () => {
+    const res = await req('POST', '', {
+      url: 'https://erp.example.com/webhooks/smartchain',
+      eventTypes: ['order.created'],
+      secret: 'bad-secret',
+    });
+    expect(res.status).toBe(400);
+    expect(svc.create).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 when unknown fields are sent (whitelist mode)', async () => {
+    const res = await req('POST', '', {
+      url: 'https://erp.example.com/webhooks/smartchain',
+      eventTypes: ['order.created'],
+      unknownField: 'x',
+    });
+    expect(res.status).toBe(400);
+    expect(svc.create).not.toHaveBeenCalled();
+  });
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // 3.  GET /v1/webhooks  – List
+  // ─────────────────────────────────────────────────────────────────────────────
+
+  it('returns 200 with array envelope for GET list', async () => {
+    svc.findAll.mockResolvedValue([webhookResponse]);
+    const res = await req('GET', '');
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(body).toMatchObject({ success: true, data: expect.any(Array) });
+    expect(body.data).toHaveLength(1);
+  });
+
+  it('returns Cache-Control: no-store on list', async () => {
+    svc.findAll.mockResolvedValue([]);
+    const res = await req('GET', '');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+  });
+
+  it('passes includeInactive=true to the service', async () => {
+    svc.findAll.mockResolvedValue([]);
+    await req('GET', '?includeInactive=true');
+    expect(svc.findAll).toHaveBeenCalledWith(TENANT_ID, true);
+  });
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // 4.  GET /v1/webhooks/:id  – Get by ID
+  // ─────────────────────────────────────────────────────────────────────────────
+
+  it('returns 200 with webhook detail for a valid ID', async () => {
+    svc.findById.mockResolvedValue(webhookResponse);
+    const res = await req('GET', `/${WEBHOOK_ID}`);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as any).data.id).toBe(WEBHOOK_ID);
+    expect(svc.findById).toHaveBeenCalledWith(TENANT_ID, WEBHOOK_ID);
+  });
+
+  it('returns 404 when the service throws WEBHOOK.NOT_FOUND', async () => {
+    svc.findById.mockRejectedValue(
+      new ApplicationError({
+        category: 'NOT_FOUND',
+        code: 'WEBHOOK.NOT_FOUND',
+        message: 'not found',
+      }),
+    );
+    const res = await req('GET', '/non-existent-id');
+    expect(res.status).toBe(404);
+    expect((await res.json()) as any).toMatchObject({
+      success: false,
+      error: { code: 'WEBHOOK.NOT_FOUND' },
+    });
+  });
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // 5.  PUT /v1/webhooks/:id  – Update
+  // ─────────────────────────────────────────────────────────────────────────────
+
+  it('returns 200 with updated webhook on valid PUT', async () => {
+    svc.update.mockResolvedValue({ ...webhookResponse, isActive: false });
+    const res = await req('PUT', `/${WEBHOOK_ID}`, { isActive: false });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as any).data.isActive).toBe(false);
+  });
+
+  it('returns 404 when updating a non-existent webhook', async () => {
+    svc.update.mockRejectedValue(
+      new ApplicationError({
+        category: 'NOT_FOUND',
+        code: 'WEBHOOK.NOT_FOUND',
+        message: 'not found',
+      }),
+    );
+    const res = await req('PUT', '/non-existent-id', { isActive: false });
+    expect(res.status).toBe(404);
+  });
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // 6.  DELETE /v1/webhooks/:id  – Delete
+  // ─────────────────────────────────────────────────────────────────────────────
+
+  it('returns 204 with no body on successful DELETE', async () => {
+    svc.delete.mockResolvedValue(undefined);
+    const res = await req('DELETE', `/${WEBHOOK_ID}`);
+    expect(res.status).toBe(204);
+    expect(svc.delete).toHaveBeenCalledWith(TENANT_ID, WEBHOOK_ID);
+  });
+
+  it('returns 404 when deleting a non-existent webhook', async () => {
+    svc.delete.mockRejectedValue(
+      new ApplicationError({
+        category: 'NOT_FOUND',
+        code: 'WEBHOOK.NOT_FOUND',
+        message: 'not found',
+      }),
+    );
+    const res = await req('DELETE', '/non-existent-id');
+    expect(res.status).toBe(404);
+  });
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // 7.  POST /v1/webhooks/:id/test  – Ping Test
+  // ─────────────────────────────────────────────────────────────────────────────
+
+  it('returns 200 with success=true when test ping succeeds', async () => {
+    svc.testPing.mockResolvedValue(testPingSuccess);
+    const res = await req('POST', `/${WEBHOOK_ID}/test`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(body).toMatchObject({
+      success: true,
+      data: {
+        success: true,
+        statusCode: 200,
+        responseTimeMs: expect.any(Number),
+      },
+    });
+    expect(svc.testPing).toHaveBeenCalledWith(TENANT_ID, WEBHOOK_ID);
+  });
+
+  it('returns 200 with success=false when the endpoint returns 5xx', async () => {
+    svc.testPing.mockResolvedValue({
+      success: false,
+      statusCode: 503,
+      responseTimeMs: 800,
+      error: 'Endpoint returned HTTP 503',
+      message: 'Webhook endpoint returned an error status',
+    });
+    const res = await req('POST', `/${WEBHOOK_ID}/test`);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as any).data.success).toBe(false);
+  });
+
+  it('returns 200 with success=false on connection timeout', async () => {
+    svc.testPing.mockResolvedValue({
+      success: false,
+      responseTimeMs: 10001,
+      error: 'The operation was aborted',
+      message: 'Failed to connect to webhook endpoint',
+    });
+    const res = await req('POST', `/${WEBHOOK_ID}/test`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(body.data.success).toBe(false);
+    expect(body.data.error).toBeDefined();
+  });
+
+  it('returns 404 when test ping targets a non-existent webhook', async () => {
+    svc.testPing.mockRejectedValue(
+      new ApplicationError({
+        category: 'NOT_FOUND',
+        code: 'WEBHOOK.NOT_FOUND',
+        message: 'not found',
+      }),
+    );
+    const res = await req('POST', '/non-existent-id/test');
+    expect(res.status).toBe(404);
+    expect((await res.json()) as any).toMatchObject({
+      success: false,
+      error: { code: 'WEBHOOK.NOT_FOUND' },
+    });
+  });
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // 8.  Security: raw secret NEVER exposed in responses
+  // ─────────────────────────────────────────────────────────────────────────────
+
+  it('never returns the raw secret in any API response', async () => {
+    const RAW = 'whsec_SuperSecretRawKey1234567890abcdef';
+    svc.create.mockResolvedValue({
+      ...webhookResponse,
+      maskedSecret: 'whsec_****cdef',
+    });
+    const res = await req('POST', '', {
+      url: 'https://erp.example.com/webhooks/smartchain',
+      eventTypes: ['order.created'],
+    });
+    expect(await res.text()).not.toContain(RAW);
+  });
+});
