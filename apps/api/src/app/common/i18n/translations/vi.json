@@ -25,9 +25,9 @@
     "otpDigits": "Mã OTP chỉ được chứa chữ số.",
     "minLength": "Giá trị phải có ít nhất {min} ký tự.",
     "notEmpty": "Trường này không được để trống.",
+    "enum": "Giá trị phải thuộc danh sách các lựa chọn được cho phép.",
     "uuid": "Giá trị phải là định dạng UUID hợp lệ.",
     "tenantIdOrSlug": "Định danh doanh nghiệp phải là UUID hoặc mã định danh hợp lệ (ví dụ: acme-logistics).",
-    "enum": "Giá trị phải thuộc danh sách các lựa chọn được cho phép.",
     "isoDate": "Giá trị phải là chuỗi ngày tháng định dạng ISO 8601 hợp lệ.",
     "dateRange": "Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu."
   },
@@ -59,5 +59,9 @@
   "platform": {
     "tenantNotFound": "Không tìm thấy doanh nghiệp (tenant).",
     "invalidStatusTransition": "Chuyển đổi trạng thái doanh nghiệp không hợp lệ."
+  },
+  "iam": {
+    "selfLockForbidden": "Bạn không thể khóa tài khoản quản trị của chính mình.",
+    "staffAccountNotFound": "Không tìm thấy tài khoản nhân viên trong workspace này."
   }
 }

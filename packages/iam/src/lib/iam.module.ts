@@ -28,11 +28,14 @@ import { AuthRepository } from './repositories/auth.repository';
 import { PasswordResetRepository } from './repositories/password-reset.repository';
 import { PrismaAuthRepository } from './repositories/prisma-auth.repository';
 import { PrismaPasswordResetRepository } from './repositories/prisma-password-reset.repository';
+import { PrismaStaffAccountRepository } from './repositories/prisma-staff-account.repository';
+import { StaffAccountRepository } from './repositories/staff-account.repository';
 import { TenantManagementRepository } from './repositories/tenant-management.repository';
 import { EmailVerificationService } from './services/email-verification.service';
 import { IamService } from './services/iam.service';
 import { PasswordResetRequestService } from './services/password-reset-request.service';
 import { RegistrationService } from './services/registration.service';
+import { StaffAccountService } from './services/staff-account.service';
 import { TenantManagementService } from './services/tenant-management.service';
 
 @Module({
@@ -47,6 +50,7 @@ import { TenantManagementService } from './services/tenant-management.service';
   controllers: [],
   providers: [
     IamService,
+    StaffAccountService,
     RegistrationService,
     EmailVerificationService,
     PasswordResetRequestService,
@@ -62,6 +66,10 @@ import { TenantManagementService } from './services/tenant-management.service';
         validatePasswordResetConfig(config),
     },
     { provide: AuthRepository, useClass: PrismaAuthRepository },
+    {
+      provide: StaffAccountRepository,
+      useClass: PrismaStaffAccountRepository,
+    },
     { provide: OtpStore, useClass: RedisOtpStore },
     { provide: TokenBlacklist, useClass: RedisTokenBlacklist },
     {
@@ -82,6 +90,7 @@ import { TenantManagementService } from './services/tenant-management.service';
   ],
   exports: [
     IamService,
+    StaffAccountService,
     RegistrationService,
     EmailVerificationService,
     PasswordResetRequestService,
