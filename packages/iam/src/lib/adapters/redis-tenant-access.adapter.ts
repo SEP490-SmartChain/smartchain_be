@@ -80,6 +80,13 @@ export class RedisTenantAccessAdapter
 
   async blockTenantIngest(tenantId: string): Promise<void> {
     await this.executeWithRetry(async (client) => {
+      // 1. Scan and invalidate all tenant cache, ratelimit, and API key tokens first
+      await this.scanAndUnlinkKeys(client, `tenant:${tenantId}:*`);
+      await this.scanAndUnlinkKeys(client, `ratelimit:${tenantId}:*`);
+      await this.scanAndUnlinkKeys(client, `quota:${tenantId}:*`);
+      await this.scanAndUnlinkKeys(client, `apikey:${tenantId}:*`);
+
+      // 2. Set status and blacklist flags LAST so scan/unlink does not wipe them
       const pipeline = client.pipeline();
       // Flag tenant status for immediate API gateway / ingest rejection
       pipeline.set(`tenant:${tenantId}:status`, 'SUSPENDED');
@@ -91,23 +98,19 @@ export class RedisTenantAccessAdapter
         BLACKLIST_TTL_SECONDS,
       );
       await pipeline.exec();
-
-      // Scan and invalidate all tenant cache, ratelimit, and API key tokens
-      await this.scanAndUnlinkKeys(client, `tenant:${tenantId}:*`);
-      await this.scanAndUnlinkKeys(client, `ratelimit:${tenantId}:*`);
-      await this.scanAndUnlinkKeys(client, `quota:${tenantId}:*`);
-      await this.scanAndUnlinkKeys(client, `apikey:${tenantId}:*`);
     }, `blockTenantIngest(${tenantId})`);
   }
 
   async unblockTenantIngest(tenantId: string): Promise<void> {
     await this.executeWithRetry(async (client) => {
+      // 1. Invalidate stale cache first
+      await this.scanAndUnlinkKeys(client, `tenant:${tenantId}:*`);
+
+      // 2. Clear blacklist and set status to ACTIVE
       const pipeline = client.pipeline();
-      pipeline.del(`tenant:${tenantId}:status`);
+      pipeline.set(`tenant:${tenantId}:status`, 'ACTIVE');
       pipeline.del(`auth:blacklist:tenant:${tenantId}`);
       await pipeline.exec();
-
-      await this.scanAndUnlinkKeys(client, `tenant:${tenantId}:*`);
     }, `unblockTenantIngest(${tenantId})`);
   }
 

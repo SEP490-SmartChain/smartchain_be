@@ -411,27 +411,49 @@ export class TenantManagementRepository {
         (s) => s.key === 'RESTORATION_REASON',
       );
 
-      // Avoid stale data: only return suspension when tenant is SUSPENDED; only return restoration when ACTIVE
+      // Report 3 (p. 122): suspension & restoration are stored directly on tenant columns.
+      // Settings are preserved as fallback if columns are not yet populated.
       const suspension =
         tenant.status === 'SUSPENDED' &&
-        suspendedAtSetting &&
-        suspensionReasonSetting
+        (tenant.suspendedAt || suspendedAtSetting)
           ? {
-              suspendedAt: suspendedAtSetting.value,
-              suspendedBy: suspendedByEmailSetting?.value ?? 'System',
-              reason: suspensionReasonSetting.value,
-              internalNote: suspensionInternalNoteSetting?.value || null,
+              suspendedAt: (
+                tenant.suspendedAt ??
+                (suspendedAtSetting
+                  ? new Date(suspendedAtSetting.value)
+                  : new Date())
+              ).toISOString(),
+              suspendedBy:
+                tenant.suspendedBy ??
+                suspendedByEmailSetting?.value ??
+                'System',
+              reason:
+                tenant.suspensionReason ?? suspensionReasonSetting?.value ?? '',
+              internalNote:
+                tenant.suspensionInternalNote ??
+                suspensionInternalNoteSetting?.value ??
+                null,
             }
           : null;
 
       const restoration =
         tenant.status === 'ACTIVE' &&
-        unsuspendedAtSetting &&
-        restorationReasonSetting
+        (tenant.unsuspendedAt || unsuspendedAtSetting)
           ? {
-              unsuspendedAt: unsuspendedAtSetting.value,
-              unsuspendedBy: unsuspendedByEmailSetting?.value ?? 'System',
-              reason: restorationReasonSetting.value,
+              unsuspendedAt: (
+                tenant.unsuspendedAt ??
+                (unsuspendedAtSetting
+                  ? new Date(unsuspendedAtSetting.value)
+                  : new Date())
+              ).toISOString(),
+              unsuspendedBy:
+                tenant.unsuspendedBy ??
+                unsuspendedByEmailSetting?.value ??
+                'System',
+              reason:
+                tenant.restorationReason ??
+                restorationReasonSetting?.value ??
+                '',
             }
           : null;
 
@@ -515,96 +537,63 @@ export class TenantManagementRepository {
         throw invalidTenantStatusTransition(currentStatus, status);
       }
 
-      // 2. Perform conditional atomic update
-      const updateResult = await tx.tenant.updateMany({
-        where: { id, status: expectedOldStatus, deletedAt: null },
-        data: { status },
-      });
-
-      if (updateResult.count === 0) {
-        throw invalidTenantStatusTransition(currentStatus ?? 'UNKNOWN', status);
-      }
-
-      // 3. Lifecycle setting management: clean stale settings from opposite lifecycle
+      // 2. Perform conditional atomic update on tenant record columns per Report 3 (p. 122)
+      const now = new Date(nowIso);
       if (status === 'SUSPENDED') {
-        // Clear previous restoration settings
-        await tx.tenantSetting.updateMany({
-          where: {
-            tenantId: id,
-            key: {
-              in: [
-                'UNSUSPENDED_AT',
-                'UNSUSPENDED_BY_ID',
-                'UNSUSPENDED_BY_EMAIL',
-                'RESTORATION_REASON',
-              ],
-            },
+        const updateResult = await tx.tenant.updateMany({
+          where: { id, status: expectedOldStatus, deletedAt: null },
+          data: {
+            status: 'SUSPENDED',
+            suspendedAt: now,
+            suspendedBy: actor.email,
+            suspensionReason: reason,
+            suspensionInternalNote: internalNote ?? null,
+            unsuspendedAt: null,
+            unsuspendedBy: null,
+            restorationReason: null,
           },
-          data: { deletedAt: new Date() },
         });
 
-        // Upsert suspension settings
-        const settingsToUpsert = [
-          { key: 'SUSPENDED_AT', value: nowIso },
-          { key: 'SUSPENDED_BY_ID', value: actor.id },
-          { key: 'SUSPENDED_BY_EMAIL', value: actor.email },
-          { key: 'SUSPENSION_REASON', value: reason },
-          { key: 'SUSPENSION_INTERNAL_NOTE', value: internalNote ?? '' },
-        ];
-
-        for (const item of settingsToUpsert) {
-          await tx.tenantSetting.upsert({
-            where: { tenantId_key: { tenantId: id, key: item.key } },
-            create: { tenantId: id, key: item.key, value: item.value },
-            update: { value: item.value, deletedAt: null },
-          });
+        if (updateResult.count === 0) {
+          throw invalidTenantStatusTransition(
+            currentStatus ?? 'UNKNOWN',
+            status,
+          );
         }
 
         // Revoke active refresh sessions
         await tx.refreshToken.updateMany({
           where: { tenantId: id, revokedAt: null },
-          data: { revokedAt: new Date() },
+          data: { revokedAt: now },
         });
       } else if (status === 'ACTIVE') {
-        // Clear previous suspension settings
-        await tx.tenantSetting.updateMany({
-          where: {
-            tenantId: id,
-            key: {
-              in: [
-                'SUSPENDED_AT',
-                'SUSPENDED_BY_ID',
-                'SUSPENDED_BY_EMAIL',
-                'SUSPENSION_REASON',
-                'SUSPENSION_INTERNAL_NOTE',
-              ],
-            },
+        const updateResult = await tx.tenant.updateMany({
+          where: { id, status: expectedOldStatus, deletedAt: null },
+          data: {
+            status: 'ACTIVE',
+            unsuspendedAt: now,
+            unsuspendedBy: actor.email,
+            restorationReason: reason,
+            suspendedAt: null,
+            suspendedBy: null,
+            suspensionReason: null,
+            suspensionInternalNote: null,
           },
-          data: { deletedAt: new Date() },
         });
 
-        // Upsert restoration settings
-        const settingsToUpsert = [
-          { key: 'UNSUSPENDED_AT', value: nowIso },
-          { key: 'UNSUSPENDED_BY_ID', value: actor.id },
-          { key: 'UNSUSPENDED_BY_EMAIL', value: actor.email },
-          { key: 'RESTORATION_REASON', value: reason },
-        ];
-
-        for (const item of settingsToUpsert) {
-          await tx.tenantSetting.upsert({
-            where: { tenantId_key: { tenantId: id, key: item.key } },
-            create: { tenantId: id, key: item.key, value: item.value },
-            update: { value: item.value, deletedAt: null },
-          });
+        if (updateResult.count === 0) {
+          throw invalidTenantStatusTransition(
+            currentStatus ?? 'UNKNOWN',
+            status,
+          );
         }
       }
 
-      // 4. Record transactional outbox event
+      // 3. Record transactional outbox event
       await tx.outboxEvent.create({
         data: {
           tenantId: id,
-          aggregateType: 'TENANT',
+          aggregateType: 'tenant',
           aggregateId: id,
           type:
             status === 'SUSPENDED' ? 'tenant.suspended' : 'tenant.unsuspended',
@@ -612,8 +601,10 @@ export class TenantManagementRepository {
             tenantId: id,
             oldStatus: currentStatus,
             newStatus: status,
-            reason,
-            internalNote: internalNote ?? null,
+            reason: status === 'SUSPENDED' ? reason : undefined,
+            internalNote:
+              status === 'SUSPENDED' ? (internalNote ?? null) : undefined,
+            restorationReason: status === 'ACTIVE' ? reason : undefined,
             actorId: actor.id,
             actorEmail: actor.email,
             requestId: context?.requestId,
@@ -629,23 +620,66 @@ export class TenantManagementRepository {
       };
     });
 
-    // 5. Invalidate / block cache & API ingest with Redis retry
-    if (status === 'SUSPENDED') {
-      await this.tenantAccessCache.blockTenantIngest(id);
-    } else {
-      await this.tenantAccessCache.unblockTenantIngest(id);
+    // 4. Invalidate / block cache & API ingest with Redis retry (3 attempts)
+    // Report 3 (p. 123): When Redis fails after 3 retries, log critical but DB suspension remains effective.
+    try {
+      if (status === 'SUSPENDED') {
+        await this.tenantAccessCache.blockTenantIngest(id);
+      } else {
+        await this.tenantAccessCache.unblockTenantIngest(id);
+      }
+    } catch (redisErr) {
+      this.logger.error({
+        event: 'tenant_cache_sync_critical_failure',
+        tenantId: id,
+        targetStatus: status,
+        message:
+          'Redis cache synchronization exhausted 3 retries. DB suspension remains committed; proceeding with audit log.',
+        error: redisErr instanceof Error ? redisErr.message : String(redisErr),
+      });
     }
 
-    // 6. Record immutable audit log in MongoDB with retry
-    await this.auditLog.record({
-      tenantId: id,
-      userId: actor.id,
-      action:
-        status === 'SUSPENDED' ? 'TENANT_SUSPENDED' : 'TENANT_UNSUSPENDED',
-      before: { status: transactionResult.oldStatus },
-      after: { status, reason, internalNote: internalNote ?? null },
-      ip: context?.ip,
-    });
+    // 5. Record immutable audit log in MongoDB with retry & durable outbox fallback
+    try {
+      await this.auditLog.record({
+        tenantId: id,
+        userId: actor.id,
+        action:
+          status === 'SUSPENDED' ? 'TENANT_SUSPENDED' : 'TENANT_UNSUSPENDED',
+        before: { status: transactionResult.oldStatus },
+        after: {
+          status,
+          ...(status === 'SUSPENDED'
+            ? { reason, internalNote: internalNote ?? null }
+            : { restorationReason: reason }),
+        },
+        ip: context?.ip,
+      });
+
+      // Synchronous audit logging succeeded: mark outbox event as PUBLISHED
+      await this.prisma.outboxEvent.updateMany({
+        where: {
+          tenantId: id,
+          aggregateType: 'tenant',
+          aggregateId: id,
+          type:
+            status === 'SUSPENDED' ? 'tenant.suspended' : 'tenant.unsuspended',
+          status: 'PENDING',
+        },
+        data: {
+          status: 'PUBLISHED',
+          publishedAt: new Date(),
+        },
+      });
+    } catch (auditErr) {
+      this.logger.error({
+        event: 'audit_log_sync_failed_deferred_to_outbox',
+        tenantId: id,
+        error: auditErr instanceof Error ? auditErr.message : String(auditErr),
+        message:
+          'Audit log write to MongoDB failed after retries. The outbox_events record remains PENDING for the outbox consumer.',
+      });
+    }
 
     // 7. Load and return refreshed tenant detail
     const refreshedDetail = await this.findTenantDetailByIdOrSlug(id);

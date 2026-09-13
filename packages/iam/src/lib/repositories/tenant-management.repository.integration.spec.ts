@@ -92,6 +92,21 @@ describeIntegration(
         },
       });
 
+      // Upsert TENANT_ADMIN role and assign to admin user
+      const adminRole = await ownerDb.role.upsert({
+        where: { code: 'TENANT_ADMIN' },
+        create: { code: 'TENANT_ADMIN', name: 'Tenant Administrator' },
+        update: {},
+      });
+
+      await ownerDb.userRole.create({
+        data: {
+          userId: adminUserAId,
+          tenantId: tenantAId,
+          roleId: adminRole.id,
+        },
+      });
+
       // Create tenant settings using withTenant
       await appDb.withTenant(tenantAId, async (tx) => {
         await tx.tenantSetting.create({
@@ -116,6 +131,9 @@ describeIntegration(
 
     afterAll(async () => {
       if (ownerDb) {
+        await ownerDb.userRole.deleteMany({
+          where: { tenantId: { in: [tenantAId, tenantBId] } },
+        });
         await ownerDb.outboxEvent.deleteMany({
           where: { tenantId: { in: [tenantAId, tenantBId] } },
         });

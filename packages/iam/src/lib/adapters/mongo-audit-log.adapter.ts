@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AuditLogSchema } from '@smartchain/db';
+import { ApplicationError } from '@smartchain/shared';
 import mongoose from 'mongoose';
 
 import { AuditLogEntry, AuditLogPort } from '../ports/audit-log.port';
@@ -51,7 +52,12 @@ export class MongoAuditLogAdapter extends AuditLogPort {
         reason: 'MONGODB_UNAVAILABLE',
         entry,
       });
-      return;
+      throw new ApplicationError({
+        category: 'DEPENDENCY_UNAVAILABLE',
+        code: 'PLATFORM.AUDIT_LOG_UNAVAILABLE',
+        message: 'MongoDB is unavailable for persisting audit log.',
+        retryable: true,
+      });
     }
 
     let lastError: unknown;
@@ -97,6 +103,13 @@ export class MongoAuditLogAdapter extends AuditLogPort {
         lastError instanceof Error
           ? { message: lastError.message, stack: lastError.stack }
           : String(lastError),
+    });
+    throw new ApplicationError({
+      category: 'DEPENDENCY_UNAVAILABLE',
+      code: 'PLATFORM.AUDIT_LOG_EXHAUSTED',
+      message: 'Failed to write audit log to MongoDB after retries.',
+      retryable: true,
+      cause: lastError,
     });
   }
 }

@@ -26,6 +26,7 @@ export type { ResetRequestResult } from './lib/domain/password-reset.types';
 
 // Tenant Management (SS-354) public contract
 export * from './lib/services/tenant-management.service';
+export * from './lib/services/tenant-outbox-consumer.service';
 export * from './lib/dto/tenant-param.dto';
 export * from './lib/dto/tenant-query.dto';
 export * from './lib/dto/update-tenant-status.dto';

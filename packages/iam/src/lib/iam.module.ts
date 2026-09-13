@@ -43,6 +43,7 @@ import { PasswordResetRequestService } from './services/password-reset-request.s
 import { RegistrationService } from './services/registration.service';
 import { StaffAccountService } from './services/staff-account.service';
 import { TenantManagementService } from './services/tenant-management.service';
+import { TenantOutboxConsumerService } from './services/tenant-outbox-consumer.service';
 
 @Module({
   imports: [
@@ -105,6 +106,7 @@ import { TenantManagementService } from './services/tenant-management.service';
     },
     TenantManagementRepository,
     TenantManagementService,
+    TenantOutboxConsumerService,
   ],
   exports: [
     IamService,
@@ -113,6 +115,7 @@ import { TenantManagementService } from './services/tenant-management.service';
     EmailVerificationService,
     PasswordResetRequestService,
     TenantManagementService,
+    TenantOutboxConsumerService,
     AuthGuard,
     OtpStore,
     BullModule,

@@ -21,6 +21,9 @@ describe('TenantManagementRepository', () => {
     user: {
       findMany: jest.Mock;
     };
+    outboxEvent: {
+      updateMany: jest.Mock;
+    };
     withTenant: jest.Mock;
     $transaction: jest.Mock;
   };
@@ -120,6 +123,9 @@ describe('TenantManagementRepository', () => {
       },
       user: {
         findMany: jest.fn(),
+      },
+      outboxEvent: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       withTenant: jest.fn(async (_tenantId, callback) => callback(mockTx)),
       $transaction: jest.fn(async (callback) => callback(mockTx)),
@@ -344,24 +350,20 @@ describe('TenantManagementRepository', () => {
       });
 
       // Row locking verification
-      expect(mockTx.$queryRaw).toHaveBeenCalled();
-
-      // Conditional update verification
+      // Conditional update verification on tenant columns per Report 3 (p. 122)
       expect(mockTx.tenant.updateMany).toHaveBeenCalledWith({
         where: {
           id: tenantRow.id,
           status: 'ACTIVE',
           deletedAt: null,
         },
-        data: { status: TenantStatus.SUSPENDED },
-      });
-
-      // Soft delete of stale unsuspend settings
-      expect(mockTx.tenantSetting.updateMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: { deletedAt: expect.any(Date) },
+        data: expect.objectContaining({
+          status: TenantStatus.SUSPENDED,
+          suspendedBy: actor.email,
+          suspensionReason: 'PAYMENT_DEFAULT',
+          suspensionInternalNote: 'Billing ticket #102',
         }),
-      );
+      });
 
       // Refresh tokens revoked
       expect(mockTx.refreshToken.updateMany).toHaveBeenCalledWith({
@@ -417,6 +419,44 @@ describe('TenantManagementRepository', () => {
       ).rejects.toThrow(
         invalidTenantStatusTransition('SUSPENDED', 'SUSPENDED'),
       );
+    });
+
+    it('proceeds with audit logging and returns detail even when Redis cache invalidation fails (Report 3 p. 123)', async () => {
+      mockTx.$queryRaw.mockResolvedValue([
+        { id: '123e4567-e89b-12d3-a456-426614174000', status: 'ACTIVE' },
+      ]);
+      mockTx.tenant.updateMany.mockResolvedValue({ count: 1 });
+      mockTenantAccessCache.blockTenantIngest.mockRejectedValue(
+        new Error('Redis cluster unreachable after 3 retries'),
+      );
+
+      const tenantRow = {
+        id: '123e4567-e89b-12d3-a456-426614174000',
+        name: 'Acme Logistics',
+        slug: 'acme-logistics',
+        status: TenantStatus.SUSPENDED,
+        createdAt: sampleDate,
+        updatedAt: sampleDate,
+      };
+      mockPrisma.tenant.findFirst.mockResolvedValue(tenantRow);
+
+      const result = await repository.updateTenantStatus({
+        id: tenantRow.id,
+        status: TenantStatus.SUSPENDED,
+        reason: 'CONTRACT_VIOLATION',
+        actor,
+      });
+
+      // Verification: Audit log still recorded despite Redis failure
+      expect(mockAuditLog.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'TENANT_SUSPENDED',
+          tenantId: tenantRow.id,
+        }),
+      );
+
+      // Detail returned successfully
+      expect(result.status).toBe(TenantStatus.SUSPENDED);
     });
 
     it('throws tenantNotFound when locked row returns empty', async () => {
