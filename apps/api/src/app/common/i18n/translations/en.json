@@ -26,7 +26,10 @@
     "minLength": "The value must be at least {min} characters.",
     "notEmpty": "This field must not be empty.",
     "uuid": "The value must be a valid UUID.",
-    "tenantIdOrSlug": "Tenant identifier must be a valid UUID or slug format (e.g. acme-logistics)."
+    "tenantIdOrSlug": "Tenant identifier must be a valid UUID or slug format (e.g. acme-logistics).",
+    "enum": "The value must be one of the allowed options.",
+    "isoDate": "The value must be a valid ISO 8601 date string.",
+    "dateRange": "End date must be greater than or equal to start date."
   },
   "auth": {
     "invalidCredentials": "Invalid email or password.",

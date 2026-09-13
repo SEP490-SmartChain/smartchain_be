@@ -19,17 +19,6 @@
       "options": {
         "passWithNoTests": false
       }
-    },
-    "integration": {
-      "executor": "nx:run-commands",
-      "cache": false,
-      "options": {
-        "cwd": "packages/platform",
-        "command": "jest --config jest.integration.config.cts --runInBand",
-        "env": {
-          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
-        }
-      }
     }
   }
 }

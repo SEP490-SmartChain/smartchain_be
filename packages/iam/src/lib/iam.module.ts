@@ -22,15 +22,18 @@ import { OtpStore } from './ports/otp-store.port';
 import { PasswordResetQueue } from './ports/password-reset-queue.port';
 import { PasswordResetRateLimiter } from './ports/password-reset-rate-limiter.port';
 import { TokenBlacklist } from './ports/token-blacklist.port';
+import { SmtpEmailTransport } from './adapters/smtp-email-transport';
 import { EMAIL_VERIFICATION_QUEUE } from './processors/email.processor';
 import { AuthRepository } from './repositories/auth.repository';
 import { PasswordResetRepository } from './repositories/password-reset.repository';
 import { PrismaAuthRepository } from './repositories/prisma-auth.repository';
 import { PrismaPasswordResetRepository } from './repositories/prisma-password-reset.repository';
+import { TenantManagementRepository } from './repositories/tenant-management.repository';
 import { EmailVerificationService } from './services/email-verification.service';
 import { IamService } from './services/iam.service';
 import { PasswordResetRequestService } from './services/password-reset-request.service';
 import { RegistrationService } from './services/registration.service';
+import { TenantManagementService } from './services/tenant-management.service';
 
 @Module({
   imports: [
@@ -73,12 +76,16 @@ import { RegistrationService } from './services/registration.service';
       provide: PasswordResetQueue,
       useClass: BullPasswordResetQueue,
     },
+    SmtpEmailTransport,
+    TenantManagementRepository,
+    TenantManagementService,
   ],
   exports: [
     IamService,
     RegistrationService,
     EmailVerificationService,
     PasswordResetRequestService,
+    TenantManagementService,
     AuthGuard,
     OtpStore,
     BullModule,

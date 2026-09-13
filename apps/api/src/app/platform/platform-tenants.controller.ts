@@ -12,15 +12,17 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 
-import { CurrentUser, RequireRoles, type AuthPrincipal } from '@smartchain/iam';
 import {
+  CurrentUser,
+  RequireRoles,
   TenantDetailResponseDto,
+  TenantIdOrSlugParamDto,
   TenantListQueryDto,
   TenantManagementService,
-  TenantIdOrSlugParamDto,
   TenantSummaryResponseDto,
   UpdateTenantStatusDto,
-} from '@smartchain/platform';
+  type AuthPrincipal,
+} from '@smartchain/iam';
 import type { CursorPaginatedData } from '@smartchain/shared';
 
 import {
@@ -75,7 +77,7 @@ export class PlatformTenantsController {
   @ApiOperation({
     summary: 'Update workspace status (ACTIVE or SUSPENDED)',
   })
-  @ApiOkEnvelope(TenantSummaryResponseDto, {
+  @ApiOkEnvelope(TenantDetailResponseDto, {
     description: 'Updated tenant information',
   })
   @ApiErrorEnvelope(400, 'Invalid UUID parameter or validation failed')
@@ -86,11 +88,11 @@ export class PlatformTenantsController {
     @Body() dto: UpdateTenantStatusDto,
     @CurrentUser() user: AuthPrincipal,
     @Req() req: Request & HttpRequestContext,
-  ): Promise<TenantSummaryResponseDto> {
-    const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown';
+  ): Promise<TenantDetailResponseDto> {
+    const ip = req.ip ?? req.socket?.remoteAddress ?? 'unknown';
     const requestId = getRequestId(req);
 
-    return this.tenantService.updateTenantStatus(id, dto.status, {
+    return this.tenantService.updateTenantStatus(id, dto, {
       actorId: user.userId,
       actorEmail: user.email,
       requestId,
