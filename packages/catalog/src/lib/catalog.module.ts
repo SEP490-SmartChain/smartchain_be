@@ -1,17 +1,49 @@
 import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
 
+import { DbModule } from '@smartchain/db';
+
+import { AxiosCarrierPingClient } from './adapters/axios-carrier-ping.client';
+import { CatalogClock } from './adapters/catalog-clock';
+import { CredentialCrypto } from './adapters/credential-crypto';
+import { CarrierCredentialRepository } from './ports/carrier-credential.repository';
+import { CarrierPingHttpClient } from './ports/carrier-ping-http.client';
+import { PrismaCarrierCredentialRepository } from './repositories/prisma-carrier-credential.repository';
+import { CarrierCredentialService } from './services/carrier-credential.service';
+import { CarrierPingService } from './services/carrier-ping.service';
 import { CatalogService } from './services/catalog.service';
 
 /**
  * CatalogModule — public API của package `@smartchain/catalog`.
  *
- * Chỉ những gì export ở đây (và re-export trong `src/index.ts`) mới được
- * package khác nhìn thấy. Mọi thứ còn lại là nội bộ của package.
+ * Quản lý danh mục kho logic, SKU, hãng vận chuyển (`carriers`) và
+ * cấu hình API Key hãng vận chuyển của khách thuê (`tenant_carrier_credentials`).
  */
 @Module({
-  imports: [],
+  imports: [ConfigModule, DbModule],
   controllers: [],
-  providers: [CatalogService],
-  exports: [CatalogService],
+  providers: [
+    CatalogService,
+    CatalogClock,
+    CredentialCrypto,
+    CarrierPingService,
+    CarrierCredentialService,
+    {
+      provide: CarrierPingHttpClient,
+      useClass: AxiosCarrierPingClient,
+    },
+    {
+      provide: CarrierCredentialRepository,
+      useClass: PrismaCarrierCredentialRepository,
+    },
+  ],
+  exports: [
+    CatalogService,
+    CarrierCredentialService,
+    CarrierPingService,
+    CarrierCredentialRepository,
+    CarrierPingHttpClient,
+    CredentialCrypto,
+  ],
 })
 export class CatalogModule {}
