@@ -2,13 +2,16 @@ import 'reflect-metadata';
 
 import { TenantStatus } from '@prisma/client';
 
-import type { SmtpEmailTransport } from '../adapters/smtp-email-transport';
 import {
   invalidDateRange,
   tenantNotFound,
 } from '../domain/tenant-management.errors';
 import type { TenantListQueryDto } from '../dto/tenant-query.dto';
-import type { UpdateTenantStatusDto } from '../dto/update-tenant-status.dto';
+import {
+  SuspensionReasonEnum,
+  type UpdateTenantStatusDto,
+} from '../dto/update-tenant-status.dto';
+import type { TenantNotificationPort } from '../ports/tenant-notification.port';
 import type {
   TenantDetailData,
   TenantManagementRepository,
@@ -26,7 +29,9 @@ describe('TenantManagementService', () => {
       | 'updateTenantStatus'
     >
   >;
-  let mockEmailTransport: jest.Mocked<Pick<SmtpEmailTransport, 'sendMail'>>;
+  let mockNotificationPort: jest.Mocked<
+    Pick<TenantNotificationPort, 'notifyStatusChanged'>
+  >;
 
   const sampleDate = new Date('2026-01-01T00:00:00.000Z');
 
@@ -79,13 +84,13 @@ describe('TenantManagementService', () => {
       updateTenantStatus: jest.fn(),
     };
 
-    mockEmailTransport = {
-      sendMail: jest.fn().mockResolvedValue(undefined),
+    mockNotificationPort = {
+      notifyStatusChanged: jest.fn().mockResolvedValue(undefined),
     };
 
     service = new TenantManagementService(
       mockRepository as unknown as TenantManagementRepository,
-      mockEmailTransport as unknown as SmtpEmailTransport,
+      mockNotificationPort as unknown as TenantNotificationPort,
     );
   });
 
@@ -144,10 +149,11 @@ describe('TenantManagementService', () => {
   describe('getTenantByIdOrSlug', () => {
     it('returns mapped detail dto without internal staff or raw settings array', async () => {
       const mockDetail = createMockDetailData({
+        status: TenantStatus.SUSPENDED,
         suspension: {
           suspendedAt: '2026-02-01T00:00:00.000Z',
           suspendedBy: 'superadmin@smartchain.vn',
-          reason: 'Overdue invoices',
+          reason: SuspensionReasonEnum.PAYMENT_DEFAULT,
           internalNote: 'Escalated note',
         },
       });
@@ -161,7 +167,9 @@ describe('TenantManagementService', () => {
       expect(response.id).toBe(mockDetail.id);
       expect(response.phone).toBe('0901234567');
       expect(response.taxId).toBe('0101234567');
-      expect(response.suspension?.reason).toBe('Overdue invoices');
+      expect(response.suspension?.reason).toBe(
+        SuspensionReasonEnum.PAYMENT_DEFAULT,
+      );
       expect(response.aggregates.activeWarehouseCount).toBe(2);
       expect(response.aggregates.connectedCarrierCount).toBe(3);
 
@@ -201,32 +209,34 @@ describe('TenantManagementService', () => {
         service.updateTenantStatus('tenant-1', dto, context),
       ).rejects.toMatchObject({
         code: 'VALIDATION.INVALID_REASON',
+        messageKey: 'validation.restorationReasonLength',
       });
       expect(mockRepository.updateTenantStatus).not.toHaveBeenCalled();
     });
 
-    it('rejects with validation error if suspension reason is shorter than 5 characters', async () => {
+    it('rejects with validation error if suspension reason is not an allowed enum', async () => {
       const dto: UpdateTenantStatusDto = {
         status: TenantStatus.SUSPENDED,
-        reason: 'Bad',
+        reason: 'Not an allowed enum value',
       };
 
       await expect(
         service.updateTenantStatus('tenant-1', dto, context),
       ).rejects.toMatchObject({
         code: 'VALIDATION.INVALID_REASON',
+        messageKey: 'validation.suspensionReasonInvalid',
       });
       expect(mockRepository.updateTenantStatus).not.toHaveBeenCalled();
     });
 
-    it('updates status, sends notification email to Tenant Admin, and returns detail dto', async () => {
+    it('updates status to SUSPENDED with valid enum, sends notification, and returns detail dto', async () => {
       const mockDetail = createMockDetailData({
         status: TenantStatus.SUSPENDED,
         adminEmail: 'admin@acme.com',
         suspension: {
           suspendedAt: '2026-03-01T00:00:00.000Z',
           suspendedBy: 'admin@smartchain.vn',
-          reason: 'Severe Terms of Service violation detected',
+          reason: SuspensionReasonEnum.PAYMENT_DEFAULT,
           internalNote: 'Case #4902',
         },
       });
@@ -234,7 +244,7 @@ describe('TenantManagementService', () => {
 
       const dto: UpdateTenantStatusDto = {
         status: TenantStatus.SUSPENDED,
-        reason: 'Severe Terms of Service violation detected',
+        reason: SuspensionReasonEnum.PAYMENT_DEFAULT,
         internalNote: 'Case #4902',
       };
 
@@ -247,7 +257,7 @@ describe('TenantManagementService', () => {
       expect(mockRepository.updateTenantStatus).toHaveBeenCalledWith({
         id: '123e4567-e89b-12d3-a456-426614174000',
         status: TenantStatus.SUSPENDED,
-        reason: 'Severe Terms of Service violation detected',
+        reason: SuspensionReasonEnum.PAYMENT_DEFAULT,
         internalNote: 'Case #4902',
         actor: {
           id: 'admin-1',
@@ -259,22 +269,27 @@ describe('TenantManagementService', () => {
         },
       });
 
-      expect(mockEmailTransport.sendMail).toHaveBeenCalledWith(
+      expect(mockNotificationPort.notifyStatusChanged).toHaveBeenCalledWith(
         expect.objectContaining({
-          to: 'admin@acme.com',
-          subject: expect.stringContaining('Suspended'),
+          toEmail: 'admin@acme.com',
+          status: TenantStatus.SUSPENDED,
+          reason: SuspensionReasonEnum.PAYMENT_DEFAULT,
         }),
       );
       expect(result.status).toBe(TenantStatus.SUSPENDED);
     });
 
-    it('handles email transport errors gracefully without failing status update', async () => {
+    it('updates status to ACTIVE with >= 10 chars restoration reason', async () => {
       const mockDetail = createMockDetailData({
         status: TenantStatus.ACTIVE,
         adminEmail: 'admin@acme.com',
+        restoration: {
+          unsuspendedAt: '2026-03-02T00:00:00.000Z',
+          unsuspendedBy: 'admin@smartchain.vn',
+          reason: 'Account reinstated after verification of payment receipt',
+        },
       });
       mockRepository.updateTenantStatus.mockResolvedValue(mockDetail);
-      mockEmailTransport.sendMail.mockRejectedValue(new Error('SMTP down'));
 
       const dto: UpdateTenantStatusDto = {
         status: TenantStatus.ACTIVE,
@@ -288,7 +303,12 @@ describe('TenantManagementService', () => {
       );
 
       expect(result.status).toBe(TenantStatus.ACTIVE);
-      expect(mockEmailTransport.sendMail).toHaveBeenCalled();
+      expect(mockNotificationPort.notifyStatusChanged).toHaveBeenCalledWith(
+        expect.objectContaining({
+          toEmail: 'admin@acme.com',
+          status: TenantStatus.ACTIVE,
+        }),
+      );
     });
   });
 });

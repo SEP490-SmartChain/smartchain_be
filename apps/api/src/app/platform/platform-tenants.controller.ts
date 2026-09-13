@@ -51,6 +51,10 @@ export class PlatformTenantsController {
       'List all tenants with cursor pagination, search, and status filter',
   })
   @ApiPaginatedEnvelope(TenantSummaryResponseDto, 'Paginated list of tenants')
+  @ApiErrorEnvelope(
+    422,
+    'Invalid date range: registeredTo must be >= registeredFrom',
+  )
   async listTenants(
     @Query() query: TenantListQueryDto,
   ): Promise<CursorPaginatedData<TenantSummaryResponseDto>> {

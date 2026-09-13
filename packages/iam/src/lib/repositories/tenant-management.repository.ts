@@ -1,14 +1,13 @@
-import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { Injectable, Logger } from '@nestjs/common';
 import type { Prisma, TenantStatus } from '@prisma/client';
-import { AuditLogSchema, PrismaService } from '@smartchain/db';
-import Redis from 'ioredis';
-import mongoose from 'mongoose';
+import { PrismaService } from '@smartchain/db';
 
 import {
   invalidTenantStatusTransition,
   tenantNotFound,
 } from '../domain/tenant-management.errors';
+import { AuditLogPort } from '../ports/audit-log.port';
+import { TenantAccessCachePort } from '../ports/tenant-access-cache.port';
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -106,37 +105,14 @@ export interface UpdateTenantStatusParams {
 }
 
 @Injectable()
-export class TenantManagementRepository implements OnModuleDestroy {
+export class TenantManagementRepository {
   private readonly logger = new Logger(TenantManagementRepository.name);
-  private readonly redis: Redis | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
-    configService: ConfigService,
-  ) {
-    const redisUrl = configService.get<string>('REDIS_URL');
-    if (redisUrl) {
-      try {
-        this.redis = new Redis(redisUrl, {
-          maxRetriesPerRequest: 2,
-          enableReadyCheck: false,
-          lazyConnect: true,
-        });
-      } catch (err) {
-        this.logger.warn(`Failed to initialize Redis client: ${err}`);
-      }
-    }
-  }
-
-  async onModuleDestroy(): Promise<void> {
-    if (this.redis) {
-      try {
-        await this.redis.quit();
-      } catch {
-        // Ignored
-      }
-    }
-  }
+    private readonly tenantAccessCache: TenantAccessCachePort,
+    private readonly auditLog: AuditLogPort,
+  ) {}
 
   async findPaginatedTenants(
     params: FindPaginatedTenantsParams,
@@ -162,6 +138,30 @@ export class TenantManagementRepository implements OnModuleDestroy {
       createdAtFilter.lte = new Date(registeredTo);
     }
 
+    // When running under FORCE ROW LEVEL SECURITY (app_user), querying users table requires
+    // setting app.login_email to leverage the auth_email_lookup policy.
+    let matchingTenantIdsFromEmail: string[] = [];
+    if (search && search.includes('@')) {
+      try {
+        const matchedUsers = await this.prisma.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT set_config('app.login_email', ${search.toLowerCase().trim()}, true)`;
+          return tx.user.findMany({
+            where: {
+              email: { equals: search.trim(), mode: 'insensitive' },
+              deletedAt: null,
+            },
+            select: { tenantId: true },
+            take: 20,
+          });
+        });
+        matchingTenantIdsFromEmail = matchedUsers.map((u) => u.tenantId);
+      } catch (err) {
+        this.logger.debug(
+          `Email discovery via auth_email_lookup skipped or failed: ${err}`,
+        );
+      }
+    }
+
     const where: Prisma.TenantWhereInput = {
       deletedAt: null,
       ...(status ? { status } : {}),
@@ -171,14 +171,9 @@ export class TenantManagementRepository implements OnModuleDestroy {
             OR: [
               { name: { contains: search, mode: 'insensitive' } },
               { slug: { contains: search, mode: 'insensitive' } },
-              {
-                users: {
-                  some: {
-                    email: { contains: search, mode: 'insensitive' },
-                    deletedAt: null,
-                  },
-                },
-              },
+              ...(matchingTenantIdsFromEmail.length > 0
+                ? [{ id: { in: matchingTenantIdsFromEmail } }]
+                : []),
               ...(isSearchUuid ? [{ id: search }] : []),
             ],
           }
@@ -209,91 +204,94 @@ export class TenantManagementRepository implements OnModuleDestroy {
     const tenantIds = pageTenants.map((t) => t.id);
     const period = new Date().toISOString().slice(0, 7);
 
-    const [adminUsers, subscriptions, usageCounters] = await Promise.all([
-      this.prisma.user.findMany({
-        where: {
-          tenantId: { in: tenantIds },
-          deletedAt: null,
-        },
-        select: {
-          tenantId: true,
-          email: true,
-          roles: {
-            select: {
-              role: {
-                select: { code: true },
+    // Read per-tenant data (user, subscription, usageCounter) inside withTenant(tenant.id)
+    // to strictly adhere to PostgreSQL FORCE ROW LEVEL SECURITY.
+    const tenantDetails = await Promise.all(
+      pageTenants.map((t) =>
+        this.prisma.withTenant(t.id, async (tx) => {
+          const [adminUser, subscription, usageCounter] = await Promise.all([
+            tx.user.findFirst({
+              where: {
+                tenantId: t.id,
+                deletedAt: null,
+                roles: {
+                  some: {
+                    role: { code: 'TENANT_ADMIN' },
+                  },
+                },
               },
-            },
-          },
-          createdAt: true,
-        },
-        orderBy: { createdAt: 'asc' },
-      }),
-      this.prisma.tenantSubscription.findMany({
-        where: {
-          tenantId: { in: tenantIds },
-          status: 'ACTIVE',
-        },
-        include: { plan: true },
-        orderBy: { createdAt: 'desc' },
-      }),
-      this.prisma.tenantUsageCounter.findMany({
-        where: {
-          tenantId: { in: tenantIds },
-          period,
-        },
-      }),
-    ]);
+              select: { email: true },
+              orderBy: { createdAt: 'asc' },
+            }),
+            tx.tenantSubscription.findFirst({
+              where: {
+                tenantId: t.id,
+                status: 'ACTIVE',
+              },
+              include: { plan: true },
+              orderBy: { createdAt: 'desc' },
+            }),
+            tx.tenantUsageCounter.findFirst({
+              where: {
+                tenantId: t.id,
+                period,
+              },
+            }),
+          ]);
 
-    const adminEmailMap = new Map<string, string>();
-    for (const u of adminUsers) {
-      const isTenantAdmin = u.roles.some((r) => r.role.code === 'TENANT_ADMIN');
-      if (isTenantAdmin) {
-        adminEmailMap.set(u.tenantId, u.email);
-      } else if (!adminEmailMap.has(u.tenantId)) {
-        adminEmailMap.set(u.tenantId, u.email);
-      }
-    }
+          return {
+            tenantId: t.id,
+            adminUser,
+            subscription,
+            usageCounter,
+          };
+        }),
+      ),
+    );
 
-    const subscriptionMap = new Map<string, (typeof subscriptions)[number]>();
-    for (const sub of subscriptions) {
-      if (!subscriptionMap.has(sub.tenantId)) {
-        subscriptionMap.set(sub.tenantId, sub);
-      }
-    }
-
-    const fallbackCounterMap = new Map<
+    const adminUserMap = new Map<string, string>();
+    const subscriptionMap = new Map<
+      string,
+      (typeof tenantDetails)[number]['subscription']
+    >();
+    const fallbackUsageMap = new Map<
       string,
       { orderCount: number; apiCallCount: number }
     >();
-    for (const counter of usageCounters) {
-      fallbackCounterMap.set(counter.tenantId, {
-        orderCount: counter.orderCount,
-        apiCallCount: counter.apiCallCount,
+
+    for (const d of tenantDetails) {
+      if (d.adminUser?.email) {
+        adminUserMap.set(d.tenantId, d.adminUser.email);
+      }
+      if (d.subscription) {
+        subscriptionMap.set(d.tenantId, d.subscription);
+      }
+      fallbackUsageMap.set(d.tenantId, {
+        orderCount: d.usageCounter?.orderCount ?? 0,
+        apiCallCount: d.usageCounter?.apiCallCount ?? 0,
       });
     }
 
-    const quotaMap = await this.batchGetRealtimeQuotas(
-      tenantIds,
-      period,
-      fallbackCounterMap,
-    );
+    const realtimeQuotaMap =
+      await this.tenantAccessCache.batchGetRealtimeQuotas(
+        tenantIds,
+        period,
+        fallbackUsageMap,
+      );
 
-    const items: TenantSummaryData[] = pageTenants.map((t) => {
-      const sub = subscriptionMap.get(t.id);
-      const quotaUsage = quotaMap.get(t.id) ?? {
+    const items: TenantSummaryData[] = pageTenants.map((tenant) => {
+      const sub = subscriptionMap.get(tenant.id);
+      const quota = realtimeQuotaMap.get(tenant.id) ?? {
         ordersUsed: 0,
         apiCallsUsed: 0,
       };
-      const ordersTotal = sub?.plan?.orderQuota ?? 0;
-      const apiCallsTotal = sub?.plan?.apiCallQuota ?? 0;
 
       return {
-        id: t.id,
-        name: t.name,
-        slug: t.slug,
-        status: t.status,
-        adminEmail: adminEmailMap.get(t.id) ?? null,
+        id: tenant.id,
+        name: tenant.name,
+        slug: tenant.slug,
+        status: tenant.status,
+        adminEmail: adminUserMap.get(tenant.id) ?? null,
         subscription: {
           planCode: sub?.plan?.code ?? null,
           planName: sub?.plan?.name ?? null,
@@ -302,13 +300,13 @@ export class TenantManagementRepository implements OnModuleDestroy {
           endDate: sub?.endDate ?? null,
         },
         quota: {
-          ordersUsed: quotaUsage.ordersUsed,
-          ordersTotal,
-          apiCallsUsed: quotaUsage.apiCallsUsed,
-          apiCallsTotal,
+          ordersUsed: quota.ordersUsed,
+          ordersTotal: sub?.plan?.orderQuota ?? 0,
+          apiCallsUsed: quota.apiCallsUsed,
+          apiCallsTotal: sub?.plan?.apiCallQuota ?? 0,
         },
-        createdAt: t.createdAt,
-        updatedAt: t.updatedAt,
+        createdAt: tenant.createdAt,
+        updatedAt: tenant.updatedAt,
       };
     });
 
@@ -327,9 +325,7 @@ export class TenantManagementRepository implements OnModuleDestroy {
     const tenant = await this.prisma.tenant.findFirst({
       where: {
         deletedAt: null,
-        ...(isUuid
-          ? { OR: [{ id: idOrSlug }, { slug: idOrSlug }] }
-          : { slug: idOrSlug }),
+        ...(isUuid ? { id: idOrSlug } : { slug: idOrSlug }),
       },
     });
 
@@ -415,8 +411,11 @@ export class TenantManagementRepository implements OnModuleDestroy {
         (s) => s.key === 'RESTORATION_REASON',
       );
 
+      // Avoid stale data: only return suspension when tenant is SUSPENDED; only return restoration when ACTIVE
       const suspension =
-        suspendedAtSetting && suspensionReasonSetting
+        tenant.status === 'SUSPENDED' &&
+        suspendedAtSetting &&
+        suspensionReasonSetting
           ? {
               suspendedAt: suspendedAtSetting.value,
               suspendedBy: suspendedByEmailSetting?.value ?? 'System',
@@ -426,7 +425,9 @@ export class TenantManagementRepository implements OnModuleDestroy {
           : null;
 
       const restoration =
-        unsuspendedAtSetting && restorationReasonSetting
+        tenant.status === 'ACTIVE' &&
+        unsuspendedAtSetting &&
+        restorationReasonSetting
           ? {
               unsuspendedAt: unsuspendedAtSetting.value,
               unsuspendedBy: unsuspendedByEmailSetting?.value ?? 'System',
@@ -434,7 +435,7 @@ export class TenantManagementRepository implements OnModuleDestroy {
             }
           : null;
 
-      const realtimeUsage = await this.getRealtimeQuota(
+      const realtimeUsage = await this.tenantAccessCache.getRealtimeQuota(
         tenant.id,
         period,
         usageCounter?.orderCount ?? 0,
@@ -489,28 +490,60 @@ export class TenantManagementRepository implements OnModuleDestroy {
     params: UpdateTenantStatusParams,
   ): Promise<TenantDetailData> {
     const { id, status, reason, internalNote, actor, context } = params;
+    const nowIso = new Date().toISOString();
 
-    const detail = await this.prisma.withTenant(id, async (tx) => {
-      const existing = await tx.tenant.findFirst({
-        where: { id, deletedAt: null },
-      });
+    const expectedOldStatus: TenantStatus =
+      status === 'SUSPENDED' ? 'ACTIVE' : 'SUSPENDED';
 
-      if (!existing) {
+    const transactionResult = await this.prisma.withTenant(id, async (tx) => {
+      // 1. Acquire exclusive row lock to eliminate race conditions
+      const lockedRows = await tx.$queryRaw<
+        Array<{ id: string; status: string }>
+      >`
+        SELECT id, status FROM tenants
+        WHERE id = ${id}::uuid AND deleted_at IS NULL
+        FOR UPDATE
+      `;
+
+      if (!lockedRows || lockedRows.length === 0) {
         throw tenantNotFound(id);
       }
 
-      if (existing.status === status) {
-        throw invalidTenantStatusTransition(existing.status, status);
+      const currentStatus = lockedRows[0]?.status;
+
+      if (currentStatus === status) {
+        throw invalidTenantStatusTransition(currentStatus, status);
       }
 
-      const updated = await tx.tenant.update({
-        where: { id },
+      // 2. Perform conditional atomic update
+      const updateResult = await tx.tenant.updateMany({
+        where: { id, status: expectedOldStatus, deletedAt: null },
         data: { status },
       });
 
-      const nowIso = new Date().toISOString();
+      if (updateResult.count === 0) {
+        throw invalidTenantStatusTransition(currentStatus ?? 'UNKNOWN', status);
+      }
 
+      // 3. Lifecycle setting management: clean stale settings from opposite lifecycle
       if (status === 'SUSPENDED') {
+        // Clear previous restoration settings
+        await tx.tenantSetting.updateMany({
+          where: {
+            tenantId: id,
+            key: {
+              in: [
+                'UNSUSPENDED_AT',
+                'UNSUSPENDED_BY_ID',
+                'UNSUSPENDED_BY_EMAIL',
+                'RESTORATION_REASON',
+              ],
+            },
+          },
+          data: { deletedAt: new Date() },
+        });
+
+        // Upsert suspension settings
         const settingsToUpsert = [
           { key: 'SUSPENDED_AT', value: nowIso },
           { key: 'SUSPENDED_BY_ID', value: actor.id },
@@ -527,11 +560,30 @@ export class TenantManagementRepository implements OnModuleDestroy {
           });
         }
 
+        // Revoke active refresh sessions
         await tx.refreshToken.updateMany({
           where: { tenantId: id, revokedAt: null },
           data: { revokedAt: new Date() },
         });
       } else if (status === 'ACTIVE') {
+        // Clear previous suspension settings
+        await tx.tenantSetting.updateMany({
+          where: {
+            tenantId: id,
+            key: {
+              in: [
+                'SUSPENDED_AT',
+                'SUSPENDED_BY_ID',
+                'SUSPENDED_BY_EMAIL',
+                'SUSPENSION_REASON',
+                'SUSPENSION_INTERNAL_NOTE',
+              ],
+            },
+          },
+          data: { deletedAt: new Date() },
+        });
+
+        // Upsert restoration settings
         const settingsToUpsert = [
           { key: 'UNSUSPENDED_AT', value: nowIso },
           { key: 'UNSUSPENDED_BY_ID', value: actor.id },
@@ -548,15 +600,17 @@ export class TenantManagementRepository implements OnModuleDestroy {
         }
       }
 
+      // 4. Record transactional outbox event
       await tx.outboxEvent.create({
         data: {
           tenantId: id,
           aggregateType: 'TENANT',
           aggregateId: id,
-          type: status === 'SUSPENDED' ? 'tenant.suspended' : 'tenant.restored',
+          type:
+            status === 'SUSPENDED' ? 'tenant.suspended' : 'tenant.unsuspended',
           payload: {
             tenantId: id,
-            oldStatus: existing.status,
+            oldStatus: currentStatus,
             newStatus: status,
             reason,
             internalNote: internalNote ?? null,
@@ -570,166 +624,34 @@ export class TenantManagementRepository implements OnModuleDestroy {
         },
       });
 
-      return updated;
+      return {
+        oldStatus: currentStatus ?? expectedOldStatus,
+      };
     });
 
-    await this.invalidateTenantCache(id);
-    await this.writeAuditLog({
+    // 5. Invalidate / block cache & API ingest with Redis retry
+    if (status === 'SUSPENDED') {
+      await this.tenantAccessCache.blockTenantIngest(id);
+    } else {
+      await this.tenantAccessCache.unblockTenantIngest(id);
+    }
+
+    // 6. Record immutable audit log in MongoDB with retry
+    await this.auditLog.record({
       tenantId: id,
       userId: actor.id,
-      action: status === 'SUSPENDED' ? 'tenant.suspended' : 'tenant.restored',
-      before: { status: detail.status === status ? 'SUSPENDED' : 'ACTIVE' },
+      action:
+        status === 'SUSPENDED' ? 'TENANT_SUSPENDED' : 'TENANT_UNSUSPENDED',
+      before: { status: transactionResult.oldStatus },
       after: { status, reason, internalNote: internalNote ?? null },
       ip: context?.ip,
     });
 
+    // 7. Load and return refreshed tenant detail
     const refreshedDetail = await this.findTenantDetailByIdOrSlug(id);
     if (!refreshedDetail) {
       throw tenantNotFound(id);
     }
     return refreshedDetail;
-  }
-
-  private async getRealtimeQuota(
-    tenantId: string,
-    period: string,
-    fallbackOrderCount: number,
-    fallbackApiCallCount: number,
-  ): Promise<{ ordersUsed: number; apiCallsUsed: number }> {
-    if (this.redis) {
-      try {
-        const orderKey = `usage:${tenantId}:${period}:orders`;
-        const apiCallKey = `usage:${tenantId}:${period}:api_calls`;
-        const [orderVal, apiVal] = await this.redis.mget(orderKey, apiCallKey);
-        return {
-          ordersUsed:
-            orderVal !== null && orderVal !== undefined
-              ? Number(orderVal)
-              : fallbackOrderCount,
-          apiCallsUsed:
-            apiVal !== null && apiVal !== undefined
-              ? Number(apiVal)
-              : fallbackApiCallCount,
-        };
-      } catch {
-        // Fallback to database counters
-      }
-    }
-    return {
-      ordersUsed: fallbackOrderCount,
-      apiCallsUsed: fallbackApiCallCount,
-    };
-  }
-
-  private async batchGetRealtimeQuotas(
-    tenantIds: string[],
-    period: string,
-    fallbackMap: Map<string, { orderCount: number; apiCallCount: number }>,
-  ): Promise<Map<string, { ordersUsed: number; apiCallsUsed: number }>> {
-    const result = new Map<
-      string,
-      { ordersUsed: number; apiCallsUsed: number }
-    >();
-    if (tenantIds.length === 0) return result;
-
-    if (this.redis) {
-      try {
-        const keys: string[] = [];
-        for (const id of tenantIds) {
-          keys.push(
-            `usage:${id}:${period}:orders`,
-            `usage:${id}:${period}:api_calls`,
-          );
-        }
-        const values = await this.redis.mget(...keys);
-        tenantIds.forEach((id, i) => {
-          const orderVal = values[i * 2];
-          const apiVal = values[i * 2 + 1];
-          const fallback = fallbackMap.get(id) ?? {
-            orderCount: 0,
-            apiCallCount: 0,
-          };
-          result.set(id, {
-            ordersUsed:
-              orderVal !== null && orderVal !== undefined
-                ? Number(orderVal)
-                : fallback.orderCount,
-            apiCallsUsed:
-              apiVal !== null && apiVal !== undefined
-                ? Number(apiVal)
-                : fallback.apiCallCount,
-          });
-        });
-        return result;
-      } catch {
-        // Fallback to DB counters
-      }
-    }
-
-    for (const id of tenantIds) {
-      const fallback = fallbackMap.get(id) ?? {
-        orderCount: 0,
-        apiCallCount: 0,
-      };
-      result.set(id, {
-        ordersUsed: fallback.orderCount,
-        apiCallsUsed: fallback.apiCallCount,
-      });
-    }
-    return result;
-  }
-
-  private async invalidateTenantCache(tenantId: string): Promise<void> {
-    if (!this.redis) return;
-    try {
-      const keys = await this.redis.keys(`tenant:${tenantId}:*`);
-      if (keys.length > 0) {
-        await this.redis.del(...keys);
-      }
-    } catch (err) {
-      this.logger.warn(
-        `Failed to invalidate Redis cache for tenant ${tenantId}: ${err}`,
-      );
-    }
-  }
-
-  private async writeAuditLog(params: {
-    readonly tenantId: string;
-    readonly userId: string;
-    readonly action: string;
-    readonly before: Record<string, unknown>;
-    readonly after: Record<string, unknown>;
-    readonly ip?: string;
-  }): Promise<void> {
-    try {
-      if (mongoose.connection.readyState === 0 && process.env['MONGO_URL']) {
-        await mongoose.connect(process.env['MONGO_URL']);
-      }
-
-      if (mongoose.connection.readyState !== 1) {
-        return;
-      }
-
-      const AuditModel =
-        (mongoose.models['AuditLog'] as mongoose.Model<unknown> | undefined) ||
-        mongoose.model('AuditLog', AuditLogSchema);
-
-      const auditDoc = new AuditModel({
-        tenant_id: params.tenantId,
-        user_id: params.userId,
-        action: params.action,
-        entity_type: 'tenant',
-        entity_id: params.tenantId,
-        before: params.before,
-        after: params.after,
-        ip: params.ip,
-        created_at: new Date(),
-      });
-      await auditDoc.save();
-    } catch (err) {
-      this.logger.warn(
-        `Failed to persist audit log in MongoDB: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
   }
 }

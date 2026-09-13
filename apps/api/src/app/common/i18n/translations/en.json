@@ -29,7 +29,9 @@
     "uuid": "The value must be a valid UUID.",
     "tenantIdOrSlug": "Tenant identifier must be a valid UUID or slug format (e.g. acme-logistics).",
     "isoDate": "The value must be a valid ISO 8601 date string.",
-    "dateRange": "End date must be greater than or equal to start date."
+    "dateRange": "End date must be greater than or equal to start date.",
+    "suspensionReasonInvalid": "Suspension reason must be one of: PAYMENT_DEFAULT, CONTRACT_VIOLATION, ADMIN_REQUEST.",
+    "restorationReasonLength": "Restoration reason must be between 10 and 500 characters."
   },
   "auth": {
     "invalidCredentials": "Invalid email or password.",

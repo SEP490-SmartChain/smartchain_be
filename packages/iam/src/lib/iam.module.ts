@@ -7,22 +7,28 @@ import { DbModule } from '@smartchain/db';
 import { AuthClock } from './adapters/auth-clock';
 import { AuthTokens } from './adapters/auth-tokens';
 import { BullPasswordResetQueue } from './adapters/bull-password-reset-queue';
+import { MongoAuditLogAdapter } from './adapters/mongo-audit-log.adapter';
 import { PasswordHasher } from './adapters/password-hasher';
 import { PasswordResetCrypto } from './adapters/password-reset-crypto';
 import { RedisOtpStore } from './adapters/redis-otp.store';
 import { RedisPasswordResetRateLimiter } from './adapters/redis-password-reset-rate-limiter';
+import { RedisTenantAccessAdapter } from './adapters/redis-tenant-access.adapter';
 import { RedisTokenBlacklist } from './adapters/redis-token-blacklist';
+import { SmtpEmailTransport } from './adapters/smtp-email-transport';
+import { SmtpTenantNotificationAdapter } from './adapters/smtp-tenant-notification.adapter';
 import {
   PASSWORD_RESET_CONFIG,
   validatePasswordResetConfig,
 } from './config/password-reset.config';
 import { PASSWORD_RESET_QUEUE } from './domain/password-reset.types';
 import { AuthGuard } from './guards/auth.guard';
+import { AuditLogPort } from './ports/audit-log.port';
 import { OtpStore } from './ports/otp-store.port';
 import { PasswordResetQueue } from './ports/password-reset-queue.port';
 import { PasswordResetRateLimiter } from './ports/password-reset-rate-limiter.port';
+import { TenantAccessCachePort } from './ports/tenant-access-cache.port';
+import { TenantNotificationPort } from './ports/tenant-notification.port';
 import { TokenBlacklist } from './ports/token-blacklist.port';
-import { SmtpEmailTransport } from './adapters/smtp-email-transport';
 import { EMAIL_VERIFICATION_QUEUE } from './processors/email.processor';
 import { AuthRepository } from './repositories/auth.repository';
 import { PasswordResetRepository } from './repositories/password-reset.repository';
@@ -85,6 +91,18 @@ import { TenantManagementService } from './services/tenant-management.service';
       useClass: BullPasswordResetQueue,
     },
     SmtpEmailTransport,
+    {
+      provide: TenantAccessCachePort,
+      useClass: RedisTenantAccessAdapter,
+    },
+    {
+      provide: AuditLogPort,
+      useClass: MongoAuditLogAdapter,
+    },
+    {
+      provide: TenantNotificationPort,
+      useClass: SmtpTenantNotificationAdapter,
+    },
     TenantManagementRepository,
     TenantManagementService,
   ],

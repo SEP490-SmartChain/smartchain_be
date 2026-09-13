@@ -1,10 +1,11 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 
-import { ConfigService } from '@nestjs/config';
 import { PrismaClient, TenantStatus } from '@prisma/client';
 import { PrismaService } from '@smartchain/db';
 
+import type { AuditLogPort } from '../ports/audit-log.port';
+import type { TenantAccessCachePort } from '../ports/tenant-access-cache.port';
 import { TenantManagementRepository } from './tenant-management.repository';
 
 function requiredTestUrl(name: string): string {
@@ -30,6 +31,22 @@ describeIntegration(
 
     const tenantAId = randomUUID();
     const tenantBId = randomUUID();
+    const adminUserAId = randomUUID();
+    const adminUserAEmail = `admin-a-${tenantAId}@example.test`;
+
+    const fakeCache: TenantAccessCachePort = {
+      blockTenantIngest: jest.fn().mockResolvedValue(undefined),
+      unblockTenantIngest: jest.fn().mockResolvedValue(undefined),
+      getRealtimeQuota: jest.fn().mockResolvedValue({
+        ordersUsed: 0,
+        apiCallsUsed: 0,
+      }),
+      batchGetRealtimeQuotas: jest.fn().mockResolvedValue(new Map()),
+    };
+
+    const fakeAuditLog: AuditLogPort = {
+      record: jest.fn().mockResolvedValue(undefined),
+    };
 
     beforeAll(async () => {
       ownerDb = new PrismaClient({
@@ -39,9 +56,13 @@ describeIntegration(
         datasources: { db: { url: requiredTestUrl('AUTH_TEST_APP_URL') } },
       });
 
-      repository = new TenantManagementRepository(appDb, new ConfigService({}));
+      repository = new TenantManagementRepository(
+        appDb,
+        fakeCache,
+        fakeAuditLog,
+      );
 
-      // Create tenants using bypass/owner client
+      // Create tenants using owner client
       await ownerDb.tenant.createMany({
         data: [
           {
@@ -59,7 +80,19 @@ describeIntegration(
         ],
       });
 
-      // Create a tenant setting for Tenant A using withTenant
+      // Create admin user for Tenant A
+      await ownerDb.user.create({
+        data: {
+          id: adminUserAId,
+          tenantId: tenantAId,
+          email: adminUserAEmail,
+          fullName: 'Alpha Admin',
+          passwordHash: 'dummy_hash',
+          status: 'ACTIVE',
+        },
+      });
+
+      // Create tenant settings using withTenant
       await appDb.withTenant(tenantAId, async (tx) => {
         await tx.tenantSetting.create({
           data: {
@@ -70,7 +103,6 @@ describeIntegration(
         });
       });
 
-      // Create a tenant setting for Tenant B using withTenant
       await appDb.withTenant(tenantBId, async (tx) => {
         await tx.tenantSetting.create({
           data: {
@@ -84,7 +116,13 @@ describeIntegration(
 
     afterAll(async () => {
       if (ownerDb) {
+        await ownerDb.outboxEvent.deleteMany({
+          where: { tenantId: { in: [tenantAId, tenantBId] } },
+        });
         await ownerDb.tenantSetting.deleteMany({
+          where: { tenantId: { in: [tenantAId, tenantBId] } },
+        });
+        await ownerDb.user.deleteMany({
           where: { tenantId: { in: [tenantAId, tenantBId] } },
         });
         await ownerDb.tenant.deleteMany({
@@ -107,20 +145,85 @@ describeIntegration(
       expect(detailB?.phone).toBe('0902222222');
     });
 
-    it('updates status and records suspension audit settings inside tenant boundary', async () => {
-      const updated = await repository.updateTenantStatus({
+    it('lists tenants under FORCE RLS without losing adminEmail', async () => {
+      const result = await repository.findPaginatedTenants({ limit: 50 });
+      expect(result.items.length).toBeGreaterThanOrEqual(2);
+
+      const alphaItem = result.items.find((t) => t.id === tenantAId);
+      expect(alphaItem).toBeDefined();
+      expect(alphaItem?.adminEmail).toBe(adminUserAEmail);
+    });
+
+    it('searches by admin email under FORCE RLS using auth_email_lookup', async () => {
+      const result = await repository.findPaginatedTenants({
+        limit: 10,
+        search: adminUserAEmail,
+      });
+      expect(result.items).toHaveLength(1);
+      expect(result.items[0]?.id).toBe(tenantAId);
+      expect(result.items[0]?.adminEmail).toBe(adminUserAEmail);
+    });
+
+    it('handles race conditions safely via row locks and conditional updateMany', async () => {
+      const actor = {
+        id: randomUUID(),
+        email: 'admin@smartchain.vn',
+      };
+
+      // Two concurrent suspend requests on Tenant B
+      const [firstResult, secondResult] = await Promise.allSettled([
+        repository.updateTenantStatus({
+          id: tenantBId,
+          status: TenantStatus.SUSPENDED,
+          reason: 'PAYMENT_DEFAULT',
+          actor,
+        }),
+        repository.updateTenantStatus({
+          id: tenantBId,
+          status: TenantStatus.SUSPENDED,
+          reason: 'PAYMENT_DEFAULT',
+          actor,
+        }),
+      ]);
+
+      const successCount = [firstResult, secondResult].filter(
+        (r) => r.status === 'fulfilled',
+      ).length;
+      const rejectCount = [firstResult, secondResult].filter(
+        (r) => r.status === 'rejected',
+      ).length;
+
+      expect(successCount).toBe(1);
+      expect(rejectCount).toBe(1);
+    });
+
+    it('clears stale suspension data upon unsuspend', async () => {
+      const actor = {
+        id: randomUUID(),
+        email: 'admin@smartchain.vn',
+      };
+
+      // Suspend Tenant A
+      await repository.updateTenantStatus({
         id: tenantAId,
         status: TenantStatus.SUSPENDED,
-        reason: 'Integration test suspension reason',
-        actor: {
-          id: randomUUID(),
-          email: 'admin@smartchain.vn',
-        },
+        reason: 'CONTRACT_VIOLATION',
+        actor,
       });
 
-      expect(updated.status).toBe(TenantStatus.SUSPENDED);
-      expect(updated.suspension?.reason).toBe(
-        'Integration test suspension reason',
+      // Now unsuspend Tenant A
+      const restored = await repository.updateTenantStatus({
+        id: tenantAId,
+        status: TenantStatus.ACTIVE,
+        reason: 'Contract renewed with updated terms and conditions',
+        actor,
+      });
+
+      expect(restored.status).toBe(TenantStatus.ACTIVE);
+      expect(restored.suspension).toBeNull();
+      expect(restored.restoration).not.toBeNull();
+      expect(restored.restoration?.reason).toBe(
+        'Contract renewed with updated terms and conditions',
       );
     });
   },

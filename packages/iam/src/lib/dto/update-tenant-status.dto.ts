@@ -14,6 +14,16 @@ import {
   type ValidatorConstraintInterface,
 } from 'class-validator';
 
+export enum SuspensionReasonEnum {
+  PAYMENT_DEFAULT = 'PAYMENT_DEFAULT',
+  CONTRACT_VIOLATION = 'CONTRACT_VIOLATION',
+  ADMIN_REQUEST = 'ADMIN_REQUEST',
+}
+
+const VALID_SUSPENSION_REASONS = new Set<string>(
+  Object.values(SuspensionReasonEnum),
+);
+
 @ValidatorConstraint({ name: 'isValidStatusReason', async: false })
 export class IsValidStatusReasonConstraint
   implements ValidatorConstraintInterface
@@ -22,21 +32,22 @@ export class IsValidStatusReasonConstraint
     const obj = args.object as { status?: TenantStatus };
     if (typeof reason !== 'string') return false;
     const trimmed = reason.trim();
+
+    if (obj.status === TenantStatus.SUSPENDED) {
+      return VALID_SUSPENSION_REASONS.has(trimmed);
+    }
     if (obj.status === TenantStatus.ACTIVE) {
       return trimmed.length >= 10 && trimmed.length <= 500;
-    }
-    if (obj.status === TenantStatus.SUSPENDED) {
-      return trimmed.length >= 5 && trimmed.length <= 500;
     }
     return trimmed.length >= 5 && trimmed.length <= 500;
   }
 
   defaultMessage(args: ValidationArguments): string {
     const obj = args.object as { status?: TenantStatus };
-    if (obj.status === TenantStatus.ACTIVE) {
-      return 'Restoration reason must be at least 10 characters and at most 500 characters.';
+    if (obj.status === TenantStatus.SUSPENDED) {
+      return i18nMessage('validation.suspensionReasonInvalid');
     }
-    return 'Suspension reason must be at least 5 characters and at most 500 characters.';
+    return i18nMessage('validation.restorationReasonLength');
   }
 }
 
@@ -51,8 +62,8 @@ export class UpdateTenantStatusDto {
 
   @ApiProperty({
     description:
-      'Justification for the status change (min 5 chars for suspension, min 10 chars for restoration)',
-    example: 'Overdue billing for more than 60 days without response.',
+      'Reason for status change: Must be one of (PAYMENT_DEFAULT, CONTRACT_VIOLATION, ADMIN_REQUEST) for SUSPENDED; or min 10 chars free-text for ACTIVE.',
+    example: SuspensionReasonEnum.PAYMENT_DEFAULT,
   })
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim() : value,
@@ -66,7 +77,8 @@ export class UpdateTenantStatusDto {
   reason!: string;
 
   @ApiPropertyOptional({
-    description: 'Internal administrator notes regarding this decision',
+    description:
+      'Internal administrator notes regarding this decision (max 500 characters)',
     example: 'Escalated by finance team; tenant contacted via email twice.',
   })
   @IsOptional()
@@ -74,8 +86,8 @@ export class UpdateTenantStatusDto {
     typeof value === 'string' ? value.trim() : value,
   )
   @IsString({ message: i18nMessage('validation.string') })
-  @MaxLength(1000, {
-    message: i18nMessage('validation.maxLength', { max: 1000 }),
+  @MaxLength(500, {
+    message: i18nMessage('validation.maxLength', { max: 500 }),
   })
   internalNote?: string;
 }

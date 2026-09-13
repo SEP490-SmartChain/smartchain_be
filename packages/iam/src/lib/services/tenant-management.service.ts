@@ -2,7 +2,6 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { TenantStatus } from '@prisma/client';
 import { ApplicationError, type CursorPaginatedData } from '@smartchain/shared';
 
-import { SmtpEmailTransport } from '../adapters/smtp-email-transport';
 import {
   invalidDateRange,
   tenantNotFound,
@@ -12,7 +11,11 @@ import type {
   TenantDetailResponseDto,
   TenantSummaryResponseDto,
 } from '../dto/tenant-response.dto';
-import type { UpdateTenantStatusDto } from '../dto/update-tenant-status.dto';
+import {
+  SuspensionReasonEnum,
+  type UpdateTenantStatusDto,
+} from '../dto/update-tenant-status.dto';
+import { TenantNotificationPort } from '../ports/tenant-notification.port';
 import {
   TenantManagementRepository,
   type TenantDetailData,
@@ -26,13 +29,17 @@ export interface TenantStatusMutationContext {
   readonly ip?: string;
 }
 
+const VALID_SUSPENSION_REASONS = new Set<string>(
+  Object.values(SuspensionReasonEnum),
+);
+
 @Injectable()
 export class TenantManagementService {
   private readonly logger = new Logger(TenantManagementService.name);
 
   constructor(
     private readonly repository: TenantManagementRepository,
-    @Optional() private readonly emailTransport?: SmtpEmailTransport,
+    @Optional() private readonly notificationPort?: TenantNotificationPort,
   ) {}
 
   async listTenants(
@@ -101,19 +108,27 @@ export class TenantManagementService {
       throw new ApplicationError({
         category: 'VALIDATION',
         code: 'VALIDATION.INVALID_REASON',
-        message: 'Restoration reason must be at least 10 characters long.',
-        messageKey: 'validation.minLength',
-        details: { min: 10, actualLength: trimmedReason.length },
+        message:
+          'Restoration reason must be between 10 and 500 characters long.',
+        messageKey: 'validation.restorationReasonLength',
+        details: { min: 10, max: 500, actualLength: trimmedReason.length },
       });
     }
 
-    if (dto.status === TenantStatus.SUSPENDED && trimmedReason.length < 5) {
+    if (
+      dto.status === TenantStatus.SUSPENDED &&
+      !VALID_SUSPENSION_REASONS.has(trimmedReason)
+    ) {
       throw new ApplicationError({
         category: 'VALIDATION',
         code: 'VALIDATION.INVALID_REASON',
-        message: 'Suspension reason must be at least 5 characters long.',
-        messageKey: 'validation.minLength',
-        details: { min: 5, actualLength: trimmedReason.length },
+        message:
+          'Suspension reason must be one of: PAYMENT_DEFAULT, CONTRACT_VIOLATION, ADMIN_REQUEST.',
+        messageKey: 'validation.suspensionReasonInvalid',
+        details: {
+          allowedOptions: Object.values(SuspensionReasonEnum),
+          actual: trimmedReason,
+        },
       });
     }
 
@@ -132,49 +147,15 @@ export class TenantManagementService {
       },
     });
 
-    if (this.emailTransport && detail.adminEmail) {
-      const isSuspended = detail.status === TenantStatus.SUSPENDED;
-      const subject = isSuspended
-        ? `[SmartChain] Notice: Your Workspace "${detail.name}" Has Been Suspended`
-        : `[SmartChain] Notice: Your Workspace "${detail.name}" Has Been Re-activated`;
-
-      const html = isSuspended
-        ? `<div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
-            <h2 style="color: #dc2626;">SmartChain Workspace Suspension Notice</h2>
-            <p>Dear Workspace Administrator,</p>
-            <p>Your workspace <strong>${detail.name}</strong> (${detail.slug}) has been suspended by the platform administration team.</p>
-            <div style="background-color: #fef2f2; border-left: 4px solid #dc2626; padding: 12px 16px; margin: 20px 0;">
-              <p style="margin: 0; font-weight: bold; color: #991b1b;">Reason for suspension:</p>
-              <p style="margin: 8px 0 0 0; color: #7f1d1d;">${trimmedReason}</p>
-            </div>
-            <p>While suspended, API keys and workspace access for all users are temporarily locked.</p>
-            <p>If you believe this is an error or wish to resolve this, please contact SmartChain support.</p>
-          </div>`
-        : `<div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
-            <h2 style="color: #16a34a;">SmartChain Workspace Re-activation Notice</h2>
-            <p>Dear Workspace Administrator,</p>
-            <p>Your workspace <strong>${detail.name}</strong> (${detail.slug}) has been re-activated and restored to active status.</p>
-            <div style="background-color: #f0fdf4; border-left: 4px solid #16a34a; padding: 12px 16px; margin: 20px 0;">
-              <p style="margin: 0; font-weight: bold; color: #166534;">Restoration notes:</p>
-              <p style="margin: 8px 0 0 0; color: #14532d;">${trimmedReason}</p>
-            </div>
-            <p>Your workspace users and integrations can now resume normal operations.</p>
-          </div>`;
-
-      try {
-        await this.emailTransport.sendMail({
-          to: detail.adminEmail,
-          subject,
-          html,
-        });
-        this.logger.log(
-          `Notification email sent to ${detail.adminEmail} for workspace ${detail.id} status transition to ${detail.status}`,
-        );
-      } catch (err) {
-        this.logger.warn(
-          `Failed to send status change notification email to ${detail.adminEmail}: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
+    if (this.notificationPort && detail.adminEmail) {
+      await this.notificationPort.notifyStatusChanged({
+        toEmail: detail.adminEmail,
+        tenantName: detail.name,
+        tenantId: detail.id,
+        status: detail.status,
+        reason: trimmedReason,
+        internalNote: dto.internalNote?.trim(),
+      });
     }
 
     return this.mapToDetailDto(detail);

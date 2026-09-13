@@ -137,7 +137,7 @@ describe('PlatformTenantsController', () => {
         suspension: {
           suspendedAt: '2026-02-01T00:00:00.000Z',
           suspendedBy: 'admin@smartchain.vn',
-          reason: 'Overdue billing for 60 days',
+          reason: 'PAYMENT_DEFAULT',
           internalNote: 'Internal case #1234',
         },
         restoration: null,
@@ -169,7 +169,7 @@ describe('PlatformTenantsController', () => {
 
       const dto: UpdateTenantStatusDto = {
         status: TenantStatus.SUSPENDED,
-        reason: 'Overdue billing for 60 days',
+        reason: 'PAYMENT_DEFAULT',
         internalNote: 'Internal case #1234',
       };
 
