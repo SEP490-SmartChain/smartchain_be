@@ -26,7 +26,9 @@
     "minLength": "Giá trị phải có ít nhất {min} ký tự.",
     "notEmpty": "Trường này không được để trống.",
     "enum": "Giá trị không thuộc danh sách được phép.",
-    "uuid": "Giá trị phải là UUID hợp lệ."
+    "uuid": "Giá trị phải là UUID hợp lệ.",
+    "number": "Trường này phải là một số.",
+    "pattern": "Định dạng không hợp lệ."
   },
   "auth": {
     "invalidCredentials": "Email hoặc mật khẩu không chính xác.",

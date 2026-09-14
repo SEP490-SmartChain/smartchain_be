@@ -26,7 +26,9 @@
     "minLength": "The value must be at least {min} characters.",
     "notEmpty": "This field must not be empty.",
     "enum": "The value is not one of the allowed options.",
-    "uuid": "The value must be a valid UUID."
+    "uuid": "The value must be a valid UUID.",
+    "number": "This field must be a number.",
+    "pattern": "Invalid format."
   },
   "auth": {
     "invalidCredentials": "Invalid email or password.",

@@ -1,16 +1,13 @@
-import { randomUUID, createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { createHash, randomUUID } from 'node:crypto';
 
 import { ApplicationError } from '@smartchain/shared';
 import { PrismaService } from '@smartchain/db';
-import { ApplicationError } from '@smartchain/shared';
 
 import { AUTH_ROLES, type AuthRole } from '../domain/auth.types';
 import type {
   ChangeStaffAccountStatusCommand,
-  CreateStaffAccountCommand,
   CreateStaffAccountCommand,
   StaffAccount,
   StaffAccountListFilter,
@@ -167,7 +164,7 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
           passwordHash: '',
           status: 'ACTIVE',
           roles: {
-            create: [{ roleId: role.id }],
+            create: [{ roleId: role.id, tenantId: command.tenantId }],
           },
         },
         include: { roles: { include: { role: true } } },
@@ -206,7 +203,7 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
       });
 
       return {
-        user: this.toStaffAccount(user),
+        user: this.toStaffAccount(user as StaffAccountRecord),
         rawToken,
       };
     });

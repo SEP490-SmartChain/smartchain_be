@@ -14,7 +14,6 @@ export class WarehouseService {
   constructor(private readonly repository: WarehouseRepository) {}
 
   async create(tenantId: string, dto: CreateWarehouseDto): Promise<Warehouse> {
-    const tenantId = tenantId;
     return this.repository.create({ tenantId, ...dto });
   }
 
@@ -30,7 +29,6 @@ export class WarehouseService {
     id: string,
     dto: UpdateWarehouseDto,
   ): Promise<Warehouse> {
-    const tenantId = tenantId;
     const result = await this.repository.update({ tenantId, id, ...dto });
     if (!result) throw warehouseNotFound();
     return result;
@@ -41,7 +39,6 @@ export class WarehouseService {
     id: string,
     dto: SetWarehouseStatusDto,
   ): Promise<Warehouse> {
-    const tenantId = tenantId;
     const result = await this.repository.setStatus({
       tenantId,
       id,
