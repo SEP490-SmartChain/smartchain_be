@@ -55,6 +55,11 @@
   },
   "iam": {
     "selfLockForbidden": "You cannot lock your own administrative account.",
-    "staffAccountNotFound": "Staff account was not found in this workspace."
+    "staffAccountNotFound": "Staff account was not found in this workspace.",
+    "staffEmailAlreadyExists": "This email already exists in this workspace."
+  },
+  "warehouse": {
+    "notFound": "Warehouse was not found in this workspace.",
+    "codeAlreadyExists": "Warehouse code already exists in this workspace."
   }
 }

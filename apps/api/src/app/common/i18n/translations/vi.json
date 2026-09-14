@@ -55,6 +55,11 @@
   },
   "iam": {
     "selfLockForbidden": "Bạn không thể khóa tài khoản quản trị của chính mình.",
-    "staffAccountNotFound": "Không tìm thấy tài khoản nhân viên trong workspace này."
+    "staffAccountNotFound": "Không tìm thấy tài khoản nhân viên trong workspace này.",
+    "staffEmailAlreadyExists": "Email này đã tồn tại trong workspace."
+  },
+  "warehouse": {
+    "notFound": "Không tìm thấy kho hàng trong workspace này.",
+    "codeAlreadyExists": "Mã kho hàng đã tồn tại trong workspace này."
   }
 }
