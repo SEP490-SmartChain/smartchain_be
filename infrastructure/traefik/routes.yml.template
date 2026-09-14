@@ -8,6 +8,13 @@ http:
       tls:
         certResolver: letsencrypt
 
+    n8n:
+      rule: Host(`__N8N_HOST__`)
+      entryPoints: [websecure]
+      service: n8n
+      tls:
+        certResolver: letsencrypt
+
   middlewares:
     production-marker:
       headers:
@@ -22,6 +29,15 @@ http:
         healthCheck:
           path: /api/health
           interval: 5s
+          timeout: 3s
+
+    n8n:
+      loadBalancer:
+        servers:
+          - url: http://smartchain-n8n:5678
+        healthCheck:
+          path: /healthz
+          interval: 10s
           timeout: 3s
 
 tls:

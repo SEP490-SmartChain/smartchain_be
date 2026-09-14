@@ -14,7 +14,7 @@ permissions:
 jobs:
   bootstrap:
     if: inputs.confirm == 'bootstrap'
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 20
     environment: production
     env:
