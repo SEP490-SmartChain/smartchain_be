@@ -69,6 +69,7 @@
     "secretFormat": "Webhook secret must start with 'whsec_' and be at least 38 characters.",
     "invalidEventType": "Event type must be one of the six Report 3 webhook topics.",
     "dnsFailed": "Webhook URL hostname could not be resolved."
+  },
   "platform": {
     "tenantNotFound": "Tenant was not found.",
     "invalidStatusTransition": "Cannot transition tenant to the requested status."
@@ -78,4 +79,3 @@
     "staffAccountNotFound": "Staff account was not found in this workspace."
   }
 }
-}  

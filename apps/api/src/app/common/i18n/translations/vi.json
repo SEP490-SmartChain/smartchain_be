@@ -69,6 +69,7 @@
     "secretFormat": "Mã bí mật Webhook phải bắt đầu bằng 'whsec_' và có ít nhất 38 ký tự.",
     "invalidEventType": "Loại sự kiện phải thuộc 6 webhook topic trong Report 3.",
     "dnsFailed": "Không phân giải được hostname của URL Webhook."
+  },
   "platform": {
     "tenantNotFound": "Không tìm thấy doanh nghiệp (tenant).",
     "invalidStatusTransition": "Chuyển đổi trạng thái doanh nghiệp không hợp lệ."
@@ -77,5 +78,4 @@
     "selfLockForbidden": "Bạn không thể khóa tài khoản quản trị của chính mình.",
     "staffAccountNotFound": "Không tìm thấy tài khoản nhân viên trong workspace này."
   }
-}
 }
