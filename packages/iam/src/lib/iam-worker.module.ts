@@ -12,6 +12,8 @@ import {
   PasswordResetConfigService,
 } from './config/password-reset.config';
 import { PASSWORD_RESET_QUEUE } from './domain/password-reset.types';
+import { MongoAuditLogAdapter } from './adapters/mongo-audit-log.adapter';
+import { AuditLogPort } from './ports/audit-log.port';
 import { PasswordResetMailer } from './ports/password-reset-mailer.port';
 import {
   EMAIL_VERIFICATION_QUEUE,
@@ -21,6 +23,7 @@ import { PasswordResetProcessor } from './processors/password-reset.processor';
 import { PasswordResetRepository } from './repositories/password-reset.repository';
 import { PrismaPasswordResetRepository } from './repositories/prisma-password-reset.repository';
 import { EmailService } from './services/email.service';
+import { TenantOutboxConsumerService } from './services/tenant-outbox-consumer.service';
 
 /**
  * Worker-specific IAM module:
@@ -54,6 +57,12 @@ import { EmailService } from './services/email.service';
       useClass: SmtpPasswordResetMailer,
     },
     PasswordResetProcessor,
+    {
+      provide: AuditLogPort,
+      useClass: MongoAuditLogAdapter,
+    },
+    TenantOutboxConsumerService,
   ],
+  exports: [TenantOutboxConsumerService],
 })
 export class IamWorkerModule {}

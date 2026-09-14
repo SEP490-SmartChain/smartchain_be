@@ -25,10 +25,15 @@
     "otpDigits": "OTP code must contain numbers only.",
     "minLength": "The value must be at least {min} characters.",
     "notEmpty": "This field must not be empty.",
-    "enum": "The value is not one of the allowed options.",
+    "enum": "The value must be one of the allowed options.",
     "uuid": "The value must be a valid UUID.",
     "number": "This field must be a number.",
-    "pattern": "Invalid format."
+    "pattern": "Invalid format.",
+    "tenantIdOrSlug": "Tenant identifier must be a valid UUID or slug format (e.g. acme-logistics).",
+    "isoDate": "The value must be a valid ISO 8601 date string.",
+    "dateRange": "End date must be greater than or equal to start date.",
+    "suspensionReasonInvalid": "Suspension reason must be one of: PAYMENT_DEFAULT, CONTRACT_VIOLATION, ADMIN_REQUEST.",
+    "restorationReasonLength": "Restoration reason must be between 10 and 500 characters."
   },
   "auth": {
     "invalidCredentials": "Invalid email or password.",
@@ -54,6 +59,10 @@
     "passwordResetRequested": "If the email belongs to an eligible account, you will receive a password reset link.",
     "passwordResetRateLimited": "Too many requests. Please try again later.",
     "passwordResetUnavailable": "The request could not be accepted. Please try again after 60 seconds."
+  },
+  "platform": {
+    "tenantNotFound": "Tenant was not found.",
+    "invalidStatusTransition": "Cannot transition tenant to the requested status."
   },
   "iam": {
     "selfLockForbidden": "You cannot lock your own administrative account.",

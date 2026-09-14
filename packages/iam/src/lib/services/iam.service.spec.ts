@@ -45,7 +45,11 @@ function harness() {
     { ...owner, passwordHash: 'test-hash' },
   ]);
   repository.createSession.mockResolvedValue(user);
-  const blacklist = { add: jest.fn(), has: jest.fn().mockResolvedValue(false) };
+  const blacklist = {
+    add: jest.fn(),
+    has: jest.fn().mockResolvedValue(false),
+    isTenantBlacklisted: jest.fn().mockResolvedValue(false),
+  };
   return {
     repository,
     passwords,
@@ -188,6 +192,19 @@ describe('IamService', () => {
       claims.sessionId,
       now,
     );
+  });
+
+  it('rejects access when the tenant is suspended or blacklisted', async () => {
+    const h = harness();
+    h.blacklist.isTenantBlacklisted.mockResolvedValue(true);
+    const accessToken = h.tokens.issue(
+      { ...owner, sessionId: '00000000-0000-4000-8000-000000000003' },
+      'access',
+    );
+
+    await expect(h.service.authenticate(accessToken)).rejects.toMatchObject({
+      code: 'AUTH.ACCOUNT_SUSPENDED',
+    });
   });
 });
 

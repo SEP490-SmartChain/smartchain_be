@@ -1,0 +1,17 @@
+export interface AuditLogEntry {
+  readonly tenantId: string;
+  readonly userId: string;
+  readonly action: 'TENANT_SUSPENDED' | 'TENANT_UNSUSPENDED';
+  readonly before: Record<string, unknown>;
+  readonly after: Record<string, unknown>;
+  readonly ip?: string;
+  readonly outboxEventId?: string;
+}
+
+export abstract class AuditLogPort {
+  /**
+   * Persists an immutable audit log entry.
+   * Implementation must retry on transient failures and ensure durability.
+   */
+  abstract record(entry: AuditLogEntry): Promise<void>;
+}

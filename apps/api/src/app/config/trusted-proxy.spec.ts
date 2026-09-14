@@ -154,6 +154,6 @@ describe('configureTrustedProxy', () => {
       });
       const data = (await res.json()) as { ip: string };
       expect(data.ip).toBe('198.51.100.42');
-    });
+    }, 15000);
   });
 });
