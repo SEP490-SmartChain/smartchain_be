@@ -1,4 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { EmailService } from './email.service';
+import type { CreateStaffAccountDto } from '../dto/staff-account.dto';
+import { formatUtcDateTime } from '../templates/password-reset.template';
 
 import { ApplicationError } from '@smartchain/shared';
 
@@ -17,7 +21,45 @@ export class StaffAccountService {
   constructor(
     private readonly repository: StaffAccountRepository,
     private readonly clock: AuthClock,
+    private readonly config: ConfigService,
+    @Optional() private readonly emailService?: EmailService,
   ) {}
+
+  async create(
+    actor: AuthPrincipal,
+    dto: CreateStaffAccountDto,
+  ): Promise<StaffAccount> {
+    const tenantId = this.tenantId(actor);
+    const result = await this.repository.create({
+      tenantId,
+      email: dto.email,
+      fullName: dto.fullName,
+      roleCode: dto.roleCode,
+      invitedBy: actor.userId,
+      createdAt: this.clock.now(),
+    });
+
+    const frontendUrl = this.config.get<string>(
+      'FRONTEND_URL',
+      'http://localhost:4200',
+    );
+    const inviteUrl = `${frontendUrl}/accept-invite?token=${result.rawToken}`;
+
+    const expiresAt = new Date(
+      this.clock.now().getTime() + 48 * 60 * 60 * 1000,
+    );
+
+    if (this.emailService) {
+      await this.emailService.sendInvitationEmail({
+        toEmail: dto.email,
+        fullName: dto.fullName,
+        inviteUrl,
+        expiresAtUtc: formatUtcDateTime(expiresAt),
+      });
+    }
+
+    return result.user;
+  }
 
   list(
     actor: AuthPrincipal,

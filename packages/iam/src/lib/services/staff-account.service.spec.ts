@@ -3,6 +3,8 @@ import type { AuthPrincipal } from '../domain/auth.types';
 import type { StaffAccount } from '../domain/staff-account.types';
 import { StaffAccountRepository } from '../repositories/staff-account.repository';
 import { StaffAccountService } from './staff-account.service';
+import { ConfigService } from '@nestjs/config';
+import { EmailService } from './email.service';
 
 const now = new Date('2026-09-11T02:00:00.000Z');
 const admin: AuthPrincipal = {
@@ -27,16 +29,58 @@ function harness() {
   const repository: jest.Mocked<StaffAccountRepository> = {
     list: jest.fn(),
     changeStatus: jest.fn(),
+    create: jest.fn(),
   };
+  const config = new ConfigService({
+    FRONTEND_URL: 'https://app.smartchain.test',
+  });
+  const emailService = {
+    sendInvitationEmail: jest.fn(),
+  } as unknown as EmailService;
   const clock = new AuthClock();
   jest.spyOn(clock, 'now').mockReturnValue(now);
   return {
     repository,
-    service: new StaffAccountService(repository, clock),
+    config,
+    emailService,
+    service: new StaffAccountService(repository, clock, config, emailService),
   };
 }
 
 describe('StaffAccountService', () => {
+  describe('create', () => {
+    it('creates staff account and sends invitation email', async () => {
+      const h = harness();
+      h.repository.create.mockResolvedValue({
+        user: staff,
+        rawToken: 'mock-token-123',
+      });
+
+      const result = await h.service.create(admin, {
+        email: 'staff@example.test',
+        fullName: 'Test Staff',
+        roleCode: 'DISPATCHER',
+      });
+
+      expect(result).toEqual(staff);
+      expect(h.repository.create).toHaveBeenCalledWith({
+        tenantId: admin.tenantId,
+        email: 'staff@example.test',
+        fullName: 'Test Staff',
+        roleCode: 'DISPATCHER',
+        invitedBy: admin.userId,
+        createdAt: now,
+      });
+      expect(h.emailService.sendInvitationEmail).toHaveBeenCalledWith({
+        toEmail: 'staff@example.test',
+        fullName: 'Test Staff',
+        inviteUrl:
+          'https://app.smartchain.test/accept-invite?token=mock-token-123',
+        expiresAtUtc: expect.any(String),
+      });
+    });
+  });
+
   it('lists only the authenticated tenant with the requested filters', async () => {
     const h = harness();
     const page = {

@@ -1,4 +1,5 @@
 import {
+  Post,
   Body,
   Controller,
   Get,
@@ -18,6 +19,7 @@ import {
 
 import {
   ChangeStaffAccountStatusDto,
+  CreateStaffAccountDto,
   CurrentUser,
   RequireRoles,
   StaffAccountListQueryDto,
@@ -32,6 +34,7 @@ import {
 import {
   ApiErrorEnvelope,
   ApiOkEnvelope,
+  ApiCreatedEnvelope,
   ApiPaginatedEnvelope,
 } from '../common/openapi/api-envelope.decorator';
 
@@ -58,6 +61,21 @@ class StaffAccountDto implements StaffAccount {
 @Controller('v1/iam/users')
 export class StaffAccountsController {
   constructor(private readonly staffAccounts: StaffAccountService) {}
+
+  @Post()
+  @HttpCode(201)
+  @ApiOperation({ summary: 'Create a staff account and send invitation email' })
+  @ApiCreatedEnvelope(StaffAccountDto, {
+    description: 'Staff account created successfully',
+  })
+  @ApiErrorEnvelope(409, 'Email already exists in this workspace')
+  @ApiErrorEnvelope(400, 'Invalid request payload')
+  create(
+    @CurrentUser() actor: AuthPrincipal,
+    @Body() input: CreateStaffAccountDto,
+  ): Promise<StaffAccount> {
+    return this.staffAccounts.create(actor, input);
+  }
 
   @Get()
   @ApiOperation({ summary: 'List staff accounts in the current workspace' })

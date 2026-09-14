@@ -36,3 +36,35 @@ export interface ChangeStaffAccountStatusCommand {
   readonly status: StaffAccountStatus;
   readonly changedAt: Date;
 }
+
+export interface CreateStaffAccountCommand {
+  readonly tenantId: string;
+  readonly email: string;
+  readonly fullName: string;
+  readonly roleCode: string;
+  readonly invitedBy: string;
+  readonly createdAt: Date;
+}
+
+export interface StaffInvitationToken {
+  readonly userId: string;
+  readonly tenantId: string;
+  readonly rawToken: string;
+  readonly expiresAt: Date;
+}
+
+export interface CreateStaffAccountCommand {
+  readonly tenantId: string;
+  readonly email: string;
+  readonly fullName: string;
+  readonly roleCode: string;
+  readonly invitedBy: string;
+  readonly createdAt: Date;
+}
+
+export interface StaffInvitationToken {
+  readonly userId: string;
+  readonly tenantId: string;
+  readonly rawToken: string;
+  readonly expiresAt: Date;
+}
