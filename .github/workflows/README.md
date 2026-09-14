@@ -20,9 +20,15 @@ as a force-rebuild path.
 | `reusable-vps-deploy.yml` | Verify artifacts, sync files, backup, deploy, and rollback         |
 | `bootstrap-vps.yml`       | One-time `/srv/smartchain` and Docker-network bootstrap            |
 
-`ci.yml` also runs the full format/lint/test/build gate and the Prisma `runtime-check` targets
-on Windows and macOS with Node 22. Each runner generates its own native client; the runtime checks
-verify engine loading from the built API/worker paths without an application database.
+All jobs run on one persistent Linux x64 self-hosted runner. The supported baseline is 2 vCPU,
+4 GB RAM, 4 GB swap and at least 60 GB of SSD storage. Register only one runner process on this
+machine so jobs remain sequential. Nx uses one parallel task, CodeQL uses one thread with a 2 GB
+memory limit, and Docker builds one image at a time. The quality gate still generates the native
+Prisma client and verifies engine loading from the built API/worker paths.
+
+Install Docker Engine with Buildx and Compose plus `git`, `curl`, `jq`, `gh`, `pipx`, `shellcheck`,
+`rsync` and the OpenSSH client on the runner. The runner user must be able to use Docker. Keep the
+runner on a separate machine from production because Docker access is effectively privileged.
 
 ## Affected Docker builds
 

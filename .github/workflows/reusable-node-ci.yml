@@ -27,7 +27,7 @@ jobs:
   quality:
     name: Lint · Typecheck · Test · Build
     runs-on: self-hosted
-    timeout-minutes: 20
+    timeout-minutes: 45
     permissions:
       actions: read
       contents: read
@@ -57,6 +57,8 @@ jobs:
       DATABASE_URL: postgresql://smartchain:smartchain@localhost:5432/smartchain_test
       DIRECT_DATABASE_URL: postgresql://smartchain:smartchain@localhost:5432/smartchain_test
       REDIS_URL: redis://localhost:6379
+      CI: 'true'
+      NODE_OPTIONS: --max-old-space-size=2560
       NX_DAEMON: 'false'
 
     steps:
@@ -167,11 +169,11 @@ jobs:
 
       - name: Lint · typecheck · test · build (affected)
         if: inputs.affected-only
-        run: npx nx affected -t lint typecheck test build runtime-check --parallel=3
+        run: npx nx affected -t lint typecheck test build runtime-check --parallel=1
 
       - name: Lint · typecheck · test · build (toàn bộ)
         if: ${{ !inputs.affected-only }}
-        run: npx nx run-many -t lint typecheck test build runtime-check --parallel=3
+        run: npx nx run-many -t lint typecheck test build runtime-check --parallel=1
 
       - name: API E2E (affected)
         if: inputs.affected-only

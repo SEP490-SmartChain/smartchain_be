@@ -12,30 +12,6 @@ permissions:
   contents: read
 
 jobs:
-  cross-platform:
-    name: Quality and Prisma runtime (${{ matrix.os }})
-    runs-on: self-hosted
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    env:
-      NX_DAEMON: 'false'
-      CI: 'true'
-    steps:
-      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-      - run: npm run db:generate
-      - run: npm run format:check
-      - run: npm exec nx -- run-many -t lint typecheck test build runtime-check --parallel=3 --skip-nx-cache
-
   quality:
     name: Quality gate
     permissions:
@@ -70,7 +46,7 @@ jobs:
   dependency-audit:
     name: Audit dependency production
     runs-on: self-hosted
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -86,7 +62,7 @@ jobs:
   zizmor:
     name: Zizmor workflow lint
     runs-on: self-hosted
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read
@@ -100,7 +76,7 @@ jobs:
   trivy-fs:
     name: Trivy filesystem scan
     runs-on: self-hosted
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       actions: read
       contents: read
@@ -132,7 +108,7 @@ jobs:
   codeql:
     name: CodeQL
     runs-on: self-hosted
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       actions: read
       contents: read
@@ -144,9 +120,12 @@ jobs:
         with:
           languages: javascript-typescript
           queries: security-extended,security-and-quality
+          ram: 2048
+          threads: 1
       - uses: github/codeql-action/analyze@02c5e83432fe5497fd85b873b6c9f16a8578e1d9 # v3.37.0
         with:
           upload: never
+          upload-database: false
           output: codeql-results
 
       - name: Save CodeQL report
