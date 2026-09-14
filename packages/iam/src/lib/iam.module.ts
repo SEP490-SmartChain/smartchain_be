@@ -1,4 +1,3 @@
-import { SmtpEmailTransport } from './adapters/smtp-email-transport';
 import { EmailService } from './services/email.service';
 import { BullStaffInvitationQueue } from './adapters/bull-staff-invitation-queue';
 import { STAFF_INVITATION_QUEUE } from './domain/staff-invitation.types';
