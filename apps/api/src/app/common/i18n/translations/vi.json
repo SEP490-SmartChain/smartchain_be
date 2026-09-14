@@ -28,6 +28,13 @@
     "array": "Giá trị phải là một danh sách.",
     "boolean": "Giá trị phải là boolean.",
     "lengthBetween": "Giá trị phải có độ dài từ {min} đến {max} ký tự."
+    "enum": "Giá trị phải thuộc danh sách các lựa chọn được cho phép.",
+    "uuid": "Giá trị phải là định dạng UUID hợp lệ.",
+    "tenantIdOrSlug": "Định danh doanh nghiệp phải là UUID hoặc mã định danh hợp lệ (ví dụ: acme-logistics).",
+    "isoDate": "Giá trị phải là chuỗi ngày tháng định dạng ISO 8601 hợp lệ.",
+    "dateRange": "Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu.",
+    "suspensionReasonInvalid": "Lý do đình chỉ phải thuộc một trong các giá trị: PAYMENT_DEFAULT, CONTRACT_VIOLATION, ADMIN_REQUEST.",
+    "restorationReasonLength": "Lý do phục hồi phải có độ dài từ 10 đến 500 ký tự."
   },
   "auth": {
     "invalidCredentials": "Email hoặc mật khẩu không chính xác.",
@@ -62,5 +69,12 @@
     "secretFormat": "Mã bí mật Webhook phải bắt đầu bằng 'whsec_' và có ít nhất 38 ký tự.",
     "invalidEventType": "Loại sự kiện phải thuộc 6 webhook topic trong Report 3.",
     "dnsFailed": "Không phân giải được hostname của URL Webhook."
+  "platform": {
+    "tenantNotFound": "Không tìm thấy doanh nghiệp (tenant).",
+    "invalidStatusTransition": "Chuyển đổi trạng thái doanh nghiệp không hợp lệ."
+  },
+  "iam": {
+    "selfLockForbidden": "Bạn không thể khóa tài khoản quản trị của chính mình.",
+    "staffAccountNotFound": "Không tìm thấy tài khoản nhân viên trong workspace này."
   }
 }

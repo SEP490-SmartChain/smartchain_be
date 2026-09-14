@@ -201,6 +201,13 @@ model Tenant {
   createdAt               DateTime                      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt               DateTime                      @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt               DateTime?                     @map("deleted_at") @db.Timestamptz(6)
+  suspendedAt             DateTime?                     @map("suspended_at") @db.Timestamptz(6)
+  suspendedBy             String?                       @map("suspended_by")
+  suspensionReason        String?                       @map("suspension_reason")
+  suspensionInternalNote  String?                       @map("suspension_internal_note")
+  unsuspendedAt           DateTime?                     @map("unsuspended_at") @db.Timestamptz(6)
+  unsuspendedBy           String?                       @map("unsuspended_by")
+  restorationReason       String?                       @map("restoration_reason")
   subscriptions           TenantSubscription[]
   usageCounters           TenantUsageCounter[]
   users                   User[]

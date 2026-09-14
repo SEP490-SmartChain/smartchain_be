@@ -7,7 +7,7 @@ import { ApplicationError } from '@smartchain/shared';
 import { AuthClock } from '../adapters/auth-clock';
 import { AuthTokens } from '../adapters/auth-tokens';
 import { PasswordHasher } from '../adapters/password-hasher';
-import { invalidCredentials } from '../domain/auth.errors';
+import { accountSuspended, invalidCredentials } from '../domain/auth.errors';
 import {
   ACCESS_TTL_SECONDS,
   REFRESH_TTL_SECONDS,
@@ -48,6 +48,12 @@ export class IamService {
       });
     const owner = matches[0];
     if (!owner) throw invalidCredentials();
+    if (
+      owner.tenantId &&
+      (await this.blacklist.isTenantBlacklisted(owner.tenantId))
+    ) {
+      throw accountSuspended();
+    }
     const now = this.clock.now();
     const expiresAt = new Date(now.getTime() + REFRESH_TTL_SECONDS * 1000);
     const sessionId = randomUUID();
@@ -78,6 +84,12 @@ export class IamService {
 
   async refresh(refreshToken: string): Promise<SessionResult> {
     const claims = this.tokens.verify(refreshToken, 'refresh');
+    if (
+      claims.tenantId &&
+      (await this.blacklist.isTenantBlacklisted(claims.tenantId))
+    ) {
+      throw accountSuspended();
+    }
     const now = this.clock.now();
     const current = await this.repository.findSession(
       claims,
@@ -111,6 +123,12 @@ export class IamService {
       throw invalidCredentials();
     }
     const claims = this.tokens.verify(accessToken, 'access');
+    if (
+      claims.tenantId &&
+      (await this.blacklist.isTenantBlacklisted(claims.tenantId))
+    ) {
+      throw accountSuspended();
+    }
     const { user } = await this.repository.findSession(
       claims,
       claims.sessionId,

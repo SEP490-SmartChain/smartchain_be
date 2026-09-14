@@ -135,3 +135,21 @@ export function ApiErrorEnvelope(status: number, description: string) {
     }),
   );
 }
+
+/** Operations without a payload still return the standard JSON envelope. */
+export function ApiOkNullEnvelope() {
+  return applyDecorators(
+    ApiResponse({
+      status: 200,
+      schema: {
+        type: 'object',
+        required: ['success', 'data', 'meta'],
+        properties: {
+          success: { type: 'boolean', enum: [true] },
+          data: { type: 'object', nullable: true, enum: [null] },
+          meta: metaSchema(),
+        },
+      },
+    }),
+  );
+}

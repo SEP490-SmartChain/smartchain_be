@@ -39,4 +39,12 @@ export class RedisTokenBlacklist
     const val = await this.redis.get(`auth:blacklist:${token}`);
     return val === '1';
   }
+
+  async isTenantBlacklisted(tenantId: string): Promise<boolean> {
+    const [blacklistVal, tenantStatus] = await Promise.all([
+      this.redis.get(`auth:blacklist:tenant:${tenantId}`),
+      this.redis.get(`tenant:${tenantId}:status`),
+    ]);
+    return blacklistVal === '1' || tenantStatus === 'SUSPENDED';
+  }
 }
