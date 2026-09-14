@@ -1,3 +1,5 @@
+import { SmtpEmailTransport } from './adapters/smtp-email-transport';
+import { EmailService } from './services/email.service';
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -46,6 +48,8 @@ import { StaffAccountService } from './services/staff-account.service';
   ],
   controllers: [],
   providers: [
+    EmailService,
+    SmtpEmailTransport,
     IamService,
     StaffAccountService,
     RegistrationService,
@@ -83,6 +87,8 @@ import { StaffAccountService } from './services/staff-account.service';
     },
   ],
   exports: [
+    EmailService,
+    SmtpEmailTransport,
     IamService,
     StaffAccountService,
     RegistrationService,
