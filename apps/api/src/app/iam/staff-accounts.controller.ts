@@ -65,9 +65,7 @@ export class StaffAccountsController {
   @Post()
   @HttpCode(201)
   @ApiOperation({ summary: 'Create a staff account and send invitation email' })
-  @ApiCreatedEnvelope(StaffAccountDto, {
-    description: 'Staff account created successfully',
-  })
+  @ApiCreatedEnvelope(StaffAccountDto, 'Staff account created successfully')
   @ApiErrorEnvelope(409, 'Email already exists in this workspace')
   @ApiErrorEnvelope(400, 'Invalid request payload')
   create(
