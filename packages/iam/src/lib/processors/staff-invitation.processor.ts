@@ -32,7 +32,7 @@ export class StaffInvitationProcessor extends WorkerHost {
     }
 
     const { tenantId, userId } = job.data;
-    
+
     // 1. Fetch user to get email and fullName
     const user = await this.prisma.user.findFirst({
       where: { id: userId, tenantId, deletedAt: null },
@@ -44,7 +44,9 @@ export class StaffInvitationProcessor extends WorkerHost {
     }
 
     if (user.status !== 'PENDING') {
-      this.logger.warn(`User ${userId} is already ${user.status}, skipping invitation.`);
+      this.logger.warn(
+        `User ${userId} is already ${user.status}, skipping invitation.`,
+      );
       return;
     }
 
@@ -67,10 +69,15 @@ export class StaffInvitationProcessor extends WorkerHost {
     });
 
     // 4. Construct email URL
-    const frontendUrl = this.config.get<string>('FRONTEND_URL', 'http://localhost:4200');
+    const frontendUrl = this.config.get<string>(
+      'FRONTEND_URL',
+      'http://localhost:4200',
+    );
     const inviteUrl = `${frontendUrl}/accept-invite?token=${rawToken}`;
 
-    this.logger.log(`Processing staff invitation email job ${job.id} for: ${user.email}`);
+    this.logger.log(
+      `Processing staff invitation email job ${job.id} for: ${user.email}`,
+    );
 
     // 5. Send email
     await this.emailService.sendInvitationEmail({

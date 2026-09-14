@@ -1,6 +1,5 @@
 import { AuthClock } from '../adapters/auth-clock';
 import { PasswordHasher } from '../adapters/password-hasher';
-import { BullStaffInvitationQueue } from '../adapters/bull-staff-invitation-queue';
 import type { AuthPrincipal } from '../domain/auth.types';
 import type { StaffAccount } from '../domain/staff-account.types';
 import { StaffAccountRepository } from '../repositories/staff-account.repository';
@@ -36,9 +35,6 @@ function harness() {
   const config = new ConfigService({
     FRONTEND_URL: 'https://app.smartchain.test',
   });
-  const invitationQueue = {
-    enqueue: jest.fn().mockResolvedValue(undefined),
-  } as unknown as BullStaffInvitationQueue;
   const passwordHasher = {
     hash: jest.fn().mockResolvedValue('hashed-password'),
   } as unknown as PasswordHasher;
@@ -46,27 +42,16 @@ function harness() {
   jest.spyOn(clock, 'now').mockReturnValue(now);
   return {
     repository,
-    config,
-    invitationQueue,
     passwordHasher,
-    service: new StaffAccountService(
-      repository,
-      clock,
-      config,
-      invitationQueue,
-      passwordHasher,
-    ),
+    service: new StaffAccountService(repository, clock, config, passwordHasher),
   };
 }
 
 describe('StaffAccountService', () => {
   describe('create', () => {
-    it('creates staff account and enqueues invitation email via BullMQ', async () => {
+    it('creates staff account', async () => {
       const h = harness();
-      h.repository.create.mockResolvedValue({
-        user: staff,
-        rawToken: 'mock-token-123',
-      });
+      h.repository.create.mockResolvedValue(staff);
 
       const result = await h.service.create(admin, {
         email: 'staff@example.test',
@@ -83,15 +68,6 @@ describe('StaffAccountService', () => {
         invitedBy: admin.userId,
         createdAt: now,
       });
-      // Fix P1 #3: email is now queued async, not sent directly
-      expect(h.invitationQueue.enqueue).toHaveBeenCalledWith(
-        expect.objectContaining({
-          toEmail: 'staff@example.test',
-          fullName: 'Test Staff',
-          inviteUrl:
-            'https://app.smartchain.test/accept-invite?token=mock-token-123',
-        }),
-      );
     });
   });
 

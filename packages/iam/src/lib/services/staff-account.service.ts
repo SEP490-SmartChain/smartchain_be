@@ -15,7 +15,6 @@ import type {
 } from '../domain/staff-account.types';
 import type { CreateStaffAccountDto } from '../dto/staff-account.dto';
 import { StaffAccountRepository } from '../repositories/staff-account.repository';
-import { formatUtcDateTime } from '../templates/password-reset.template';
 
 @Injectable()
 export class StaffAccountService {
@@ -23,7 +22,7 @@ export class StaffAccountService {
     private readonly repository: StaffAccountRepository,
     private readonly clock: AuthClock,
     private readonly config: ConfigService,
-        private readonly passwordHasher: PasswordHasher,
+    private readonly passwordHasher: PasswordHasher,
   ) {}
 
   /**

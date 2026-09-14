@@ -140,7 +140,7 @@ export class UserOutboxConsumerService
             userId: event.aggregateId,
           });
         }
-        
+
         // Mark event as PUBLISHED under worker RLS context
         await this.prisma.$transaction(async (tx) => {
           await tx.$queryRaw`SELECT set_config('app.is_worker', 'true', true)`;

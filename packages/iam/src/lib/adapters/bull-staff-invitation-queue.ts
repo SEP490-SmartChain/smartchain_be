@@ -18,7 +18,7 @@ export class BullStaffInvitationQueue implements StaffInvitationQueuePort {
     private readonly queue: Queue,
   ) {}
 
-    async enqueue(job: StaffInvitationJob): Promise<void> {
+  async enqueue(job: StaffInvitationJob): Promise<void> {
     await this.queue.add(STAFF_INVITATION_JOB, job, {
       jobId: job.jobId,
       attempts: 3,
