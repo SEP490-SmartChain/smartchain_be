@@ -22,9 +22,7 @@ export abstract class StaffAccountRepository {
     command: ChangeStaffAccountStatusCommand,
   ): Promise<StaffAccount | null>;
 
-  abstract create(
-    command: CreateStaffAccountCommand,
-  ): Promise<{ user: StaffAccount; rawToken: string }>;
+  abstract create(command: CreateStaffAccountCommand): Promise<StaffAccount>;
 
   /**
    * Fix P1 #2: Consume INVITATION token in a single transaction.

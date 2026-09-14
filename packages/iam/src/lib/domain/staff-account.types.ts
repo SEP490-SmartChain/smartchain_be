@@ -3,6 +3,10 @@ import type { AuthRole } from './auth.types';
 export const STAFF_ACCOUNT_STATUSES = ['ACTIVE', 'LOCKED', 'PENDING'] as const;
 export type StaffAccountStatus = (typeof STAFF_ACCOUNT_STATUSES)[number];
 
+export const ADMIN_STAFF_ACCOUNT_STATUSES = ['ACTIVE', 'LOCKED'] as const;
+export type AdminStaffAccountStatus =
+  (typeof ADMIN_STAFF_ACCOUNT_STATUSES)[number];
+
 export interface StaffAccount {
   readonly userId: string;
   readonly fullName: string;
@@ -33,7 +37,7 @@ export interface ChangeStaffAccountStatusCommand {
   readonly tenantId: string;
   readonly actorUserId: string;
   readonly targetUserId: string;
-  readonly status: StaffAccountStatus;
+  readonly status: AdminStaffAccountStatus;
   readonly changedAt: Date;
 }
 

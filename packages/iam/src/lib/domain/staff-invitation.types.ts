@@ -6,8 +6,4 @@ export interface StaffInvitationJob {
   readonly jobId: string;
   readonly tenantId: string;
   readonly userId: string;
-  readonly toEmail: string;
-  readonly fullName: string;
-  readonly inviteUrl: string;
-  readonly expiresAtUtc: string;
 }

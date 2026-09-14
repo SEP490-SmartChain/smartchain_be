@@ -124,25 +124,8 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
 
   override async create(
     command: CreateStaffAccountCommand,
-  ): Promise<{ user: StaffAccount; rawToken: string }> {
+  ): Promise<StaffAccount> {
     return this.db.withTenant(command.tenantId, async (tx) => {
-      // Check duplicate email
-      const existing = await tx.user.findFirst({
-        where: {
-          tenantId: command.tenantId,
-          email: { equals: command.email, mode: 'insensitive' },
-          deletedAt: null,
-        },
-      });
-      if (existing) {
-        throw new ApplicationError({
-          category: 'CONFLICT',
-          code: 'IAM.STAFF_EMAIL_ALREADY_EXISTS',
-          message: 'This email already exists in this workspace.',
-          messageKey: 'iam.staffEmailAlreadyExists',
-        });
-      }
-
       // Find role
       const role = await tx.role.findUnique({
         where: { code: command.roleCode },
@@ -155,38 +138,32 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
         });
       }
 
-      // Fix P1 #2: User PENDING — không ACTIVE trước khi chấp nhận lời mời.
-      // Argon2 sẽ ném TypeError khi hash chuỗi rỗng dưới ACTIVE flow cũ.
-      const user = await tx.user.create({
-        data: {
-          tenantId: command.tenantId,
-          email: command.email,
-          fullName: command.fullName,
-          passwordHash: '',
-          status: 'PENDING',
-          roles: {
-            create: [{ roleId: role.id, tenantId: command.tenantId }],
+      let user;
+      try {
+        user = await tx.user.create({
+          data: {
+            tenantId: command.tenantId,
+            email: command.email, // Already lowercased by service
+            fullName: command.fullName,
+            passwordHash: '',
+            status: 'PENDING',
+            roles: {
+              create: [{ roleId: role.id, tenantId: command.tenantId }],
+            },
           },
-        },
-        include: { roles: { include: { role: true } } },
-      });
-
-      // Generate token
-      const rawToken = randomUUID();
-      const tokenHash = createHash('sha256').update(rawToken).digest('hex');
-
-      const expiresAt = new Date();
-      expiresAt.setHours(expiresAt.getHours() + 48); // 48 hours
-
-      await tx.userToken.create({
-        data: {
-          userId: user.id,
-          tenantId: command.tenantId,
-          type: 'INVITATION',
-          tokenHash,
-          expiresAt,
-        },
-      });
+          include: { roles: { include: { role: true } } },
+        });
+      } catch (err: any) {
+        if (err.code === 'P2002') {
+          throw new ApplicationError({
+            category: 'CONFLICT',
+            code: 'IAM.STAFF_EMAIL_ALREADY_EXISTS',
+            message: 'This email already exists in this workspace.',
+            messageKey: 'iam.staffEmailAlreadyExists',
+          });
+        }
+        throw err;
+      }
 
       await tx.outboxEvent.create({
         data: {
@@ -196,58 +173,47 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
           type: 'user.staff_invited',
           payload: {
             actorUserId: command.invitedBy,
-            email: command.email,
-            roleCode: command.roleCode,
+            userId: user.id,
             createdAt: command.createdAt.toISOString(),
           },
         },
       });
 
-      return {
-        user: this.toStaffAccount(user as StaffAccountRecord),
-        rawToken,
-      };
+      return this.toStaffAccount(user as StaffAccountRecord);
     });
   }
 
-  /**
-   * Fix P1 #2: Consume INVITATION token atomically.
-   * - Hash rawToken → find matching UserToken
-   * - Validate: not expired, usedAt IS NULL
-   * - Set passwordHash, status = ACTIVE, token.usedAt = now (one-time use)
-   * - All operations in a single transaction for consistency
-   * Report 3 p.88-89.
-   */
   override async acceptInvitation(
     command: import('./staff-account.repository').ConsumeInvitationCommand,
   ): Promise<StaffAccount | null> {
-    const tokenHash = createHash('sha256')
-      .update(command.rawToken)
-      .digest('hex');
+    const parts = command.rawToken.split('.');
+    if (parts.length !== 2) return null;
+    const tenantId = parts[0];
+    if (!tenantId) return null;
 
-    // We don't have tenantId in the raw token, so we skip withTenant here
-    // and use the owner connection to look up the token first.
-    const token = await this.db.$transaction(async (tx) => {
-      const found = await tx.userToken.findUnique({
-        where: { tokenHash },
-        include: {
-          user: {
-            include: { roles: { include: { role: true } } },
-          },
-        },
-      });
+    // Use withTenant to ensure RLS policies are applied automatically
+    return this.db.withTenant(tenantId, async (tx) => {
+      const tokenHash = createHash('sha256')
+        .update(command.rawToken)
+        .digest('hex');
 
-      if (!found) return null;
-      if (found.type !== 'INVITATION') return null;
-      if (found.usedAt !== null) return null;
-      if (found.expiresAt < command.acceptedAt) return null;
+      // Atomic consume and returning userId
+      const tokens = await tx.$queryRaw<{ user_id: string }[]>`
+        UPDATE user_tokens
+        SET used_at = ${command.acceptedAt}
+        WHERE token_hash = ${tokenHash}
+          AND type = 'INVITATION'::"UserTokenType"
+          AND used_at IS NULL
+          AND expires_at >= ${command.acceptedAt}
+        RETURNING user_id
+      `;
 
-      // Set the tenant context for RLS
-      await tx.$executeRaw`SELECT set_config('app.current_tenant', ${found.user.tenantId}, true)`;
+      const userId = tokens[0]?.user_id;
+      if (!userId) return null;
 
-      // Activate user and consume token atomically
+      // Activate user, only from PENDING state
       const updatedUser = await tx.user.update({
-        where: { id: found.userId },
+        where: { id: userId, status: 'PENDING' },
         data: {
           passwordHash: command.passwordHash,
           status: 'ACTIVE',
@@ -256,16 +222,8 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
         include: { roles: { include: { role: true } } },
       });
 
-      await tx.userToken.update({
-        where: { id: found.id },
-        data: { usedAt: command.acceptedAt },
-      });
-
-      return updatedUser;
+      return this.toStaffAccount(updatedUser as StaffAccountRecord);
     });
-
-    if (!token) return null;
-    return this.toStaffAccount(token as StaffAccountRecord);
   }
 
   private toStaffAccount(record: StaffAccountRecord): StaffAccount {

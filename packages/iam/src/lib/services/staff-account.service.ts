@@ -4,16 +4,14 @@ import { ConfigService } from '@nestjs/config';
 import { ApplicationError } from '@smartchain/shared';
 
 import { AuthClock } from '../adapters/auth-clock';
-import { BullStaffInvitationQueue } from '../adapters/bull-staff-invitation-queue';
 import { PasswordHasher } from '../adapters/password-hasher';
 import type { AuthPrincipal } from '../domain/auth.types';
-import type { StaffInvitationJob } from '../domain/staff-invitation.types';
 import type {
   AcceptInvitationCommand,
   StaffAccount,
   StaffAccountListFilter,
   StaffAccountPage,
-  StaffAccountStatus,
+  AdminStaffAccountStatus,
 } from '../domain/staff-account.types';
 import type { CreateStaffAccountDto } from '../dto/staff-account.dto';
 import { StaffAccountRepository } from '../repositories/staff-account.repository';
@@ -25,8 +23,7 @@ export class StaffAccountService {
     private readonly repository: StaffAccountRepository,
     private readonly clock: AuthClock,
     private readonly config: ConfigService,
-    private readonly invitationQueue: BullStaffInvitationQueue,
-    private readonly passwordHasher: PasswordHasher,
+        private readonly passwordHasher: PasswordHasher,
   ) {}
 
   /**
@@ -45,39 +42,16 @@ export class StaffAccountService {
     dto: CreateStaffAccountDto,
   ): Promise<StaffAccount> {
     const tenantId = this.tenantId(actor);
-    const result = await this.repository.create({
+    const user = await this.repository.create({
       tenantId,
-      email: dto.email,
+      email: dto.email.trim().toLowerCase(),
       fullName: dto.fullName,
       roleCode: dto.roleCode,
       invitedBy: actor.userId,
       createdAt: this.clock.now(),
     });
 
-    const frontendUrl = this.config.get<string>(
-      'FRONTEND_URL',
-      'http://localhost:4200',
-    );
-    const inviteUrl = `${frontendUrl}/accept-invite?token=${result.rawToken}`;
-    const expiresAt = new Date(
-      this.clock.now().getTime() + 48 * 60 * 60 * 1000,
-    );
-
-    const job: StaffInvitationJob = {
-      version: 1,
-      jobId: `invitation:${result.user.userId}`,
-      tenantId,
-      userId: result.user.userId,
-      toEmail: dto.email,
-      fullName: dto.fullName,
-      inviteUrl,
-      expiresAtUtc: formatUtcDateTime(expiresAt),
-    };
-
-    // Enqueue async — email gửi qua worker, không block request
-    await this.invitationQueue.enqueue(job);
-
-    return result.user;
+    return user;
   }
 
   /**
@@ -114,7 +88,7 @@ export class StaffAccountService {
   async changeStatus(
     actor: AuthPrincipal,
     targetUserId: string,
-    status: StaffAccountStatus,
+    status: AdminStaffAccountStatus,
   ): Promise<StaffAccount> {
     if (status === 'LOCKED' && targetUserId === actor.userId) {
       throw new ApplicationError({

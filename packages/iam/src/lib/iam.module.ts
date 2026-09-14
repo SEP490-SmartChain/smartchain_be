@@ -1,7 +1,6 @@
 import { EmailService } from './services/email.service';
 import { BullStaffInvitationQueue } from './adapters/bull-staff-invitation-queue';
 import { STAFF_INVITATION_QUEUE } from './domain/staff-invitation.types';
-import { StaffInvitationProcessor } from './processors/staff-invitation.processor';
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -63,7 +62,6 @@ import { TenantManagementService } from './services/tenant-management.service';
     EmailService,
     SmtpEmailTransport,
     BullStaffInvitationQueue,
-    StaffInvitationProcessor,
     IamService,
     StaffAccountService,
     RegistrationService,

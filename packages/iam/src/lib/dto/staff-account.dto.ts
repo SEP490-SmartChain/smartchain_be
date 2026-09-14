@@ -14,7 +14,9 @@ import { CursorPaginationQueryDto, i18nMessage } from '@smartchain/shared';
 
 import { AUTH_ROLES, type AuthRole } from '../domain/auth.types';
 import {
+  ADMIN_STAFF_ACCOUNT_STATUSES,
   STAFF_ACCOUNT_STATUSES,
+  type AdminStaffAccountStatus,
   type StaffAccountStatus,
 } from '../domain/staff-account.types';
 
@@ -55,13 +57,13 @@ export class StaffAccountListQueryDto extends CursorPaginationQueryDto {
 
 export class ChangeStaffAccountStatusDto {
   @ApiProperty({
-    enum: STAFF_ACCOUNT_STATUSES,
+    enum: ADMIN_STAFF_ACCOUNT_STATUSES,
     description: 'ACTIVE unlocks the account; LOCKED locks it.',
   })
-  @IsEnum(STAFF_ACCOUNT_STATUSES, {
+  @IsEnum(ADMIN_STAFF_ACCOUNT_STATUSES, {
     message: i18nMessage('validation.enum'),
   })
-  status!: StaffAccountStatus;
+  status!: AdminStaffAccountStatus;
 }
 
 // Roles a TENANT_ADMIN may invite — TENANT_ADMIN cannot invite another TENANT_ADMIN
