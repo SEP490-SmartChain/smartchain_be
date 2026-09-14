@@ -7,10 +7,16 @@ const REDACTED_PATHS = [
   'req.headers.authorization',
   'req.headers.cookie',
   'req.body.password',
+  'req.body.newPassword',
+  'req.body.confirmPassword',
   'req.body.accessToken',
   'req.body.refreshToken',
   'req.body.token',
   'req.body.credentials',
+  'req.body.email',
+  'req.body.resetToken',
+  'req.body.resetUrl',
+  'req.body.otp',
   'res.headers.set-cookie',
 ] as const;
 
@@ -30,10 +36,12 @@ export function createLoggerParams(config: ConfigService): Params {
       },
       genReqId: (request, response) => {
         const incomingId = request.headers['x-request-id'];
-        const requestId =
-          typeof incomingId === 'string' && incomingId.length <= 128
-            ? incomingId
-            : randomUUID();
+        const isValidId =
+          typeof incomingId === 'string' &&
+          incomingId.length >= 1 &&
+          incomingId.length <= 128 &&
+          !/[\r\n]/.test(incomingId);
+        const requestId = isValidId ? incomingId : randomUUID();
         response.setHeader('x-request-id', requestId);
         return requestId;
       },

@@ -1,23 +1,32 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_FILTER, APP_INTERCEPTOR, APP_GUARD } from '@nestjs/core';
 import { LoggerModule } from 'nestjs-pino';
 
+import { BullModule } from '@nestjs/bullmq';
 import { AllocationModule } from '@smartchain/allocation';
 import { CatalogModule } from '@smartchain/catalog';
 import { DbModule } from '@smartchain/db';
 import { DispatchModule } from '@smartchain/dispatch';
 import { FanoutModule } from '@smartchain/fanout';
-import { IamModule } from '@smartchain/iam';
+import { AuthGuard, IamModule } from '@smartchain/iam';
 import { InventoryModule } from '@smartchain/inventory';
 import { OrdersModule } from '@smartchain/orders';
 import { PlatformModule } from '@smartchain/platform';
 import { RatingModule } from '@smartchain/rating';
 import { ReconciliationModule } from '@smartchain/reconciliation';
 import { RulesModule } from '@smartchain/rules';
+import { createBullAsyncOptions } from '@smartchain/shared';
 import { TrackingModule } from '@smartchain/tracking';
 
+import { AuthController } from './auth/auth.controller';
+import { EmailVerificationController } from './auth/email-verification.controller';
+import { PasswordResetController } from './auth/password-reset.controller';
+import { RegistrationController } from './auth/registration.controller';
+import { StaffAccountsController } from './iam/staff-accounts.controller';
+
 import { HealthController } from './health.controller';
+import { PlatformTenantsController } from './platform/platform-tenants.controller';
 import { HttpExceptionFilter } from './common/http/http-exception.filter';
 import { TransformInterceptor } from './common/http/transform.interceptor';
 import { I18nModule } from './common/i18n/i18n.module';
@@ -45,6 +54,7 @@ import { createLoggerParams } from './config/logger.config';
       inject: [ConfigService],
       useFactory: createLoggerParams,
     }),
+    BullModule.forRootAsync(createBullAsyncOptions()),
     I18nModule,
     DbModule,
     IamModule,
@@ -60,8 +70,17 @@ import { createLoggerParams } from './config/logger.config';
     ReconciliationModule,
     PlatformModule,
   ],
-  controllers: [HealthController],
+  controllers: [
+    HealthController,
+    PlatformTenantsController,
+    AuthController,
+    RegistrationController,
+    EmailVerificationController,
+    StaffAccountsController,
+    PasswordResetController,
+  ],
   providers: [
+    { provide: APP_GUARD, useClass: AuthGuard },
     {
       provide: APP_INTERCEPTOR,
       useClass: TransformInterceptor,

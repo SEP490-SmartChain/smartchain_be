@@ -195,6 +195,13 @@ model Tenant {
   createdAt               DateTime                      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt               DateTime                      @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt               DateTime?                     @map("deleted_at") @db.Timestamptz(6)
+  suspendedAt             DateTime?                     @map("suspended_at") @db.Timestamptz(6)
+  suspendedBy             String?                       @map("suspended_by")
+  suspensionReason        String?                       @map("suspension_reason")
+  suspensionInternalNote  String?                       @map("suspension_internal_note")
+  unsuspendedAt           DateTime?                     @map("unsuspended_at") @db.Timestamptz(6)
+  unsuspendedBy           String?                       @map("unsuspended_by")
+  restorationReason       String?                       @map("restoration_reason")
   subscriptions           TenantSubscription[]
   usageCounters           TenantUsageCounter[]
   users                   User[]
@@ -328,6 +335,8 @@ model PlatformUser {
   updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt    DateTime?  @map("deleted_at") @db.Timestamptz(6)
 
+  refreshTokens RefreshToken[]
+
   @@map("platform_users")
 }
 
@@ -405,16 +414,21 @@ model UserRole {
 
 model RefreshToken {
   id        String    @id @default(uuid()) @db.Uuid
-  userId    String    @map("user_id") @db.Uuid
-  tenantId  String    @map("tenant_id") @db.Uuid
+  userId    String?   @map("user_id") @db.Uuid
+  tenantId  String?   @map("tenant_id") @db.Uuid
   tokenHash String    @unique @map("token_hash")
   expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
   revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
-  user      User      @relation(fields: [userId], references: [id])
-  tenant    Tenant    @relation(fields: [tenantId], references: [id])
+  user      User?     @relation(fields: [userId], references: [id])
+  tenant    Tenant?   @relation(fields: [tenantId], references: [id])
 
+  platformUserId  String?       @map("platform_user_id") @db.Uuid
+  platformUser    PlatformUser? @relation(fields: [platformUserId], references: [id])
+  rememberSession Boolean       @default(false) @map("remember_session")
+
+  @@index([platformUserId])
   @@index([tenantId, userId])
   @@map("refresh_tokens")
 }

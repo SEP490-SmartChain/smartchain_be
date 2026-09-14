@@ -1,0 +1,310 @@
+import 'reflect-metadata';
+import { randomUUID } from 'node:crypto';
+
+import { PrismaClient, TenantStatus } from '@prisma/client';
+import { PrismaService } from '@smartchain/db';
+
+import type { AuditLogPort } from '../ports/audit-log.port';
+import type { TenantAccessCachePort } from '../ports/tenant-access-cache.port';
+import { TenantOutboxConsumerService } from '../services/tenant-outbox-consumer.service';
+import { TenantManagementRepository } from './tenant-management.repository';
+
+function requiredTestUrl(name: string): string {
+  const value = process.env[name];
+  if (!value || !new URL(value).pathname.endsWith('_test')) {
+    throw new Error(`${name} must point to a dedicated *_test database`);
+  }
+  return value;
+}
+
+const hasDbEnv = Boolean(
+  process.env['AUTH_TEST_OWNER_URL'] && process.env['AUTH_TEST_APP_URL'],
+);
+
+const describeIntegration = hasDbEnv ? describe : describe.skip;
+
+describeIntegration(
+  'TenantManagementRepository with real PostgreSQL RLS',
+  () => {
+    let ownerDb: PrismaClient;
+    let appDb: PrismaService;
+    let repository: TenantManagementRepository;
+
+    const tenantAId = randomUUID();
+    const tenantBId = randomUUID();
+    const adminUserAId = randomUUID();
+    const adminUserAEmail = `admin-a-${tenantAId}@example.test`;
+
+    const fakeCache: TenantAccessCachePort = {
+      blockTenantIngest: jest.fn().mockResolvedValue(undefined),
+      unblockTenantIngest: jest.fn().mockResolvedValue(undefined),
+      getRealtimeQuota: jest.fn().mockResolvedValue({
+        ordersUsed: 0,
+        apiCallsUsed: 0,
+      }),
+      batchGetRealtimeQuotas: jest.fn().mockResolvedValue(new Map()),
+    };
+
+    const fakeAuditLog: AuditLogPort = {
+      record: jest.fn().mockResolvedValue(undefined),
+    };
+
+    beforeAll(async () => {
+      ownerDb = new PrismaClient({
+        datasources: { db: { url: requiredTestUrl('AUTH_TEST_OWNER_URL') } },
+      });
+      appDb = new PrismaService({
+        datasources: { db: { url: requiredTestUrl('AUTH_TEST_APP_URL') } },
+      });
+
+      repository = new TenantManagementRepository(
+        appDb,
+        fakeCache,
+        fakeAuditLog,
+      );
+
+      // Create tenants using owner client
+      await ownerDb.tenant.createMany({
+        data: [
+          {
+            id: tenantAId,
+            name: 'RLS Tenant Alpha',
+            slug: `alpha-${tenantAId}`,
+            status: TenantStatus.ACTIVE,
+          },
+          {
+            id: tenantBId,
+            name: 'RLS Tenant Beta',
+            slug: `beta-${tenantBId}`,
+            status: TenantStatus.ACTIVE,
+          },
+        ],
+      });
+
+      // Create admin user for Tenant A
+      await ownerDb.user.create({
+        data: {
+          id: adminUserAId,
+          tenantId: tenantAId,
+          email: adminUserAEmail,
+          fullName: 'Alpha Admin',
+          passwordHash: 'dummy_hash',
+          status: 'ACTIVE',
+        },
+      });
+
+      // Upsert TENANT_ADMIN role and assign to admin user
+      const adminRole = await ownerDb.role.upsert({
+        where: { code: 'TENANT_ADMIN' },
+        create: { code: 'TENANT_ADMIN', name: 'Tenant Administrator' },
+        update: {},
+      });
+
+      await ownerDb.userRole.create({
+        data: {
+          userId: adminUserAId,
+          tenantId: tenantAId,
+          roleId: adminRole.id,
+        },
+      });
+
+      // Create tenant settings using withTenant
+      await appDb.withTenant(tenantAId, async (tx) => {
+        await tx.tenantSetting.create({
+          data: {
+            tenantId: tenantAId,
+            key: 'COMPANY_PHONE',
+            value: '0901111111',
+          },
+        });
+      });
+
+      await appDb.withTenant(tenantBId, async (tx) => {
+        await tx.tenantSetting.create({
+          data: {
+            tenantId: tenantBId,
+            key: 'COMPANY_PHONE',
+            value: '0902222222',
+          },
+        });
+      });
+    });
+
+    afterAll(async () => {
+      if (ownerDb) {
+        await ownerDb.userRole.deleteMany({
+          where: { tenantId: { in: [tenantAId, tenantBId] } },
+        });
+        await ownerDb.outboxEvent.deleteMany({
+          where: { tenantId: { in: [tenantAId, tenantBId] } },
+        });
+        await ownerDb.tenantSetting.deleteMany({
+          where: { tenantId: { in: [tenantAId, tenantBId] } },
+        });
+        await ownerDb.user.deleteMany({
+          where: { tenantId: { in: [tenantAId, tenantBId] } },
+        });
+        await ownerDb.tenant.deleteMany({
+          where: { id: { in: [tenantAId, tenantBId] } },
+        });
+        await ownerDb.$disconnect();
+      }
+      if (appDb) {
+        await appDb.$disconnect();
+      }
+    });
+
+    it('isolates tenant settings between tenants via withTenant RLS', async () => {
+      const detailA = await repository.findTenantDetailByIdOrSlug(tenantAId);
+      expect(detailA).not.toBeNull();
+      expect(detailA?.phone).toBe('0901111111');
+
+      const detailB = await repository.findTenantDetailByIdOrSlug(tenantBId);
+      expect(detailB).not.toBeNull();
+      expect(detailB?.phone).toBe('0902222222');
+    });
+
+    it('lists tenants under FORCE RLS without losing adminEmail', async () => {
+      const result = await repository.findPaginatedTenants({ limit: 50 });
+      expect(result.items.length).toBeGreaterThanOrEqual(2);
+
+      const alphaItem = result.items.find((t) => t.id === tenantAId);
+      expect(alphaItem).toBeDefined();
+      expect(alphaItem?.adminEmail).toBe(adminUserAEmail);
+    });
+
+    it('searches by admin email under FORCE RLS using auth_email_lookup', async () => {
+      const result = await repository.findPaginatedTenants({
+        limit: 10,
+        search: adminUserAEmail,
+      });
+      expect(result.items).toHaveLength(1);
+      expect(result.items[0]?.id).toBe(tenantAId);
+      expect(result.items[0]?.adminEmail).toBe(adminUserAEmail);
+    });
+
+    it('searches by partial admin email under FORCE RLS using platform_admin_user_read', async () => {
+      const partialEmail = adminUserAEmail.slice(0, 10);
+      const result = await repository.findPaginatedTenants({
+        limit: 10,
+        search: partialEmail,
+      });
+      expect(result.items.some((t) => t.id === tenantAId)).toBe(true);
+      expect(result.items.find((t) => t.id === tenantAId)?.adminEmail).toBe(
+        adminUserAEmail,
+      );
+    });
+
+    it('handles race conditions safely via row locks and conditional updateMany', async () => {
+      const actor = {
+        id: randomUUID(),
+        email: 'admin@smartchain.vn',
+      };
+
+      // Two concurrent suspend requests on Tenant B
+      const [firstResult, secondResult] = await Promise.allSettled([
+        repository.updateTenantStatus({
+          id: tenantBId,
+          status: TenantStatus.SUSPENDED,
+          reason: 'PAYMENT_DEFAULT',
+          actor,
+        }),
+        repository.updateTenantStatus({
+          id: tenantBId,
+          status: TenantStatus.SUSPENDED,
+          reason: 'PAYMENT_DEFAULT',
+          actor,
+        }),
+      ]);
+
+      const successCount = [firstResult, secondResult].filter(
+        (r) => r.status === 'fulfilled',
+      ).length;
+      const rejectCount = [firstResult, secondResult].filter(
+        (r) => r.status === 'rejected',
+      ).length;
+
+      expect(successCount).toBe(1);
+      expect(rejectCount).toBe(1);
+    });
+
+    it('clears stale suspension data upon unsuspend', async () => {
+      const actor = {
+        id: randomUUID(),
+        email: 'admin@smartchain.vn',
+      };
+
+      // Suspend Tenant A
+      await repository.updateTenantStatus({
+        id: tenantAId,
+        status: TenantStatus.SUSPENDED,
+        reason: 'CONTRACT_VIOLATION',
+        actor,
+      });
+
+      // Now unsuspend Tenant A
+      const restored = await repository.updateTenantStatus({
+        id: tenantAId,
+        status: TenantStatus.ACTIVE,
+        reason: 'Contract renewed with updated terms and conditions',
+        actor,
+      });
+
+      expect(restored.status).toBe(TenantStatus.ACTIVE);
+      expect(restored.suspension).toBeNull();
+      expect(restored.restoration).not.toBeNull();
+      expect(restored.restoration?.reason).toBe(
+        'Contract renewed with updated terms and conditions',
+      );
+    });
+
+    it('TenantOutboxConsumerService processes pending outbox events across tenants using outbox_worker_access', async () => {
+      const outboxId = randomUUID();
+      await ownerDb.outboxEvent.create({
+        data: {
+          id: outboxId,
+          tenantId: tenantAId,
+          aggregateType: 'tenant',
+          aggregateId: tenantAId,
+          type: 'tenant.suspended',
+          payload: {
+            version: '1.0',
+            tenantId: tenantAId,
+            beforeStatus: 'ACTIVE',
+            afterStatus: 'SUSPENDED',
+            reason: 'PAYMENT_DEFAULT',
+            actorUserId: adminUserAId,
+            occurredAt: new Date().toISOString(),
+          },
+          status: 'PENDING',
+        },
+      });
+
+      const auditMock = {
+        record: jest.fn().mockResolvedValue(undefined),
+      };
+
+      const consumer = new TenantOutboxConsumerService(
+        appDb,
+        auditMock as unknown as AuditLogPort,
+      );
+      const summary = await consumer.processPendingEvents(10);
+
+      expect(summary.processed).toBeGreaterThanOrEqual(1);
+      expect(summary.succeeded).toBeGreaterThanOrEqual(1);
+
+      const updated = await ownerDb.outboxEvent.findUnique({
+        where: { id: outboxId },
+      });
+      expect(updated?.status).toBe('PUBLISHED');
+      expect(auditMock.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantId: tenantAId,
+          userId: adminUserAId,
+          action: 'TENANT_SUSPENDED',
+          outboxEventId: outboxId,
+        }),
+      );
+    });
+  },
+);

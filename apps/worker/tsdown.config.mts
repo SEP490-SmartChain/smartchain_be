@@ -15,7 +15,11 @@ export default defineConfig({
   clean: true,
   // Keep Prisma beside its generated client and platform-specific native engine.
   deps: {
-    neverBundle: [/^@prisma\/client(?:\/|$)/, /^\.prisma\/client(?:\/|$)/],
+    neverBundle: [
+      /^@prisma\/client(?:\/|$)/,
+      /^\.prisma\/client(?:\/|$)/,
+      /^argon2(?:\/|$)/,
+    ],
   },
   dts: false,
 });

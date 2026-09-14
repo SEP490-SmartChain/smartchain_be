@@ -18,6 +18,52 @@
     "minimum": "The value must be at least {min}.",
     "maximum": "The value must not exceed {max}.",
     "string": "The value must be a string.",
-    "maxLength": "The value must not exceed {max} characters."
+    "maxLength": "The value must not exceed {max} characters.",
+    "email": "Invalid email address format.",
+    "required": "This field is required.",
+    "otpLength": "OTP code must be exactly 6 digits.",
+    "otpDigits": "OTP code must contain numbers only.",
+    "minLength": "The value must be at least {min} characters.",
+    "notEmpty": "This field must not be empty.",
+    "enum": "The value must be one of the allowed options.",
+    "uuid": "The value must be a valid UUID.",
+    "tenantIdOrSlug": "Tenant identifier must be a valid UUID or slug format (e.g. acme-logistics).",
+    "isoDate": "The value must be a valid ISO 8601 date string.",
+    "dateRange": "End date must be greater than or equal to start date.",
+    "suspensionReasonInvalid": "Suspension reason must be one of: PAYMENT_DEFAULT, CONTRACT_VIOLATION, ADMIN_REQUEST.",
+    "restorationReasonLength": "Restoration reason must be between 10 and 500 characters."
+  },
+  "auth": {
+    "invalidCredentials": "Invalid email or password.",
+    "accountSuspended": "Your workspace or account is currently suspended.",
+    "validEmail": "Enter a valid work email.",
+    "passwordLength": "Password must contain 8–128 characters.",
+    "passwordComplexity": "Password must contain at least 1 uppercase letter, 1 lowercase letter, 1 number, and 1 special character.",
+    "phoneFormat": "Phone number must be 10 digits starting with 0.",
+    "taxIdFormat": "Tax ID must be 10 or 14 digits.",
+    "boolean": "The value must be a boolean.",
+    "workspaceSlug": "Enter a valid workspace slug.",
+    "workspaceRequired": "Enter your workspace slug to select an account.",
+    "cooldownActive": "Verification email sent recently. Please wait before requesting another code.",
+    "invalidOtp": "Invalid verification code.",
+    "otpExpired": "Verification code has expired. Please request a new code.",
+    "otpSentSuccess": "Verification code sent successfully.",
+    "emailVerifiedSuccess": "Email verified successfully.",
+    "taxIdAlreadyTaken": "Tax ID \"{taxId}\" is already registered by another workspace. Please check again or contact support.",
+    "companyNameAlreadyTaken": "This company or workspace name is already in use. Please enter your full legal name or add a branch/region (e.g. Company Name - Hanoi Branch).",
+    "emailNotVerified": "Email has not been verified. Please verify your OTP code first.",
+    "emailAlreadyTaken": "This email is already registered to another workspace.",
+    "emailSendFailed": "Failed to send verification email. Please try again later.",
+    "passwordResetRequested": "If the email belongs to an eligible account, you will receive a password reset link.",
+    "passwordResetRateLimited": "Too many requests. Please try again later.",
+    "passwordResetUnavailable": "The request could not be accepted. Please try again after 60 seconds."
+  },
+  "platform": {
+    "tenantNotFound": "Tenant was not found.",
+    "invalidStatusTransition": "Cannot transition tenant to the requested status."
+  },
+  "iam": {
+    "selfLockForbidden": "You cannot lock your own administrative account.",
+    "staffAccountNotFound": "Staff account was not found in this workspace."
   }
 }

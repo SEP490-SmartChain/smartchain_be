@@ -26,6 +26,9 @@ export const environmentSchema = Joi.object({
   DIRECT_DATABASE_URL: requiredInProduction,
   REDIS_URL: requiredInProduction,
   MONGO_URL: requiredInProduction,
+  AUTH_WEB_ORIGIN: Joi.string()
+    .uri({ scheme: ['http', 'https'] })
+    .default('http://localhost:2324'),
   JWT_ACCESS_SECRET: secretRequiredInProduction,
   JWT_REFRESH_SECRET: secretRequiredInProduction,
   CREDENTIAL_ENCRYPTION_KEY: Joi.when('NODE_ENV', {
@@ -33,6 +36,12 @@ export const environmentSchema = Joi.object({
     then: Joi.string().hex().length(64).required(),
     otherwise: Joi.string().hex().length(64).allow('').optional(),
   }),
+  PASSWORD_RESET_SECRET: Joi.when('NODE_ENV', {
+    is: Joi.valid('production', 'staging'),
+    then: Joi.string().hex().length(64).required(),
+    otherwise: Joi.string().hex().length(64).optional(),
+  }),
+  TRUST_PROXY_HOPS: Joi.number().integer().min(0).max(1).default(0),
   S3_ENDPOINT: requiredInProduction,
   S3_REGION: requiredInProduction,
   S3_BUCKET: requiredInProduction,

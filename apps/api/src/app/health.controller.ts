@@ -1,6 +1,8 @@
 import { Controller, Get } from '@nestjs/common';
 import { ApiProperty, ApiTags } from '@nestjs/swagger';
 
+import { PublicRoute } from '@smartchain/iam';
+
 import type { HealthResponse } from '@smartchain/shared';
 
 import { ApiOkEnvelope } from './common/openapi/api-envelope.decorator';
@@ -19,6 +21,7 @@ class HealthDataDto implements HealthResponse {
 @ApiTags('system')
 @Controller('health')
 export class HealthController {
+  @PublicRoute()
   @Get()
   @ApiOkEnvelope(HealthDataDto, { description: 'Service health status' })
   check(): HealthDataDto {
