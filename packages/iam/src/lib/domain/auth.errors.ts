@@ -24,6 +24,13 @@ export function forbidden(): ApplicationError {
     messageKey: 'common.forbidden',
   });
 }
+
+export function requireTenantId(tenantId: string | null | undefined): string {
+  if (!tenantId) {
+    throw forbidden();
+  }
+  return tenantId;
+}
 export function accountSuspended(): ApplicationError {
   return new ApplicationError({
     category: 'AUTHORIZATION',

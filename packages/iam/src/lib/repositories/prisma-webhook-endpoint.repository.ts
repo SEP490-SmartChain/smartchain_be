@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { WebhookEndpoint } from '@prisma/client';
+import type { WebhookEndpoint, WebhookEndpointStatus } from '@prisma/client';
 
 import { PrismaService } from '@smartchain/db';
 
@@ -76,11 +76,13 @@ export class PrismaWebhookEndpointRepository extends WebhookEndpointRepository {
       secret?: string;
       eventTypes?: string[];
       isActive?: boolean;
+      status?: WebhookEndpointStatus;
+      lastPingAt?: Date | null;
+      lastPingMessage?: string | null;
     },
   ): Promise<WebhookEndpoint | null> {
     return this.db.withTenant(tenantId, async (tx) => {
       try {
-        // Single query - Prisma will throw P2025 if record not found
         return await tx.webhookEndpoint.update({
           where: {
             id,
@@ -94,10 +96,16 @@ export class PrismaWebhookEndpointRepository extends WebhookEndpointRepository {
               eventTypes: data.eventTypes,
             }),
             ...(data.isActive !== undefined && { isActive: data.isActive }),
+            ...(data.status !== undefined && { status: data.status }),
+            ...(data.lastPingAt !== undefined && {
+              lastPingAt: data.lastPingAt,
+            }),
+            ...(data.lastPingMessage !== undefined && {
+              lastPingMessage: data.lastPingMessage,
+            }),
           },
         });
       } catch (e) {
-        // Prisma throws P2025 "Record not found" when update cannot find the record
         if ((e as { code?: string }).code === 'P2025') {
           return null;
         }
@@ -109,7 +117,6 @@ export class PrismaWebhookEndpointRepository extends WebhookEndpointRepository {
   override async delete(tenantId: string, id: string): Promise<boolean> {
     return this.db.withTenant(tenantId, async (tx) => {
       try {
-        // Single query - soft delete by setting deletedAt
         await tx.webhookEndpoint.update({
           where: {
             id,
@@ -120,7 +127,6 @@ export class PrismaWebhookEndpointRepository extends WebhookEndpointRepository {
         });
         return true;
       } catch (e) {
-        // Prisma throws P2025 "Record not found" if webhook doesn't exist
         if ((e as { code?: string }).code === 'P2025') {
           return false;
         }

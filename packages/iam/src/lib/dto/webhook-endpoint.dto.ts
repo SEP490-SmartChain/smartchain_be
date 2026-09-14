@@ -2,8 +2,10 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
   ArrayNotEmpty,
+  ArrayUnique,
   IsArray,
   IsBoolean,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -13,6 +15,8 @@ import {
 } from 'class-validator';
 
 import { i18nMessage } from '@smartchain/shared';
+
+import { WEBHOOK_EVENT_TOPICS } from '../webhooks/webhook-event-topics';
 
 /**
  * DTO for creating a new webhook endpoint
@@ -52,14 +56,21 @@ export class CreateWebhookEndpointDto {
   secret?: string;
 
   @ApiProperty({
-    description: 'Array of event types to subscribe to',
-    example: ['order.created', 'order.routed', 'shipment.delivered'],
-    type: [String],
+    description:
+      'Closed set of Report 3 event topics this endpoint subscribes to',
+    example: ['order.ingested', 'order.routed'],
+    enum: WEBHOOK_EVENT_TOPICS,
+    isArray: true,
   })
   @IsNotEmpty({ message: i18nMessage('validation.notEmpty') })
   @IsArray({ message: i18nMessage('validation.array') })
   @ArrayNotEmpty({ message: i18nMessage('validation.notEmpty') })
+  @ArrayUnique({ message: i18nMessage('webhook.invalidEventType') })
   @IsString({ each: true, message: i18nMessage('validation.string') })
+  @IsIn([...WEBHOOK_EVENT_TOPICS], {
+    each: true,
+    message: i18nMessage('webhook.invalidEventType'),
+  })
   @Transform(({ value }) =>
     Array.isArray(value)
       ? value.map((v: string) => (typeof v === 'string' ? v.trim() : v))
@@ -114,14 +125,21 @@ export class UpdateWebhookEndpointDto {
   secret?: string;
 
   @ApiPropertyOptional({
-    description: 'Array of event types to subscribe to',
-    example: ['order.created', 'order.routed', 'shipment.delivered'],
-    type: [String],
+    description:
+      'Closed set of Report 3 event topics this endpoint subscribes to',
+    example: ['order.ingested', 'recon.completed'],
+    enum: WEBHOOK_EVENT_TOPICS,
+    isArray: true,
   })
   @IsOptional()
   @IsArray({ message: i18nMessage('validation.array') })
   @ArrayNotEmpty({ message: i18nMessage('validation.notEmpty') })
+  @ArrayUnique({ message: i18nMessage('webhook.invalidEventType') })
   @IsString({ each: true, message: i18nMessage('validation.string') })
+  @IsIn([...WEBHOOK_EVENT_TOPICS], {
+    each: true,
+    message: i18nMessage('webhook.invalidEventType'),
+  })
   @Transform(({ value }) =>
     Array.isArray(value)
       ? value.map((v: string) => (typeof v === 'string' ? v.trim() : v))
@@ -167,10 +185,18 @@ export class WebhookEndpointResponseDto {
   })
   hasSecret!: boolean;
 
+  @ApiPropertyOptional({
+    description:
+      'Plaintext secret, returned once on create or rotate. Never returned by GET.',
+    example: 'whsec_abcdefghijklmnopqrstuvwxyz012345',
+  })
+  secret?: string;
+
   @ApiProperty({
     description: 'Event types subscribed to',
-    type: [String],
-    example: ['order.created', 'shipment.delivered'],
+    enum: WEBHOOK_EVENT_TOPICS,
+    isArray: true,
+    example: ['order.ingested', 'order.routed'],
   })
   eventTypes!: string[];
 
@@ -178,6 +204,26 @@ export class WebhookEndpointResponseDto {
     description: 'Whether the webhook is active',
   })
   isActive!: boolean;
+
+  @ApiProperty({
+    description: 'Endpoint health from the last test ping',
+    enum: ['UNVERIFIED', 'HEALTHY', 'FAILED'],
+    example: 'UNVERIFIED',
+  })
+  status!: 'UNVERIFIED' | 'HEALTHY' | 'FAILED';
+
+  @ApiPropertyOptional({
+    format: 'date-time',
+    nullable: true,
+    description: 'Timestamp of the last test ping',
+  })
+  lastPingAt!: Date | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'Result message from the last test ping',
+  })
+  lastPingMessage!: string | null;
 
   @ApiProperty({
     format: 'date-time',

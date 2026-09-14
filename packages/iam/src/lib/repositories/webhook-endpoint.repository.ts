@@ -1,4 +1,4 @@
-import type { WebhookEndpoint } from '@prisma/client';
+import type { WebhookEndpoint, WebhookEndpointStatus } from '@prisma/client';
 
 /**
  * Abstract repository interface for WebhookEndpoint operations
@@ -58,6 +58,9 @@ export abstract class WebhookEndpointRepository {
       secret?: string;
       eventTypes?: string[];
       isActive?: boolean;
+      status?: WebhookEndpointStatus;
+      lastPingAt?: Date | null;
+      lastPingMessage?: string | null;
     },
   ): Promise<WebhookEndpoint | null>;
 

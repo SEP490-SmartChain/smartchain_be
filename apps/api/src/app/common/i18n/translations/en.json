@@ -59,6 +59,8 @@
     "invalidUrl": "Invalid webhook URL format.",
     "notFound": "Webhook endpoint not found.",
     "privateAddress": "Webhook URL cannot point to internal or private IP addresses.",
-    "secretFormat": "Webhook secret must start with 'whsec_' and be at least 38 characters."
+    "secretFormat": "Webhook secret must start with 'whsec_' and be at least 38 characters.",
+    "invalidEventType": "Event type must be one of the six Report 3 webhook topics.",
+    "dnsFailed": "Webhook URL hostname could not be resolved."
   }
 }

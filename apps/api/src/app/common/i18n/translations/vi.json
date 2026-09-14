@@ -59,6 +59,8 @@
     "invalidUrl": "Định dạng URL của Webhook không hợp lệ.",
     "notFound": "Không tìm thấy cấu hình Webhook.",
     "privateAddress": "URL của Webhook không được trỏ đến địa chỉ IP nội bộ hoặc mạng riêng.",
-    "secretFormat": "Mã bí mật Webhook phải bắt đầu bằng 'whsec_' và có ít nhất 38 ký tự."
+    "secretFormat": "Mã bí mật Webhook phải bắt đầu bằng 'whsec_' và có ít nhất 38 ký tự.",
+    "invalidEventType": "Loại sự kiện phải thuộc 6 webhook topic trong Report 3.",
+    "dnsFailed": "Không phân giải được hostname của URL Webhook."
   }
 }

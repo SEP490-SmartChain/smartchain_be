@@ -42,8 +42,11 @@ const webhookResponse: WebhookEndpointResponseDto = {
   url: 'https://erp.example.com/webhooks/smartchain',
   maskedSecret: 'whsec_****Pjzo',
   hasSecret: true,
-  eventTypes: ['order.created', 'shipment.delivered'],
+  eventTypes: ['order.ingested', 'order.routed'],
   isActive: true,
+  status: 'UNVERIFIED',
+  lastPingAt: null,
+  lastPingMessage: null,
   createdAt: new Date('2026-09-12T00:00:00Z'),
   updatedAt: new Date('2026-09-12T00:00:00Z'),
 };
@@ -68,6 +71,7 @@ describe('WebhookEndpointController HTTP contract', () => {
     findById: jest.fn(),
     update: jest.fn(),
     delete: jest.fn(),
+    rotateSecret: jest.fn(),
     testPing: jest.fn(),
   };
 
@@ -152,7 +156,7 @@ describe('WebhookEndpointController HTTP contract', () => {
     svc.create.mockResolvedValue(webhookResponse);
     const res = await req('POST', '', {
       url: 'https://erp.example.com/webhooks/smartchain',
-      eventTypes: ['order.created'],
+      eventTypes: ['order.ingested'],
       isActive: true,
     });
     expect(res.status).toBe(201);
@@ -164,7 +168,7 @@ describe('WebhookEndpointController HTTP contract', () => {
   });
 
   it('returns 400 when url is missing', async () => {
-    const res = await req('POST', '', { eventTypes: ['order.created'] });
+    const res = await req('POST', '', { eventTypes: ['order.ingested'] });
     expect(res.status).toBe(400);
     expect(svc.create).not.toHaveBeenCalled();
   });
@@ -181,7 +185,7 @@ describe('WebhookEndpointController HTTP contract', () => {
   it('returns 400 when secret format is invalid', async () => {
     const res = await req('POST', '', {
       url: 'https://erp.example.com/webhooks/smartchain',
-      eventTypes: ['order.created'],
+      eventTypes: ['order.ingested'],
       secret: 'bad-secret',
     });
     expect(res.status).toBe(400);
@@ -191,7 +195,7 @@ describe('WebhookEndpointController HTTP contract', () => {
   it('returns 400 when unknown fields are sent (whitelist mode)', async () => {
     const res = await req('POST', '', {
       url: 'https://erp.example.com/webhooks/smartchain',
-      eventTypes: ['order.created'],
+      eventTypes: ['order.ingested'],
       unknownField: 'x',
     });
     expect(res.status).toBe(400);
@@ -278,11 +282,19 @@ describe('WebhookEndpointController HTTP contract', () => {
   // 6.  DELETE /v1/webhooks/:id  – Delete
   // ─────────────────────────────────────────────────────────────────────────────
 
-  it('returns 204 with no body on successful DELETE', async () => {
+  it('returns 200 envelope with data null on successful DELETE', async () => {
     svc.delete.mockResolvedValue(undefined);
     const res = await req('DELETE', `/${WEBHOOK_ID}`);
-    expect(res.status).toBe(204);
-    expect(svc.delete).toHaveBeenCalledWith(TENANT_ID, WEBHOOK_ID);
+    expect(res.status).toBe(200);
+    expect((await res.json()) as any).toMatchObject({
+      success: true,
+      data: null,
+    });
+    expect(svc.delete).toHaveBeenCalledWith(
+      TENANT_ID,
+      WEBHOOK_ID,
+      admin.userId,
+    );
   });
 
   it('returns 404 when deleting a non-existent webhook', async () => {
@@ -364,16 +376,77 @@ describe('WebhookEndpointController HTTP contract', () => {
   // 8.  Security: raw secret NEVER exposed in responses
   // ─────────────────────────────────────────────────────────────────────────────
 
-  it('never returns the raw secret in any API response', async () => {
+  it('returns the plaintext secret once on create', async () => {
     const RAW = 'whsec_SuperSecretRawKey1234567890abcdef';
     svc.create.mockResolvedValue({
       ...webhookResponse,
+      secret: RAW,
       maskedSecret: 'whsec_****cdef',
     });
     const res = await req('POST', '', {
       url: 'https://erp.example.com/webhooks/smartchain',
+      eventTypes: ['order.ingested'],
+    });
+    const body = (await res.json()) as any;
+    expect(body.data.secret).toBe(RAW);
+    expect(svc.create).toHaveBeenCalledWith(
+      TENANT_ID,
+      expect.objectContaining({ eventTypes: ['order.ingested'] }),
+      admin.userId,
+    );
+  });
+
+  it('does not return the plaintext secret on GET', async () => {
+    const RAW = 'whsec_SuperSecretRawKey1234567890abcdef';
+    svc.findById.mockResolvedValue({ ...webhookResponse });
+    const res = await req('GET', `/${WEBHOOK_ID}`);
+    const body = (await res.json()) as any;
+    expect(JSON.stringify(body)).not.toContain(RAW);
+    expect(body.data.secret).toBeUndefined();
+  });
+
+  it('returns 400 when eventTypes is not a Report 3 topic', async () => {
+    const res = await req('POST', '', {
+      url: 'https://erp.example.com/webhooks/smartchain',
       eventTypes: ['order.created'],
     });
-    expect(await res.text()).not.toContain(RAW);
+    expect(res.status).toBe(400);
+    expect(svc.create).not.toHaveBeenCalled();
+  });
+
+  it('returns 403 when the caller is not TENANT_ADMIN', async () => {
+    iam.authenticate.mockResolvedValue({
+      ...admin,
+      roles: ['DISPATCHER'],
+    });
+    const res = await req('GET', '');
+    expect(res.status).toBe(403);
+    expect(svc.findAll).not.toHaveBeenCalled();
+  });
+
+  it('returns 403 when tenant context is missing', async () => {
+    iam.authenticate.mockResolvedValue({
+      ...admin,
+      tenantId: null,
+    });
+    const res = await req('GET', '');
+    expect(res.status).toBe(403);
+    expect(svc.findAll).not.toHaveBeenCalled();
+  });
+
+  it('returns the new secret once on rotate', async () => {
+    const RAW = 'whsec_rotatedsecretkey0123456789abcdefg';
+    svc.rotateSecret.mockResolvedValue({
+      ...webhookResponse,
+      secret: RAW,
+    });
+    const res = await req('POST', `/${WEBHOOK_ID}/rotate`);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as any).data.secret).toBe(RAW);
+    expect(svc.rotateSecret).toHaveBeenCalledWith(
+      TENANT_ID,
+      WEBHOOK_ID,
+      admin.userId,
+    );
   });
 });

@@ -12,6 +12,8 @@ export * from './lib/dto/verification-response.dto';
 
 export * from './lib/guards/auth.guard';
 export * from './lib/domain/auth.types';
+export { requireTenantId } from './lib/domain/auth.errors';
+export * from './lib/webhooks/webhook-event-topics';
 export * from './lib/dto/login.dto';
 export * from './lib/dto/register.dto';
 

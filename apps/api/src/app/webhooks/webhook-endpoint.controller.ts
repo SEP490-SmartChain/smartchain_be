@@ -14,7 +14,6 @@ import {
   ApiBearerAuth,
   ApiOperation,
   ApiQuery,
-  ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
 import type { Response } from 'express';
@@ -22,6 +21,7 @@ import type { Response } from 'express';
 import {
   CurrentUser,
   RequireRoles,
+  requireTenantId,
   type AuthPrincipal,
   WebhookEndpointService,
   CreateWebhookEndpointDto,
@@ -33,6 +33,7 @@ import {
 import {
   ApiCreatedEnvelope,
   ApiErrorEnvelope,
+  ApiOkEmptyEnvelope,
   ApiOkEnvelope,
 } from '../common/openapi/api-envelope.decorator';
 
@@ -53,18 +54,21 @@ export class WebhookEndpointController {
     summary: 'Create a new webhook endpoint',
     description:
       'Creates a webhook endpoint for receiving SmartChain events. ' +
-      'URL must be HTTPS and cannot point to private networks (SSRF protection). ' +
-      'Secret will be auto-generated if not provided.',
+      'URL must be HTTPS and cannot resolve to private networks (SSRF protection). ' +
+      'The plaintext secret is returned once in this response.',
   })
   @ApiCreatedEnvelope(WebhookEndpointResponseDto)
-  @ApiErrorEnvelope(422, 'URL validation failed (SSRF or invalid format)')
   async create(
     @CurrentUser() user: AuthPrincipal,
     @Body() dto: CreateWebhookEndpointDto,
     @Res({ passthrough: true }) response: Response,
   ): Promise<WebhookEndpointResponseDto> {
     response.setHeader('Cache-Control', 'no-store');
-    return this.webhookService.create(user.tenantId!, dto);
+    return this.webhookService.create(
+      requireTenantId(user.tenantId),
+      dto,
+      user.userId,
+    );
   }
 
   @Get()
@@ -72,7 +76,7 @@ export class WebhookEndpointController {
   @ApiOperation({
     summary: 'List all webhook endpoints',
     description:
-      'Retrieves all webhook endpoints for the authenticated tenant.',
+      'Retrieves all webhook endpoints for the authenticated tenant. Secrets are masked.',
   })
   @ApiQuery({
     name: 'includeInactive',
@@ -88,7 +92,10 @@ export class WebhookEndpointController {
   ): Promise<WebhookEndpointResponseDto[]> {
     response.setHeader('Cache-Control', 'no-store');
     const includeInactiveBool = includeInactive === 'true';
-    return this.webhookService.findAll(user.tenantId!, includeInactiveBool);
+    return this.webhookService.findAll(
+      requireTenantId(user.tenantId),
+      includeInactiveBool,
+    );
   }
 
   @Get(':id')
@@ -96,7 +103,7 @@ export class WebhookEndpointController {
   @ApiOperation({
     summary: 'Get a webhook endpoint by ID',
     description:
-      'Retrieves details of a specific webhook endpoint. Secret is masked for security.',
+      'Retrieves details of a specific webhook endpoint. Secret is masked.',
   })
   @ApiOkEnvelope(WebhookEndpointResponseDto)
   async getById(
@@ -105,7 +112,7 @@ export class WebhookEndpointController {
     @Res({ passthrough: true }) response: Response,
   ): Promise<WebhookEndpointResponseDto> {
     response.setHeader('Cache-Control', 'no-store');
-    return this.webhookService.findById(user.tenantId!, id);
+    return this.webhookService.findById(requireTenantId(user.tenantId), id);
   }
 
   @Put(':id')
@@ -114,10 +121,9 @@ export class WebhookEndpointController {
     summary: 'Update a webhook endpoint',
     description:
       'Updates an existing webhook endpoint. All fields are optional. ' +
-      'Provide a new secret to rotate the signing key.',
+      'Provide a new secret to rotate the signing key; the new secret is returned once.',
   })
   @ApiOkEnvelope(WebhookEndpointResponseDto)
-  @ApiErrorEnvelope(422, 'URL validation failed (SSRF or invalid format)')
   async update(
     @CurrentUser() user: AuthPrincipal,
     @Param('id') id: string,
@@ -125,25 +131,53 @@ export class WebhookEndpointController {
     @Res({ passthrough: true }) response: Response,
   ): Promise<WebhookEndpointResponseDto> {
     response.setHeader('Cache-Control', 'no-store');
-    return this.webhookService.update(user.tenantId!, id, dto);
+    return this.webhookService.update(
+      requireTenantId(user.tenantId),
+      id,
+      dto,
+      user.userId,
+    );
   }
 
   @Delete(':id')
-  @HttpCode(204)
+  @HttpCode(200)
   @ApiOperation({
     summary: 'Delete a webhook endpoint',
     description:
       'Soft deletes a webhook endpoint. The endpoint will stop receiving events immediately.',
   })
-  @ApiResponse({
-    status: 204,
-    description: 'Webhook endpoint deleted successfully',
-  })
+  @ApiOkEmptyEnvelope('Webhook endpoint deleted successfully')
   async delete(
     @CurrentUser() user: AuthPrincipal,
     @Param('id') id: string,
-  ): Promise<void> {
-    await this.webhookService.delete(user.tenantId!, id);
+  ): Promise<null> {
+    await this.webhookService.delete(
+      requireTenantId(user.tenantId),
+      id,
+      user.userId,
+    );
+    return null;
+  }
+
+  @Post(':id/rotate')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Rotate webhook signing secret',
+    description:
+      'Generates a new signing secret. The plaintext value is returned once.',
+  })
+  @ApiOkEnvelope(WebhookEndpointResponseDto)
+  async rotateSecret(
+    @CurrentUser() user: AuthPrincipal,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<WebhookEndpointResponseDto> {
+    response.setHeader('Cache-Control', 'no-store');
+    return this.webhookService.rotateSecret(
+      requireTenantId(user.tenantId),
+      id,
+      user.userId,
+    );
   }
 
   @Post(':id/test')
@@ -151,8 +185,8 @@ export class WebhookEndpointController {
   @ApiOperation({
     summary: 'Test a webhook endpoint',
     description:
-      'Sends a test ping to the webhook endpoint to verify connectivity. ' +
-      'Returns response time and status code. Timeout is 10 seconds.',
+      'Sends a test ping signed with X-SmartChain-Signature. ' +
+      'Redirects are rejected. Timeout is 10 seconds. Health status is persisted.',
   })
   @ApiOkEnvelope(WebhookTestResponseDto)
   async testPing(
@@ -161,6 +195,6 @@ export class WebhookEndpointController {
     @Res({ passthrough: true }) response: Response,
   ): Promise<WebhookTestResponseDto> {
     response.setHeader('Cache-Control', 'no-store');
-    return this.webhookService.testPing(user.tenantId!, id);
+    return this.webhookService.testPing(requireTenantId(user.tenantId), id);
   }
 }

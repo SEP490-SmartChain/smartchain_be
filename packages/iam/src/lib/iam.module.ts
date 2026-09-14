@@ -33,6 +33,7 @@ import { EmailVerificationService } from './services/email-verification.service'
 import { IamService } from './services/iam.service';
 import { PasswordResetRequestService } from './services/password-reset-request.service';
 import { RegistrationService } from './services/registration.service';
+import { StructuredAuditLogger } from './audit/structured-audit.logger';
 import { WebhookEndpointService } from './services/webhook-endpoint.service';
 
 @Module({
@@ -51,6 +52,7 @@ import { WebhookEndpointService } from './services/webhook-endpoint.service';
     EmailVerificationService,
     PasswordResetRequestService,
     WebhookEndpointService,
+    StructuredAuditLogger,
     AuthClock,
     AuthTokens,
     PasswordHasher,
