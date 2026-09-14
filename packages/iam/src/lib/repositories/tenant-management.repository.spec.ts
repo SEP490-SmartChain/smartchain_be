@@ -371,14 +371,16 @@ describe('TenantManagementRepository', () => {
         data: { revokedAt: expect.any(Date) },
       });
 
-      // Outbox event created with correct oldStatus
+      // Outbox event created with correct payload adhering to TenantStatusChangedEventV1
       expect(mockTx.outboxEvent.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           type: 'tenant.suspended',
           payload: expect.objectContaining({
-            oldStatus: 'ACTIVE',
-            newStatus: TenantStatus.SUSPENDED,
+            beforeStatus: 'ACTIVE',
+            afterStatus: TenantStatus.SUSPENDED,
             reason: 'PAYMENT_DEFAULT',
+            actorUserId: actor.id,
+            actorEmail: actor.email,
           }),
         }),
       });
@@ -388,7 +390,7 @@ describe('TenantManagementRepository', () => {
         tenantRow.id,
       );
 
-      // Audit log recorded via port with correct oldStatus
+      // Audit log recorded via port with correct oldStatus and outboxEventId
       expect(mockAuditLog.record).toHaveBeenCalledWith({
         tenantId: tenantRow.id,
         userId: actor.id,
@@ -399,6 +401,19 @@ describe('TenantManagementRepository', () => {
           reason: 'PAYMENT_DEFAULT',
         }),
         ip: undefined,
+        outboxEventId: 'outbox-1',
+      });
+
+      // Targeted update of the specific outbox event to PUBLISHED
+      expect(mockPrisma.outboxEvent.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: 'outbox-1',
+          status: 'PENDING',
+        },
+        data: {
+          status: 'PUBLISHED',
+          publishedAt: expect.any(Date),
+        },
       });
 
       expect(result.status).toBe(TenantStatus.SUSPENDED);

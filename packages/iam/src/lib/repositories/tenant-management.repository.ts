@@ -6,6 +6,10 @@ import {
   invalidTenantStatusTransition,
   tenantNotFound,
 } from '../domain/tenant-management.errors';
+import {
+  TenantStatusChangedEventV1,
+  TENANT_STATUS_CHANGED_EVENT_VERSION,
+} from '../domain/tenant-status-events';
 import { AuditLogPort } from '../ports/audit-log.port';
 import { TenantAccessCachePort } from '../ports/tenant-access-cache.port';
 
@@ -138,26 +142,27 @@ export class TenantManagementRepository {
       createdAtFilter.lte = new Date(registeredTo);
     }
 
-    // When running under FORCE ROW LEVEL SECURITY (app_user), querying users table requires
-    // setting app.login_email to leverage the auth_email_lookup policy.
+    // When searching across tenants, platform administrators leverage the
+    // platform_admin_user_read RLS policy by setting transaction-scoped app.is_platform_admin = 'true'.
+    // Supports partial email matching with search terms >= 2 chars.
     let matchingTenantIdsFromEmail: string[] = [];
-    if (search && search.includes('@')) {
+    if (search && search.trim().length >= 2) {
       try {
         const matchedUsers = await this.prisma.$transaction(async (tx) => {
-          await tx.$queryRaw`SELECT set_config('app.login_email', ${search.toLowerCase().trim()}, true)`;
+          await tx.$queryRaw`SELECT set_config('app.is_platform_admin', 'true', true)`;
           return tx.user.findMany({
             where: {
-              email: { equals: search.trim(), mode: 'insensitive' },
+              email: { contains: search.trim(), mode: 'insensitive' },
               deletedAt: null,
             },
             select: { tenantId: true },
-            take: 20,
+            take: 50,
           });
         });
         matchingTenantIdsFromEmail = matchedUsers.map((u) => u.tenantId);
       } catch (err) {
         this.logger.debug(
-          `Email discovery via auth_email_lookup skipped or failed: ${err}`,
+          `Email discovery via platform_admin_user_read skipped or failed: ${err}`,
         );
       }
     }
@@ -590,33 +595,37 @@ export class TenantManagementRepository {
       }
 
       // 3. Record transactional outbox event
-      await tx.outboxEvent.create({
+      const outboxPayload: TenantStatusChangedEventV1 = {
+        version: TENANT_STATUS_CHANGED_EVENT_VERSION,
+        tenantId: id,
+        beforeStatus: currentStatus ?? 'UNKNOWN',
+        afterStatus: status,
+        actorUserId: actor.id,
+        actorEmail: actor.email,
+        reason: status === 'SUSPENDED' ? reason : undefined,
+        internalNote:
+          status === 'SUSPENDED' ? (internalNote ?? null) : undefined,
+        restorationReason: status === 'ACTIVE' ? reason : undefined,
+        requestId: context?.requestId,
+        ip: context?.ip,
+        timestamp: nowIso,
+      };
+
+      const createdOutbox = await tx.outboxEvent.create({
         data: {
           tenantId: id,
           aggregateType: 'tenant',
           aggregateId: id,
           type:
             status === 'SUSPENDED' ? 'tenant.suspended' : 'tenant.unsuspended',
-          payload: {
-            tenantId: id,
-            oldStatus: currentStatus,
-            newStatus: status,
-            reason: status === 'SUSPENDED' ? reason : undefined,
-            internalNote:
-              status === 'SUSPENDED' ? (internalNote ?? null) : undefined,
-            restorationReason: status === 'ACTIVE' ? reason : undefined,
-            actorId: actor.id,
-            actorEmail: actor.email,
-            requestId: context?.requestId,
-            ip: context?.ip,
-            timestamp: nowIso,
-          },
+          payload: outboxPayload as unknown as Prisma.InputJsonValue,
           status: 'PENDING',
         },
       });
 
       return {
         oldStatus: currentStatus ?? expectedOldStatus,
+        outboxEventId: createdOutbox.id,
       };
     });
 
@@ -654,16 +663,13 @@ export class TenantManagementRepository {
             : { restorationReason: reason }),
         },
         ip: context?.ip,
+        outboxEventId: transactionResult.outboxEventId,
       });
 
-      // Synchronous audit logging succeeded: mark outbox event as PUBLISHED
+      // Synchronous audit logging succeeded: mark ONLY this specific outbox event as PUBLISHED
       await this.prisma.outboxEvent.updateMany({
         where: {
-          tenantId: id,
-          aggregateType: 'tenant',
-          aggregateId: id,
-          type:
-            status === 'SUSPENDED' ? 'tenant.suspended' : 'tenant.unsuspended',
+          id: transactionResult.outboxEventId,
           status: 'PENDING',
         },
         data: {

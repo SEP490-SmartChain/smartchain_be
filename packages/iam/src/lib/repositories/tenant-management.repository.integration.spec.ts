@@ -6,6 +6,7 @@ import { PrismaService } from '@smartchain/db';
 
 import type { AuditLogPort } from '../ports/audit-log.port';
 import type { TenantAccessCachePort } from '../ports/tenant-access-cache.port';
+import { TenantOutboxConsumerService } from '../services/tenant-outbox-consumer.service';
 import { TenantManagementRepository } from './tenant-management.repository';
 
 function requiredTestUrl(name: string): string {
@@ -182,6 +183,18 @@ describeIntegration(
       expect(result.items[0]?.adminEmail).toBe(adminUserAEmail);
     });
 
+    it('searches by partial admin email under FORCE RLS using platform_admin_user_read', async () => {
+      const partialEmail = adminUserAEmail.slice(0, 10);
+      const result = await repository.findPaginatedTenants({
+        limit: 10,
+        search: partialEmail,
+      });
+      expect(result.items.some((t) => t.id === tenantAId)).toBe(true);
+      expect(result.items.find((t) => t.id === tenantAId)?.adminEmail).toBe(
+        adminUserAEmail,
+      );
+    });
+
     it('handles race conditions safely via row locks and conditional updateMany', async () => {
       const actor = {
         id: randomUUID(),
@@ -242,6 +255,55 @@ describeIntegration(
       expect(restored.restoration).not.toBeNull();
       expect(restored.restoration?.reason).toBe(
         'Contract renewed with updated terms and conditions',
+      );
+    });
+
+    it('TenantOutboxConsumerService processes pending outbox events across tenants using outbox_worker_access', async () => {
+      const outboxId = randomUUID();
+      await ownerDb.outboxEvent.create({
+        data: {
+          id: outboxId,
+          tenantId: tenantAId,
+          aggregateType: 'tenant',
+          aggregateId: tenantAId,
+          type: 'tenant.suspended',
+          payload: {
+            version: '1.0',
+            tenantId: tenantAId,
+            beforeStatus: 'ACTIVE',
+            afterStatus: 'SUSPENDED',
+            reason: 'PAYMENT_DEFAULT',
+            actorUserId: adminUserAId,
+            occurredAt: new Date().toISOString(),
+          },
+          status: 'PENDING',
+        },
+      });
+
+      const auditMock = {
+        record: jest.fn().mockResolvedValue(undefined),
+      };
+
+      const consumer = new TenantOutboxConsumerService(
+        appDb,
+        auditMock as unknown as AuditLogPort,
+      );
+      const summary = await consumer.processPendingEvents(10);
+
+      expect(summary.processed).toBeGreaterThanOrEqual(1);
+      expect(summary.succeeded).toBeGreaterThanOrEqual(1);
+
+      const updated = await ownerDb.outboxEvent.findUnique({
+        where: { id: outboxId },
+      });
+      expect(updated?.status).toBe('PUBLISHED');
+      expect(auditMock.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantId: tenantAId,
+          userId: adminUserAId,
+          action: 'TENANT_SUSPENDED',
+          outboxEventId: outboxId,
+        }),
       );
     });
   },

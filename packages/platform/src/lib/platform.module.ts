@@ -1,5 +1,4 @@
 import { Module } from '@nestjs/common';
-import { DbModule } from '@smartchain/db';
 
 import { PlatformService } from './services/platform.service';
 
@@ -10,7 +9,7 @@ import { PlatformService } from './services/platform.service';
  * package khác nhìn thấy. Mọi thứ còn lại là nội bộ của package.
  */
 @Module({
-  imports: [DbModule],
+  imports: [],
   controllers: [],
   providers: [PlatformService],
   exports: [PlatformService],

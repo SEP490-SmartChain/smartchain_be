@@ -1,12 +1,21 @@
 import 'reflect-metadata';
 import type { PrismaService } from '@smartchain/db';
 
+import type { TenantStatusChangedEventV1 } from '../domain/tenant-status-events';
 import type { AuditLogPort } from '../ports/audit-log.port';
 import { TenantOutboxConsumerService } from './tenant-outbox-consumer.service';
 
 describe('TenantOutboxConsumerService', () => {
   let service: TenantOutboxConsumerService;
+  let mockTx: {
+    $queryRaw: jest.Mock;
+    outboxEvent: {
+      update: jest.Mock;
+    };
+  };
   let mockPrisma: {
+    $transaction: jest.Mock;
+    $queryRaw: jest.Mock;
     outboxEvent: {
       findMany: jest.Mock;
       update: jest.Mock;
@@ -15,7 +24,18 @@ describe('TenantOutboxConsumerService', () => {
   let mockAuditLog: jest.Mocked<AuditLogPort>;
 
   beforeEach(() => {
+    mockTx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      outboxEvent: {
+        update: jest.fn().mockResolvedValue({}),
+      },
+    };
+
     mockPrisma = {
+      $transaction: jest.fn(
+        async (cb: (tx: typeof mockTx) => Promise<unknown>) => cb(mockTx),
+      ),
+      $queryRaw: jest.fn().mockResolvedValue([]),
       outboxEvent: {
         findMany: jest.fn(),
         update: jest.fn(),
@@ -32,28 +52,35 @@ describe('TenantOutboxConsumerService', () => {
     );
   });
 
-  it('processes pending tenant events and marks them as PUBLISHED', async () => {
-    const event = {
-      id: 'event-1',
+  it('processes pending tenant events with typed TenantStatusChangedEventV1 and marks them as PUBLISHED', async () => {
+    const payload: TenantStatusChangedEventV1 = {
+      version: '1.0',
       tenantId: 'tenant-1',
-      aggregateType: 'tenant',
-      aggregateId: 'tenant-1',
-      type: 'tenant.suspended',
-      payload: {
-        actorUserId: 'admin-1',
-        beforeStatus: 'ACTIVE',
-        afterStatus: 'SUSPENDED',
-        reason: 'PAYMENT_DEFAULT',
-        internalNote: 'Non-payment notice 30 days',
-      },
-      status: 'PENDING',
-      attempts: 0,
-      availableAt: new Date(),
-      createdAt: new Date(),
+      beforeStatus: 'ACTIVE',
+      afterStatus: 'SUSPENDED',
+      actorUserId: 'admin-1',
+      actorEmail: 'admin@tenant-1.vn',
+      reason: 'PAYMENT_DEFAULT',
+      internalNote: 'Non-payment notice 30 days',
+      timestamp: '2026-09-14T00:00:00.000Z',
     };
 
-    mockPrisma.outboxEvent.findMany.mockResolvedValue([event]);
-    mockPrisma.outboxEvent.update.mockResolvedValue({});
+    const claimedRow = {
+      id: 'event-1',
+      tenant_id: 'tenant-1',
+      aggregate_type: 'tenant',
+      aggregate_id: 'tenant-1',
+      type: 'tenant.suspended',
+      payload,
+      attempts: 0,
+    };
+
+    mockTx.$queryRaw.mockImplementation(
+      async (strings: TemplateStringsArray) => {
+        if (strings[0]?.includes('set_config')) return [];
+        return [claimedRow];
+      },
+    );
 
     const summary = await service.processPendingEvents(10);
 
@@ -68,10 +95,17 @@ describe('TenantOutboxConsumerService', () => {
         tenantId: 'tenant-1',
         action: 'TENANT_SUSPENDED',
         userId: 'admin-1',
+        before: { status: 'ACTIVE' },
+        after: {
+          status: 'SUSPENDED',
+          reason: 'PAYMENT_DEFAULT',
+          internalNote: 'Non-payment notice 30 days',
+        },
+        outboxEventId: 'event-1',
       }),
     );
 
-    expect(mockPrisma.outboxEvent.update).toHaveBeenCalledWith({
+    expect(mockTx.outboxEvent.update).toHaveBeenCalledWith({
       where: { id: 'event-1' },
       data: {
         status: 'PUBLISHED',
@@ -82,27 +116,34 @@ describe('TenantOutboxConsumerService', () => {
   });
 
   it('handles audit log failure by scheduling exponential retry', async () => {
-    const event = {
-      id: 'event-2',
+    const payload: TenantStatusChangedEventV1 = {
+      version: '1.0',
       tenantId: 'tenant-2',
-      aggregateType: 'tenant',
-      aggregateId: 'tenant-2',
-      type: 'tenant.unsuspended',
-      payload: {
-        actorUserId: 'admin-1',
-        beforeStatus: 'SUSPENDED',
-        afterStatus: 'ACTIVE',
-        restorationReason: 'Payment resolved in full',
-      },
-      status: 'PENDING',
-      attempts: 1,
-      availableAt: new Date(),
-      createdAt: new Date(),
+      beforeStatus: 'SUSPENDED',
+      afterStatus: 'ACTIVE',
+      actorUserId: 'admin-1',
+      actorEmail: 'admin@tenant-2.vn',
+      restorationReason: 'Payment resolved in full',
+      timestamp: '2026-09-14T00:00:00.000Z',
     };
 
-    mockPrisma.outboxEvent.findMany.mockResolvedValue([event]);
+    const claimedRow = {
+      id: 'event-2',
+      tenant_id: 'tenant-2',
+      aggregate_type: 'tenant',
+      aggregate_id: 'tenant-2',
+      type: 'tenant.unsuspended',
+      payload,
+      attempts: 1,
+    };
+
+    mockTx.$queryRaw.mockImplementation(
+      async (strings: TemplateStringsArray) => {
+        if (strings[0]?.includes('set_config')) return [];
+        return [claimedRow];
+      },
+    );
     mockAuditLog.record.mockRejectedValue(new Error('Mongo connection down'));
-    mockPrisma.outboxEvent.update.mockResolvedValue({});
 
     const summary = await service.processPendingEvents(10);
 
@@ -112,7 +153,7 @@ describe('TenantOutboxConsumerService', () => {
       failed: 1,
     });
 
-    expect(mockPrisma.outboxEvent.update).toHaveBeenCalledWith({
+    expect(mockTx.outboxEvent.update).toHaveBeenCalledWith({
       where: { id: 'event-2' },
       data: {
         attempts: 2,
@@ -124,31 +165,39 @@ describe('TenantOutboxConsumerService', () => {
   });
 
   it('marks event as FAILED when attempts reach limit', async () => {
-    const event = {
-      id: 'event-3',
+    const payload: TenantStatusChangedEventV1 = {
+      version: '1.0',
       tenantId: 'tenant-3',
-      aggregateType: 'tenant',
-      aggregateId: 'tenant-3',
-      type: 'tenant.suspended',
-      payload: {
-        beforeStatus: 'ACTIVE',
-        afterStatus: 'SUSPENDED',
-        reason: 'ADMIN_REQUEST',
-      },
-      status: 'PENDING',
-      attempts: 4,
-      availableAt: new Date(),
-      createdAt: new Date(),
+      beforeStatus: 'ACTIVE',
+      afterStatus: 'SUSPENDED',
+      actorUserId: 'admin-1',
+      actorEmail: 'admin@tenant-3.vn',
+      reason: 'ADMIN_REQUEST',
+      timestamp: '2026-09-14T00:00:00.000Z',
     };
 
-    mockPrisma.outboxEvent.findMany.mockResolvedValue([event]);
+    const claimedRow = {
+      id: 'event-3',
+      tenant_id: 'tenant-3',
+      aggregate_type: 'tenant',
+      aggregate_id: 'tenant-3',
+      type: 'tenant.suspended',
+      payload,
+      attempts: 4,
+    };
+
+    mockTx.$queryRaw.mockImplementation(
+      async (strings: TemplateStringsArray) => {
+        if (strings[0]?.includes('set_config')) return [];
+        return [claimedRow];
+      },
+    );
     mockAuditLog.record.mockRejectedValue(new Error('Persistent error'));
-    mockPrisma.outboxEvent.update.mockResolvedValue({});
 
     const summary = await service.processPendingEvents(10);
 
     expect(summary.failed).toBe(1);
-    expect(mockPrisma.outboxEvent.update).toHaveBeenCalledWith({
+    expect(mockTx.outboxEvent.update).toHaveBeenCalledWith({
       where: { id: 'event-3' },
       data: {
         attempts: 5,
@@ -157,5 +206,36 @@ describe('TenantOutboxConsumerService', () => {
         availableAt: expect.any(Date),
       },
     });
+  });
+
+  it('manages polling lifecycle gracefully with bootstrap and shutdown hooks', () => {
+    jest.useFakeTimers();
+    try {
+      const origEnv = process.env['NODE_ENV'];
+      const origJestWorker = process.env['JEST_WORKER_ID'];
+      delete process.env['JEST_WORKER_ID'];
+      process.env['NODE_ENV'] = 'production';
+      process.env['OUTBOX_POLL_INTERVAL_MS'] = '2000';
+
+      const tickSpy = jest
+        .spyOn(service, 'processPendingEvents')
+        .mockResolvedValue({ processed: 0, succeeded: 0, failed: 0 });
+
+      service.onApplicationBootstrap();
+      jest.advanceTimersByTime(2000);
+      expect(tickSpy).toHaveBeenCalled();
+
+      service.onApplicationShutdown();
+      tickSpy.mockClear();
+      jest.advanceTimersByTime(4000);
+      expect(tickSpy).not.toHaveBeenCalled();
+
+      process.env['NODE_ENV'] = origEnv;
+      if (origJestWorker) {
+        process.env['JEST_WORKER_ID'] = origJestWorker;
+      }
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

@@ -77,12 +77,34 @@ export class MongoAuditLogAdapter extends AuditLogPort {
           before: entry.before,
           after: entry.after,
           ip: entry.ip,
+          outbox_event_id: entry.outboxEventId,
           created_at: new Date(),
         });
 
         await auditDoc.save();
         return;
-      } catch (err) {
+      } catch (err: unknown) {
+        // Idempotent deduplication: duplicate outbox_event_id means it was already recorded
+        const isDuplicateKey =
+          (typeof err === 'object' &&
+            err !== null &&
+            'code' in err &&
+            (err as { code: unknown }).code === 11000) ||
+          (err instanceof Error &&
+            err.name === 'MongoServerError' &&
+            (err as unknown as { code?: number }).code === 11000);
+
+        if (isDuplicateKey) {
+          this.logger.log({
+            event: 'AUDIT_LOG_DUPLICATE_IGNORED',
+            tenantId: entry.tenantId,
+            outboxEventId: entry.outboxEventId,
+            message:
+              'Audit log entry with this outboxEventId already exists (idempotent deduplication).',
+          });
+          return;
+        }
+
         lastError = err;
         this.logger.warn(
           `Failed to persist audit log (attempt ${attempt}/${MAX_AUDIT_RETRIES}): ${

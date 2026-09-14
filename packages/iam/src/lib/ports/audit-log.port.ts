@@ -5,6 +5,7 @@ export interface AuditLogEntry {
   readonly before: Record<string, unknown>;
   readonly after: Record<string, unknown>;
   readonly ip?: string;
+  readonly outboxEventId?: string;
 }
 
 export abstract class AuditLogPort {
