@@ -112,6 +112,37 @@ END
 $$;
 
 
+-- 2B. Background worker outbox processing & Platform Admin Console policies
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'outbox_events') THEN
+    EXECUTE 'DROP POLICY IF EXISTS outbox_worker_access ON public.outbox_events';
+    EXECUTE $policy$
+      CREATE POLICY outbox_worker_access ON public.outbox_events
+        FOR ALL
+        USING (
+          current_setting('app.is_worker', true) = 'true'
+        )
+        WITH CHECK (
+          current_setting('app.is_worker', true) = 'true'
+        )
+    $policy$;
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'users') THEN
+    EXECUTE 'DROP POLICY IF EXISTS platform_admin_user_read ON public.users';
+    EXECUTE $policy$
+      CREATE POLICY platform_admin_user_read ON public.users
+        FOR SELECT
+        USING (
+          current_setting('app.is_platform_admin', true) = 'true'
+        )
+    $policy$;
+  END IF;
+END
+$$;
+
+
 -- 3. Chỉ mục bắt buộc — mọi truy vấn đều bị lọc theo tenant_id, nên chỉ mục
 --    phức hợp PHẢI bắt đầu bằng tenant_id, nếu không RLS sẽ ép quét toàn bảng.
 --    (Chạy sau khi bảng đã tồn tại; xem SRS Mục 8.4)

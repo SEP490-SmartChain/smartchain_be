@@ -24,7 +24,14 @@
     "otpLength": "OTP code must be exactly 6 digits.",
     "otpDigits": "OTP code must contain numbers only.",
     "minLength": "The value must be at least {min} characters.",
-    "notEmpty": "This field must not be empty."
+    "notEmpty": "This field must not be empty.",
+    "enum": "The value must be one of the allowed options.",
+    "uuid": "The value must be a valid UUID.",
+    "tenantIdOrSlug": "Tenant identifier must be a valid UUID or slug format (e.g. acme-logistics).",
+    "isoDate": "The value must be a valid ISO 8601 date string.",
+    "dateRange": "End date must be greater than or equal to start date.",
+    "suspensionReasonInvalid": "Suspension reason must be one of: PAYMENT_DEFAULT, CONTRACT_VIOLATION, ADMIN_REQUEST.",
+    "restorationReasonLength": "Restoration reason must be between 10 and 500 characters."
   },
   "auth": {
     "invalidCredentials": "Invalid email or password.",
@@ -60,5 +67,13 @@
     "encryptionKeyInvalid": "The credential encryption key is missing or invalid.",
     "apiTokenRequired": "API token must not be empty.",
     "deleteSuccess": "Carrier credential was disconnected successfully."
+  },
+  "platform": {
+    "tenantNotFound": "Tenant was not found.",
+    "invalidStatusTransition": "Cannot transition tenant to the requested status."
+  },
+  "iam": {
+    "selfLockForbidden": "You cannot lock your own administrative account.",
+    "staffAccountNotFound": "Staff account was not found in this workspace."
   }
 }
