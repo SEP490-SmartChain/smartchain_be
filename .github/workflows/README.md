@@ -39,7 +39,8 @@ artifacts:
   to rebuild. `workflow_dispatch` always rebuilds all three images.
 
 `mock3pl` remains a local/dev project and participates in the code quality gate, but CD does not
-publish or deploy it. Traefik routes only `production-api`; it has no Docker socket access.
+publish or deploy it. Traefik routes `production-api` and the long-lived n8n service; it has no
+Docker socket access.
 
 ## GitHub Environment
 
@@ -59,7 +60,8 @@ Variables:
 - `SMARTCHAIN_API_HOST=api.example.com`
 
 The VPS `/srv/smartchain/.env` defines the application/data secrets, `SMARTCHAIN_API_HOST`, and
-`TRAEFIK_ACME_EMAIL`, as shown in `infrastructure/vps/.env.production.example`.
+`TRAEFIK_ACME_EMAIL`, plus the n8n host and secrets, as shown in
+`infrastructure/vps/.env.production.example`.
 
 Protect `main` with pull requests, reviews, all checks from `ci.yml`, blocked force pushes, and
 blocked deletion. Merging into `main` is the production release action.

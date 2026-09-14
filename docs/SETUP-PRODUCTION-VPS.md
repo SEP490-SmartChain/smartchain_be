@@ -7,7 +7,8 @@ adapted for SmartChain's PostgreSQL, BullMQ Redis and MongoDB topology.
 
 ```text
 Internet -> Traefik (smartchain-edge) -> production-api
-                                        -> no direct database ports
+                                      -> n8n:5678 (internal only)
+                                      -> no direct database ports
 
 production api + worker -> smartchain-data
 ```
@@ -45,21 +46,39 @@ The application URL uses the restricted `app_user`; `DIRECT_DATABASE_URL` uses t
 administrative migration/backup work. After the database is created, provision the restricted role
 and RLS using the reviewed SQL/migration procedure before accepting tenant traffic.
 
-## 4. Start long-lived production data and Traefik
+## 4. Start long-lived production data, n8n and Traefik
 
 ```bash
 cd /srv/smartchain
 docker compose -p smartchain-data \
   -f infrastructure/docker/docker-compose.data.yml --env-file .env up -d --wait
+docker compose -p smartchain-n8n \
+  -f infrastructure/docker/docker-compose.n8n.yml --env-file .env up -d --wait
 bash scripts/switch-domain.sh
 ```
 
 Never run `down -v` against a data Compose project. Application deployment recreates only the
 application project and leaves named data volumes alive.
 
-Point the `SMARTCHAIN_API_HOST` DNS record to the VPS, and set `TRAEFIK_ACME_EMAIL` to the address
-used for ACME registration. Traefik obtains and renews TLS
-automatically. After a hostname change:
+The PostgreSQL and MongoDB administration ports bind only to the VPS loopback interface. For
+temporary access from a developer machine, create an SSH tunnel instead of exposing either
+database to the Internet:
+
+```bash
+ssh -N -p 26266 \
+  -L 15432:127.0.0.1:15432 \
+  -L 27018:127.0.0.1:27018 \
+  root@YOUR_VPS_IP
+```
+
+TablePlus and local database tools then connect to PostgreSQL at `127.0.0.1:15432` and MongoDB at
+`127.0.0.1:27018`. Prisma `generate` does not need a live database; only database operations such
+as `migrate`, `db pull` and `db seed` require the tunnel. Redis remains internal-only.
+
+Point the `SMARTCHAIN_API_HOST` and `N8N_HOST` DNS records to the VPS, and set
+`TRAEFIK_ACME_EMAIL` to the address used for ACME registration. Traefik obtains and renews TLS
+automatically. n8n's port `5678` stays on `smartchain-edge` and is not published on the VPS;
+clients use HTTPS on port `443`. After a hostname change:
 
 ```bash
 bash /srv/smartchain/scripts/switch-domain.sh

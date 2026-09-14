@@ -14,7 +14,7 @@ permissions:
 jobs:
   cross-platform:
     name: Quality and Prisma runtime (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    runs-on: self-hosted
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -46,7 +46,7 @@ jobs:
   # Tiêu đề PR sẽ thành commit message khi squash merge.
   pr-title:
     name: Lint tiêu đề PR
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 5
     permissions:
       pull-requests: read
@@ -69,7 +69,7 @@ jobs:
 
   dependency-audit:
     name: Audit dependency production
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 10
     permissions:
       contents: read
@@ -85,7 +85,7 @@ jobs:
 
   zizmor:
     name: Zizmor workflow lint
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 10
     permissions:
       contents: read
@@ -99,7 +99,7 @@ jobs:
 
   trivy-fs:
     name: Trivy filesystem scan
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 10
     permissions:
       actions: read
@@ -131,7 +131,7 @@ jobs:
 
   codeql:
     name: CodeQL
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 15
     permissions:
       actions: read
@@ -159,7 +159,7 @@ jobs:
 
   workflow-syntax:
     name: Shell · Compose
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 10
     permissions:
       contents: read
@@ -182,10 +182,14 @@ jobs:
           MONGO_ROOT_PASSWORD: ci-only
           SMARTCHAIN_API_HOST: api.example.com
           TRAEFIK_ACME_EMAIL: ops@example.com
+          N8N_HOST: n8n.example.com
+          N8N_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          N8N_RUNNERS_AUTH_TOKEN: ci-only
         run: |
           set -euo pipefail
           install -m 600 /dev/null .env
           docker compose -f infrastructure/docker/docker-compose.yml config --quiet
           docker compose -f infrastructure/docker/docker-compose.data.yml config --quiet
+          docker compose -f infrastructure/docker/docker-compose.n8n.yml config --quiet
           docker compose -f infrastructure/docker/docker-compose.prod.yml config --quiet
           docker compose -f infrastructure/docker/docker-compose.traefik.yml config --quiet
