@@ -2,7 +2,7 @@
 
 Nx tags: `type:feature`, `scope:iam`
 
-Tenant, người dùng, vai trò, quyền RBAC, phiên đăng nhập, xác thực email, Super Admin console, cấu hình webhook đầu ra, đo lường tài nguyên theo tenant. Ánh xạ FE-01 → FE-07.
+Tenant, người dùng, vai trò, quyền RBAC, phiên đăng nhập, xác thực email, Super Admin console, quản lý trạng thái doanh nghiệp (đình chỉ / phục hồi).
 
 Ranh giới phụ thuộc của package này được khai báo trong `eslint.config.mjs` ở
 gốc repo (`@nx/enforce-module-boundaries`). Import sai chiều sẽ làm ESLint fail.
@@ -42,3 +42,26 @@ Scope is strictly link dispatching: no password alteration, no session modificat
 - **Rate Limits**: Atomic Redis Lua limiter enforcing 20 requests/15 minutes per IP (exceeding returns 429), 1 request/60 seconds cooldown per email, and 5 requests/1 hour per email (exceeding suppresses dispatch silently while returning generic 200). `TRUST_PROXY_HOPS` configures trusted hops for client IP extraction.
 - **Link & Token**: Token is issued using HMAC-SHA256 (`<deliveryId>.<mac>`) over canonical context with dedicated `PASSWORD_RESET_SECRET` (64 hex characters required). The token secret is passed in the URL fragment (`#token=...`) so it is not sent in HTTP referrers. TTL is 900 seconds (15 minutes).
 - **Worker & Delivery**: BullMQ queue `password-reset` processes `send-password-reset-link` jobs (single source of truth for delivery commands, `jobId = deliveryId`; no outbox events). The processor re-checks account eligibility, writes a hashed `UserToken` (`PASSWORD_RESET`, 900s) inside `withTenant`, and sends the email via `SmtpEmailTransport`. Retry, exponential backoff and de-duplication are handled by BullMQ (`attempts: 3`); an account that is no longer eligible when the job runs is skipped silently. There is no `PasswordResetDelivery` table or per-delivery status tracking.
+
+## Tenant Management & Super Admin Console (SS-354)
+
+`TenantManagementService` cung cấp các use-case quản trị dành cho Super Admin:
+
+- `GET /v1/platform/tenants`: Liệt kê doanh nghiệp với phân trang keyset (`limit` tối đa 50, mặc định 20), tìm kiếm theo tên, slug, hoặc email admin đăng ký, lọc theo trạng thái và khoảng thời gian đăng ký.
+- `GET /v1/platform/tenants/:idOrSlug`: Xem chi tiết thông tin định danh, hạn mức realtime, người quản trị, và lịch sử đình chỉ / phục hồi mà không làm rò rỉ danh sách nhân sự nội bộ của tenant (`data minimization`).
+- `PATCH /v1/platform/tenants/:id/status`: Chuyển đổi trạng thái doanh nghiệp giữa `ACTIVE` và `SUSPENDED`.
+
+### Kiến trúc Ports & Adapters
+
+- **`TenantManagementRepository`**: Quản lý persistence trên PostgreSQL/Prisma. Tuân thủ nghiêm ngặt PostgreSQL `FORCE ROW LEVEL SECURITY`:
+  - Mỗi tenant được đọc trong transaction `withTenant(id)` để load đúng thông tin gói cước, chỉ số sử dụng và quản trị viên mà không bị RLS chặn.
+  - Tìm kiếm theo email dùng policy `auth_email_lookup` qua `app.login_email` để tra cứu `tenantId`.
+  - Khóa hàng tranh chấp bằng `SELECT ... FOR UPDATE` và conditional update chống race condition khi có nhiều request đồng thời.
+  - Xóa bỏ dữ liệu vòng đời cũ (stale lifecycle settings) khi chuyển đổi qua lại giữa SUSPENDED và ACTIVE.
+- **`TenantAccessCachePort` / `RedisTenantAccessAdapter`**:
+  - Khi SUSPENDED: Kích hoạt cờ chặn `tenant:${id}:status = SUSPENDED`, đặt blacklist `auth:blacklist:tenant:${id} = 1`, quét và xóa sạch các cache keys liên quan (`ratelimit:*`, `quota:*`, `apikey:*`).
+  - Hỗ trợ cơ chế retry tự động 3 lần với exponential backoff.
+- **`AuditLogPort` / `MongoAuditLogAdapter`**:
+  - Ghi bản ghi audit trail bất biến vào MongoDB collection `audit_logs` với action chuẩn hóa (`TENANT_SUSPENDED`, `TENANT_UNSUSPENDED`) và ghi đúng `oldStatus`. Tự động retry tối đa 3 lần.
+- **`TenantNotificationPort` / `SmtpTenantNotificationAdapter`**:
+  - Gửi email thông báo trạng thái tới Tenant Admin, tự động escape HTML đầu vào và mask email trong log vận hành.

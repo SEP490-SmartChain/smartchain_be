@@ -17,6 +17,12 @@ export const AuditLogSchema = new Schema(
     after: { type: Schema.Types.Mixed, immutable: true },
     ip: { type: String, immutable: true },
     user_agent: { type: String, immutable: true },
+    outbox_event_id: {
+      type: String,
+      immutable: true,
+      sparse: true,
+      unique: true,
+    },
     created_at: {
       type: Date,
       required: true,

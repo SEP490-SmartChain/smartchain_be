@@ -26,6 +26,7 @@ import { RegistrationController } from './auth/registration.controller';
 import { StaffAccountsController } from './iam/staff-accounts.controller';
 
 import { HealthController } from './health.controller';
+import { PlatformTenantsController } from './platform/platform-tenants.controller';
 import { HttpExceptionFilter } from './common/http/http-exception.filter';
 import { TransformInterceptor } from './common/http/transform.interceptor';
 import { I18nModule } from './common/i18n/i18n.module';
@@ -71,6 +72,7 @@ import { createLoggerParams } from './config/logger.config';
   ],
   controllers: [
     HealthController,
+    PlatformTenantsController,
     AuthController,
     RegistrationController,
     EmailVerificationController,

@@ -23,3 +23,11 @@ export * from './lib/dto/request-password-reset.dto';
 export * from './lib/services/password-reset-request.service';
 export * from './lib/domain/password-reset.errors';
 export type { ResetRequestResult } from './lib/domain/password-reset.types';
+
+// Tenant Management (SS-354) public contract
+export * from './lib/services/tenant-management.service';
+export * from './lib/dto/tenant-param.dto';
+export * from './lib/dto/tenant-query.dto';
+export * from './lib/dto/update-tenant-status.dto';
+export * from './lib/dto/tenant-response.dto';
+export * from './lib/domain/tenant-management.errors';
