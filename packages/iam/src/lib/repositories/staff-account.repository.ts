@@ -1,10 +1,17 @@
 import type {
+  AcceptInvitationCommand,
   ChangeStaffAccountStatusCommand,
   CreateStaffAccountCommand,
   StaffAccount,
   StaffAccountListFilter,
   StaffAccountPage,
 } from '../domain/staff-account.types';
+
+export interface ConsumeInvitationCommand {
+  readonly rawToken: string;
+  readonly passwordHash: string;
+  readonly acceptedAt: Date;
+}
 
 export abstract class StaffAccountRepository {
   abstract list(
@@ -19,4 +26,15 @@ export abstract class StaffAccountRepository {
   abstract create(
     command: CreateStaffAccountCommand,
   ): Promise<{ user: StaffAccount; rawToken: string }>;
+
+  /**
+   * Fix P1 #2: Consume INVITATION token in a single transaction.
+   * - Hash token → find UserToken with type INVITATION and matching hash
+   * - Validate: not expired, not used (usedAt IS NULL)
+   * - Set user.passwordHash, user.status = ACTIVE, token.usedAt = acceptedAt
+   * - Returns activated StaffAccount or null if token invalid/expired/used
+   */
+  abstract acceptInvitation(
+    command: ConsumeInvitationCommand,
+  ): Promise<StaffAccount | null>;
 }

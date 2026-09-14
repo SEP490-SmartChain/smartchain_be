@@ -1,16 +1,13 @@
 import { Module } from '@nestjs/common';
-import { DbModule } from '@smartchain/db';
 
-import { PrismaWarehouseRepository } from './repositories/prisma-warehouse.repository';
-import { WarehouseRepository } from './repositories/warehouse.repository';
-import { WarehouseService } from './services/warehouse.service';
-
+/**
+ * PlatformModule — dashboard, analytics, audit log, integration error log.
+ * Warehouse đã được chuyển sang packages/catalog theo Package Diagram (Report 4, p.11).
+ */
 @Module({
-  imports: [DbModule],
-  providers: [
-    WarehouseService,
-    { provide: WarehouseRepository, useClass: PrismaWarehouseRepository },
-  ],
-  exports: [WarehouseService],
+  imports: [],
+  controllers: [],
+  providers: [],
+  exports: [],
 })
 export class PlatformModule {}

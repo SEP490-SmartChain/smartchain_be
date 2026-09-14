@@ -1,5 +1,8 @@
 import { SmtpEmailTransport } from './adapters/smtp-email-transport';
 import { EmailService } from './services/email.service';
+import { BullStaffInvitationQueue } from './adapters/bull-staff-invitation-queue';
+import { STAFF_INVITATION_QUEUE } from './domain/staff-invitation.types';
+import { StaffInvitationProcessor } from './processors/staff-invitation.processor';
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -44,12 +47,15 @@ import { StaffAccountService } from './services/staff-account.service';
     BullModule.registerQueue(
       { name: EMAIL_VERIFICATION_QUEUE },
       { name: PASSWORD_RESET_QUEUE },
+      { name: STAFF_INVITATION_QUEUE },
     ),
   ],
   controllers: [],
   providers: [
     EmailService,
     SmtpEmailTransport,
+    BullStaffInvitationQueue,
+    StaffInvitationProcessor,
     IamService,
     StaffAccountService,
     RegistrationService,

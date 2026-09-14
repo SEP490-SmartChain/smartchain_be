@@ -29,7 +29,7 @@ import {
   type Warehouse,
   type WarehousePage,
   type WarehouseStatus,
-} from '@smartchain/platform';
+} from '@smartchain/catalog';
 
 import {
   ApiCreatedEnvelope,
@@ -93,7 +93,12 @@ export class WarehouseController {
     return this.warehouseService.create(this.getTenantId(actor), dto);
   }
 
+  /**
+   * Fix P1 #4: GET list accessible to TENANT_ADMIN and DISPATCHER.
+   * SRS Report 3 p.12, FE-15: View Warehouse List.
+   */
   @Get()
+  @RequireRoles('TENANT_ADMIN', 'DISPATCHER')
   @ApiOperation({ summary: 'List warehouses in the current workspace' })
   @ApiPaginatedEnvelope(
     WarehouseResponseDto,
@@ -124,7 +129,7 @@ export class WarehouseController {
 
   @Patch(':id/status')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Lock or unlock a warehouse' })
+  @ApiOperation({ summary: 'Enable or disable a warehouse operational status' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiOkEnvelope(WarehouseResponseDto, {
     description: 'Warehouse status changed successfully',

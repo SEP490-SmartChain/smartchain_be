@@ -155,14 +155,15 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
         });
       }
 
-      // Create user
+      // Fix P1 #2: User PENDING — không ACTIVE trước khi chấp nhận lời mời.
+      // Argon2 sẽ ném TypeError khi hash chuỗi rỗng dưới ACTIVE flow cũ.
       const user = await tx.user.create({
         data: {
           tenantId: command.tenantId,
           email: command.email,
           fullName: command.fullName,
           passwordHash: '',
-          status: 'ACTIVE',
+          status: 'PENDING',
           roles: {
             create: [{ roleId: role.id, tenantId: command.tenantId }],
           },
@@ -207,6 +208,64 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
         rawToken,
       };
     });
+  }
+
+  /**
+   * Fix P1 #2: Consume INVITATION token atomically.
+   * - Hash rawToken → find matching UserToken
+   * - Validate: not expired, usedAt IS NULL
+   * - Set passwordHash, status = ACTIVE, token.usedAt = now (one-time use)
+   * - All operations in a single transaction for consistency
+   * Report 3 p.88-89.
+   */
+  override async acceptInvitation(
+    command: import('./staff-account.repository').ConsumeInvitationCommand,
+  ): Promise<StaffAccount | null> {
+    const tokenHash = createHash('sha256')
+      .update(command.rawToken)
+      .digest('hex');
+
+    // We don't have tenantId in the raw token, so we skip withTenant here
+    // and use the owner connection to look up the token first.
+    const token = await this.db.$transaction(async (tx) => {
+      const found = await tx.userToken.findUnique({
+        where: { tokenHash },
+        include: {
+          user: {
+            include: { roles: { include: { role: true } } },
+          },
+        },
+      });
+
+      if (!found) return null;
+      if (found.type !== 'INVITATION') return null;
+      if (found.usedAt !== null) return null;
+      if (found.expiresAt < command.acceptedAt) return null;
+
+      // Set the tenant context for RLS
+      await tx.$executeRaw`SELECT set_config('app.current_tenant', ${found.user.tenantId}, true)`;
+
+      // Activate user and consume token atomically
+      const updatedUser = await tx.user.update({
+        where: { id: found.userId },
+        data: {
+          passwordHash: command.passwordHash,
+          status: 'ACTIVE',
+          emailVerifiedAt: command.acceptedAt,
+        },
+        include: { roles: { include: { role: true } } },
+      });
+
+      await tx.userToken.update({
+        where: { id: found.id },
+        data: { usedAt: command.acceptedAt },
+      });
+
+      return updatedUser;
+    });
+
+    if (!token) return null;
+    return this.toStaffAccount(token as StaffAccountRecord);
   }
 
   private toStaffAccount(record: StaffAccountRecord): StaffAccount {

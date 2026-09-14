@@ -1,20 +1,23 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { EmailService } from './email.service';
-import type { CreateStaffAccountDto } from '../dto/staff-account.dto';
-import { formatUtcDateTime } from '../templates/password-reset.template';
 
 import { ApplicationError } from '@smartchain/shared';
 
 import { AuthClock } from '../adapters/auth-clock';
+import { BullStaffInvitationQueue } from '../adapters/bull-staff-invitation-queue';
+import { PasswordHasher } from '../adapters/password-hasher';
 import type { AuthPrincipal } from '../domain/auth.types';
+import type { StaffInvitationJob } from '../domain/staff-invitation.types';
 import type {
+  AcceptInvitationCommand,
   StaffAccount,
   StaffAccountListFilter,
   StaffAccountPage,
   StaffAccountStatus,
 } from '../domain/staff-account.types';
+import type { CreateStaffAccountDto } from '../dto/staff-account.dto';
 import { StaffAccountRepository } from '../repositories/staff-account.repository';
+import { formatUtcDateTime } from '../templates/password-reset.template';
 
 @Injectable()
 export class StaffAccountService {
@@ -22,9 +25,21 @@ export class StaffAccountService {
     private readonly repository: StaffAccountRepository,
     private readonly clock: AuthClock,
     private readonly config: ConfigService,
-    @Optional() private readonly emailService?: EmailService,
+    private readonly invitationQueue: BullStaffInvitationQueue,
+    private readonly passwordHasher: PasswordHasher,
   ) {}
 
+  /**
+   * SS-384: Tạo tài khoản nhân viên và đưa vào queue gửi email mời.
+   *
+   * Fix P1 #2 & P1 #3:
+   * - User được tạo với status PENDING (không phải ACTIVE) và passwordHash rỗng.
+   * - Email KHÔNG gửi trực tiếp qua SMTP trong request (gây rollback bất đối xứng).
+   * - Thay vào đó, job được đẩy vào BullMQ sau khi transaction commit.
+   * - Worker sẽ gửi email với retry/idempotency (attempts: 3, backoff: exponential).
+   * - Nếu queue lỗi, outbox event vẫn tồn tại để relay có thể retry.
+   * - Report 3 trang 88-89.
+   */
   async create(
     actor: AuthPrincipal,
     dto: CreateStaffAccountDto,
@@ -44,21 +59,49 @@ export class StaffAccountService {
       'http://localhost:4200',
     );
     const inviteUrl = `${frontendUrl}/accept-invite?token=${result.rawToken}`;
-
     const expiresAt = new Date(
       this.clock.now().getTime() + 48 * 60 * 60 * 1000,
     );
 
-    if (this.emailService) {
-      await this.emailService.sendInvitationEmail({
-        toEmail: dto.email,
-        fullName: dto.fullName,
-        inviteUrl,
-        expiresAtUtc: formatUtcDateTime(expiresAt),
-      });
-    }
+    const job: StaffInvitationJob = {
+      version: 1,
+      jobId: `invitation:${result.user.userId}`,
+      tenantId,
+      userId: result.user.userId,
+      toEmail: dto.email,
+      fullName: dto.fullName,
+      inviteUrl,
+      expiresAtUtc: formatUtcDateTime(expiresAt),
+    };
+
+    // Enqueue async — email gửi qua worker, không block request
+    await this.invitationQueue.enqueue(job);
 
     return result.user;
+  }
+
+  /**
+   * Fix P1 #2: Consume INVITATION token, đặt mật khẩu, kích hoạt tài khoản.
+   * Report 3 trang 88-89: token dùng một lần, hết hạn sau 48h.
+   */
+  async acceptInvitation(
+    command: AcceptInvitationCommand,
+  ): Promise<StaffAccount> {
+    const passwordHash = await this.passwordHasher.hash(command.newPassword);
+    const account = await this.repository.acceptInvitation({
+      rawToken: command.rawToken,
+      passwordHash,
+      acceptedAt: this.clock.now(),
+    });
+    if (!account) {
+      throw new ApplicationError({
+        category: 'VALIDATION',
+        code: 'IAM.INVITATION_INVALID',
+        message: 'Invitation token is invalid, expired, or already used.',
+        messageKey: 'iam.invitationInvalid',
+      });
+    }
+    return account;
   }
 
   list(

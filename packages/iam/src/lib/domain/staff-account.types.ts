@@ -1,6 +1,6 @@
 import type { AuthRole } from './auth.types';
 
-export const STAFF_ACCOUNT_STATUSES = ['ACTIVE', 'LOCKED'] as const;
+export const STAFF_ACCOUNT_STATUSES = ['ACTIVE', 'LOCKED', 'PENDING'] as const;
 export type StaffAccountStatus = (typeof STAFF_ACCOUNT_STATUSES)[number];
 
 export interface StaffAccount {
@@ -46,6 +46,7 @@ export interface CreateStaffAccountCommand {
   readonly createdAt: Date;
 }
 
+/** Token thô trả về sau khi tạo user để gắn vào link email mời */
 export interface StaffInvitationToken {
   readonly userId: string;
   readonly tenantId: string;
@@ -53,18 +54,7 @@ export interface StaffInvitationToken {
   readonly expiresAt: Date;
 }
 
-export interface CreateStaffAccountCommand {
-  readonly tenantId: string;
-  readonly email: string;
-  readonly fullName: string;
-  readonly roleCode: string;
-  readonly invitedBy: string;
-  readonly createdAt: Date;
-}
-
-export interface StaffInvitationToken {
-  readonly userId: string;
-  readonly tenantId: string;
+export interface AcceptInvitationCommand {
   readonly rawToken: string;
-  readonly expiresAt: Date;
+  readonly newPassword: string;
 }
