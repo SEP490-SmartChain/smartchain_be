@@ -1,5 +1,4 @@
 import type {
-  AcceptInvitationCommand,
   ChangeStaffAccountStatusCommand,
   CreateStaffAccountCommand,
   StaffAccount,

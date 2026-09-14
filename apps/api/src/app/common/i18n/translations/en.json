@@ -63,5 +63,7 @@
   "warehouse": {
     "notFound": "Warehouse was not found in this workspace.",
     "codeAlreadyExists": "Warehouse code already exists in this workspace."
-  }
+  },
+  "iam.invitationInvalid": "Invitation token is invalid, expired, or already used.",
+  "validation.length": "This field must be between $constraint1 and $constraint2 characters long."
 }

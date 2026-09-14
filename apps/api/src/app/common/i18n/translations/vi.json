@@ -63,5 +63,7 @@
   "warehouse": {
     "notFound": "Không tìm thấy kho hàng trong workspace này.",
     "codeAlreadyExists": "Mã kho hàng đã tồn tại trong workspace này."
-  }
+  },
+  "iam.invitationInvalid": "Lời mời không hợp lệ, đã hết hạn hoặc đã được sử dụng.",
+  "validation.length": "Trường này phải có độ dài từ $constraint1 đến $constraint2 ký tự."
 }

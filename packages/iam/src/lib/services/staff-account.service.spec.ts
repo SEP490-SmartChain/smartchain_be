@@ -1,10 +1,11 @@
 import { AuthClock } from '../adapters/auth-clock';
+import { PasswordHasher } from '../adapters/password-hasher';
+import { BullStaffInvitationQueue } from '../adapters/bull-staff-invitation-queue';
 import type { AuthPrincipal } from '../domain/auth.types';
 import type { StaffAccount } from '../domain/staff-account.types';
 import { StaffAccountRepository } from '../repositories/staff-account.repository';
 import { StaffAccountService } from './staff-account.service';
 import { ConfigService } from '@nestjs/config';
-import { EmailService } from './email.service';
 
 const now = new Date('2026-09-11T02:00:00.000Z');
 const admin: AuthPrincipal = {
@@ -30,26 +31,37 @@ function harness() {
     list: jest.fn(),
     changeStatus: jest.fn(),
     create: jest.fn(),
+    acceptInvitation: jest.fn(),
   };
   const config = new ConfigService({
     FRONTEND_URL: 'https://app.smartchain.test',
   });
-  const emailService = {
-    sendInvitationEmail: jest.fn(),
-  } as unknown as EmailService;
+  const invitationQueue = {
+    enqueue: jest.fn().mockResolvedValue(undefined),
+  } as unknown as BullStaffInvitationQueue;
+  const passwordHasher = {
+    hash: jest.fn().mockResolvedValue('hashed-password'),
+  } as unknown as PasswordHasher;
   const clock = new AuthClock();
   jest.spyOn(clock, 'now').mockReturnValue(now);
   return {
     repository,
     config,
-    emailService,
-    service: new StaffAccountService(repository, clock, config, emailService),
+    invitationQueue,
+    passwordHasher,
+    service: new StaffAccountService(
+      repository,
+      clock,
+      config,
+      invitationQueue,
+      passwordHasher,
+    ),
   };
 }
 
 describe('StaffAccountService', () => {
   describe('create', () => {
-    it('creates staff account and sends invitation email', async () => {
+    it('creates staff account and enqueues invitation email via BullMQ', async () => {
       const h = harness();
       h.repository.create.mockResolvedValue({
         user: staff,
@@ -71,13 +83,49 @@ describe('StaffAccountService', () => {
         invitedBy: admin.userId,
         createdAt: now,
       });
-      expect(h.emailService.sendInvitationEmail).toHaveBeenCalledWith({
-        toEmail: 'staff@example.test',
-        fullName: 'Test Staff',
-        inviteUrl:
-          'https://app.smartchain.test/accept-invite?token=mock-token-123',
-        expiresAtUtc: expect.any(String),
+      // Fix P1 #3: email is now queued async, not sent directly
+      expect(h.invitationQueue.enqueue).toHaveBeenCalledWith(
+        expect.objectContaining({
+          toEmail: 'staff@example.test',
+          fullName: 'Test Staff',
+          inviteUrl:
+            'https://app.smartchain.test/accept-invite?token=mock-token-123',
+        }),
+      );
+    });
+  });
+
+  describe('acceptInvitation', () => {
+    it('activates account when token is valid', async () => {
+      const h = harness();
+      const activatedStaff = { ...staff, status: 'ACTIVE' as const };
+      h.repository.acceptInvitation.mockResolvedValue(activatedStaff);
+
+      const result = await h.service.acceptInvitation({
+        rawToken: 'valid-token',
+        newPassword: 'NewPass@123',
       });
+
+      expect(result).toEqual(activatedStaff);
+      expect(h.passwordHasher.hash).toHaveBeenCalledWith('NewPass@123');
+      expect(h.repository.acceptInvitation).toHaveBeenCalledWith(
+        expect.objectContaining({
+          rawToken: 'valid-token',
+          passwordHash: 'hashed-password',
+        }),
+      );
+    });
+
+    it('throws IAM.INVITATION_INVALID when token is invalid or expired', async () => {
+      const h = harness();
+      h.repository.acceptInvitation.mockResolvedValue(null);
+
+      await expect(
+        h.service.acceptInvitation({
+          rawToken: 'expired-token',
+          newPassword: 'NewPass@123',
+        }),
+      ).rejects.toMatchObject({ code: 'IAM.INVITATION_INVALID' });
     });
   });
 
