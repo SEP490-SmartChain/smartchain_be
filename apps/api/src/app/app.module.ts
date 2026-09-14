@@ -24,6 +24,7 @@ import { EmailVerificationController } from './auth/email-verification.controlle
 import { PasswordResetController } from './auth/password-reset.controller';
 import { RegistrationController } from './auth/registration.controller';
 import { StaffAccountsController } from './iam/staff-accounts.controller';
+import { WarehouseController } from './warehouse/warehouse.controller';
 
 import { HealthController } from './health.controller';
 import { HttpExceptionFilter } from './common/http/http-exception.filter';
@@ -75,6 +76,7 @@ import { createLoggerParams } from './config/logger.config';
     RegistrationController,
     EmailVerificationController,
     StaffAccountsController,
+    WarehouseController,
     PasswordResetController,
   ],
   providers: [

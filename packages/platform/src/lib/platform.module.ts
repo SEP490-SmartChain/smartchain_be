@@ -1,17 +1,16 @@
 import { Module } from '@nestjs/common';
+import { DbModule } from '@smartchain/db';
 
-import { PlatformService } from './services/platform.service';
+import { PrismaWarehouseRepository } from './repositories/prisma-warehouse.repository';
+import { WarehouseRepository } from './repositories/warehouse.repository';
+import { WarehouseService } from './services/warehouse.service';
 
-/**
- * PlatformModule — public API của package `@smartchain/platform`.
- *
- * Chỉ những gì export ở đây (và re-export trong `src/index.ts`) mới được
- * package khác nhìn thấy. Mọi thứ còn lại là nội bộ của package.
- */
 @Module({
-  imports: [],
-  controllers: [],
-  providers: [PlatformService],
-  exports: [PlatformService],
+  imports: [DbModule],
+  providers: [
+    WarehouseService,
+    { provide: WarehouseRepository, useClass: PrismaWarehouseRepository },
+  ],
+  exports: [WarehouseService],
 })
 export class PlatformModule {}

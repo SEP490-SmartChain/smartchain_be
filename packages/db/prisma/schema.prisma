@@ -540,10 +540,13 @@ model Warehouse {
   wardCode              String                       @map("ward_code")
   latitude              Float
   longitude             Float
-  dailyCapacity         Int                          @map("daily_capacity")
-  priority              Int                          @default(0)
-  status                WarehouseStatus              @default(ACTIVE)
-  createdAt             DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
+dailyCapacity Int             @map("daily_capacity")
+  priority      Int             @default(0)
+  status        WarehouseStatus @default(ACTIVE)
+  contactName   String?         @map("contact_name")
+  contactPhone  String?         @map("contact_phone")
+  contactEmail  String?         @map("contact_email")
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt             DateTime                     @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt             DateTime?                    @map("deleted_at") @db.Timestamptz(6)
   tenant                Tenant                       @relation(fields: [tenantId], references: [id])
