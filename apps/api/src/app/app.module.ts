@@ -23,6 +23,7 @@ import { AuthController } from './auth/auth.controller';
 import { EmailVerificationController } from './auth/email-verification.controller';
 import { PasswordResetController } from './auth/password-reset.controller';
 import { RegistrationController } from './auth/registration.controller';
+import { ProductsController } from './catalog/products.controller';
 import { StaffAccountsController } from './iam/staff-accounts.controller';
 
 import { HealthController } from './health.controller';
@@ -78,6 +79,7 @@ import { createLoggerParams } from './config/logger.config';
     EmailVerificationController,
     StaffAccountsController,
     PasswordResetController,
+    ProductsController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },

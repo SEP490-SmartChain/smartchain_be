@@ -12,6 +12,8 @@
     "check:local": "bash scripts/check-local.sh",
     "db:generate": "prisma generate --schema packages/db/prisma/schema.prisma",
     "db:validate": "prisma validate --schema packages/db/prisma/schema.prisma",
+    "db:migrate": "prisma migrate deploy --schema packages/db/prisma/schema.prisma",
+    "db:studio": "prisma studio --schema packages/db/prisma/schema.prisma",
     "lint:commit": "node scripts/validate-conventional-title.mjs",
     "prepare": "husky"
   },
