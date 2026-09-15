@@ -33,6 +33,7 @@
     "tenantIdOrSlug": "Định danh doanh nghiệp phải là UUID hoặc mã định danh hợp lệ (ví dụ: acme-logistics).",
     "isoDate": "Giá trị phải là chuỗi ngày tháng định dạng ISO 8601 hợp lệ.",
     "dateRange": "Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu.",
+    "boolean": "Giá trị phải là true hoặc false.",
     "suspensionReasonInvalid": "Lý do đình chỉ phải thuộc một trong các giá trị: PAYMENT_DEFAULT, CONTRACT_VIOLATION, ADMIN_REQUEST.",
     "restorationReasonLength": "Lý do phục hồi phải có độ dài từ 10 đến 500 ký tự."
   },
