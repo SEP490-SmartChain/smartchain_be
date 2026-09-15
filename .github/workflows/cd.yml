@@ -59,3 +59,4 @@ jobs:
       version: sha-${{ github.sha }}
       git-sha: ${{ github.sha }}
       images: ${{ needs.build.outputs.images }}
+    secrets: inherit
