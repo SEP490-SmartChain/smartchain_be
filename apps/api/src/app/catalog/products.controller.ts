@@ -53,6 +53,7 @@ function requireTenantId(actor: AuthPrincipal): string {
 @ApiTags('catalog')
 @ApiBearerAuth()
 @RequireRoles('TENANT_ADMIN', 'DISPATCHER')
+@ApiErrorEnvelope(400, 'Validation failed')
 @ApiErrorEnvelope(401, 'Authentication is required')
 @ApiErrorEnvelope(403, 'Tenant Admin or Dispatcher access is required')
 @Controller('v1/catalog/products')

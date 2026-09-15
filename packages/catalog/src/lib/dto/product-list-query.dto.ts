@@ -1,12 +1,15 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { CursorPaginationQueryDto, i18nMessage } from '@smartchain/shared';
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
+  IsInt,
   IsOptional,
   IsString,
   IsUUID,
+  Max,
   MaxLength,
+  Min,
 } from 'class-validator';
 
 function toOptionalBoolean({ value }: { value: unknown }): unknown {
@@ -16,6 +19,19 @@ function toOptionalBoolean({ value }: { value: unknown }): unknown {
 }
 
 export class ProductListQueryDto extends CursorPaginationQueryDto {
+  @ApiPropertyOptional({
+    description: 'Number of items to return (1-100)',
+    default: 20,
+    minimum: 1,
+    maximum: 100,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: i18nMessage('validation.integer') })
+  @Min(1, { message: i18nMessage('validation.minimum', { min: 1 }) })
+  @Max(100, { message: i18nMessage('validation.maximum', { max: 100 }) })
+  override limit = 20;
+
   @ApiPropertyOptional({
     description: 'Product UUID cursor for keyset pagination',
     format: 'uuid',

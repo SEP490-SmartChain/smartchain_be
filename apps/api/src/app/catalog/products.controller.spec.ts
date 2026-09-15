@@ -173,7 +173,15 @@ describe('ProductsController HTTP contract', () => {
     const list = document.paths['/api/v1/catalog/products']?.get;
 
     expect(list?.responses['200']).toBeDefined();
+    expect(list?.responses['400']).toBeDefined();
     expect(list?.responses['401']).toBeDefined();
     expect(list?.responses['403']).toBeDefined();
+
+    const parameterNames = (list?.parameters ?? []).map(
+      (parameter) => (parameter as { name: string }).name,
+    );
+    expect(parameterNames).toEqual(
+      expect.arrayContaining(['limit', 'cursor', 'search', 'isActive']),
+    );
   });
 });
