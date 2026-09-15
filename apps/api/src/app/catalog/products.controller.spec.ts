@@ -82,7 +82,7 @@ describe('ProductsController HTTP contract', () => {
 
   const authorization = { authorization: 'Bearer access-token' };
 
-  it('returns a tenant-scoped paginated product list', async () => {
+  it('returns a tenant-scoped list with pagination in meta, not data', async () => {
     const response = await fetch(
       `${baseUrl}/v1/catalog/products?limit=20&search=sku&isActive=true`,
       { headers: authorization },
@@ -92,13 +92,13 @@ describe('ProductsController HTTP contract', () => {
     expect(response.status).toBe(200);
     expect(body).toMatchObject({
       success: true,
-      data: {
-        items: [{ id: product.id, sku: product.sku }],
+      data: [{ id: product.id, sku: product.sku }],
+      meta: {
         pagination: { limit: 20, hasNext: false, nextCursor: null },
       },
     });
     expect(catalog.listProducts).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: admin.userId }),
+      admin.tenantId,
       expect.objectContaining({ limit: 20, search: 'sku', isActive: true }),
     );
   });
@@ -106,23 +106,38 @@ describe('ProductsController HTTP contract', () => {
   it('rejects an invalid isActive query value before calling the service', async () => {
     const response = await fetch(
       `${baseUrl}/v1/catalog/products?isActive=maybe`,
-      {
-        headers: authorization,
-      },
+      { headers: authorization },
     );
 
     expect(response.status).toBe(400);
     expect(catalog.listProducts).not.toHaveBeenCalled();
   });
 
-  it('rejects authenticated users without Tenant Admin or Dispatcher role', async () => {
+  it('rejects requests without a Bearer token with a stable error envelope', async () => {
+    const response = await fetch(`${baseUrl}/v1/catalog/products`);
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toMatchObject({
+      success: false,
+      error: { code: 'AUTH.UNAUTHENTICATED', statusCode: 401 },
+    });
+    expect(catalog.listProducts).not.toHaveBeenCalled();
+  });
+
+  it('rejects authenticated users without Tenant Admin or Dispatcher role with a stable error envelope', async () => {
     iam.authenticate.mockResolvedValue({ ...admin, roles: ['ACCOUNTANT'] });
 
     const response = await fetch(`${baseUrl}/v1/catalog/products`, {
       headers: authorization,
     });
+    const body = await response.json();
 
     expect(response.status).toBe(403);
+    expect(body).toMatchObject({
+      success: false,
+      error: { code: 'AUTH.FORBIDDEN', statusCode: 403 },
+    });
     expect(catalog.listProducts).not.toHaveBeenCalled();
   });
 
@@ -134,7 +149,10 @@ describe('ProductsController HTTP contract', () => {
     });
 
     expect(response.status).toBe(200);
-    expect(catalog.listProducts).toHaveBeenCalled();
+    expect(catalog.listProducts).toHaveBeenCalledWith(
+      admin.tenantId,
+      expect.anything(),
+    );
   });
 
   it('publishes the list contract in OpenAPI', () => {
@@ -145,6 +163,7 @@ describe('ProductsController HTTP contract', () => {
     const list = document.paths['/api/v1/catalog/products']?.get;
 
     expect(list?.responses['200']).toBeDefined();
+    expect(list?.responses['401']).toBeDefined();
     expect(list?.responses['403']).toBeDefined();
   });
 });

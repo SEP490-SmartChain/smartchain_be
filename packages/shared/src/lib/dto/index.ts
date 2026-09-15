@@ -20,6 +20,7 @@ export interface ApiMeta {
   timestamp: string;
   path: string;
   requestId: string;
+  pagination?: CursorPaginationMeta;
 }
 
 export interface ApiSuccessResponse<T> {

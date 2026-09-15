@@ -140,6 +140,43 @@ describe('TransformInterceptor', () => {
     expect(result.data).toBeNull();
   });
 
+  it('moves cursor-paginated data into meta.pagination and unwraps data to the item array', async () => {
+    const handler = () => undefined;
+    const paginated = {
+      items: [{ value: 'a' }, { value: 'b' }],
+      pagination: { limit: 20, hasNext: true, nextCursor: 'row-2' },
+    };
+
+    const result = (await firstValueFrom(
+      interceptor.intercept(
+        createExecutionContext(handler),
+        createCallHandler(paginated),
+      ),
+    )) as ApiSuccessResponse<TestData[]>;
+
+    expect(result.data).toEqual(paginated.items);
+    expect(result.meta).toMatchObject({
+      path: '/api/test',
+      requestId: 'test-request-id',
+      pagination: { limit: 20, hasNext: true, nextCursor: 'row-2' },
+    });
+  });
+
+  it('does not treat a plain object with an items field as paginated data', async () => {
+    const handler = () => undefined;
+    const notPaginated = { items: ['a', 'b'] };
+
+    const result = (await firstValueFrom(
+      interceptor.intercept(
+        createExecutionContext(handler),
+        createCallHandler(notPaginated),
+      ),
+    )) as ApiSuccessResponse<typeof notPaginated>;
+
+    expect(result.data).toEqual(notPaginated);
+    expect(result.meta.pagination).toBeUndefined();
+  });
+
   it('supports explicit raw-response routes', async () => {
     const handler = () => undefined;
     Reflect.defineMetadata(RAW_RESPONSE_METADATA, true, handler);

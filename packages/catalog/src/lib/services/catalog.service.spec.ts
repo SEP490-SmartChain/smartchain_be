@@ -1,18 +1,8 @@
-import type { AuthPrincipal } from '@smartchain/iam';
-
 import type { Product, ProductPage } from '../domain/product.types';
 import { ProductRepository } from '../repositories/product.repository';
 import { CatalogService } from './catalog.service';
 
-const admin: AuthPrincipal = {
-  userId: '00000000-0000-4000-8000-000000000001',
-  tenantId: '00000000-0000-4000-8000-000000000002',
-  sessionId: '00000000-0000-4000-8000-000000000003',
-  email: 'admin@example.test',
-  fullName: 'Tenant Admin',
-  roles: ['TENANT_ADMIN'],
-  permissions: [],
-};
+const tenantId = '00000000-0000-4000-8000-000000000002';
 
 const product: Product = {
   id: '00000000-0000-4000-8000-000000000010',
@@ -38,7 +28,7 @@ function harness() {
 }
 
 describe('CatalogService.listProducts', () => {
-  it('lists only the authenticated tenant with the requested filters', async () => {
+  it('delegates to the repository scoped to the given tenant and filters', async () => {
     const h = harness();
     const page: ProductPage = {
       items: [product],
@@ -47,25 +37,11 @@ describe('CatalogService.listProducts', () => {
     h.repository.list.mockResolvedValue(page);
 
     await expect(
-      h.service.listProducts(admin, { limit: 20, search: 'sku' }),
+      h.service.listProducts(tenantId, { limit: 20, search: 'sku' }),
     ).resolves.toEqual(page);
-    expect(h.repository.list).toHaveBeenCalledWith(admin.tenantId, {
+    expect(h.repository.list).toHaveBeenCalledWith(tenantId, {
       limit: 20,
       search: 'sku',
     });
-  });
-
-  it('rejects platform identities without querying tenant data', () => {
-    const h = harness();
-    const platformAdmin: AuthPrincipal = {
-      ...admin,
-      tenantId: null,
-      roles: ['SUPER_ADMIN'],
-    };
-
-    expect(() => h.service.listProducts(platformAdmin, { limit: 20 })).toThrow(
-      expect.objectContaining({ code: 'AUTH.FORBIDDEN' }),
-    );
-    expect(h.repository.list).not.toHaveBeenCalled();
   });
 });
