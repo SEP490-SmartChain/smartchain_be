@@ -16,7 +16,7 @@ permissions:
 jobs:
   release-guard:
     name: Verify main release branch
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 2
     steps:
       - name: Allow production deploys from main only

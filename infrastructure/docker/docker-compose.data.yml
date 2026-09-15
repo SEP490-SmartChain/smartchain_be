@@ -3,9 +3,10 @@ name: smartchain-data
 services:
   postgres:
     image: postgres:15-alpine
-    container_name: smartchain-postgres
+    container_name: orcaaxis-postgres
     restart: unless-stopped
     networks: [data]
+    ports: ['127.0.0.1:${POSTGRES_TUNNEL_PORT:-15432}:5432']
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?missing POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?missing POSTGRES_PASSWORD}
@@ -43,7 +44,7 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: smartchain-redis
+    container_name: orcaaxis-redis
     restart: unless-stopped
     networks: [data]
     command:
@@ -71,13 +72,14 @@ services:
 
   mongo:
     image: mongo:6
-    container_name: smartchain-mongo
+    container_name: orcaaxis-mongo
     restart: unless-stopped
     networks: [data]
+    ports: ['127.0.0.1:${MONGO_TUNNEL_PORT:-27018}:27017']
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:?missing MONGO_ROOT_USER}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?missing MONGO_ROOT_PASSWORD}
-      MONGO_INITDB_DATABASE: smartchain_logs
+      MONGO_INITDB_DATABASE: orcaaxis_logs
     volumes: ['mongo_data:/data/db']
     healthcheck:
       test:
