@@ -58,17 +58,22 @@ describe('StaffAccountService', () => {
         email: 'staff@example.test',
         fullName: 'Test Staff',
         roleCode: 'DISPATCHER',
+        permissionScopes: ['orders.view'],
       });
 
       expect(result).toEqual(staff);
-      expect(h.repository.create).toHaveBeenCalledWith({
-        tenantId: admin.tenantId,
-        email: 'staff@example.test',
-        fullName: 'Test Staff',
-        roleCode: 'DISPATCHER',
-        invitedBy: admin.userId,
-        createdAt: now,
-      });
+      expect(h.repository.create).toHaveBeenCalledWith(
+        {
+          tenantId: admin.tenantId,
+          email: 'staff@example.test',
+          fullName: 'Test Staff',
+          roleCode: 'DISPATCHER',
+          permissionScopes: ['orders.view'],
+          invitedBy: admin.userId,
+          createdAt: now,
+        },
+        50,
+      );
     });
   });
 

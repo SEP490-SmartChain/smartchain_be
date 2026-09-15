@@ -8,6 +8,8 @@ import {
   IsUUID,
   Length,
   MaxLength,
+  IsArray,
+  ArrayMinSize,
 } from 'class-validator';
 
 import { CursorPaginationQueryDto, i18nMessage } from '@smartchain/shared';
@@ -85,4 +87,16 @@ export class CreateStaffAccountDto {
   @ApiProperty({ enum: INVITABLE_ROLES })
   @IsEnum(INVITABLE_ROLES, { message: i18nMessage('validation.enum') })
   roleCode!: InvitableRole;
+
+  @ApiProperty({
+    description: 'List of permission scopes to grant to the staff account',
+    type: [String],
+    example: ['orders.view', 'inventory.manage'],
+  })
+  @IsArray({ message: i18nMessage('validation.array') })
+  @ArrayMinSize(1, {
+    message: i18nMessage('validation.arrayMinSize', { min: 1 }),
+  })
+  @IsString({ each: true, message: i18nMessage('validation.string') })
+  permissionScopes!: string[];
 }

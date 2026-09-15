@@ -41,25 +41,20 @@ export class StaffAccountService {
     dto: CreateStaffAccountDto,
   ): Promise<StaffAccount> {
     const tenantId = this.tenantId(actor);
-    const count = await this.repository.count(tenantId);
-    if (count >= 50) {
-      throw new ApplicationError({
-        category: 'BUSINESS_RULE',
-        code: 'IAM.STAFF_QUOTA_EXCEEDED',
-        message:
-          'Maximum number of staff accounts (50) reached for this workspace.',
-        messageKey: 'iam.staffQuotaExceeded',
-      });
-    }
+    const maxQuota = this.config.get<number>('STAFF_QUOTA_LIMIT', 50);
 
-    const user = await this.repository.create({
-      tenantId,
-      email: dto.email.trim().toLowerCase(),
-      fullName: dto.fullName,
-      roleCode: dto.roleCode,
-      invitedBy: actor.userId,
-      createdAt: this.clock.now(),
-    });
+    const user = await this.repository.create(
+      {
+        tenantId,
+        email: dto.email.trim().toLowerCase(),
+        fullName: dto.fullName,
+        roleCode: dto.roleCode,
+        permissionScopes: dto.permissionScopes,
+        invitedBy: actor.userId,
+        createdAt: this.clock.now(),
+      },
+      maxQuota,
+    );
 
     return user;
   }

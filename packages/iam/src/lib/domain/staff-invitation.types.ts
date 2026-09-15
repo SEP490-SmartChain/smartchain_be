@@ -6,4 +6,5 @@ export interface StaffInvitationJob {
   readonly jobId: string;
   readonly tenantId: string;
   readonly userId: string;
+  readonly rawToken: string;
 }

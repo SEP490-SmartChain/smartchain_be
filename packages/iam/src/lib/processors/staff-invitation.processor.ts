@@ -3,7 +3,6 @@ import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '@smartchain/db';
 import { Job } from 'bullmq';
-import { createHash, randomUUID } from 'node:crypto';
 
 import {
   STAFF_INVITATION_JOB,
@@ -31,9 +30,8 @@ export class StaffInvitationProcessor extends WorkerHost {
       return;
     }
 
-    const { tenantId, userId } = job.data;
+    const { tenantId, userId, rawToken } = job.data;
 
-    let rawToken = '';
     let inviteEmail = '';
     let inviteFullName = '';
     let inviteExpiresAt: Date = new Date();
@@ -57,28 +55,15 @@ export class StaffInvitationProcessor extends WorkerHost {
       inviteEmail = user.email;
       inviteFullName = user.fullName;
 
-      // 2. Delete any old INVITATION tokens to ensure idempotency
-      await tx.userToken.deleteMany({
-        where: { userId, type: 'INVITATION' },
+      // 2. Fetch token to get expiration
+      const userToken = await tx.userToken.findFirst({
+        where: { userId, tenantId, type: 'INVITATION' },
       });
-
-      // 3. Generate secure token
-      rawToken = `${tenantId}.${randomUUID()}`;
-      const tokenHash = createHash('sha256').update(rawToken).digest('hex');
-
-      inviteExpiresAt = new Date();
-      inviteExpiresAt.setHours(inviteExpiresAt.getHours() + 48); // 48 hours
-
-      // 4. Save token to DB
-      await tx.userToken.create({
-        data: {
-          userId,
-          tenantId,
-          type: 'INVITATION',
-          tokenHash,
-          expiresAt: inviteExpiresAt,
-        },
-      });
+      if (userToken) {
+        inviteExpiresAt = userToken.expiresAt;
+      } else {
+        throw new Error(`UserToken for user ${userId} not found.`);
+      }
     });
 
     // 5. Construct email URL

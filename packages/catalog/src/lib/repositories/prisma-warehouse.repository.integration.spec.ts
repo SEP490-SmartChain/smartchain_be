@@ -1,31 +1,53 @@
+import 'reflect-metadata';
+import { randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import { PrismaService } from '@smartchain/db';
+import { PrismaWarehouseRepository } from './prisma-warehouse.repository';
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { DbModule, PrismaService } from '@smartchain/db';
-import { randomUUID } from 'node:crypto';
-
-import { PrismaWarehouseRepository } from './prisma-warehouse.repository';
 
 jest.setTimeout(30000);
 
-describe('PrismaWarehouseRepository (Integration)', () => {
+const hasDbEnv = Boolean(
+  process.env['AUTH_TEST_OWNER_URL'] && process.env['AUTH_TEST_APP_URL'],
+);
+
+const describeIntegration = hasDbEnv ? describe : describe.skip;
+
+describeIntegration('PrismaWarehouseRepository (Integration)', () => {
   let app: INestApplication;
-  let prisma: PrismaService;
+  let ownerDb: PrismaClient;
+  let appDb: PrismaService;
   let repository: PrismaWarehouseRepository;
 
   beforeAll(async () => {
+    ownerDb = new PrismaClient({
+      datasourceUrl: process.env['AUTH_TEST_OWNER_URL'],
+    });
+
+    appDb = new PrismaService({
+      datasourceUrl: process.env['AUTH_TEST_APP_URL'],
+    });
+
     const moduleRef = await Test.createTestingModule({
-      imports: [DbModule],
-      providers: [PrismaWarehouseRepository],
+      providers: [
+        { provide: PrismaService, useValue: appDb },
+        PrismaWarehouseRepository,
+      ],
     }).compile();
 
     app = moduleRef.createNestApplication();
     await app.init();
-    prisma = app.get(PrismaService);
     repository = app.get(PrismaWarehouseRepository);
   });
 
   afterAll(async () => {
-    await prisma.$disconnect();
+    // Cleanup
+    await ownerDb.warehouse.deleteMany({});
+    await ownerDb.tenant.deleteMany({});
+
+    await ownerDb.$disconnect();
+    await appDb.$disconnect();
     await app.close();
   });
 
@@ -34,7 +56,7 @@ describe('PrismaWarehouseRepository (Integration)', () => {
       const tenantAId = randomUUID();
       const tenantBId = randomUUID();
 
-      await prisma.tenant.createMany({
+      await ownerDb.tenant.createMany({
         data: [
           {
             id: tenantAId,
@@ -70,7 +92,7 @@ describe('PrismaWarehouseRepository (Integration)', () => {
 
     it('creates and lists warehouses correctly applying RLS', async () => {
       const tenantId = randomUUID();
-      await prisma.tenant.create({
+      await ownerDb.tenant.create({
         data: {
           id: tenantId,
           slug: `slug-${randomUUID().slice(0, 6)}`,

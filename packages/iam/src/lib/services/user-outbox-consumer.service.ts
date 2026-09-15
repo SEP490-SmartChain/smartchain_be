@@ -7,6 +7,7 @@ import {
 import { PrismaService } from '@smartchain/db';
 
 import { StaffInvitationQueuePort } from '../ports/staff-invitation-queue.port';
+import { AuditLogPort } from '../ports/audit-log.port';
 
 export interface OutboxProcessingSummary {
   readonly processed: number;
@@ -35,6 +36,7 @@ export class UserOutboxConsumerService
   constructor(
     private readonly prisma: PrismaService,
     private readonly invitationQueue: StaffInvitationQueuePort,
+    private readonly auditLog: AuditLogPort,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -98,7 +100,7 @@ export class UserOutboxConsumerService
           SELECT id
           FROM outbox_events
           WHERE aggregate_type = 'user'
-            AND type = 'user.staff_invited'
+            AND type IN ('user.staff_invited', 'user.account_locked', 'user.account_unlocked')
             AND status = 'PENDING'
             AND available_at <= NOW()
           ORDER BY created_at ASC
@@ -133,12 +135,46 @@ export class UserOutboxConsumerService
 
     for (const event of events) {
       try {
+        const payload = (event.payload ?? {}) as Record<string, unknown>;
+
         if (event.type === 'user.staff_invited') {
+          // Enqueue email job
           await this.invitationQueue.enqueue({
             version: 1,
             jobId: `invitation:${event.aggregateId}`,
             tenantId: event.tenantId,
             userId: event.aggregateId,
+            rawToken: payload['rawToken'] as string,
+          });
+
+          await this.auditLog.record({
+            tenantId: event.tenantId,
+            userId: payload['actorUserId'] as string,
+            action: 'IAM_STAFF_INVITED',
+            before: {},
+            after: {
+              userId: payload['userId'],
+              createdAt: payload['createdAt'],
+            },
+            outboxEventId: event.id,
+          });
+        } else if (
+          event.type === 'user.account_locked' ||
+          event.type === 'user.account_unlocked'
+        ) {
+          await this.auditLog.record({
+            tenantId: event.tenantId,
+            userId: payload['actorUserId'] as string,
+            action:
+              event.type === 'user.account_locked'
+                ? 'IAM_STAFF_LOCKED'
+                : 'IAM_STAFF_UNLOCKED',
+            before: { status: payload['beforeStatus'] },
+            after: {
+              status: payload['afterStatus'],
+              changedAt: payload['changedAt'],
+            },
+            outboxEventId: event.id,
           });
         }
 

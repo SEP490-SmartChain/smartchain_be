@@ -24,7 +24,10 @@ export abstract class StaffAccountRepository {
 
   abstract count(tenantId: string): Promise<number>;
 
-  abstract create(command: CreateStaffAccountCommand): Promise<StaffAccount>;
+  abstract create(
+    command: CreateStaffAccountCommand,
+    maxQuota: number,
+  ): Promise<StaffAccount>;
 
   /**
    *  Consume INVITATION token in a single transaction.

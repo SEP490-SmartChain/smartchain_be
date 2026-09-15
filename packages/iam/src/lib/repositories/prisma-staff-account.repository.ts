@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import { ApplicationError } from '@smartchain/shared';
 import { PrismaService } from '@smartchain/db';
@@ -132,9 +132,30 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
 
   override async create(
     command: CreateStaffAccountCommand,
+    maxQuota: number,
   ): Promise<StaffAccount> {
     return this.db.withTenant(command.tenantId, async (tx) => {
-      // Find role
+      // 1. Quota Enforcement with Lock to prevent race condition
+      const lockKey =
+        parseInt(command.tenantId.replace(/-/g, '').slice(0, 15), 16) %
+        2147483647;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lockKey})`;
+
+      const count = await tx.user.count({
+        where: { tenantId: command.tenantId, deletedAt: null },
+      });
+
+      if (count >= maxQuota) {
+        throw new ApplicationError({
+          category: 'BUSINESS_RULE',
+          code: 'IAM.STAFF_QUOTA_EXCEEDED',
+          message:
+            'Maximum number of staff accounts reached for this workspace.',
+          messageKey: 'iam.staffQuotaExceeded',
+        });
+      }
+
+      // 2. Resolve Role and Permissions
       const role = await tx.role.findUnique({
         where: { code: command.roleCode },
       });
@@ -143,6 +164,20 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
           category: 'VALIDATION',
           code: 'IAM.ROLE_NOT_FOUND',
           message: 'Role not found.',
+        });
+      }
+
+      const permissions = await tx.permission.findMany({
+        where: { code: { in: command.permissionScopes } },
+      });
+      if (
+        permissions.length === 0 ||
+        permissions.length !== command.permissionScopes.length
+      ) {
+        throw new ApplicationError({
+          category: 'VALIDATION',
+          code: 'IAM.PERMISSION_NOT_FOUND',
+          message: 'One or more permissions not found.',
         });
       }
 
@@ -157,6 +192,12 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
             status: 'PENDING',
             roles: {
               create: [{ roleId: role.id, tenantId: command.tenantId }],
+            },
+            userPermissions: {
+              create: permissions.map((p) => ({
+                permissionId: p.id,
+                tenantId: command.tenantId,
+              })),
             },
           },
           include: { roles: { include: { role: true } } },
@@ -173,6 +214,22 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
         throw err;
       }
 
+      // 3. Generate Token for Idempotency
+      const rawToken = `${command.tenantId}.${randomUUID()}`;
+      const tokenHash = createHash('sha256').update(rawToken).digest('hex');
+      const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
+
+      await tx.userToken.create({
+        data: {
+          userId: user.id,
+          tenantId: command.tenantId,
+          type: 'INVITATION',
+          tokenHash,
+          expiresAt,
+        },
+      });
+
+      // 4. Outbox Event
       await tx.outboxEvent.create({
         data: {
           tenantId: command.tenantId,
@@ -183,6 +240,7 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
             actorUserId: command.invitedBy,
             userId: user.id,
             createdAt: command.createdAt.toISOString(),
+            rawToken, // Include token for processor to use idempotently
           },
         },
       });

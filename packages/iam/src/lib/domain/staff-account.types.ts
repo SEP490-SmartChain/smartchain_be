@@ -46,6 +46,7 @@ export interface CreateStaffAccountCommand {
   readonly email: string;
   readonly fullName: string;
   readonly roleCode: string;
+  readonly permissionScopes: string[];
   readonly invitedBy: string;
   readonly createdAt: Date;
 }
