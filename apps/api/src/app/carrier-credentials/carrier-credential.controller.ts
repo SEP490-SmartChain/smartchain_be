@@ -48,7 +48,7 @@ export class CarrierCredentialController {
   @HttpCode(201)
   @RequireRoles('TENANT_ADMIN')
   @ApiOperation({
-    summary: 'Nhập API Key Hãng vận chuyển (Task 1-16 / BUC-16)',
+    summary: 'Thêm mới cấu hình API Key hãng vận chuyển',
     description:
       'Thêm mới kết nối với hãng vận chuyển (GHTK, GHN, Viettel Post...). ' +
       'Key được mã hóa AES-256-GCM at-rest. Chỉ trả về chuỗi che masked preview.',
@@ -137,13 +137,13 @@ export class CarrierCredentialController {
   }
 
   /**
-   * Task 1-17: Cập nhật API Key (BUC-17)
+   * Cập nhật API Key
    */
   @Patch(':id')
   @HttpCode(200)
   @RequireRoles('TENANT_ADMIN')
   @ApiOperation({
-    summary: 'Cập nhật API Key hãng vận chuyển (Task 1-17 / BUC-17)',
+    summary: 'Cập nhật API Key hãng vận chuyển',
     description:
       'Cập nhật tên, môi trường hoặc đổi API Key mới. ' +
       'Nếu đổi key mới, hệ thống tự động reset trạng thái kết nối về UNVERIFIED.',
@@ -163,13 +163,13 @@ export class CarrierCredentialController {
   }
 
   /**
-   * Task 1-18: Xóa cấu hình API Key (BUC-18)
+   * Xóa cấu hình API Key
    */
   @Delete(':id')
   @HttpCode(200)
   @RequireRoles('TENANT_ADMIN')
   @ApiOperation({
-    summary: 'Xóa cấu hình API Key hãng vận chuyển (Task 1-18 / BUC-18)',
+    summary: 'Xóa cấu hình API Key hãng vận chuyển',
     description:
       'Gỡ kết nối với hãng vận chuyển. Sử dụng Soft Delete để bảo toàn lịch sử đơn hàng và đối soát.',
   })
@@ -183,13 +183,13 @@ export class CarrierCredentialController {
   }
 
   /**
-   * Task 1-19: Test kết nối API Hãng - Ping Test (BUC-19)
+   * Test kết nối API Hãng - Ping Test
    */
   @Post(':id/test')
   @HttpCode(200)
   @RequireRoles('TENANT_ADMIN')
   @ApiOperation({
-    summary: 'Test kết nối API Hãng - Ping Test (Task 1-19 / BUC-19)',
+    summary: 'Kiểm tra kết nối API Hãng (Ping Test)',
     description:
       'Gửi request HTTP kiểm tra thực tế tới Sandbox/Staging của hãng (timeout 8s), ' +
       'đo latency thực tế và cập nhật trạng thái CONNECTED / FAILED vào Database.',
