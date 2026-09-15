@@ -12,30 +12,6 @@ permissions:
   contents: read
 
 jobs:
-  cross-platform:
-    name: Quality and Prisma runtime (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    env:
-      NX_DAEMON: 'false'
-      CI: 'true'
-    steps:
-      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-      - run: npm run db:generate
-      - run: npm run format:check
-      - run: npm exec nx -- run-many -t lint typecheck test build runtime-check --parallel=3 --skip-nx-cache
-
   quality:
     name: Quality gate
     permissions:
@@ -46,7 +22,7 @@ jobs:
   # Tiêu đề PR sẽ thành commit message khi squash merge.
   pr-title:
     name: Lint tiêu đề PR
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 5
     permissions:
       pull-requests: read
@@ -69,8 +45,8 @@ jobs:
 
   dependency-audit:
     name: Audit dependency production
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: self-hosted
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -85,8 +61,8 @@ jobs:
 
   zizmor:
     name: Zizmor workflow lint
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: self-hosted
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read
@@ -99,8 +75,8 @@ jobs:
 
   trivy-fs:
     name: Trivy filesystem scan
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: self-hosted
+    timeout-minutes: 20
     permissions:
       actions: read
       contents: read
@@ -131,8 +107,8 @@ jobs:
 
   codeql:
     name: CodeQL
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: self-hosted
+    timeout-minutes: 30
     permissions:
       actions: read
       contents: read
@@ -144,9 +120,12 @@ jobs:
         with:
           languages: javascript-typescript
           queries: security-extended,security-and-quality
+          ram: 2048
+          threads: 1
       - uses: github/codeql-action/analyze@02c5e83432fe5497fd85b873b6c9f16a8578e1d9 # v3.37.0
         with:
           upload: never
+          upload-database: false
           output: codeql-results
 
       - name: Save CodeQL report
@@ -159,7 +138,7 @@ jobs:
 
   workflow-syntax:
     name: Shell · Compose
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 10
     permissions:
       contents: read
@@ -182,10 +161,14 @@ jobs:
           MONGO_ROOT_PASSWORD: ci-only
           SMARTCHAIN_API_HOST: api.example.com
           TRAEFIK_ACME_EMAIL: ops@example.com
+          N8N_HOST: n8n.example.com
+          N8N_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          N8N_RUNNERS_AUTH_TOKEN: ci-only
         run: |
           set -euo pipefail
           install -m 600 /dev/null .env
           docker compose -f infrastructure/docker/docker-compose.yml config --quiet
           docker compose -f infrastructure/docker/docker-compose.data.yml config --quiet
+          docker compose -f infrastructure/docker/docker-compose.n8n.yml config --quiet
           docker compose -f infrastructure/docker/docker-compose.prod.yml config --quiet
           docker compose -f infrastructure/docker/docker-compose.traefik.yml config --quiet

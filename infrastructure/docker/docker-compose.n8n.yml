@@ -1,0 +1,82 @@
+name: smartchain-n8n
+
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:2.38.7
+    container_name: smartchain-n8n
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      N8N_HOST: ${N8N_HOST:?missing N8N_HOST}
+      N8N_PORT: 5678
+      N8N_PROTOCOL: https
+      N8N_EDITOR_BASE_URL: https://${N8N_HOST:?missing N8N_HOST}
+      N8N_WEBHOOK_URL: https://${N8N_HOST:?missing N8N_HOST}/
+      N8N_PROXY_HOPS: 1
+      N8N_SECURE_COOKIE: 'true'
+      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: 'true'
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?missing N8N_ENCRYPTION_KEY}
+      N8N_RUNNERS_MODE: external
+      N8N_RUNNERS_BROKER_LISTEN_ADDRESS: 0.0.0.0
+      N8N_RUNNERS_AUTH_TOKEN: ${N8N_RUNNERS_AUTH_TOKEN:?missing N8N_RUNNERS_AUTH_TOKEN}
+      N8N_RUNNERS_MAX_OLD_SPACE_SIZE: 256
+      N8N_CONCURRENCY_PRODUCTION_LIMIT: 5
+      EXECUTIONS_DATA_PRUNE: 'true'
+      EXECUTIONS_DATA_MAX_AGE: 168
+      EXECUTIONS_DATA_PRUNE_MAX_COUNT: 5000
+      GENERIC_TIMEZONE: ${N8N_TIMEZONE:-Asia/Ho_Chi_Minh}
+      TZ: ${N8N_TIMEZONE:-Asia/Ho_Chi_Minh}
+    expose: ['5678']
+    volumes:
+      - n8n_data:/home/node/.n8n
+    networks:
+      edge:
+        aliases: [smartchain-n8n]
+      runners: {}
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'wget --spider -q http://127.0.0.1:5678/healthz || exit 1',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    security_opt: ['no-new-privileges:true']
+    cpus: 0.75
+    mem_limit: 768m
+    logging:
+      driver: json-file
+      options: { max-size: '10m', max-file: '3' }
+
+  runners:
+    image: n8nio/runners:2.38.7
+    container_name: smartchain-n8n-runners
+    restart: unless-stopped
+    environment:
+      N8N_RUNNERS_TASK_BROKER_URI: http://n8n:5679
+      N8N_RUNNERS_AUTH_TOKEN: ${N8N_RUNNERS_AUTH_TOKEN:?missing N8N_RUNNERS_AUTH_TOKEN}
+      N8N_RUNNERS_AUTO_SHUTDOWN_TIMEOUT: 15
+    depends_on:
+      n8n:
+        condition: service_healthy
+    networks: [runners]
+    security_opt: ['no-new-privileges:true']
+    cpus: 0.5
+    mem_limit: 384m
+    logging:
+      driver: json-file
+      options: { max-size: '10m', max-file: '3' }
+
+networks:
+  edge:
+    external: true
+    name: smartchain-edge
+  runners:
+    name: smartchain-n8n-runners
+    internal: true
+
+volumes:
+  n8n_data:
+    name: smartchain-n8n-data

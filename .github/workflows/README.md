@@ -20,9 +20,15 @@ as a force-rebuild path.
 | `reusable-vps-deploy.yml` | Verify artifacts, sync files, backup, deploy, and rollback         |
 | `bootstrap-vps.yml`       | One-time `/srv/smartchain` and Docker-network bootstrap            |
 
-`ci.yml` also runs the full format/lint/test/build gate and the Prisma `runtime-check` targets
-on Windows and macOS with Node 22. Each runner generates its own native client; the runtime checks
-verify engine loading from the built API/worker paths without an application database.
+All jobs run on one persistent Linux x64 self-hosted runner. The supported baseline is 2 vCPU,
+4 GB RAM, 4 GB swap and at least 60 GB of SSD storage. Register only one runner process on this
+machine so jobs remain sequential. Nx uses one parallel task, CodeQL uses one thread with a 2 GB
+memory limit, and Docker builds one image at a time. The quality gate still generates the native
+Prisma client and verifies engine loading from the built API/worker paths.
+
+Install Docker Engine with Buildx and Compose plus `git`, `curl`, `jq`, `gh`, `pipx`, `shellcheck`,
+`rsync` and the OpenSSH client on the runner. The runner user must be able to use Docker. Keep the
+runner on a separate machine from production because Docker access is effectively privileged.
 
 ## Affected Docker builds
 
@@ -39,7 +45,8 @@ artifacts:
   to rebuild. `workflow_dispatch` always rebuilds all three images.
 
 `mock3pl` remains a local/dev project and participates in the code quality gate, but CD does not
-publish or deploy it. Traefik routes only `production-api`; it has no Docker socket access.
+publish or deploy it. Traefik routes `production-api` and the long-lived n8n service; it has no
+Docker socket access.
 
 ## GitHub Environment
 
@@ -59,7 +66,8 @@ Variables:
 - `SMARTCHAIN_API_HOST=api.example.com`
 
 The VPS `/srv/smartchain/.env` defines the application/data secrets, `SMARTCHAIN_API_HOST`, and
-`TRAEFIK_ACME_EMAIL`, as shown in `infrastructure/vps/.env.production.example`.
+`TRAEFIK_ACME_EMAIL`, plus the n8n host and secrets, as shown in
+`infrastructure/vps/.env.production.example`.
 
 Protect `main` with pull requests, reviews, all checks from `ci.yml`, blocked force pushes, and
 blocked deletion. Merging into `main` is the production release action.
