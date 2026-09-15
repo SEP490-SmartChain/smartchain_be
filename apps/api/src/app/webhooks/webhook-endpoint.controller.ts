@@ -5,36 +5,35 @@ import {
   Get,
   HttpCode,
   Param,
+  Patch,
+  ParseUUIDPipe,
   Post,
-  Put,
   Query,
   Res,
 } from '@nestjs/common';
-import {
-  ApiBearerAuth,
-  ApiOperation,
-  ApiQuery,
-  ApiTags,
-} from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 
+import {
+  CreateWebhookEndpointDto,
+  ListWebhookEndpointsQueryDto,
+  UpdateWebhookEndpointDto,
+  WebhookEndpointResponseDto,
+  WebhookEndpointService,
+  WebhookTestResponseDto,
+} from '@smartchain/fanout';
 import {
   CurrentUser,
   RequireRoles,
   requireTenantId,
   type AuthPrincipal,
-  WebhookEndpointService,
-  CreateWebhookEndpointDto,
-  UpdateWebhookEndpointDto,
-  WebhookEndpointResponseDto,
-  WebhookTestResponseDto,
 } from '@smartchain/iam';
 
 import {
   ApiCreatedEnvelope,
   ApiErrorEnvelope,
-  ApiOkEmptyEnvelope,
   ApiOkEnvelope,
+  ApiOkNullEnvelope,
 } from '../common/openapi/api-envelope.decorator';
 
 @ApiTags('webhooks')
@@ -78,23 +77,16 @@ export class WebhookEndpointController {
     description:
       'Retrieves all webhook endpoints for the authenticated tenant. Secrets are masked.',
   })
-  @ApiQuery({
-    name: 'includeInactive',
-    required: false,
-    type: Boolean,
-    description: 'Include inactive webhook endpoints in the response',
-  })
   @ApiOkEnvelope(WebhookEndpointResponseDto, { isArray: true })
   async list(
     @CurrentUser() user: AuthPrincipal,
-    @Query('includeInactive') includeInactive: string | undefined,
+    @Query() query: ListWebhookEndpointsQueryDto,
     @Res({ passthrough: true }) response: Response,
   ): Promise<WebhookEndpointResponseDto[]> {
     response.setHeader('Cache-Control', 'no-store');
-    const includeInactiveBool = includeInactive === 'true';
     return this.webhookService.findAll(
       requireTenantId(user.tenantId),
-      includeInactiveBool,
+      query.includeInactive ?? false,
     );
   }
 
@@ -108,14 +100,14 @@ export class WebhookEndpointController {
   @ApiOkEnvelope(WebhookEndpointResponseDto)
   async getById(
     @CurrentUser() user: AuthPrincipal,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Res({ passthrough: true }) response: Response,
   ): Promise<WebhookEndpointResponseDto> {
     response.setHeader('Cache-Control', 'no-store');
     return this.webhookService.findById(requireTenantId(user.tenantId), id);
   }
 
-  @Put(':id')
+  @Patch(':id')
   @HttpCode(200)
   @ApiOperation({
     summary: 'Update a webhook endpoint',
@@ -126,7 +118,7 @@ export class WebhookEndpointController {
   @ApiOkEnvelope(WebhookEndpointResponseDto)
   async update(
     @CurrentUser() user: AuthPrincipal,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Body() dto: UpdateWebhookEndpointDto,
     @Res({ passthrough: true }) response: Response,
   ): Promise<WebhookEndpointResponseDto> {
@@ -146,10 +138,10 @@ export class WebhookEndpointController {
     description:
       'Soft deletes a webhook endpoint. The endpoint will stop receiving events immediately.',
   })
-  @ApiOkEmptyEnvelope('Webhook endpoint deleted successfully')
+  @ApiOkNullEnvelope('Webhook endpoint deleted successfully')
   async delete(
     @CurrentUser() user: AuthPrincipal,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
   ): Promise<null> {
     await this.webhookService.delete(
       requireTenantId(user.tenantId),
@@ -169,7 +161,7 @@ export class WebhookEndpointController {
   @ApiOkEnvelope(WebhookEndpointResponseDto)
   async rotateSecret(
     @CurrentUser() user: AuthPrincipal,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Res({ passthrough: true }) response: Response,
   ): Promise<WebhookEndpointResponseDto> {
     response.setHeader('Cache-Control', 'no-store');
@@ -186,12 +178,12 @@ export class WebhookEndpointController {
     summary: 'Test a webhook endpoint',
     description:
       'Sends a test ping signed with X-SmartChain-Signature. ' +
-      'Redirects are rejected. Timeout is 10 seconds. Health status is persisted.',
+      'Redirects are rejected. Timeout is 5 seconds. Health status is persisted.',
   })
   @ApiOkEnvelope(WebhookTestResponseDto)
   async testPing(
     @CurrentUser() user: AuthPrincipal,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Res({ passthrough: true }) response: Response,
   ): Promise<WebhookTestResponseDto> {
     response.setHeader('Cache-Control', 'no-store');

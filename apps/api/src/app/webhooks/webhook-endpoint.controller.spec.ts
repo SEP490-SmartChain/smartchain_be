@@ -1,4 +1,4 @@
-﻿import 'reflect-metadata';
+import 'reflect-metadata';
 import type { AddressInfo } from 'node:net';
 
 import { ValidationPipe, type INestApplication } from '@nestjs/common';
@@ -6,13 +6,11 @@ import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 
 import {
-  AuthGuard,
-  IamService,
   WebhookEndpointService,
-  type AuthPrincipal,
   type WebhookEndpointResponseDto,
   type WebhookTestResponseDto,
-} from '@smartchain/iam';
+} from '@smartchain/fanout';
+import { AuthGuard, IamService, type AuthPrincipal } from '@smartchain/iam';
 import { ApplicationError } from '@smartchain/shared';
 
 import { TransformInterceptor } from '../common/http/transform.interceptor';
@@ -24,6 +22,7 @@ import { WebhookEndpointController } from './webhook-endpoint.controller';
 
 const TENANT_ID = 'f8ad5540-400f-4110-829d-cbf8085ef7d4';
 const WEBHOOK_ID = 'b4e87534-331f-4234-a3ab-0fe18c41072c';
+const NON_EXISTENT_ID = '00000000-0000-4000-8000-000000000099';
 
 /** Authenticated TENANT_ADMIN principal resolved by the guard */
 const admin: AuthPrincipal = {
@@ -227,6 +226,12 @@ describe('WebhookEndpointController HTTP contract', () => {
     expect(svc.findAll).toHaveBeenCalledWith(TENANT_ID, true);
   });
 
+  it('rejects invalid includeInactive query values like banana with 400 Bad Request', async () => {
+    const res = await req('GET', '?includeInactive=banana');
+    expect(res.status).toBe(400);
+    expect(svc.findAll).not.toHaveBeenCalled();
+  });
+
   // ─────────────────────────────────────────────────────────────────────────────
   // 4.  GET /v1/webhooks/:id  – Get by ID
   // ─────────────────────────────────────────────────────────────────────────────
@@ -239,6 +244,12 @@ describe('WebhookEndpointController HTTP contract', () => {
     expect(svc.findById).toHaveBeenCalledWith(TENANT_ID, WEBHOOK_ID);
   });
 
+  it('returns 400 when ID is not a valid UUID', async () => {
+    const res = await req('GET', '/invalid-uuid');
+    expect(res.status).toBe(400);
+    expect(svc.findById).not.toHaveBeenCalled();
+  });
+
   it('returns 404 when the service throws WEBHOOK.NOT_FOUND', async () => {
     svc.findById.mockRejectedValue(
       new ApplicationError({
@@ -247,7 +258,7 @@ describe('WebhookEndpointController HTTP contract', () => {
         message: 'not found',
       }),
     );
-    const res = await req('GET', '/non-existent-id');
+    const res = await req('GET', `/${NON_EXISTENT_ID}`);
     expect(res.status).toBe(404);
     expect((await res.json()) as any).toMatchObject({
       success: false,
@@ -256,14 +267,20 @@ describe('WebhookEndpointController HTTP contract', () => {
   });
 
   // ─────────────────────────────────────────────────────────────────────────────
-  // 5.  PUT /v1/webhooks/:id  – Update
+  // 5.  PATCH /v1/webhooks/:id  – Update
   // ─────────────────────────────────────────────────────────────────────────────
 
-  it('returns 200 with updated webhook on valid PUT', async () => {
+  it('returns 200 with updated webhook on valid PATCH', async () => {
     svc.update.mockResolvedValue({ ...webhookResponse, isActive: false });
-    const res = await req('PUT', `/${WEBHOOK_ID}`, { isActive: false });
+    const res = await req('PATCH', `/${WEBHOOK_ID}`, { isActive: false });
     expect(res.status).toBe(200);
     expect(((await res.json()) as any).data.isActive).toBe(false);
+  });
+
+  it('returns 400 when PATCH targets an invalid UUID', async () => {
+    const res = await req('PATCH', '/not-a-uuid', { isActive: false });
+    expect(res.status).toBe(400);
+    expect(svc.update).not.toHaveBeenCalled();
   });
 
   it('returns 404 when updating a non-existent webhook', async () => {
@@ -274,7 +291,7 @@ describe('WebhookEndpointController HTTP contract', () => {
         message: 'not found',
       }),
     );
-    const res = await req('PUT', '/non-existent-id', { isActive: false });
+    const res = await req('PATCH', `/${NON_EXISTENT_ID}`, { isActive: false });
     expect(res.status).toBe(404);
   });
 
@@ -297,6 +314,12 @@ describe('WebhookEndpointController HTTP contract', () => {
     );
   });
 
+  it('returns 400 when DELETE targets an invalid UUID', async () => {
+    const res = await req('DELETE', '/invalid-uuid');
+    expect(res.status).toBe(400);
+    expect(svc.delete).not.toHaveBeenCalled();
+  });
+
   it('returns 404 when deleting a non-existent webhook', async () => {
     svc.delete.mockRejectedValue(
       new ApplicationError({
@@ -305,7 +328,7 @@ describe('WebhookEndpointController HTTP contract', () => {
         message: 'not found',
       }),
     );
-    const res = await req('DELETE', '/non-existent-id');
+    const res = await req('DELETE', `/${NON_EXISTENT_ID}`);
     expect(res.status).toBe(404);
   });
 
@@ -345,15 +368,21 @@ describe('WebhookEndpointController HTTP contract', () => {
   it('returns 200 with success=false on connection timeout', async () => {
     svc.testPing.mockResolvedValue({
       success: false,
-      responseTimeMs: 10001,
-      error: 'The operation was aborted',
+      responseTimeMs: 5001,
+      error: 'Request timed out after 5 seconds',
       message: 'Failed to connect to webhook endpoint',
     });
     const res = await req('POST', `/${WEBHOOK_ID}/test`);
     expect(res.status).toBe(200);
     const body = (await res.json()) as any;
     expect(body.data.success).toBe(false);
-    expect(body.data.error).toBeDefined();
+    expect(body.data.error).toBe('Request timed out after 5 seconds');
+  });
+
+  it('returns 400 when test ping targets an invalid UUID', async () => {
+    const res = await req('POST', '/not-a-valid-uuid/test');
+    expect(res.status).toBe(400);
+    expect(svc.testPing).not.toHaveBeenCalled();
   });
 
   it('returns 404 when test ping targets a non-existent webhook', async () => {
@@ -364,7 +393,7 @@ describe('WebhookEndpointController HTTP contract', () => {
         message: 'not found',
       }),
     );
-    const res = await req('POST', '/non-existent-id/test');
+    const res = await req('POST', `/${NON_EXISTENT_ID}/test`);
     expect(res.status).toBe(404);
     expect((await res.json()) as any).toMatchObject({
       success: false,

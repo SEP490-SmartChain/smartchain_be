@@ -14,7 +14,6 @@ export * from './lib/dto/verification-response.dto';
 export * from './lib/guards/auth.guard';
 export * from './lib/domain/auth.types';
 export { requireTenantId } from './lib/domain/auth.errors';
-export * from './lib/webhooks/webhook-event-topics';
 export * from './lib/dto/login.dto';
 export * from './lib/dto/register.dto';
 export * from './lib/dto/staff-account.dto';
@@ -26,10 +25,6 @@ export * from './lib/services/password-reset-request.service';
 export * from './lib/domain/password-reset.errors';
 export type { ResetRequestResult } from './lib/domain/password-reset.types';
 
-// Webhook Endpoint Configuration (Task 1-9) public contract
-export * from './lib/dto/webhook-endpoint.dto';
-export * from './lib/services/webhook-endpoint.service';
-export * from './lib/repositories/webhook-endpoint.repository';
 // Tenant Management (SS-354) public contract
 export * from './lib/services/tenant-management.service';
 export * from './lib/dto/tenant-param.dto';

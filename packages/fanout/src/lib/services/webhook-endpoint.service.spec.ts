@@ -208,6 +208,40 @@ describe('WebhookEndpointService', () => {
     );
   });
 
+  it('sanitizes network errors and does not leak raw network exception messages', async () => {
+    const { encryptSecret } = await import('../webhooks/webhook-secret-crypto');
+    repository.findById.mockResolvedValue(
+      makeEntity({ secret: encryptSecret(PLAIN_SECRET) }),
+    );
+    repository.update.mockResolvedValue(makeEntity({ status: 'FAILED' }));
+    global.fetch = jest
+      .fn()
+      .mockRejectedValue(new Error('connect ECONNREFUSED 127.0.0.1:8080'));
+
+    const result = await service.testPing(TENANT_ID, WEBHOOK_ID);
+    expect(result.success).toBe(false);
+    expect(result.error).toBe(
+      'Failed to establish connection to the webhook endpoint',
+    );
+    expect(result.error).not.toContain('ECONNREFUSED');
+    expect(result.message).toBe('Failed to connect to webhook endpoint');
+  });
+
+  it('sanitizes timeout errors on ping test abort', async () => {
+    const { encryptSecret } = await import('../webhooks/webhook-secret-crypto');
+    repository.findById.mockResolvedValue(
+      makeEntity({ secret: encryptSecret(PLAIN_SECRET) }),
+    );
+    repository.update.mockResolvedValue(makeEntity({ status: 'FAILED' }));
+    const abortErr = new Error('The operation was aborted');
+    abortErr.name = 'AbortError';
+    global.fetch = jest.fn().mockRejectedValue(abortErr);
+
+    const result = await service.testPing(TENANT_ID, WEBHOOK_ID);
+    expect(result.success).toBe(false);
+    expect(result.error).toBe('Request timed out after 5 seconds');
+  });
+
   it('throws NOT_FOUND when the webhook is missing', async () => {
     repository.findById.mockResolvedValue(null);
     await expect(

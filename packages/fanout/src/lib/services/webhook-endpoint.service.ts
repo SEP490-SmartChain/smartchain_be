@@ -23,7 +23,7 @@ import {
   isRedirectStatus,
 } from '../webhooks/webhook-url-guard';
 
-const WEBHOOK_TEST_TIMEOUT_MS = 10_000;
+const WEBHOOK_TEST_TIMEOUT_MS = 5_000;
 const WEBHOOK_ENTITY = 'webhook_endpoint';
 
 @Injectable()
@@ -286,18 +286,27 @@ export class WebhookEndpointService {
       return result;
     } catch (error) {
       const responseTimeMs = Date.now() - startTime;
-      const errorMessage =
+      const rawErrorMessage =
         error instanceof Error ? error.message : 'Unknown error';
+      this.logger.error(
+        `Webhook test error: ${webhook.id}, error: ${rawErrorMessage}`,
+      );
+
+      const isTimeout =
+        (error instanceof Error && error.name === 'AbortError') ||
+        rawErrorMessage.toLowerCase().includes('abort');
+
+      const sanitizedError = isTimeout
+        ? 'Request timed out after 5 seconds'
+        : 'Failed to establish connection to the webhook endpoint';
+
       const result: WebhookTestResponseDto = {
         success: false,
         responseTimeMs,
-        error: errorMessage,
+        error: sanitizedError,
         message: 'Failed to connect to webhook endpoint',
       };
       await this.persistPing(tenantId, webhook.id, 'FAILED', result.message);
-      this.logger.error(
-        `Webhook test error: ${webhook.id}, error: ${errorMessage}`,
-      );
       return result;
     }
   }

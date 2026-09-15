@@ -40,24 +40,6 @@ export function ApiOkEnvelope(
   );
 }
 
-export function ApiOkEmptyEnvelope(description?: string) {
-  return applyDecorators(
-    ApiResponse({
-      status: 200,
-      description,
-      schema: {
-        type: 'object',
-        required: ['success', 'data', 'meta'],
-        properties: {
-          success: { type: 'boolean', enum: [true] },
-          data: { nullable: true, example: null },
-          meta: metaSchema(),
-        },
-      },
-    }),
-  );
-}
-
 export function ApiCreatedEnvelope(model: Type<unknown>, description?: string) {
   return applyDecorators(
     ApiExtraModels(model),
@@ -137,10 +119,11 @@ export function ApiErrorEnvelope(status: number, description: string) {
 }
 
 /** Operations without a payload still return the standard JSON envelope. */
-export function ApiOkNullEnvelope() {
+export function ApiOkNullEnvelope(description?: string) {
   return applyDecorators(
     ApiResponse({
       status: 200,
+      description,
       schema: {
         type: 'object',
         required: ['success', 'data', 'meta'],

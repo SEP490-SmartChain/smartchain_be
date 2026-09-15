@@ -19,6 +19,32 @@ import { i18nMessage } from '@smartchain/shared';
 import { WEBHOOK_EVENT_TOPICS } from '../webhooks/webhook-event-topics';
 
 /**
+ * Query DTO for listing webhook endpoints
+ */
+export class ListWebhookEndpointsQueryDto {
+  @ApiPropertyOptional({
+    description: 'Include inactive webhook endpoints in the response',
+    type: Boolean,
+    default: false,
+  })
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === undefined || value === null || value === '') {
+      return undefined;
+    }
+    if (value === true || value === 'true') {
+      return true;
+    }
+    if (value === false || value === 'false') {
+      return false;
+    }
+    return value;
+  })
+  @IsBoolean({ message: i18nMessage('validation.boolean') })
+  includeInactive?: boolean;
+}
+
+/**
  * DTO for creating a new webhook endpoint
  */
 export class CreateWebhookEndpointDto {
