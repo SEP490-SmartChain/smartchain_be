@@ -34,12 +34,12 @@ export class CarrierPingService {
         ? credentials['apiToken'].trim()
         : '';
 
-    // Mock token bypass phục vụ Unit Test / Local CI/CD offline
+    // Mock token bypass for Unit Test / Local offline CI/CD
     if (token.startsWith('mock_success_')) {
       return {
         status: CarrierCredentialStatus.CONNECTED,
         latencyMs: 85,
-        message: 'Mô phỏng kiểm tra kết nối thành công (Mock Token)',
+        message: 'Connection test simulated successfully (Mock Token)',
       };
     }
 
@@ -64,14 +64,14 @@ export class CarrierPingService {
     } catch (error: unknown) {
       const latencyMs = Math.max(1, this.clock.now().getTime() - startedAt);
       const errorMessage =
-        error instanceof Error ? error.message : 'Lỗi kết nối không xác định.';
+        error instanceof Error ? error.message : 'Unknown connection error.';
       this.logger.warn(
         `Ping failed for carrier ${carrierCode} (${environment}): ${errorMessage}`,
       );
       return {
         status: CarrierCredentialStatus.FAILED,
         latencyMs,
-        message: `Lỗi kết nối: ${errorMessage}`,
+        message: `Connection error: ${errorMessage}`,
       };
     }
   }
@@ -116,19 +116,19 @@ export class CarrierPingService {
       return {
         status: CarrierCredentialStatus.CONNECTED,
         latencyMs,
-        message: `Kết nối thành công tới GHN (${environment}, HTTP 200, ${latencyMs}ms)`,
+        message: `Successfully connected to GHN (${environment}, HTTP 200, ${latencyMs}ms)`,
       };
     }
 
     const failureReason =
       typeof body?.['message'] === 'string'
         ? body['message']
-        : `GHN trả về HTTP ${response.status}`;
+        : `GHN returned HTTP ${response.status}`;
 
     return {
       status: CarrierCredentialStatus.FAILED,
       latencyMs,
-      message: `GHN từ chối xác thực: ${failureReason}`,
+      message: `GHN authentication failed: ${failureReason}`,
     };
   }
 
@@ -162,19 +162,19 @@ export class CarrierPingService {
       return {
         status: CarrierCredentialStatus.CONNECTED,
         latencyMs,
-        message: `Kết nối thành công tới GHTK (${environment}, HTTP 200, ${latencyMs}ms)`,
+        message: `Successfully connected to GHTK (${environment}, HTTP 200, ${latencyMs}ms)`,
       };
     }
 
     const failureReason =
       typeof body?.['message'] === 'string'
         ? body['message']
-        : `GHTK trả về HTTP ${response.status}`;
+        : `GHTK returned HTTP ${response.status}`;
 
     return {
       status: CarrierCredentialStatus.FAILED,
       latencyMs,
-      message: `GHTK từ chối xác thực: ${failureReason}`,
+      message: `GHTK authentication failed: ${failureReason}`,
     };
   }
 
@@ -204,19 +204,19 @@ export class CarrierPingService {
       return {
         status: CarrierCredentialStatus.CONNECTED,
         latencyMs,
-        message: `Kết nối thành công tới Viettel Post (${environment}, HTTP 200, ${latencyMs}ms)`,
+        message: `Successfully connected to Viettel Post (${environment}, HTTP 200, ${latencyMs}ms)`,
       };
     }
 
     const failureReason =
       typeof body?.['message'] === 'string'
         ? body['message']
-        : `Viettel Post trả về HTTP ${response.status}`;
+        : `Viettel Post returned HTTP ${response.status}`;
 
     return {
       status: CarrierCredentialStatus.FAILED,
       latencyMs,
-      message: `Viettel Post từ chối xác thực: ${failureReason}`,
+      message: `Viettel Post authentication failed: ${failureReason}`,
     };
   }
 
@@ -232,14 +232,14 @@ export class CarrierPingService {
       return {
         status: CarrierCredentialStatus.CONNECTED,
         latencyMs,
-        message: `Xác thực cấu trúc Token thành công cho hãng ${carrierCode} (${latencyMs}ms)`,
+        message: `Token structural validation successful for carrier ${carrierCode} (${latencyMs}ms)`,
       };
     }
 
     return {
       status: CarrierCredentialStatus.FAILED,
       latencyMs,
-      message: `Token cho hãng ${carrierCode} quá ngắn hoặc không đúng định dạng.`,
+      message: `Token for carrier ${carrierCode} is too short or invalid.`,
     };
   }
 }

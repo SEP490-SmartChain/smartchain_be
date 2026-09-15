@@ -114,7 +114,7 @@ describe('CarrierCredentialController', () => {
 
     const result = await controller.delete(mockUser, 'cred-1');
     expect(service.delete).toHaveBeenCalledWith('tenant-1', 'cred-1');
-    expect(result.message).toContain('thành công');
+    expect(result.message).toContain('removed successfully');
   });
 
   it('pingTest delegates to service with tenantId and id', async () => {

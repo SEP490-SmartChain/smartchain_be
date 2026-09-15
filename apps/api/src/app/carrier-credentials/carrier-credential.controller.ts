@@ -34,32 +34,32 @@ import {
 @ApiTags('carrier-credentials')
 @Controller('v1/carrier-credentials')
 @ApiBearerAuth()
-@ApiErrorEnvelope(400, 'Dữ liệu yêu cầu không hợp lệ')
-@ApiErrorEnvelope(401, 'Yêu cầu đăng nhập')
-@ApiErrorEnvelope(403, 'Không có quyền truy cập')
-@ApiErrorEnvelope(404, 'Không tìm thấy cấu hình hãng vận chuyển')
+@ApiErrorEnvelope(400, 'Invalid request data')
+@ApiErrorEnvelope(401, 'Authentication required')
+@ApiErrorEnvelope(403, 'Access denied')
+@ApiErrorEnvelope(404, 'Carrier credential configuration not found')
 export class CarrierCredentialController {
   constructor(private readonly service: CarrierCredentialService) {}
 
   /**
-   * Task 1-16: Nhập API Key Hãng vận chuyển (BUC-16)
+   * Task 1-16: Add carrier API key configuration (BUC-16)
    */
   @Post()
   @HttpCode(201)
   @RequireRoles('TENANT_ADMIN')
   @ApiOperation({
-    summary: 'Thêm mới cấu hình API Key hãng vận chuyển',
+    summary: 'Add carrier API key configuration',
     description:
-      'Thêm mới kết nối với hãng vận chuyển (GHTK, GHN, Viettel Post...). ' +
-      'Key được mã hóa AES-256-GCM at-rest. Chỉ trả về chuỗi che masked preview.',
+      'Connect a 3PL carrier account (GHTK, GHN, Viettel Post...). ' +
+      'Key is encrypted with AES-256-GCM at-rest. Only masked preview is returned.',
   })
   @ApiCreatedEnvelope(
     CarrierCredentialResponseDto,
-    'Cấu hình hãng được tạo thành công',
+    'Carrier credential configuration created successfully',
   )
   @ApiErrorEnvelope(
     409,
-    'Hãng vận chuyển đã được cấu hình trong môi trường đã chọn',
+    'Carrier is already configured for the selected environment',
   )
   async create(
     @CurrentUser() user: AuthPrincipal,
@@ -72,20 +72,20 @@ export class CarrierCredentialController {
   }
 
   /**
-   * Danh sách cấu hình hãng vận chuyển của Tenant
+   * List carrier credential configurations for current Tenant
    */
   @Get()
   @HttpCode(200)
   @RequireRoles('TENANT_ADMIN', 'DISPATCHER', 'ACCOUNTANT')
   @ApiOperation({
-    summary: 'Danh sách cấu hình hãng vận chuyển của Tenant',
+    summary: 'List carrier credential configurations for current Tenant',
     description:
-      'Lấy danh sách các hãng đã kết nối của tenant hiện tại. ' +
-      'Plaintext key không bao giờ xuất hiện trong kết quả trả về.',
+      'List connected carrier configurations for current tenant. ' +
+      'Plaintext key is never returned in response payload.',
   })
   @ApiOkEnvelope(CarrierCredentialResponseDto, {
     isArray: true,
-    description: 'Danh sách cấu hình hãng vận chuyển',
+    description: 'List of carrier credential configurations',
   })
   async findAll(
     @CurrentUser() user: AuthPrincipal,
@@ -96,37 +96,36 @@ export class CarrierCredentialController {
   }
 
   /**
-   * Danh mục hãng vận chuyển hệ thống hỗ trợ
+   * List supported carrier providers catalog
    */
   @Get('carriers')
   @HttpCode(200)
   @RequireRoles('TENANT_ADMIN', 'DISPATCHER', 'ACCOUNTANT')
   @ApiOperation({
-    summary: 'Danh sách hãng vận chuyển hệ thống hỗ trợ',
+    summary: 'List supported carrier providers catalog',
     description:
-      'Lấy danh mục các hãng vận chuyển (GHTK, GHN, Viettel Post...) để hiển thị chọn lựa.',
+      'Retrieve supported 3PL carriers catalog (GHTK, GHN, Viettel Post...) for selection dropdown.',
   })
   @ApiOkEnvelope(CarrierSummaryDto, {
     isArray: true,
-    description: 'Danh mục các hãng vận chuyển',
+    description: 'List of supported carrier providers',
   })
   async getActiveCarriers(): Promise<readonly CarrierSummaryDto[]> {
     return this.service.getActiveCarriers();
   }
 
   /**
-   * Xem chi tiết 1 cấu hình hãng vận chuyển
+   * Get single carrier credential details by ID
    */
   @Get(':id')
   @HttpCode(200)
   @RequireRoles('TENANT_ADMIN', 'DISPATCHER', 'ACCOUNTANT')
   @ApiOperation({
-    summary: 'Xem chi tiết cấu hình hãng vận chuyển',
-    description:
-      'Lấy thông tin cấu hình theo ID (chỉ hiển thị masked preview).',
+    summary: 'Get carrier credential configuration details',
+    description: 'Get credential details by ID (returns masked preview only).',
   })
   @ApiOkEnvelope(CarrierCredentialResponseDto, {
-    description: 'Chi tiết cấu hình hãng vận chuyển',
+    description: 'Carrier credential configuration details',
   })
   async findOne(
     @CurrentUser() user: AuthPrincipal,
@@ -137,19 +136,19 @@ export class CarrierCredentialController {
   }
 
   /**
-   * Cập nhật API Key
+   * Update carrier API key configuration
    */
   @Patch(':id')
   @HttpCode(200)
   @RequireRoles('TENANT_ADMIN')
   @ApiOperation({
-    summary: 'Cập nhật API Key hãng vận chuyển',
+    summary: 'Update carrier API key configuration',
     description:
-      'Cập nhật tên, môi trường hoặc đổi API Key mới. ' +
-      'Nếu đổi key mới, hệ thống tự động reset trạng thái kết nối về UNVERIFIED.',
+      'Update configuration name, environment, or API key. ' +
+      'If a new API key is provided, connection status automatically resets to UNVERIFIED.',
   })
   @ApiOkEnvelope(CarrierCredentialResponseDto, {
-    description: 'Cấu hình hãng sau khi cập nhật',
+    description: 'Updated carrier credential configuration',
   })
   async update(
     @CurrentUser() user: AuthPrincipal,
@@ -163,15 +162,15 @@ export class CarrierCredentialController {
   }
 
   /**
-   * Xóa cấu hình API Key
+   * Remove carrier API key configuration (Soft Delete)
    */
   @Delete(':id')
   @HttpCode(200)
   @RequireRoles('TENANT_ADMIN')
   @ApiOperation({
-    summary: 'Xóa cấu hình API Key hãng vận chuyển',
+    summary: 'Remove carrier API key configuration',
     description:
-      'Gỡ kết nối với hãng vận chuyển. Sử dụng Soft Delete để bảo toàn lịch sử đơn hàng và đối soát.',
+      'Disconnect carrier account. Uses soft delete to preserve historical order and reconciliation data.',
   })
   async delete(
     @CurrentUser() user: AuthPrincipal,
@@ -179,23 +178,23 @@ export class CarrierCredentialController {
   ): Promise<{ message: string }> {
     const tenantId = this.requireTenantId(user);
     await this.service.delete(tenantId, id);
-    return { message: 'Gỡ kết nối với hãng vận chuyển thành công.' };
+    return { message: 'Carrier credential connection removed successfully.' };
   }
 
   /**
-   * Test kết nối API Hãng - Ping Test
+   * Test carrier API connection (Ping Test)
    */
   @Post(':id/test')
   @HttpCode(200)
   @RequireRoles('TENANT_ADMIN')
   @ApiOperation({
-    summary: 'Kiểm tra kết nối API Hãng (Ping Test)',
+    summary: 'Test carrier API connection (Ping Test)',
     description:
-      'Gửi request HTTP kiểm tra thực tế tới Sandbox/Staging của hãng (timeout 8s), ' +
-      'đo latency thực tế và cập nhật trạng thái CONNECTED / FAILED vào Database.',
+      'Send live HTTP request to carrier Sandbox/Staging API (8s timeout), ' +
+      'measure response latency and update status to CONNECTED / FAILED in database.',
   })
   @ApiOkEnvelope(PingTestResultDto, {
-    description: 'Kết quả kiểm tra kết nối API hãng',
+    description: 'Carrier API connection ping test result',
   })
   async pingTest(
     @CurrentUser() user: AuthPrincipal,

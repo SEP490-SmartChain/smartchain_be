@@ -20,7 +20,7 @@ import { i18nMessage } from '@smartchain/shared';
 
 export class CarrierCredentialsPayloadDto {
   @ApiProperty({
-    description: 'API Token hoặc Secret Key của hãng',
+    description: 'Carrier API token or secret key',
     example: '98f3b204-test-token-3f9a',
   })
   @IsNotEmpty({ message: i18nMessage('validation.notEmpty') })
@@ -32,7 +32,7 @@ export class CarrierCredentialsPayloadDto {
   apiToken!: string;
 
   @ApiPropertyOptional({
-    description: 'Mã định danh Shop (bắt buộc với GHN)',
+    description: 'Shop ID account identifier (mandatory for GHN)',
     example: '12345',
   })
   @IsOptional()
@@ -44,7 +44,7 @@ export class CarrierCredentialsPayloadDto {
   shopId?: string;
 
   @ApiPropertyOptional({
-    description: 'Username (nếu là auth BASIC)',
+    description: 'Username (for BASIC auth)',
     example: 'test_user',
   })
   @IsOptional()
@@ -52,7 +52,7 @@ export class CarrierCredentialsPayloadDto {
   username?: string;
 
   @ApiPropertyOptional({
-    description: 'Password (nếu là auth BASIC)',
+    description: 'Password (for BASIC auth)',
     example: 'secret_pwd',
   })
   @IsOptional()
@@ -60,7 +60,7 @@ export class CarrierCredentialsPayloadDto {
   password?: string;
 
   @ApiPropertyOptional({
-    description: 'Client secret (nếu là auth OAUTH2)',
+    description: 'Client secret (for OAUTH2 auth)',
   })
   @IsOptional()
   @IsString({ message: i18nMessage('validation.string') })
@@ -69,7 +69,7 @@ export class CarrierCredentialsPayloadDto {
 
 export class CreateCarrierCredentialDto {
   @ApiProperty({
-    description: 'ID của hãng vận chuyển trong bảng Carrier',
+    description: 'Carrier ID from Carriers table',
     format: 'uuid',
     example: 'b1a2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d',
   })
@@ -78,8 +78,8 @@ export class CreateCarrierCredentialDto {
   carrierId!: string;
 
   @ApiProperty({
-    description: 'Tên cấu hình phân biệt',
-    example: 'GHTK Kho Tổng Hà Nội',
+    description: 'Configuration display name',
+    example: 'GHTK Main Warehouse',
   })
   @IsNotEmpty({ message: i18nMessage('validation.notEmpty') })
   @IsString({ message: i18nMessage('validation.string') })
@@ -108,7 +108,7 @@ export class CreateCarrierCredentialDto {
   authType!: CarrierCredentialAuthType;
 
   @ApiProperty({
-    description: 'Thông tin xác thực (được mã hóa AES-256-GCM at-rest)',
+    description: 'Authentication credentials (AES-256-GCM encrypted at-rest)',
     type: CarrierCredentialsPayloadDto,
   })
   @IsObject({ message: i18nMessage('validation.failed') })
@@ -119,8 +119,8 @@ export class CreateCarrierCredentialDto {
 
 export class UpdateCarrierCredentialDto {
   @ApiPropertyOptional({
-    description: 'Tên cấu hình mới',
-    example: 'GHTK Kho Tổng - Đã Cập Nhật',
+    description: 'New configuration name',
+    example: 'GHTK Main Warehouse - Updated',
   })
   @IsOptional()
   @IsString({ message: i18nMessage('validation.string') })
@@ -139,8 +139,7 @@ export class UpdateCarrierCredentialDto {
   environment?: DeploymentEnvironment;
 
   @ApiPropertyOptional({
-    description:
-      'API Key mới (nếu thay đổi key, hệ thống reset status về UNVERIFIED)',
+    description: 'New API key (resets status to UNVERIFIED if key changes)',
     type: CarrierCredentialsPayloadDto,
   })
   @IsOptional()
@@ -206,7 +205,8 @@ export class CarrierCredentialResponseDto {
   authType!: CarrierCredentialAuthType;
 
   @ApiProperty({
-    description: 'Chuỗi che dạng ghtk_****3f9a, không chứa plaintext key',
+    description:
+      'Masked key string like ghtk_****3f9a, without plaintext token',
   })
   maskedPreview!: string;
 
@@ -233,7 +233,7 @@ export class PingTestResultDto {
   @ApiProperty({ enum: CarrierCredentialStatus })
   status!: CarrierCredentialStatus;
 
-  @ApiProperty({ description: 'Độ trễ phản hồi tính bằng mili-giây' })
+  @ApiProperty({ description: 'Response latency in milliseconds' })
   latencyMs!: number;
 
   @ApiProperty()
@@ -244,6 +244,8 @@ export class PingTestResultDto {
 }
 
 export class DeleteCarrierCredentialResponseDto {
-  @ApiProperty({ example: 'Gỡ cấu hình kết nối hãng thành công.' })
+  @ApiProperty({
+    example: 'Carrier credential connection removed successfully.',
+  })
   message!: string;
 }

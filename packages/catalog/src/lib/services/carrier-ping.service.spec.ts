@@ -26,7 +26,7 @@ describe('CarrierPingService', () => {
     );
 
     expect(result.status).toBe(CarrierCredentialStatus.CONNECTED);
-    expect(result.message).toContain('Mô phỏng');
+    expect(result.message).toContain('simulated');
     expect(httpClient.request).not.toHaveBeenCalled();
   });
 
