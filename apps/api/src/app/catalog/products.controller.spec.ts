@@ -113,6 +113,16 @@ describe('ProductsController HTTP contract', () => {
     expect(catalog.listProducts).not.toHaveBeenCalled();
   });
 
+  it('rejects a non-UUID cursor before it can reach the Prisma query', async () => {
+    const response = await fetch(
+      `${baseUrl}/v1/catalog/products?cursor=not-a-uuid`,
+      { headers: authorization },
+    );
+
+    expect(response.status).toBe(400);
+    expect(catalog.listProducts).not.toHaveBeenCalled();
+  });
+
   it('rejects requests without a Bearer token with a stable error envelope', async () => {
     const response = await fetch(`${baseUrl}/v1/catalog/products`);
     const body = await response.json();
