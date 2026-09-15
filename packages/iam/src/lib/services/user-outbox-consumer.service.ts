@@ -98,6 +98,7 @@ export class UserOutboxConsumerService
           SELECT id
           FROM outbox_events
           WHERE aggregate_type = 'user'
+            AND type = 'user.staff_invited'
             AND status = 'PENDING'
             AND available_at <= NOW()
           ORDER BY created_at ASC

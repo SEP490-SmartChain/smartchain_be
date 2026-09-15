@@ -22,10 +22,12 @@ export abstract class StaffAccountRepository {
     command: ChangeStaffAccountStatusCommand,
   ): Promise<StaffAccount | null>;
 
+  abstract count(tenantId: string): Promise<number>;
+
   abstract create(command: CreateStaffAccountCommand): Promise<StaffAccount>;
 
   /**
-   * Fix P1 #2: Consume INVITATION token in a single transaction.
+   *  Consume INVITATION token in a single transaction.
    * - Hash token → find UserToken with type INVITATION and matching hash
    * - Validate: not expired, not used (usedAt IS NULL)
    * - Set user.passwordHash, user.status = ACTIVE, token.usedAt = acceptedAt

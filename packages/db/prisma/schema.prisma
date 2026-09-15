@@ -321,7 +321,6 @@ model User {
   reconciliationOverrides ReconciliationMatchOverride[] @relation("OverrideMatcher")
   createdDisputes         DisputeTicket[]               @relation("DisputeCreator")
 
-  @@unique([tenantId, email])
   @@index([tenantId, status])
   @@map("users")
 }

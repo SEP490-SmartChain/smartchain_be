@@ -170,7 +170,7 @@ export class UpdateWarehouseDto {
   wardCode?: string;
 
   /**
-   * Fix P1 #5: Cho phép cập nhật tọa độ GPS cùng địa chỉ.
+   *  Cho phép cập nhật tọa độ GPS cùng địa chỉ.
    * SRS Report 3 p.70-71: tọa độ dùng cho Haversine routing.
    */
   @ApiPropertyOptional({ minimum: -90, maximum: 90 })

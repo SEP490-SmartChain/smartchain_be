@@ -31,6 +31,7 @@ function harness() {
     changeStatus: jest.fn(),
     create: jest.fn(),
     acceptInvitation: jest.fn(),
+    count: jest.fn().mockResolvedValue(0),
   };
   const config = new ConfigService({
     FRONTEND_URL: 'https://app.smartchain.test',

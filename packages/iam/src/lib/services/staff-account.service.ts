@@ -28,7 +28,7 @@ export class StaffAccountService {
   /**
    * SS-384: Tạo tài khoản nhân viên và đưa vào queue gửi email mời.
    *
-   * Fix P1 #2 & P1 #3:
+   *
    * - User được tạo với status PENDING (không phải ACTIVE) và passwordHash rỗng.
    * - Email KHÔNG gửi trực tiếp qua SMTP trong request (gây rollback bất đối xứng).
    * - Thay vào đó, job được đẩy vào BullMQ sau khi transaction commit.
@@ -41,6 +41,17 @@ export class StaffAccountService {
     dto: CreateStaffAccountDto,
   ): Promise<StaffAccount> {
     const tenantId = this.tenantId(actor);
+    const count = await this.repository.count(tenantId);
+    if (count >= 50) {
+      throw new ApplicationError({
+        category: 'BUSINESS_RULE',
+        code: 'IAM.STAFF_QUOTA_EXCEEDED',
+        message:
+          'Maximum number of staff accounts (50) reached for this workspace.',
+        messageKey: 'iam.staffQuotaExceeded',
+      });
+    }
+
     const user = await this.repository.create({
       tenantId,
       email: dto.email.trim().toLowerCase(),
@@ -54,7 +65,7 @@ export class StaffAccountService {
   }
 
   /**
-   * Fix P1 #2: Consume INVITATION token, đặt mật khẩu, kích hoạt tài khoản.
+   *  Consume INVITATION token, đặt mật khẩu, kích hoạt tài khoản.
    * Report 3 trang 88-89: token dùng một lần, hết hạn sau 48h.
    */
   async acceptInvitation(

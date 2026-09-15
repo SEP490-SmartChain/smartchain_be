@@ -56,7 +56,7 @@ export interface UpdateWarehouseCommand {
   readonly provinceCode?: string;
   readonly districtCode?: string;
   readonly wardCode?: string;
-  /** Fix P1 #5: lat/lng must be updated with address to avoid stale GPS data (SRS p.70-71) */
+  /**  lat/lng must be updated with address to avoid stale GPS data (SRS p.70-71) */
   readonly latitude?: number;
   readonly longitude?: number;
   readonly dailyCapacity?: number;

@@ -30,6 +30,44 @@ describe('PrismaWarehouseRepository (Integration)', () => {
   });
 
   describe('Warehouse RLS and Basic operations', () => {
+    it('enforces cross-tenant RLS isolation', async () => {
+      const tenantAId = randomUUID();
+      const tenantBId = randomUUID();
+
+      await prisma.tenant.createMany({
+        data: [
+          {
+            id: tenantAId,
+            slug: `a-${randomUUID().slice(0, 6)}`,
+            name: 'Tenant A',
+            status: 'ACTIVE',
+          },
+          {
+            id: tenantBId,
+            slug: `b-${randomUUID().slice(0, 6)}`,
+            name: 'Tenant B',
+            status: 'ACTIVE',
+          },
+        ],
+      });
+
+      const createdA = await repository.create({
+        tenantId: tenantAId,
+        code: `WHA-${randomUUID().slice(0, 6)}`,
+        name: 'WH A',
+        address: '123 A',
+        provinceCode: '01',
+        districtCode: '001',
+        wardCode: '00001',
+        latitude: 10.0,
+        longitude: 106.0,
+        dailyCapacity: 100,
+      });
+
+      const listedB = await repository.list(tenantBId, { limit: 10 });
+      expect(listedB.items.find((w) => w.id === createdA.id)).toBeUndefined();
+    });
+
     it('creates and lists warehouses correctly applying RLS', async () => {
       const tenantId = randomUUID();
       await prisma.tenant.create({

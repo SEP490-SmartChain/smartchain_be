@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 
 import { ApplicationError } from '@smartchain/shared';
 import { PrismaService } from '@smartchain/db';
@@ -23,6 +23,14 @@ type StaffAccountRecord = Prisma.UserGetPayload<{
 export class PrismaStaffAccountRepository extends StaffAccountRepository {
   constructor(private readonly db: PrismaService) {
     super();
+  }
+
+  override async count(tenantId: string): Promise<number> {
+    return this.db.withTenant(tenantId, async (tx) => {
+      return tx.user.count({
+        where: { tenantId, deletedAt: null },
+      });
+    });
   }
 
   override async list(
@@ -153,8 +161,8 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
           },
           include: { roles: { include: { role: true } } },
         });
-      } catch (err: any) {
-        if (err.code === 'P2002') {
+      } catch (err: unknown) {
+        if ((err as { code?: string }).code === 'P2002') {
           throw new ApplicationError({
             category: 'CONFLICT',
             code: 'IAM.STAFF_EMAIL_ALREADY_EXISTS',

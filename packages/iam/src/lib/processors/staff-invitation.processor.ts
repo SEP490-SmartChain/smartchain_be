@@ -33,58 +33,73 @@ export class StaffInvitationProcessor extends WorkerHost {
 
     const { tenantId, userId } = job.data;
 
-    // 1. Fetch user to get email and fullName
-    const user = await this.prisma.user.findFirst({
-      where: { id: userId, tenantId, deletedAt: null },
+    let rawToken = '';
+    let inviteEmail = '';
+    let inviteFullName = '';
+    let inviteExpiresAt: Date = new Date();
+
+    await this.prisma.withTenant(tenantId, async (tx) => {
+      // 1. Fetch user to get email and fullName
+      const user = await tx.user.findFirst({
+        where: { id: userId, tenantId, deletedAt: null },
+      });
+
+      if (!user) {
+        throw new Error(`User ${userId} not found, skipping invitation email.`);
+      }
+
+      if (user.status !== 'PENDING') {
+        throw new Error(
+          `User ${userId} is already ${user.status}, skipping invitation.`,
+        );
+      }
+
+      inviteEmail = user.email;
+      inviteFullName = user.fullName;
+
+      // 2. Delete any old INVITATION tokens to ensure idempotency
+      await tx.userToken.deleteMany({
+        where: { userId, type: 'INVITATION' },
+      });
+
+      // 3. Generate secure token
+      rawToken = `${tenantId}.${randomUUID()}`;
+      const tokenHash = createHash('sha256').update(rawToken).digest('hex');
+
+      inviteExpiresAt = new Date();
+      inviteExpiresAt.setHours(inviteExpiresAt.getHours() + 48); // 48 hours
+
+      // 4. Save token to DB
+      await tx.userToken.create({
+        data: {
+          userId,
+          tenantId,
+          type: 'INVITATION',
+          tokenHash,
+          expiresAt: inviteExpiresAt,
+        },
+      });
     });
 
-    if (!user) {
-      this.logger.warn(`User ${userId} not found, skipping invitation email.`);
-      return;
-    }
-
-    if (user.status !== 'PENDING') {
-      this.logger.warn(
-        `User ${userId} is already ${user.status}, skipping invitation.`,
-      );
-      return;
-    }
-
-    // 2. Generate secure token
-    const rawToken = `${tenantId}.${randomUUID()}`;
-    const tokenHash = createHash('sha256').update(rawToken).digest('hex');
-
-    const expiresAt = new Date();
-    expiresAt.setHours(expiresAt.getHours() + 48); // 48 hours
-
-    // 3. Save token to DB
-    await this.prisma.userToken.create({
-      data: {
-        userId,
-        tenantId,
-        type: 'INVITATION',
-        tokenHash,
-        expiresAt,
-      },
-    });
-
-    // 4. Construct email URL
+    // 5. Construct email URL
     const frontendUrl = this.config.get<string>(
-      'FRONTEND_URL',
+      'AUTH_WEB_ORIGIN',
       'http://localhost:4200',
     );
     const inviteUrl = `${frontendUrl}/accept-invite?token=${rawToken}`;
 
+    // Mask email in logs for PII
+    const maskedEmail = inviteEmail.replace(/(.{2})(.*)(@.*)/, '$1***$3');
     this.logger.log(
-      `Processing staff invitation email job ${job.id} for: ${user.email}`,
+      `Processing staff invitation email job ${job.id} for: ${maskedEmail}`,
     );
 
-    // 5. Send email
+    // 6. Send email
     await this.emailService.sendInvitationEmail({
-      toEmail: user.email,
-      fullName: user.fullName,
+      toEmail: inviteEmail,
+      fullName: inviteFullName,
       inviteUrl,
-      expiresAtUtc: formatUtcDateTime(expiresAt),
+      expiresAtUtc: formatUtcDateTime(inviteExpiresAt),
     });
 
     this.logger.log(`Staff invitation email sent for userId: ${userId}`);
