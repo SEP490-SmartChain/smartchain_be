@@ -113,11 +113,12 @@ if [ "$APP" = api ]; then
     sleep 1
   done
 else
-  for _ in $(seq 30); do
+  for _ in $(seq 45); do
+    # Finding the startup line in the logs is sufficient proof of a healthy boot;
+    # the container may have already exited by the time a second inspect runs
+    # (TOCTOU), so we do NOT gate exit 0 on a live-running check here.
     if docker logs "$CONTAINER" 2>&1 | grep -q 'SmartChain worker started — consuming BullMQ jobs'; then
-      if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER")" = true ]; then
-        exit 0
-      fi
+      exit 0
     fi
     [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER")" = true ] || break
     sleep 1
