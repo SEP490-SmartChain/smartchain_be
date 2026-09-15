@@ -1,5 +1,8 @@
 import { Module } from '@nestjs/common';
+import { DbModule } from '@smartchain/db';
 
+import { CarrierManagementRepository } from './repositories/carrier-management.repository';
+import { CarrierManagementService } from './services/carrier-management.service';
 import { CatalogService } from './services/catalog.service';
 
 /**
@@ -9,9 +12,13 @@ import { CatalogService } from './services/catalog.service';
  * package khác nhìn thấy. Mọi thứ còn lại là nội bộ của package.
  */
 @Module({
-  imports: [],
+  imports: [DbModule],
   controllers: [],
-  providers: [CatalogService],
-  exports: [CatalogService],
+  providers: [
+    CatalogService,
+    CarrierManagementRepository,
+    CarrierManagementService,
+  ],
+  exports: [CatalogService, CarrierManagementService],
 })
 export class CatalogModule {}
