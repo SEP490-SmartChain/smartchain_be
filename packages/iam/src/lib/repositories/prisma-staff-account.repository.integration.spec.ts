@@ -1,32 +1,37 @@
-import { INestApplication } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
-import { DbModule, PrismaService } from '@smartchain/db';
 import { randomUUID, createHash } from 'node:crypto';
+
+import { PrismaClient } from '@prisma/client';
+import { PrismaService } from '@smartchain/db';
 
 import { PrismaStaffAccountRepository } from './prisma-staff-account.repository';
 
 jest.setTimeout(30000);
 
+function requiredTestUrl(name: string): string {
+  const value = process.env[name];
+  if (!value || !new URL(value).pathname.endsWith('_test'))
+    throw new Error(`${name} must point to a dedicated *_test database`);
+  return value;
+}
+
 describe('PrismaStaffAccountRepository (Integration)', () => {
-  let app: INestApplication;
-  let prisma: PrismaService;
+  let ownerDb: PrismaClient;
+  let db: PrismaService;
   let repository: PrismaStaffAccountRepository;
 
   beforeAll(async () => {
-    const moduleRef = await Test.createTestingModule({
-      imports: [DbModule],
-      providers: [PrismaStaffAccountRepository],
-    }).compile();
-
-    app = moduleRef.createNestApplication();
-    await app.init();
-    prisma = app.get(PrismaService);
-    repository = app.get(PrismaStaffAccountRepository);
+    ownerDb = new PrismaClient({
+      datasources: { db: { url: requiredTestUrl('AUTH_TEST_OWNER_URL') } },
+    });
+    db = new PrismaService({
+      datasources: { db: { url: requiredTestUrl('AUTH_TEST_APP_URL') } },
+    });
+    repository = new PrismaStaffAccountRepository(db);
   });
 
   afterAll(async () => {
-    await prisma.$disconnect();
-    await app.close();
+    await db.$disconnect();
+    await ownerDb.$disconnect();
   });
 
   describe('acceptInvitation (Concurrency & RLS)', () => {
@@ -37,7 +42,7 @@ describe('PrismaStaffAccountRepository (Integration)', () => {
       const rawToken = `${tenantId}.${randomUUID()}`;
       const tokenHash = createHash('sha256').update(rawToken).digest('hex');
 
-      await prisma.tenant.create({
+      await ownerDb.tenant.create({
         data: {
           id: tenantId,
           slug: `slug-${randomUUID().slice(0, 6)}`,
@@ -46,7 +51,7 @@ describe('PrismaStaffAccountRepository (Integration)', () => {
         },
       });
 
-      await prisma.user.create({
+      await ownerDb.user.create({
         data: {
           id: userId,
           tenantId,
@@ -57,7 +62,7 @@ describe('PrismaStaffAccountRepository (Integration)', () => {
         },
       });
 
-      await prisma.userToken.create({
+      await ownerDb.userToken.create({
         data: {
           userId,
           tenantId,
@@ -67,7 +72,8 @@ describe('PrismaStaffAccountRepository (Integration)', () => {
         },
       });
 
-      // 2. Simulate concurrent consume
+      // 2. Simulate concurrent consume using the app db (which requires RLS context)
+      // wait, acceptInvitation doesn't use withTenant inside? Yes it does.
       const acceptedAt = new Date();
       const newPasswordHash = 'new-hashed-password';
 
@@ -101,9 +107,68 @@ describe('PrismaStaffAccountRepository (Integration)', () => {
       expect(nulls).toHaveLength(2);
 
       // 4. Verify DB state
-      const dbUser = await prisma.user.findUnique({ where: { id: userId } });
+      const dbUser = await ownerDb.user.findUnique({ where: { id: userId } });
       expect(dbUser?.status).toBe('ACTIVE');
       expect(dbUser?.passwordHash).toBe(newPasswordHash);
+    });
+  });
+
+  describe('user_permissions RLS isolation', () => {
+    it('isolates user_permissions by tenantId under FORCE RLS', async () => {
+      const tenantA = randomUUID();
+      const tenantB = randomUUID();
+      const userA = randomUUID();
+
+      await ownerDb.tenant.createMany({
+        data: [
+          {
+            id: tenantA,
+            slug: `tA-${randomUUID().slice(0, 6)}`,
+            name: 'Tenant A',
+          },
+          {
+            id: tenantB,
+            slug: `tB-${randomUUID().slice(0, 6)}`,
+            name: 'Tenant B',
+          },
+        ],
+      });
+
+      await ownerDb.user.create({
+        data: {
+          id: userA,
+          tenantId: tenantA,
+          email: `a-${randomUUID()}@example.com`,
+          fullName: 'A',
+          passwordHash: '',
+        },
+      });
+
+      // Insert permission for tenant A
+      await ownerDb.userPermission.create({
+        data: {
+          tenantId: tenantA,
+          userId: userA,
+          permissionCode: 'inventory.manage',
+        },
+      });
+
+      // Attempt to read it from Tenant B context using restricted role (db)
+      const bPermissions = await db.withTenant(tenantB, async (tx) => {
+        return tx.userPermission.findMany();
+      });
+      expect(bPermissions).toHaveLength(0); // isolated
+
+      // Attempt to read it from Tenant A context
+      const aPermissions = await db.withTenant(tenantA, async (tx) => {
+        return tx.userPermission.findMany();
+      });
+      expect(aPermissions).toHaveLength(1);
+      expect(aPermissions[0].userId).toBe(userA);
+
+      // Attempt to read it without context (should be empty for app_user because of RLS)
+      const noContextPermissions = await db.userPermission.findMany();
+      expect(noContextPermissions).toHaveLength(0);
     });
   });
 });
