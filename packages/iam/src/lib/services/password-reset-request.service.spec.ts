@@ -21,10 +21,12 @@ describe('PasswordResetRequestService', () => {
     limiter = {
       consumeIp: jest.fn().mockResolvedValue(true),
       reserveEmail: jest.fn().mockResolvedValue(true),
+      consumeConfirmAttempt: jest.fn().mockResolvedValue(true),
     };
     repository = {
       findTarget: jest.fn(),
       createResetToken: jest.fn(),
+      consumeResetToken: jest.fn(),
     };
     queue = {
       enqueue: jest.fn().mockResolvedValue(undefined),

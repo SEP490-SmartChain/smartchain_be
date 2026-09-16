@@ -6,6 +6,8 @@ import { ApplicationError } from '@smartchain/shared';
 import { PasswordResetCrypto } from '../adapters/password-reset-crypto';
 import { passwordResetUnavailable } from '../domain/password-reset.errors';
 import type {
+  ConsumeResetTokenInput,
+  ConsumeResetTokenResult,
   ResetOwner,
   ResetTokenInput,
   ResetTokenResult,
@@ -120,6 +122,89 @@ export class PrismaPasswordResetRepository extends PasswordResetRepository {
         });
 
         return { outcome: 'created', email: user.email };
+      });
+    } catch (err) {
+      throw wrapPrismaError(err);
+    }
+  }
+
+  override async consumeResetToken(
+    input: ConsumeResetTokenInput,
+  ): Promise<ConsumeResetTokenResult> {
+    const { tokenHash, newPasswordHash, now } = input;
+    try {
+      const found = await this.db.$transaction(async (tx) => {
+        // Pre-authentication token discovery, mirroring app.login_email lookup.
+        await tx.$executeRaw`SELECT set_config('app.reset_token_hash', ${tokenHash}, true)`;
+        return tx.userToken.findFirst({
+          where: { tokenHash, type: 'PASSWORD_RESET' },
+          select: { id: true, userId: true, tenantId: true },
+        });
+      });
+      if (!found) {
+        return { outcome: 'invalid' };
+      }
+
+      return await this.db.withTenant(found.tenantId, async (tx) => {
+        const claimed = await tx.userToken.updateMany({
+          where: {
+            id: found.id,
+            tenantId: found.tenantId,
+            usedAt: null,
+            expiresAt: { gt: now },
+          },
+          data: { usedAt: now },
+        });
+        if (claimed.count !== 1) {
+          return { outcome: 'invalid' };
+        }
+
+        const user = await tx.user.findFirst({
+          where: {
+            id: found.userId,
+            tenantId: found.tenantId,
+            deletedAt: null,
+          },
+          select: {
+            status: true,
+            tenant: { select: { status: true, deletedAt: true } },
+          },
+        });
+
+        if (
+          !user ||
+          user.status !== 'ACTIVE' ||
+          user.tenant.status !== 'ACTIVE' ||
+          user.tenant.deletedAt !== null
+        ) {
+          return { outcome: 'invalid' };
+        }
+
+        await tx.user.update({
+          where: { id: found.userId },
+          data: { passwordHash: newPasswordHash },
+        });
+
+        await tx.userToken.updateMany({
+          where: {
+            userId: found.userId,
+            tenantId: found.tenantId,
+            type: 'PASSWORD_RESET',
+            usedAt: null,
+          },
+          data: { usedAt: now },
+        });
+
+        await tx.refreshToken.updateMany({
+          where: {
+            userId: found.userId,
+            tenantId: found.tenantId,
+            revokedAt: null,
+          },
+          data: { revokedAt: now },
+        });
+
+        return { outcome: 'confirmed' };
       });
     } catch (err) {
       throw wrapPrismaError(err);

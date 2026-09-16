@@ -59,6 +59,44 @@ describe('RedisPasswordResetRateLimiter', () => {
     });
   });
 
+  describe('consumeConfirmAttempt', () => {
+    it('should return true when redis returns 1', async () => {
+      (mockRedis.eval as jest.Mock).mockResolvedValue(1);
+
+      const allowed = await limiter.consumeConfirmAttempt('ip-digest-123');
+      expect(allowed).toBe(true);
+      expect(mockRedis.eval).toHaveBeenCalledWith(
+        expect.stringContaining('INCR'),
+        1,
+        'iam:password-reset:confirm-ip:ip-digest-123',
+        900,
+        20,
+      );
+    });
+
+    it('should return false when redis returns 0', async () => {
+      (mockRedis.eval as jest.Mock).mockResolvedValue(0);
+
+      const allowed = await limiter.consumeConfirmAttempt('ip-digest-123');
+      expect(allowed).toBe(false);
+    });
+
+    it('should throw passwordResetUnavailable when redis eval throws error', async () => {
+      (mockRedis.eval as jest.Mock).mockRejectedValue(
+        new Error('Connection lost'),
+      );
+
+      await expect(
+        limiter.consumeConfirmAttempt('ip-digest-123'),
+      ).rejects.toThrow(
+        expect.objectContaining({
+          code: 'AUTH.PASSWORD_RESET_UNAVAILABLE',
+          retryable: true,
+        }),
+      );
+    });
+  });
+
   describe('reserveEmail', () => {
     it('should return true when redis returns 1', async () => {
       (mockRedis.eval as jest.Mock).mockResolvedValue(1);

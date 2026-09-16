@@ -52,6 +52,7 @@ describe('PasswordResetProcessor', () => {
     repository = {
       findTarget: jest.fn(),
       createResetToken: jest.fn(),
+      consumeResetToken: jest.fn(),
     };
     mailer = { send: jest.fn().mockResolvedValue(undefined) };
     crypto = new PasswordResetCrypto({

@@ -39,6 +39,7 @@ import { StaffAccountRepository } from './repositories/staff-account.repository'
 import { TenantManagementRepository } from './repositories/tenant-management.repository';
 import { EmailVerificationService } from './services/email-verification.service';
 import { IamService } from './services/iam.service';
+import { PasswordResetConfirmService } from './services/password-reset-confirm.service';
 import { PasswordResetRequestService } from './services/password-reset-request.service';
 import { RegistrationService } from './services/registration.service';
 import { StaffAccountService } from './services/staff-account.service';
@@ -60,6 +61,7 @@ import { TenantManagementService } from './services/tenant-management.service';
     RegistrationService,
     EmailVerificationService,
     PasswordResetRequestService,
+    PasswordResetConfirmService,
     AuthClock,
     AuthTokens,
     PasswordHasher,
@@ -112,6 +114,7 @@ import { TenantManagementService } from './services/tenant-management.service';
     RegistrationService,
     EmailVerificationService,
     PasswordResetRequestService,
+    PasswordResetConfirmService,
     TenantManagementService,
     AuthGuard,
     OtpStore,

@@ -57,7 +57,10 @@
     "emailSendFailed": "Gửi email xác thực thất bại. Vui lòng thử lại sau.",
     "passwordResetRequested": "Nếu email thuộc tài khoản đủ điều kiện, bạn sẽ nhận được liên kết đặt lại mật khẩu.",
     "passwordResetRateLimited": "Bạn gửi quá nhiều yêu cầu. Vui lòng thử lại sau.",
-    "passwordResetUnavailable": "Chưa thể tiếp nhận yêu cầu. Vui lòng thử lại sau 60 giây."
+    "passwordResetUnavailable": "Chưa thể tiếp nhận yêu cầu. Vui lòng thử lại sau 60 giây.",
+    "passwordResetConfirmed": "Đặt lại mật khẩu thành công. Vui lòng đăng nhập lại.",
+    "passwordResetTokenInvalid": "Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.",
+    "passwordResetTokenFormat": "Liên kết đặt lại mật khẩu không hợp lệ."
   },
   "platform": {
     "tenantNotFound": "Không tìm thấy doanh nghiệp (tenant).",

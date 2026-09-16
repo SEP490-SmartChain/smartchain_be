@@ -23,3 +23,12 @@ export function passwordResetUnavailable(cause?: unknown): ApplicationError {
     cause,
   });
 }
+
+export function passwordResetTokenInvalid(): ApplicationError {
+  return new ApplicationError({
+    category: 'VALIDATION',
+    code: 'AUTH.PASSWORD_RESET_TOKEN_INVALID',
+    message: 'This password reset link is invalid or has expired.',
+    messageKey: 'auth.passwordResetTokenInvalid',
+  });
+}

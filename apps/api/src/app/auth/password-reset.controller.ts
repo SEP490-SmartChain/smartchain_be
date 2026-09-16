@@ -4,6 +4,9 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 
 import {
+  ConfirmPasswordResetDto,
+  ConfirmPasswordResetResponseData,
+  PasswordResetConfirmService,
   PasswordResetRequestService,
   PublicRoute,
   RequestPasswordResetDto,
@@ -26,6 +29,7 @@ import { verifyAuthOrigin } from './verify-auth-origin';
 export class PasswordResetController {
   constructor(
     private readonly service: PasswordResetRequestService,
+    private readonly confirmService: PasswordResetConfirmService,
     private readonly config: ConfigService,
   ) {}
 
@@ -54,6 +58,36 @@ export class PasswordResetController {
     const peerIp = request.ip || request.socket.remoteAddress || '127.0.0.1';
 
     return this.service.requestPasswordReset(input, {
+      requestId,
+      peerIp,
+    });
+  }
+
+  @PublicRoute()
+  @Post('password-reset-confirmations')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Confirm password reset',
+    description:
+      'Consumes a one-time password reset token and sets a new password for the owning account.',
+  })
+  @ApiOkEnvelope(ConfirmPasswordResetResponseData)
+  async confirmPasswordReset(
+    @Body() input: ConfirmPasswordResetDto,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<ConfirmPasswordResetResponseData> {
+    verifyAuthOrigin(
+      request,
+      this.config.getOrThrow<string>('AUTH_WEB_ORIGIN'),
+    );
+    response.setHeader('Cache-Control', 'no-store');
+
+    const requestId = getRequestId(request);
+
+    const peerIp = request.ip || request.socket.remoteAddress || '127.0.0.1';
+
+    return this.confirmService.confirmPasswordReset(input, {
       requestId,
       peerIp,
     });

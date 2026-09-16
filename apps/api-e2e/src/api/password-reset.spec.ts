@@ -3,7 +3,7 @@ import * as net from 'node:net';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 import { fork, ChildProcess } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import axios, { AxiosError } from 'axios';
 import { PrismaClient } from '@prisma/client';
 
@@ -105,6 +105,7 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
     );
     const hasEnvironment = Boolean(
       process.env['DATABASE_URL'] &&
+        process.env['DIRECT_DATABASE_URL'] &&
         process.env['REDIS_URL'] &&
         fs.existsSync(workerDistPath),
     );
@@ -114,8 +115,11 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
     itWithEnv(
       'dispatches email to active tenant and verifies password hash and sessions remain unchanged',
       async () => {
+        // Seeding/assertions bypass RLS via the owner connection, matching the
+        // integration spec pattern; only the HTTP call under test goes through
+        // the app_user-scoped API using the withTenant flow.
         const prisma = new PrismaClient({
-          datasources: { db: { url: process.env['DATABASE_URL'] } },
+          datasources: { db: { url: process.env['DIRECT_DATABASE_URL'] } },
         });
 
         const tenantId = randomUUID();
@@ -173,6 +177,9 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
         });
 
         const smtpServer = net.createServer((socket) => {
+          // The SMTP client may reset the connection right after QUIT; without
+          // this handler, that benign close crashes the whole test process.
+          socket.on('error', () => undefined);
           socket.setEncoding('utf8');
           socket.write('220 127.0.0.1 ESMTP TestSmtp\r\n');
           let inData = false;
@@ -207,6 +214,7 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
           });
         });
 
+        smtpServer.on('error', () => undefined);
         const smtpPort = await new Promise<number>((resolve) => {
           smtpServer.listen(0, '127.0.0.1', () => {
             const addr = smtpServer.address() as net.AddressInfo;
@@ -295,6 +303,219 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
         }
       },
       25_000,
+    );
+  });
+});
+
+describe('POST /api/v1/auth/password-reset-confirmations (E2E)', () => {
+  const endpoint = '/api/v1/auth/password-reset-confirmations';
+  const validNewPassword = 'NewPassw0rd!';
+
+  it('returns 400 when the request body is malformed', async () => {
+    try {
+      await axios.post(
+        endpoint,
+        { token: 'too-short' },
+        {
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: validOrigin,
+          },
+        },
+      );
+      fail('Expected 400 error');
+    } catch (err) {
+      const error = err as AxiosError<PasswordResetEnvelope>;
+      expect(error.response?.status).toBe(400);
+      expect(error.response?.data).toMatchObject({
+        success: false,
+        error: { code: 'VALIDATION.INVALID_REQUEST' },
+      });
+    }
+  });
+
+  it('returns 403 when origin header is not allowed', async () => {
+    try {
+      await axios.post(
+        endpoint,
+        { token: `${randomUUID()}.mac-value`, newPassword: validNewPassword },
+        {
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: 'https://evil.unauthorized-origin.com',
+          },
+        },
+      );
+      fail('Expected 403 error');
+    } catch (err) {
+      const error = err as AxiosError<PasswordResetEnvelope>;
+      expect(error.response?.status).toBe(403);
+    }
+  });
+
+  it('returns AUTH.PASSWORD_RESET_TOKEN_INVALID for an unknown token', async () => {
+    try {
+      await axios.post(
+        endpoint,
+        { token: `${randomUUID()}.unknown-mac`, newPassword: validNewPassword },
+        {
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: validOrigin,
+          },
+        },
+      );
+      fail('Expected 400 error');
+    } catch (err) {
+      const error = err as AxiosError<PasswordResetEnvelope>;
+      expect(error.response?.status).toBe(400);
+      expect(error.response?.data).toMatchObject({
+        success: false,
+        error: { code: 'AUTH.PASSWORD_RESET_TOKEN_INVALID' },
+      });
+    }
+  });
+
+  describe('Scenario: consumes a valid token end-to-end', () => {
+    const hasEnvironment = Boolean(process.env['DATABASE_URL']);
+    const itWithEnv = hasEnvironment ? it : it.skip;
+
+    itWithEnv(
+      'updates the password, invalidates other tokens and revokes sessions; rejects replay',
+      async () => {
+        // Seeding/assertions bypass RLS via the owner connection, matching the
+        // integration spec pattern; only the HTTP call under test goes through
+        // the app_user-scoped API using the withTenant flow.
+        const prisma = new PrismaClient({
+          datasources: { db: { url: process.env['DIRECT_DATABASE_URL'] } },
+        });
+
+        const tenantId = randomUUID();
+        const userId = randomUUID();
+        const email = `confirm-e2e-${userId.slice(0, 8)}@smartchain.vn`;
+        const rawToken = `${randomUUID()}.e2e-mac-value`;
+        const tokenHash = createHash('sha256').update(rawToken).digest('hex');
+        const otherTokenHash = createHash('sha256')
+          .update(`${randomUUID()}.other-mac-value`)
+          .digest('hex');
+        const primaryTokenId = randomUUID();
+        const otherTokenId = randomUUID();
+        const sessionId = randomUUID();
+
+        try {
+          await prisma.tenant.create({
+            data: {
+              id: tenantId,
+              name: 'E2E Confirm Tenant',
+              slug: `e2e-confirm-${tenantId.slice(0, 8)}`,
+              status: 'ACTIVE',
+            },
+          });
+          await prisma.user.create({
+            data: {
+              id: userId,
+              tenantId,
+              email,
+              passwordHash: 'old-password-hash',
+              fullName: 'E2E Confirm User',
+              status: 'ACTIVE',
+            },
+          });
+          await prisma.refreshToken.create({
+            data: {
+              id: sessionId,
+              tokenHash: sessionId,
+              userId,
+              tenantId,
+              expiresAt: new Date(Date.now() + 86_400_000),
+            },
+          });
+          await prisma.userToken.create({
+            data: {
+              id: primaryTokenId,
+              tenantId,
+              userId,
+              type: 'PASSWORD_RESET',
+              tokenHash,
+              expiresAt: new Date(Date.now() + 900_000),
+            },
+          });
+          await prisma.userToken.create({
+            data: {
+              id: otherTokenId,
+              tenantId,
+              userId,
+              type: 'PASSWORD_RESET',
+              tokenHash: otherTokenHash,
+              expiresAt: new Date(Date.now() + 900_000),
+            },
+          });
+
+          const res = await axios.post<PasswordResetEnvelope>(
+            endpoint,
+            { token: rawToken, newPassword: validNewPassword },
+            {
+              headers: {
+                'Content-Type': 'application/json',
+                Origin: validOrigin,
+              },
+            },
+          );
+          expect(res.status).toBe(200);
+          expect(res.data).toMatchObject({
+            success: true,
+            data: { messageKey: 'auth.passwordResetConfirmed' },
+          });
+
+          const userAfter = await prisma.user.findUniqueOrThrow({
+            where: { id: userId },
+          });
+          expect(userAfter.passwordHash).not.toBe('old-password-hash');
+
+          const primaryAfter = await prisma.userToken.findUniqueOrThrow({
+            where: { id: primaryTokenId },
+          });
+          expect(primaryAfter.usedAt).not.toBeNull();
+
+          const otherAfter = await prisma.userToken.findUniqueOrThrow({
+            where: { id: otherTokenId },
+          });
+          expect(otherAfter.usedAt).not.toBeNull();
+
+          const sessionAfter = await prisma.refreshToken.findUniqueOrThrow({
+            where: { id: sessionId },
+          });
+          expect(sessionAfter.revokedAt).not.toBeNull();
+
+          try {
+            await axios.post(
+              endpoint,
+              { token: rawToken, newPassword: validNewPassword },
+              {
+                headers: {
+                  'Content-Type': 'application/json',
+                  Origin: validOrigin,
+                },
+              },
+            );
+            fail('Expected replay of an already-used token to be rejected');
+          } catch (err) {
+            const error = err as AxiosError<PasswordResetEnvelope>;
+            expect(error.response?.status).toBe(400);
+            expect(error.response?.data).toMatchObject({
+              success: false,
+              error: { code: 'AUTH.PASSWORD_RESET_TOKEN_INVALID' },
+            });
+          }
+        } finally {
+          await prisma.userToken.deleteMany({ where: { tenantId } });
+          await prisma.refreshToken.deleteMany({ where: { tenantId } });
+          await prisma.user.deleteMany({ where: { id: userId } });
+          await prisma.tenant.deleteMany({ where: { id: tenantId } });
+          await prisma.$disconnect();
+        }
+      },
+      15_000,
     );
   });
 });

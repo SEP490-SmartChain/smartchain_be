@@ -40,3 +40,27 @@ export type ResetTokenResult =
 export const PASSWORD_RESET_QUEUE = 'password-reset';
 export const PASSWORD_RESET_JOB = 'send-password-reset-link';
 export const PASSWORD_RESET_TTL_SECONDS = 900;
+
+export interface ResetConfirmInput {
+  readonly token: string;
+  readonly newPassword: string;
+}
+
+export interface ResetConfirmContext {
+  readonly requestId: string;
+  readonly peerIp: string;
+}
+
+export interface ResetConfirmResult {
+  readonly messageKey: 'auth.passwordResetConfirmed';
+}
+
+export interface ConsumeResetTokenInput {
+  readonly tokenHash: string;
+  readonly newPasswordHash: string;
+  readonly now: Date;
+}
+
+export type ConsumeResetTokenResult =
+  | { readonly outcome: 'confirmed' }
+  | { readonly outcome: 'invalid' };

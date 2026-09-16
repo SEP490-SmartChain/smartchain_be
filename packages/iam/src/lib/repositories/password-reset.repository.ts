@@ -1,4 +1,6 @@
 import type {
+  ConsumeResetTokenInput,
+  ConsumeResetTokenResult,
   ResetOwner,
   ResetTokenInput,
   ResetTokenResult,
@@ -17,4 +19,14 @@ export abstract class PasswordResetRepository {
    * delivery is suppressed. Idempotent on retry via the delivery id.
    */
   abstract createResetToken(input: ResetTokenInput): Promise<ResetTokenResult>;
+
+  /**
+   * Pre-authentication token lookup and consumption: resolves the owning tenant
+   * from the token hash, atomically claims the token (single use), re-checks
+   * account eligibility, sets the new password hash, invalidates other
+   * outstanding reset tokens and revokes all active sessions for the user.
+   */
+  abstract consumeResetToken(
+    input: ConsumeResetTokenInput,
+  ): Promise<ConsumeResetTokenResult>;
 }

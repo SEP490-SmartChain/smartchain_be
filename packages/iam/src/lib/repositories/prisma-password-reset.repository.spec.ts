@@ -16,8 +16,14 @@ describe('PrismaPasswordResetRepository', () => {
   let crypto: PasswordResetCrypto;
   let tx: {
     $executeRaw: jest.Mock;
-    user: { findMany: jest.Mock; findFirst: jest.Mock };
-    userToken: { findUnique: jest.Mock; create: jest.Mock };
+    user: { findMany: jest.Mock; findFirst: jest.Mock; update: jest.Mock };
+    userToken: {
+      findUnique: jest.Mock;
+      findFirst: jest.Mock;
+      create: jest.Mock;
+      updateMany: jest.Mock;
+    };
+    refreshToken: { updateMany: jest.Mock };
   };
   let db: jest.Mocked<Pick<PrismaService, '$transaction' | 'withTenant'>>;
   let repo: PrismaPasswordResetRepository;
@@ -29,11 +35,18 @@ describe('PrismaPasswordResetRepository', () => {
     });
     tx = {
       $executeRaw: jest.fn(),
-      user: { findMany: jest.fn(), findFirst: jest.fn() },
+      user: {
+        findMany: jest.fn(),
+        findFirst: jest.fn(),
+        update: jest.fn(),
+      },
       userToken: {
         findUnique: jest.fn().mockResolvedValue(null),
+        findFirst: jest.fn(),
         create: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
+      refreshToken: { updateMany: jest.fn() },
     };
     db = {
       $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
@@ -137,6 +150,102 @@ describe('PrismaPasswordResetRepository', () => {
       await expect(repo.createResetToken(input())).resolves.toEqual({
         outcome: 'suppressed',
       });
+    });
+  });
+
+  describe('consumeResetToken', () => {
+    const tokenHash = 'b'.repeat(64);
+    const newPasswordHash = '$argon2id$new-hash';
+    const now = new Date('2026-09-16T10:00:00.000Z');
+
+    function input(): Parameters<typeof repo.consumeResetToken>[0] {
+      return { tokenHash, newPasswordHash, now };
+    }
+
+    it('returns invalid when no token matches the pre-auth lookup', async () => {
+      tx.userToken.findFirst.mockResolvedValue(null);
+
+      await expect(repo.consumeResetToken(input())).resolves.toEqual({
+        outcome: 'invalid',
+      });
+      expect(db.withTenant).not.toHaveBeenCalled();
+    });
+
+    it('confirms, updates the password, invalidates other tokens and revokes sessions for an eligible account', async () => {
+      tx.userToken.findFirst.mockResolvedValue({
+        id: deliveryId,
+        userId,
+        tenantId,
+      });
+      tx.userToken.updateMany.mockResolvedValue({ count: 1 });
+      tx.user.findFirst.mockResolvedValue({
+        status: 'ACTIVE',
+        tenant: { status: 'ACTIVE', deletedAt: null },
+      });
+
+      await expect(repo.consumeResetToken(input())).resolves.toEqual({
+        outcome: 'confirmed',
+      });
+
+      expect(db.withTenant).toHaveBeenCalledWith(
+        tenantId,
+        expect.any(Function),
+      );
+      expect(tx.userToken.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: deliveryId,
+          tenantId,
+          usedAt: null,
+          expiresAt: { gt: now },
+        },
+        data: { usedAt: now },
+      });
+      expect(tx.user.update).toHaveBeenCalledWith({
+        where: { id: userId },
+        data: { passwordHash: newPasswordHash },
+      });
+      expect(tx.userToken.updateMany).toHaveBeenCalledWith({
+        where: { userId, tenantId, type: 'PASSWORD_RESET', usedAt: null },
+        data: { usedAt: now },
+      });
+      expect(tx.refreshToken.updateMany).toHaveBeenCalledWith({
+        where: { userId, tenantId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+    });
+
+    it('returns invalid when the token was already consumed concurrently', async () => {
+      tx.userToken.findFirst.mockResolvedValue({
+        id: deliveryId,
+        userId,
+        tenantId,
+      });
+      tx.userToken.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(repo.consumeResetToken(input())).resolves.toEqual({
+        outcome: 'invalid',
+      });
+      expect(tx.user.update).not.toHaveBeenCalled();
+      expect(tx.refreshToken.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('returns invalid without updating the password when the account is no longer active', async () => {
+      tx.userToken.findFirst.mockResolvedValue({
+        id: deliveryId,
+        userId,
+        tenantId,
+      });
+      tx.userToken.updateMany.mockResolvedValueOnce({ count: 1 });
+      tx.user.findFirst.mockResolvedValue({
+        status: 'LOCKED',
+        tenant: { status: 'ACTIVE', deletedAt: null },
+      });
+
+      await expect(repo.consumeResetToken(input())).resolves.toEqual({
+        outcome: 'invalid',
+      });
+      expect(tx.user.update).not.toHaveBeenCalled();
+      expect(tx.refreshToken.updateMany).not.toHaveBeenCalled();
     });
   });
 });

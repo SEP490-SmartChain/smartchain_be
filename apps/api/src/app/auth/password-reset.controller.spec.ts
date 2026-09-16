@@ -9,9 +9,12 @@ import { Test } from '@nestjs/testing';
 import {
   AuthGuard,
   IamService,
+  PasswordResetConfirmService,
   PasswordResetRequestService,
   passwordResetRateLimited,
+  passwordResetTokenInvalid,
   passwordResetUnavailable,
+  type ResetConfirmResult,
   type ResetRequestResult,
 } from '@smartchain/iam';
 
@@ -30,8 +33,16 @@ const mockPasswordResetService = {
   requestPasswordReset: jest.fn(),
 };
 
+const mockPasswordResetConfirmService = {
+  confirmPasswordReset: jest.fn(),
+};
+
 const successResponse: ResetRequestResult = {
   messageKey: 'auth.passwordResetRequested',
+};
+
+const confirmSuccessResponse: ResetConfirmResult = {
+  messageKey: 'auth.passwordResetConfirmed',
 };
 
 describe('PasswordResetController HTTP contract', () => {
@@ -57,6 +68,10 @@ describe('PasswordResetController HTTP contract', () => {
         {
           provide: PasswordResetRequestService,
           useValue: mockPasswordResetService,
+        },
+        {
+          provide: PasswordResetConfirmService,
+          useValue: mockPasswordResetConfirmService,
         },
         {
           provide: ConfigService,
@@ -91,6 +106,9 @@ describe('PasswordResetController HTTP contract', () => {
     jest.resetAllMocks();
     mockPasswordResetService.requestPasswordReset.mockResolvedValue(
       successResponse,
+    );
+    mockPasswordResetConfirmService.confirmPasswordReset.mockResolvedValue(
+      confirmSuccessResponse,
     );
   });
 
@@ -273,6 +291,97 @@ describe('PasswordResetController HTTP contract', () => {
       error: {
         code: 'AUTH.PASSWORD_RESET_UNAVAILABLE',
       },
+    });
+  });
+
+  describe('POST /v1/auth/password-reset-confirmations', () => {
+    const postConfirm = (body: unknown, headers: Record<string, string> = {}) =>
+      fetch(`${baseUrl}/v1/auth/password-reset-confirmations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+      });
+
+    const validConfirmBody = {
+      token: 'delivery-id-0123456789.mac-value-abcdef',
+      newPassword: 'NewPassw0rd!',
+    };
+
+    it('is public, returns 200 with envelope and sets Cache-Control: no-store', async () => {
+      const response = await postConfirm(validConfirmBody);
+      const body = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toContain('no-store');
+      expect(body).toMatchObject({
+        success: true,
+        data: { messageKey: 'auth.passwordResetConfirmed' },
+      });
+      expect(
+        mockPasswordResetConfirmService.confirmPasswordReset,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          token: validConfirmBody.token,
+          newPassword: validConfirmBody.newPassword,
+        }),
+        expect.objectContaining({
+          requestId: expect.any(String),
+          peerIp: expect.any(String),
+        }),
+      );
+    });
+
+    it('returns 400 when token is missing', async () => {
+      const response = await postConfirm({ newPassword: 'NewPassw0rd!' });
+      expect(response.status).toBe(400);
+      expect(
+        mockPasswordResetConfirmService.confirmPasswordReset,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('returns 400 when the new password does not meet complexity rules', async () => {
+      const response = await postConfirm({
+        token: validConfirmBody.token,
+        newPassword: 'weak',
+      });
+      expect(response.status).toBe(400);
+      expect(
+        mockPasswordResetConfirmService.confirmPasswordReset,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('returns 403 when origin does not match allowed web origin', async () => {
+      const response = await postConfirm(validConfirmBody, {
+        origin: 'https://evil.hacker.com',
+      });
+      expect(response.status).toBe(403);
+      expect(
+        mockPasswordResetConfirmService.confirmPasswordReset,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('maps token invalid domain error to 400 without leaking the reason', async () => {
+      mockPasswordResetConfirmService.confirmPasswordReset.mockRejectedValue(
+        passwordResetTokenInvalid(),
+      );
+
+      const response = await postConfirm(validConfirmBody);
+      expect(response.status).toBe(400);
+
+      const body = await response.json();
+      expect(body).toMatchObject({
+        success: false,
+        error: { code: 'AUTH.PASSWORD_RESET_TOKEN_INVALID' },
+      });
+    });
+
+    it('maps rate limit domain error to 429', async () => {
+      mockPasswordResetConfirmService.confirmPasswordReset.mockRejectedValue(
+        passwordResetRateLimited(60),
+      );
+
+      const response = await postConfirm(validConfirmBody);
+      expect(response.status).toBe(429);
     });
   });
 });

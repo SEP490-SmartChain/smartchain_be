@@ -54,3 +54,31 @@ Acceptance scenarios:
 - If the account is unknown, deleted, locked, platform-only, belongs to a suspended tenant, or stops being eligible before the job runs, generic 200 is still returned and no email is sent.
 - Rate limiting: 20 req/15 min per IP (429), 1 req/60s cooldown per email, 5 req/1 hour per email (suppressed silently).
 - No plaintext token or email/IP digests stored in database or logs. Link passes deterministic token (`<deliveryId>.<mac>`) in URL fragment (`#token=...`). Token secret is configured via `PASSWORD_RESET_SECRET`.
+
+## Password Reset Confirmation Scope
+
+Implements the password reset confirmation endpoint (`POST /api/v1/auth/password-reset-confirmations`)
+that consumes the one-time link issued by SS-346 and sets a new password for tenant accounts.
+
+Acceptance scenarios:
+
+- Request accepts `{ "token": string, "newPassword": string }`. `newPassword` must satisfy the same
+  8–128 character, upper/lower/digit/special-character complexity rule as registration.
+- Origin verification and `Cache-Control: no-store` are applied identically to the request endpoint.
+- Rate limiting: a dedicated IP bucket (20 req/15 min) throttles confirmation attempts independently
+  of the request-flow limiters.
+- Token lookup is pre-authentication: `set_config('app.reset_token_hash', ...)` in a dedicated
+  transaction, matched against `user_tokens` by exact `token_hash` via the `password_reset_token_lookup`
+  RLS policy (migration `20260916000000_password_reset_token_lookup`). An already-used, expired, or
+  unknown token is indistinguishable at this stage — the row is simply not visible.
+- Once the owning tenant is known, an atomic conditional update (`usedAt: null` guard) claims the
+  token inside `withTenant`. A losing concurrent claim, or an account/tenant that is no longer
+  `ACTIVE`, both return the single generic `AUTH.PASSWORD_RESET_TOKEN_INVALID` (400) error — the
+  reason is never disclosed to the client.
+- On success: the user's `password_hash` is updated (Argon2id), every other outstanding
+  `PASSWORD_RESET` token for that user is marked used, and **all active `refresh_tokens` for the
+  user are revoked** (every other session/device is signed out). The response returns only
+  `{ "messageKey": "auth.passwordResetConfirmed" }` — the client is not auto-logged in and must
+  sign in again with the new password.
+- Platform account password recovery remains a separate story; this endpoint only resolves tenant
+  `users` (never `platform_users`).

@@ -43,6 +43,18 @@ Scope is strictly link dispatching: no password alteration, no session modificat
 - **Link & Token**: Token is issued using HMAC-SHA256 (`<deliveryId>.<mac>`) over canonical context with dedicated `PASSWORD_RESET_SECRET` (64 hex characters required). The token secret is passed in the URL fragment (`#token=...`) so it is not sent in HTTP referrers. TTL is 900 seconds (15 minutes).
 - **Worker & Delivery**: BullMQ queue `password-reset` processes `send-password-reset-link` jobs (single source of truth for delivery commands, `jobId = deliveryId`; no outbox events). The processor re-checks account eligibility, writes a hashed `UserToken` (`PASSWORD_RESET`, 900s) inside `withTenant`, and sends the email via `SmtpEmailTransport`. Retry, exponential backoff and de-duplication are handled by BullMQ (`attempts: 3`); an account that is no longer eligible when the job runs is skipped silently. There is no `PasswordResetDelivery` table or per-delivery status tracking.
 
+## Password Reset Confirmation
+
+`POST /api/v1/auth/password-reset-confirmations` consumes the one-time link and sets a new password.
+
+- **Request & Response**: `{ token, newPassword }`. Always returns `{ "success": true, "data": { "messageKey": "auth.passwordResetConfirmed" } }` on success, or the generic `AUTH.PASSWORD_RESET_TOKEN_INVALID` (400) error for any unknown/expired/used/ineligible token — no distinction is made to avoid an oracle. Origin header and `Cache-Control: no-store` match the request endpoint.
+- **Rate Limits**: a dedicated `PasswordResetRateLimiter.consumeConfirmAttempt` IP bucket (20 req/15 min), independent of the request-flow limiters.
+- **Token Lookup**: `PasswordResetRepository.consumeResetToken` resolves the owning tenant via a pre-authentication SELECT on `user_tokens` (RLS policy `password_reset_token_lookup`, transaction-local `app.reset_token_hash`), then atomically claims the token (`usedAt: null` conditional update) inside `withTenant`. No HMAC re-verification is needed — the `token_hash` lookup itself is the proof.
+- **On success**: updates `user.passwordHash` (Argon2id via the existing `PasswordHasher`), marks every other outstanding `PASSWORD_RESET` token for that user as used, and revokes all of that user's active `refresh_tokens` (signs out every other session/device). The client is not auto-logged in.
+- Platform account recovery is out of scope; only tenant `users` are resolved.
+
+See `docs/AUTH-SCOPE.md` for the full acceptance scenarios.
+
 ## Tenant Management & Super Admin Console (SS-354)
 
 `TenantManagementService` cung cấp các use-case quản trị dành cho Super Admin:
