@@ -50,6 +50,9 @@ const sampleCarrier: CarrierSummaryResponseDto = {
   endpointsCount: 2,
   servicesCount: 2,
   connectedTenantsCount: 10,
+  healthStatus: 'HEALTHY',
+  lastHealthCheckAt: null,
+  latencyMs: null,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
 };

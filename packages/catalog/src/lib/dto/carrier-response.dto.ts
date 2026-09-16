@@ -197,6 +197,28 @@ export class CarrierSummaryResponseDto {
   connectedTenantsCount!: number;
 
   @ApiProperty({
+    description: 'Current operational health status from Redis probe cache',
+    enum: ['HEALTHY', 'DEGRADED', 'DOWN', 'UNKNOWN', 'STALE'],
+    example: 'HEALTHY',
+  })
+  healthStatus!: 'HEALTHY' | 'DEGRADED' | 'DOWN' | 'UNKNOWN' | 'STALE';
+
+  @ApiPropertyOptional({
+    description: 'Timestamp of the most recent health check in ISO 8601',
+    format: 'date-time',
+    example: '2026-09-15T12:00:00.000Z',
+    nullable: true,
+  })
+  lastHealthCheckAt!: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Latency in milliseconds from recent health probe',
+    example: 45.2,
+    nullable: true,
+  })
+  latencyMs!: number | null;
+
+  @ApiProperty({
     description: 'Creation timestamp in ISO 8601',
     example: '2026-01-01T00:00:00.000Z',
   })

@@ -47,6 +47,7 @@ const sampleOverview: SystemDashboardOverviewResponseDto = {
   },
   users: {
     totalUsers: 150,
+    status: 'AVAILABLE',
   },
   carriers: {
     totalCarriers: 3,
@@ -54,6 +55,8 @@ const sampleOverview: SystemDashboardOverviewResponseDto = {
     activeEndpointsCount: 6,
     activeServicesCount: 6,
     totalConnectedTenants: 22,
+    status: 'AVAILABLE',
+    errorRatePercentage: 0.5,
   },
   health: {
     overallStatus: 'HEALTHY',
@@ -61,8 +64,31 @@ const sampleOverview: SystemDashboardOverviewResponseDto = {
       status: 'UP',
       latencyMs: 2.5,
     },
+    redis: {
+      status: 'UP',
+      latencyMs: 1.2,
+    },
+    queue: {
+      status: 'UP',
+      dlqCount: 0,
+      activeWorkersCount: 2,
+    },
     uptimeSeconds: 5432.1,
+    processUptimeSeconds: 5432.1,
+    sla30DayAvailabilityPercentage: 99.95,
+    warnings: [],
     checkedAt: '2026-09-15T12:00:00.000Z',
+  },
+  volume: {
+    dlqBacklog: 0,
+    throughputPerMinute: 24.5,
+    topTenants: [
+      {
+        tenantId: '00000000-0000-4000-8000-000000000010',
+        tenantName: 'Alpha Logistics',
+        orderVolume: 120,
+      },
+    ],
   },
   recentTenants: [
     {

@@ -139,6 +139,39 @@ BEGIN
         )
     $policy$;
   END IF;
+
+  IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'tenant_carrier_credentials') THEN
+    EXECUTE 'DROP POLICY IF EXISTS platform_admin_credential_read ON public.tenant_carrier_credentials';
+    EXECUTE $policy$
+      CREATE POLICY platform_admin_credential_read ON public.tenant_carrier_credentials
+        FOR SELECT
+        USING (
+          current_setting('app.is_platform_admin', true) = 'true'
+        )
+    $policy$;
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'job_executions') THEN
+    EXECUTE 'DROP POLICY IF EXISTS platform_admin_job_executions_read ON public.job_executions';
+    EXECUTE $policy$
+      CREATE POLICY platform_admin_job_executions_read ON public.job_executions
+        FOR SELECT
+        USING (
+          current_setting('app.is_platform_admin', true) = 'true'
+        )
+    $policy$;
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'dispatch_attempts') THEN
+    EXECUTE 'DROP POLICY IF EXISTS platform_admin_dispatch_attempts_read ON public.dispatch_attempts';
+    EXECUTE $policy$
+      CREATE POLICY platform_admin_dispatch_attempts_read ON public.dispatch_attempts
+        FOR SELECT
+        USING (
+          current_setting('app.is_platform_admin', true) = 'true'
+        )
+    $policy$;
+  END IF;
 END
 $$;
 

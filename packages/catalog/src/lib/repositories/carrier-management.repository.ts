@@ -1,7 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional, type OnModuleDestroy } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '@smartchain/db';
 import type { CursorPaginatedData } from '@smartchain/shared';
+import Redis from 'ioredis';
 
 import type { CarrierListQueryDto } from '../dto/carrier-query.dto';
 import type {
@@ -9,9 +11,141 @@ import type {
   CarrierSummaryResponseDto,
 } from '../dto/carrier-response.dto';
 
+interface CarrierHealthInfo {
+  healthStatus: 'HEALTHY' | 'DEGRADED' | 'DOWN' | 'UNKNOWN' | 'STALE';
+  lastHealthCheckAt: string | null;
+  latencyMs: number | null;
+}
+
+const STALE_HEALTH_THRESHOLD_MS = 5 * 60 * 1000; // 5 minutes
+
 @Injectable()
-export class CarrierManagementRepository {
-  constructor(private readonly prisma: PrismaService) {}
+export class CarrierManagementRepository implements OnModuleDestroy {
+  private readonly redis: Redis | null = null;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly configService?: ConfigService,
+  ) {
+    const redisUrl = this.configService?.get<string>('REDIS_URL');
+    if (redisUrl) {
+      try {
+        this.redis = new Redis(redisUrl, {
+          lazyConnect: true,
+          maxRetriesPerRequest: 1,
+          enableReadyCheck: false,
+          connectTimeout: 2000,
+        });
+      } catch {
+        this.redis = null;
+      }
+    }
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    if (this.redis) {
+      try {
+        await this.redis.quit();
+      } catch {
+        // Ignored on teardown
+      }
+    }
+  }
+
+  private parseCarrierHealth(rawData: string | null): CarrierHealthInfo {
+    if (!rawData) {
+      return {
+        healthStatus: 'UNKNOWN',
+        lastHealthCheckAt: null,
+        latencyMs: null,
+      };
+    }
+
+    try {
+      const parsed = JSON.parse(rawData) as {
+        status?: 'HEALTHY' | 'DEGRADED' | 'DOWN';
+        lastCheck?: string;
+        latencyMs?: number;
+      };
+
+      const lastHealthCheckAt = parsed.lastCheck ?? null;
+      const latencyMs =
+        typeof parsed.latencyMs === 'number' ? parsed.latencyMs : null;
+
+      let healthStatus: 'HEALTHY' | 'DEGRADED' | 'DOWN' | 'UNKNOWN' | 'STALE' =
+        parsed.status && ['HEALTHY', 'DEGRADED', 'DOWN'].includes(parsed.status)
+          ? parsed.status
+          : 'UNKNOWN';
+
+      if (lastHealthCheckAt) {
+        const lastCheckTime = new Date(lastHealthCheckAt).getTime();
+        if (
+          Number.isFinite(lastCheckTime) &&
+          Date.now() - lastCheckTime > STALE_HEALTH_THRESHOLD_MS
+        ) {
+          healthStatus = 'STALE';
+        }
+      }
+
+      return {
+        healthStatus,
+        lastHealthCheckAt,
+        latencyMs,
+      };
+    } catch {
+      return {
+        healthStatus: 'UNKNOWN',
+        lastHealthCheckAt: null,
+        latencyMs: null,
+      };
+    }
+  }
+
+  private async batchGetCarrierHealth(
+    carrierCodes: string[],
+  ): Promise<Map<string, CarrierHealthInfo>> {
+    const result = new Map<string, CarrierHealthInfo>();
+    if (carrierCodes.length === 0) return result;
+
+    if (!this.redis) {
+      for (const code of carrierCodes) {
+        result.set(code, this.parseCarrierHealth(null));
+      }
+      return result;
+    }
+
+    try {
+      const keys = carrierCodes.map(
+        (code) => `carrier:health:${code.toLowerCase()}`,
+      );
+      const rawValues = await this.redis.mget(...keys);
+      carrierCodes.forEach((code, idx) => {
+        result.set(code, this.parseCarrierHealth(rawValues[idx] ?? null));
+      });
+      return result;
+    } catch {
+      for (const code of carrierCodes) {
+        result.set(code, this.parseCarrierHealth(null));
+      }
+      return result;
+    }
+  }
+
+  private async getCarrierHealth(
+    carrierCode: string,
+  ): Promise<CarrierHealthInfo> {
+    if (!this.redis) {
+      return this.parseCarrierHealth(null);
+    }
+    try {
+      const raw = await this.redis.get(
+        `carrier:health:${carrierCode.toLowerCase()}`,
+      );
+      return this.parseCarrierHealth(raw);
+    } catch {
+      return this.parseCarrierHealth(null);
+    }
+  }
 
   async findPaginatedCarriers(
     query: CarrierListQueryDto,
@@ -38,13 +172,12 @@ export class CarrierManagementRepository {
       where,
       take: query.limit + 1,
       ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      orderBy: [{ isActive: 'desc' }, { name: 'asc' }, { id: 'asc' }],
       include: {
         _count: {
           select: {
             endpoints: { where: { deletedAt: null } },
             services: { where: { deletedAt: null } },
-            credentials: { where: { deletedAt: null } },
           },
         },
       },
@@ -55,19 +188,55 @@ export class CarrierManagementRepository {
     const lastItem = items[items.length - 1];
     const nextCursor = hasMore && lastItem ? lastItem.id : null;
 
+    const carrierIds = items.map((c) => c.id);
+    const connectedMap = new Map<string, number>();
+
+    if (carrierIds.length > 0) {
+      try {
+        const credentials = await this.prisma.withPlatformAdmin(async (tx) => {
+          return tx.tenantCarrierCredential.groupBy({
+            by: ['carrierId', 'tenantId'],
+            where: {
+              carrierId: { in: carrierIds },
+              status: 'CONNECTED',
+              deletedAt: null,
+            },
+          });
+        });
+
+        for (const row of credentials) {
+          connectedMap.set(
+            row.carrierId,
+            (connectedMap.get(row.carrierId) ?? 0) + 1,
+          );
+        }
+      } catch {
+        // Fallback to 0 if query fails under edge condition
+      }
+    }
+
+    const carrierCodes = items.map((c) => c.code);
+    const healthMap = await this.batchGetCarrierHealth(carrierCodes);
+
     return {
-      items: items.map((c) => ({
-        id: c.id,
-        code: c.code,
-        name: c.name,
-        logoUrl: c.logoUrl,
-        isActive: c.isActive,
-        endpointsCount: c._count.endpoints,
-        servicesCount: c._count.services,
-        connectedTenantsCount: c._count.credentials,
-        createdAt: c.createdAt.toISOString(),
-        updatedAt: c.updatedAt.toISOString(),
-      })),
+      items: items.map((c) => {
+        const health = healthMap.get(c.code) ?? this.parseCarrierHealth(null);
+        return {
+          id: c.id,
+          code: c.code,
+          name: c.name,
+          logoUrl: c.logoUrl,
+          isActive: c.isActive,
+          endpointsCount: c._count.endpoints,
+          servicesCount: c._count.services,
+          connectedTenantsCount: connectedMap.get(c.id) ?? 0,
+          healthStatus: health.healthStatus,
+          lastHealthCheckAt: health.lastHealthCheckAt,
+          latencyMs: health.latencyMs,
+          createdAt: c.createdAt.toISOString(),
+          updatedAt: c.updatedAt.toISOString(),
+        };
+      }),
       pagination: {
         limit: query.limit,
         hasNext: hasMore,
@@ -84,7 +253,6 @@ export class CarrierManagementRepository {
           select: {
             endpoints: { where: { deletedAt: null } },
             services: { where: { deletedAt: null } },
-            credentials: { where: { deletedAt: null } },
           },
         },
         endpoints: {
@@ -102,6 +270,25 @@ export class CarrierManagementRepository {
       return null;
     }
 
+    let connectedTenantsCount = 0;
+    try {
+      const groups = await this.prisma.withPlatformAdmin(async (tx) => {
+        return tx.tenantCarrierCredential.groupBy({
+          by: ['tenantId'],
+          where: {
+            carrierId: carrier.id,
+            status: 'CONNECTED',
+            deletedAt: null,
+          },
+        });
+      });
+      connectedTenantsCount = groups.length;
+    } catch {
+      connectedTenantsCount = 0;
+    }
+
+    const health = await this.getCarrierHealth(carrier.code);
+
     return {
       id: carrier.id,
       code: carrier.code,
@@ -110,7 +297,10 @@ export class CarrierManagementRepository {
       isActive: carrier.isActive,
       endpointsCount: carrier._count.endpoints,
       servicesCount: carrier._count.services,
-      connectedTenantsCount: carrier._count.credentials,
+      connectedTenantsCount,
+      healthStatus: health.healthStatus,
+      lastHealthCheckAt: health.lastHealthCheckAt,
+      latencyMs: health.latencyMs,
       createdAt: carrier.createdAt.toISOString(),
       updatedAt: carrier.updatedAt.toISOString(),
       endpoints: carrier.endpoints.map((e) => ({
