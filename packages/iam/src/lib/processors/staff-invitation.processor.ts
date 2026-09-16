@@ -30,14 +30,16 @@ export class StaffInvitationProcessor extends WorkerHost {
       return;
     }
 
-    const { tenantId, userId, rawToken } = job.data;
+    // rawToken is NOT in job.data — read from user_tokens table to avoid secret in queue
+    const { tenantId, userId } = job.data;
 
     let inviteEmail = '';
     let inviteFullName = '';
     let inviteExpiresAt: Date = new Date();
+    let rawToken = '';
 
     await this.prisma.withTenant(tenantId, async (tx) => {
-      // 1. Fetch user to get email and fullName
+      // 1. Fetch user
       const user = await tx.user.findFirst({
         where: { id: userId, tenantId, deletedAt: null },
       });
@@ -55,36 +57,52 @@ export class StaffInvitationProcessor extends WorkerHost {
       inviteEmail = user.email;
       inviteFullName = user.fullName;
 
-      // 2. Fetch token to get expiration
+      // 2. Fetch invitation token — rawToken is stored in a dedicated DB column,
+      //    never in outbox events or job queues (convention §4.2).
       const userToken = await tx.userToken.findFirst({
         where: { userId, tenantId, type: 'INVITATION' },
       });
-      if (userToken) {
-        inviteExpiresAt = userToken.expiresAt;
-      } else {
+
+      if (!userToken) {
         throw new Error(`UserToken for user ${userId} not found.`);
       }
+      if (!userToken.rawToken) {
+        throw new Error(
+          `rawToken already cleared for user ${userId} — possible duplicate delivery; skipping.`,
+        );
+      }
+
+      rawToken = userToken.rawToken;
+      inviteExpiresAt = userToken.expiresAt;
     });
 
-    // 5. Construct email URL
+    // 3. Build invite URL
     const frontendUrl = this.config.get<string>(
       'AUTH_WEB_ORIGIN',
       'http://localhost:4200',
     );
     const inviteUrl = `${frontendUrl}/accept-invite?token=${rawToken}`;
 
-    // Mask email in logs for PII
     const maskedEmail = inviteEmail.replace(/(.{2})(.*)(@.*)/, '$1***$3');
     this.logger.log(
       `Processing staff invitation email job ${job.id} for: ${maskedEmail}`,
     );
 
-    // 6. Send email
+    // 4. Send email
     await this.emailService.sendInvitationEmail({
       toEmail: inviteEmail,
       fullName: inviteFullName,
       inviteUrl,
       expiresAtUtc: formatUtcDateTime(inviteExpiresAt),
+    });
+
+    // 5. Clear rawToken immediately after successful delivery to minimize exposure window.
+    //    tokenHash remains intact for accept-invite verification.
+    await this.prisma.withTenant(tenantId, async (tx) => {
+      await tx.userToken.updateMany({
+        where: { userId, tenantId, type: 'INVITATION' },
+        data: { rawToken: null },
+      });
     });
 
     this.logger.log(`Staff invitation email sent for userId: ${userId}`);

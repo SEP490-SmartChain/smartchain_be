@@ -13,6 +13,7 @@ import type {
   StaffAccountListFilter,
   StaffAccountPage,
 } from '../domain/staff-account.types';
+import { ROLE_PERMISSION_ALLOWLIST } from '../domain/staff-account.types';
 import { StaffAccountRepository } from './staff-account.repository';
 
 type StaffAccountRecord = Prisma.UserGetPayload<{
@@ -167,6 +168,21 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
         });
       }
 
+      // Validate permission scopes are within delegation boundary for this role.
+      // Prevents Tenant Admin from escalating privileges beyond the allowlist.
+      const allowedScopes = ROLE_PERMISSION_ALLOWLIST[command.roleCode];
+      const invalidScopes = command.permissionScopes.filter(
+        (s) => !(allowedScopes as readonly string[]).includes(s),
+      );
+      if (invalidScopes.length > 0) {
+        throw new ApplicationError({
+          category: 'VALIDATION',
+          code: 'IAM.PERMISSION_NOT_IN_ALLOWLIST',
+          message: `Permissions not allowed for role ${command.roleCode}: ${invalidScopes.join(', ')}`,
+          messageKey: 'iam.permissionNotInAllowlist',
+        });
+      }
+
       const permissions = await tx.permission.findMany({
         where: { code: { in: command.permissionScopes } },
       });
@@ -214,7 +230,9 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
         throw err;
       }
 
-      // 3. Generate Token for Idempotency
+      // 3. Generate idempotent invitation token.
+      // rawToken is stored in the user_tokens column — never in outbox or job queue.
+      // The processor reads rawToken from DB, builds the invite URL, then clears the column.
       const rawToken = `${command.tenantId}.${randomUUID()}`;
       const tokenHash = createHash('sha256').update(rawToken).digest('hex');
       const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
@@ -226,10 +244,11 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
           type: 'INVITATION',
           tokenHash,
           expiresAt,
+          rawToken, // Stored in DB only — cleared after email delivery
         },
       });
 
-      // 4. Outbox Event
+      // 4. Outbox Event — contains only IDs, no secrets.
       await tx.outboxEvent.create({
         data: {
           tenantId: command.tenantId,
@@ -240,7 +259,7 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
             actorUserId: command.invitedBy,
             userId: user.id,
             createdAt: command.createdAt.toISOString(),
-            rawToken, // Include token for processor to use idempotently
+            // rawToken intentionally NOT included — convention: job payload must not contain secrets
           },
         },
       });

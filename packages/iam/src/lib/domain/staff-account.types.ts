@@ -1,4 +1,5 @@
 import type { AuthRole } from './auth.types';
+import type { InvitableRole } from '../dto/staff-account.dto';
 
 export const STAFF_ACCOUNT_STATUSES = ['ACTIVE', 'LOCKED', 'PENDING'] as const;
 export type StaffAccountStatus = (typeof STAFF_ACCOUNT_STATUSES)[number];
@@ -45,11 +46,36 @@ export interface CreateStaffAccountCommand {
   readonly tenantId: string;
   readonly email: string;
   readonly fullName: string;
-  readonly roleCode: string;
+  readonly roleCode: InvitableRole;
   readonly permissionScopes: string[];
   readonly invitedBy: string;
   readonly createdAt: Date;
 }
+
+/** Permission codes that Tenant Admin is allowed to delegate per invitable role.
+ *  Scopes outside this allowlist will be rejected at the repository layer.
+ */
+export const ROLE_PERMISSION_ALLOWLIST = {
+  DISPATCHER: [
+    'orders.view',
+    'orders.manage',
+    'shipments.view',
+    'shipments.manage',
+    'inventory.view',
+    'warehouses.view',
+  ],
+  ACCOUNTANT: [
+    'invoices.view',
+    'invoices.manage',
+    'reconciliation.view',
+    'reconciliation.manage',
+    'payments.view',
+    'reports.view',
+  ],
+} as const satisfies Record<InvitableRole, readonly string[]>;
+
+export type AllowedPermissionScope =
+  (typeof ROLE_PERMISSION_ALLOWLIST)[InvitableRole][number];
 
 /** Token thô trả về sau khi tạo user để gắn vào link email mời */
 export interface StaffInvitationToken {

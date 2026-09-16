@@ -138,13 +138,12 @@ export class UserOutboxConsumerService
         const payload = (event.payload ?? {}) as Record<string, unknown>;
 
         if (event.type === 'user.staff_invited') {
-          // Enqueue email job
+          // Enqueue email job — payload contains IDs only, no secrets (see convention §4.2)
           await this.invitationQueue.enqueue({
             version: 1,
             jobId: `invitation:${event.aggregateId}`,
             tenantId: event.tenantId,
             userId: event.aggregateId,
-            rawToken: payload['rawToken'] as string,
           });
 
           await this.auditLog.record({

@@ -350,6 +350,9 @@ model UserToken {
   tokenHash String        @unique @map("token_hash")
   expiresAt DateTime      @map("expires_at") @db.Timestamptz(6)
   usedAt    DateTime?     @map("used_at") @db.Timestamptz(6)
+  /// Raw invitation token — only set for INVITATION type, cleared after email delivery.
+  /// Never stored in outbox events or job queues.
+  rawToken  String?       @map("raw_token")
   createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
   user      User          @relation(fields: [userId], references: [id])

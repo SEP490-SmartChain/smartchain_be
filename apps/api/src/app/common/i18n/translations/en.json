@@ -72,7 +72,8 @@
     "staffAccountNotFound": "Staff account was not found in this workspace.",
     "staffEmailAlreadyExists": "This email already exists in this workspace.",
     "staffQuotaExceeded": "Maximum number of staff accounts (50) reached for this workspace.",
-    "invitationInvalid": "Invitation token is invalid, expired, or already used."
+    "invitationInvalid": "Invitation token is invalid, expired, or already used.",
+    "permissionNotInAllowlist": "One or more permission scopes are not allowed for this role."
   },
   "warehouse": {
     "notFound": "Warehouse was not found in this workspace.",
