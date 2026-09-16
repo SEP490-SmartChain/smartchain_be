@@ -1,0 +1,220 @@
+import { Injectable } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
+
+import { PrismaService } from '@smartchain/db';
+import { ApplicationError } from '@smartchain/shared';
+
+import type {
+  CreateWarehouseCommand,
+  SetWarehouseStatusCommand,
+  UpdateWarehouseCommand,
+  Warehouse,
+  WarehouseListFilter,
+  WarehousePage,
+} from '../domain/warehouse.types';
+import { WarehouseRepository } from './warehouse.repository';
+
+type WarehouseRecord = Prisma.WarehouseGetPayload<
+  import('@prisma/client').Prisma.WarehouseDefaultArgs
+>;
+
+@Injectable()
+export class PrismaWarehouseRepository extends WarehouseRepository {
+  constructor(private readonly db: PrismaService) {
+    super();
+  }
+
+  override async create(command: CreateWarehouseCommand): Promise<Warehouse> {
+    return this.db.withTenant(command.tenantId, async (tx) => {
+      const existing = await tx.warehouse.findUnique({
+        where: {
+          tenantId_code: { tenantId: command.tenantId, code: command.code },
+        },
+      });
+      if (existing) {
+        throw new ApplicationError({
+          category: 'CONFLICT',
+          code: 'WAREHOUSE.CODE_ALREADY_EXISTS',
+          message: 'Warehouse code already exists in this workspace.',
+          messageKey: 'warehouse.codeAlreadyExists',
+        });
+      }
+
+      const record = await tx.warehouse.create({
+        data: {
+          tenantId: command.tenantId,
+          code: command.code,
+          name: command.name,
+          address: command.address,
+          provinceCode: command.provinceCode,
+          districtCode: command.districtCode,
+          wardCode: command.wardCode,
+          latitude: command.latitude,
+          longitude: command.longitude,
+          dailyCapacity: command.dailyCapacity,
+          priority: command.priority ?? 0,
+          contactName: command.contactName,
+          contactPhone: command.contactPhone,
+          contactEmail: command.contactEmail,
+        },
+      });
+
+      return this.toWarehouse(record);
+    });
+  }
+
+  override async list(
+    tenantId: string,
+    filter: WarehouseListFilter,
+  ): Promise<WarehousePage> {
+    return this.db.withTenant(tenantId, async (tx) => {
+      const records = await tx.warehouse.findMany({
+        where: {
+          tenantId,
+          deletedAt: null,
+          ...(filter.status ? { status: filter.status } : {}),
+          ...(filter.search
+            ? {
+                OR: [
+                  { name: { contains: filter.search, mode: 'insensitive' } },
+                  { code: { contains: filter.search, mode: 'insensitive' } },
+                ],
+              }
+            : {}),
+        },
+        orderBy: [{ priority: 'desc' }, { id: 'asc' }],
+        ...(filter.cursor ? { cursor: { id: filter.cursor }, skip: 1 } : {}),
+        take: filter.limit + 1,
+      });
+
+      const hasNext = records.length > filter.limit;
+      const page = records.slice(0, filter.limit);
+
+      return {
+        items: page.map((record) => this.toWarehouse(record)),
+        pagination: {
+          limit: filter.limit,
+          hasNext,
+          nextCursor: hasNext ? (page.at(-1)?.id ?? null) : null,
+        },
+      };
+    });
+  }
+
+  override async findById(
+    tenantId: string,
+    id: string,
+  ): Promise<Warehouse | null> {
+    return this.db.withTenant(tenantId, async (tx) => {
+      const record = await tx.warehouse.findFirst({
+        where: { tenantId, id, deletedAt: null },
+      });
+      return record ? this.toWarehouse(record) : null;
+    });
+  }
+
+  override async update(
+    command: UpdateWarehouseCommand,
+  ): Promise<Warehouse | null> {
+    return this.db.withTenant(command.tenantId, async (tx) => {
+      const existing = await tx.warehouse.findFirst({
+        where: { tenantId: command.tenantId, id: command.id, deletedAt: null },
+      });
+      if (!existing) return null;
+
+      const record = await tx.warehouse.update({
+        where: { id: command.id },
+        data: {
+          ...(command.name !== undefined ? { name: command.name } : {}),
+          ...(command.address !== undefined
+            ? { address: command.address }
+            : {}),
+          ...(command.provinceCode !== undefined
+            ? { provinceCode: command.provinceCode }
+            : {}),
+          ...(command.districtCode !== undefined
+            ? { districtCode: command.districtCode }
+            : {}),
+          ...(command.wardCode !== undefined
+            ? { wardCode: command.wardCode }
+            : {}),
+          ...(command.latitude !== undefined
+            ? { latitude: command.latitude }
+            : {}),
+          ...(command.longitude !== undefined
+            ? { longitude: command.longitude }
+            : {}),
+          ...(command.dailyCapacity !== undefined
+            ? { dailyCapacity: command.dailyCapacity }
+            : {}),
+          ...(command.contactName !== undefined
+            ? { contactName: command.contactName }
+            : {}),
+          ...(command.contactPhone !== undefined
+            ? { contactPhone: command.contactPhone }
+            : {}),
+          ...(command.contactEmail !== undefined
+            ? { contactEmail: command.contactEmail }
+            : {}),
+        },
+      });
+
+      return this.toWarehouse(record);
+    });
+  }
+
+  override async setStatus(
+    command: SetWarehouseStatusCommand,
+  ): Promise<Warehouse | null> {
+    return this.db.withTenant(command.tenantId, async (tx) => {
+      const existing = await tx.warehouse.findFirst({
+        where: { tenantId: command.tenantId, id: command.id, deletedAt: null },
+      });
+      if (!existing) return null;
+      if (existing.status === command.status) return this.toWarehouse(existing);
+
+      const record = await tx.warehouse.update({
+        where: { id: command.id },
+        data: { status: command.status },
+      });
+
+      await tx.outboxEvent.create({
+        data: {
+          tenantId: command.tenantId,
+          aggregateType: 'warehouse',
+          aggregateId: command.id,
+          type: 'warehouse.status_changed',
+          payload: {
+            beforeStatus: existing.status,
+            afterStatus: command.status,
+          },
+        },
+      });
+
+      return this.toWarehouse(record);
+    });
+  }
+
+  private toWarehouse(record: WarehouseRecord): Warehouse {
+    return {
+      id: record.id,
+      tenantId: record.tenantId,
+      code: record.code,
+      name: record.name,
+      address: record.address,
+      provinceCode: record.provinceCode,
+      districtCode: record.districtCode,
+      wardCode: record.wardCode,
+      latitude: record.latitude,
+      longitude: record.longitude,
+      dailyCapacity: record.dailyCapacity,
+      priority: record.priority,
+      status: record.status,
+      contactName: record.contactName,
+      contactPhone: record.contactPhone,
+      contactEmail: record.contactEmail,
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+    };
+  }
+}

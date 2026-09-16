@@ -1,4 +1,5 @@
 import {
+  Post,
   Body,
   Controller,
   Get,
@@ -15,10 +16,14 @@ import {
   ApiProperty,
   ApiTags,
 } from '@nestjs/swagger';
+import { IsString, Length, Matches } from 'class-validator';
+import { i18nMessage } from '@smartchain/shared';
 
 import {
   ChangeStaffAccountStatusDto,
+  CreateStaffAccountDto,
   CurrentUser,
+  PublicRoute,
   RequireRoles,
   StaffAccountListQueryDto,
   StaffAccountService,
@@ -32,6 +37,7 @@ import {
 import {
   ApiErrorEnvelope,
   ApiOkEnvelope,
+  ApiCreatedEnvelope,
   ApiPaginatedEnvelope,
 } from '../common/openapi/api-envelope.decorator';
 
@@ -46,8 +52,23 @@ class StaffAccountDto implements StaffAccount {
   roles!: readonly AuthRole[];
   @ApiProperty({ format: 'date-time', nullable: true })
   lastSessionAt!: Date | null;
-  @ApiProperty({ enum: ['ACTIVE', 'LOCKED'] })
+  @ApiProperty({ enum: ['ACTIVE', 'LOCKED', 'PENDING'] })
   status!: StaffAccountStatus;
+}
+
+/** Fix P1 #2: DTO cho endpoint chấp nhận lời mời */
+class AcceptInvitationDto {
+  @ApiProperty({ description: 'Invitation token received via email' })
+  @IsString({ message: i18nMessage('validation.string') })
+  token!: string;
+
+  @ApiProperty({ minLength: 8, maxLength: 128, format: 'password' })
+  @IsString({ message: i18nMessage('validation.string') })
+  @Length(8, 128, { message: i18nMessage('auth.passwordLength') })
+  @Matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[\W_])\S+$/, {
+    message: i18nMessage('auth.passwordComplexity'),
+  })
+  newPassword!: string;
 }
 
 @ApiTags('identity-access')
@@ -58,6 +79,19 @@ class StaffAccountDto implements StaffAccount {
 @Controller('v1/iam/users')
 export class StaffAccountsController {
   constructor(private readonly staffAccounts: StaffAccountService) {}
+
+  @Post()
+  @HttpCode(201)
+  @ApiOperation({ summary: 'Create a staff account and send invitation email' })
+  @ApiCreatedEnvelope(StaffAccountDto, 'Staff account created successfully')
+  @ApiErrorEnvelope(409, 'Email already exists in this workspace')
+  @ApiErrorEnvelope(400, 'Invalid request payload')
+  create(
+    @CurrentUser() actor: AuthPrincipal,
+    @Body() input: CreateStaffAccountDto,
+  ): Promise<StaffAccount> {
+    return this.staffAccounts.create(actor, input);
+  }
 
   @Get()
   @ApiOperation({ summary: 'List staff accounts in the current workspace' })
@@ -88,5 +122,29 @@ export class StaffAccountsController {
     @Body() input: ChangeStaffAccountStatusDto,
   ): Promise<StaffAccount> {
     return this.staffAccounts.changeStatus(actor, userId, input.status);
+  }
+
+  /**
+   * Fix P1 #2: Accept invitation — set password, activate user.
+   * Endpoint công khai (không cần JWT).
+   * SRS Report 3 p.88-89: token dùng một lần, hết hạn sau 48h.
+   */
+  @Post('accept-invitation')
+  @PublicRoute()
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Accept a staff invitation and set password',
+    description:
+      'Validates the one-time INVITATION token, sets the user password, and activates the account (PENDING → ACTIVE).',
+  })
+  @ApiOkEnvelope(StaffAccountDto, {
+    description: 'Account activated successfully',
+  })
+  @ApiErrorEnvelope(400, 'Token is invalid, expired, or already used')
+  acceptInvitation(@Body() input: AcceptInvitationDto): Promise<StaffAccount> {
+    return this.staffAccounts.acceptInvitation({
+      rawToken: input.token,
+      newPassword: input.newPassword,
+    });
   }
 }

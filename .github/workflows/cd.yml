@@ -16,7 +16,7 @@ permissions:
 jobs:
   release-guard:
     name: Verify main release branch
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 2
     steps:
       - name: Allow production deploys from main only
@@ -59,3 +59,10 @@ jobs:
       version: sha-${{ github.sha }}
       git-sha: ${{ github.sha }}
       images: ${{ needs.build.outputs.images }}
+    secrets:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER }}
+      VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+      VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+      GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
+      GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}

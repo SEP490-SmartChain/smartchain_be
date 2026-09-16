@@ -22,12 +22,19 @@ enum SubscriptionStatus {
 enum UserStatus {
   ACTIVE
   LOCKED
+  PENDING
 }
 
 enum UserTokenType {
   EMAIL_VERIFY
   PASSWORD_RESET
   INVITATION
+}
+
+enum WebhookEndpointStatus {
+  UNVERIFIED
+  HEALTHY
+  FAILED
 }
 
 enum WebhookDeliveryStatus {
@@ -248,6 +255,7 @@ model Tenant {
   notificationTemplates   NotificationTemplate[]
   notificationLogs        NotificationLog[]
   outboxEvents            OutboxEvent[]
+  UserPermission          UserPermission[]
 
   @@map("tenants")
 }
@@ -319,8 +327,8 @@ model User {
   uploadedBatches         ReconciliationBatch[]         @relation("BatchUploader")
   reconciliationOverrides ReconciliationMatchOverride[] @relation("OverrideMatcher")
   createdDisputes         DisputeTicket[]               @relation("DisputeCreator")
+  UserPermission          UserPermission[]
 
-  @@unique([tenantId, email])
   @@index([tenantId, status])
   @@map("users")
 }
@@ -348,6 +356,9 @@ model UserToken {
   tokenHash String        @unique @map("token_hash")
   expiresAt DateTime      @map("expires_at") @db.Timestamptz(6)
   usedAt    DateTime?     @map("used_at") @db.Timestamptz(6)
+  /// Raw invitation token — only set for INVITATION type, cleared after email delivery.
+  /// Never stored in outbox events or job queues.
+  rawToken  String?       @map("raw_token")
   createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
   user      User          @relation(fields: [userId], references: [id])
@@ -372,13 +383,14 @@ model Role {
 }
 
 model Permission {
-  id          String           @id @default(uuid()) @db.Uuid
-  code        String           @unique
-  description String?
-  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
-  deletedAt   DateTime?        @map("deleted_at") @db.Timestamptz(6)
-  roles       RolePermission[]
+  id              String           @id @default(uuid()) @db.Uuid
+  code            String           @unique
+  description     String?
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt       DateTime?        @map("deleted_at") @db.Timestamptz(6)
+  roles           RolePermission[]
+  userPermissions UserPermission[]
 
   @@map("permissions")
 }
@@ -394,6 +406,22 @@ model RolePermission {
   @@id([roleId, permissionId])
   @@index([permissionId])
   @@map("role_permissions")
+}
+
+model UserPermission {
+  userId       String   @map("user_id") @db.Uuid
+  permissionId String   @map("permission_id") @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user       User       @relation(fields: [userId], references: [id])
+  permission Permission @relation(fields: [permissionId], references: [id])
+  tenant     Tenant     @relation(fields: [tenantId], references: [id])
+
+  @@id([userId, permissionId])
+  @@index([tenantId, userId])
+  @@index([permissionId])
+  @@map("user_permissions")
 }
 
 model UserRole {
@@ -457,19 +485,23 @@ model SystemSetting {
 }
 
 model WebhookEndpoint {
-  id         String            @id @default(uuid()) @db.Uuid
-  tenantId   String            @map("tenant_id") @db.Uuid
-  url        String
-  secret     String
-  eventTypes String[]          @map("event_types")
-  isActive   Boolean           @default(true) @map("is_active")
-  createdAt  DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt  DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
-  deletedAt  DateTime?         @map("deleted_at") @db.Timestamptz(6)
-  tenant     Tenant            @relation(fields: [tenantId], references: [id])
-  deliveries WebhookDelivery[]
+  id              String                @id @default(uuid()) @db.Uuid
+  tenantId        String                @map("tenant_id") @db.Uuid
+  url             String
+  secret          String
+  eventTypes      String[]              @map("event_types")
+  isActive        Boolean               @default(true) @map("is_active")
+  status          WebhookEndpointStatus @default(UNVERIFIED)
+  lastPingAt      DateTime?             @map("last_ping_at") @db.Timestamptz(6)
+  lastPingMessage String?               @map("last_ping_message")
+  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt       DateTime?             @map("deleted_at") @db.Timestamptz(6)
+  tenant          Tenant                @relation(fields: [tenantId], references: [id])
+  deliveries      WebhookDelivery[]
 
   @@index([tenantId, isActive])
+  @@index([tenantId, status])
   @@map("webhook_endpoints")
 }
 
@@ -550,6 +582,9 @@ model Warehouse {
   dailyCapacity         Int                          @map("daily_capacity")
   priority              Int                          @default(0)
   status                WarehouseStatus              @default(ACTIVE)
+  contactName           String?                      @map("contact_name")
+  contactPhone          String?                      @map("contact_phone")
+  contactEmail          String?                      @map("contact_email")
   createdAt             DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt             DateTime                     @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt             DateTime?                    @map("deleted_at") @db.Timestamptz(6)

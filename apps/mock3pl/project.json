@@ -39,7 +39,11 @@
     },
     "prune": {
       "dependsOn": ["prune-lockfile", "copy-workspace-modules"],
-      "executor": "nx:noop"
+      "cache": false,
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "node scripts/sync-pruned-package-overrides.mjs mock3pl"
+      }
     },
     "serve": {
       "continuous": true,

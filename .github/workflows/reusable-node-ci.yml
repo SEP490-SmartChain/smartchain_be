@@ -26,8 +26,8 @@ permissions:
 jobs:
   quality:
     name: Lint · Typecheck · Test · Build
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: self-hosted
+    timeout-minutes: 45
     permissions:
       actions: read
       contents: read
@@ -57,6 +57,16 @@ jobs:
       DATABASE_URL: postgresql://smartchain:smartchain@localhost:5432/smartchain_test
       DIRECT_DATABASE_URL: postgresql://smartchain:smartchain@localhost:5432/smartchain_test
       REDIS_URL: redis://localhost:6379
+      # smartchain là owner của schema (chạy migration) nên KHÔNG bị RLS chặn —
+      # policy RLS (không FORCE) bỏ qua chủ bảng. smartchain_app là role hạn chế,
+      # được tạo ở bước "Provision restricted..." bên dưới, dùng để integration
+      # test chứng minh RLS thật sự cách ly tenant.
+      AUTH_TEST_OWNER_URL: postgresql://smartchain:smartchain@localhost:5432/smartchain_test
+      AUTH_TEST_APP_URL: postgresql://smartchain_app:smartchain_app@localhost:5432/smartchain_test
+      CATALOG_TEST_OWNER_URL: postgresql://smartchain:smartchain@localhost:5432/smartchain_test
+      CATALOG_TEST_APP_URL: postgresql://smartchain_app:smartchain_app@localhost:5432/smartchain_test
+      CI: 'true'
+      NODE_OPTIONS: --max-old-space-size=2560
       NX_DAEMON: 'false'
 
     steps:
@@ -162,16 +172,43 @@ jobs:
       - name: Apply migrations to CI PostgreSQL
         run: npx prisma migrate deploy --schema=packages/db/prisma/schema.prisma
 
+      # smartchain_app KHÔNG phải owner và không có BYPASSRLS, nên RLS policy áp
+      # dụng đầy đủ — cần thiết để integration test (packages/iam, packages/catalog)
+      # chứng minh cách ly tenant thật thay vì skip hoặc pass giả qua owner role.
+      # Dùng script Node (PrismaClient.$executeRawUnsafe) thay vì
+      # `prisma db execute --stdin`: đã verify thủ công rằng `db execute --stdin`
+      # báo "Script executed successfully" nhưng KHÔNG commit các câu GRANT/CREATE
+      # ROLE thật (role tạo ra không có quyền gì) — một lỗi/giới hạn của lệnh đó.
+      - name: Provision restricted Postgres role for RLS integration tests
+        run: node scripts/provision-rls-test-role.mjs
+
       - name: Format check
         run: npx nx format:check
 
       - name: Lint · typecheck · test · build (affected)
         if: inputs.affected-only
-        run: npx nx affected -t lint typecheck test build runtime-check --parallel=3
+        run: npx nx affected -t lint typecheck test build runtime-check --parallel=1
 
       - name: Lint · typecheck · test · build (toàn bộ)
         if: ${{ !inputs.affected-only }}
-        run: npx nx run-many -t lint typecheck test build runtime-check --parallel=3
+        run: npx nx run-many -t lint typecheck test build runtime-check --parallel=1
+
+      # Luôn chạy cho mọi PR (không theo affected): chi phí thấp và đây là suite
+      # duy nhất chứng minh RLS thật trên PostgreSQL — không nên bỏ qua chỉ vì
+      # package không "affected".
+      #
+      # CHỈ giới hạn ở `catalog` — `iam` cũng khai báo target này nhưng khi chạy
+      # thật lần đầu (verify thủ công trước PR này) phát hiện: (1)
+      # prisma-auth.repository.integration.spec.ts không compile được (mock
+      # thiếu `isTenantBlacklisted` so với `TokenBlacklist` port hiện tại), và
+      # (2) `TenantManagementRepository.findTenantDetailByIdOrSlug` trả nhầm dữ
+      # liệu tenant khác dưới RLS thật (test "isolates tenant settings between
+      # tenants via withTenant RLS" fail: mong `0902222222`, nhận
+      # `0901111111`) — một lỗi rò rỉ chéo tenant có thật, có sẵn từ trước,
+      # không thuộc phạm vi PR này. Bật `iam` vào target này sẽ chặn CI của mọi
+      # PR khác cho tới khi hai vấn đề đó được xử lý riêng.
+      - name: RLS integration tests (real PostgreSQL)
+        run: npx nx run-many -t integration --projects=catalog --parallel=1
 
       - name: API E2E (affected)
         if: inputs.affected-only

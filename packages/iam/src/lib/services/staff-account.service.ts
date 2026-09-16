@@ -1,15 +1,19 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 
 import { ApplicationError } from '@smartchain/shared';
 
 import { AuthClock } from '../adapters/auth-clock';
+import { PasswordHasher } from '../adapters/password-hasher';
 import type { AuthPrincipal } from '../domain/auth.types';
 import type {
+  AcceptInvitationCommand,
   StaffAccount,
   StaffAccountListFilter,
   StaffAccountPage,
-  StaffAccountStatus,
+  AdminStaffAccountStatus,
 } from '../domain/staff-account.types';
+import type { CreateStaffAccountDto } from '../dto/staff-account.dto';
 import { StaffAccountRepository } from '../repositories/staff-account.repository';
 
 @Injectable()
@@ -17,7 +21,67 @@ export class StaffAccountService {
   constructor(
     private readonly repository: StaffAccountRepository,
     private readonly clock: AuthClock,
+    private readonly config: ConfigService,
+    private readonly passwordHasher: PasswordHasher,
   ) {}
+
+  /**
+   * SS-384: Tạo tài khoản nhân viên và đưa vào queue gửi email mời.
+   *
+   *
+   * - User được tạo với status PENDING (không phải ACTIVE) và passwordHash rỗng.
+   * - Email KHÔNG gửi trực tiếp qua SMTP trong request (gây rollback bất đối xứng).
+   * - Thay vào đó, job được đẩy vào BullMQ sau khi transaction commit.
+   * - Worker sẽ gửi email với retry/idempotency (attempts: 3, backoff: exponential).
+   * - Nếu queue lỗi, outbox event vẫn tồn tại để relay có thể retry.
+   * - Report 3 trang 88-89.
+   */
+  async create(
+    actor: AuthPrincipal,
+    dto: CreateStaffAccountDto,
+  ): Promise<StaffAccount> {
+    const tenantId = this.tenantId(actor);
+    const maxQuota = this.config.get<number>('STAFF_QUOTA_LIMIT', 50);
+
+    const user = await this.repository.create(
+      {
+        tenantId,
+        email: dto.email.trim().toLowerCase(),
+        fullName: dto.fullName,
+        roleCode: dto.roleCode,
+        permissionScopes: dto.permissionScopes,
+        invitedBy: actor.userId,
+        createdAt: this.clock.now(),
+      },
+      maxQuota,
+    );
+
+    return user;
+  }
+
+  /**
+   *  Consume INVITATION token, đặt mật khẩu, kích hoạt tài khoản.
+   * Report 3 trang 88-89: token dùng một lần, hết hạn sau 48h.
+   */
+  async acceptInvitation(
+    command: AcceptInvitationCommand,
+  ): Promise<StaffAccount> {
+    const passwordHash = await this.passwordHasher.hash(command.newPassword);
+    const account = await this.repository.acceptInvitation({
+      rawToken: command.rawToken,
+      passwordHash,
+      acceptedAt: this.clock.now(),
+    });
+    if (!account) {
+      throw new ApplicationError({
+        category: 'VALIDATION',
+        code: 'IAM.INVITATION_INVALID',
+        message: 'Invitation token is invalid, expired, or already used.',
+        messageKey: 'iam.invitationInvalid',
+      });
+    }
+    return account;
+  }
 
   list(
     actor: AuthPrincipal,
@@ -29,7 +93,7 @@ export class StaffAccountService {
   async changeStatus(
     actor: AuthPrincipal,
     targetUserId: string,
-    status: StaffAccountStatus,
+    status: AdminStaffAccountStatus,
   ): Promise<StaffAccount> {
     if (status === 'LOCKED' && targetUserId === actor.userId) {
       throw new ApplicationError({
