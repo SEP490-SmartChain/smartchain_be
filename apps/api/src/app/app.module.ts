@@ -23,6 +23,8 @@ import { AuthController } from './auth/auth.controller';
 import { EmailVerificationController } from './auth/email-verification.controller';
 import { PasswordResetController } from './auth/password-reset.controller';
 import { RegistrationController } from './auth/registration.controller';
+import { WebhookEndpointController } from './webhooks/webhook-endpoint.controller';
+import { ProductsController } from './catalog/products.controller';
 import { StaffAccountsController } from './iam/staff-accounts.controller';
 import { WarehouseController } from './warehouse/warehouse.controller';
 
@@ -80,6 +82,8 @@ import { createLoggerParams } from './config/logger.config';
     StaffAccountsController,
     WarehouseController,
     PasswordResetController,
+    WebhookEndpointController,
+    ProductsController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },

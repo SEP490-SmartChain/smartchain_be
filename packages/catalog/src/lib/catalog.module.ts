@@ -4,6 +4,8 @@ import { DbModule } from '@smartchain/db';
 
 import { PrismaWarehouseRepository } from './repositories/prisma-warehouse.repository';
 import { WarehouseRepository } from './repositories/warehouse.repository';
+import { PrismaProductRepository } from './repositories/prisma-product.repository';
+import { ProductRepository } from './repositories/product.repository';
 import { CatalogService } from './services/catalog.service';
 import { WarehouseService } from './services/warehouse.service';
 
@@ -19,6 +21,7 @@ import { WarehouseService } from './services/warehouse.service';
     CatalogService,
     WarehouseService,
     { provide: WarehouseRepository, useClass: PrismaWarehouseRepository },
+    { provide: ProductRepository, useClass: PrismaProductRepository },
   ],
   exports: [CatalogService, WarehouseService],
 })
