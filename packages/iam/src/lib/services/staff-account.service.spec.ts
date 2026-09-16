@@ -1,8 +1,10 @@
 import { AuthClock } from '../adapters/auth-clock';
+import { PasswordHasher } from '../adapters/password-hasher';
 import type { AuthPrincipal } from '../domain/auth.types';
 import type { StaffAccount } from '../domain/staff-account.types';
 import { StaffAccountRepository } from '../repositories/staff-account.repository';
 import { StaffAccountService } from './staff-account.service';
+import { ConfigService } from '@nestjs/config';
 
 const now = new Date('2026-09-11T02:00:00.000Z');
 const admin: AuthPrincipal = {
@@ -27,16 +29,88 @@ function harness() {
   const repository: jest.Mocked<StaffAccountRepository> = {
     list: jest.fn(),
     changeStatus: jest.fn(),
+    create: jest.fn(),
+    acceptInvitation: jest.fn(),
+    count: jest.fn().mockResolvedValue(0),
   };
+  const config = new ConfigService({
+    FRONTEND_URL: 'https://app.smartchain.test',
+  });
+  const passwordHasher = {
+    hash: jest.fn().mockResolvedValue('hashed-password'),
+  } as unknown as PasswordHasher;
   const clock = new AuthClock();
   jest.spyOn(clock, 'now').mockReturnValue(now);
   return {
     repository,
-    service: new StaffAccountService(repository, clock),
+    passwordHasher,
+    service: new StaffAccountService(repository, clock, config, passwordHasher),
   };
 }
 
 describe('StaffAccountService', () => {
+  describe('create', () => {
+    it('creates staff account', async () => {
+      const h = harness();
+      h.repository.create.mockResolvedValue(staff);
+
+      const result = await h.service.create(admin, {
+        email: 'staff@example.test',
+        fullName: 'Test Staff',
+        roleCode: 'DISPATCHER',
+        permissionScopes: ['orders.view'],
+      });
+
+      expect(result).toEqual(staff);
+      expect(h.repository.create).toHaveBeenCalledWith(
+        {
+          tenantId: admin.tenantId,
+          email: 'staff@example.test',
+          fullName: 'Test Staff',
+          roleCode: 'DISPATCHER',
+          permissionScopes: ['orders.view'],
+          invitedBy: admin.userId,
+          createdAt: now,
+        },
+        50,
+      );
+    });
+  });
+
+  describe('acceptInvitation', () => {
+    it('activates account when token is valid', async () => {
+      const h = harness();
+      const activatedStaff = { ...staff, status: 'ACTIVE' as const };
+      h.repository.acceptInvitation.mockResolvedValue(activatedStaff);
+
+      const result = await h.service.acceptInvitation({
+        rawToken: 'valid-token',
+        newPassword: 'NewPass@123',
+      });
+
+      expect(result).toEqual(activatedStaff);
+      expect(h.passwordHasher.hash).toHaveBeenCalledWith('NewPass@123');
+      expect(h.repository.acceptInvitation).toHaveBeenCalledWith(
+        expect.objectContaining({
+          rawToken: 'valid-token',
+          passwordHash: 'hashed-password',
+        }),
+      );
+    });
+
+    it('throws IAM.INVITATION_INVALID when token is invalid or expired', async () => {
+      const h = harness();
+      h.repository.acceptInvitation.mockResolvedValue(null);
+
+      await expect(
+        h.service.acceptInvitation({
+          rawToken: 'expired-token',
+          newPassword: 'NewPass@123',
+        }),
+      ).rejects.toMatchObject({ code: 'IAM.INVITATION_INVALID' });
+    });
+  });
+
   it('lists only the authenticated tenant with the requested filters', async () => {
     const h = harness();
     const page = {

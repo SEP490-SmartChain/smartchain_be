@@ -30,12 +30,17 @@
     "lengthBetween": "Giá trị phải có độ dài từ {min} đến {max} ký tự.",
     "enum": "Giá trị phải thuộc danh sách các lựa chọn được cho phép.",
     "uuid": "Giá trị phải là định dạng UUID hợp lệ.",
+    "number": "Trường này phải là một số.",
+    "pattern": "Định dạng không hợp lệ.",
     "tenantIdOrSlug": "Định danh doanh nghiệp phải là UUID hoặc mã định danh hợp lệ (ví dụ: acme-logistics).",
     "isoDate": "Giá trị phải là chuỗi ngày tháng định dạng ISO 8601 hợp lệ.",
     "dateRange": "Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu.",
     "boolean": "Giá trị phải là true hoặc false.",
     "suspensionReasonInvalid": "Lý do đình chỉ phải thuộc một trong các giá trị: PAYMENT_DEFAULT, CONTRACT_VIOLATION, ADMIN_REQUEST.",
-    "restorationReasonLength": "Lý do phục hồi phải có độ dài từ 10 đến 500 ký tự."
+    "restorationReasonLength": "Lý do phục hồi phải có độ dài từ 10 đến 500 ký tự.",
+    "length": "Trường này phải có độ dài từ $constraint1 đến $constraint2 ký tự.",
+    "array": "Trường này phải là một danh sách.",
+    "arrayMinSize": "Danh sách phải có ít nhất {min} phần tử."
   },
   "auth": {
     "invalidCredentials": "Email hoặc mật khẩu không chính xác.",
@@ -77,6 +82,14 @@
   },
   "iam": {
     "selfLockForbidden": "Bạn không thể khóa tài khoản quản trị của chính mình.",
-    "staffAccountNotFound": "Không tìm thấy tài khoản nhân viên trong workspace này."
+    "staffAccountNotFound": "Không tìm thấy tài khoản nhân viên trong workspace này.",
+    "staffEmailAlreadyExists": "Email này đã tồn tại trong workspace.",
+    "staffQuotaExceeded": "Đã đạt giới hạn số lượng nhân viên (50) cho workspace này.",
+    "invitationInvalid": "Lời mời không hợp lệ, đã hết hạn hoặc đã được sử dụng.",
+    "permissionNotInAllowlist": "Quyền hạn được yêu cầu không nằm trong danh sách được phép cho role này."
+  },
+  "warehouse": {
+    "notFound": "Không tìm thấy kho hàng trong workspace này.",
+    "codeAlreadyExists": "Mã kho hàng đã tồn tại trong workspace này."
   }
 }

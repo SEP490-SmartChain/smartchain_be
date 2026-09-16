@@ -30,12 +30,17 @@
     "lengthBetween": "The value must be between {min} and {max} characters.",
     "enum": "The value must be one of the allowed options.",
     "uuid": "The value must be a valid UUID.",
+    "number": "This field must be a number.",
+    "pattern": "Invalid format.",
     "tenantIdOrSlug": "Tenant identifier must be a valid UUID or slug format (e.g. acme-logistics).",
     "isoDate": "The value must be a valid ISO 8601 date string.",
     "dateRange": "End date must be greater than or equal to start date.",
     "boolean": "The value must be a boolean.",
     "suspensionReasonInvalid": "Suspension reason must be one of: PAYMENT_DEFAULT, CONTRACT_VIOLATION, ADMIN_REQUEST.",
-    "restorationReasonLength": "Restoration reason must be between 10 and 500 characters."
+    "restorationReasonLength": "Restoration reason must be between 10 and 500 characters.",
+    "length": "This field must be between $constraint1 and $constraint2 characters long.",
+    "array": "This field must be a list.",
+    "arrayMinSize": "The list must contain at least {min} elements."
   },
   "auth": {
     "invalidCredentials": "Invalid email or password.",
@@ -77,6 +82,14 @@
   },
   "iam": {
     "selfLockForbidden": "You cannot lock your own administrative account.",
-    "staffAccountNotFound": "Staff account was not found in this workspace."
+    "staffAccountNotFound": "Staff account was not found in this workspace.",
+    "staffEmailAlreadyExists": "This email already exists in this workspace.",
+    "staffQuotaExceeded": "Maximum number of staff accounts (50) reached for this workspace.",
+    "invitationInvalid": "Invitation token is invalid, expired, or already used.",
+    "permissionNotInAllowlist": "One or more permission scopes are not allowed for this role."
+  },
+  "warehouse": {
+    "notFound": "Warehouse was not found in this workspace.",
+    "codeAlreadyExists": "Warehouse code already exists in this workspace."
   }
 }
