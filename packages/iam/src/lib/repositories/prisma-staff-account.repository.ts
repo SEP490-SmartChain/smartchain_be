@@ -1,15 +1,19 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import { createHash, randomUUID } from 'node:crypto';
 
+import { ApplicationError } from '@smartchain/shared';
 import { PrismaService } from '@smartchain/db';
 
 import { AUTH_ROLES, type AuthRole } from '../domain/auth.types';
 import type {
   ChangeStaffAccountStatusCommand,
+  CreateStaffAccountCommand,
   StaffAccount,
   StaffAccountListFilter,
   StaffAccountPage,
 } from '../domain/staff-account.types';
+import { ROLE_PERMISSION_ALLOWLIST } from '../domain/staff-account.types';
 import { StaffAccountRepository } from './staff-account.repository';
 
 type StaffAccountRecord = Prisma.UserGetPayload<{
@@ -20,6 +24,14 @@ type StaffAccountRecord = Prisma.UserGetPayload<{
 export class PrismaStaffAccountRepository extends StaffAccountRepository {
   constructor(private readonly db: PrismaService) {
     super();
+  }
+
+  override async count(tenantId: string): Promise<number> {
+    return this.db.withTenant(tenantId, async (tx) => {
+      return tx.user.count({
+        where: { tenantId, deletedAt: null },
+      });
+    });
   }
 
   override async list(
@@ -116,6 +128,186 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
         },
       });
       return this.toStaffAccount(changed);
+    });
+  }
+
+  override async create(
+    command: CreateStaffAccountCommand,
+    maxQuota: number,
+  ): Promise<StaffAccount> {
+    return this.db.withTenant(command.tenantId, async (tx) => {
+      // 1. Quota Enforcement with Lock to prevent race condition
+      const lockKey =
+        parseInt(command.tenantId.replace(/-/g, '').slice(0, 15), 16) %
+        2147483647;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lockKey})`;
+
+      const count = await tx.user.count({
+        where: { tenantId: command.tenantId, deletedAt: null },
+      });
+
+      if (count >= maxQuota) {
+        throw new ApplicationError({
+          category: 'BUSINESS_RULE',
+          code: 'IAM.STAFF_QUOTA_EXCEEDED',
+          message:
+            'Maximum number of staff accounts reached for this workspace.',
+          messageKey: 'iam.staffQuotaExceeded',
+        });
+      }
+
+      // 2. Resolve Role and Permissions
+      const role = await tx.role.findUnique({
+        where: { code: command.roleCode },
+      });
+      if (!role) {
+        throw new ApplicationError({
+          category: 'VALIDATION',
+          code: 'IAM.ROLE_NOT_FOUND',
+          message: 'Role not found.',
+        });
+      }
+
+      // Validate permission scopes are within delegation boundary for this role.
+      // Prevents Tenant Admin from escalating privileges beyond the allowlist.
+      const allowedScopes = ROLE_PERMISSION_ALLOWLIST[command.roleCode];
+      const invalidScopes = command.permissionScopes.filter(
+        (s) => !(allowedScopes as readonly string[]).includes(s),
+      );
+      if (invalidScopes.length > 0) {
+        throw new ApplicationError({
+          category: 'VALIDATION',
+          code: 'IAM.PERMISSION_NOT_IN_ALLOWLIST',
+          message: `Permissions not allowed for role ${command.roleCode}: ${invalidScopes.join(', ')}`,
+          messageKey: 'iam.permissionNotInAllowlist',
+        });
+      }
+
+      const permissions = await tx.permission.findMany({
+        where: { code: { in: command.permissionScopes } },
+      });
+      if (
+        permissions.length === 0 ||
+        permissions.length !== command.permissionScopes.length
+      ) {
+        throw new ApplicationError({
+          category: 'VALIDATION',
+          code: 'IAM.PERMISSION_NOT_FOUND',
+          message: 'One or more permissions not found.',
+        });
+      }
+
+      let user;
+      try {
+        user = await tx.user.create({
+          data: {
+            tenantId: command.tenantId,
+            email: command.email, // Already lowercased by service
+            fullName: command.fullName,
+            passwordHash: '',
+            status: 'PENDING',
+            roles: {
+              create: [{ roleId: role.id, tenantId: command.tenantId }],
+            },
+            userPermissions: {
+              create: permissions.map((p) => ({
+                permissionId: p.id,
+                tenantId: command.tenantId,
+              })),
+            },
+          },
+          include: { roles: { include: { role: true } } },
+        });
+      } catch (err: unknown) {
+        if ((err as { code?: string }).code === 'P2002') {
+          throw new ApplicationError({
+            category: 'CONFLICT',
+            code: 'IAM.STAFF_EMAIL_ALREADY_EXISTS',
+            message: 'This email already exists in this workspace.',
+            messageKey: 'iam.staffEmailAlreadyExists',
+          });
+        }
+        throw err;
+      }
+
+      // 3. Generate idempotent invitation token.
+      // rawToken is stored in the user_tokens column — never in outbox or job queue.
+      // The processor reads rawToken from DB, builds the invite URL, then clears the column.
+      const rawToken = `${command.tenantId}.${randomUUID()}`;
+      const tokenHash = createHash('sha256').update(rawToken).digest('hex');
+      const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
+
+      await tx.userToken.create({
+        data: {
+          userId: user.id,
+          tenantId: command.tenantId,
+          type: 'INVITATION',
+          tokenHash,
+          expiresAt,
+          rawToken, // Stored in DB only — cleared after email delivery
+        },
+      });
+
+      // 4. Outbox Event — contains only IDs, no secrets.
+      await tx.outboxEvent.create({
+        data: {
+          tenantId: command.tenantId,
+          aggregateType: 'user',
+          aggregateId: user.id,
+          type: 'user.staff_invited',
+          payload: {
+            actorUserId: command.invitedBy,
+            userId: user.id,
+            createdAt: command.createdAt.toISOString(),
+            // rawToken intentionally NOT included — convention: job payload must not contain secrets
+          },
+        },
+      });
+
+      return this.toStaffAccount(user as StaffAccountRecord);
+    });
+  }
+
+  override async acceptInvitation(
+    command: import('./staff-account.repository').ConsumeInvitationCommand,
+  ): Promise<StaffAccount | null> {
+    const parts = command.rawToken.split('.');
+    if (parts.length !== 2) return null;
+    const tenantId = parts[0];
+    if (!tenantId) return null;
+
+    // Use withTenant to ensure RLS policies are applied automatically
+    return this.db.withTenant(tenantId, async (tx) => {
+      const tokenHash = createHash('sha256')
+        .update(command.rawToken)
+        .digest('hex');
+
+      // Atomic consume and returning userId
+      const tokens = await tx.$queryRaw<{ user_id: string }[]>`
+        UPDATE user_tokens
+        SET used_at = ${command.acceptedAt}
+        WHERE token_hash = ${tokenHash}
+          AND type = 'INVITATION'::"UserTokenType"
+          AND used_at IS NULL
+          AND expires_at >= ${command.acceptedAt}
+        RETURNING user_id
+      `;
+
+      const userId = tokens[0]?.user_id;
+      if (!userId) return null;
+
+      // Activate user, only from PENDING state
+      const updatedUser = await tx.user.update({
+        where: { id: userId, status: 'PENDING' },
+        data: {
+          passwordHash: command.passwordHash,
+          status: 'ACTIVE',
+          emailVerifiedAt: command.acceptedAt,
+        },
+        include: { roles: { include: { role: true } } },
+      });
+
+      return this.toStaffAccount(updatedUser as StaffAccountRecord);
     });
   }
 

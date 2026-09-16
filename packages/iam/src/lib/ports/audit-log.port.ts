@@ -1,7 +1,12 @@
 export interface AuditLogEntry {
   readonly tenantId: string;
   readonly userId: string;
-  readonly action: 'TENANT_SUSPENDED' | 'TENANT_UNSUSPENDED';
+  readonly action:
+    | 'TENANT_SUSPENDED'
+    | 'TENANT_UNSUSPENDED'
+    | 'IAM_STAFF_INVITED'
+    | 'IAM_STAFF_LOCKED'
+    | 'IAM_STAFF_UNLOCKED';
   readonly before: Record<string, unknown>;
   readonly after: Record<string, unknown>;
   readonly ip?: string;

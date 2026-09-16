@@ -24,6 +24,11 @@ import { PasswordResetRepository } from './repositories/password-reset.repositor
 import { PrismaPasswordResetRepository } from './repositories/prisma-password-reset.repository';
 import { EmailService } from './services/email.service';
 import { TenantOutboxConsumerService } from './services/tenant-outbox-consumer.service';
+import { UserOutboxConsumerService } from './services/user-outbox-consumer.service';
+import { StaffInvitationQueuePort } from './ports/staff-invitation-queue.port';
+import { BullStaffInvitationQueue } from './adapters/bull-staff-invitation-queue';
+import { StaffInvitationProcessor } from './processors/staff-invitation.processor';
+import { STAFF_INVITATION_QUEUE } from './domain/staff-invitation.types';
 
 /**
  * Worker-specific IAM module:
@@ -36,6 +41,7 @@ import { TenantOutboxConsumerService } from './services/tenant-outbox-consumer.s
     DbModule,
     BullModule.registerQueue({ name: EMAIL_VERIFICATION_QUEUE }),
     BullModule.registerQueue({ name: PASSWORD_RESET_QUEUE }),
+    BullModule.registerQueue({ name: STAFF_INVITATION_QUEUE }),
   ],
   providers: [
     SmtpEmailTransport,
@@ -62,7 +68,13 @@ import { TenantOutboxConsumerService } from './services/tenant-outbox-consumer.s
       useClass: MongoAuditLogAdapter,
     },
     TenantOutboxConsumerService,
+    UserOutboxConsumerService,
+    {
+      provide: StaffInvitationQueuePort,
+      useClass: BullStaffInvitationQueue,
+    },
+    StaffInvitationProcessor,
   ],
-  exports: [TenantOutboxConsumerService],
+  exports: [TenantOutboxConsumerService, UserOutboxConsumerService],
 })
 export class IamWorkerModule {}

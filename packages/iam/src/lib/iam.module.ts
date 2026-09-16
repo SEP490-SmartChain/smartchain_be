@@ -1,3 +1,4 @@
+import { EmailService } from './services/email.service';
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -56,6 +57,8 @@ import { TenantManagementService } from './services/tenant-management.service';
   ],
   controllers: [],
   providers: [
+    EmailService,
+    SmtpEmailTransport,
     IamService,
     StaffAccountService,
     RegistrationService,
@@ -92,7 +95,6 @@ import { TenantManagementService } from './services/tenant-management.service';
       provide: PasswordResetQueue,
       useClass: BullPasswordResetQueue,
     },
-    SmtpEmailTransport,
     {
       provide: TenantAccessCachePort,
       useClass: RedisTenantAccessAdapter,
@@ -109,6 +111,8 @@ import { TenantManagementService } from './services/tenant-management.service';
     TenantManagementService,
   ],
   exports: [
+    EmailService,
+    SmtpEmailTransport,
     IamService,
     StaffAccountService,
     RegistrationService,
