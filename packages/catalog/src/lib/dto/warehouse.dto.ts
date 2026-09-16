@@ -239,7 +239,7 @@ export class WarehouseListQueryDto extends CursorPaginationQueryDto {
     typeof value === 'string' ? value.trim() : value,
   )
   @IsUUID('4', { message: i18nMessage('validation.uuid') })
-  override cursor?: string;
+  declare cursor?: string;
 
   @ApiPropertyOptional({ enum: WAREHOUSE_STATUSES })
   @IsOptional()
