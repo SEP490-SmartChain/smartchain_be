@@ -1,11 +1,13 @@
 import { CarrierCredentialStatus, DeploymentEnvironment } from '@prisma/client';
 
+import { CarrierEndpointResolver } from '../adapters/carrier-endpoint.resolver';
 import { CatalogClock } from '../adapters/catalog-clock';
 import { CarrierPingHttpClient } from '../ports/carrier-ping-http.client';
 import { CarrierPingService } from './carrier-ping.service';
 
 describe('CarrierPingService', () => {
   let httpClient: jest.Mocked<CarrierPingHttpClient>;
+  let endpointResolver: jest.Mocked<CarrierEndpointResolver>;
   let clock: CatalogClock;
   let service: CarrierPingService;
 
@@ -14,20 +16,34 @@ describe('CarrierPingService', () => {
       request: jest.fn(),
     } as unknown as jest.Mocked<CarrierPingHttpClient>;
 
+    endpointResolver = {
+      resolveBaseUrl: jest
+        .fn()
+        .mockImplementation(
+          async (carrierCode: string, env: DeploymentEnvironment) => {
+            if (carrierCode === 'GHN') {
+              return env === DeploymentEnvironment.SANDBOX
+                ? 'https://dev-online-gateway.ghn.vn/shiip/public-api'
+                : 'https://online-gateway.ghn.vn/shiip/public-api';
+            }
+            if (carrierCode === 'GHTK') {
+              return env === DeploymentEnvironment.SANDBOX
+                ? 'https://services-staging.ghtklab.com'
+                : 'https://services.giaohangtietkiem.vn';
+            }
+            if (carrierCode === 'VIETTEL_POST') {
+              return 'https://partner.viettelpost.vn';
+            }
+            if (carrierCode === 'JT_EXPRESS') {
+              return 'https://jtsandbox.jtexpress.vn';
+            }
+            throw new Error('The carrier does not exist or is inactive.');
+          },
+        ),
+    } as unknown as jest.Mocked<CarrierEndpointResolver>;
+
     clock = new CatalogClock();
-    service = new CarrierPingService(httpClient, clock);
-  });
-
-  it('returns CONNECTED immediately for mock bypass tokens', async () => {
-    const result = await service.ping(
-      'GHN',
-      { apiToken: 'mock_success_test_key' },
-      DeploymentEnvironment.SANDBOX,
-    );
-
-    expect(result.status).toBe(CarrierCredentialStatus.CONNECTED);
-    expect(result.message).toContain('simulated');
-    expect(httpClient.request).not.toHaveBeenCalled();
+    service = new CarrierPingService(httpClient, endpointResolver, clock);
   });
 
   it('handles GHN ping success when API returns code 200', async () => {
@@ -45,6 +61,7 @@ describe('CarrierPingService', () => {
     expect(result.status).toBe(CarrierCredentialStatus.CONNECTED);
     expect(httpClient.request).toHaveBeenCalledWith(
       expect.objectContaining({
+        url: 'https://dev-online-gateway.ghn.vn/shiip/public-api/v2/shop/all',
         headers: expect.objectContaining({
           Token: 'ghn-valid-token',
           ShopId: '12345',
@@ -53,7 +70,7 @@ describe('CarrierPingService', () => {
     );
   });
 
-  it('handles GHN ping failure when API returns code 401 or error', async () => {
+  it('handles GHN ping failure when API returns code 401 or error message', async () => {
     httpClient.request.mockResolvedValue({
       status: 401,
       data: { code: 401, message: 'Token is invalid' },
@@ -69,7 +86,7 @@ describe('CarrierPingService', () => {
     expect(result.message).toContain('Token is invalid');
   });
 
-  it('handles GHTK ping success when API returns success: true', async () => {
+  it('uses staging URL for GHTK when environment is SANDBOX', async () => {
     httpClient.request.mockResolvedValue({
       status: 200,
       data: { success: true, fee: { fee: 25000 } },
@@ -82,7 +99,83 @@ describe('CarrierPingService', () => {
     );
 
     expect(result.status).toBe(CarrierCredentialStatus.CONNECTED);
-    expect(result.message).toContain('GHTK');
+    expect(httpClient.request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'https://services-staging.ghtklab.com/services/shipment/fee',
+        headers: expect.objectContaining({
+          Token: 'ghtk-valid-token',
+        }),
+      }),
+    );
+  });
+
+  it('uses production URL for GHTK when environment is PRODUCTION', async () => {
+    httpClient.request.mockResolvedValue({
+      status: 200,
+      data: { success: true, fee: { fee: 25000 } },
+    });
+
+    const result = await service.ping(
+      'GHTK',
+      { apiToken: 'ghtk-valid-token' },
+      DeploymentEnvironment.PRODUCTION,
+    );
+
+    expect(result.status).toBe(CarrierCredentialStatus.CONNECTED);
+    expect(httpClient.request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'https://services.giaohangtietkiem.vn/services/shipment/fee',
+        headers: expect.objectContaining({
+          Token: 'ghtk-valid-token',
+        }),
+      }),
+    );
+  });
+
+  it('handles Viettel Post ping success', async () => {
+    httpClient.request.mockResolvedValue({
+      status: 200,
+      data: { status: 200, message: 'Success' },
+    });
+
+    const result = await service.ping(
+      'VIETTEL_POST',
+      { apiToken: 'vtp-token' },
+      DeploymentEnvironment.SANDBOX,
+    );
+
+    expect(result.status).toBe(CarrierCredentialStatus.CONNECTED);
+    expect(httpClient.request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'https://partner.viettelpost.vn/v2/categories/listProvince',
+        headers: expect.objectContaining({
+          Token: 'vtp-token',
+        }),
+      }),
+    );
+  });
+
+  it('handles J&T Express ping success', async () => {
+    httpClient.request.mockResolvedValue({
+      status: 200,
+      data: { code: 1, msg: 'success' },
+    });
+
+    const result = await service.ping(
+      'JT_EXPRESS',
+      { apiToken: 'jt-token', clientSecret: 'jt-secret' },
+      DeploymentEnvironment.SANDBOX,
+    );
+
+    expect(result.status).toBe(CarrierCredentialStatus.CONNECTED);
+    expect(httpClient.request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'https://jtsandbox.jtexpress.vn/ping',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer jt-token',
+        }),
+      }),
+    );
   });
 
   it('handles network error and timeout gracefully without throwing', async () => {
@@ -96,5 +189,18 @@ describe('CarrierPingService', () => {
 
     expect(result.status).toBe(CarrierCredentialStatus.FAILED);
     expect(result.message).toContain('Connection timed out');
+  });
+
+  it('returns FAILED when carrier is not supported', async () => {
+    const result = await service.ping(
+      'UNKNOWN_CARRIER',
+      { apiToken: 'token' },
+      DeploymentEnvironment.SANDBOX,
+    );
+
+    expect(result.status).toBe(CarrierCredentialStatus.FAILED);
+    expect(result.message).toContain(
+      'Connection error: The carrier does not exist or is inactive.',
+    );
   });
 });

@@ -39,9 +39,9 @@ describe('CarrierCredentialController', () => {
     environment: DeploymentEnvironment.SANDBOX,
     authType: CarrierCredentialAuthType.API_TOKEN,
     maskedPreview: 'ghn_****8899',
-    status: CarrierCredentialStatus.UNVERIFIED,
-    lastPingAt: null,
-    lastPingMessage: null,
+    status: CarrierCredentialStatus.CONNECTED,
+    lastPingAt: new Date(),
+    lastPingMessage: 'Connected successfully',
     createdAt: new Date(),
     updatedAt: new Date(),
   };

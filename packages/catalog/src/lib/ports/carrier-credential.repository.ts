@@ -31,6 +31,9 @@ export interface CreateCarrierCredentialRecord {
   readonly authType: Prisma.TenantCarrierCredentialUncheckedCreateInput['authType'];
   readonly encryptedCredentials: EncryptedPayload;
   readonly maskedPreview: string;
+  readonly status?: CarrierCredentialStatus;
+  readonly lastPingAt?: Date | null;
+  readonly lastPingMessage?: string | null;
 }
 
 export interface UpdateCarrierCredentialRecord {

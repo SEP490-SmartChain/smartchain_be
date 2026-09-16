@@ -29,8 +29,8 @@ export function carrierCredentialNotFound(): ApplicationError {
 }
 
 export function carrierAlreadyConfigured(
-  carrierName: string,
-  environment: string,
+  carrierName = 'Carrier',
+  environment = 'this',
 ): ApplicationError {
   return new ApplicationError({
     category: 'CONFLICT',
@@ -67,5 +67,27 @@ export function credentialDecryptFailed(cause?: unknown): ApplicationError {
       'Carrier credentials could not be decrypted. Please enter the API key again.',
     messageKey: 'carrierCredential.decryptFailed',
     cause,
+  });
+}
+
+export function carrierPingVerificationFailed(
+  reason: string,
+): ApplicationError {
+  return new ApplicationError({
+    category: 'VALIDATION',
+    code: 'CATALOG.CARRIER_PING_FAILED',
+    message: `Carrier connection verification failed: ${reason}`,
+    messageKey: 'carrierCredential.pingFailed',
+    messageArgs: { reason },
+  });
+}
+
+export function carrierShopIdRequired(carrierName: string): ApplicationError {
+  return new ApplicationError({
+    category: 'VALIDATION',
+    code: 'CATALOG.SHOP_ID_REQUIRED',
+    message: `Shop ID is required for ${carrierName}.`,
+    messageKey: 'carrierCredential.shopIdRequired',
+    messageArgs: { carrierName },
   });
 }

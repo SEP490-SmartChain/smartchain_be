@@ -8,6 +8,7 @@ import {
   IsString,
   IsUUID,
   Length,
+  Matches,
   ValidateNested,
 } from 'class-validator';
 import {
@@ -25,7 +26,7 @@ export class CarrierCredentialsPayloadDto {
   })
   @IsNotEmpty({ message: i18nMessage('validation.notEmpty') })
   @IsString({ message: i18nMessage('validation.string') })
-  @Length(4, 512, { message: i18nMessage('validation.minLength', { min: 4 }) })
+  @Length(4, 500, { message: i18nMessage('validation.minLength', { min: 4 }) })
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim() : value,
   )
@@ -37,7 +38,10 @@ export class CarrierCredentialsPayloadDto {
   })
   @IsOptional()
   @IsString({ message: i18nMessage('validation.string') })
-  @Length(1, 64, { message: i18nMessage('validation.minLength', { min: 1 }) })
+  @Length(1, 50, { message: i18nMessage('validation.minLength', { min: 1 }) })
+  @Matches(/^[a-zA-Z0-9_-]+$/, {
+    message: i18nMessage('validation.failed'),
+  })
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim() : value,
   )

@@ -8,6 +8,8 @@ import {
   carrierApiTokenRequired,
   carrierCredentialNotFound,
   carrierNotFound,
+  carrierPingVerificationFailed,
+  carrierShopIdRequired,
 } from '../domain/carrier-credential.errors';
 import type {
   CarrierCredentialResponseDto,
@@ -60,6 +62,10 @@ export class CarrierCredentialService {
       throw carrierApiTokenRequired();
     }
 
+    if (carrier.code === 'GHN' && !dto.credentials.shopId?.trim()) {
+      throw carrierShopIdRequired(carrier.name);
+    }
+
     const credentialsRecord: Record<string, string> = {
       apiToken: token,
       ...(dto.credentials.shopId?.trim()
@@ -76,8 +82,19 @@ export class CarrierCredentialService {
         : {}),
     };
 
+    // Live ping test verification BEFORE persisting to DB (SRS pg. 73)
+    const pingResult = await this.pingService.ping(
+      carrier.code,
+      credentialsRecord,
+      dto.environment,
+    );
+    if (pingResult.status === CarrierCredentialStatus.FAILED) {
+      throw carrierPingVerificationFailed(pingResult.message);
+    }
+
     const encryptedCredentials = this.crypto.encrypt(credentialsRecord);
     const maskedPreview = this.crypto.mask(carrier.code, token);
+    const now = this.clock.now();
 
     const record = await this.repository.create({
       tenantId,
@@ -87,6 +104,9 @@ export class CarrierCredentialService {
       authType: dto.authType,
       encryptedCredentials,
       maskedPreview,
+      status: pingResult.status,
+      lastPingAt: now,
+      lastPingMessage: pingResult.message,
     });
 
     this.logger.log(

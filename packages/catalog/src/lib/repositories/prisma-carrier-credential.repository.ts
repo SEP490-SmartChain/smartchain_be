@@ -3,7 +3,10 @@ import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '@smartchain/db';
 
-import { carrierCredentialNotFound } from '../domain/carrier-credential.errors';
+import {
+  carrierAlreadyConfigured,
+  carrierCredentialNotFound,
+} from '../domain/carrier-credential.errors';
 import {
   CarrierCredentialRepository,
   type CarrierCredentialListFilters,
@@ -97,22 +100,28 @@ export class PrismaCarrierCredentialRepository extends CarrierCredentialReposito
   override async create(
     data: CreateCarrierCredentialRecord,
   ): Promise<CarrierCredentialRecord> {
-    return this.prisma.withTenant(data.tenantId, (tx) =>
-      tx.tenantCarrierCredential.create({
-        data: {
-          tenantId: data.tenantId,
-          carrierId: data.carrierId,
-          name: data.name,
-          environment: data.environment,
-          authType: data.authType,
-          encryptedCredentials:
-            data.encryptedCredentials as unknown as Prisma.InputJsonValue,
-          maskedPreview: data.maskedPreview,
-          status: 'UNVERIFIED',
-        },
-        include: { carrier: { select: CARRIER_SELECT } },
-      }),
-    );
+    try {
+      return await this.prisma.withTenant(data.tenantId, (tx) =>
+        tx.tenantCarrierCredential.create({
+          data: {
+            tenantId: data.tenantId,
+            carrierId: data.carrierId,
+            name: data.name,
+            environment: data.environment,
+            authType: data.authType,
+            encryptedCredentials:
+              data.encryptedCredentials as unknown as Prisma.InputJsonValue,
+            maskedPreview: data.maskedPreview,
+            status: data.status ?? 'UNVERIFIED',
+            lastPingAt: data.lastPingAt,
+            lastPingMessage: data.lastPingMessage,
+          },
+          include: { carrier: { select: CARRIER_SELECT } },
+        }),
+      );
+    } catch (error: unknown) {
+      throw mapPrismaError(error);
+    }
   }
 
   override async update(
@@ -129,7 +138,7 @@ export class PrismaCarrierCredentialRepository extends CarrierCredentialReposito
         }),
       );
     } catch (error: unknown) {
-      throw mapMissingRecord(error);
+      throw mapPrismaError(error);
     }
   }
 
@@ -142,7 +151,7 @@ export class PrismaCarrierCredentialRepository extends CarrierCredentialReposito
         }),
       );
     } catch (error: unknown) {
-      throw mapMissingRecord(error);
+      throw mapPrismaError(error);
     }
   }
 
@@ -170,7 +179,7 @@ export class PrismaCarrierCredentialRepository extends CarrierCredentialReposito
         }),
       );
     } catch (error: unknown) {
-      throw mapMissingRecord(error);
+      throw mapPrismaError(error);
     }
   }
 }
@@ -200,12 +209,14 @@ function toPrismaUpdate(
   };
 }
 
-function mapMissingRecord(error: unknown): unknown {
-  if (
-    error instanceof Prisma.PrismaClientKnownRequestError &&
-    error.code === 'P2025'
-  ) {
-    return carrierCredentialNotFound();
+function mapPrismaError(error: unknown): unknown {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    if (error.code === 'P2025') {
+      return carrierCredentialNotFound();
+    }
+    if (error.code === 'P2002') {
+      return carrierAlreadyConfigured();
+    }
   }
   return error;
 }

@@ -66,6 +66,8 @@
     "decryptFailed": "Carrier credentials could not be decrypted. Please enter the API key again.",
     "encryptionKeyInvalid": "The credential encryption key is missing or invalid.",
     "apiTokenRequired": "API token must not be empty.",
+    "pingFailed": "Carrier connection verification failed: {reason}",
+    "shopIdRequired": "Shop ID is required for {carrierName}.",
     "deleteSuccess": "Carrier credential was disconnected successfully."
   },
   "platform": {

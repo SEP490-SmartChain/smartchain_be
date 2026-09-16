@@ -2,6 +2,8 @@ import { Injectable, Logger } from '@nestjs/common';
 import { CarrierCredentialStatus, DeploymentEnvironment } from '@prisma/client';
 
 import { CatalogClock } from '../adapters/catalog-clock';
+import { CarrierEndpointResolver } from '../adapters/carrier-endpoint.resolver';
+import { carrierNotFound } from '../domain/carrier-credential.errors';
 import {
   CarrierPingHttpClient,
   type CarrierPingHttpRequest,
@@ -20,46 +22,63 @@ export class CarrierPingService {
 
   constructor(
     private readonly httpClient: CarrierPingHttpClient,
+    private readonly endpointResolver: CarrierEndpointResolver,
     private readonly clock: CatalogClock,
   ) {}
 
+  /**
+   * Performs live ping test against the carrier external API.
+   * Zero backdoor policy: absolutely no mock bypass in production code.
+   */
   async ping(
     carrierCode: string,
     credentials: Readonly<Record<string, unknown>>,
     environment: DeploymentEnvironment,
   ): Promise<PingResult> {
     const startedAt = this.clock.now().getTime();
-    const token =
-      typeof credentials['apiToken'] === 'string'
-        ? credentials['apiToken'].trim()
-        : '';
-
-    // Mock token bypass for Unit Test / Local offline CI/CD
-    if (token.startsWith('mock_success_')) {
-      return {
-        status: CarrierCredentialStatus.CONNECTED,
-        latencyMs: 85,
-        message: 'Connection test simulated successfully (Mock Token)',
-      };
-    }
+    const normalizedCode = carrierCode.toUpperCase().trim();
 
     try {
-      switch (carrierCode.toUpperCase()) {
+      const baseUrl = await this.endpointResolver.resolveBaseUrl(
+        normalizedCode,
+        environment,
+      );
+
+      switch (normalizedCode) {
         case 'GHN':
-          return await this.pingGhn(credentials, environment, startedAt);
+          return await this.pingGhn(
+            baseUrl,
+            credentials,
+            environment,
+            startedAt,
+          );
 
         case 'GHTK':
-          return await this.pingGhtk(credentials, environment, startedAt);
+          return await this.pingGhtk(
+            baseUrl,
+            credentials,
+            environment,
+            startedAt,
+          );
 
         case 'VIETTEL_POST':
           return await this.pingViettelPost(
+            baseUrl,
+            credentials,
+            environment,
+            startedAt,
+          );
+
+        case 'JT_EXPRESS':
+          return await this.pingJtExpress(
+            baseUrl,
             credentials,
             environment,
             startedAt,
           );
 
         default:
-          return await this.pingGeneric(carrierCode, credentials, startedAt);
+          throw carrierNotFound();
       }
     } catch (error: unknown) {
       const latencyMs = Math.max(1, this.clock.now().getTime() - startedAt);
@@ -77,15 +96,11 @@ export class CarrierPingService {
   }
 
   private async pingGhn(
+    baseUrl: string,
     credentials: Readonly<Record<string, unknown>>,
     environment: DeploymentEnvironment,
     startedAt: number,
   ): Promise<PingResult> {
-    const baseUrl =
-      environment === DeploymentEnvironment.PRODUCTION
-        ? 'https://online-gateway.ghn.vn/shiip/public-api/v2/shop/all'
-        : 'https://dev-online-gateway.ghn.vn/shiip/public-api/v2/shop/all';
-
     const token = String(credentials['apiToken'] || '').trim();
     const shopId = credentials['shopId'];
 
@@ -100,7 +115,7 @@ export class CarrierPingService {
 
     const request: CarrierPingHttpRequest = {
       method: 'GET',
-      url: baseUrl,
+      url: `${baseUrl}/v2/shop/all`,
       headers,
       timeoutMs: CarrierPingService.TIMEOUT_MS,
     };
@@ -133,16 +148,16 @@ export class CarrierPingService {
   }
 
   private async pingGhtk(
+    baseUrl: string,
     credentials: Readonly<Record<string, unknown>>,
     environment: DeploymentEnvironment,
     startedAt: number,
   ): Promise<PingResult> {
-    const url = 'https://services.giaohangtietkiem.vn/services/shipment/fee';
     const token = String(credentials['apiToken'] || '').trim();
 
     const request: CarrierPingHttpRequest = {
       method: 'GET',
-      url,
+      url: `${baseUrl}/services/shipment/fee`,
       headers: { Token: token },
       params: {
         pick_province: 'Hà Nội',
@@ -179,16 +194,16 @@ export class CarrierPingService {
   }
 
   private async pingViettelPost(
+    baseUrl: string,
     credentials: Readonly<Record<string, unknown>>,
     environment: DeploymentEnvironment,
     startedAt: number,
   ): Promise<PingResult> {
-    const url = 'https://partner.viettelpost.vn/v2/categories/listProvince';
     const token = String(credentials['apiToken'] || '').trim();
 
     const request: CarrierPingHttpRequest = {
       method: 'GET',
-      url,
+      url: `${baseUrl}/v2/categories/listProvince`,
       headers: { Token: token },
       timeoutMs: CarrierPingService.TIMEOUT_MS,
     };
@@ -220,26 +235,36 @@ export class CarrierPingService {
     };
   }
 
-  private async pingGeneric(
-    carrierCode: string,
+  private async pingJtExpress(
+    baseUrl: string,
     credentials: Readonly<Record<string, unknown>>,
+    environment: DeploymentEnvironment,
     startedAt: number,
   ): Promise<PingResult> {
     const token = String(credentials['apiToken'] || '').trim();
+
+    const request: CarrierPingHttpRequest = {
+      method: 'GET',
+      url: `${baseUrl}/ping`,
+      headers: { Authorization: `Bearer ${token}` },
+      timeoutMs: CarrierPingService.TIMEOUT_MS,
+    };
+
+    const response = await this.httpClient.request(request);
     const latencyMs = Math.max(1, this.clock.now().getTime() - startedAt);
 
-    if (token.length >= 8) {
+    if (response.status === 200) {
       return {
         status: CarrierCredentialStatus.CONNECTED,
         latencyMs,
-        message: `Token structural validation successful for carrier ${carrierCode} (${latencyMs}ms)`,
+        message: `Successfully connected to J&T Express (${environment}, HTTP 200, ${latencyMs}ms)`,
       };
     }
 
     return {
       status: CarrierCredentialStatus.FAILED,
       latencyMs,
-      message: `Token for carrier ${carrierCode} is too short or invalid.`,
+      message: `J&T Express authentication failed: HTTP ${response.status}`,
     };
   }
 }

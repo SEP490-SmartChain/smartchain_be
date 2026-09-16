@@ -66,6 +66,8 @@
     "decryptFailed": "Không giải mã được thông tin kết nối hãng. Vui lòng nhập lại API Key.",
     "encryptionKeyInvalid": "Khóa mã hóa credential chưa được cấu hình đúng.",
     "apiTokenRequired": "API Token không được để trống.",
+    "pingFailed": "Xác thực kết nối hãng vận chuyển thất bại: {reason}",
+    "shopIdRequired": "Mã cửa hàng (Shop ID) là bắt buộc đối với {carrierName}.",
     "deleteSuccess": "Gỡ cấu hình kết nối hãng thành công."
   },
   "platform": {

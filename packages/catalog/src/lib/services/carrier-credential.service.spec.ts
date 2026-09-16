@@ -29,6 +29,15 @@ describe('CarrierCredentialService', () => {
     deletedAt: null,
   };
 
+  const mockGhnCarrier = {
+    id: 'carrier-2',
+    code: 'GHN',
+    name: 'Giao Hàng Nhanh',
+    logoUrl: null,
+    isActive: true,
+    deletedAt: null,
+  };
+
   const mockRecord: CarrierCredentialRecord = {
     id: 'cred-1',
     tenantId: 'tenant-1',
@@ -43,9 +52,9 @@ describe('CarrierCredentialService', () => {
     },
     accessTokenExpiresAt: null,
     maskedPreview: 'ghtk_****3f9a',
-    status: CarrierCredentialStatus.UNVERIFIED,
-    lastPingAt: null,
-    lastPingMessage: null,
+    status: CarrierCredentialStatus.CONNECTED,
+    lastPingAt: new Date(),
+    lastPingMessage: 'Connected successfully',
     createdAt: new Date(),
     updatedAt: new Date(),
     deletedAt: null,
@@ -88,9 +97,14 @@ describe('CarrierCredentialService', () => {
   });
 
   describe('create (Task 1-16)', () => {
-    it('creates and encrypts credentials successfully', async () => {
+    it('creates, verifies live connection, and saves CONNECTED status', async () => {
       repository.findActiveCarrier.mockResolvedValue(mockCarrier);
       repository.findByCarrierAndEnv.mockResolvedValue(null);
+      pingService.ping.mockResolvedValue({
+        status: CarrierCredentialStatus.CONNECTED,
+        latencyMs: 120,
+        message: 'Connected successfully',
+      });
       repository.create.mockResolvedValue(mockRecord);
 
       const result = await service.create('tenant-1', {
@@ -104,10 +118,67 @@ describe('CarrierCredentialService', () => {
       });
 
       expect(repository.findActiveCarrier).toHaveBeenCalledWith('carrier-1');
+      expect(pingService.ping).toHaveBeenCalledWith(
+        'GHTK',
+        { apiToken: 'ghtk-raw-token-3f9a' },
+        DeploymentEnvironment.SANDBOX,
+      );
       expect(crypto.encrypt).toHaveBeenCalled();
       expect(crypto.mask).toHaveBeenCalledWith('GHTK', 'ghtk-raw-token-3f9a');
+      expect(repository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: CarrierCredentialStatus.CONNECTED,
+          lastPingMessage: 'Connected successfully',
+        }),
+      );
       expect(result.maskedPreview).toBe('ghtk_****3f9a');
-      expect(result.status).toBe(CarrierCredentialStatus.UNVERIFIED);
+      expect(result.status).toBe(CarrierCredentialStatus.CONNECTED);
+    });
+
+    it('rejects creation when live ping verification fails without persisting to DB', async () => {
+      repository.findActiveCarrier.mockResolvedValue(mockCarrier);
+      repository.findByCarrierAndEnv.mockResolvedValue(null);
+      pingService.ping.mockResolvedValue({
+        status: CarrierCredentialStatus.FAILED,
+        latencyMs: 300,
+        message: 'Token is invalid or expired',
+      });
+
+      await expect(
+        service.create('tenant-1', {
+          carrierId: 'carrier-1',
+          name: 'GHTK Main',
+          environment: DeploymentEnvironment.SANDBOX,
+          authType: CarrierCredentialAuthType.API_TOKEN,
+          credentials: {
+            apiToken: 'invalid-token',
+          },
+        }),
+      ).rejects.toThrow(
+        'Carrier connection verification failed: Token is invalid or expired',
+      );
+
+      expect(repository.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects GHN credential creation if shopId is missing', async () => {
+      repository.findActiveCarrier.mockResolvedValue(mockGhnCarrier);
+      repository.findByCarrierAndEnv.mockResolvedValue(null);
+
+      await expect(
+        service.create('tenant-1', {
+          carrierId: 'carrier-2',
+          name: 'GHN Store',
+          environment: DeploymentEnvironment.SANDBOX,
+          authType: CarrierCredentialAuthType.API_TOKEN,
+          credentials: {
+            apiToken: 'ghn-token',
+          },
+        }),
+      ).rejects.toThrow('Shop ID is required for Giao Hàng Nhanh');
+
+      expect(pingService.ping).not.toHaveBeenCalled();
+      expect(repository.create).not.toHaveBeenCalled();
     });
 
     it('rejects duplicate carrier in same environment with conflict error', async () => {

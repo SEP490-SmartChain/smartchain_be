@@ -4,6 +4,7 @@ import { ConfigModule } from '@nestjs/config';
 import { DbModule } from '@smartchain/db';
 
 import { AxiosCarrierPingClient } from './adapters/axios-carrier-ping.client';
+import { CarrierEndpointResolver } from './adapters/carrier-endpoint.resolver';
 import { CatalogClock } from './adapters/catalog-clock';
 import { CredentialCrypto } from './adapters/credential-crypto';
 import { CarrierCredentialRepository } from './ports/carrier-credential.repository';
@@ -26,6 +27,7 @@ import { CatalogService } from './services/catalog.service';
     CatalogService,
     CatalogClock,
     CredentialCrypto,
+    CarrierEndpointResolver,
     CarrierPingService,
     CarrierCredentialService,
     {
@@ -41,6 +43,7 @@ import { CatalogService } from './services/catalog.service';
     CatalogService,
     CarrierCredentialService,
     CarrierPingService,
+    CarrierEndpointResolver,
     CarrierCredentialRepository,
     CarrierPingHttpClient,
     CredentialCrypto,
