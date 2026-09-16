@@ -179,8 +179,8 @@ describe('PlatformCarriersController', () => {
       });
       const body = (await res.json()) as {
         success: boolean;
-        data: {
-          items: CarrierSummaryResponseDto[];
+        data: CarrierSummaryResponseDto[];
+        meta: {
           pagination: {
             limit: number;
             hasNext: boolean;
@@ -191,9 +191,9 @@ describe('PlatformCarriersController', () => {
 
       expect(res.status).toBe(200);
       expect(body.success).toBe(true);
-      expect(body.data.items).toHaveLength(1);
-      expect(body.data.items[0]?.code).toBe('GHN');
-      expect(body.data.pagination.hasNext).toBe(false);
+      expect(body.data).toHaveLength(1);
+      expect(body.data[0]?.code).toBe('GHN');
+      expect(body.meta.pagination.hasNext).toBe(false);
       expect(mockCarrierService.listCarriers).toHaveBeenCalledWith(
         expect.objectContaining({ limit: 10 }),
       );
