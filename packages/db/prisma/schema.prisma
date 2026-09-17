@@ -344,27 +344,31 @@ model PlatformUser {
   deletedAt    DateTime?  @map("deleted_at") @db.Timestamptz(6)
 
   refreshTokens RefreshToken[]
+  tokens        UserToken[]
 
   @@map("platform_users")
 }
 
 model UserToken {
-  id        String        @id @default(uuid()) @db.Uuid
-  userId    String        @map("user_id") @db.Uuid
-  tenantId  String        @map("tenant_id") @db.Uuid
-  type      UserTokenType
-  tokenHash String        @unique @map("token_hash")
-  expiresAt DateTime      @map("expires_at") @db.Timestamptz(6)
-  usedAt    DateTime?     @map("used_at") @db.Timestamptz(6)
+  id             String        @id @default(uuid()) @db.Uuid
+  userId         String?       @map("user_id") @db.Uuid
+  tenantId       String?       @map("tenant_id") @db.Uuid
+  type           UserTokenType
+  tokenHash      String        @unique @map("token_hash")
+  expiresAt      DateTime      @map("expires_at") @db.Timestamptz(6)
+  usedAt         DateTime?     @map("used_at") @db.Timestamptz(6)
   /// Raw invitation token — only set for INVITATION type, cleared after email delivery.
   /// Never stored in outbox events or job queues.
-  rawToken  String?       @map("raw_token")
-  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
-  user      User          @relation(fields: [userId], references: [id])
-  tenant    Tenant        @relation(fields: [tenantId], references: [id])
+  rawToken       String?       @map("raw_token")
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user           User?         @relation(fields: [userId], references: [id])
+  tenant         Tenant?       @relation(fields: [tenantId], references: [id])
+  platformUserId String?       @map("platform_user_id") @db.Uuid
+  platformUser   PlatformUser? @relation(fields: [platformUserId], references: [id])
 
   @@index([tenantId, userId, type])
+  @@index([platformUserId])
   @@map("user_tokens")
 }
 
@@ -826,7 +830,7 @@ model TenantCarrierCredential {
   dispatchAttempts     DispatchAttempt[]
   shipments            Shipment[]
 
-  @@index([tenantId, carrierId, environment, name])
+  @@index([tenantId, carrierId, environment])
   @@index([tenantId, status])
   @@map("tenant_carrier_credentials")
 }

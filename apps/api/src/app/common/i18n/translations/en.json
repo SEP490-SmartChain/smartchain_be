@@ -66,7 +66,24 @@
     "emailSendFailed": "Failed to send verification email. Please try again later.",
     "passwordResetRequested": "If the email belongs to an eligible account, you will receive a password reset link.",
     "passwordResetRateLimited": "Too many requests. Please try again later.",
-    "passwordResetUnavailable": "The request could not be accepted. Please try again after 60 seconds."
+    "passwordResetUnavailable": "The request could not be accepted. Please try again after 60 seconds.",
+    "passwordResetConfirmed": "Password reset successfully. Please sign in again.",
+    "passwordResetTokenInvalid": "This password reset link is invalid or has expired.",
+    "passwordResetTokenFormat": "This password reset link is invalid.",
+    "passwordResetSameAsCurrent": "The new password cannot be the same as your current password.",
+    "passwordResetConfirmationMismatch": "Confirmation password does not match the new password."
+  },
+  "carrierCredential": {
+    "notFound": "Carrier credential was not found.",
+    "carrierNotFound": "The carrier does not exist or is inactive.",
+    "alreadyConfigured": "Carrier {carrierName} is already configured for the {environment} environment.",
+    "tenantRequired": "This account is not attached to a workspace that can manage carrier credentials.",
+    "decryptFailed": "Carrier credentials could not be decrypted. Please enter the API key again.",
+    "encryptionKeyInvalid": "The credential encryption key is missing or invalid.",
+    "apiTokenRequired": "API token must not be empty.",
+    "pingFailed": "Carrier connection verification failed: {reason}",
+    "shopIdRequired": "Shop ID is required for {carrierName}.",
+    "deleteSuccess": "Carrier credential was disconnected successfully."
   },
   "webhook": {
     "httpsRequired": "Webhook URL must use the HTTPS protocol.",
