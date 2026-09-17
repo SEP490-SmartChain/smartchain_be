@@ -826,7 +826,7 @@ model TenantCarrierCredential {
   dispatchAttempts     DispatchAttempt[]
   shipments            Shipment[]
 
-  @@index([tenantId, carrierId, environment, name])
+  @@index([tenantId, carrierId, environment])
   @@index([tenantId, status])
   @@map("tenant_carrier_credentials")
 }
