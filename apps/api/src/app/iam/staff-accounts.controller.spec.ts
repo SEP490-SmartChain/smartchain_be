@@ -45,6 +45,7 @@ describe('StaffAccountsController HTTP contract', () => {
   const staffAccounts = {
     list: jest.fn(),
     changeStatus: jest.fn(),
+    updateProfile: jest.fn(),
   };
 
   beforeAll(async () => {
@@ -86,6 +87,10 @@ describe('StaffAccountsController HTTP contract', () => {
     staffAccounts.changeStatus.mockResolvedValue({
       ...staff,
       status: 'LOCKED',
+    });
+    staffAccounts.updateProfile.mockResolvedValue({
+      ...staff,
+      fullName: 'Updated Staff Name',
     });
   });
 
@@ -187,18 +192,84 @@ describe('StaffAccountsController HTTP contract', () => {
     expect(staffAccounts.list).not.toHaveBeenCalled();
   });
 
-  it('publishes list and lock contracts in OpenAPI', () => {
+  it('updates staff profile and returns the standard success envelope', async () => {
+    const response = await fetch(`${baseUrl}/v1/iam/users/${staff.userId}`, {
+      method: 'PATCH',
+      headers: { ...authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fullName: 'Updated Staff Name' }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      success: true,
+      data: { userId: staff.userId, fullName: 'Updated Staff Name' },
+    });
+    expect(staffAccounts.updateProfile).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: admin.userId }),
+      staff.userId,
+      { fullName: 'Updated Staff Name' },
+    );
+  });
+
+  it('allows self-update of profile with "me"', async () => {
+    const response = await fetch(`${baseUrl}/v1/iam/users/me`, {
+      method: 'PATCH',
+      headers: { ...authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fullName: 'Updated Staff Name' }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      success: true,
+      data: { userId: staff.userId, fullName: 'Updated Staff Name' },
+    });
+    expect(staffAccounts.updateProfile).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: admin.userId }),
+      'me',
+      { fullName: 'Updated Staff Name' },
+    );
+  });
+
+  it('rejects invalid fullName input (< 2 chars) before calling the service', async () => {
+    const response = await fetch(`${baseUrl}/v1/iam/users/${staff.userId}`, {
+      method: 'PATCH',
+      headers: { ...authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fullName: 'A' }),
+    });
+
+    expect(response.status).toBe(400);
+    expect(staffAccounts.updateProfile).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid userId format that is not uuid or "me"', async () => {
+    const response = await fetch(`${baseUrl}/v1/iam/users/not-a-valid-uuid`, {
+      method: 'PATCH',
+      headers: { ...authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fullName: 'Valid Name' }),
+    });
+
+    expect(response.status).toBe(400);
+    expect(staffAccounts.updateProfile).not.toHaveBeenCalled();
+  });
+
+  it('publishes list, lock, and update contracts in OpenAPI', () => {
     const document = SwaggerModule.createDocument(
       app,
       new DocumentBuilder().setTitle('SmartChain').build(),
     );
     const list = document.paths['/api/v1/iam/users']?.get;
     const change = document.paths['/api/v1/iam/users/{userId}/status']?.patch;
+    const update = document.paths['/api/v1/iam/users/{userId}']?.patch;
 
     expect(list?.responses['200']).toBeDefined();
     expect(change?.responses['200']).toBeDefined();
     expect(change?.responses['403']).toBeDefined();
     expect(change?.responses['404']).toBeDefined();
     expect(change?.responses['422']).toBeDefined();
+
+    expect(update?.responses['200']).toBeDefined();
+    expect(update?.responses['400']).toBeDefined();
+    expect(update?.responses['403']).toBeDefined();
+    expect(update?.responses['404']).toBeDefined();
   });
 });

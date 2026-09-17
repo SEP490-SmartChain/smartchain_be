@@ -12,6 +12,7 @@ import type {
   StaffAccount,
   StaffAccountListFilter,
   StaffAccountPage,
+  UpdateStaffProfileCommand,
 } from '../domain/staff-account.types';
 import { ROLE_PERMISSION_ALLOWLIST } from '../domain/staff-account.types';
 import { StaffAccountRepository } from './staff-account.repository';
@@ -127,6 +128,49 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
           },
         },
       });
+      return this.toStaffAccount(changed);
+    });
+  }
+
+  override async updateProfile(
+    command: UpdateStaffProfileCommand,
+  ): Promise<StaffAccount | null> {
+    return this.db.withTenant(command.tenantId, async (tx) => {
+      const current = await tx.user.findFirst({
+        where: {
+          id: command.targetUserId,
+          tenantId: command.tenantId,
+          deletedAt: null,
+        },
+        include: { roles: { include: { role: true } } },
+      });
+      if (!current) return null;
+      if (current.fullName === command.fullName) {
+        return this.toStaffAccount(current);
+      }
+
+      const changed = await tx.user.update({
+        where: { id: current.id },
+        data: { fullName: command.fullName },
+        include: { roles: { include: { role: true } } },
+      });
+
+      await tx.outboxEvent.create({
+        data: {
+          tenantId: command.tenantId,
+          aggregateType: 'user',
+          aggregateId: command.targetUserId,
+          type: 'user.profile_updated',
+          payload: {
+            actorUserId: command.actorUserId,
+            targetUserId: command.targetUserId,
+            beforeFullName: current.fullName,
+            afterFullName: command.fullName,
+            updatedAt: command.updatedAt.toISOString(),
+          },
+        },
+      });
+
       return this.toStaffAccount(changed);
     });
   }

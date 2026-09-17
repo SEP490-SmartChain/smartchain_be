@@ -13,7 +13,10 @@ import type {
   StaffAccountPage,
   AdminStaffAccountStatus,
 } from '../domain/staff-account.types';
-import type { CreateStaffAccountDto } from '../dto/staff-account.dto';
+import type {
+  CreateStaffAccountDto,
+  UpdateStaffProfileDto,
+} from '../dto/staff-account.dto';
 import { StaffAccountRepository } from '../repositories/staff-account.repository';
 
 @Injectable()
@@ -118,6 +121,47 @@ export class StaffAccountService {
         messageKey: 'iam.staffAccountNotFound',
       });
     }
+    return account;
+  }
+
+  async updateProfile(
+    actor: AuthPrincipal,
+    targetUserId: string,
+    dto: UpdateStaffProfileDto,
+  ): Promise<StaffAccount> {
+    const resolvedTargetUserId =
+      targetUserId === 'me' ? actor.userId : targetUserId;
+
+    if (
+      resolvedTargetUserId !== actor.userId &&
+      !actor.roles.includes('TENANT_ADMIN')
+    ) {
+      throw new ApplicationError({
+        category: 'AUTHORIZATION',
+        code: 'AUTH.FORBIDDEN',
+        message:
+          'You do not have permission to update another staff member profile.',
+        messageKey: 'common.forbidden',
+      });
+    }
+
+    const account = await this.repository.updateProfile({
+      tenantId: this.tenantId(actor),
+      actorUserId: actor.userId,
+      targetUserId: resolvedTargetUserId,
+      fullName: dto.fullName.trim(),
+      updatedAt: this.clock.now(),
+    });
+
+    if (!account) {
+      throw new ApplicationError({
+        category: 'NOT_FOUND',
+        code: 'IAM.STAFF_ACCOUNT_NOT_FOUND',
+        message: 'Staff account was not found in this workspace.',
+        messageKey: 'iam.staffAccountNotFound',
+      });
+    }
+
     return account;
   }
 

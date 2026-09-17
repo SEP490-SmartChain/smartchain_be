@@ -32,6 +32,7 @@ function harness() {
     create: jest.fn(),
     acceptInvitation: jest.fn(),
     count: jest.fn().mockResolvedValue(0),
+    updateProfile: jest.fn(),
   };
   const config = new ConfigService({
     FRONTEND_URL: 'https://app.smartchain.test',
@@ -184,5 +185,131 @@ describe('StaffAccountService', () => {
       expect.objectContaining({ code: 'AUTH.FORBIDDEN' }),
     );
     expect(h.repository.list).not.toHaveBeenCalled();
+  });
+
+  describe('updateProfile', () => {
+    it('updates fullName of another staff account when actor is TENANT_ADMIN', async () => {
+      const h = harness();
+      const updatedStaff = { ...staff, fullName: 'Updated Name' };
+      h.repository.updateProfile.mockResolvedValue(updatedStaff);
+
+      const result = await h.service.updateProfile(admin, staff.userId, {
+        fullName: 'Updated Name',
+      });
+
+      expect(result).toEqual(updatedStaff);
+      expect(h.repository.updateProfile).toHaveBeenCalledWith({
+        tenantId: admin.tenantId,
+        actorUserId: admin.userId,
+        targetUserId: staff.userId,
+        fullName: 'Updated Name',
+        updatedAt: now,
+      });
+    });
+
+    it('allows self-update of fullName when userId is "me"', async () => {
+      const h = harness();
+      const dispatcherPrincipal: AuthPrincipal = {
+        userId: staff.userId,
+        tenantId: admin.tenantId,
+        sessionId: '00000000-0000-4000-8000-000000000005',
+        email: staff.email,
+        fullName: staff.fullName,
+        roles: ['DISPATCHER'],
+        permissions: [],
+      };
+      const updatedSelf = { ...staff, fullName: 'New Dispatcher Name' };
+      h.repository.updateProfile.mockResolvedValue(updatedSelf);
+
+      const result = await h.service.updateProfile(dispatcherPrincipal, 'me', {
+        fullName: 'New Dispatcher Name',
+      });
+
+      expect(result).toEqual(updatedSelf);
+      expect(h.repository.updateProfile).toHaveBeenCalledWith({
+        tenantId: admin.tenantId,
+        actorUserId: staff.userId,
+        targetUserId: staff.userId,
+        fullName: 'New Dispatcher Name',
+        updatedAt: now,
+      });
+    });
+
+    it('allows self-update of fullName when targetUserId matches actor.userId', async () => {
+      const h = harness();
+      const dispatcherPrincipal: AuthPrincipal = {
+        userId: staff.userId,
+        tenantId: admin.tenantId,
+        sessionId: '00000000-0000-4000-8000-000000000005',
+        email: staff.email,
+        fullName: staff.fullName,
+        roles: ['DISPATCHER'],
+        permissions: [],
+      };
+      const updatedSelf = { ...staff, fullName: 'New Dispatcher Name' };
+      h.repository.updateProfile.mockResolvedValue(updatedSelf);
+
+      const result = await h.service.updateProfile(
+        dispatcherPrincipal,
+        staff.userId,
+        { fullName: 'New Dispatcher Name' },
+      );
+
+      expect(result).toEqual(updatedSelf);
+      expect(h.repository.updateProfile).toHaveBeenCalledWith({
+        tenantId: admin.tenantId,
+        actorUserId: staff.userId,
+        targetUserId: staff.userId,
+        fullName: 'New Dispatcher Name',
+        updatedAt: now,
+      });
+    });
+
+    it('rejects non-admin attempting to update another staff member profile', async () => {
+      const h = harness();
+      const dispatcherPrincipal: AuthPrincipal = {
+        userId: '00000000-0000-4000-8000-000000000099',
+        tenantId: admin.tenantId,
+        sessionId: '00000000-0000-4000-8000-000000000005',
+        email: 'other@example.test',
+        fullName: 'Other User',
+        roles: ['DISPATCHER'],
+        permissions: [],
+      };
+
+      await expect(
+        h.service.updateProfile(dispatcherPrincipal, staff.userId, {
+          fullName: 'Hacked Name',
+        }),
+      ).rejects.toMatchObject({ code: 'AUTH.FORBIDDEN' });
+      expect(h.repository.updateProfile).not.toHaveBeenCalled();
+    });
+
+    it('returns stable not-found error when staff account does not exist in workspace', async () => {
+      const h = harness();
+      h.repository.updateProfile.mockResolvedValue(null);
+
+      await expect(
+        h.service.updateProfile(admin, staff.userId, {
+          fullName: 'Non Existent',
+        }),
+      ).rejects.toMatchObject({ code: 'IAM.STAFF_ACCOUNT_NOT_FOUND' });
+    });
+
+    it('rejects platform identity without tenant workspace', async () => {
+      const h = harness();
+      const platformAdmin = {
+        ...admin,
+        tenantId: null,
+        roles: ['SUPER_ADMIN'] as const,
+      };
+
+      await expect(
+        h.service.updateProfile(platformAdmin, staff.userId, {
+          fullName: 'Platform Edit',
+        }),
+      ).rejects.toMatchObject({ code: 'AUTH.FORBIDDEN' });
+      expect(h.repository.updateProfile).not.toHaveBeenCalled();
+    });
   });
 });

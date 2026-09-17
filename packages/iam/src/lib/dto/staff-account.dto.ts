@@ -100,3 +100,20 @@ export class CreateStaffAccountDto {
   @IsString({ each: true, message: i18nMessage('validation.string') })
   permissionScopes!: string[];
 }
+
+export class UpdateStaffProfileDto {
+  @ApiProperty({
+    description: 'Full name of the staff member',
+    minLength: 2,
+    maxLength: 100,
+    example: 'Nguyen Van A',
+  })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @IsString({ message: i18nMessage('validation.string') })
+  @Length(2, 100, {
+    message: i18nMessage('validation.minLength', { min: 2 }),
+  })
+  fullName!: string;
+}

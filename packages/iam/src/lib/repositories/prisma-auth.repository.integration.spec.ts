@@ -41,6 +41,7 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
   const blacklist = {
     add: jest.fn().mockResolvedValue(undefined),
     has: jest.fn().mockResolvedValue(false),
+    isTenantBlacklisted: jest.fn().mockResolvedValue(false),
   };
   const service = new IamService(repo, passwords, tokens, clock, blacklist);
   const ids = {
