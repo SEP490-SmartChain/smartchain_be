@@ -250,4 +250,20 @@ describe('CarrierPingService', () => {
 
     expect(result.status).toBe(CarrierCredentialStatus.FAILED);
   });
+
+  it('[regression] J&T Express HTTP 200 with error payload (code: S01) → FAILED (no false-positive)', async () => {
+    httpClient.request.mockResolvedValue({
+      status: 200,
+      data: { code: 'S01', msg: 'The signature is incorrect' }, // J&T error under HTTP 200
+    });
+
+    const result = await service.ping(
+      'JT_EXPRESS',
+      { apiToken: 'jt-token' },
+      DeploymentEnvironment.SANDBOX,
+    );
+
+    expect(result.status).toBe(CarrierCredentialStatus.FAILED);
+    expect(result.message).toContain('The signature is incorrect');
+  });
 });

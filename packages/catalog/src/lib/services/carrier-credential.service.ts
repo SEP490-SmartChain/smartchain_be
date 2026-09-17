@@ -159,14 +159,17 @@ export class CarrierCredentialService {
     }
 
     // Nếu thay đổi môi trường, kiểm tra xem môi trường mới đã có cấu hình cho hãng này chưa
-    if (dto.environment && dto.environment !== existing.environment) {
+    const isEnvironmentChanged =
+      dto.environment !== undefined && dto.environment !== existing.environment;
+
+    if (isEnvironmentChanged) {
       const conflict = await this.repository.findByCarrierAndEnv(
         tenantId,
         existing.carrierId,
-        dto.environment,
+        dto.environment!,
       );
       if (conflict && conflict.id !== id) {
-        throw carrierAlreadyConfigured(existing.carrier.name, dto.environment);
+        throw carrierAlreadyConfigured(existing.carrier.name, dto.environment!);
       }
     }
 
@@ -201,6 +204,11 @@ export class CarrierCredentialService {
 
       encryptedCredentials = this.crypto.encrypt(credentialsRecord);
       maskedPreview = this.crypto.mask(existing.carrier.code, token);
+      status = CarrierCredentialStatus.UNVERIFIED;
+      lastPingAt = null;
+      lastPingMessage = null;
+    } else if (isEnvironmentChanged) {
+      // Reset status when environment changes
       status = CarrierCredentialStatus.UNVERIFIED;
       lastPingAt = null;
       lastPingMessage = null;

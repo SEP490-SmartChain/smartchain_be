@@ -213,6 +213,34 @@ describe('CarrierCredentialService', () => {
       expect(crypto.encrypt).toHaveBeenCalled();
       expect(result.status).toBe(CarrierCredentialStatus.UNVERIFIED);
     });
+
+    it('resets status to UNVERIFIED and clears ping info when environment is changed', async () => {
+      repository.findById.mockResolvedValue(mockRecord);
+      repository.findByCarrierAndEnv.mockResolvedValue(null);
+      repository.update.mockResolvedValue({
+        ...mockRecord,
+        environment: DeploymentEnvironment.PRODUCTION,
+        status: CarrierCredentialStatus.UNVERIFIED,
+        lastPingAt: null,
+        lastPingMessage: null,
+      });
+
+      const result = await service.update('tenant-1', 'cred-1', {
+        environment: DeploymentEnvironment.PRODUCTION,
+      });
+
+      expect(repository.update).toHaveBeenCalledWith(
+        'tenant-1',
+        'cred-1',
+        expect.objectContaining({
+          environment: DeploymentEnvironment.PRODUCTION,
+          status: CarrierCredentialStatus.UNVERIFIED,
+          lastPingAt: null,
+          lastPingMessage: null,
+        }),
+      );
+      expect(result.status).toBe(CarrierCredentialStatus.UNVERIFIED);
+    });
   });
 
   describe('delete (Task 1-18)', () => {
