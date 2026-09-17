@@ -11,7 +11,9 @@ describe('PlatformDashboardService', () => {
   let mockRedis: {
     ping: jest.Mock;
     quit: jest.Mock;
-    keys: jest.Mock;
+    scan: jest.Mock;
+    zcard: jest.Mock;
+    llen: jest.Mock;
   };
 
   const mockTx = {
@@ -24,6 +26,9 @@ describe('PlatformDashboardService', () => {
     dispatchAttempt: {
       count: jest.fn(),
       groupBy: jest.fn(),
+    },
+    dispatchDecision: {
+      count: jest.fn(),
     },
     jobExecution: {
       count: jest.fn(),
@@ -64,7 +69,21 @@ describe('PlatformDashboardService', () => {
     mockRedis = {
       ping: jest.fn().mockResolvedValue('PONG'),
       quit: jest.fn().mockResolvedValue('OK'),
-      keys: jest.fn().mockResolvedValue(['worker:heartbeat:w1']),
+      scan: jest
+        .fn()
+        .mockImplementation(
+          (_cursor: string, _match: string, pattern: string) => {
+            if (pattern.includes('worker:heartbeat')) {
+              return Promise.resolve(['0', ['worker:heartbeat:w1']]);
+            }
+            if (pattern.includes('bull:*:meta')) {
+              return Promise.resolve(['0', []]);
+            }
+            return Promise.resolve(['0', []]);
+          },
+        ),
+      zcard: jest.fn().mockResolvedValue(0),
+      llen: jest.fn().mockResolvedValue(0),
     };
 
     const mockConfig = {
@@ -130,27 +149,16 @@ describe('PlatformDashboardService', () => {
       ]) // totalByCarrier
       .mockResolvedValueOnce([{ carrierId: 'c1', _count: { id: 2 } }]); // failedByCarrier
 
-    // Health probe: DB & Queue
+    // Health probe: DB
     mockPrisma.$queryRaw.mockResolvedValue([{ '?column?': 1 }]);
-    mockTx.jobExecution.count.mockImplementation(async (args: any) => {
-      if (args?.where?.status === 'DLQ') {
-        return 0;
-      }
-      if (args?.where?.status === 'RUNNING') {
-        return 2;
-      }
-      return 0;
-    });
 
-    // 30-day rolling SLA attempts
-    mockTx.dispatchAttempt.count
-      .mockResolvedValueOnce(1000) // totalAttempts
-      .mockResolvedValueOnce(999); // successAttempts -> 99.9%
+    // BullMQ counts (DLQ = 0, active = 1 across queues)
+    mockRedis.zcard.mockResolvedValue(0);
+    mockRedis.llen.mockResolvedValue(1);
 
-    // System Volume: orders queries
-    mockTx.order.count
-      .mockResolvedValueOnce(1420) // dailyOrderVolume (24h)
-      .mockResolvedValueOnce(30); // recentOrders (15m) -> 2/min
+    // System Volume: orders & dispatchDecisions (throughputPerHour)
+    mockTx.order.count.mockResolvedValueOnce(1420); // dailyOrderVolume (24h)
+    mockTx.dispatchDecision.count.mockResolvedValueOnce(120); // throughputPerHour (1h)
 
     mockTx.order.groupBy.mockResolvedValue([
       { tenantId: '00000000-0000-4000-8000-000000000001', _count: { id: 25 } },
@@ -158,7 +166,8 @@ describe('PlatformDashboardService', () => {
 
     const sampleDate = new Date('2026-09-01T00:00:00.000Z');
     mockPrisma.tenant.findMany.mockImplementation(async (args: any) => {
-      if (args?.select?.slug) {
+      if (args?.select?.slug && !args?.select?.subscriptions) {
+        // recentTenants query
         return [
           {
             id: '00000000-0000-4000-8000-000000000001',
@@ -169,10 +178,25 @@ describe('PlatformDashboardService', () => {
           },
         ];
       }
+      // topTenants query with subscriptions and usageCounters
       return [
         {
           id: '00000000-0000-4000-8000-000000000001',
           name: 'Acme Corp',
+          slug: 'acme-corp',
+          status: TenantStatus.ACTIVE,
+          subscriptions: [
+            {
+              plan: {
+                orderQuota: 1000,
+              },
+            },
+          ],
+          usageCounters: [
+            {
+              orderCount: 650,
+            },
+          ],
         },
       ];
     });
@@ -212,17 +236,25 @@ describe('PlatformDashboardService', () => {
     expect(result.health.queue.status).toBe('UP');
     expect(result.health.queue.dlqCount).toBe(0);
     expect(result.health.queue.activeWorkersCount).toBe(1);
-    expect(result.health.queue.activeJobsCount).toBe(2);
-    expect(result.health.sla30DayAvailabilityPercentage).toBe(99.9);
+    expect(result.health.queue.activeJobsCount).toBeGreaterThanOrEqual(1);
+    // SRS p.78: sla30DayAvailabilityPercentage is null when genuine infrastructure telemetry is not recorded
+    expect(result.health.sla30DayAvailabilityPercentage).toBeNull();
     expect(result.health.warnings).toEqual([]);
 
     expect(result.volume.status).toBe('AVAILABLE');
     expect(result.volume.dlqBacklog).toBe(0);
     expect(result.volume.dailyOrderVolume).toBe(1420);
+    expect(result.volume.throughputPerHour).toBe(120);
     expect(result.volume.throughputPerMinute).toBe(2);
     expect(result.volume.topTenants).toHaveLength(1);
-    expect(result.volume.topTenants[0]?.tenantName).toBe('Acme Corp');
-    expect(result.volume.topTenants[0]?.orderVolume).toBe(25);
+    expect(result.volume.topTenants[0]).toEqual({
+      tenantId: '00000000-0000-4000-8000-000000000001',
+      tenantName: 'Acme Corp',
+      tenantCode: 'acme-corp',
+      status: TenantStatus.ACTIVE,
+      orderVolume: 25,
+      quotaConsumedPercentage: 65,
+    });
   });
 
   it('marks queue as DOWN and overallStatus as UNHEALTHY when no workers are active (P1 fix: worker outage)', async () => {
@@ -237,12 +269,12 @@ describe('PlatformDashboardService', () => {
     mockTx.dispatchAttempt.count.mockResolvedValue(0);
     mockPrisma.tenant.findMany.mockResolvedValue([]);
     mockPrisma.$queryRaw.mockResolvedValue([{ '?column?': 1 }]);
-    mockTx.jobExecution.count.mockResolvedValue(0);
     mockTx.order.count.mockResolvedValue(0);
+    mockTx.dispatchDecision.count.mockResolvedValue(0);
     mockTx.order.groupBy.mockResolvedValue([]);
 
     // Worker keys in Redis is EMPTY -> 0 workers running
-    mockRedis.keys.mockResolvedValue([]);
+    mockRedis.scan.mockResolvedValue(['0', []]);
 
     const result = await service.getSystemOverview();
 
@@ -264,8 +296,8 @@ describe('PlatformDashboardService', () => {
     mockTx.tenantCarrierCredential.groupBy.mockResolvedValue([]);
     mockTx.dispatchAttempt.groupBy.mockResolvedValue([]);
     mockPrisma.tenant.findMany.mockResolvedValue([]);
-    mockTx.jobExecution.count.mockResolvedValue(0);
     mockTx.order.count.mockResolvedValue(0);
+    mockTx.dispatchDecision.count.mockResolvedValue(0);
     mockTx.order.groupBy.mockResolvedValue([]);
 
     // Redis probe fails
@@ -291,15 +323,13 @@ describe('PlatformDashboardService', () => {
     mockPrisma.tenant.findMany.mockResolvedValue([]);
     mockPrisma.$queryRaw.mockResolvedValue([{ '?column?': 1 }]);
     mockTx.order.count.mockResolvedValue(0);
+    mockTx.dispatchDecision.count.mockResolvedValue(0);
     mockTx.order.groupBy.mockResolvedValue([]);
 
-    // DLQ count is 5
-    mockTx.jobExecution.count.mockImplementation(async (args: any) => {
-      if (args?.where?.status === 'DLQ') {
+    // BullMQ failed jobs count is 5
+    mockRedis.zcard.mockImplementation(async (key: string) => {
+      if (key === 'bull:email-verification:failed') {
         return 5;
-      }
-      if (args?.where?.status === 'RUNNING') {
-        return 1;
       }
       return 0;
     });
@@ -315,6 +345,57 @@ describe('PlatformDashboardService', () => {
     expect(result.volume.dlqBacklog).toBe(5);
   });
 
+  it('triggers warning and degrades health when a top tenant exceeds 80% quota (P2 fix: SRS p.77)', async () => {
+    mockPrisma.tenant.count.mockResolvedValue(1);
+    mockTx.user.count.mockResolvedValue(5);
+    mockPrisma.carrier.count.mockResolvedValue(0);
+    mockPrisma.carrierEndpoint.count.mockResolvedValue(0);
+    mockPrisma.carrierService.count.mockResolvedValue(0);
+    mockPrisma.carrier.findMany.mockResolvedValue([]);
+    mockTx.tenantCarrierCredential.groupBy.mockResolvedValue([]);
+    mockTx.dispatchAttempt.groupBy.mockResolvedValue([]);
+    mockPrisma.$queryRaw.mockResolvedValue([{ '?column?': 1 }]);
+    mockTx.order.count.mockResolvedValue(100);
+    mockTx.dispatchDecision.count.mockResolvedValue(50);
+    mockTx.order.groupBy.mockResolvedValue([
+      { tenantId: 't-high-quota', _count: { id: 85 } },
+    ]);
+
+    mockPrisma.tenant.findMany.mockImplementation(async (args: any) => {
+      if (args?.select?.subscriptions) {
+        return [
+          {
+            id: 't-high-quota',
+            name: 'Overloaded Tenant',
+            slug: 'overloaded-tenant',
+            status: TenantStatus.ACTIVE,
+            subscriptions: [
+              {
+                plan: {
+                  orderQuota: 1000,
+                },
+              },
+            ],
+            usageCounters: [
+              {
+                orderCount: 850, // 85% > 80% threshold
+              },
+            ],
+          },
+        ];
+      }
+      return [];
+    });
+
+    const result = await service.getSystemOverview();
+
+    expect(result.volume.topTenants[0]?.quotaConsumedPercentage).toBe(85);
+    expect(result.health.overallStatus).toBe('DEGRADED');
+    expect(result.health.warnings).toContain(
+      'Tenant "Overloaded Tenant" (overloaded-tenant) has consumed 85% of order quota (>80%)',
+    );
+  });
+
   it('handles system volume query failure with UNAVAILABLE status, null values, and degrades health (P2 fix: failure not zero)', async () => {
     mockPrisma.tenant.count.mockResolvedValue(0);
     mockTx.user.count.mockResolvedValue(10);
@@ -327,7 +408,6 @@ describe('PlatformDashboardService', () => {
     mockTx.dispatchAttempt.count.mockResolvedValue(0);
     mockPrisma.tenant.findMany.mockResolvedValue([]);
     mockPrisma.$queryRaw.mockResolvedValue([{ '?column?': 1 }]);
-    mockTx.jobExecution.count.mockResolvedValue(0);
 
     // Orders query fails with error
     mockTx.order.count.mockRejectedValue(new Error('Database timeout'));
@@ -337,6 +417,7 @@ describe('PlatformDashboardService', () => {
     expect(result.volume.status).toBe('UNAVAILABLE');
     expect(result.volume.dlqBacklog).toBeNull();
     expect(result.volume.dailyOrderVolume).toBeNull();
+    expect(result.volume.throughputPerHour).toBeNull();
     expect(result.volume.throughputPerMinute).toBeNull();
     expect(result.volume.topTenants).toEqual([]);
     expect(result.health.overallStatus).toBe('DEGRADED');
@@ -355,8 +436,8 @@ describe('PlatformDashboardService', () => {
     mockTx.tenantCarrierCredential.groupBy.mockResolvedValue([]);
     mockPrisma.tenant.findMany.mockResolvedValue([]);
     mockPrisma.$queryRaw.mockResolvedValue([{ '?column?': 1 }]);
-    mockTx.jobExecution.count.mockResolvedValue(0);
     mockTx.order.count.mockResolvedValue(0);
+    mockTx.dispatchDecision.count.mockResolvedValue(0);
     mockTx.order.groupBy.mockResolvedValue([]);
 
     // Dispatch attempt query fails

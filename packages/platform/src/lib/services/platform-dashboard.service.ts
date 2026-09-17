@@ -17,8 +17,15 @@ import type {
   SystemHealthStatsDto,
   SystemVolumeStatsDto,
   TenantStatsDto,
+  TopTenantVolumeDto,
   UserStatsDto,
 } from '../dto/dashboard-overview.dto';
+
+const DEFAULT_BULLMQ_QUEUES = [
+  'email-verification',
+  'password-reset',
+  'staff-invitation',
+];
 
 @Injectable()
 export class PlatformDashboardService implements OnModuleDestroy {
@@ -92,6 +99,21 @@ export class PlatformDashboardService implements OnModuleDestroy {
       );
       if (health.overallStatus === 'HEALTHY') {
         health.overallStatus = 'DEGRADED';
+      }
+    }
+
+    // If any top tenant exceeded 80% quota consumption, register warning (SRS p.77)
+    for (const tenant of volume.topTenants) {
+      if (
+        tenant.quotaConsumedPercentage !== null &&
+        tenant.quotaConsumedPercentage > 80
+      ) {
+        health.warnings.push(
+          `Tenant "${tenant.tenantName}" (${tenant.tenantCode}) has consumed ${tenant.quotaConsumedPercentage}% of order quota (>80%)`,
+        );
+        if (health.overallStatus === 'HEALTHY') {
+          health.overallStatus = 'DEGRADED';
+        }
       }
     }
 
@@ -314,48 +336,35 @@ export class PlatformDashboardService implements OnModuleDestroy {
       warnings.push('Redis service is not configured or unavailable');
     }
 
-    // 3. Worker heartbeat probe via Redis
-    let activeWorkersCount = 0;
-    if (this.redis && redisStatus === 'UP') {
-      try {
-        const workerKeys = await this.redis.keys(
-          `${WORKER_HEARTBEAT_KEY_PREFIX}*`,
-        );
-        activeWorkersCount = workerKeys.length;
-      } catch (error) {
-        this.logger.error(`Worker heartbeat probe failed: ${error}`);
-        activeWorkersCount = 0;
-      }
-    }
+    // 3. Worker heartbeat probe via Redis (non-blocking SCAN)
+    const activeWorkersCount =
+      redisStatus === 'UP' ? await this.countWorkerHeartbeats() : 0;
 
-    // 4. Queue / DLQ / active jobs probe
+    // 4. Queue / DLQ / active jobs probe directly from BullMQ Redis
     let queueStatus: 'UP' | 'DEGRADED' | 'DOWN' = 'UP';
     let dlqCount = 0;
     let activeJobsCount = 0;
 
-    try {
-      const [dlq, active] = await this.prisma.withPlatformAdmin(async (tx) => {
-        return Promise.all([
-          tx.jobExecution.count({ where: { status: 'DLQ' } }),
-          tx.jobExecution.count({ where: { status: 'RUNNING' } }),
-        ]);
-      });
-      dlqCount = dlq;
-      activeJobsCount = active;
+    if (redisStatus === 'DOWN') {
+      queueStatus = 'DOWN';
+    } else {
+      try {
+        const counts = await this.getBullJobCounts();
+        dlqCount = counts.dlqCount;
+        activeJobsCount = counts.activeJobsCount;
 
-      if (redisStatus === 'DOWN') {
-        queueStatus = 'DOWN';
-      } else if (activeWorkersCount === 0) {
-        queueStatus = 'DOWN';
-        warnings.push('No active background workers detected');
-      } else if (dlqCount > 0) {
+        if (activeWorkersCount === 0) {
+          queueStatus = 'DOWN';
+          warnings.push('No active background workers detected');
+        } else if (dlqCount > 0) {
+          queueStatus = 'DEGRADED';
+          warnings.push(`Queue has ${dlqCount} jobs in Dead Letter Queue`);
+        }
+      } catch (error) {
+        this.logger.error(`Failed to query BullMQ queue status: ${error}`);
         queueStatus = 'DEGRADED';
-        warnings.push(`Queue has ${dlqCount} jobs in Dead Letter Queue`);
+        warnings.push('Queue metrics currently unavailable');
       }
-    } catch (error) {
-      this.logger.error(`Failed to query queue / DLQ status: ${error}`);
-      queueStatus = redisStatus === 'DOWN' ? 'DOWN' : 'DEGRADED';
-      warnings.push('Queue metrics currently unavailable');
     }
 
     // Evaluate composite overall status
@@ -370,43 +379,10 @@ export class PlatformDashboardService implements OnModuleDestroy {
       overallStatus = 'DEGRADED';
     }
 
-    // 5. Calculate rolling 30-day SLA availability percentage from telemetry
-    let sla30DayAvailabilityPercentage: number | null = null;
-    if (
-      overallStatus !== 'UNHEALTHY' &&
-      dbStatus === 'UP' &&
-      redisStatus === 'UP'
-    ) {
-      try {
-        const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-        const [totalAttempts, successAttempts] =
-          await this.prisma.withPlatformAdmin(async (tx) => {
-            return Promise.all([
-              tx.dispatchAttempt.count({
-                where: { createdAt: { gte: thirtyDaysAgo } },
-              }),
-              tx.dispatchAttempt.count({
-                where: {
-                  createdAt: { gte: thirtyDaysAgo },
-                  outcome: 'SUCCESS',
-                },
-              }),
-            ]);
-          });
-
-        if (totalAttempts > 0) {
-          sla30DayAvailabilityPercentage =
-            Math.round((successAttempts / totalAttempts) * 10000) / 100;
-        } else {
-          sla30DayAvailabilityPercentage = null;
-        }
-      } catch (error) {
-        this.logger.debug(
-          `Could not compute 30-day SLA availability from telemetry: ${error}`,
-        );
-        sla30DayAvailabilityPercentage = null;
-      }
-    }
+    // 5. 30-day SLA availability percentage
+    // Per SRS p.78: Return null when genuine infrastructure uptime telemetry is not recorded
+    // (do not use business dispatch attempt outcomes to fake platform availability)
+    const sla30DayAvailabilityPercentage: number | null = null;
 
     return {
       overallStatus,
@@ -435,17 +411,19 @@ export class PlatformDashboardService implements OnModuleDestroy {
   private async getSystemVolume(): Promise<SystemVolumeStatsDto> {
     try {
       const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
-      const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000);
+      const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
 
-      const [dlqBacklog, dailyOrderVolume, recentOrdersCount, topTenantOrders] =
+      // DLQ backlog read directly from BullMQ Redis queues
+      const { dlqCount: dlqBacklog } = await this.getBullJobCounts();
+
+      const [dailyOrderVolume, throughputPerHour, topTenantOrders] =
         await this.prisma.withPlatformAdmin(async (tx) => {
           return Promise.all([
-            tx.jobExecution.count({ where: { status: 'DLQ' } }),
             tx.order.count({
               where: { createdAt: { gte: twentyFourHoursAgo } },
             }),
-            tx.order.count({
-              where: { createdAt: { gte: fifteenMinutesAgo } },
+            tx.dispatchDecision.count({
+              where: { createdAt: { gte: oneHourAgo } },
             }),
             tx.order.groupBy({
               by: ['tenantId'],
@@ -458,7 +436,9 @@ export class PlatformDashboardService implements OnModuleDestroy {
         });
 
       const throughputPerMinute =
-        Math.round((recentOrdersCount / 15) * 100) / 100;
+        throughputPerHour !== null
+          ? Math.round((throughputPerHour / 60) * 100) / 100
+          : null;
 
       const tenantIds = topTenantOrders.map((t) => t.tenantId);
 
@@ -466,20 +446,56 @@ export class PlatformDashboardService implements OnModuleDestroy {
         tenantIds.length > 0
           ? await this.prisma.tenant.findMany({
               where: { id: { in: tenantIds }, deletedAt: null },
-              select: { id: true, name: true },
+              select: {
+                id: true,
+                name: true,
+                slug: true,
+                status: true,
+                subscriptions: {
+                  where: { status: 'ACTIVE' },
+                  include: { plan: true },
+                  take: 1,
+                  orderBy: { createdAt: 'desc' },
+                },
+                usageCounters: {
+                  orderBy: { period: 'desc' },
+                  take: 1,
+                },
+              },
             })
           : [];
-      const tenantNameMap = new Map(tenants.map((t) => [t.id, t.name]));
+      const tenantMap = new Map(tenants.map((t) => [t.id, t]));
 
-      const topTenants = topTenantOrders.map((t) => ({
-        tenantId: t.tenantId,
-        tenantName: tenantNameMap.get(t.tenantId) ?? 'Unknown Tenant',
-        orderVolume: t._count.id,
-      }));
+      const topTenants: TopTenantVolumeDto[] = topTenantOrders.map((t) => {
+        const tenant = tenantMap.get(t.tenantId);
+        const tenantName = tenant?.name ?? 'Unknown Tenant';
+        const tenantCode = tenant?.slug ?? 'unknown';
+        const status = tenant?.status ?? 'ACTIVE';
+        const orderVolume = t._count.id;
+
+        let quotaConsumedPercentage: number | null = null;
+        const activeSub = tenant?.subscriptions[0];
+        const plan = activeSub?.plan;
+        if (plan && plan.orderQuota > 0) {
+          const usedOrders = tenant?.usageCounters[0]?.orderCount ?? 0;
+          quotaConsumedPercentage =
+            Math.round((usedOrders / plan.orderQuota) * 10000) / 100;
+        }
+
+        return {
+          tenantId: t.tenantId,
+          tenantName,
+          tenantCode,
+          status,
+          orderVolume,
+          quotaConsumedPercentage,
+        };
+      });
 
       return {
         dlqBacklog,
         dailyOrderVolume,
+        throughputPerHour,
         throughputPerMinute,
         topTenants,
         status: 'AVAILABLE',
@@ -489,10 +505,94 @@ export class PlatformDashboardService implements OnModuleDestroy {
       return {
         dlqBacklog: null,
         dailyOrderVolume: null,
+        throughputPerHour: null,
         throughputPerMinute: null,
         topTenants: [],
         status: 'UNAVAILABLE',
       };
+    }
+  }
+
+  private async countWorkerHeartbeats(): Promise<number> {
+    if (!this.redis) return 0;
+    try {
+      let cursor = '0';
+      let count = 0;
+      do {
+        const [nextCursor, keys] = await this.redis.scan(
+          cursor,
+          'MATCH',
+          `${WORKER_HEARTBEAT_KEY_PREFIX}*`,
+          'COUNT',
+          100,
+        );
+        cursor = nextCursor;
+        count += keys.length;
+      } while (cursor !== '0');
+      return count;
+    } catch (error) {
+      this.logger.error(`Worker heartbeat scan failed: ${error}`);
+      return 0;
+    }
+  }
+
+  private async getBullQueueNames(): Promise<Set<string>> {
+    const queueNames = new Set<string>(DEFAULT_BULLMQ_QUEUES);
+    if (!this.redis) return queueNames;
+    try {
+      let cursor = '0';
+      do {
+        const [nextCursor, keys] = await this.redis.scan(
+          cursor,
+          'MATCH',
+          'bull:*:meta',
+          'COUNT',
+          100,
+        );
+        cursor = nextCursor;
+        for (const key of keys) {
+          const match = /^bull:([^:]+):meta$/.exec(key);
+          if (match?.[1]) {
+            queueNames.add(match[1]);
+          }
+        }
+      } while (cursor !== '0');
+    } catch (error) {
+      this.logger.debug(`Dynamic BullMQ queue discovery error: ${error}`);
+    }
+    return queueNames;
+  }
+
+  private async getBullJobCounts(): Promise<{
+    dlqCount: number;
+    activeJobsCount: number;
+  }> {
+    if (!this.redis) {
+      return { dlqCount: 0, activeJobsCount: 0 };
+    }
+    try {
+      const queueNames = await this.getBullQueueNames();
+      let dlqCount = 0;
+      let activeJobsCount = 0;
+
+      for (const queueName of queueNames) {
+        try {
+          const [failedCount, activeCount] = await Promise.all([
+            this.redis.zcard(`bull:${queueName}:failed`),
+            this.redis.llen(`bull:${queueName}:active`),
+          ]);
+          dlqCount += typeof failedCount === 'number' ? failedCount : 0;
+          activeJobsCount += typeof activeCount === 'number' ? activeCount : 0;
+        } catch (error) {
+          this.logger.debug(
+            `Could not get job counts for BullMQ queue ${queueName}: ${error}`,
+          );
+        }
+      }
+      return { dlqCount, activeJobsCount };
+    } catch (error) {
+      this.logger.error(`Failed to aggregate BullMQ job counts: ${error}`);
+      return { dlqCount: 0, activeJobsCount: 0 };
     }
   }
 

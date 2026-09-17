@@ -237,10 +237,31 @@ export class TopTenantVolumeDto {
   tenantName!: string;
 
   @ApiProperty({
+    example: 'acme-logistics',
+    description: 'Tenant unique code / slug',
+  })
+  tenantCode!: string;
+
+  @ApiProperty({
+    enum: ['ACTIVE', 'SUSPENDED'],
+    example: 'ACTIVE',
+    description: 'Tenant lifecycle status',
+  })
+  status!: string;
+
+  @ApiProperty({
     example: 1420,
-    description: 'Total order volume executed',
+    description: 'Total order volume executed in the last 24 hours',
   })
   orderVolume!: number;
+
+  @ApiProperty({
+    example: 78.5,
+    description:
+      'Percentage of subscription order quota consumed (0-100), or null if unlimited/unsubscribed',
+    nullable: true,
+  })
+  quotaConsumedPercentage!: number | null;
 }
 
 export class SystemVolumeStatsDto {
@@ -262,11 +283,20 @@ export class SystemVolumeStatsDto {
 
   @ApiProperty({
     description:
-      'Order processing throughput per minute measured over the last 15 minutes, or null if query failed',
-    example: 24.5,
+      'Routing decisions processed per hour measured over rolling 1 hour (SRS p.77), or null if query failed',
+    example: 120,
     nullable: true,
   })
-  throughputPerMinute!: number | null;
+  throughputPerHour!: number | null;
+
+  @ApiProperty({
+    description:
+      'Order processing throughput per minute measured over recent activity, or null if query failed',
+    example: 2.0,
+    nullable: true,
+    required: false,
+  })
+  throughputPerMinute?: number | null;
 
   @ApiProperty({
     type: [TopTenantVolumeDto],

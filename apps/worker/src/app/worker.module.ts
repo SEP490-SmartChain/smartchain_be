@@ -12,6 +12,7 @@ import { ReconciliationModule } from '@smartchain/reconciliation';
 import { createBullAsyncOptions } from '@smartchain/shared';
 import { TrackingModule } from '@smartchain/tracking';
 
+import { CarrierHealthProbeService } from './carrier-health-probe.service';
 import { WorkerHeartbeatService } from './worker-heartbeat.service';
 
 /**
@@ -31,6 +32,6 @@ import { WorkerHeartbeatService } from './worker-heartbeat.service';
     ReconciliationModule,
     FanoutModule,
   ],
-  providers: [WorkerHeartbeatService],
+  providers: [WorkerHeartbeatService, CarrierHealthProbeService],
 })
 export class WorkerModule {}

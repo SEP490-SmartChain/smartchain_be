@@ -37,21 +37,24 @@ export class WorkerHeartbeatService implements OnModuleInit, OnModuleDestroy {
         lazyConnect: true,
         maxRetriesPerRequest: 1,
         connectTimeout: 3000,
+        enableOfflineQueue: false,
       });
-      await this.redis.connect();
+      await this.redis.connect().catch((err) => {
+        this.logger.warn(
+          `Initial Redis connection failed for worker heartbeat: ${err}`,
+        );
+      });
       await this.emitHeartbeat();
-
-      // Emit heartbeat every 10 seconds to refresh the 30-second TTL
-      this.timer = setInterval(() => {
-        void this.emitHeartbeat();
-      }, 10_000);
-
-      this.logger.log(
-        `Worker heartbeat initialized for instance ${this.workerId}`,
-      );
     } catch (error) {
-      this.logger.error(`Failed to initialize worker heartbeat: ${error}`);
+      this.logger.error(`Error initializing worker heartbeat: ${error}`);
     }
+
+    // Always schedule heartbeat timer to refresh TTL and recover if Redis was down
+    this.timer = setInterval(() => {
+      void this.emitHeartbeat();
+    }, 10_000);
+
+    this.logger.log(`Worker heartbeat scheduled for instance ${this.workerId}`);
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -62,8 +65,10 @@ export class WorkerHeartbeatService implements OnModuleInit, OnModuleDestroy {
 
     if (this.redis) {
       try {
-        const key = getWorkerHeartbeatKey(this.workerId);
-        await this.redis.del(key);
+        if (this.redis.status === 'ready') {
+          const key = getWorkerHeartbeatKey(this.workerId);
+          await this.redis.del(key);
+        }
         await this.redis.quit();
       } catch (error) {
         this.logger.debug(`Error during worker heartbeat teardown: ${error}`);
@@ -75,6 +80,16 @@ export class WorkerHeartbeatService implements OnModuleInit, OnModuleDestroy {
     if (!this.redis) return;
 
     try {
+      if (
+        this.redis.status === 'wait' ||
+        this.redis.status === 'close' ||
+        this.redis.status === 'end'
+      ) {
+        await this.redis.connect().catch(() => undefined);
+      }
+      if (this.redis.status !== 'ready') {
+        return;
+      }
       const key = getWorkerHeartbeatKey(this.workerId);
       const payload = JSON.stringify({
         workerId: this.workerId,
