@@ -65,7 +65,12 @@
     "emailSendFailed": "Failed to send verification email. Please try again later.",
     "passwordResetRequested": "If the email belongs to an eligible account, you will receive a password reset link.",
     "passwordResetRateLimited": "Too many requests. Please try again later.",
-    "passwordResetUnavailable": "The request could not be accepted. Please try again after 60 seconds."
+    "passwordResetUnavailable": "The request could not be accepted. Please try again after 60 seconds.",
+    "passwordResetConfirmed": "Password reset successfully. Please sign in again.",
+    "passwordResetTokenInvalid": "This password reset link is invalid or has expired.",
+    "passwordResetTokenFormat": "This password reset link is invalid.",
+    "passwordResetSameAsCurrent": "The new password cannot be the same as your current password.",
+    "passwordResetConfirmationMismatch": "Confirmation password does not match the new password."
   },
   "carrierCredential": {
     "notFound": "Carrier credential was not found.",

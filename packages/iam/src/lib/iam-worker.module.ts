@@ -4,6 +4,7 @@ import { ConfigModule } from '@nestjs/config';
 import { DbModule } from '@smartchain/db';
 
 import { AuthClock } from './adapters/auth-clock';
+import { PasswordHasher } from './adapters/password-hasher';
 import { PasswordResetCrypto } from './adapters/password-reset-crypto';
 import { SmtpEmailTransport } from './adapters/smtp-email-transport';
 import { SmtpPasswordResetMailer } from './adapters/smtp-password-reset-mailer';
@@ -54,6 +55,7 @@ import { STAFF_INVITATION_QUEUE } from './domain/staff-invitation.types';
       useExisting: PasswordResetConfigService,
     },
     PasswordResetCrypto,
+    PasswordHasher,
     {
       provide: PasswordResetRepository,
       useClass: PrismaPasswordResetRepository,

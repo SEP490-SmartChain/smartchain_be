@@ -65,7 +65,12 @@
     "emailSendFailed": "Gửi email xác thực thất bại. Vui lòng thử lại sau.",
     "passwordResetRequested": "Nếu email thuộc tài khoản đủ điều kiện, bạn sẽ nhận được liên kết đặt lại mật khẩu.",
     "passwordResetRateLimited": "Bạn gửi quá nhiều yêu cầu. Vui lòng thử lại sau.",
-    "passwordResetUnavailable": "Chưa thể tiếp nhận yêu cầu. Vui lòng thử lại sau 60 giây."
+    "passwordResetUnavailable": "Chưa thể tiếp nhận yêu cầu. Vui lòng thử lại sau 60 giây.",
+    "passwordResetConfirmed": "Đặt lại mật khẩu thành công. Vui lòng đăng nhập lại.",
+    "passwordResetTokenInvalid": "Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.",
+    "passwordResetTokenFormat": "Liên kết đặt lại mật khẩu không hợp lệ.",
+    "passwordResetSameAsCurrent": "Mật khẩu mới không được trùng với mật khẩu hiện tại.",
+    "passwordResetConfirmationMismatch": "Xác nhận mật khẩu không khớp với mật khẩu mới."
   },
   "carrierCredential": {
     "notFound": "Không tìm thấy cấu hình hãng vận chuyển.",
