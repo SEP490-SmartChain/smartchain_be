@@ -38,5 +38,5 @@ export abstract class PasswordResetRepository {
    * Lets the client show an "invalid link" state before the user fills in a
    * new password.
    */
-  abstract verifyResetToken(tokenHash: string): Promise<boolean>;
+  abstract verifyResetToken(tokenHash: string, now: Date): Promise<boolean>;
 }

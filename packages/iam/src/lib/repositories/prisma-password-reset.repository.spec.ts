@@ -252,11 +252,43 @@ describe('PrismaPasswordResetRepository', () => {
       expect(db.withTenant).not.toHaveBeenCalled();
     });
 
+    it('returns invalid when the token has already been used, without trusting RLS alone to hide it', async () => {
+      tx.userToken.findFirst.mockResolvedValue({
+        id: deliveryId,
+        userId,
+        tenantId,
+        usedAt: now,
+        expiresAt: new Date(now.getTime() + 900_000),
+      });
+
+      await expect(repo.consumeResetToken(input())).resolves.toEqual({
+        outcome: 'invalid',
+      });
+      expect(db.withTenant).not.toHaveBeenCalled();
+    });
+
+    it('returns invalid when the token has expired, without trusting RLS alone to hide it', async () => {
+      tx.userToken.findFirst.mockResolvedValue({
+        id: deliveryId,
+        userId,
+        tenantId,
+        usedAt: null,
+        expiresAt: new Date(now.getTime() - 1_000),
+      });
+
+      await expect(repo.consumeResetToken(input())).resolves.toEqual({
+        outcome: 'invalid',
+      });
+      expect(db.withTenant).not.toHaveBeenCalled();
+    });
+
     it('confirms, updates the password, invalidates other tokens and revokes sessions for an eligible account', async () => {
       tx.userToken.findFirst.mockResolvedValue({
         id: deliveryId,
         userId,
         tenantId,
+        usedAt: null,
+        expiresAt: new Date(now.getTime() + 900_000),
       });
       tx.userToken.updateMany.mockResolvedValue({ count: 1 });
       tx.user.findFirst.mockResolvedValue({
@@ -303,6 +335,8 @@ describe('PrismaPasswordResetRepository', () => {
         id: deliveryId,
         userId,
         tenantId,
+        usedAt: null,
+        expiresAt: new Date(now.getTime() + 900_000),
       });
       tx.userToken.updateMany.mockResolvedValue({ count: 0 });
       tx.user.findFirst.mockResolvedValue({
@@ -323,6 +357,8 @@ describe('PrismaPasswordResetRepository', () => {
         id: deliveryId,
         userId,
         tenantId,
+        usedAt: null,
+        expiresAt: new Date(now.getTime() + 900_000),
       });
       tx.userToken.updateMany.mockResolvedValueOnce({ count: 1 });
       tx.user.findFirst.mockResolvedValue({
@@ -343,6 +379,8 @@ describe('PrismaPasswordResetRepository', () => {
         id: deliveryId,
         userId,
         tenantId,
+        usedAt: null,
+        expiresAt: new Date(now.getTime() + 900_000),
       });
       tx.user.findFirst.mockResolvedValue({
         passwordHash: await hasher.hash(newPassword),
@@ -365,6 +403,8 @@ describe('PrismaPasswordResetRepository', () => {
         userId: null,
         tenantId: null,
         platformUserId,
+        usedAt: null,
+        expiresAt: new Date(now.getTime() + 900_000),
       });
       tx.userToken.updateMany.mockResolvedValue({ count: 1 });
       tx.platformUser.findFirst.mockResolvedValue({
@@ -413,6 +453,8 @@ describe('PrismaPasswordResetRepository', () => {
         userId: null,
         tenantId: null,
         platformUserId,
+        usedAt: null,
+        expiresAt: new Date(now.getTime() + 900_000),
       });
       tx.platformUser.findFirst.mockResolvedValue({
         passwordHash: await hasher.hash(newPassword),
@@ -434,6 +476,8 @@ describe('PrismaPasswordResetRepository', () => {
         userId: null,
         tenantId: null,
         platformUserId,
+        usedAt: null,
+        expiresAt: new Date(now.getTime() + 900_000),
       });
       tx.platformUser.findFirst.mockResolvedValue({
         passwordHash: currentPasswordHash,
@@ -449,34 +493,70 @@ describe('PrismaPasswordResetRepository', () => {
 
   describe('verifyResetToken', () => {
     const tokenHash = 'c'.repeat(64);
+    const now = new Date('2026-09-16T10:00:00.000Z');
+    const notYetExpired = new Date(now.getTime() + 900_000);
 
     it('returns false when no token matches the pre-auth lookup', async () => {
       tx.userToken.findFirst.mockResolvedValue(null);
 
-      await expect(repo.verifyResetToken(tokenHash)).resolves.toBe(false);
+      await expect(repo.verifyResetToken(tokenHash, now)).resolves.toBe(false);
       expect(db.withTenant).not.toHaveBeenCalled();
     });
 
     it('returns true for an eligible account and does not mutate anything', async () => {
-      tx.userToken.findFirst.mockResolvedValue({ userId, tenantId });
+      tx.userToken.findFirst.mockResolvedValue({
+        userId,
+        tenantId,
+        usedAt: null,
+        expiresAt: notYetExpired,
+      });
       tx.user.findFirst.mockResolvedValue({
         status: 'ACTIVE',
         tenant: { status: 'ACTIVE', deletedAt: null },
       });
 
-      await expect(repo.verifyResetToken(tokenHash)).resolves.toBe(true);
+      await expect(repo.verifyResetToken(tokenHash, now)).resolves.toBe(true);
       expect(tx.userToken.updateMany).not.toHaveBeenCalled();
       expect(tx.user.update).not.toHaveBeenCalled();
     });
 
     it('returns false when the account is no longer active', async () => {
-      tx.userToken.findFirst.mockResolvedValue({ userId, tenantId });
+      tx.userToken.findFirst.mockResolvedValue({
+        userId,
+        tenantId,
+        usedAt: null,
+        expiresAt: notYetExpired,
+      });
       tx.user.findFirst.mockResolvedValue({
         status: 'LOCKED',
         tenant: { status: 'ACTIVE', deletedAt: null },
       });
 
-      await expect(repo.verifyResetToken(tokenHash)).resolves.toBe(false);
+      await expect(repo.verifyResetToken(tokenHash, now)).resolves.toBe(false);
+    });
+
+    it('returns false when the token has already been used, without trusting RLS alone to hide it', async () => {
+      tx.userToken.findFirst.mockResolvedValue({
+        userId,
+        tenantId,
+        usedAt: now,
+        expiresAt: notYetExpired,
+      });
+
+      await expect(repo.verifyResetToken(tokenHash, now)).resolves.toBe(false);
+      expect(db.withTenant).not.toHaveBeenCalled();
+    });
+
+    it('returns false when the token has expired, without trusting RLS alone to hide it', async () => {
+      tx.userToken.findFirst.mockResolvedValue({
+        userId,
+        tenantId,
+        usedAt: null,
+        expiresAt: new Date(now.getTime() - 1_000),
+      });
+
+      await expect(repo.verifyResetToken(tokenHash, now)).resolves.toBe(false);
+      expect(db.withTenant).not.toHaveBeenCalled();
     });
 
     it('returns true for an eligible platform account without mutating anything', async () => {
@@ -485,10 +565,12 @@ describe('PrismaPasswordResetRepository', () => {
         userId: null,
         tenantId: null,
         platformUserId,
+        usedAt: null,
+        expiresAt: notYetExpired,
       });
       tx.platformUser.findFirst.mockResolvedValue({ status: 'ACTIVE' });
 
-      await expect(repo.verifyResetToken(tokenHash)).resolves.toBe(true);
+      await expect(repo.verifyResetToken(tokenHash, now)).resolves.toBe(true);
       expect(tx.userToken.updateMany).not.toHaveBeenCalled();
       expect(tx.platformUser.update).not.toHaveBeenCalled();
     });
@@ -499,10 +581,12 @@ describe('PrismaPasswordResetRepository', () => {
         userId: null,
         tenantId: null,
         platformUserId,
+        usedAt: null,
+        expiresAt: notYetExpired,
       });
       tx.platformUser.findFirst.mockResolvedValue({ status: 'LOCKED' });
 
-      await expect(repo.verifyResetToken(tokenHash)).resolves.toBe(false);
+      await expect(repo.verifyResetToken(tokenHash, now)).resolves.toBe(false);
     });
   });
 });

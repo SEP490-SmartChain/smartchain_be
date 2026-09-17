@@ -156,6 +156,7 @@ describe('PasswordResetConfirmService', () => {
       );
       expect(repository.verifyResetToken).toHaveBeenCalledWith(
         crypto.hash(rawToken),
+        fixedNow,
       );
     });
 

@@ -72,6 +72,7 @@ export class PasswordResetConfirmService {
 
     const valid = await this.repository.verifyResetToken(
       this.crypto.hash(token),
+      this.clock.now(),
     );
     return { valid };
   }

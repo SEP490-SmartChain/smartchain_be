@@ -197,10 +197,15 @@ export class PrismaPasswordResetRepository extends PasswordResetRepository {
             userId: true,
             tenantId: true,
             platformUserId: true,
+            usedAt: true,
+            expiresAt: true,
           },
         });
       });
-      if (!found) {
+      // Re-checked at the application level rather than trusted to RLS alone:
+      // password_reset_token_lookup normally hides an already-used/expired row,
+      // but that policy only has effect where RLS is actually enabled/enforced.
+      if (!found || found.usedAt !== null || found.expiresAt <= now) {
         return { outcome: 'invalid' };
       }
 
@@ -325,16 +330,27 @@ export class PrismaPasswordResetRepository extends PasswordResetRepository {
     }
   }
 
-  override async verifyResetToken(tokenHash: string): Promise<boolean> {
+  override async verifyResetToken(
+    tokenHash: string,
+    now: Date,
+  ): Promise<boolean> {
     try {
       const found = await this.db.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT set_config('app.reset_token_hash', ${tokenHash}, true)`;
         return tx.userToken.findFirst({
           where: { tokenHash, type: 'PASSWORD_RESET' },
-          select: { userId: true, tenantId: true, platformUserId: true },
+          select: {
+            userId: true,
+            tenantId: true,
+            platformUserId: true,
+            usedAt: true,
+            expiresAt: true,
+          },
         });
       });
-      if (!found) {
+      // Re-checked at the application level rather than trusted to RLS alone —
+      // see the identical comment in consumeResetToken.
+      if (!found || found.usedAt !== null || found.expiresAt <= now) {
         return false;
       }
 
