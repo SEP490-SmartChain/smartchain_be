@@ -23,9 +23,15 @@ import { AuthController } from './auth/auth.controller';
 import { EmailVerificationController } from './auth/email-verification.controller';
 import { PasswordResetController } from './auth/password-reset.controller';
 import { RegistrationController } from './auth/registration.controller';
+import { CarrierCredentialController } from './carrier-credentials/carrier-credential.controller';
+import { ProductsController } from './catalog/products.controller';
 import { StaffAccountsController } from './iam/staff-accounts.controller';
+import { WarehouseController } from './warehouse/warehouse.controller';
+import { WebhookEndpointController } from './webhooks/webhook-endpoint.controller';
 
 import { HealthController } from './health.controller';
+import { PlatformCarriersController } from './platform/platform-carriers.controller';
+import { PlatformDashboardController } from './platform/platform-dashboard.controller';
 import { PlatformTenantsController } from './platform/platform-tenants.controller';
 import { HttpExceptionFilter } from './common/http/http-exception.filter';
 import { TransformInterceptor } from './common/http/transform.interceptor';
@@ -73,11 +79,17 @@ import { createLoggerParams } from './config/logger.config';
   controllers: [
     HealthController,
     PlatformTenantsController,
+    PlatformCarriersController,
+    PlatformDashboardController,
     AuthController,
     RegistrationController,
     EmailVerificationController,
     StaffAccountsController,
+    WarehouseController,
     PasswordResetController,
+    CarrierCredentialController,
+    WebhookEndpointController,
+    ProductsController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },

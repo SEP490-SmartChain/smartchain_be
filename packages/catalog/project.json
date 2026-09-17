@@ -14,6 +14,17 @@
         "tsConfig": "packages/catalog/tsconfig.lib.json",
         "assets": ["packages/catalog/*.md"]
       }
+    },
+    "integration": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "packages/catalog",
+        "command": "jest --config jest.integration.config.cts --runInBand",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        }
+      }
     }
   }
 }

@@ -4,6 +4,17 @@ import * as handlebars from 'handlebars';
 import * as path from 'path';
 
 import { SmtpEmailTransport } from '../adapters/smtp-email-transport';
+import {
+  STAFF_INVITATION_SUBJECT,
+  staffInvitationTemplate,
+} from '../templates/staff-invitation.template';
+
+export interface SendInvitationEmailOptions {
+  toEmail: string;
+  fullName: string;
+  inviteUrl: string;
+  expiresAtUtc: string;
+}
 
 export interface SendOtpEmailOptions {
   toEmail: string;
@@ -87,6 +98,26 @@ export class EmailService {
   ): string {
     const compiled = this.getCompiledTemplate(templateName);
     return compiled(data);
+  }
+
+  async sendInvitationEmail(
+    options: SendInvitationEmailOptions,
+  ): Promise<void> {
+    const { toEmail, fullName, inviteUrl, expiresAtUtc } = options;
+
+    const htmlContent = staffInvitationTemplate({
+      fullName,
+      inviteUrl,
+      expiresAtUtc,
+    });
+
+    await this.transport.sendMail({
+      to: toEmail,
+      subject: STAFF_INVITATION_SUBJECT,
+      html: htmlContent,
+    });
+
+    this.logger.log(`[EmailService] Sent invitation email to ${toEmail}`);
   }
 
   async sendOtpEmail(options: SendOtpEmailOptions): Promise<void> {

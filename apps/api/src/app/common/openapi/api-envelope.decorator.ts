@@ -13,6 +13,26 @@ function metaSchema() {
   };
 }
 
+function paginatedMetaSchema() {
+  const base = metaSchema();
+  return {
+    ...base,
+    required: [...base.required, 'pagination'],
+    properties: {
+      ...base.properties,
+      pagination: {
+        type: 'object',
+        required: ['limit', 'hasNext', 'nextCursor'],
+        properties: {
+          limit: { type: 'integer', minimum: 1, maximum: 100 },
+          hasNext: { type: 'boolean' },
+          nextCursor: { type: 'string', nullable: true },
+        },
+      },
+    },
+  };
+}
+
 function successSchema(model: Type<unknown>, isArray: boolean) {
   const modelSchema = { $ref: getSchemaPath(model) };
   return {
@@ -66,25 +86,10 @@ export function ApiPaginatedEnvelope(
         properties: {
           success: { type: 'boolean', enum: [true] },
           data: {
-            type: 'object',
-            required: ['items', 'pagination'],
-            properties: {
-              items: {
-                type: 'array',
-                items: { $ref: getSchemaPath(model) },
-              },
-              pagination: {
-                type: 'object',
-                required: ['limit', 'hasNext', 'nextCursor'],
-                properties: {
-                  limit: { type: 'integer', minimum: 1, maximum: 100 },
-                  hasNext: { type: 'boolean' },
-                  nextCursor: { type: 'string', nullable: true },
-                },
-              },
-            },
+            type: 'array',
+            items: { $ref: getSchemaPath(model) },
           },
-          meta: metaSchema(),
+          meta: paginatedMetaSchema(),
         },
       },
     }),
@@ -119,10 +124,11 @@ export function ApiErrorEnvelope(status: number, description: string) {
 }
 
 /** Operations without a payload still return the standard JSON envelope. */
-export function ApiOkNullEnvelope() {
+export function ApiOkNullEnvelope(description?: string) {
   return applyDecorators(
     ApiResponse({
       status: 200,
+      description,
       schema: {
         type: 'object',
         required: ['success', 'data', 'meta'],

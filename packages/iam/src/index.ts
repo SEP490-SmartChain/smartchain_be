@@ -13,6 +13,7 @@ export * from './lib/dto/verification-response.dto';
 
 export * from './lib/guards/auth.guard';
 export * from './lib/domain/auth.types';
+export { requireTenantId } from './lib/domain/auth.errors';
 export * from './lib/dto/login.dto';
 export * from './lib/dto/register.dto';
 export * from './lib/dto/staff-account.dto';
@@ -23,6 +24,11 @@ export * from './lib/dto/request-password-reset.dto';
 export * from './lib/services/password-reset-request.service';
 export * from './lib/domain/password-reset.errors';
 export type { ResetRequestResult } from './lib/domain/password-reset.types';
+
+// Password Reset Confirmation public contract
+export * from './lib/dto/confirm-password-reset.dto';
+export * from './lib/services/password-reset-confirm.service';
+export type { ResetConfirmResult } from './lib/domain/password-reset.types';
 
 // Tenant Management (SS-354) public contract
 export * from './lib/services/tenant-management.service';
