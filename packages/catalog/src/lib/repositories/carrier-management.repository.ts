@@ -2,7 +2,11 @@ import { Injectable, Optional, type OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '@smartchain/db';
-import type { CursorPaginatedData } from '@smartchain/shared';
+import {
+  CARRIER_HEALTH_STALE_THRESHOLD_MS,
+  getCarrierHealthKey,
+  type CursorPaginatedData,
+} from '@smartchain/shared';
 import Redis from 'ioredis';
 
 import type { CarrierListQueryDto } from '../dto/carrier-query.dto';
@@ -16,8 +20,6 @@ interface CarrierHealthInfo {
   lastHealthCheckAt: string | null;
   latencyMs: number | null;
 }
-
-const STALE_HEALTH_THRESHOLD_MS = 5 * 60 * 1000; // 5 minutes
 
 @Injectable()
 export class CarrierManagementRepository implements OnModuleDestroy {
@@ -81,7 +83,7 @@ export class CarrierManagementRepository implements OnModuleDestroy {
         const lastCheckTime = new Date(lastHealthCheckAt).getTime();
         if (
           Number.isFinite(lastCheckTime) &&
-          Date.now() - lastCheckTime > STALE_HEALTH_THRESHOLD_MS
+          Date.now() - lastCheckTime > CARRIER_HEALTH_STALE_THRESHOLD_MS
         ) {
           healthStatus = 'STALE';
         }
@@ -102,49 +104,68 @@ export class CarrierManagementRepository implements OnModuleDestroy {
   }
 
   private async batchGetCarrierHealth(
-    carrierCodes: string[],
+    carrierIds: string[],
   ): Promise<Map<string, CarrierHealthInfo>> {
     const result = new Map<string, CarrierHealthInfo>();
-    if (carrierCodes.length === 0) return result;
+    if (carrierIds.length === 0) return result;
 
     if (!this.redis) {
-      for (const code of carrierCodes) {
-        result.set(code, this.parseCarrierHealth(null));
+      for (const id of carrierIds) {
+        result.set(id, this.parseCarrierHealth(null));
       }
       return result;
     }
 
     try {
-      const keys = carrierCodes.map(
-        (code) => `carrier:health:${code.toLowerCase()}`,
-      );
+      const keys = carrierIds.map((id) => getCarrierHealthKey(id));
       const rawValues = await this.redis.mget(...keys);
-      carrierCodes.forEach((code, idx) => {
-        result.set(code, this.parseCarrierHealth(rawValues[idx] ?? null));
+      carrierIds.forEach((id, idx) => {
+        result.set(id, this.parseCarrierHealth(rawValues[idx] ?? null));
       });
       return result;
     } catch {
-      for (const code of carrierCodes) {
-        result.set(code, this.parseCarrierHealth(null));
+      for (const id of carrierIds) {
+        result.set(id, this.parseCarrierHealth(null));
       }
       return result;
     }
   }
 
   private async getCarrierHealth(
-    carrierCode: string,
+    carrierId: string,
   ): Promise<CarrierHealthInfo> {
     if (!this.redis) {
       return this.parseCarrierHealth(null);
     }
     try {
-      const raw = await this.redis.get(
-        `carrier:health:${carrierCode.toLowerCase()}`,
-      );
+      const raw = await this.redis.get(getCarrierHealthKey(carrierId));
       return this.parseCarrierHealth(raw);
     } catch {
       return this.parseCarrierHealth(null);
     }
+  }
+
+  async setCarrierHealth(
+    carrierId: string,
+    health: {
+      status: 'HEALTHY' | 'DEGRADED' | 'DOWN';
+      latencyMs?: number;
+      lastCheck?: string;
+    },
+    ttlSeconds = 86400,
+  ): Promise<void> {
+    if (!this.redis) return;
+    const payload = {
+      status: health.status,
+      latencyMs: typeof health.latencyMs === 'number' ? health.latencyMs : 0,
+      lastCheck: health.lastCheck ?? new Date().toISOString(),
+    };
+    await this.redis.set(
+      getCarrierHealthKey(carrierId),
+      JSON.stringify(payload),
+      'EX',
+      ttlSeconds,
+    );
   }
 
   async findPaginatedCarriers(
@@ -215,12 +236,11 @@ export class CarrierManagementRepository implements OnModuleDestroy {
       }
     }
 
-    const carrierCodes = items.map((c) => c.code);
-    const healthMap = await this.batchGetCarrierHealth(carrierCodes);
+    const healthMap = await this.batchGetCarrierHealth(carrierIds);
 
     return {
       items: items.map((c) => {
-        const health = healthMap.get(c.code) ?? this.parseCarrierHealth(null);
+        const health = healthMap.get(c.id) ?? this.parseCarrierHealth(null);
         return {
           id: c.id,
           code: c.code,
@@ -287,7 +307,7 @@ export class CarrierManagementRepository implements OnModuleDestroy {
       connectedTenantsCount = 0;
     }
 
-    const health = await this.getCarrierHealth(carrier.code);
+    const health = await this.getCarrierHealth(carrier.id);
 
     return {
       id: carrier.id,

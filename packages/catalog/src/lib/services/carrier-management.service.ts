@@ -26,4 +26,16 @@ export class CarrierManagementService {
     }
     return carrier;
   }
+
+  async setCarrierHealth(
+    carrierId: string,
+    health: {
+      status: 'HEALTHY' | 'DEGRADED' | 'DOWN';
+      latencyMs?: number;
+      lastCheck?: string;
+    },
+    ttlSeconds?: number,
+  ): Promise<void> {
+    await this.repository.setCarrierHealth(carrierId, health, ttlSeconds);
+  }
 }

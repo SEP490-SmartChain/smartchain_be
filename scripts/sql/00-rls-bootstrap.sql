@@ -172,6 +172,28 @@ BEGIN
         )
     $policy$;
   END IF;
+
+  IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'orders') THEN
+    EXECUTE 'DROP POLICY IF EXISTS platform_admin_orders_read ON public.orders';
+    EXECUTE $policy$
+      CREATE POLICY platform_admin_orders_read ON public.orders
+        FOR SELECT
+        USING (
+          current_setting('app.is_platform_admin', true) = 'true'
+        )
+    $policy$;
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'dispatch_decisions') THEN
+    EXECUTE 'DROP POLICY IF EXISTS platform_admin_dispatch_decisions_read ON public.dispatch_decisions';
+    EXECUTE $policy$
+      CREATE POLICY platform_admin_dispatch_decisions_read ON public.dispatch_decisions
+        FOR SELECT
+        USING (
+          current_setting('app.is_platform_admin', true) = 'true'
+        )
+    $policy$;
+  END IF;
 END
 $$;
 

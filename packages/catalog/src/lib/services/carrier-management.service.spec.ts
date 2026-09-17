@@ -13,6 +13,7 @@ describe('CarrierManagementService', () => {
     const mockRepo: Partial<jest.Mocked<CarrierManagementRepository>> = {
       findPaginatedCarriers: jest.fn(),
       findCarrierById: jest.fn(),
+      setCarrierHealth: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -110,6 +111,21 @@ describe('CarrierManagementService', () => {
         expect(appErr.code).toBe('CATALOG.CARRIER_NOT_FOUND');
         expect(appErr.messageKey).toBe('platform.carrierNotFound');
       }
+    });
+  });
+
+  describe('setCarrierHealth', () => {
+    it('delegates call to repository.setCarrierHealth', async () => {
+      await service.setCarrierHealth('c1', {
+        status: 'HEALTHY',
+        latencyMs: 30,
+      });
+
+      expect(repository.setCarrierHealth).toHaveBeenCalledWith(
+        'c1',
+        { status: 'HEALTHY', latencyMs: 30 },
+        undefined,
+      );
     });
   });
 });

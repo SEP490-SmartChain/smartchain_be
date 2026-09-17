@@ -6,9 +6,11 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '@smartchain/db';
+import { WORKER_HEARTBEAT_KEY_PREFIX } from '@smartchain/shared';
 import Redis from 'ioredis';
 
 import type {
+  CarrierErrorRateDto,
   CarrierStatsDto,
   RecentTenantDto,
   SystemDashboardOverviewResponseDto,
@@ -77,7 +79,16 @@ export class PlatformDashboardService implements OnModuleDestroy {
 
     if (carriers.status === 'UNAVAILABLE') {
       health.warnings.push(
-        'Carrier connection metrics are currently unavailable',
+        'Carrier connection and error rate metrics are currently unavailable',
+      );
+      if (health.overallStatus === 'HEALTHY') {
+        health.overallStatus = 'DEGRADED';
+      }
+    }
+
+    if (volume.status === 'UNAVAILABLE') {
+      health.warnings.push(
+        'Order volume and throughput telemetry metrics are currently unavailable',
       );
       if (health.overallStatus === 'HEALTHY') {
         health.overallStatus = 'DEGRADED';
@@ -145,6 +156,7 @@ export class PlatformDashboardService implements OnModuleDestroy {
       activeCarriers,
       activeEndpointsCount,
       activeServicesCount,
+      activeCarrierList,
     ] = await Promise.all([
       this.prisma.carrier.count({ where: { deletedAt: null } }),
       this.prisma.carrier.count({
@@ -155,6 +167,11 @@ export class PlatformDashboardService implements OnModuleDestroy {
       }),
       this.prisma.carrierService.count({
         where: { deletedAt: null, isActive: true },
+      }),
+      this.prisma.carrier.findMany({
+        where: { deletedAt: null, isActive: true },
+        select: { id: true, code: true, name: true },
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
       }),
     ]);
 
@@ -179,32 +196,70 @@ export class PlatformDashboardService implements OnModuleDestroy {
       status = 'UNAVAILABLE';
     }
 
-    let errorRatePercentage = 0;
+    let carrierErrorRates: CarrierErrorRateDto[] = [];
+    let errorRatePercentage: number | null = null;
     try {
       const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
-      const [totalAttempts, failedAttempts] =
+      const [totalByCarrier, failedByCarrier] =
         await this.prisma.withPlatformAdmin(async (tx) => {
           return Promise.all([
-            tx.dispatchAttempt.count({
+            tx.dispatchAttempt.groupBy({
+              by: ['carrierId'],
               where: { createdAt: { gte: oneDayAgo } },
+              _count: { id: true },
             }),
-            tx.dispatchAttempt.count({
+            tx.dispatchAttempt.groupBy({
+              by: ['carrierId'],
               where: {
                 createdAt: { gte: oneDayAgo },
                 outcome: { not: 'SUCCESS' },
               },
+              _count: { id: true },
             }),
           ]);
         });
 
-      if (totalAttempts > 0) {
+      const totalMap = new Map(
+        totalByCarrier.map((r) => [r.carrierId, r._count.id]),
+      );
+      const failedMap = new Map(
+        failedByCarrier.map((r) => [r.carrierId, r._count.id]),
+      );
+
+      let grandTotal = 0;
+      let grandFailed = 0;
+
+      carrierErrorRates = activeCarrierList.map((carrier) => {
+        const total = totalMap.get(carrier.id) ?? 0;
+        const failed = failedMap.get(carrier.id) ?? 0;
+        grandTotal += total;
+        grandFailed += failed;
+        const rate =
+          total > 0 ? Math.round((failed / total) * 10000) / 100 : null;
+
+        return {
+          carrierId: carrier.id,
+          carrierCode: carrier.code,
+          carrierName: carrier.name,
+          totalAttempts: total,
+          failedAttempts: failed,
+          errorRatePercentage: rate,
+        };
+      });
+
+      if (grandTotal > 0) {
         errorRatePercentage =
-          Math.round((failedAttempts / totalAttempts) * 10000) / 100;
+          Math.round((grandFailed / grandTotal) * 10000) / 100;
+      } else {
+        errorRatePercentage = null;
       }
     } catch (error) {
-      this.logger.debug(
+      this.logger.error(
         `Could not calculate carrier error rate from dispatch_attempts: ${error}`,
       );
+      status = 'UNAVAILABLE';
+      carrierErrorRates = [];
+      errorRatePercentage = null;
     }
 
     return {
@@ -214,6 +269,7 @@ export class PlatformDashboardService implements OnModuleDestroy {
       activeServicesCount,
       totalConnectedTenants,
       status,
+      carrierErrorRates,
       errorRatePercentage,
     };
   }
@@ -258,10 +314,24 @@ export class PlatformDashboardService implements OnModuleDestroy {
       warnings.push('Redis service is not configured or unavailable');
     }
 
-    // 3. Queue / Worker / DLQ probe
+    // 3. Worker heartbeat probe via Redis
+    let activeWorkersCount = 0;
+    if (this.redis && redisStatus === 'UP') {
+      try {
+        const workerKeys = await this.redis.keys(
+          `${WORKER_HEARTBEAT_KEY_PREFIX}*`,
+        );
+        activeWorkersCount = workerKeys.length;
+      } catch (error) {
+        this.logger.error(`Worker heartbeat probe failed: ${error}`);
+        activeWorkersCount = 0;
+      }
+    }
+
+    // 4. Queue / DLQ / active jobs probe
     let queueStatus: 'UP' | 'DEGRADED' | 'DOWN' = 'UP';
     let dlqCount = 0;
-    let activeWorkersCount = 0;
+    let activeJobsCount = 0;
 
     try {
       const [dlq, active] = await this.prisma.withPlatformAdmin(async (tx) => {
@@ -271,10 +341,13 @@ export class PlatformDashboardService implements OnModuleDestroy {
         ]);
       });
       dlqCount = dlq;
-      activeWorkersCount = active;
+      activeJobsCount = active;
 
       if (redisStatus === 'DOWN') {
         queueStatus = 'DOWN';
+      } else if (activeWorkersCount === 0) {
+        queueStatus = 'DOWN';
+        warnings.push('No active background workers detected');
       } else if (dlqCount > 0) {
         queueStatus = 'DEGRADED';
         warnings.push(`Queue has ${dlqCount} jobs in Dead Letter Queue`);
@@ -297,6 +370,44 @@ export class PlatformDashboardService implements OnModuleDestroy {
       overallStatus = 'DEGRADED';
     }
 
+    // 5. Calculate rolling 30-day SLA availability percentage from telemetry
+    let sla30DayAvailabilityPercentage: number | null = null;
+    if (
+      overallStatus !== 'UNHEALTHY' &&
+      dbStatus === 'UP' &&
+      redisStatus === 'UP'
+    ) {
+      try {
+        const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+        const [totalAttempts, successAttempts] =
+          await this.prisma.withPlatformAdmin(async (tx) => {
+            return Promise.all([
+              tx.dispatchAttempt.count({
+                where: { createdAt: { gte: thirtyDaysAgo } },
+              }),
+              tx.dispatchAttempt.count({
+                where: {
+                  createdAt: { gte: thirtyDaysAgo },
+                  outcome: 'SUCCESS',
+                },
+              }),
+            ]);
+          });
+
+        if (totalAttempts > 0) {
+          sla30DayAvailabilityPercentage =
+            Math.round((successAttempts / totalAttempts) * 10000) / 100;
+        } else {
+          sla30DayAvailabilityPercentage = null;
+        }
+      } catch (error) {
+        this.logger.debug(
+          `Could not compute 30-day SLA availability from telemetry: ${error}`,
+        );
+        sla30DayAvailabilityPercentage = null;
+      }
+    }
+
     return {
       overallStatus,
       database: {
@@ -311,10 +422,11 @@ export class PlatformDashboardService implements OnModuleDestroy {
         status: queueStatus,
         dlqCount,
         activeWorkersCount,
+        activeJobsCount,
       },
       uptimeSeconds: processUptimeSeconds,
       processUptimeSeconds,
-      sla30DayAvailabilityPercentage: 99.95,
+      sla30DayAvailabilityPercentage,
       warnings,
       checkedAt,
     };
@@ -322,18 +434,22 @@ export class PlatformDashboardService implements OnModuleDestroy {
 
   private async getSystemVolume(): Promise<SystemVolumeStatsDto> {
     try {
+      const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
       const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000);
 
-      const [dlqBacklog, recentCompletedJobs, topTenantJobs] =
+      const [dlqBacklog, dailyOrderVolume, recentOrdersCount, topTenantOrders] =
         await this.prisma.withPlatformAdmin(async (tx) => {
           return Promise.all([
             tx.jobExecution.count({ where: { status: 'DLQ' } }),
-            tx.jobExecution.count({
-              where: { finishedAt: { gte: fifteenMinutesAgo } },
+            tx.order.count({
+              where: { createdAt: { gte: twentyFourHoursAgo } },
             }),
-            tx.jobExecution.groupBy({
+            tx.order.count({
+              where: { createdAt: { gte: fifteenMinutesAgo } },
+            }),
+            tx.order.groupBy({
               by: ['tenantId'],
-              where: { tenantId: { not: null } },
+              where: { createdAt: { gte: twentyFourHoursAgo } },
               _count: { id: true },
               orderBy: { _count: { id: 'desc' } },
               take: 5,
@@ -342,11 +458,9 @@ export class PlatformDashboardService implements OnModuleDestroy {
         });
 
       const throughputPerMinute =
-        Math.round((recentCompletedJobs / 15) * 100) / 100;
+        Math.round((recentOrdersCount / 15) * 100) / 100;
 
-      const tenantIds = topTenantJobs
-        .map((t) => t.tenantId)
-        .filter((id): id is string => id !== null);
+      const tenantIds = topTenantOrders.map((t) => t.tenantId);
 
       const tenants =
         tenantIds.length > 0
@@ -357,27 +471,27 @@ export class PlatformDashboardService implements OnModuleDestroy {
           : [];
       const tenantNameMap = new Map(tenants.map((t) => [t.id, t.name]));
 
-      const topTenants = topTenantJobs
-        .filter(
-          (t): t is typeof t & { tenantId: string } => t.tenantId !== null,
-        )
-        .map((t) => ({
-          tenantId: t.tenantId,
-          tenantName: tenantNameMap.get(t.tenantId) ?? 'Unknown Tenant',
-          orderVolume: t._count.id,
-        }));
+      const topTenants = topTenantOrders.map((t) => ({
+        tenantId: t.tenantId,
+        tenantName: tenantNameMap.get(t.tenantId) ?? 'Unknown Tenant',
+        orderVolume: t._count.id,
+      }));
 
       return {
         dlqBacklog,
+        dailyOrderVolume,
         throughputPerMinute,
         topTenants,
+        status: 'AVAILABLE',
       };
     } catch (error) {
       this.logger.error(`Failed to calculate system volume: ${error}`);
       return {
-        dlqBacklog: 0,
-        throughputPerMinute: 0,
+        dlqBacklog: null,
+        dailyOrderVolume: null,
+        throughputPerMinute: null,
         topTenants: [],
+        status: 'UNAVAILABLE',
       };
     }
   }

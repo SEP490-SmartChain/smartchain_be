@@ -40,6 +40,44 @@ export class UserStatsDto {
   status!: 'AVAILABLE' | 'UNAVAILABLE';
 }
 
+export class CarrierErrorRateDto {
+  @ApiProperty({
+    format: 'uuid',
+    example: 'c0000000-0000-4000-8000-000000000001',
+    description: 'Carrier ID',
+  })
+  carrierId!: string;
+
+  @ApiProperty({ example: 'GHN', description: 'Carrier unique code' })
+  carrierCode!: string;
+
+  @ApiProperty({
+    example: 'Giao Hàng Nhanh',
+    description: 'Carrier display name',
+  })
+  carrierName!: string;
+
+  @ApiProperty({
+    example: 120,
+    description: 'Total dispatch attempts in the last 24 hours',
+  })
+  totalAttempts!: number;
+
+  @ApiProperty({
+    example: 2,
+    description: 'Failed dispatch attempts in the last 24 hours',
+  })
+  failedAttempts!: number;
+
+  @ApiProperty({
+    example: 1.67,
+    description:
+      'Error rate percentage (0 - 100) or null if no attempts in the window',
+    nullable: true,
+  })
+  errorRatePercentage!: number | null;
+}
+
 export class CarrierStatsDto {
   @ApiProperty({ description: 'Total carriers in global catalog', example: 3 })
   totalCarriers!: number;
@@ -75,10 +113,18 @@ export class CarrierStatsDto {
   status!: 'AVAILABLE' | 'UNAVAILABLE';
 
   @ApiProperty({
-    description: 'Carrier dispatch error rate percentage in the last 24 hours',
-    example: 0.5,
+    type: [CarrierErrorRateDto],
+    description: 'Per-carrier error rate breakdown in the last 24 hours',
   })
-  errorRatePercentage!: number;
+  carrierErrorRates!: CarrierErrorRateDto[];
+
+  @ApiProperty({
+    description:
+      'Overall carrier dispatch error rate percentage in the last 24 hours, or null if no attempts or query failed',
+    example: 0.5,
+    nullable: true,
+  })
+  errorRatePercentage!: number | null;
 }
 
 export class SystemHealthComponentDto {
@@ -96,7 +142,7 @@ export class SystemHealthQueueDto {
   @ApiProperty({
     enum: ['UP', 'DEGRADED', 'DOWN'],
     example: 'UP',
-    description: 'BullMQ and worker queue health status',
+    description: 'BullMQ and background worker queue health status',
   })
   status!: 'UP' | 'DEGRADED' | 'DOWN';
 
@@ -107,10 +153,16 @@ export class SystemHealthQueueDto {
   dlqCount!: number;
 
   @ApiProperty({
-    description: 'Number of active worker job executions currently running',
-    example: 2,
+    description: 'Number of active worker instances heartbeating in Redis',
+    example: 1,
   })
   activeWorkersCount!: number;
+
+  @ApiProperty({
+    description: 'Number of active worker job executions currently running',
+    example: 0,
+  })
+  activeJobsCount!: number;
 }
 
 export class SystemHealthStatsDto {
@@ -153,10 +205,12 @@ export class SystemHealthStatsDto {
   processUptimeSeconds!: number;
 
   @ApiProperty({
-    description: '30-day rolling service level availability percentage',
+    description:
+      '30-day rolling service level availability percentage, or null if insufficient telemetry or active outage',
     example: 99.95,
+    nullable: true,
   })
-  sla30DayAvailabilityPercentage!: number;
+  sla30DayAvailabilityPercentage!: number | null;
 
   @ApiProperty({
     description: 'Operational warnings for degraded metrics or services',
@@ -184,30 +238,49 @@ export class TopTenantVolumeDto {
 
   @ApiProperty({
     example: 1420,
-    description: 'Total job or order volume executed',
+    description: 'Total order volume executed',
   })
   orderVolume!: number;
 }
 
 export class SystemVolumeStatsDto {
   @ApiProperty({
-    description: 'Total jobs in Dead Letter Queue waiting for remediation',
+    description:
+      'Total jobs in Dead Letter Queue waiting for remediation, or null if query failed',
     example: 0,
+    nullable: true,
   })
-  dlqBacklog!: number;
+  dlqBacklog!: number | null;
 
   @ApiProperty({
     description:
-      'Job execution throughput per minute measured over the last 15 minutes',
-    example: 24.5,
+      'Total orders placed across the system in the last 24 hours, or null if query failed',
+    example: 1420,
+    nullable: true,
   })
-  throughputPerMinute!: number;
+  dailyOrderVolume!: number | null;
+
+  @ApiProperty({
+    description:
+      'Order processing throughput per minute measured over the last 15 minutes, or null if query failed',
+    example: 24.5,
+    nullable: true,
+  })
+  throughputPerMinute!: number | null;
 
   @ApiProperty({
     type: [TopTenantVolumeDto],
-    description: 'Top tenants ranked by job execution volume',
+    description: 'Top tenants ranked by order volume in the last 24 hours',
   })
   topTenants!: TopTenantVolumeDto[];
+
+  @ApiProperty({
+    description:
+      'Availability status of system volume and throughput telemetry',
+    enum: ['AVAILABLE', 'UNAVAILABLE'],
+    example: 'AVAILABLE',
+  })
+  status!: 'AVAILABLE' | 'UNAVAILABLE';
 }
 
 export class RecentTenantDto {

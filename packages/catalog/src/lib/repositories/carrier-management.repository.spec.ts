@@ -134,4 +134,107 @@ describe('CarrierManagementRepository (Unit)', () => {
       expect(result).toBeNull();
     });
   });
+
+  describe('Carrier Health Redis Contract (SRS p.125-126)', () => {
+    let mockRedisInstance: {
+      get: jest.Mock;
+      mget: jest.Mock;
+      set: jest.Mock;
+    };
+
+    beforeEach(() => {
+      mockRedisInstance = {
+        get: jest.fn(),
+        mget: jest.fn(),
+        set: jest.fn(),
+      };
+      Object.defineProperty(repository, 'redis', {
+        value: mockRedisInstance,
+        writable: true,
+      });
+    });
+
+    it('writes carrier health with key carrier_health:{carrierId}', async () => {
+      await repository.setCarrierHealth('c-uuid-1', {
+        status: 'HEALTHY',
+        latencyMs: 45,
+        lastCheck: '2026-09-17T12:00:00.000Z',
+      });
+
+      expect(mockRedisInstance.set).toHaveBeenCalledWith(
+        'carrier_health:c-uuid-1',
+        JSON.stringify({
+          status: 'HEALTHY',
+          latencyMs: 45,
+          lastCheck: '2026-09-17T12:00:00.000Z',
+        }),
+        'EX',
+        86400,
+      );
+    });
+
+    it('reads carrier health using carrier_health:{carrierId} and parses HEALTHY status', async () => {
+      mockPrisma.carrier.findFirst.mockResolvedValue({
+        id: 'c-uuid-1',
+        code: 'GHN',
+        name: 'Giao Hàng Nhanh',
+        logoUrl: null,
+        isActive: true,
+        _count: { endpoints: 1, services: 1 },
+        endpoints: [],
+        services: [],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      mockPrisma.tenantCarrierCredential.groupBy.mockResolvedValue([]);
+
+      const recentTime = new Date(Date.now() - 5 * 60 * 1000).toISOString(); // 5 minutes ago (< 15 mins)
+      mockRedisInstance.get.mockResolvedValue(
+        JSON.stringify({
+          status: 'HEALTHY',
+          latencyMs: 32,
+          lastCheck: recentTime,
+        }),
+      );
+
+      const result = await repository.findCarrierById('c-uuid-1');
+
+      expect(mockRedisInstance.get).toHaveBeenCalledWith(
+        'carrier_health:c-uuid-1',
+      );
+      expect(result?.healthStatus).toBe('HEALTHY');
+      expect(result?.latencyMs).toBe(32);
+      expect(result?.lastHealthCheckAt).toBe(recentTime);
+    });
+
+    it('marks carrier as STALE when lastHealthCheckAt is older than 15 minutes', async () => {
+      mockPrisma.carrier.findFirst.mockResolvedValue({
+        id: 'c-uuid-1',
+        code: 'GHN',
+        name: 'Giao Hàng Nhanh',
+        logoUrl: null,
+        isActive: true,
+        _count: { endpoints: 1, services: 1 },
+        endpoints: [],
+        services: [],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      mockPrisma.tenantCarrierCredential.groupBy.mockResolvedValue([]);
+
+      const staleTime = new Date(Date.now() - 16 * 60 * 1000).toISOString(); // 16 minutes ago (> 15 mins)
+      mockRedisInstance.get.mockResolvedValue(
+        JSON.stringify({
+          status: 'HEALTHY',
+          latencyMs: 32,
+          lastCheck: staleTime,
+        }),
+      );
+
+      const result = await repository.findCarrierById('c-uuid-1');
+
+      expect(result?.healthStatus).toBe('STALE');
+      expect(result?.lastHealthCheckAt).toBe(staleTime);
+    });
+  });
 });

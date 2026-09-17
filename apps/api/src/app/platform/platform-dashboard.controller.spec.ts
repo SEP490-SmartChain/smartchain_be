@@ -56,6 +56,7 @@ const sampleOverview: SystemDashboardOverviewResponseDto = {
     activeServicesCount: 6,
     totalConnectedTenants: 22,
     status: 'AVAILABLE',
+    carrierErrorRates: [],
     errorRatePercentage: 0.5,
   },
   health: {
@@ -72,6 +73,7 @@ const sampleOverview: SystemDashboardOverviewResponseDto = {
       status: 'UP',
       dlqCount: 0,
       activeWorkersCount: 2,
+      activeJobsCount: 0,
     },
     uptimeSeconds: 5432.1,
     processUptimeSeconds: 5432.1,
@@ -81,7 +83,9 @@ const sampleOverview: SystemDashboardOverviewResponseDto = {
   },
   volume: {
     dlqBacklog: 0,
+    dailyOrderVolume: 120,
     throughputPerMinute: 24.5,
+    status: 'AVAILABLE',
     topTenants: [
       {
         tenantId: '00000000-0000-4000-8000-000000000010',
