@@ -45,13 +45,40 @@ Scope is strictly link dispatching: no password alteration, no session modificat
 
 ## Password Reset Confirmation
 
-`POST /api/v1/auth/password-reset-confirmations` consumes the one-time link and sets a new password.
+`GET /api/v1/auth/verify-reset-token` (pre-flight check) and `POST /api/v1/auth/reset-password`
+(consumes the one-time link and sets a new password).
 
-- **Request & Response**: `{ token, newPassword }`. Always returns `{ "success": true, "data": { "messageKey": "auth.passwordResetConfirmed" } }` on success, or the generic `AUTH.PASSWORD_RESET_TOKEN_INVALID` (400) error for any unknown/expired/used/ineligible token — no distinction is made to avoid an oracle. Origin header and `Cache-Control: no-store` match the request endpoint.
-- **Rate Limits**: a dedicated `PasswordResetRateLimiter.consumeConfirmAttempt` IP bucket (20 req/15 min), independent of the request-flow limiters.
-- **Token Lookup**: `PasswordResetRepository.consumeResetToken` resolves the owning tenant via a pre-authentication SELECT on `user_tokens` (RLS policy `password_reset_token_lookup`, transaction-local `app.reset_token_hash`), then atomically claims the token (`usedAt: null` conditional update) inside `withTenant`. No HMAC re-verification is needed — the `token_hash` lookup itself is the proof.
-- **On success**: updates `user.passwordHash` (Argon2id via the existing `PasswordHasher`), marks every other outstanding `PASSWORD_RESET` token for that user as used, and revokes all of that user's active `refresh_tokens` (signs out every other session/device). The client is not auto-logged in.
-- Platform account recovery is out of scope; only tenant `users` are resolved.
+- **Request & Response**: POST body is `{ token, newPassword, confirmNewPassword }`; the service
+  rejects a mismatch (`AUTH.PASSWORD_RESET_CONFIRMATION_MISMATCH`) before ever hitting the rate
+  limiter or repository. GET query is `{ token }`, always returns `{ "valid": boolean }`. Both
+  always return `{ "success": true, "data": {...} }` on success, or the generic
+  `AUTH.PASSWORD_RESET_TOKEN_INVALID` (400) error for any unknown/expired/used/ineligible token —
+  no distinction is made to avoid an oracle. A new password identical to the current one returns
+  its own `AUTH.PASSWORD_RESET_SAME_AS_CURRENT` (400) — safe to disclose since reaching that check
+  already required a valid, unexpired token; the token is **not** consumed, so the same link works
+  again with a different password. Origin header and `Cache-Control: no-store` match the request
+  endpoint (GET uses `verifyAuthOriginForRead`, which skips the JSON content-type check since a
+  bodyless GET never sends one).
+- **Rate Limits**: both endpoints share a `PasswordResetRateLimiter.consumeConfirmAttempt` IP
+  bucket (20 req/15 min), independent of the request-flow limiters.
+- **Token Lookup**: `PasswordResetRepository.consumeResetToken`/`verifyResetToken` resolve the
+  owning tenant via a pre-authentication SELECT on `user_tokens` (RLS policy
+  `password_reset_token_lookup`, transaction-local `app.reset_token_hash`). `consumeResetToken`
+  re-checks eligibility and same-password reuse (via `PasswordHasher.verify` against the current
+  hash) **before** atomically claiming the token (`usedAt: null` conditional update) inside
+  `withTenant`, so a rejected attempt never burns the token. `verifyResetToken` runs the identical
+  eligibility check read-only, without ever claiming anything. No HMAC re-verification is needed —
+  the `token_hash` lookup itself is the proof.
+- **On success**: updates `user.passwordHash` (Argon2id via the existing `PasswordHasher`), marks
+  every other outstanding `PASSWORD_RESET` token for that user as used, and revokes all of that
+  user's active `refresh_tokens` (signs out every other session/device). The client is not
+  auto-logged in.
+- Platform accounts (Super Admin) are supported the same way `refresh_tokens` already supports
+  both owner kinds: `user_tokens` gained a nullable `platform_user_id` column, a
+  `user_tokens_owner_check` CHECK constraint, and a `platform_password_reset_owner` RLS policy.
+  `PrismaPasswordResetRepository` branches on which owner column a resolved token/target has;
+  `PasswordResetRequestService`, `password-reset-confirm.service.ts`, the DTOs, the controller and
+  all error codes are unchanged because they were already owner-agnostic.
 
 See `docs/AUTH-SCOPE.md` for the full acceptance scenarios.
 

@@ -68,7 +68,9 @@
     "passwordResetUnavailable": "The request could not be accepted. Please try again after 60 seconds.",
     "passwordResetConfirmed": "Password reset successfully. Please sign in again.",
     "passwordResetTokenInvalid": "This password reset link is invalid or has expired.",
-    "passwordResetTokenFormat": "This password reset link is invalid."
+    "passwordResetTokenFormat": "This password reset link is invalid.",
+    "passwordResetSameAsCurrent": "The new password cannot be the same as your current password.",
+    "passwordResetConfirmationMismatch": "Confirmation password does not match the new password."
   },
   "webhook": {
     "httpsRequired": "Webhook URL must use the HTTPS protocol.",

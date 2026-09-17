@@ -5,6 +5,7 @@ import { PrismaClient } from '@prisma/client';
 
 import { PrismaService } from '@smartchain/db';
 
+import { PasswordHasher } from '../adapters/password-hasher';
 import { PasswordResetCrypto } from '../adapters/password-reset-crypto';
 import { PrismaPasswordResetRepository } from './prisma-password-reset.repository';
 
@@ -26,20 +27,25 @@ describe('PrismaPasswordResetRepository.consumeResetToken with real PostgreSQL R
     secret: '0'.repeat(64),
     webOrigin: 'http://localhost:2324',
   });
-  const repo = new PrismaPasswordResetRepository(db, crypto);
+  const hasher = new PasswordHasher();
+  const repo = new PrismaPasswordResetRepository(db, crypto, hasher);
 
   const tenantId = randomUUID();
   const userId = randomUUID();
   const email = `pwreset-${userId}@example.test`;
+  const currentPassword = 'OldPassw0rd!';
+  const newPassword = 'NewPassw0rd!';
   // The RLS policy filters `expires_at > now()` using the real PostgreSQL clock, so
   // fixtures must be anchored to actual wall-clock time, not a fixed historical Date.
   const now = new Date();
+  let currentPasswordHash: string;
 
   function hashOf(rawToken: string): string {
     return createHash('sha256').update(rawToken).digest('hex');
   }
 
   beforeAll(async () => {
+    currentPasswordHash = await hasher.hash(currentPassword);
     await ownerDb.tenant.create({
       data: { id: tenantId, name: 'Reset Test', slug: `reset-${tenantId}` },
     });
@@ -48,7 +54,7 @@ describe('PrismaPasswordResetRepository.consumeResetToken with real PostgreSQL R
         id: userId,
         tenantId,
         email,
-        passwordHash: 'old-password-hash',
+        passwordHash: currentPasswordHash,
         fullName: 'Reset Test User',
       },
     });
@@ -71,7 +77,7 @@ describe('PrismaPasswordResetRepository.consumeResetToken with real PostgreSQL R
       data: {
         status: 'ACTIVE',
         deletedAt: null,
-        passwordHash: 'old-password-hash',
+        passwordHash: currentPasswordHash,
       },
     });
     await ownerDb.tenant.update({
@@ -89,7 +95,7 @@ describe('PrismaPasswordResetRepository.consumeResetToken with real PostgreSQL R
     await expect(
       repo.consumeResetToken({
         tokenHash: hashOf('unknown-delivery.unknown-mac'),
-        newPasswordHash: 'new-hash',
+        newPassword,
         now,
       }),
     ).resolves.toEqual({ outcome: 'invalid' });
@@ -129,13 +135,13 @@ describe('PrismaPasswordResetRepository.consumeResetToken with real PostgreSQL R
     });
 
     await expect(
-      repo.consumeResetToken({ tokenHash, newPasswordHash: 'new-hash', now }),
+      repo.consumeResetToken({ tokenHash, newPassword, now }),
     ).resolves.toEqual({ outcome: 'confirmed' });
 
-    expect(
-      (await ownerDb.user.findUniqueOrThrow({ where: { id: userId } }))
-        .passwordHash,
-    ).toBe('new-hash');
+    const storedHash = (
+      await ownerDb.user.findUniqueOrThrow({ where: { id: userId } })
+    ).passwordHash;
+    await expect(hasher.verify(storedHash, newPassword)).resolves.toBe(true);
     expect(
       (
         await ownerDb.userToken.findUniqueOrThrow({
@@ -167,16 +173,20 @@ describe('PrismaPasswordResetRepository.consumeResetToken with real PostgreSQL R
     });
 
     await expect(
-      repo.consumeResetToken({ tokenHash, newPasswordHash: 'new-hash-1', now }),
+      repo.consumeResetToken({ tokenHash, newPassword, now }),
     ).resolves.toEqual({ outcome: 'confirmed' });
     await expect(
-      repo.consumeResetToken({ tokenHash, newPasswordHash: 'new-hash-2', now }),
+      repo.consumeResetToken({
+        tokenHash,
+        newPassword: 'AnotherPassw0rd!',
+        now,
+      }),
     ).resolves.toEqual({ outcome: 'invalid' });
 
-    expect(
-      (await ownerDb.user.findUniqueOrThrow({ where: { id: userId } }))
-        .passwordHash,
-    ).toBe('new-hash-1');
+    const storedHash = (
+      await ownerDb.user.findUniqueOrThrow({ where: { id: userId } })
+    ).passwordHash;
+    await expect(hasher.verify(storedHash, newPassword)).resolves.toBe(true);
   });
 
   it('rejects an expired token (invisible at the RLS layer)', async () => {
@@ -194,7 +204,7 @@ describe('PrismaPasswordResetRepository.consumeResetToken with real PostgreSQL R
     });
 
     await expect(
-      repo.consumeResetToken({ tokenHash, newPasswordHash: 'new-hash', now }),
+      repo.consumeResetToken({ tokenHash, newPassword, now }),
     ).resolves.toEqual({ outcome: 'invalid' });
   });
 
@@ -213,8 +223,8 @@ describe('PrismaPasswordResetRepository.consumeResetToken with real PostgreSQL R
     });
 
     const results = await Promise.all([
-      repo.consumeResetToken({ tokenHash, newPasswordHash: 'hash-a', now }),
-      repo.consumeResetToken({ tokenHash, newPasswordHash: 'hash-b', now }),
+      repo.consumeResetToken({ tokenHash, newPassword: 'PasswordA1!', now }),
+      repo.consumeResetToken({ tokenHash, newPassword: 'PasswordB1!', now }),
     ]);
 
     expect(results.filter((r) => r.outcome === 'confirmed')).toHaveLength(1);
@@ -240,11 +250,209 @@ describe('PrismaPasswordResetRepository.consumeResetToken with real PostgreSQL R
     });
 
     await expect(
-      repo.consumeResetToken({ tokenHash, newPasswordHash: 'new-hash', now }),
+      repo.consumeResetToken({ tokenHash, newPassword, now }),
     ).resolves.toEqual({ outcome: 'invalid' });
     expect(
       (await ownerDb.user.findUniqueOrThrow({ where: { id: userId } }))
         .passwordHash,
-    ).toBe('old-password-hash');
+    ).toBe(currentPasswordHash);
+  });
+
+  it('rejects and leaves the token unused when the new password matches the current one', async () => {
+    const rawToken = `${randomUUID()}.mac-value`;
+    const tokenHash = hashOf(rawToken);
+    const token = await ownerDb.userToken.create({
+      data: {
+        id: randomUUID(),
+        tenantId,
+        userId,
+        type: 'PASSWORD_RESET',
+        tokenHash,
+        expiresAt: new Date(now.getTime() + 900_000),
+      },
+    });
+    const session = await ownerDb.refreshToken.create({
+      data: {
+        id: randomUUID(),
+        tokenHash: randomUUID(),
+        userId,
+        tenantId,
+        expiresAt: new Date(now.getTime() + 86_400_000),
+      },
+    });
+
+    await expect(
+      repo.consumeResetToken({ tokenHash, newPassword: currentPassword, now }),
+    ).resolves.toEqual({ outcome: 'same_as_current' });
+
+    expect(
+      (await ownerDb.userToken.findUniqueOrThrow({ where: { id: token.id } }))
+        .usedAt,
+    ).toBeNull();
+    expect(
+      (
+        await ownerDb.refreshToken.findUniqueOrThrow({
+          where: { id: session.id },
+        })
+      ).revokedAt,
+    ).toBeNull();
+
+    // The same token is still usable afterwards with a genuinely new password.
+    await expect(
+      repo.consumeResetToken({ tokenHash, newPassword, now }),
+    ).resolves.toEqual({ outcome: 'confirmed' });
+  });
+});
+
+describe('PrismaPasswordResetRepository.consumeResetToken for a platform account (Super Admin) with real PostgreSQL RLS', () => {
+  const ownerDb = new PrismaClient({
+    datasources: { db: { url: requiredTestUrl('AUTH_TEST_OWNER_URL') } },
+  });
+  const db = new PrismaService({
+    datasources: { db: { url: requiredTestUrl('AUTH_TEST_APP_URL') } },
+  });
+  const crypto = new PasswordResetCrypto({
+    secret: '0'.repeat(64),
+    webOrigin: 'http://localhost:2324',
+  });
+  const hasher = new PasswordHasher();
+  const repo = new PrismaPasswordResetRepository(db, crypto, hasher);
+
+  const platformUserId = randomUUID();
+  const email = `pwreset-admin-${platformUserId}@example.test`;
+  const currentPassword = 'OldPassw0rd!';
+  const newPassword = 'NewPassw0rd!';
+  const now = new Date();
+  let currentPasswordHash: string;
+
+  function hashOf(rawToken: string): string {
+    return createHash('sha256').update(rawToken).digest('hex');
+  }
+
+  beforeAll(async () => {
+    currentPasswordHash = await hasher.hash(currentPassword);
+    await ownerDb.platformUser.create({
+      data: {
+        id: platformUserId,
+        email,
+        passwordHash: currentPasswordHash,
+        fullName: 'Reset Test Admin',
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await ownerDb.userToken.deleteMany({ where: { platformUserId } });
+    await ownerDb.refreshToken.deleteMany({ where: { platformUserId } });
+    await ownerDb.platformUser.deleteMany({ where: { id: platformUserId } });
+    await db.$disconnect();
+    await ownerDb.$disconnect();
+  });
+
+  beforeEach(async () => {
+    await ownerDb.userToken.deleteMany({ where: { platformUserId } });
+    await ownerDb.refreshToken.deleteMany({ where: { platformUserId } });
+    await ownerDb.platformUser.update({
+      where: { id: platformUserId },
+      data: {
+        status: 'ACTIVE',
+        deletedAt: null,
+        passwordHash: currentPasswordHash,
+      },
+    });
+  });
+
+  it('claims a platform-owned token pre-auth, updates the password hash and revokes platform sessions', async () => {
+    const rawToken = `${randomUUID()}.mac-value`;
+    const tokenHash = hashOf(rawToken);
+    await ownerDb.userToken.create({
+      data: {
+        id: randomUUID(),
+        platformUserId,
+        type: 'PASSWORD_RESET',
+        tokenHash,
+        expiresAt: new Date(now.getTime() + 900_000),
+      },
+    });
+    const session = await ownerDb.refreshToken.create({
+      data: {
+        id: randomUUID(),
+        tokenHash: randomUUID(),
+        platformUserId,
+        expiresAt: new Date(now.getTime() + 86_400_000),
+      },
+    });
+
+    await expect(
+      repo.consumeResetToken({ tokenHash, newPassword, now }),
+    ).resolves.toEqual({ outcome: 'confirmed' });
+
+    const storedHash = (
+      await ownerDb.platformUser.findUniqueOrThrow({
+        where: { id: platformUserId },
+      })
+    ).passwordHash;
+    await expect(hasher.verify(storedHash, newPassword)).resolves.toBe(true);
+    expect(
+      (
+        await ownerDb.refreshToken.findUniqueOrThrow({
+          where: { id: session.id },
+        })
+      ).revokedAt,
+    ).not.toBeNull();
+  });
+
+  it('rejects and leaves the token unused when the new password matches the current one', async () => {
+    const rawToken = `${randomUUID()}.mac-value`;
+    const tokenHash = hashOf(rawToken);
+    const token = await ownerDb.userToken.create({
+      data: {
+        id: randomUUID(),
+        platformUserId,
+        type: 'PASSWORD_RESET',
+        tokenHash,
+        expiresAt: new Date(now.getTime() + 900_000),
+      },
+    });
+
+    await expect(
+      repo.consumeResetToken({ tokenHash, newPassword: currentPassword, now }),
+    ).resolves.toEqual({ outcome: 'same_as_current' });
+
+    expect(
+      (await ownerDb.userToken.findUniqueOrThrow({ where: { id: token.id } }))
+        .usedAt,
+    ).toBeNull();
+  });
+
+  it('a tenant transaction cannot see or claim a platform-owned token', async () => {
+    const rawToken = `${randomUUID()}.mac-value`;
+    const tokenHash = hashOf(rawToken);
+    await ownerDb.userToken.create({
+      data: {
+        id: randomUUID(),
+        platformUserId,
+        type: 'PASSWORD_RESET',
+        tokenHash,
+        expiresAt: new Date(now.getTime() + 900_000),
+      },
+    });
+
+    const unrelatedTenantId = randomUUID();
+    await ownerDb.tenant.create({
+      data: {
+        id: unrelatedTenantId,
+        name: 'Unrelated',
+        slug: `unrelated-${unrelatedTenantId}`,
+      },
+    });
+    try {
+      const rowVisibleToTenant = await db.withTenant(unrelatedTenantId, (tx) =>
+        tx.userToken.findFirst({ where: { tokenHash } }),
+      );
+      expect(rowVisibleToTenant).toBeNull();
+    } finally {
+      await ownerDb.tenant.deleteMany({ where: { id: unrelatedTenantId } });
+    }
   });
 });

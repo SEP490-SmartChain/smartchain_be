@@ -53,6 +53,7 @@ describe('PasswordResetProcessor', () => {
       findTarget: jest.fn(),
       createResetToken: jest.fn(),
       consumeResetToken: jest.fn(),
+      verifyResetToken: jest.fn(),
     };
     mailer = { send: jest.fn().mockResolvedValue(undefined) };
     crypto = new PasswordResetCrypto({
@@ -82,6 +83,24 @@ describe('PasswordResetProcessor', () => {
         deliveryId: command.deliveryId,
         toEmail: 'user@example.com',
         resetUrl: expect.stringContaining(`token=${command.deliveryId}.`),
+      }),
+    );
+  });
+
+  it('accepts a platform-owned target (tenantId null) as a valid job shape', async () => {
+    const platformUserId = randomUUID();
+    repository.createResetToken.mockResolvedValue({
+      outcome: 'created',
+      email: 'admin@example.com',
+    });
+
+    await processor.process(
+      jobOf(commandOf({ target: { userId: platformUserId, tenantId: null } })),
+    );
+
+    expect(repository.createResetToken).toHaveBeenCalledWith(
+      expect.objectContaining({
+        owner: { userId: platformUserId, tenantId: null },
       }),
     );
   });

@@ -11,7 +11,9 @@ import {
   IamService,
   PasswordResetConfirmService,
   PasswordResetRequestService,
+  passwordResetConfirmationMismatch,
   passwordResetRateLimited,
+  passwordResetSameAsCurrent,
   passwordResetTokenInvalid,
   passwordResetUnavailable,
   type ResetConfirmResult,
@@ -35,6 +37,7 @@ const mockPasswordResetService = {
 
 const mockPasswordResetConfirmService = {
   confirmPasswordReset: jest.fn(),
+  verifyResetToken: jest.fn(),
 };
 
 const successResponse: ResetRequestResult = {
@@ -110,6 +113,9 @@ describe('PasswordResetController HTTP contract', () => {
     mockPasswordResetConfirmService.confirmPasswordReset.mockResolvedValue(
       confirmSuccessResponse,
     );
+    mockPasswordResetConfirmService.verifyResetToken.mockResolvedValue({
+      valid: true,
+    });
   });
 
   const post = (
@@ -294,9 +300,9 @@ describe('PasswordResetController HTTP contract', () => {
     });
   });
 
-  describe('POST /v1/auth/password-reset-confirmations', () => {
+  describe('POST /v1/auth/reset-password', () => {
     const postConfirm = (body: unknown, headers: Record<string, string> = {}) =>
-      fetch(`${baseUrl}/v1/auth/password-reset-confirmations`, {
+      fetch(`${baseUrl}/v1/auth/reset-password`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify(body),
@@ -305,6 +311,7 @@ describe('PasswordResetController HTTP contract', () => {
     const validConfirmBody = {
       token: 'delivery-id-0123456789.mac-value-abcdef',
       newPassword: 'NewPassw0rd!',
+      confirmNewPassword: 'NewPassw0rd!',
     };
 
     it('is public, returns 200 with envelope and sets Cache-Control: no-store', async () => {
@@ -323,6 +330,7 @@ describe('PasswordResetController HTTP contract', () => {
         expect.objectContaining({
           token: validConfirmBody.token,
           newPassword: validConfirmBody.newPassword,
+          confirmNewPassword: validConfirmBody.confirmNewPassword,
         }),
         expect.objectContaining({
           requestId: expect.any(String),
@@ -332,7 +340,21 @@ describe('PasswordResetController HTTP contract', () => {
     });
 
     it('returns 400 when token is missing', async () => {
-      const response = await postConfirm({ newPassword: 'NewPassw0rd!' });
+      const response = await postConfirm({
+        newPassword: 'NewPassw0rd!',
+        confirmNewPassword: 'NewPassw0rd!',
+      });
+      expect(response.status).toBe(400);
+      expect(
+        mockPasswordResetConfirmService.confirmPasswordReset,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('returns 400 when confirmNewPassword is missing', async () => {
+      const response = await postConfirm({
+        token: validConfirmBody.token,
+        newPassword: 'NewPassw0rd!',
+      });
       expect(response.status).toBe(400);
       expect(
         mockPasswordResetConfirmService.confirmPasswordReset,
@@ -343,6 +365,7 @@ describe('PasswordResetController HTTP contract', () => {
       const response = await postConfirm({
         token: validConfirmBody.token,
         newPassword: 'weak',
+        confirmNewPassword: 'weak',
       });
       expect(response.status).toBe(400);
       expect(
@@ -375,12 +398,118 @@ describe('PasswordResetController HTTP contract', () => {
       });
     });
 
+    it('maps same-as-current domain error to 400', async () => {
+      mockPasswordResetConfirmService.confirmPasswordReset.mockRejectedValue(
+        passwordResetSameAsCurrent(),
+      );
+
+      const response = await postConfirm(validConfirmBody);
+      expect(response.status).toBe(400);
+
+      const body = await response.json();
+      expect(body).toMatchObject({
+        success: false,
+        error: { code: 'AUTH.PASSWORD_RESET_SAME_AS_CURRENT' },
+      });
+    });
+
+    it('maps confirmation mismatch domain error to 400', async () => {
+      mockPasswordResetConfirmService.confirmPasswordReset.mockRejectedValue(
+        passwordResetConfirmationMismatch(),
+      );
+
+      const response = await postConfirm(validConfirmBody);
+      expect(response.status).toBe(400);
+
+      const body = await response.json();
+      expect(body).toMatchObject({
+        success: false,
+        error: { code: 'AUTH.PASSWORD_RESET_CONFIRMATION_MISMATCH' },
+      });
+    });
+
     it('maps rate limit domain error to 429', async () => {
       mockPasswordResetConfirmService.confirmPasswordReset.mockRejectedValue(
         passwordResetRateLimited(60),
       );
 
       const response = await postConfirm(validConfirmBody);
+      expect(response.status).toBe(429);
+    });
+  });
+
+  describe('GET /v1/auth/verify-reset-token', () => {
+    const validToken = 'delivery-id-0123456789.mac-value-abcdef';
+    const getVerify = (token: string, headers: Record<string, string> = {}) =>
+      fetch(
+        `${baseUrl}/v1/auth/verify-reset-token?token=${encodeURIComponent(token)}`,
+        { headers },
+      );
+
+    it('is public, returns 200 with envelope and sets Cache-Control: no-store', async () => {
+      const response = await getVerify(validToken);
+      const body = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toContain('no-store');
+      expect(body).toMatchObject({ success: true, data: { valid: true } });
+      expect(
+        mockPasswordResetConfirmService.verifyResetToken,
+      ).toHaveBeenCalledWith(
+        validToken,
+        expect.objectContaining({
+          requestId: expect.any(String),
+          peerIp: expect.any(String),
+        }),
+      );
+    });
+
+    it('returns data.valid=false when the service reports the token is not usable', async () => {
+      mockPasswordResetConfirmService.verifyResetToken.mockResolvedValue({
+        valid: false,
+      });
+
+      const response = await getVerify(validToken);
+      const body = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(body).toMatchObject({ success: true, data: { valid: false } });
+    });
+
+    it('returns 400 when token query param is missing', async () => {
+      const response = await fetch(`${baseUrl}/v1/auth/verify-reset-token`);
+      expect(response.status).toBe(400);
+      expect(
+        mockPasswordResetConfirmService.verifyResetToken,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('returns 403 when origin does not match allowed web origin, without requiring JSON content-type', async () => {
+      const response = await getVerify(validToken, {
+        origin: 'https://evil.hacker.com',
+      });
+      expect(response.status).toBe(403);
+      expect(
+        mockPasswordResetConfirmService.verifyResetToken,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('allows the request when origin matches allowed web origin (no Content-Type header on GET)', async () => {
+      const response = await getVerify(validToken, {
+        origin: 'https://app.example.test',
+      });
+      expect(response.status).toBe(200);
+      expect(
+        mockPasswordResetConfirmService.verifyResetToken,
+      ).toHaveBeenCalled();
+    });
+
+    it('maps rate limit domain error to 429', async () => {
+      mockPasswordResetConfirmService.verifyResetToken.mockRejectedValue(
+        passwordResetRateLimited(60),
+      );
+
+      const response = await getVerify(validToken);
       expect(response.status).toBe(429);
     });
   });

@@ -1,5 +1,4 @@
 import { AuthClock } from '../adapters/auth-clock';
-import { PasswordHasher } from '../adapters/password-hasher';
 import { PasswordResetCrypto } from '../adapters/password-reset-crypto';
 import { PasswordResetRateLimiter } from '../ports/password-reset-rate-limiter.port';
 import { PasswordResetRepository } from '../repositories/password-reset.repository';
@@ -9,7 +8,6 @@ describe('PasswordResetConfirmService', () => {
   let limiter: jest.Mocked<PasswordResetRateLimiter>;
   let repository: jest.Mocked<PasswordResetRepository>;
   let crypto: PasswordResetCrypto;
-  let hasher: PasswordHasher;
   let clock: AuthClock;
   let service: PasswordResetConfirmService;
 
@@ -28,12 +26,12 @@ describe('PasswordResetConfirmService', () => {
       findTarget: jest.fn(),
       createResetToken: jest.fn(),
       consumeResetToken: jest.fn(),
+      verifyResetToken: jest.fn(),
     };
     crypto = new PasswordResetCrypto({
       secret: testSecret,
       webOrigin: 'http://localhost:2324',
     });
-    hasher = new PasswordHasher();
     clock = {
       now: jest.fn().mockReturnValue(fixedNow),
     } as unknown as AuthClock;
@@ -42,7 +40,6 @@ describe('PasswordResetConfirmService', () => {
       limiter,
       repository,
       crypto,
-      hasher,
       clock,
     );
   });
@@ -51,7 +48,11 @@ describe('PasswordResetConfirmService', () => {
     repository.consumeResetToken.mockResolvedValue({ outcome: 'confirmed' });
 
     const result = await service.confirmPasswordReset(
-      { token: rawToken, newPassword: 'NewPassw0rd!' },
+      {
+        token: rawToken,
+        newPassword: 'NewPassw0rd!',
+        confirmNewPassword: 'NewPassw0rd!',
+      },
       { requestId: 'req-1', peerIp: '1.2.3.4' },
     );
 
@@ -59,16 +60,11 @@ describe('PasswordResetConfirmService', () => {
     expect(limiter.consumeConfirmAttempt).toHaveBeenCalledWith(
       crypto.ipDigest('1.2.3.4'),
     );
-    expect(repository.consumeResetToken).toHaveBeenCalledWith(
-      expect.objectContaining({
-        tokenHash: crypto.hash(rawToken),
-        now: fixedNow,
-      }),
-    );
-    const call = repository.consumeResetToken.mock.calls[0]?.[0];
-    expect(
-      call && (await hasher.verify(call.newPasswordHash, 'NewPassw0rd!')),
-    ).toBe(true);
+    expect(repository.consumeResetToken).toHaveBeenCalledWith({
+      tokenHash: crypto.hash(rawToken),
+      newPassword: 'NewPassw0rd!',
+      now: fixedNow,
+    });
   });
 
   it('throws rate limited error when the IP quota is exceeded', async () => {
@@ -76,7 +72,11 @@ describe('PasswordResetConfirmService', () => {
 
     await expect(
       service.confirmPasswordReset(
-        { token: rawToken, newPassword: 'NewPassw0rd!' },
+        {
+          token: rawToken,
+          newPassword: 'NewPassw0rd!',
+          confirmNewPassword: 'NewPassw0rd!',
+        },
         { requestId: 'req-1', peerIp: '1.2.3.4' },
       ),
     ).rejects.toThrow(
@@ -90,11 +90,98 @@ describe('PasswordResetConfirmService', () => {
 
     await expect(
       service.confirmPasswordReset(
-        { token: rawToken, newPassword: 'NewPassw0rd!' },
+        {
+          token: rawToken,
+          newPassword: 'NewPassw0rd!',
+          confirmNewPassword: 'NewPassw0rd!',
+        },
         { requestId: 'req-1', peerIp: '1.2.3.4' },
       ),
     ).rejects.toThrow(
       expect.objectContaining({ code: 'AUTH.PASSWORD_RESET_TOKEN_INVALID' }),
     );
+  });
+
+  it('throws same-as-current error when the repository reports the new password matches the current one', async () => {
+    repository.consumeResetToken.mockResolvedValue({
+      outcome: 'same_as_current',
+    });
+
+    await expect(
+      service.confirmPasswordReset(
+        {
+          token: rawToken,
+          newPassword: 'NewPassw0rd!',
+          confirmNewPassword: 'NewPassw0rd!',
+        },
+        { requestId: 'req-1', peerIp: '1.2.3.4' },
+      ),
+    ).rejects.toThrow(
+      expect.objectContaining({
+        code: 'AUTH.PASSWORD_RESET_SAME_AS_CURRENT',
+      }),
+    );
+  });
+
+  it('throws confirmation mismatch error before calling the repository when the two passwords differ', async () => {
+    await expect(
+      service.confirmPasswordReset(
+        {
+          token: rawToken,
+          newPassword: 'NewPassw0rd!',
+          confirmNewPassword: 'Different1!',
+        },
+        { requestId: 'req-1', peerIp: '1.2.3.4' },
+      ),
+    ).rejects.toThrow(
+      expect.objectContaining({
+        code: 'AUTH.PASSWORD_RESET_CONFIRMATION_MISMATCH',
+      }),
+    );
+    expect(repository.consumeResetToken).not.toHaveBeenCalled();
+  });
+
+  describe('verifyResetToken', () => {
+    it('returns valid true when the repository confirms the token', async () => {
+      repository.verifyResetToken.mockResolvedValue(true);
+
+      const result = await service.verifyResetToken(rawToken, {
+        requestId: 'req-1',
+        peerIp: '1.2.3.4',
+      });
+
+      expect(result).toEqual({ valid: true });
+      expect(limiter.consumeConfirmAttempt).toHaveBeenCalledWith(
+        crypto.ipDigest('1.2.3.4'),
+      );
+      expect(repository.verifyResetToken).toHaveBeenCalledWith(
+        crypto.hash(rawToken),
+      );
+    });
+
+    it('returns valid false when the repository reports the token is not usable', async () => {
+      repository.verifyResetToken.mockResolvedValue(false);
+
+      await expect(
+        service.verifyResetToken(rawToken, {
+          requestId: 'req-1',
+          peerIp: '1.2.3.4',
+        }),
+      ).resolves.toEqual({ valid: false });
+    });
+
+    it('throws rate limited error when the IP quota is exceeded', async () => {
+      limiter.consumeConfirmAttempt.mockResolvedValue(false);
+
+      await expect(
+        service.verifyResetToken(rawToken, {
+          requestId: 'req-1',
+          peerIp: '1.2.3.4',
+        }),
+      ).rejects.toThrow(
+        expect.objectContaining({ code: 'AUTH.PASSWORD_RESET_RATE_LIMITED' }),
+      );
+      expect(repository.verifyResetToken).not.toHaveBeenCalled();
+    });
   });
 });

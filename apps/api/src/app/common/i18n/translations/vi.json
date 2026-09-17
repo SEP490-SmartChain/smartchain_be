@@ -68,7 +68,9 @@
     "passwordResetUnavailable": "Chưa thể tiếp nhận yêu cầu. Vui lòng thử lại sau 60 giây.",
     "passwordResetConfirmed": "Đặt lại mật khẩu thành công. Vui lòng đăng nhập lại.",
     "passwordResetTokenInvalid": "Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.",
-    "passwordResetTokenFormat": "Liên kết đặt lại mật khẩu không hợp lệ."
+    "passwordResetTokenFormat": "Liên kết đặt lại mật khẩu không hợp lệ.",
+    "passwordResetSameAsCurrent": "Mật khẩu mới không được trùng với mật khẩu hiện tại.",
+    "passwordResetConfirmationMismatch": "Xác nhận mật khẩu không khớp với mật khẩu mới."
   },
   "webhook": {
     "httpsRequired": "URL của Webhook phải sử dụng giao thức HTTPS.",

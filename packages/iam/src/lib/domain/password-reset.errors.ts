@@ -32,3 +32,21 @@ export function passwordResetTokenInvalid(): ApplicationError {
     messageKey: 'auth.passwordResetTokenInvalid',
   });
 }
+
+export function passwordResetSameAsCurrent(): ApplicationError {
+  return new ApplicationError({
+    category: 'VALIDATION',
+    code: 'AUTH.PASSWORD_RESET_SAME_AS_CURRENT',
+    message: 'The new password cannot be the same as your current password.',
+    messageKey: 'auth.passwordResetSameAsCurrent',
+  });
+}
+
+export function passwordResetConfirmationMismatch(): ApplicationError {
+  return new ApplicationError({
+    category: 'VALIDATION',
+    code: 'AUTH.PASSWORD_RESET_CONFIRMATION_MISMATCH',
+    message: 'newPassword and confirmNewPassword do not match.',
+    messageKey: 'auth.passwordResetConfirmationMismatch',
+  });
+}
