@@ -15,6 +15,7 @@
   "validation": {
     "failed": "Validation failed.",
     "integer": "The value must be an integer.",
+    "boolean": "The value must be a boolean.",
     "minimum": "The value must be at least {min}.",
     "maximum": "The value must not exceed {max}.",
     "string": "The value must be a string.",
@@ -95,7 +96,8 @@
   },
   "platform": {
     "tenantNotFound": "Tenant was not found.",
-    "invalidStatusTransition": "Cannot transition tenant to the requested status."
+    "invalidStatusTransition": "Cannot transition tenant to the requested status.",
+    "carrierNotFound": "Carrier was not found."
   },
   "iam": {
     "selfLockForbidden": "You cannot lock your own administrative account.",

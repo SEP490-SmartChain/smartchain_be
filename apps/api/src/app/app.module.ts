@@ -30,6 +30,8 @@ import { WarehouseController } from './warehouse/warehouse.controller';
 import { WebhookEndpointController } from './webhooks/webhook-endpoint.controller';
 
 import { HealthController } from './health.controller';
+import { PlatformCarriersController } from './platform/platform-carriers.controller';
+import { PlatformDashboardController } from './platform/platform-dashboard.controller';
 import { PlatformTenantsController } from './platform/platform-tenants.controller';
 import { HttpExceptionFilter } from './common/http/http-exception.filter';
 import { TransformInterceptor } from './common/http/transform.interceptor';
@@ -77,6 +79,8 @@ import { createLoggerParams } from './config/logger.config';
   controllers: [
     HealthController,
     PlatformTenantsController,
+    PlatformCarriersController,
+    PlatformDashboardController,
     AuthController,
     RegistrationController,
     EmailVerificationController,

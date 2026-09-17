@@ -15,6 +15,7 @@
   "validation": {
     "failed": "Dữ liệu không hợp lệ.",
     "integer": "Giá trị phải là số nguyên.",
+    "boolean": "Giá trị phải là kiểu đúng/sai (boolean).",
     "minimum": "Giá trị phải lớn hơn hoặc bằng {min}.",
     "maximum": "Giá trị không được vượt quá {max}.",
     "string": "Giá trị phải là chuỗi.",
@@ -95,7 +96,8 @@
   },
   "platform": {
     "tenantNotFound": "Không tìm thấy doanh nghiệp (tenant).",
-    "invalidStatusTransition": "Chuyển đổi trạng thái doanh nghiệp không hợp lệ."
+    "invalidStatusTransition": "Chuyển đổi trạng thái doanh nghiệp không hợp lệ.",
+    "carrierNotFound": "Không tìm thấy hãng vận chuyển."
   },
   "iam": {
     "selfLockForbidden": "Bạn không thể khóa tài khoản quản trị của chính mình.",

@@ -1,6 +1,5 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-
 import { DbModule } from '@smartchain/db';
 
 import { AxiosCarrierPingClient } from './adapters/axios-carrier-ping.client';
@@ -9,12 +8,14 @@ import { CatalogClock } from './adapters/catalog-clock';
 import { CredentialCrypto } from './adapters/credential-crypto';
 import { CarrierCredentialRepository } from './ports/carrier-credential.repository';
 import { CarrierPingHttpClient } from './ports/carrier-ping-http.client';
+import { CarrierManagementRepository } from './repositories/carrier-management.repository';
 import { PrismaCarrierCredentialRepository } from './repositories/prisma-carrier-credential.repository';
 import { PrismaProductRepository } from './repositories/prisma-product.repository';
 import { PrismaWarehouseRepository } from './repositories/prisma-warehouse.repository';
 import { ProductRepository } from './repositories/product.repository';
 import { WarehouseRepository } from './repositories/warehouse.repository';
 import { CarrierCredentialService } from './services/carrier-credential.service';
+import { CarrierManagementService } from './services/carrier-management.service';
 import { CarrierPingService } from './services/carrier-ping.service';
 import { CatalogService } from './services/catalog.service';
 import { WarehouseService } from './services/warehouse.service';
@@ -32,6 +33,8 @@ import { WarehouseService } from './services/warehouse.service';
   controllers: [],
   providers: [
     CatalogService,
+    CarrierManagementRepository,
+    CarrierManagementService,
     CatalogClock,
     CredentialCrypto,
     CarrierEndpointResolver,
@@ -51,6 +54,7 @@ import { WarehouseService } from './services/warehouse.service';
   ],
   exports: [
     CatalogService,
+    CarrierManagementService,
     CarrierCredentialService,
     CarrierPingService,
     CarrierEndpointResolver,

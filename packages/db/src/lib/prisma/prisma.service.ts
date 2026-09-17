@@ -29,6 +29,16 @@ export class PrismaService
     });
   }
 
+  async withPlatformAdmin<TResult>(
+    operation: (transaction: Prisma.TransactionClient) => Promise<TResult>,
+  ): Promise<TResult> {
+    return this.$transaction(async (transaction) => {
+      await transaction.$queryRaw`SELECT set_config('app.is_platform_admin', 'true', true)`;
+
+      return operation(transaction);
+    });
+  }
+
   async withPlatformUser<TResult>(
     platformUserId: string,
     operation: (transaction: Prisma.TransactionClient) => Promise<TResult>,
