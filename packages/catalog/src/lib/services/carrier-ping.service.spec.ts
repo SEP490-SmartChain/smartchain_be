@@ -203,4 +203,51 @@ describe('CarrierPingService', () => {
       'Connection error: The carrier does not exist or is inactive.',
     );
   });
+
+  // ── Regression: strict body schema validation ────────────────────────────
+
+  it('[regression] GHN HTTP 200 with missing code field → FAILED (no false-positive)', async () => {
+    httpClient.request.mockResolvedValue({
+      status: 200,
+      data: { message: 'OK' }, // code field absent — proxy/CDN spoofing scenario
+    });
+
+    const result = await service.ping(
+      'GHN',
+      { apiToken: 'ghn-token' },
+      DeploymentEnvironment.SANDBOX,
+    );
+
+    expect(result.status).toBe(CarrierCredentialStatus.FAILED);
+  });
+
+  it('[regression] Viettel Post HTTP 200 with missing status field → FAILED', async () => {
+    httpClient.request.mockResolvedValue({
+      status: 200,
+      data: { message: 'OK' }, // status field absent
+    });
+
+    const result = await service.ping(
+      'VIETTEL_POST',
+      { apiToken: 'vtp-token' },
+      DeploymentEnvironment.SANDBOX,
+    );
+
+    expect(result.status).toBe(CarrierCredentialStatus.FAILED);
+  });
+
+  it('[regression] J&T Express HTTP 200 with null body → FAILED', async () => {
+    httpClient.request.mockResolvedValue({
+      status: 200,
+      data: null, // empty/null response body
+    });
+
+    const result = await service.ping(
+      'JT_EXPRESS',
+      { apiToken: 'jt-token' },
+      DeploymentEnvironment.SANDBOX,
+    );
+
+    expect(result.status).toBe(CarrierCredentialStatus.FAILED);
+  });
 });

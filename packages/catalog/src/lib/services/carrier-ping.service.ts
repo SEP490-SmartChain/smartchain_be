@@ -124,14 +124,14 @@ export class CarrierPingService {
     const latencyMs = Math.max(1, this.clock.now().getTime() - startedAt);
 
     const body = response.data as Record<string, unknown> | undefined;
-    if (
-      response.status === 200 &&
-      (body?.['code'] === 200 || body?.['code'] === undefined)
-    ) {
+    // GHN API contract: { code: 200, message: "Success", data: [...] }
+    // Require explicit code === 200; missing code field is treated as failure
+    // (e.g. proxy returning HTTP 200 with error body would previously pass).
+    if (response.status === 200 && body?.['code'] === 200) {
       return {
         status: CarrierCredentialStatus.CONNECTED,
         latencyMs,
-        message: `Successfully connected to GHN (${environment}, HTTP 200, ${latencyMs}ms)`,
+        message: `Successfully connected to GHN (${environment}, HTTP 200, code:200, ${latencyMs}ms)`,
       };
     }
 
@@ -212,14 +212,13 @@ export class CarrierPingService {
     const latencyMs = Math.max(1, this.clock.now().getTime() - startedAt);
 
     const body = response.data as Record<string, unknown> | undefined;
-    if (
-      response.status === 200 &&
-      (body?.['status'] === 200 || body?.['status'] === undefined)
-    ) {
+    // Viettel Post API contract: { status: 200, error: false, data: [...] }
+    // Require explicit status === 200; undefined status field is treated as failure.
+    if (response.status === 200 && body?.['status'] === 200) {
       return {
         status: CarrierCredentialStatus.CONNECTED,
         latencyMs,
-        message: `Successfully connected to Viettel Post (${environment}, HTTP 200, ${latencyMs}ms)`,
+        message: `Successfully connected to Viettel Post (${environment}, HTTP 200, status:200, ${latencyMs}ms)`,
       };
     }
 
@@ -253,7 +252,12 @@ export class CarrierPingService {
     const response = await this.httpClient.request(request);
     const latencyMs = Math.max(1, this.clock.now().getTime() - startedAt);
 
-    if (response.status === 200) {
+    const body = response.data as Record<string, unknown> | null | undefined;
+    // J&T Express: require HTTP 200 AND a non-null response body object.
+    // Bare HTTP 200 with empty/null body (e.g. from proxy) is insufficient.
+    const hasValidBody =
+      body !== null && body !== undefined && typeof body === 'object';
+    if (response.status === 200 && hasValidBody) {
       return {
         status: CarrierCredentialStatus.CONNECTED,
         latencyMs,

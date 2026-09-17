@@ -41,8 +41,10 @@ export class CredentialCrypto {
     let hexKey = this.config.get<string>('CREDENTIAL_ENCRYPTION_KEY')?.trim();
     if (!hexKey) {
       const nodeEnv = this.config.get<string>('NODE_ENV');
-      if (nodeEnv !== 'production') {
-        // Safe consistent fallback for dev/test environments if variable is not configured yet
+      if (nodeEnv === 'test') {
+        // Fallback ONLY in automated test (Jest) environments.
+        // dev/staging/production MUST set CREDENTIAL_ENCRYPTION_KEY explicitly —
+        // missing key causes startup failure to prevent silent plaintext exposure.
         hexKey =
           '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
       }
