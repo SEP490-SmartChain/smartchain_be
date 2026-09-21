@@ -20,7 +20,7 @@ thuộc được kiểm tra tự động, và hai tiến trình production độ
 | Thuộc tính            | Mô tả                                                                |
 | --------------------- | -------------------------------------------------------------------- |
 | Kiến trúc             | Modular Monolith trên Nx, dependency graph phải là DAG               |
-| Quy mô workspace      | 18 Nx projects: 4 application projects và 14 libraries               |
+| Quy mô workspace      | 19 Nx projects: 4 application projects và 15 libraries               |
 | Runtime production    | `api` và `worker`                                                    |
 | Runtime local/dev     | `api`, `worker`, `mock3pl`; có thể bật thêm `n8n` cho demo           |
 | Dữ liệu giao dịch     | PostgreSQL; thiết kế multi-tenant dùng Row-Level Security            |
@@ -103,6 +103,7 @@ smartchain_be/
 │   ├── tracking/             # Carrier webhook, normalized status, SLA
 │   ├── fanout/               # Domain event delivery tới subscriber bên ngoài
 │   ├── reconciliation/       # Carrier settlement và dispute
+│   ├── uploads/              # Presigned upload, storage policy và rate limit
 │   ├── platform/             # Dashboard, audit và integration log
 │   ├── db/                   # Persistence, transaction, outbox và RLS foundation
 │   └── shared/               # DTO, event, error, primitive và port dùng chung
@@ -123,7 +124,7 @@ smartchain_be/
 | Identity/master data   | `iam`, `catalog`                                       |
 | Order planning         | `inventory`, `rules`, `rating`, `orders`, `allocation` |
 | Fulfillment            | `dispatch`, `tracking`                                 |
-| Integration/operations | `fanout`, `reconciliation`, `platform`                 |
+| Integration/operations | `fanout`, `reconciliation`, `uploads`, `platform`      |
 
 ### Ranh giới kiến trúc
 

@@ -37,6 +37,8 @@ class AuthUserDto implements AuthProfile {
   @ApiProperty({ format: 'uuid', nullable: true }) tenantId!: string | null;
   @ApiProperty() email!: string;
   @ApiProperty() fullName!: string;
+  @ApiProperty({ nullable: true }) phone!: string | null;
+  @ApiProperty({ format: 'uri', nullable: true }) avatarUrl!: string | null;
   @ApiProperty({ type: [String] }) roles!: AuthProfile['roles'];
   @ApiProperty({ type: [String] }) permissions!: readonly string[];
 }
@@ -129,6 +131,8 @@ export class AuthController {
       tenantId: user.tenantId,
       email: user.email,
       fullName: user.fullName,
+      phone: user.phone,
+      avatarUrl: user.avatarUrl,
       roles: user.roles,
       permissions: user.permissions,
     };

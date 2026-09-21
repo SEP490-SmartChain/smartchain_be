@@ -65,5 +65,14 @@
   "iam": {
     "selfLockForbidden": "Bạn không thể khóa tài khoản quản trị của chính mình.",
     "staffAccountNotFound": "Không tìm thấy tài khoản nhân viên trong workspace này."
+  },
+  "upload": {
+    "tenantRequired": "Bạn cần thuộc một workspace để tải tệp lên.",
+    "purposeForbidden": "Tài khoản của bạn không được tải tệp lên cho mục đích này.",
+    "unsupportedType": "Phần mở rộng hoặc loại nội dung không được phép cho mục đích tải lên này.",
+    "invalidSize": "Dung lượng tệp nằm ngoài giới hạn của mục đích tải lên này.",
+    "storageUnavailable": "Kho lưu trữ tạm thời không khả dụng. Vui lòng thử lại.",
+    "presignRateLimited": "Bạn đã yêu cầu quá nhiều URL tải lên. Vui lòng thử lại sau.",
+    "rateLimiterUnavailable": "Tạm thời chưa thể cấp URL tải lên. Vui lòng thử lại."
   }
 }

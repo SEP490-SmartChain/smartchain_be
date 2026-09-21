@@ -194,6 +194,8 @@ export class PrismaAuthRepository extends AuthRepository {
         ...owner,
         email: user.email,
         fullName: user.fullName,
+        phone: null,
+        avatarUrl: null,
         roles: ['SUPER_ADMIN'],
         permissions: [],
       };
@@ -244,6 +246,8 @@ export class PrismaAuthRepository extends AuthRepository {
       ...owner,
       email: user.email,
       fullName: user.fullName,
+      phone: user.phone,
+      avatarUrl: user.avatarUrl,
       roles,
       permissions,
     };

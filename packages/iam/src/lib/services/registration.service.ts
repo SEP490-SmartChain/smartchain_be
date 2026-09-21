@@ -29,7 +29,7 @@ export class RegistrationService {
    * Registers a new business workspace and its initial tenant administrator account (Self-Service SaaS).
    *
    * Enforces pre-registration email verification via OTP.
-   * Creates Tenant, User, TenantSettings (phone, taxId), and assigns the TENANT_ADMIN role.
+   * Creates Tenant, initial User (including phone), TenantSettings (company phone, taxId), and assigns the TENANT_ADMIN role.
    * Supports cross-tenant email (the same email can register under multiple distinct tenants).
    */
   async registerBusiness(
@@ -104,7 +104,7 @@ export class RegistrationService {
       // Set PostgreSQL RLS context for subsequent table inserts
       await tx.$executeRaw`SELECT set_config('app.current_tenant', ${tenant.id}, true)`;
 
-      // 4.2. Save phone and taxId to TenantSetting
+      // 4.2. Save company contact phone and taxId to TenantSetting
       await tx.tenantSetting.createMany({
         data: [
           {
@@ -150,6 +150,7 @@ export class RegistrationService {
           email,
           passwordHash,
           fullName,
+          phone,
           emailVerifiedAt: new Date(),
           status: 'ACTIVE',
         },

@@ -46,6 +46,45 @@ The application URL uses the restricted `app_user`; `DIRECT_DATABASE_URL` uses t
 administrative migration/backup work. After the database is created, provision the restricted role
 and RLS using the reviewed SQL/migration procedure before accepting tenant traffic.
 
+### 3.1 Configure Cloudflare R2 uploads
+
+Create the `smartchain-uploads` bucket and an R2 API token scoped to object read/write for
+that bucket. Configure both S3 endpoints with the account endpoint shown by Cloudflare, not an R2
+custom public domain:
+
+```dotenv
+S3_ENDPOINT=https://<ACCOUNT_ID>.r2.cloudflarestorage.com
+S3_PRESIGN_ENDPOINT=https://<ACCOUNT_ID>.r2.cloudflarestorage.com
+S3_REGION=auto
+S3_BUCKET=smartchain-uploads
+S3_ACCESS_KEY=<R2_ACCESS_KEY_ID>
+S3_SECRET_KEY=<R2_SECRET_ACCESS_KEY>
+S3_FORCE_PATH_STYLE=false
+S3_PRESIGN_EXPIRES_SECONDS=900
+S3_PRESIGN_RATE_LIMIT_MAX=10
+S3_PRESIGN_RATE_LIMIT_WINDOW_SECONDS=60
+```
+
+Configure the bucket's CORS policy for the production frontend origin. The upload client sends a
+`PUT` request with the exact `Content-Type` header returned by the presign endpoint:
+
+```json
+[
+  {
+    "AllowedOrigins": ["https://app.example.com"],
+    "AllowedMethods": ["PUT", "HEAD"],
+    "AllowedHeaders": ["Content-Type"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+Keep the bucket private, including avatar and reconciliation objects. API tokens remain server-side;
+browsers receive only short-lived, purpose-scoped and tenant-scoped presigned URLs. See Cloudflare's
+[S3 credentials guide](https://developers.cloudflare.com/r2/api/tokens/) and
+[presigned URL guide](https://developers.cloudflare.com/r2/api/s3/presigned-urls/).
+
 ## 4. Start long-lived production data, n8n and Traefik
 
 ```bash

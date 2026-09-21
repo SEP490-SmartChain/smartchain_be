@@ -47,6 +47,25 @@ export const environmentSchema = Joi.object({
   S3_BUCKET: requiredInProduction,
   S3_ACCESS_KEY: requiredInProduction,
   S3_SECRET_KEY: requiredInProduction,
+  S3_PRESIGN_ENDPOINT: Joi.string()
+    .uri({ scheme: ['http', 'https'] })
+    .allow('')
+    .optional(),
+  S3_FORCE_PATH_STYLE: Joi.boolean()
+    .truthy('true')
+    .falsy('false')
+    .default(true),
+  S3_PRESIGN_EXPIRES_SECONDS: Joi.number()
+    .integer()
+    .min(60)
+    .max(3600)
+    .default(900),
+  S3_PRESIGN_RATE_LIMIT_MAX: Joi.number().integer().min(1).max(100).default(10),
+  S3_PRESIGN_RATE_LIMIT_WINDOW_SECONDS: Joi.number()
+    .integer()
+    .min(1)
+    .max(3600)
+    .default(60),
 }).unknown(true);
 
 export const environmentValidationOptions = {

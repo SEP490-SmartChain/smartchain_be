@@ -39,6 +39,8 @@ class StaffAccountDto implements StaffAccount {
   @ApiProperty({ format: 'uuid' }) userId!: string;
   @ApiProperty() fullName!: string;
   @ApiProperty({ format: 'email' }) email!: string;
+  @ApiProperty({ nullable: true }) phone!: string | null;
+  @ApiProperty({ format: 'uri', nullable: true }) avatarUrl!: string | null;
   @ApiProperty({
     type: [String],
     enum: ['TENANT_ADMIN', 'DISPATCHER', 'ACCOUNTANT'],

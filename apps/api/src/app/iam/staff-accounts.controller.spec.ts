@@ -26,6 +26,8 @@ const admin: AuthPrincipal = {
   sessionId: '00000000-0000-4000-8000-000000000003',
   email: 'admin@example.test',
   fullName: 'Tenant Admin',
+  phone: '0901234567',
+  avatarUrl: null,
   roles: ['TENANT_ADMIN'],
   permissions: [],
 };
@@ -33,6 +35,8 @@ const staff: StaffAccount = {
   userId: '00000000-0000-4000-8000-000000000004',
   fullName: 'Test Staff',
   email: 'staff@example.test',
+  phone: '0987654321',
+  avatarUrl: 'https://cdn.example.test/staff.webp',
   roles: ['DISPATCHER'],
   lastSessionAt: new Date('2026-09-10T02:00:00.000Z'),
   status: 'ACTIVE',
@@ -102,7 +106,14 @@ describe('StaffAccountsController HTTP contract', () => {
     expect(body).toMatchObject({
       success: true,
       data: {
-        items: [{ userId: staff.userId, status: 'ACTIVE' }],
+        items: [
+          {
+            userId: staff.userId,
+            phone: staff.phone,
+            avatarUrl: staff.avatarUrl,
+            status: 'ACTIVE',
+          },
+        ],
         pagination: { limit: 20, hasNext: false, nextCursor: null },
       },
     });

@@ -33,7 +33,32 @@ describe('environmentSchema', () => {
       LOG_LEVEL: 'info',
       SWAGGER_ENABLED: true,
       TRUST_PROXY_HOPS: 0,
+      S3_FORCE_PATH_STYLE: true,
+      S3_PRESIGN_EXPIRES_SECONDS: 900,
+      S3_PRESIGN_RATE_LIMIT_MAX: 10,
+      S3_PRESIGN_RATE_LIMIT_WINDOW_SECONDS: 60,
     });
+  });
+
+  it('coerces S3 presign settings and rejects unsafe expiry values', () => {
+    const valid = environmentSchema.validate({
+      S3_FORCE_PATH_STYLE: 'false',
+      S3_PRESIGN_EXPIRES_SECONDS: '600',
+      S3_PRESIGN_RATE_LIMIT_MAX: '12',
+      S3_PRESIGN_RATE_LIMIT_WINDOW_SECONDS: '120',
+    });
+    expect(valid.error).toBeUndefined();
+    expect(valid.value).toMatchObject({
+      S3_FORCE_PATH_STYLE: false,
+      S3_PRESIGN_EXPIRES_SECONDS: 600,
+      S3_PRESIGN_RATE_LIMIT_MAX: 12,
+      S3_PRESIGN_RATE_LIMIT_WINDOW_SECONDS: 120,
+    });
+
+    const invalid = environmentSchema.validate({
+      S3_PRESIGN_EXPIRES_SECONDS: 3601,
+    });
+    expect(invalid.error).toBeDefined();
   });
 
   it('validates TRUST_PROXY_HOPS is 0 or 1, rejecting other values', () => {

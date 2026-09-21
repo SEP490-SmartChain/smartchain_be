@@ -139,6 +139,10 @@ export default [
                 'scope:dispatch',
               ],
             },
+            {
+              sourceTag: 'scope:uploads',
+              onlyDependOnLibsWithTags: ['scope:shared'],
+            },
             // platform (dashboard, audit log) đọc dữ liệu tổng hợp THẲNG qua
             // Prisma, không gọi service của module domain. Giữ DAG sạch và
             // tránh biến platform thành nút phụ thuộc vào tất cả.

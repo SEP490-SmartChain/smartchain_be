@@ -1,0 +1,14 @@
+# Uploads
+
+`POST /api/v1/uploads/presign` creates a short-lived `PUT` URL for direct browser uploads.
+The request must include a supported `purpose`; the service owns the policy instead of allowing
+clients to choose arbitrary object keys.
+
+- `AVATAR`: any authenticated tenant user; JPEG, PNG, or WebP; maximum 5 MiB; object keys are
+  scoped to `tenants/<tenantId>/users/<userId>/avatars/`.
+- `RECONCILIATION`: Tenant Admin or Accountant; CSV, XLS, or XLSX; maximum 50 MiB; object keys are
+  scoped to `tenants/<tenantId>/reconciliation/uploads/`.
+
+The client must upload using the returned `Content-Type` header. Redis limits presign requests per
+tenant and user (10 requests per 60 seconds by default); quota exhaustion returns `429` with a
+`Retry-After` response header.

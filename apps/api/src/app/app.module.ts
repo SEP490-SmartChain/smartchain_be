@@ -18,6 +18,7 @@ import { ReconciliationModule } from '@smartchain/reconciliation';
 import { RulesModule } from '@smartchain/rules';
 import { createBullAsyncOptions } from '@smartchain/shared';
 import { TrackingModule } from '@smartchain/tracking';
+import { UploadModule } from '@smartchain/uploads';
 
 import { AuthController } from './auth/auth.controller';
 import { EmailVerificationController } from './auth/email-verification.controller';
@@ -27,6 +28,7 @@ import { StaffAccountsController } from './iam/staff-accounts.controller';
 
 import { HealthController } from './health.controller';
 import { PlatformTenantsController } from './platform/platform-tenants.controller';
+import { UploadsController } from './uploads/uploads.controller';
 import { HttpExceptionFilter } from './common/http/http-exception.filter';
 import { TransformInterceptor } from './common/http/transform.interceptor';
 import { I18nModule } from './common/i18n/i18n.module';
@@ -68,6 +70,7 @@ import { createLoggerParams } from './config/logger.config';
     TrackingModule,
     FanoutModule,
     ReconciliationModule,
+    UploadModule,
     PlatformModule,
   ],
   controllers: [
@@ -78,6 +81,7 @@ import { createLoggerParams } from './config/logger.config';
     EmailVerificationController,
     StaffAccountsController,
     PasswordResetController,
+    UploadsController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },

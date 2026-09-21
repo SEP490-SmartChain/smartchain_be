@@ -36,6 +36,8 @@ function harness(
     tenantId: 'test-tenant',
     email: 'staff@example.test',
     fullName: 'Staff',
+    phone: null,
+    avatarUrl: null,
     roles: ['DISPATCHER'],
     permissions: ['orders.read'],
     sessionId: 'session',
