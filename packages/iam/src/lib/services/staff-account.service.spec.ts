@@ -219,6 +219,8 @@ describe('StaffAccountService', () => {
         sessionId: '00000000-0000-4000-8000-000000000005',
         email: staff.email,
         fullName: staff.fullName,
+        phone: null,
+        avatarUrl: null,
         roles: ['DISPATCHER'],
         permissions: [],
       };
@@ -247,6 +249,8 @@ describe('StaffAccountService', () => {
         sessionId: '00000000-0000-4000-8000-000000000005',
         email: staff.email,
         fullName: staff.fullName,
+        phone: null,
+        avatarUrl: null,
         roles: ['DISPATCHER'],
         permissions: [],
       };
@@ -277,6 +281,8 @@ describe('StaffAccountService', () => {
         sessionId: '00000000-0000-4000-8000-000000000005',
         email: 'other@example.test',
         fullName: 'Other User',
+        phone: null,
+        avatarUrl: null,
         roles: ['DISPATCHER'],
         permissions: [],
       };
