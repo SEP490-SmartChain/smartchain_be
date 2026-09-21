@@ -1,0 +1,145 @@
+import 'reflect-metadata';
+import type { AddressInfo } from 'node:net';
+
+import { ValidationPipe, type INestApplication } from '@nestjs/common';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { Test } from '@nestjs/testing';
+
+import { AuthGuard, IamService, type AuthPrincipal } from '@smartchain/iam';
+import { ApplicationError } from '@smartchain/shared';
+import { UploadService } from '@smartchain/uploads';
+
+import { HttpExceptionFilter } from '../common/http/http-exception.filter';
+import { TransformInterceptor } from '../common/http/transform.interceptor';
+import { I18nMessageService } from '../common/i18n/i18n-message.service';
+import { UploadsController } from './uploads.controller';
+
+const user: AuthPrincipal = {
+  userId: '00000000-0000-4000-8000-000000000001',
+  tenantId: '00000000-0000-4000-8000-000000000002',
+  sessionId: '00000000-0000-4000-8000-000000000003',
+  email: 'dispatcher@example.test',
+  fullName: 'Test Dispatcher',
+  phone: null,
+  avatarUrl: null,
+  roles: ['DISPATCHER'],
+  permissions: [],
+};
+
+describe('UploadsController HTTP contract', () => {
+  let app: INestApplication;
+  let baseUrl: string;
+  const iam = { authenticate: jest.fn() };
+  const uploads = { createUploadUrl: jest.fn() };
+
+  beforeAll(async () => {
+    const module = await Test.createTestingModule({
+      controllers: [UploadsController],
+      providers: [
+        { provide: IamService, useValue: iam },
+        { provide: UploadService, useValue: uploads },
+        I18nMessageService,
+        { provide: APP_GUARD, useClass: AuthGuard },
+        { provide: APP_FILTER, useClass: HttpExceptionFilter },
+        { provide: APP_INTERCEPTOR, useClass: TransformInterceptor },
+      ],
+    }).compile();
+    app = module.createNestApplication();
+    app.useGlobalPipes(
+      new ValidationPipe({
+        transform: true,
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      }),
+    );
+    app.setGlobalPrefix('api');
+    await app.listen(0, '127.0.0.1');
+    baseUrl = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}/api`;
+  });
+
+  afterAll(async () => app.close());
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    iam.authenticate.mockResolvedValue(user);
+    uploads.createUploadUrl.mockResolvedValue({
+      method: 'PUT',
+      uploadUrl: 'http://localhost:9000/bucket/signed',
+      objectKey:
+        'tenants/00000000-0000-4000-8000-000000000002/users/00000000-0000-4000-8000-000000000001/avatars/file.webp',
+      expiresInSeconds: 900,
+      headers: { 'Content-Type': 'image/webp' },
+    });
+  });
+
+  const requestBody = {
+    purpose: 'AVATAR',
+    fileName: 'avatar.webp',
+    contentType: 'image/webp',
+    fileSizeBytes: 1024,
+  };
+  const authorization = { authorization: 'Bearer access-token' };
+
+  it('allows any authenticated tenant user to request an avatar upload URL', async () => {
+    const response = await fetch(`${baseUrl}/v1/uploads/presign`, {
+      method: 'POST',
+      headers: { ...authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify(requestBody),
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      success: true,
+      data: {
+        method: 'PUT',
+        expiresInSeconds: 900,
+        headers: { 'Content-Type': 'image/webp' },
+      },
+    });
+    expect(uploads.createUploadUrl).toHaveBeenCalledWith({
+      tenantId: user.tenantId,
+      actorUserId: user.userId,
+      actorRoles: user.roles,
+      ...requestBody,
+    });
+  });
+
+  it('rejects unsupported content types before calling the service', async () => {
+    const response = await fetch(`${baseUrl}/v1/uploads/presign`, {
+      method: 'POST',
+      headers: { ...authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...requestBody, contentType: 'application/pdf' }),
+    });
+
+    expect(response.status).toBe(400);
+    expect(uploads.createUploadUrl).not.toHaveBeenCalled();
+  });
+
+  it('returns 429 and Retry-After when the account quota is exhausted', async () => {
+    uploads.createUploadUrl.mockRejectedValue(
+      new ApplicationError({
+        category: 'RATE_LIMIT',
+        code: 'UPLOAD.PRESIGN_RATE_LIMITED',
+        message: 'Too many upload URL requests.',
+        details: { retryAfter: 42 },
+      }),
+    );
+
+    const response = await fetch(`${baseUrl}/v1/uploads/presign`, {
+      method: 'POST',
+      headers: { ...authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify(requestBody),
+    });
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get('retry-after')).toBe('42');
+    expect(await response.json()).toMatchObject({
+      success: false,
+      error: {
+        code: 'UPLOAD.PRESIGN_RATE_LIMITED',
+        statusCode: 429,
+        details: { retryAfter: 42 },
+      },
+    });
+  });
+});

@@ -54,3 +54,49 @@ Acceptance scenarios:
 - If the account is unknown, deleted, locked, platform-only, belongs to a suspended tenant, or stops being eligible before the job runs, generic 200 is still returned and no email is sent.
 - Rate limiting: 20 req/15 min per IP (429), 1 req/60s cooldown per email, 5 req/1 hour per email (suppressed silently).
 - No plaintext token or email/IP digests stored in database or logs. Link passes deterministic token (`<deliveryId>.<mac>`) in URL fragment (`#token=...`). Token secret is configured via `PASSWORD_RESET_SECRET`.
+
+## Password Reset Confirmation Scope
+
+Implements two endpoints that consume the one-time link issued by SS-346 and set a new password
+for tenant accounts:
+
+- `GET /api/v1/auth/verify-reset-token?token=...` — read-only pre-flight check.
+- `POST /api/v1/auth/reset-password` — consumes the token and sets the new password.
+
+Acceptance scenarios:
+
+- The POST body is `{ "token": string, "newPassword": string, "confirmNewPassword": string }`.
+  `newPassword` must satisfy the same 8–128 character, upper/lower/digit/special-character
+  complexity rule as registration; the server rejects (400
+  `AUTH.PASSWORD_RESET_CONFIRMATION_MISMATCH`) when `confirmNewPassword` does not equal
+  `newPassword`, and rejects (400 `AUTH.PASSWORD_RESET_SAME_AS_CURRENT`) when the new password
+  equals the account's current password — a legitimate token can be retried immediately with a
+  different password in that case, since it is not consumed.
+- The GET query is `{ "token": string }` and always returns generic 200 `{ "valid": boolean }` —
+  never a 404/400 for an unknown token — so a client can show an "invalid link" state before the
+  user fills in a new password, without the endpoint itself becoming an oracle.
+- Origin verification and `Cache-Control: no-store` are applied to both endpoints; the GET uses a
+  origin-only check (no JSON content-type requirement, since browsers send no `Content-Type` for a
+  bodyless GET).
+- Rate limiting: both endpoints share a dedicated IP bucket (20 req/15 min), independent of the
+  request-flow limiters.
+- Token lookup is pre-authentication: `set_config('app.reset_token_hash', ...)` in a dedicated
+  transaction, matched against `user_tokens` by exact `token_hash` via the `password_reset_token_lookup`
+  RLS policy (migration `20260916000000_password_reset_token_lookup`). An already-used, expired, or
+  unknown token is indistinguishable at this stage — the row is simply not visible.
+- Once the owning tenant is known, an atomic conditional update (`usedAt: null` guard) claims the
+  token inside `withTenant`. A losing concurrent claim, or an account/tenant that is no longer
+  `ACTIVE`, both return the single generic `AUTH.PASSWORD_RESET_TOKEN_INVALID` (400) error — the
+  reason is never disclosed to the client. The GET endpoint runs the same eligibility check without
+  ever claiming the token.
+- On success: the user's `password_hash` is updated (Argon2id), every other outstanding
+  `PASSWORD_RESET` token for that user is marked used, and **all active `refresh_tokens` for the
+  user are revoked** (every other session/device is signed out). The response returns only
+  `{ "messageKey": "auth.passwordResetConfirmed" }` — the client is not auto-logged in and must
+  sign in again with the new password.
+- Platform accounts (Super Admin) are supported using the same dual-owner pattern `refresh_tokens`
+  already uses (SS-338): `user_tokens` has a nullable `platform_user_id` column, a
+  `user_tokens_owner_check` CHECK constraint enforcing exactly one owner kind, and a
+  `platform_password_reset_owner` RLS policy mirroring `platform_session_owner`. SRS §3.2.2/§3.2.3
+  list Super Admin as an actor of this flow; this was flagged in PR #61 review and implemented in
+  the same PR (migration `20260917000000_password_reset_platform_owner`).

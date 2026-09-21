@@ -161,7 +161,7 @@ export class PasswordResetProcessor extends WorkerHost {
       (target !== null &&
         (typeof target !== 'object' ||
           !isUuid(target.userId) ||
-          !isUuid(target.tenantId)))
+          (target.tenantId !== null && !isUuid(target.tenantId))))
     ) {
       throw new UnrecoverableError(JOB_INVALID);
     }

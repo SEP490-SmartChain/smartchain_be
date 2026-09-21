@@ -14,6 +14,8 @@ export interface AuthOwner {
 export interface AuthProfile extends AuthOwner {
   readonly email: string;
   readonly fullName: string;
+  readonly phone: string | null;
+  readonly avatarUrl: string | null;
   readonly roles: readonly AuthRole[];
   readonly permissions: readonly string[];
 }

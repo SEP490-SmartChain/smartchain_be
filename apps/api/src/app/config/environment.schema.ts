@@ -6,6 +6,13 @@ const requiredInProduction = Joi.when('NODE_ENV', {
   otherwise: Joi.string().allow('').optional(),
 });
 
+const requiredInProductionWithDefault = (defaultValue: string) =>
+  Joi.when('NODE_ENV', {
+    is: 'production',
+    then: Joi.string().required(),
+    otherwise: Joi.string().default(defaultValue),
+  });
+
 const secretRequiredInProduction = Joi.when('NODE_ENV', {
   is: 'production',
   then: Joi.string().min(32).required(),
@@ -42,11 +49,30 @@ export const environmentSchema = Joi.object({
     otherwise: Joi.string().hex().length(64).optional(),
   }),
   TRUST_PROXY_HOPS: Joi.number().integer().min(0).max(1).default(0),
-  S3_ENDPOINT: requiredInProduction,
-  S3_REGION: requiredInProduction,
-  S3_BUCKET: requiredInProduction,
-  S3_ACCESS_KEY: requiredInProduction,
-  S3_SECRET_KEY: requiredInProduction,
+  S3_ENDPOINT: requiredInProductionWithDefault('http://localhost:9000'),
+  S3_REGION: requiredInProductionWithDefault('us-east-1'),
+  S3_BUCKET: requiredInProductionWithDefault('smartchain-uploads'),
+  S3_ACCESS_KEY: requiredInProductionWithDefault('smartchain'),
+  S3_SECRET_KEY: requiredInProductionWithDefault('smartchain123'),
+  S3_PRESIGN_ENDPOINT: Joi.string()
+    .uri({ scheme: ['http', 'https'] })
+    .allow('')
+    .optional(),
+  S3_FORCE_PATH_STYLE: Joi.boolean()
+    .truthy('true')
+    .falsy('false')
+    .default(true),
+  S3_PRESIGN_EXPIRES_SECONDS: Joi.number()
+    .integer()
+    .min(60)
+    .max(3600)
+    .default(900),
+  S3_PRESIGN_RATE_LIMIT_MAX: Joi.number().integer().min(1).max(100).default(10),
+  S3_PRESIGN_RATE_LIMIT_WINDOW_SECONDS: Joi.number()
+    .integer()
+    .min(1)
+    .max(3600)
+    .default(60),
 }).unknown(true);
 
 export const environmentValidationOptions = {

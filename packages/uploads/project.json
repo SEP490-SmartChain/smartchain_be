@@ -1,0 +1,19 @@
+{
+  "name": "uploads",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/uploads/src",
+  "projectType": "library",
+  "tags": ["type:feature", "scope:uploads"],
+  "targets": {
+    "build": {
+      "executor": "@nx/js:tsc",
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "dist/packages/uploads",
+        "main": "packages/uploads/src/index.ts",
+        "tsConfig": "packages/uploads/tsconfig.lib.json",
+        "assets": ["packages/uploads/*.md"]
+      }
+    }
+  }
+}

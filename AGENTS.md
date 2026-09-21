@@ -64,9 +64,9 @@ hoặc review code. Đây là cổng bắt buộc, không phải tài liệu tha
 Production **chỉ** triển khai `api + worker`. `mock3pl` không phải production service và **KHÔNG**
 được Traefik publish ra Internet.
 
-**Package library (14):** `shared`, `db` (foundation); `iam`, `catalog` (identity/master data);
+**Package library (15):** `shared`, `db` (foundation); `iam`, `catalog` (identity/master data);
 `inventory`, `rules`, `rating`, `orders`, `allocation` (order planning); `dispatch`, `tracking`
-(fulfillment); `fanout`, `reconciliation`, `platform` (integration/operations).
+(fulfillment); `fanout`, `reconciliation`, `uploads`, `platform` (integration/operations).
 
 **Test target thực tế:** `api`, `worker`, `mock3pl` có target `test`; `api-e2e` có target `e2e`;
 `iam` có `test` + `integration`; các package còn lại hiện chỉ có target `build`. **KHÔNG** bịa

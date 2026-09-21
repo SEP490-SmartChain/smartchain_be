@@ -86,6 +86,8 @@ thuộc một tenant**; Super Admin nằm ở bảng riêng (mục 6).
 | `email`             | text        | Định danh đăng nhập. Duy nhất **theo tenant**, không phải toàn hệ thống — hai doanh nghiệp khác nhau được phép có nhân viên trùng email |
 | `password_hash`     | text        | Băm bằng Argon2id. Không bao giờ lưu mật khẩu gốc                                                                                       |
 | `full_name`         | text        | Tên hiển thị trong giao diện và nhật ký audit                                                                                           |
+| `phone`             | text        | Số điện thoại cá nhân của người dùng, nullable cho các tài khoản cũ; nếu có phải gồm 10 chữ số và bắt đầu bằng `0`                      |
+| `avatar_url`        | text        | URL hoặc định danh ảnh đại diện đã hoàn tất upload; nullable                                                                            |
 | `status`            | enum        | `ACTIVE` / `LOCKED`. Cột phục vụ BUC-13 khoá/mở tài khoản nhân viên                                                                     |
 | `email_verified_at` | timestamptz | NULL = chưa xác thực email, chưa cho đăng nhập (BUC-02)                                                                                 |
 | `last_login_at`     | timestamptz | Phát hiện tài khoản bỏ hoang, và hiển thị trong console quản trị                                                                        |
@@ -1079,3 +1081,16 @@ pre-login identity discovery and platform-owned sessions. Runtime uses transacti
 `app.login_email` or verified `app.platform_user`; it never uses the migration connection.
 Rollback requires stopping new auth traffic and removing platform sessions before restoring
 NOT NULL columns. Prefer reverting application code while leaving additive columns in place.
+
+## Password reset confirmation (`user_tokens` pre-auth lookup)
+
+Migration `20260916000000_password_reset_token_lookup` adds `password_reset_token_lookup`, a
+narrowly scoped RLS `SELECT` policy on `user_tokens`, mirroring `auth_email_lookup` on `users`.
+It matches only `type = 'PASSWORD_RESET'` rows with `used_at IS NULL` and `expires_at > now()`
+against the transaction-local `app.reset_token_hash` setting — an already-used or expired token
+is invisible at the policy level, not merely rejected after the fact. No pre-auth writes or
+access to other columns/tables are granted. Once the owning tenant is resolved, the actual
+consume (mark token used, set the new `password_hash`, invalidate other outstanding
+`PASSWORD_RESET` tokens, revoke all active `refresh_tokens`) runs inside a `withTenant`
+transaction under the existing blanket `tenant_isolation` policy — no schema or policy change
+was needed for that part.

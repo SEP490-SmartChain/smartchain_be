@@ -15,6 +15,7 @@
   "validation": {
     "failed": "Validation failed.",
     "integer": "The value must be an integer.",
+    "boolean": "The value must be a boolean.",
     "minimum": "The value must be at least {min}.",
     "maximum": "The value must not exceed {max}.",
     "string": "The value must be a string.",
@@ -65,7 +66,24 @@
     "emailSendFailed": "Failed to send verification email. Please try again later.",
     "passwordResetRequested": "If the email belongs to an eligible account, you will receive a password reset link.",
     "passwordResetRateLimited": "Too many requests. Please try again later.",
-    "passwordResetUnavailable": "The request could not be accepted. Please try again after 60 seconds."
+    "passwordResetUnavailable": "The request could not be accepted. Please try again after 60 seconds.",
+    "passwordResetConfirmed": "Password reset successfully. Please sign in again.",
+    "passwordResetTokenInvalid": "This password reset link is invalid or has expired.",
+    "passwordResetTokenFormat": "This password reset link is invalid.",
+    "passwordResetSameAsCurrent": "The new password cannot be the same as your current password.",
+    "passwordResetConfirmationMismatch": "Confirmation password does not match the new password."
+  },
+  "carrierCredential": {
+    "notFound": "Carrier credential was not found.",
+    "carrierNotFound": "The carrier does not exist or is inactive.",
+    "alreadyConfigured": "Carrier {carrierName} is already configured for the {environment} environment.",
+    "tenantRequired": "This account is not attached to a workspace that can manage carrier credentials.",
+    "decryptFailed": "Carrier credentials could not be decrypted. Please enter the API key again.",
+    "encryptionKeyInvalid": "The credential encryption key is missing or invalid.",
+    "apiTokenRequired": "API token must not be empty.",
+    "pingFailed": "Carrier connection verification failed: {reason}",
+    "shopIdRequired": "Shop ID is required for {carrierName}.",
+    "deleteSuccess": "Carrier credential was disconnected successfully."
   },
   "webhook": {
     "httpsRequired": "Webhook URL must use the HTTPS protocol.",
@@ -78,7 +96,8 @@
   },
   "platform": {
     "tenantNotFound": "Tenant was not found.",
-    "invalidStatusTransition": "Cannot transition tenant to the requested status."
+    "invalidStatusTransition": "Cannot transition tenant to the requested status.",
+    "carrierNotFound": "Carrier was not found."
   },
   "iam": {
     "selfLockForbidden": "You cannot lock your own administrative account.",
@@ -87,6 +106,15 @@
     "staffQuotaExceeded": "Maximum number of staff accounts (50) reached for this workspace.",
     "invitationInvalid": "Invitation token is invalid, expired, or already used.",
     "permissionNotInAllowlist": "One or more permission scopes are not allowed for this role."
+  },
+  "upload": {
+    "tenantRequired": "A tenant workspace is required to upload files.",
+    "purposeForbidden": "Your account cannot upload files for this purpose.",
+    "unsupportedType": "The file extension or content type is not allowed for this upload purpose.",
+    "invalidSize": "The file size is outside the allowed range for this upload purpose.",
+    "storageUnavailable": "Upload storage is temporarily unavailable. Please try again.",
+    "presignRateLimited": "Too many upload URL requests. Please try again later.",
+    "rateLimiterUnavailable": "Upload URL requests are temporarily unavailable. Please try again."
   },
   "warehouse": {
     "notFound": "Warehouse was not found in this workspace.",

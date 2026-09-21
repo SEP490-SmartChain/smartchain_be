@@ -12,6 +12,9 @@ import { ReconciliationModule } from '@smartchain/reconciliation';
 import { createBullAsyncOptions } from '@smartchain/shared';
 import { TrackingModule } from '@smartchain/tracking';
 
+import { CarrierHealthProbeService } from './carrier-health-probe.service';
+import { WorkerHeartbeatService } from './worker-heartbeat.service';
+
 /**
  * Worker chỉ *lắp ghép* các feature library — không chứa nghiệp vụ.
  * `type:app` chỉ được phụ thuộc `type:feature` và `type:infra`.
@@ -29,5 +32,6 @@ import { TrackingModule } from '@smartchain/tracking';
     ReconciliationModule,
     FanoutModule,
   ],
+  providers: [WorkerHeartbeatService, CarrierHealthProbeService],
 })
 export class WorkerModule {}

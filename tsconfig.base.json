@@ -43,6 +43,7 @@
       "@smartchain/tracking": ["packages/tracking/src/index.ts"],
       "@smartchain/fanout": ["packages/fanout/src/index.ts"],
       "@smartchain/reconciliation": ["packages/reconciliation/src/index.ts"],
+      "@smartchain/uploads": ["packages/uploads/src/index.ts"],
       "@smartchain/platform": ["packages/platform/src/index.ts"]
     }
   },

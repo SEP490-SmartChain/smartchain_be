@@ -12,6 +12,8 @@ export interface StaffAccount {
   readonly userId: string;
   readonly fullName: string;
   readonly email: string;
+  readonly phone: string | null;
+  readonly avatarUrl: string | null;
   readonly roles: readonly AuthRole[];
   readonly lastSessionAt: Date | null;
   readonly status: StaffAccountStatus;
