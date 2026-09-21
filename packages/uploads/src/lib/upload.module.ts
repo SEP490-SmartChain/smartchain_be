@@ -22,8 +22,10 @@ import { UploadService } from './services/upload.service';
       provide: S3_UPLOAD_CONFIG,
       inject: [ConfigService],
       useFactory: (config: ConfigService): S3UploadConfig => ({
-        bucket: config.getOrThrow<string>('S3_BUCKET'),
-        expiresInSeconds: config.get<number>('S3_PRESIGN_EXPIRES_SECONDS', 900),
+        bucket: config.get<string>('S3_BUCKET') || 'smartchain-uploads',
+        expiresInSeconds: Number(
+          config.get<number>('S3_PRESIGN_EXPIRES_SECONDS') || 900,
+        ),
       }),
     },
     {
@@ -33,12 +35,17 @@ import { UploadService } from './services/upload.service';
         new S3Client({
           endpoint:
             config.get<string>('S3_PRESIGN_ENDPOINT') ||
-            config.getOrThrow<string>('S3_ENDPOINT'),
-          region: config.getOrThrow<string>('S3_REGION'),
-          forcePathStyle: config.get<boolean>('S3_FORCE_PATH_STYLE', true),
+            config.get<string>('S3_ENDPOINT') ||
+            'http://localhost:9000',
+          region: config.get<string>('S3_REGION') || 'us-east-1',
+          forcePathStyle:
+            String(
+              config.get<boolean | string>('S3_FORCE_PATH_STYLE', true),
+            ) !== 'false',
           credentials: {
-            accessKeyId: config.getOrThrow<string>('S3_ACCESS_KEY'),
-            secretAccessKey: config.getOrThrow<string>('S3_SECRET_KEY'),
+            accessKeyId: config.get<string>('S3_ACCESS_KEY') || 'smartchain',
+            secretAccessKey:
+              config.get<string>('S3_SECRET_KEY') || 'smartchain123',
           },
         }),
     },
