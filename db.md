@@ -1081,3 +1081,16 @@ pre-login identity discovery and platform-owned sessions. Runtime uses transacti
 `app.login_email` or verified `app.platform_user`; it never uses the migration connection.
 Rollback requires stopping new auth traffic and removing platform sessions before restoring
 NOT NULL columns. Prefer reverting application code while leaving additive columns in place.
+
+## Password reset confirmation (`user_tokens` pre-auth lookup)
+
+Migration `20260916000000_password_reset_token_lookup` adds `password_reset_token_lookup`, a
+narrowly scoped RLS `SELECT` policy on `user_tokens`, mirroring `auth_email_lookup` on `users`.
+It matches only `type = 'PASSWORD_RESET'` rows with `used_at IS NULL` and `expires_at > now()`
+against the transaction-local `app.reset_token_hash` setting — an already-used or expired token
+is invisible at the policy level, not merely rejected after the fact. No pre-auth writes or
+access to other columns/tables are granted. Once the owning tenant is resolved, the actual
+consume (mark token used, set the new `password_hash`, invalidate other outstanding
+`PASSWORD_RESET` tokens, revoke all active `refresh_tokens`) runs inside a `withTenant`
+transaction under the existing blanket `tenant_isolation` policy — no schema or policy change
+was needed for that part.

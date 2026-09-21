@@ -15,6 +15,7 @@
   "validation": {
     "failed": "Dữ liệu không hợp lệ.",
     "integer": "Giá trị phải là số nguyên.",
+    "boolean": "Giá trị phải là kiểu đúng/sai (boolean).",
     "minimum": "Giá trị phải lớn hơn hoặc bằng {min}.",
     "maximum": "Giá trị không được vượt quá {max}.",
     "string": "Giá trị phải là chuỗi.",
@@ -25,13 +26,22 @@
     "otpDigits": "Mã OTP chỉ được chứa chữ số.",
     "minLength": "Giá trị phải có ít nhất {min} ký tự.",
     "notEmpty": "Trường này không được để trống.",
+    "array": "Giá trị phải là một danh sách.",
+    "boolean": "Giá trị phải là boolean.",
+    "lengthBetween": "Giá trị phải có độ dài từ {min} đến {max} ký tự.",
     "enum": "Giá trị phải thuộc danh sách các lựa chọn được cho phép.",
     "uuid": "Giá trị phải là định dạng UUID hợp lệ.",
+    "number": "Trường này phải là một số.",
+    "pattern": "Định dạng không hợp lệ.",
     "tenantIdOrSlug": "Định danh doanh nghiệp phải là UUID hoặc mã định danh hợp lệ (ví dụ: acme-logistics).",
     "isoDate": "Giá trị phải là chuỗi ngày tháng định dạng ISO 8601 hợp lệ.",
     "dateRange": "Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu.",
+    "boolean": "Giá trị phải là true hoặc false.",
     "suspensionReasonInvalid": "Lý do đình chỉ phải thuộc một trong các giá trị: PAYMENT_DEFAULT, CONTRACT_VIOLATION, ADMIN_REQUEST.",
-    "restorationReasonLength": "Lý do phục hồi phải có độ dài từ 10 đến 500 ký tự."
+    "restorationReasonLength": "Lý do phục hồi phải có độ dài từ 10 đến 500 ký tự.",
+    "length": "Trường này phải có độ dài từ $constraint1 đến $constraint2 ký tự.",
+    "array": "Trường này phải là một danh sách.",
+    "arrayMinSize": "Danh sách phải có ít nhất {min} phần tử."
   },
   "auth": {
     "invalidCredentials": "Email hoặc mật khẩu không chính xác.",
@@ -56,15 +66,46 @@
     "emailSendFailed": "Gửi email xác thực thất bại. Vui lòng thử lại sau.",
     "passwordResetRequested": "Nếu email thuộc tài khoản đủ điều kiện, bạn sẽ nhận được liên kết đặt lại mật khẩu.",
     "passwordResetRateLimited": "Bạn gửi quá nhiều yêu cầu. Vui lòng thử lại sau.",
-    "passwordResetUnavailable": "Chưa thể tiếp nhận yêu cầu. Vui lòng thử lại sau 60 giây."
+    "passwordResetUnavailable": "Chưa thể tiếp nhận yêu cầu. Vui lòng thử lại sau 60 giây.",
+    "passwordResetConfirmed": "Đặt lại mật khẩu thành công. Vui lòng đăng nhập lại.",
+    "passwordResetTokenInvalid": "Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.",
+    "passwordResetTokenFormat": "Liên kết đặt lại mật khẩu không hợp lệ.",
+    "passwordResetSameAsCurrent": "Mật khẩu mới không được trùng với mật khẩu hiện tại.",
+    "passwordResetConfirmationMismatch": "Xác nhận mật khẩu không khớp với mật khẩu mới."
+  },
+  "carrierCredential": {
+    "notFound": "Không tìm thấy cấu hình hãng vận chuyển.",
+    "carrierNotFound": "Hãng vận chuyển không tồn tại hoặc đã bị tạm ngưng.",
+    "alreadyConfigured": "Hãng {carrierName} đã được cấu hình trong môi trường {environment}.",
+    "tenantRequired": "Tài khoản không thuộc workspace nào để quản lý kết nối hãng vận chuyển.",
+    "decryptFailed": "Không giải mã được thông tin kết nối hãng. Vui lòng nhập lại API Key.",
+    "encryptionKeyInvalid": "Khóa mã hóa credential chưa được cấu hình đúng.",
+    "apiTokenRequired": "API Token không được để trống.",
+    "pingFailed": "Xác thực kết nối hãng vận chuyển thất bại: {reason}",
+    "shopIdRequired": "Mã cửa hàng (Shop ID) là bắt buộc đối với {carrierName}.",
+    "deleteSuccess": "Gỡ cấu hình kết nối hãng thành công."
+  },
+  "webhook": {
+    "httpsRequired": "URL của Webhook phải sử dụng giao thức HTTPS.",
+    "invalidUrl": "Định dạng URL của Webhook không hợp lệ.",
+    "notFound": "Không tìm thấy cấu hình Webhook.",
+    "privateAddress": "URL của Webhook không được trỏ đến địa chỉ IP nội bộ hoặc mạng riêng.",
+    "secretFormat": "Mã bí mật Webhook phải bắt đầu bằng 'whsec_' và có ít nhất 38 ký tự.",
+    "invalidEventType": "Loại sự kiện phải thuộc 6 webhook topic trong Report 3.",
+    "dnsFailed": "Không phân giải được hostname của URL Webhook."
   },
   "platform": {
     "tenantNotFound": "Không tìm thấy doanh nghiệp (tenant).",
-    "invalidStatusTransition": "Chuyển đổi trạng thái doanh nghiệp không hợp lệ."
+    "invalidStatusTransition": "Chuyển đổi trạng thái doanh nghiệp không hợp lệ.",
+    "carrierNotFound": "Không tìm thấy hãng vận chuyển."
   },
   "iam": {
     "selfLockForbidden": "Bạn không thể khóa tài khoản quản trị của chính mình.",
-    "staffAccountNotFound": "Không tìm thấy tài khoản nhân viên trong workspace này."
+    "staffAccountNotFound": "Không tìm thấy tài khoản nhân viên trong workspace này.",
+    "staffEmailAlreadyExists": "Email này đã tồn tại trong workspace.",
+    "staffQuotaExceeded": "Đã đạt giới hạn số lượng nhân viên (50) cho workspace này.",
+    "invitationInvalid": "Lời mời không hợp lệ, đã hết hạn hoặc đã được sử dụng.",
+    "permissionNotInAllowlist": "Quyền hạn được yêu cầu không nằm trong danh sách được phép cho role này."
   },
   "upload": {
     "tenantRequired": "Bạn cần thuộc một workspace để tải tệp lên.",
@@ -74,5 +115,9 @@
     "storageUnavailable": "Kho lưu trữ tạm thời không khả dụng. Vui lòng thử lại.",
     "presignRateLimited": "Bạn đã yêu cầu quá nhiều URL tải lên. Vui lòng thử lại sau.",
     "rateLimiterUnavailable": "Tạm thời chưa thể cấp URL tải lên. Vui lòng thử lại."
+  },
+  "warehouse": {
+    "notFound": "Không tìm thấy kho hàng trong workspace này.",
+    "codeAlreadyExists": "Mã kho hàng đã tồn tại trong workspace này."
   }
 }

@@ -1,0 +1,40 @@
+// Tạo một Postgres role hạn chế (không phải owner, không BYPASSRLS) để các
+// integration test RLS (packages/iam, packages/catalog) chứng minh cách ly
+// tenant thật thay vì bị owner role (chạy migration) bỏ qua RLS.
+//
+// LƯU Ý: dùng PrismaClient.$executeRawUnsafe thay vì `prisma db execute
+// --stdin` — đã verify thủ công rằng `prisma db execute --stdin` báo
+// "Script executed successfully" nhưng KHÔNG commit GRANT/CREATE ROLE thật
+// (statement biến mất, role tạo không có quyền gì). $executeRawUnsafe qua
+// client thật thì commit đúng.
+import { PrismaClient } from '@prisma/client';
+
+const DATABASE_NAME = 'smartchain_test';
+const APP_ROLE = 'smartchain_app';
+const APP_ROLE_PASSWORD = 'smartchain_app';
+
+const statements = [
+  `DO $$
+  BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${APP_ROLE}') THEN
+      CREATE ROLE ${APP_ROLE} LOGIN PASSWORD '${APP_ROLE_PASSWORD}' NOSUPERUSER NOBYPASSRLS;
+    END IF;
+  END $$;`,
+  `GRANT CONNECT ON DATABASE ${DATABASE_NAME} TO ${APP_ROLE}`,
+  `GRANT USAGE ON SCHEMA public TO ${APP_ROLE}`,
+  `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${APP_ROLE}`,
+  `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${APP_ROLE}`,
+  `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${APP_ROLE}`,
+];
+
+const prisma = new PrismaClient();
+try {
+  for (const sql of statements) {
+    await prisma.$executeRawUnsafe(sql);
+  }
+  console.log(
+    `Provisioned restricted role "${APP_ROLE}" for RLS integration tests.`,
+  );
+} finally {
+  await prisma.$disconnect();
+}

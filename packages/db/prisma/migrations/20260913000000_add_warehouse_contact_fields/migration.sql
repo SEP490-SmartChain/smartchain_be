@@ -1,0 +1,3 @@
+ALTER TABLE warehouses ADD COLUMN IF NOT EXISTS contact_name TEXT;
+ALTER TABLE warehouses ADD COLUMN IF NOT EXISTS contact_phone TEXT;
+ALTER TABLE warehouses ADD COLUMN IF NOT EXISTS contact_email TEXT;

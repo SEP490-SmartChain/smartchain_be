@@ -162,16 +162,14 @@ describe('PlatformTenantsController HTTP Contract', () => {
       const json = await response.json();
       expect(json).toMatchObject({
         success: true,
-        data: {
-          items: [
-            expect.objectContaining({ id: sampleDetail.id, name: 'Acme Corp' }),
-          ],
-          pagination: { limit: 20, hasNext: false, nextCursor: null },
-        },
+        data: [
+          expect.objectContaining({ id: sampleDetail.id, name: 'Acme Corp' }),
+        ],
         meta: {
           path: expect.stringContaining('/v1/platform/tenants'),
           requestId: expect.any(String),
           timestamp: expect.any(String),
+          pagination: { limit: 20, hasNext: false, nextCursor: null },
         },
       });
       expect(mockTenantService.listTenants).toHaveBeenCalledWith(

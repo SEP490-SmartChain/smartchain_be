@@ -105,15 +105,15 @@ describe('StaffAccountsController HTTP contract', () => {
     expect(response.status).toBe(200);
     expect(body).toMatchObject({
       success: true,
-      data: {
-        items: [
-          {
-            userId: staff.userId,
-            phone: staff.phone,
-            avatarUrl: staff.avatarUrl,
-            status: 'ACTIVE',
-          },
-        ],
+      data: [
+        {
+          userId: staff.userId,
+          phone: staff.phone,
+          avatarUrl: staff.avatarUrl,
+          status: 'ACTIVE',
+        },
+      ],
+      meta: {
         pagination: { limit: 20, hasNext: false, nextCursor: null },
       },
     });
