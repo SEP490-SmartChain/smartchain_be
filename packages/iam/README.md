@@ -33,6 +33,15 @@ npm exec nx -- run iam:integration
 Apply migrations and `scripts/sql/00-rls-bootstrap.sql` to that test database first.
 Unit tests run via `npm exec nx -- test iam`; HTTP contract tests run via `npm exec nx -- test api`.
 
+## Staff profile updates (SS-390)
+
+`PATCH /api/v1/iam/users/:userId` updates `fullName`, `phone`, or `avatarUrl`. Tenant Admins may
+update another staff account in their workspace; Dispatcher and Accountant accounts may only use
+their own ID or `me`. Phone numbers use the canonical Vietnamese `0` plus nine digits format.
+Avatars may be an HTTPS URL or a private object key scoped to the target user. Each effective
+change writes a versioned `user.profile_updated` outbox event in the same transaction; the worker
+turns it into an immutable `IAM_STAFF_PROFILE_UPDATED` audit record.
+
 ## Password Reset Requests (SS-346)
 
 `POST /api/v1/auth/password-reset-requests` allows tenant users to initiate a password reset flow.

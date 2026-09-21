@@ -3,10 +3,11 @@ import { Transform } from 'class-transformer';
 import {
   IsEmail,
   IsEnum,
+  IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
-  Length,
+  MinLength,
   MaxLength,
   IsArray,
   ArrayMinSize,
@@ -81,8 +82,11 @@ export class CreateStaffAccountDto {
 
   @ApiProperty({ minLength: 2, maxLength: 100 })
   @IsString({ message: i18nMessage('validation.string') })
-  @Length(2, 100, {
+  @MinLength(2, {
     message: i18nMessage('validation.minLength', { min: 2 }),
+  })
+  @MaxLength(100, {
+    message: i18nMessage('validation.maxLength', { max: 100 }),
   })
   fullName!: string;
 
@@ -110,19 +114,23 @@ export class UpdateStaffProfileDto {
     maxLength: 100,
     example: 'Nguyen Van A',
   })
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim() : value,
   )
   @IsString({ message: i18nMessage('validation.string') })
-  @Length(2, 100, {
+  @MinLength(2, {
     message: i18nMessage('validation.minLength', { min: 2 }),
+  })
+  @MaxLength(100, {
+    message: i18nMessage('validation.maxLength', { max: 100 }),
   })
   fullName?: string;
 
   @ApiPropertyOptional({
     description: 'Phone number in Vietnam format, or null to clear',
     example: '0901234567',
+    maxLength: 10,
     nullable: true,
   })
   @IsOptional()
@@ -131,7 +139,7 @@ export class UpdateStaffProfileDto {
   )
   @ValidateIf((_, value) => value !== null && value !== undefined)
   @IsString({ message: i18nMessage('validation.string') })
-  @Matches(/^(0|\+84)[0-9]{9}$/, {
+  @Matches(/^0[0-9]{9}$/, {
     message: i18nMessage('auth.phoneFormat'),
   })
   phone?: string | null;
@@ -147,8 +155,16 @@ export class UpdateStaffProfileDto {
   )
   @ValidateIf((_, value) => value !== null && value !== undefined)
   @IsString({ message: i18nMessage('validation.string') })
+  @IsNotEmpty({ message: i18nMessage('validation.notEmpty') })
   @MaxLength(2048, {
     message: i18nMessage('validation.maxLength', { max: 2048 }),
   })
+  @Matches(
+    /^(https?:\/\/.+|tenants\/[a-f0-9-]+\/users\/[a-f0-9-]+\/avatars\/.+)$/,
+    {
+      message:
+        'avatarUrl phải là HTTP/HTTPS URL hợp lệ hoặc S3 object key dạng tenants/<tenantId>/users/<userId>/avatars/...',
+    },
+  )
   avatarUrl?: string | null;
 }

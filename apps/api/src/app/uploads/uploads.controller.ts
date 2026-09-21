@@ -5,13 +5,16 @@ import {
   ApiProperty,
   ApiTags,
 } from '@nestjs/swagger';
+import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
 
 import { CurrentUser, type AuthPrincipal } from '@smartchain/iam';
 import {
+  type AvatarDownloadResult,
   CreateUploadDto,
   UploadService,
   type UploadResult,
 } from '@smartchain/uploads';
+import { i18nMessage } from '@smartchain/shared';
 
 import {
   ApiErrorEnvelope,
@@ -33,6 +36,23 @@ class UploadDto implements UploadResult {
   @ApiProperty({ example: 900 }) expiresInSeconds!: number;
   @ApiProperty({ type: UploadHeadersDto })
   headers!: Readonly<Record<'Content-Type', string>>;
+}
+
+class AvatarDownloadRequestDto {
+  @ApiProperty({
+    example: 'tenants/<tenant-id>/users/<user-id>/avatars/<file>',
+  })
+  @IsString({ message: i18nMessage('validation.string') })
+  @IsNotEmpty({ message: i18nMessage('validation.notEmpty') })
+  @MaxLength(1024, {
+    message: i18nMessage('validation.maxLength', { max: 1024 }),
+  })
+  objectKey!: string;
+}
+
+class AvatarDownloadDto implements AvatarDownloadResult {
+  @ApiProperty({ format: 'uri' }) downloadUrl!: string;
+  @ApiProperty({ example: 900 }) expiresInSeconds!: number;
 }
 
 @ApiTags('uploads')
@@ -66,6 +86,26 @@ export class UploadsController {
       fileName: input.fileName,
       contentType: input.contentType,
       fileSizeBytes: input.fileSizeBytes,
+    });
+  }
+
+  @Post('avatar-url')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Create a short-lived read URL for a tenant avatar',
+  })
+  @ApiOkEnvelope(AvatarDownloadDto, {
+    description: 'Short-lived GET URL for a private avatar object',
+  })
+  @ApiErrorEnvelope(400, 'Invalid avatar object key')
+  @ApiErrorEnvelope(503, 'Object storage is temporarily unavailable')
+  createAvatarDownloadUrl(
+    @CurrentUser() actor: AuthPrincipal,
+    @Body() input: AvatarDownloadRequestDto,
+  ): Promise<AvatarDownloadResult> {
+    return this.uploads.createAvatarDownloadUrl({
+      tenantId: actor.tenantId,
+      objectKey: input.objectKey,
     });
   }
 }

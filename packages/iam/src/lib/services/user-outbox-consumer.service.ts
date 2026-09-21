@@ -6,6 +6,10 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '@smartchain/db';
 
+import {
+  USER_PROFILE_UPDATED_EVENT_VERSION,
+  type UserProfileUpdatedEventV1,
+} from '../domain/staff-account-events';
 import { StaffInvitationQueuePort } from '../ports/staff-invitation-queue.port';
 import { AuditLogPort } from '../ports/audit-log.port';
 
@@ -100,7 +104,7 @@ export class UserOutboxConsumerService
           SELECT id
           FROM outbox_events
           WHERE aggregate_type = 'user'
-            AND type IN ('user.staff_invited', 'user.account_locked', 'user.account_unlocked')
+            AND type IN ('user.staff_invited', 'user.account_locked', 'user.account_unlocked', 'user.profile_updated')
             AND status = 'PENDING'
             AND available_at <= NOW()
           ORDER BY created_at ASC
@@ -172,6 +176,35 @@ export class UserOutboxConsumerService
             after: {
               status: payload['afterStatus'],
               changedAt: payload['changedAt'],
+            },
+            outboxEventId: event.id,
+          });
+        } else if (event.type === 'user.profile_updated') {
+          const profile = payload as unknown as UserProfileUpdatedEventV1;
+          if (
+            profile.version !== USER_PROFILE_UPDATED_EVENT_VERSION ||
+            typeof profile.actorUserId !== 'string' ||
+            typeof profile.targetUserId !== 'string' ||
+            typeof profile.before !== 'object' ||
+            profile.before === null ||
+            typeof profile.after !== 'object' ||
+            profile.after === null ||
+            typeof profile.updatedAt !== 'string'
+          ) {
+            throw new Error('Invalid user.profile_updated event payload');
+          }
+          await this.auditLog.record({
+            tenantId: event.tenantId,
+            userId: profile.actorUserId,
+            action: 'IAM_STAFF_PROFILE_UPDATED',
+            before: {
+              targetUserId: profile.targetUserId,
+              ...profile.before,
+            },
+            after: {
+              targetUserId: profile.targetUserId,
+              ...profile.after,
+              updatedAt: profile.updatedAt,
             },
             outboxEventId: event.id,
           });

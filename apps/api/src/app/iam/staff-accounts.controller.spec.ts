@@ -279,6 +279,41 @@ describe('StaffAccountsController HTTP contract', () => {
     expect(staffAccounts.updateProfile).not.toHaveBeenCalled();
   });
 
+  it('rejects null fullName before calling the service', async () => {
+    const response = await fetch(`${baseUrl}/v1/iam/users/me`, {
+      method: 'PATCH',
+      headers: { ...authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fullName: null }),
+    });
+
+    expect(response.status).toBe(400);
+    expect(staffAccounts.updateProfile).not.toHaveBeenCalled();
+  });
+
+  it('rejects fullName longer than 100 characters', async () => {
+    const response = await fetch(`${baseUrl}/v1/iam/users/me`, {
+      method: 'PATCH',
+      headers: { ...authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fullName: 'A'.repeat(101) }),
+    });
+
+    expect(response.status).toBe(400);
+    expect(staffAccounts.updateProfile).not.toHaveBeenCalled();
+  });
+
+  it('rejects non-canonical phone and an empty avatar reference', async () => {
+    for (const body of [{ phone: '+84901234567' }, { avatarUrl: '   ' }]) {
+      const response = await fetch(`${baseUrl}/v1/iam/users/me`, {
+        method: 'PATCH',
+        headers: { ...authorization, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+
+      expect(response.status).toBe(400);
+    }
+    expect(staffAccounts.updateProfile).not.toHaveBeenCalled();
+  });
+
   it('rejects invalid userId format that is not uuid or "me"', async () => {
     const response = await fetch(`${baseUrl}/v1/iam/users/not-a-valid-uuid`, {
       method: 'PATCH',

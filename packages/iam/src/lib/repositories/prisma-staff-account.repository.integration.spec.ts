@@ -226,10 +226,11 @@ describe('PrismaStaffAccountRepository (Integration)', () => {
       });
       expect(outbox).not.toBeNull();
       expect(outbox?.payload).toMatchObject({
+        version: '1.0',
         actorUserId: actorId,
         targetUserId: userId,
-        beforeFullName: 'Original Name',
-        afterFullName: 'New Updated Name',
+        before: { fullName: 'Original Name' },
+        after: { fullName: 'New Updated Name' },
       });
     });
 

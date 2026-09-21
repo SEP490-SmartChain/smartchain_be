@@ -236,6 +236,28 @@ describe('StaffAccountService', () => {
       });
     });
 
+    it('accepts an avatar object owned by the target user', async () => {
+      const h = harness();
+      const avatarUrl = `tenants/${admin.tenantId}/users/${staff.userId}/avatars/avatar.webp`;
+      h.repository.updateProfile.mockResolvedValue({ ...staff, avatarUrl });
+
+      await h.service.updateProfile(admin, staff.userId, { avatarUrl });
+
+      expect(h.repository.updateProfile).toHaveBeenCalledWith(
+        expect.objectContaining({ avatarUrl }),
+      );
+    });
+
+    it('rejects an avatar object outside the target user scope', async () => {
+      const h = harness();
+      const avatarUrl = `tenants/${admin.tenantId}/users/another-user/avatars/avatar.webp`;
+
+      await expect(
+        h.service.updateProfile(admin, staff.userId, { avatarUrl }),
+      ).rejects.toMatchObject({ code: 'IAM.AVATAR_REFERENCE_INVALID' });
+      expect(h.repository.updateProfile).not.toHaveBeenCalled();
+    });
+
     it('allows self-update of fullName when userId is "me"', async () => {
       const h = harness();
       const dispatcherPrincipal: AuthPrincipal = {

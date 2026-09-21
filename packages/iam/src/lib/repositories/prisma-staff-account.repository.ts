@@ -6,6 +6,10 @@ import { ApplicationError } from '@smartchain/shared';
 import { PrismaService } from '@smartchain/db';
 
 import { AUTH_ROLES, type AuthRole } from '../domain/auth.types';
+import {
+  USER_PROFILE_UPDATED_EVENT_VERSION,
+  type UserProfileUpdatedEventV1,
+} from '../domain/staff-account-events';
 import type {
   ChangeStaffAccountStatusCommand,
   CreateStaffAccountCommand,
@@ -173,23 +177,30 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
         include: { roles: { include: { role: true } } },
       });
 
+      const payload: UserProfileUpdatedEventV1 = {
+        version: USER_PROFILE_UPDATED_EVENT_VERSION,
+        actorUserId: command.actorUserId,
+        targetUserId: command.targetUserId,
+        before: {
+          fullName: current.fullName,
+          phone: current.phone,
+          avatarUrl: current.avatarUrl,
+        },
+        after: {
+          fullName: changed.fullName,
+          phone: changed.phone,
+          avatarUrl: changed.avatarUrl,
+        },
+        updatedAt: command.updatedAt.toISOString(),
+      };
+
       await tx.outboxEvent.create({
         data: {
           tenantId: command.tenantId,
           aggregateType: 'user',
           aggregateId: command.targetUserId,
           type: 'user.profile_updated',
-          payload: {
-            actorUserId: command.actorUserId,
-            targetUserId: command.targetUserId,
-            beforeFullName: current.fullName,
-            afterFullName: changed.fullName,
-            beforePhone: current.phone,
-            afterPhone: changed.phone,
-            beforeAvatarUrl: current.avatarUrl,
-            afterAvatarUrl: changed.avatarUrl,
-            updatedAt: command.updatedAt.toISOString(),
-          },
+          payload: payload as unknown as Prisma.InputJsonValue,
         },
       });
 

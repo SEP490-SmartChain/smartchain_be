@@ -32,3 +32,13 @@ export interface UploadResult {
   readonly expiresInSeconds: number;
   readonly headers: Readonly<Record<'Content-Type', string>>;
 }
+
+export interface CreateAvatarDownloadCommand {
+  readonly tenantId: string | null;
+  readonly objectKey: string;
+}
+
+export interface AvatarDownloadResult {
+  readonly downloadUrl: string;
+  readonly expiresInSeconds: number;
+}

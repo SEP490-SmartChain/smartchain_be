@@ -17,6 +17,7 @@ import type {
   CreateStaffAccountDto,
   UpdateStaffProfileDto,
 } from '../dto/staff-account.dto';
+import { invalidAvatarReference } from '../domain/staff-account.errors';
 import { StaffAccountRepository } from '../repositories/staff-account.repository';
 
 @Injectable()
@@ -145,13 +146,20 @@ export class StaffAccountService {
       });
     }
 
+    const tenantId = this.tenantId(actor);
+    const avatarUrl = this.validateAvatarReference(
+      tenantId,
+      resolvedTargetUserId,
+      dto.avatarUrl,
+    );
+
     const account = await this.repository.updateProfile({
-      tenantId: this.tenantId(actor),
+      tenantId,
       actorUserId: actor.userId,
       targetUserId: resolvedTargetUserId,
       ...(dto.fullName !== undefined ? { fullName: dto.fullName.trim() } : {}),
       ...(dto.phone !== undefined ? { phone: dto.phone } : {}),
-      ...(dto.avatarUrl !== undefined ? { avatarUrl: dto.avatarUrl } : {}),
+      ...(avatarUrl !== undefined ? { avatarUrl } : {}),
       updatedAt: this.clock.now(),
     });
 
@@ -177,5 +185,36 @@ export class StaffAccountService {
       });
     }
     return actor.tenantId;
+  }
+
+  private validateAvatarReference(
+    tenantId: string,
+    targetUserId: string,
+    reference: string | null | undefined,
+  ): string | null | undefined {
+    if (reference === undefined || reference === null) return reference;
+
+    const expectedObjectPrefix = `tenants/${tenantId}/users/${targetUserId}/avatars/`;
+    if (reference.startsWith(expectedObjectPrefix)) {
+      const fileName = reference.slice(expectedObjectPrefix.length);
+      if (fileName.length > 0 && !fileName.includes('/')) return reference;
+      throw invalidAvatarReference();
+    }
+
+    try {
+      const url = new URL(reference);
+      if (
+        url.protocol === 'https:' &&
+        url.hostname.length > 0 &&
+        url.username.length === 0 &&
+        url.password.length === 0
+      ) {
+        return reference;
+      }
+    } catch {
+      // The stable domain error below covers malformed references.
+    }
+
+    throw invalidAvatarReference();
   }
 }
