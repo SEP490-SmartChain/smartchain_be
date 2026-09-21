@@ -19,6 +19,8 @@ describe('CarrierCredentialController', () => {
     userId: 'user-1',
     email: 'admin@example.com',
     fullName: 'Admin User',
+    phone: null,
+    avatarUrl: null,
     tenantId: 'tenant-1',
     roles: ['TENANT_ADMIN'],
     permissions: [],

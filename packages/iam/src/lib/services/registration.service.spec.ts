@@ -208,12 +208,13 @@ describe('RegistrationService', () => {
     expect(passwords.hash).toHaveBeenCalledWith(validDto.password);
   });
 
-  it('should save phone and taxId to TenantSetting', async () => {
+  it('should save phone to the initial user and company contact settings', async () => {
     const { service, mockPrisma } = harness();
     mockPrisma.tenantSetting.findFirst.mockResolvedValue(null);
     mockPrisma.tenant.findMany.mockResolvedValue([]);
 
     const createManySpy = jest.fn().mockResolvedValue({ count: 2 });
+    const userCreateSpy = jest.fn().mockResolvedValue({ id: 'user-id' });
     mockPrisma.$transaction.mockImplementation(
       async (callback: (tx: MockTx) => Promise<unknown>) =>
         callback({
@@ -229,7 +230,7 @@ describe('RegistrationService', () => {
             create: jest.fn(),
           },
           user: {
-            create: jest.fn().mockResolvedValue({ id: 'user-id' }),
+            create: userCreateSpy,
             findFirst: jest.fn().mockResolvedValue(null),
           },
           userRole: { create: jest.fn() },
@@ -249,6 +250,9 @@ describe('RegistrationService', () => {
           value: validDto.taxId,
         }),
       ]),
+    });
+    expect(userCreateSpy).toHaveBeenCalledWith({
+      data: expect.objectContaining({ phone: validDto.phone }),
     });
   });
 

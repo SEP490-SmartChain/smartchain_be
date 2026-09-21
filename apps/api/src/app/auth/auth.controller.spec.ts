@@ -37,6 +37,8 @@ const user: AuthPrincipal = {
   sessionId: 'test-session',
   email: 'staff@example.test',
   fullName: 'Staff',
+  phone: '0901234567',
+  avatarUrl: 'https://cdn.example.test/avatar.webp',
   roles: ['DISPATCHER'],
   permissions: [],
 };
@@ -217,7 +219,13 @@ describe('AuthController HTTP contract', () => {
     const body = await response.json();
 
     expect(response.status).toBe(200);
-    expect(body).toMatchObject({ data: { userId: user.userId } });
+    expect(body).toMatchObject({
+      data: {
+        userId: user.userId,
+        phone: user.phone,
+        avatarUrl: user.avatarUrl,
+      },
+    });
     expect(JSON.stringify(body)).not.toContain('sessionId');
   });
 });

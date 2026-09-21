@@ -68,6 +68,11 @@ jobs:
       CI: 'true'
       NODE_OPTIONS: --max-old-space-size=2560
       NX_DAEMON: 'false'
+      S3_ENDPOINT: http://localhost:9000
+      S3_REGION: us-east-1
+      S3_BUCKET: smartchain-uploads
+      S3_ACCESS_KEY: smartchain
+      S3_SECRET_KEY: smartchain123
 
     steps:
       # fetch-depth: 0 là bắt buộc — nx affected cần lịch sử git để tính base

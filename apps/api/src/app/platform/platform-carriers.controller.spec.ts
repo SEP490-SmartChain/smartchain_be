@@ -27,6 +27,8 @@ const superAdmin: AuthPrincipal = {
   sessionId: '00000000-0000-4000-8000-000000000002',
   email: 'superadmin@smartchain.vn',
   fullName: 'Super Administrator',
+  phone: null,
+  avatarUrl: null,
   roles: ['SUPER_ADMIN'],
   permissions: ['*'],
 };
@@ -37,6 +39,8 @@ const tenantAdmin: AuthPrincipal = {
   sessionId: '00000000-0000-4000-8000-000000000005',
   email: 'admin@acme.com',
   fullName: 'Tenant Admin',
+  phone: null,
+  avatarUrl: null,
   roles: ['TENANT_ADMIN'],
   permissions: [],
 };

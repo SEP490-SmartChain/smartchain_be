@@ -20,6 +20,8 @@ const admin: AuthPrincipal = {
   sessionId: '00000000-0000-4000-8000-000000000003',
   email: 'admin@example.test',
   fullName: 'Tenant Admin',
+  phone: null,
+  avatarUrl: null,
   roles: ['TENANT_ADMIN'],
   permissions: [],
 };

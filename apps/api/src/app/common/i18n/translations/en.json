@@ -107,6 +107,15 @@
     "invitationInvalid": "Invitation token is invalid, expired, or already used.",
     "permissionNotInAllowlist": "One or more permission scopes are not allowed for this role."
   },
+  "upload": {
+    "tenantRequired": "A tenant workspace is required to upload files.",
+    "purposeForbidden": "Your account cannot upload files for this purpose.",
+    "unsupportedType": "The file extension or content type is not allowed for this upload purpose.",
+    "invalidSize": "The file size is outside the allowed range for this upload purpose.",
+    "storageUnavailable": "Upload storage is temporarily unavailable. Please try again.",
+    "presignRateLimited": "Too many upload URL requests. Please try again later.",
+    "rateLimiterUnavailable": "Upload URL requests are temporarily unavailable. Please try again."
+  },
   "warehouse": {
     "notFound": "Warehouse was not found in this workspace.",
     "codeAlreadyExists": "Warehouse code already exists in this workspace."

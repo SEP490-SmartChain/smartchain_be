@@ -1,0 +1,148 @@
+import { randomUUID } from 'node:crypto';
+import { extname } from 'node:path';
+
+import { Injectable } from '@nestjs/common';
+
+import {
+  invalidUploadSize,
+  tenantUploadRequired,
+  unsupportedUploadType,
+  uploadPurposeForbidden,
+  uploadRateLimited,
+  uploadStorageUnavailable,
+} from '../domain/upload.errors';
+import {
+  AVATAR_UPLOAD_MAX_BYTES,
+  type CreateUploadCommand,
+  RECONCILIATION_UPLOAD_MAX_BYTES,
+  type UploadContentType,
+  type UploadPurpose,
+  type UploadResult,
+} from '../domain/upload.types';
+import { UploadRateLimiter } from '../ports/upload-rate-limiter.port';
+import { UploadSigner } from '../ports/upload-signer.port';
+
+interface UploadPolicy {
+  readonly maxBytes: number;
+  readonly extensionsByContentType: Partial<
+    Readonly<Record<UploadContentType, readonly string[]>>
+  >;
+}
+
+const UPLOAD_POLICIES: Readonly<Record<UploadPurpose, UploadPolicy>> = {
+  AVATAR: {
+    maxBytes: AVATAR_UPLOAD_MAX_BYTES,
+    extensionsByContentType: {
+      'image/jpeg': ['.jpg', '.jpeg'],
+      'image/png': ['.png'],
+      'image/webp': ['.webp'],
+    },
+  },
+  RECONCILIATION: {
+    maxBytes: RECONCILIATION_UPLOAD_MAX_BYTES,
+    extensionsByContentType: {
+      'text/csv': ['.csv'],
+      'application/vnd.ms-excel': ['.xls'],
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': [
+        '.xlsx',
+      ],
+    },
+  },
+};
+
+function safeFileName(fileName: string): string {
+  const baseName = fileName.split(/[\\/]/).at(-1) ?? '';
+  const normalized = baseName
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[.-]+|[.-]+$/g, '');
+
+  return normalized.slice(-120);
+}
+
+function assertPurposeAuthorized(command: CreateUploadCommand): void {
+  if (
+    command.purpose === 'RECONCILIATION' &&
+    !command.actorRoles.some((role) =>
+      ['TENANT_ADMIN', 'ACCOUNTANT'].includes(role),
+    )
+  ) {
+    throw uploadPurposeForbidden();
+  }
+}
+
+function buildObjectKey(
+  command: CreateUploadCommand & { tenantId: string },
+  fileName: string,
+): string {
+  const prefix =
+    command.purpose === 'AVATAR'
+      ? ['tenants', command.tenantId, 'users', command.actorUserId, 'avatars']
+      : ['tenants', command.tenantId, 'reconciliation', 'uploads'];
+
+  return [...prefix, `${randomUUID()}-${fileName}`].join('/');
+}
+
+@Injectable()
+export class UploadService {
+  constructor(
+    private readonly signer: UploadSigner,
+    private readonly rateLimiter: UploadRateLimiter,
+  ) {}
+
+  async createUploadUrl(command: CreateUploadCommand): Promise<UploadResult> {
+    if (command.tenantId === null) throw tenantUploadRequired();
+    assertPurposeAuthorized(command);
+
+    const policy = UPLOAD_POLICIES[command.purpose];
+    if (
+      !Number.isInteger(command.fileSizeBytes) ||
+      command.fileSizeBytes < 1 ||
+      command.fileSizeBytes > policy.maxBytes
+    ) {
+      throw invalidUploadSize();
+    }
+
+    const fileName = safeFileName(command.fileName);
+    const extension = extname(fileName).toLowerCase();
+    const allowedExtensions = policy.extensionsByContentType[
+      command.contentType
+    ] as readonly string[] | undefined;
+    if (!allowedExtensions?.includes(extension)) {
+      throw unsupportedUploadType();
+    }
+
+    const rateLimit = await this.rateLimiter.consume(
+      command.tenantId,
+      command.actorUserId,
+    );
+    if (!rateLimit.isAllowed) {
+      throw uploadRateLimited(rateLimit.retryAfterSeconds);
+    }
+
+    const objectKey = buildObjectKey(
+      { ...command, tenantId: command.tenantId },
+      fileName,
+    );
+
+    try {
+      const signed = await this.signer.signUpload({
+        objectKey,
+        contentType: command.contentType,
+      });
+
+      return {
+        method: 'PUT',
+        uploadUrl: signed.uploadUrl,
+        objectKey,
+        expiresInSeconds: signed.expiresInSeconds,
+        headers: { 'Content-Type': command.contentType },
+      };
+    } catch (error) {
+      throw uploadStorageUnavailable(error);
+    }
+  }
+}

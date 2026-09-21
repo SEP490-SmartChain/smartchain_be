@@ -18,6 +18,8 @@ const current: Prisma.UserGetPayload<{
   email: 'staff@example.test',
   passwordHash: 'not-returned-by-the-repository',
   fullName: 'Test Staff',
+  phone: '0987654321',
+  avatarUrl: 'https://cdn.example.test/staff.webp',
   status: 'ACTIVE',
   emailVerifiedAt: createdAt,
   lastLoginAt: createdAt,
@@ -81,7 +83,12 @@ describe('PrismaStaffAccountRepository.changeStatus', () => {
         status: 'LOCKED',
         changedAt,
       }),
-    ).resolves.toMatchObject({ userId: targetUserId, status: 'LOCKED' });
+    ).resolves.toMatchObject({
+      userId: targetUserId,
+      phone: current.phone,
+      avatarUrl: current.avatarUrl,
+      status: 'LOCKED',
+    });
 
     expect(h.withTenant).toHaveBeenCalledWith(tenantId, expect.any(Function));
     expect(h.tx.user.findFirst).toHaveBeenCalledWith(

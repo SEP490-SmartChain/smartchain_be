@@ -17,6 +17,8 @@ const user: AuthProfile = {
   ...owner,
   email: 'staff@example.test',
   fullName: 'Test Staff',
+  phone: '0901234567',
+  avatarUrl: 'https://cdn.example.test/avatar.webp',
   roles: ['DISPATCHER'],
   permissions: ['orders.read'],
 };

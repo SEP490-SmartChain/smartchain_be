@@ -86,6 +86,8 @@ thuộc một tenant**; Super Admin nằm ở bảng riêng (mục 6).
 | `email`             | text        | Định danh đăng nhập. Duy nhất **theo tenant**, không phải toàn hệ thống — hai doanh nghiệp khác nhau được phép có nhân viên trùng email |
 | `password_hash`     | text        | Băm bằng Argon2id. Không bao giờ lưu mật khẩu gốc                                                                                       |
 | `full_name`         | text        | Tên hiển thị trong giao diện và nhật ký audit                                                                                           |
+| `phone`             | text        | Số điện thoại cá nhân của người dùng, nullable cho các tài khoản cũ; nếu có phải gồm 10 chữ số và bắt đầu bằng `0`                      |
+| `avatar_url`        | text        | URL hoặc định danh ảnh đại diện đã hoàn tất upload; nullable                                                                            |
 | `status`            | enum        | `ACTIVE` / `LOCKED`. Cột phục vụ BUC-13 khoá/mở tài khoản nhân viên                                                                     |
 | `email_verified_at` | timestamptz | NULL = chưa xác thực email, chưa cho đăng nhập (BUC-02)                                                                                 |
 | `last_login_at`     | timestamptz | Phát hiện tài khoản bỏ hoang, và hiển thị trong console quản trị                                                                        |

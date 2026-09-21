@@ -321,6 +321,8 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
       userId: record.id,
       fullName: record.fullName,
       email: record.email,
+      phone: record.phone,
+      avatarUrl: record.avatarUrl,
       roles,
       lastSessionAt: record.lastLoginAt,
       status: record.status,

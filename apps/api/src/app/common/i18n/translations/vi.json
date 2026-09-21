@@ -107,6 +107,15 @@
     "invitationInvalid": "Lời mời không hợp lệ, đã hết hạn hoặc đã được sử dụng.",
     "permissionNotInAllowlist": "Quyền hạn được yêu cầu không nằm trong danh sách được phép cho role này."
   },
+  "upload": {
+    "tenantRequired": "Bạn cần thuộc một workspace để tải tệp lên.",
+    "purposeForbidden": "Tài khoản của bạn không được tải tệp lên cho mục đích này.",
+    "unsupportedType": "Phần mở rộng hoặc loại nội dung không được phép cho mục đích tải lên này.",
+    "invalidSize": "Dung lượng tệp nằm ngoài giới hạn của mục đích tải lên này.",
+    "storageUnavailable": "Kho lưu trữ tạm thời không khả dụng. Vui lòng thử lại.",
+    "presignRateLimited": "Bạn đã yêu cầu quá nhiều URL tải lên. Vui lòng thử lại sau.",
+    "rateLimiterUnavailable": "Tạm thời chưa thể cấp URL tải lên. Vui lòng thử lại."
+  },
   "warehouse": {
     "notFound": "Không tìm thấy kho hàng trong workspace này.",
     "codeAlreadyExists": "Mã kho hàng đã tồn tại trong workspace này."
