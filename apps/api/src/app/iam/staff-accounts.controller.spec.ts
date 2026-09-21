@@ -222,6 +222,33 @@ describe('StaffAccountsController HTTP contract', () => {
     );
   });
 
+  it('updates staff profile with phone and avatarUrl', async () => {
+    const response = await fetch(`${baseUrl}/v1/iam/users/${staff.userId}`, {
+      method: 'PATCH',
+      headers: { ...authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fullName: 'Updated Staff Name',
+        phone: '0901234567',
+        avatarUrl: 'https://cdn.example.test/avatars/staff.webp',
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      success: true,
+      data: { userId: staff.userId, fullName: 'Updated Staff Name' },
+    });
+    expect(staffAccounts.updateProfile).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: admin.userId }),
+      staff.userId,
+      {
+        fullName: 'Updated Staff Name',
+        phone: '0901234567',
+        avatarUrl: 'https://cdn.example.test/avatars/staff.webp',
+      },
+    );
+  });
+
   it('allows self-update of profile with "me"', async () => {
     const response = await fetch(`${baseUrl}/v1/iam/users/me`, {
       method: 'PATCH',

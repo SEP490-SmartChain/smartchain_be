@@ -141,7 +141,9 @@ export class StaffAccountsController {
   @Patch(':userId')
   @RequireRoles('TENANT_ADMIN', 'DISPATCHER', 'ACCOUNTANT')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Update staff profile information (fullName)' })
+  @ApiOperation({
+    summary: 'Update staff profile information (fullName, phone, avatarUrl)',
+  })
   @ApiParam({
     name: 'userId',
     description: 'Staff member user ID (UUID v4) or "me" for current user',

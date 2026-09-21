@@ -149,7 +149,9 @@ export class StaffAccountService {
       tenantId: this.tenantId(actor),
       actorUserId: actor.userId,
       targetUserId: resolvedTargetUserId,
-      fullName: dto.fullName.trim(),
+      ...(dto.fullName !== undefined ? { fullName: dto.fullName.trim() } : {}),
+      ...(dto.phone !== undefined ? { phone: dto.phone } : {}),
+      ...(dto.avatarUrl !== undefined ? { avatarUrl: dto.avatarUrl } : {}),
       updatedAt: this.clock.now(),
     });
 

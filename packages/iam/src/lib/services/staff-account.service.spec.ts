@@ -211,6 +211,31 @@ describe('StaffAccountService', () => {
       });
     });
 
+    it('updates phone and avatarUrl when actor is TENANT_ADMIN', async () => {
+      const h = harness();
+      const updatedStaff = {
+        ...staff,
+        phone: '0901234567',
+        avatarUrl: 'https://cdn.example.test/new-avatar.webp',
+      };
+      h.repository.updateProfile.mockResolvedValue(updatedStaff);
+
+      const result = await h.service.updateProfile(admin, staff.userId, {
+        phone: '0901234567',
+        avatarUrl: 'https://cdn.example.test/new-avatar.webp',
+      });
+
+      expect(result).toEqual(updatedStaff);
+      expect(h.repository.updateProfile).toHaveBeenCalledWith({
+        tenantId: admin.tenantId,
+        actorUserId: admin.userId,
+        targetUserId: staff.userId,
+        phone: '0901234567',
+        avatarUrl: 'https://cdn.example.test/new-avatar.webp',
+        updatedAt: now,
+      });
+    });
+
     it('allows self-update of fullName when userId is "me"', async () => {
       const h = harness();
       const dispatcherPrincipal: AuthPrincipal = {

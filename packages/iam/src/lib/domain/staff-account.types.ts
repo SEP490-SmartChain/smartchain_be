@@ -48,7 +48,9 @@ export interface UpdateStaffProfileCommand {
   readonly tenantId: string;
   readonly actorUserId: string;
   readonly targetUserId: string;
-  readonly fullName: string;
+  readonly fullName?: string;
+  readonly phone?: string | null;
+  readonly avatarUrl?: string | null;
   readonly updatedAt: Date;
 }
 

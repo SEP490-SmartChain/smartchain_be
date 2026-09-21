@@ -145,13 +145,31 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
         include: { roles: { include: { role: true } } },
       });
       if (!current) return null;
-      if (current.fullName === command.fullName) {
+
+      const dataToUpdate: Prisma.UserUpdateInput = {};
+      if (
+        command.fullName !== undefined &&
+        command.fullName !== current.fullName
+      ) {
+        dataToUpdate.fullName = command.fullName;
+      }
+      if (command.phone !== undefined && command.phone !== current.phone) {
+        dataToUpdate.phone = command.phone;
+      }
+      if (
+        command.avatarUrl !== undefined &&
+        command.avatarUrl !== current.avatarUrl
+      ) {
+        dataToUpdate.avatarUrl = command.avatarUrl;
+      }
+
+      if (Object.keys(dataToUpdate).length === 0) {
         return this.toStaffAccount(current);
       }
 
       const changed = await tx.user.update({
         where: { id: current.id },
-        data: { fullName: command.fullName },
+        data: dataToUpdate,
         include: { roles: { include: { role: true } } },
       });
 
@@ -165,7 +183,11 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
             actorUserId: command.actorUserId,
             targetUserId: command.targetUserId,
             beforeFullName: current.fullName,
-            afterFullName: command.fullName,
+            afterFullName: changed.fullName,
+            beforePhone: current.phone,
+            afterPhone: changed.phone,
+            beforeAvatarUrl: current.avatarUrl,
+            afterAvatarUrl: changed.avatarUrl,
             updatedAt: command.updatedAt.toISOString(),
           },
         },
