@@ -1,4 +1,5 @@
 import type { Product, ProductPage } from '../domain/product.types';
+import type { UpdateProductDto } from '../dto/update-product.dto';
 import { ProductRepository } from '../repositories/product.repository';
 import { CatalogService } from './catalog.service';
 
@@ -15,11 +16,29 @@ const product: Product = {
   declaredValue: '120000',
   isActive: true,
   createdAt: new Date('2026-09-01T02:00:00.000Z'),
+  updatedAt: new Date('2026-09-02T02:00:00.000Z'),
 };
+
+function updateDto(
+  overrides: Partial<UpdateProductDto> = {},
+): UpdateProductDto {
+  return {
+    name: 'Sample Product v2',
+    weightG: 750,
+    lengthCm: 20.5,
+    widthCm: 10,
+    heightCm: 8.25,
+    declaredValue: 150000,
+    isActive: false,
+    expectedUpdatedAt: '2026-09-02T02:00:00.000Z',
+    ...overrides,
+  };
+}
 
 function harness() {
   const repository: jest.Mocked<ProductRepository> = {
     list: jest.fn(),
+    update: jest.fn(),
   };
   return {
     repository,
@@ -42,6 +61,73 @@ describe('CatalogService.listProducts', () => {
     expect(h.repository.list).toHaveBeenCalledWith(tenantId, {
       limit: 20,
       search: 'sku',
+    });
+  });
+});
+
+describe('CatalogService.updateProduct', () => {
+  it('returns the updated product when the concurrency token matches', async () => {
+    const h = harness();
+    const updated: Product = { ...product, weightG: 750 };
+    h.repository.update.mockResolvedValue({
+      status: 'UPDATED',
+      product: updated,
+    });
+
+    await expect(
+      h.service.updateProduct(tenantId, product.id, updateDto()),
+    ).resolves.toEqual(updated);
+    expect(h.repository.update).toHaveBeenCalledWith(tenantId, {
+      id: product.id,
+      expectedUpdatedAt: new Date('2026-09-02T02:00:00.000Z'),
+      changes: {
+        name: 'Sample Product v2',
+        weightG: 750,
+        lengthCm: 20.5,
+        widthCm: 10,
+        heightCm: 8.25,
+        declaredValue: 150000,
+        isActive: false,
+      },
+    });
+  });
+
+  it('never forwards the immutable SKU code to the repository', async () => {
+    const h = harness();
+    h.repository.update.mockResolvedValue({ status: 'UPDATED', product });
+    const dtoWithSku = Object.assign(updateDto(), { sku: 'HACKED' });
+
+    await h.service.updateProduct(tenantId, product.id, dtoWithSku);
+
+    const [, update] = h.repository.update.mock.calls[0] ?? [];
+    expect(update?.changes).not.toHaveProperty('sku');
+  });
+
+  it('rejects with CATALOG.PRODUCT_NOT_FOUND when the product is not in the tenant', async () => {
+    const h = harness();
+    h.repository.update.mockResolvedValue({ status: 'NOT_FOUND' });
+
+    await expect(
+      h.service.updateProduct(tenantId, product.id, updateDto()),
+    ).rejects.toMatchObject({
+      code: 'CATALOG.PRODUCT_NOT_FOUND',
+      category: 'NOT_FOUND',
+      retryable: false,
+      details: { id: product.id },
+    });
+  });
+
+  it('rejects with CATALOG.PRODUCT_MODIFIED_CONCURRENTLY when the token is stale', async () => {
+    const h = harness();
+    h.repository.update.mockResolvedValue({ status: 'STALE' });
+
+    await expect(
+      h.service.updateProduct(tenantId, product.id, updateDto()),
+    ).rejects.toMatchObject({
+      code: 'CATALOG.PRODUCT_MODIFIED_CONCURRENTLY',
+      category: 'CONFLICT',
+      retryable: false,
+      details: { id: product.id },
     });
   });
 });

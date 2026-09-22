@@ -7,10 +7,19 @@ import type {
   Product,
   ProductListFilter,
   ProductPage,
+  ProductUpdate,
+  ProductUpdateResult,
 } from '../domain/product.types';
 import { ProductRepository } from './product.repository';
 
 type ProductRecord = Prisma.ProductGetPayload<Record<string, never>>;
+
+/**
+ * `updated_at` là TIMESTAMPTZ(6) còn `Date` của JS chỉ giữ tới millisecond, nên
+ * dòng được ghi bởi SQL `now()` có thể lệch phần micro giây. So sánh theo cửa
+ * sổ 1 ms để token optimistic concurrency khớp đúng giá trị client đã đọc.
+ */
+const UPDATED_AT_PRECISION_MS = 1;
 
 @Injectable()
 export class PrismaProductRepository extends ProductRepository {
@@ -59,6 +68,34 @@ export class PrismaProductRepository extends ProductRepository {
     });
   }
 
+  override async update(
+    tenantId: string,
+    update: ProductUpdate,
+  ): Promise<ProductUpdateResult> {
+    return this.db.withTenant(tenantId, async (tx) => {
+      const expectedAt = update.expectedUpdatedAt.getTime();
+      const { count } = await tx.product.updateMany({
+        where: {
+          id: update.id,
+          tenantId,
+          deletedAt: null,
+          updatedAt: {
+            gte: new Date(expectedAt),
+            lt: new Date(expectedAt + UPDATED_AT_PRECISION_MS),
+          },
+        },
+        data: update.changes,
+      });
+      const record = await tx.product.findFirst({
+        where: { id: update.id, tenantId, deletedAt: null },
+      });
+
+      if (record === null) return { status: 'NOT_FOUND' };
+      if (count === 0) return { status: 'STALE' };
+      return { status: 'UPDATED', product: this.toProduct(record) };
+    });
+  }
+
   private toProduct(record: ProductRecord): Product {
     return {
       id: record.id,
@@ -71,6 +108,7 @@ export class PrismaProductRepository extends ProductRepository {
       declaredValue: record.declaredValue.toString(),
       isActive: record.isActive,
       createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
     };
   }
 }

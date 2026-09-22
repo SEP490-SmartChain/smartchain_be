@@ -27,3 +27,5 @@ export * from './lib/domain/warehouse.errors';
 export * from './lib/dto/warehouse.dto';
 export * from './lib/dto/product-list-query.dto';
 export * from './lib/domain/product.types';
+export * from './lib/domain/product.errors';
+export * from './lib/dto/update-product.dto';

@@ -7,7 +7,12 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 
 import { AuthGuard, IamService, type AuthPrincipal } from '@smartchain/iam';
-import { CatalogService, type Product } from '@smartchain/catalog';
+import {
+  CatalogService,
+  productModifiedConcurrently,
+  productNotFound,
+  type Product,
+} from '@smartchain/catalog';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
@@ -36,13 +41,24 @@ const product: Product = {
   declaredValue: '120000',
   isActive: true,
   createdAt: new Date('2026-09-01T02:00:00.000Z'),
+  updatedAt: new Date('2026-09-02T02:00:00.000Z'),
+};
+const validUpdate = {
+  name: 'Sample Product v2',
+  weightG: 750,
+  lengthCm: 20.5,
+  widthCm: 10,
+  heightCm: 8.25,
+  declaredValue: 150000,
+  isActive: false,
+  expectedUpdatedAt: '2026-09-02T02:00:00.000Z',
 };
 
 describe('ProductsController HTTP contract', () => {
   let app: INestApplication;
   let baseUrl: string;
   const iam = { authenticate: jest.fn() };
-  const catalog = { listProducts: jest.fn() };
+  const catalog = { listProducts: jest.fn(), updateProduct: jest.fn() };
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({
@@ -80,6 +96,7 @@ describe('ProductsController HTTP contract', () => {
       items: [product],
       pagination: { limit: 20, hasNext: false, nextCursor: null },
     });
+    catalog.updateProduct.mockResolvedValue(product);
   });
 
   const authorization = { authorization: 'Bearer access-token' };
@@ -185,5 +202,187 @@ describe('ProductsController HTTP contract', () => {
     expect(parameterNames).toEqual(
       expect.arrayContaining(['limit', 'cursor', 'search', 'isActive']),
     );
+  });
+
+  describe('PATCH /v1/catalog/products/:id', () => {
+    const url = `/v1/catalog/products/${product.id}`;
+
+    function patch(body: unknown, id = product.id): Promise<Response> {
+      return fetch(`${baseUrl}/v1/catalog/products/${id}`, {
+        method: 'PATCH',
+        headers: { ...authorization, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    }
+
+    it('returns the updated product in the success envelope for Tenant Admin', async () => {
+      const response = await patch(validUpdate);
+      const body = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(body).toMatchObject({
+        success: true,
+        data: {
+          id: product.id,
+          sku: product.sku,
+          updatedAt: product.updatedAt.toISOString(),
+        },
+        meta: { path: `/api${url}` },
+      });
+      expect(catalog.updateProduct).toHaveBeenCalledWith(
+        admin.tenantId,
+        product.id,
+        expect.objectContaining(validUpdate),
+      );
+    });
+
+    it.each([
+      ['weightG is zero', { weightG: 0 }],
+      ['weightG exceeds 100 kg', { weightG: 100_001 }],
+      ['weightG is not an integer', { weightG: 500.5 }],
+      ['lengthCm is negative', { lengthCm: -1 }],
+      ['widthCm is zero', { widthCm: 0 }],
+      ['heightCm exceeds 200 cm', { heightCm: 200.01 }],
+      ['lengthCm has more than two decimals', { lengthCm: 10.123 }],
+      ['lengthCm is a string', { lengthCm: '10' }],
+      ['declaredValue is negative', { declaredValue: -1 }],
+      ['declaredValue is fractional', { declaredValue: 10.5 }],
+      ['name is blank', { name: '   ' }],
+      ['name exceeds 255 characters', { name: 'x'.repeat(256) }],
+      ['isActive is not a boolean', { isActive: 'yes' }],
+      ['expectedUpdatedAt is not ISO 8601', { expectedUpdatedAt: 'yesterday' }],
+      ['the immutable sku is sent', { sku: 'SKU-NEW' }],
+    ])('rejects with 400 when %s', async (_case, override) => {
+      const response = await patch({ ...validUpdate, ...override });
+      const body = await response.json();
+
+      expect(response.status).toBe(400);
+      expect(body).toMatchObject({
+        success: false,
+        error: { code: 'VALIDATION.INVALID_REQUEST', statusCode: 400 },
+      });
+      expect(catalog.updateProduct).not.toHaveBeenCalled();
+    });
+
+    it('accepts the inclusive upper bounds of weight and dimensions', async () => {
+      const response = await patch({
+        ...validUpdate,
+        weightG: 100_000,
+        lengthCm: 200,
+        widthCm: 200,
+        heightCm: 200,
+        declaredValue: 0,
+      });
+
+      expect(response.status).toBe(200);
+    });
+
+    it('rejects with 400 when a required field is missing', async () => {
+      const withoutHeight: Partial<typeof validUpdate> = { ...validUpdate };
+      delete withoutHeight.heightCm;
+
+      const response = await patch(withoutHeight);
+
+      expect(response.status).toBe(400);
+      expect(catalog.updateProduct).not.toHaveBeenCalled();
+    });
+
+    it('rejects with 400 when the product id is not a UUID', async () => {
+      const response = await patch(validUpdate, 'not-a-uuid');
+
+      expect(response.status).toBe(400);
+      expect(catalog.updateProduct).not.toHaveBeenCalled();
+    });
+
+    it('rejects the Dispatcher role with 403 because only Tenant Admin can edit SKUs', async () => {
+      iam.authenticate.mockResolvedValue({ ...admin, roles: ['DISPATCHER'] });
+
+      const response = await patch(validUpdate);
+      const body = await response.json();
+
+      expect(response.status).toBe(403);
+      expect(body).toMatchObject({
+        success: false,
+        error: { code: 'AUTH.FORBIDDEN', statusCode: 403 },
+      });
+      expect(catalog.updateProduct).not.toHaveBeenCalled();
+    });
+
+    it('rejects requests without a Bearer token with 401', async () => {
+      const response = await fetch(`${baseUrl}${url}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(validUpdate),
+      });
+
+      expect(response.status).toBe(401);
+      expect(catalog.updateProduct).not.toHaveBeenCalled();
+    });
+
+    it('maps CATALOG.PRODUCT_NOT_FOUND to 404', async () => {
+      catalog.updateProduct.mockRejectedValue(productNotFound(product.id));
+
+      const response = await patch(validUpdate);
+      const body = await response.json();
+
+      expect(response.status).toBe(404);
+      expect(body).toMatchObject({
+        success: false,
+        error: { code: 'CATALOG.PRODUCT_NOT_FOUND', statusCode: 404 },
+      });
+    });
+
+    it('maps CATALOG.PRODUCT_MODIFIED_CONCURRENTLY to 409', async () => {
+      catalog.updateProduct.mockRejectedValue(
+        productModifiedConcurrently(product.id),
+      );
+
+      const response = await patch(validUpdate);
+      const body = await response.json();
+
+      expect(response.status).toBe(409);
+      expect(body).toMatchObject({
+        success: false,
+        error: {
+          code: 'CATALOG.PRODUCT_MODIFIED_CONCURRENTLY',
+          statusCode: 409,
+        },
+      });
+    });
+
+    it('publishes the update contract in OpenAPI', () => {
+      const document = SwaggerModule.createDocument(
+        app,
+        new DocumentBuilder().setTitle('SmartChain').build(),
+      );
+      const operation = document.paths['/api/v1/catalog/products/{id}']?.patch;
+
+      expect(Object.keys(operation?.responses ?? {}).sort()).toEqual([
+        '200',
+        '400',
+        '401',
+        '403',
+        '404',
+        '409',
+      ]);
+      const parameterNames = (operation?.parameters ?? []).map(
+        (parameter) => (parameter as { name: string }).name,
+      );
+      expect(parameterNames).toEqual(['id']);
+
+      const schema = document.components?.schemas?.['UpdateProductDto'] as
+        | { required?: string[] }
+        | undefined;
+      expect([...(schema?.required ?? [])].sort()).toEqual([
+        'declaredValue',
+        'expectedUpdatedAt',
+        'heightCm',
+        'isActive',
+        'lengthCm',
+        'name',
+        'weightG',
+        'widthCm',
+      ]);
+    });
   });
 });
