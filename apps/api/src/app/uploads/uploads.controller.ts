@@ -58,7 +58,7 @@ class AvatarDownloadDto implements AvatarDownloadResult {
 @ApiTags('uploads')
 @ApiBearerAuth()
 @ApiErrorEnvelope(401, 'Authentication is required')
-@ApiErrorEnvelope(403, 'The account cannot upload for the requested purpose')
+@ApiErrorEnvelope(403, 'The requested upload operation or object is forbidden')
 @Controller('v1/uploads')
 export class UploadsController {
   constructor(private readonly uploads: UploadService) {}

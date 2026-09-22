@@ -258,6 +258,17 @@ describe('StaffAccountService', () => {
       expect(h.repository.updateProfile).not.toHaveBeenCalled();
     });
 
+    it('rejects non-HTTPS external avatar URLs', async () => {
+      const h = harness();
+
+      await expect(
+        h.service.updateProfile(admin, staff.userId, {
+          avatarUrl: 'http://cdn.example.test/avatar.webp',
+        }),
+      ).rejects.toMatchObject({ code: 'IAM.AVATAR_REFERENCE_INVALID' });
+      expect(h.repository.updateProfile).not.toHaveBeenCalled();
+    });
+
     it('allows self-update of fullName when userId is "me"', async () => {
       const h = harness();
       const dispatcherPrincipal: AuthPrincipal = {

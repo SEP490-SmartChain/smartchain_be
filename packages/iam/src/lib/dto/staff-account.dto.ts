@@ -159,12 +159,5 @@ export class UpdateStaffProfileDto {
   @MaxLength(2048, {
     message: i18nMessage('validation.maxLength', { max: 2048 }),
   })
-  @Matches(
-    /^(https?:\/\/.+|tenants\/[a-f0-9-]+\/users\/[a-f0-9-]+\/avatars\/.+)$/,
-    {
-      message:
-        'avatarUrl phải là HTTP/HTTPS URL hợp lệ hoặc S3 object key dạng tenants/<tenantId>/users/<userId>/avatars/...',
-    },
-  )
   avatarUrl?: string | null;
 }
