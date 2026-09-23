@@ -6,12 +6,17 @@ import { ApplicationError } from '@smartchain/shared';
 import { PrismaService } from '@smartchain/db';
 
 import { AUTH_ROLES, type AuthRole } from '../domain/auth.types';
+import {
+  USER_PROFILE_UPDATED_EVENT_VERSION,
+  type UserProfileUpdatedEventV1,
+} from '../domain/staff-account-events';
 import type {
   ChangeStaffAccountStatusCommand,
   CreateStaffAccountCommand,
   StaffAccount,
   StaffAccountListFilter,
   StaffAccountPage,
+  UpdateStaffProfileCommand,
 } from '../domain/staff-account.types';
 import { ROLE_PERMISSION_ALLOWLIST } from '../domain/staff-account.types';
 import { StaffAccountRepository } from './staff-account.repository';
@@ -127,6 +132,88 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
           },
         },
       });
+      return this.toStaffAccount(changed);
+    });
+  }
+
+  override async updateProfile(
+    command: UpdateStaffProfileCommand,
+  ): Promise<StaffAccount | null> {
+    return this.db.withTenant(command.tenantId, async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id
+        FROM users
+        WHERE id = ${command.targetUserId}::uuid
+          AND tenant_id = ${command.tenantId}::uuid
+          AND deleted_at IS NULL
+        FOR UPDATE
+      `;
+      if (locked.length === 0) return null;
+
+      const current = await tx.user.findFirst({
+        where: {
+          id: command.targetUserId,
+          tenantId: command.tenantId,
+          deletedAt: null,
+        },
+        include: { roles: { include: { role: true } } },
+      });
+      if (!current) return null;
+
+      const dataToUpdate: Prisma.UserUpdateInput = {};
+      if (
+        command.fullName !== undefined &&
+        command.fullName !== current.fullName
+      ) {
+        dataToUpdate.fullName = command.fullName;
+      }
+      if (command.phone !== undefined && command.phone !== current.phone) {
+        dataToUpdate.phone = command.phone;
+      }
+      if (
+        command.avatarUrl !== undefined &&
+        command.avatarUrl !== current.avatarUrl
+      ) {
+        dataToUpdate.avatarUrl = command.avatarUrl;
+      }
+
+      if (Object.keys(dataToUpdate).length === 0) {
+        return this.toStaffAccount(current);
+      }
+
+      const changed = await tx.user.update({
+        where: { id: current.id },
+        data: dataToUpdate,
+        include: { roles: { include: { role: true } } },
+      });
+
+      const payload: UserProfileUpdatedEventV1 = {
+        version: USER_PROFILE_UPDATED_EVENT_VERSION,
+        actorUserId: command.actorUserId,
+        targetUserId: command.targetUserId,
+        before: {
+          fullName: current.fullName,
+          phone: current.phone,
+          avatarUrl: current.avatarUrl,
+        },
+        after: {
+          fullName: changed.fullName,
+          phone: changed.phone,
+          avatarUrl: changed.avatarUrl,
+        },
+        updatedAt: command.updatedAt.toISOString(),
+      };
+
+      await tx.outboxEvent.create({
+        data: {
+          tenantId: command.tenantId,
+          aggregateType: 'user',
+          aggregateId: command.targetUserId,
+          type: 'user.profile_updated',
+          payload: payload as unknown as Prisma.InputJsonValue,
+        },
+      });
+
       return this.toStaffAccount(changed);
     });
   }

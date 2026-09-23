@@ -6,6 +6,10 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '@smartchain/db';
 
+import {
+  USER_PROFILE_UPDATED_EVENT_VERSION,
+  type UserProfileUpdatedEventV1,
+} from '../domain/staff-account-events';
 import { StaffInvitationQueuePort } from '../ports/staff-invitation-queue.port';
 import { AuditLogPort } from '../ports/audit-log.port';
 
@@ -23,6 +27,23 @@ interface ClaimedOutboxEvent {
   readonly type: string;
   readonly payload: unknown;
   readonly attempts: number;
+}
+
+class InvalidUserOutboxEventError extends Error {}
+
+function isProfileSnapshot(value: unknown): value is {
+  readonly fullName: string;
+  readonly phone: string | null;
+  readonly avatarUrl: string | null;
+} {
+  if (typeof value !== 'object' || value === null) return false;
+  const snapshot = value as Record<string, unknown>;
+  return (
+    typeof snapshot['fullName'] === 'string' &&
+    (typeof snapshot['phone'] === 'string' || snapshot['phone'] === null) &&
+    (typeof snapshot['avatarUrl'] === 'string' ||
+      snapshot['avatarUrl'] === null)
+  );
 }
 
 @Injectable()
@@ -100,7 +121,7 @@ export class UserOutboxConsumerService
           SELECT id
           FROM outbox_events
           WHERE aggregate_type = 'user'
-            AND type IN ('user.staff_invited', 'user.account_locked', 'user.account_unlocked')
+            AND type IN ('user.staff_invited', 'user.account_locked', 'user.account_unlocked', 'user.profile_updated')
             AND status = 'PENDING'
             AND available_at <= NOW()
           ORDER BY created_at ASC
@@ -149,6 +170,8 @@ export class UserOutboxConsumerService
           await this.auditLog.record({
             tenantId: event.tenantId,
             userId: payload['actorUserId'] as string,
+            entityType: 'user',
+            entityId: event.aggregateId,
             action: 'IAM_STAFF_INVITED',
             before: {},
             after: {
@@ -164,6 +187,8 @@ export class UserOutboxConsumerService
           await this.auditLog.record({
             tenantId: event.tenantId,
             userId: payload['actorUserId'] as string,
+            entityType: 'user',
+            entityId: event.aggregateId,
             action:
               event.type === 'user.account_locked'
                 ? 'IAM_STAFF_LOCKED'
@@ -172,6 +197,38 @@ export class UserOutboxConsumerService
             after: {
               status: payload['afterStatus'],
               changedAt: payload['changedAt'],
+            },
+            outboxEventId: event.id,
+          });
+        } else if (event.type === 'user.profile_updated') {
+          const profile = payload as unknown as UserProfileUpdatedEventV1;
+          if (
+            profile.version !== USER_PROFILE_UPDATED_EVENT_VERSION ||
+            typeof profile.actorUserId !== 'string' ||
+            typeof profile.targetUserId !== 'string' ||
+            !isProfileSnapshot(profile.before) ||
+            !isProfileSnapshot(profile.after) ||
+            typeof profile.updatedAt !== 'string' ||
+            !Number.isFinite(Date.parse(profile.updatedAt))
+          ) {
+            throw new InvalidUserOutboxEventError(
+              'Invalid user.profile_updated event payload',
+            );
+          }
+          await this.auditLog.record({
+            tenantId: event.tenantId,
+            userId: profile.actorUserId,
+            entityType: 'user',
+            entityId: profile.targetUserId,
+            action: 'IAM_STAFF_PROFILE_UPDATED',
+            before: {
+              targetUserId: profile.targetUserId,
+              ...profile.before,
+            },
+            after: {
+              targetUserId: profile.targetUserId,
+              ...profile.after,
+              updatedAt: profile.updatedAt,
             },
             outboxEventId: event.id,
           });
@@ -193,8 +250,16 @@ export class UserOutboxConsumerService
       } catch (err) {
         failed++;
         const nextAttempts = event.attempts + 1;
-        const isExhausted = nextAttempts >= 5;
-        const backoffMs = Math.min(1000 * Math.pow(2, nextAttempts), 60000);
+        const isNonRetryable = err instanceof InvalidUserOutboxEventError;
+        const isExhausted = isNonRetryable || nextAttempts >= 5;
+        const exponentialBackoffMs = Math.min(
+          1000 * Math.pow(2, nextAttempts),
+          60000,
+        );
+        const jitterMs = Math.floor(
+          Math.random() * Math.min(exponentialBackoffMs / 4, 1000),
+        );
+        const backoffMs = exponentialBackoffMs + jitterMs;
         const nextAvailableAt = new Date(Date.now() + backoffMs);
 
         this.logger.error({
@@ -203,6 +268,7 @@ export class UserOutboxConsumerService
           tenantId: event.tenantId,
           attempts: nextAttempts,
           isExhausted,
+          retryable: !isNonRetryable,
           error: err instanceof Error ? err.message : String(err),
         });
 

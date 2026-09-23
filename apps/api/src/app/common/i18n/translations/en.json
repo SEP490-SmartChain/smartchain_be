@@ -105,7 +105,8 @@
     "staffEmailAlreadyExists": "This email already exists in this workspace.",
     "staffQuotaExceeded": "Maximum number of staff accounts (50) reached for this workspace.",
     "invitationInvalid": "Invitation token is invalid, expired, or already used.",
-    "permissionNotInAllowlist": "One or more permission scopes are not allowed for this role."
+    "permissionNotInAllowlist": "One or more permission scopes are not allowed for this role.",
+    "avatarReferenceInvalid": "Avatar must be an HTTPS URL or an avatar uploaded for this user."
   },
   "upload": {
     "tenantRequired": "A tenant workspace is required to upload files.",

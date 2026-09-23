@@ -95,6 +95,8 @@ describe('TenantOutboxConsumerService', () => {
         tenantId: 'tenant-1',
         action: 'TENANT_SUSPENDED',
         userId: 'admin-1',
+        entityType: 'tenant',
+        entityId: 'tenant-1',
         before: { status: 'ACTIVE' },
         after: {
           status: 'SUSPENDED',

@@ -12,3 +12,8 @@ clients to choose arbitrary object keys.
 The client must upload using the returned `Content-Type` header. Redis limits presign requests per
 tenant and user (10 requests per 60 seconds by default); quota exhaustion returns `429` with a
 `Retry-After` response header.
+
+`POST /api/v1/uploads/avatar-url` accepts a private avatar object key and returns a short-lived
+signed `GET` URL for display. The service only signs keys under the authenticated tenant's
+`tenants/<tenantId>/users/<userId>/avatars/` namespace; malformed or cross-tenant keys return
+`403`, while object-storage failures return `503`.
