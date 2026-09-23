@@ -41,6 +41,7 @@
     "restorationReasonLength": "Lý do phục hồi phải có độ dài từ 10 đến 500 ký tự.",
     "length": "Trường này phải có độ dài từ $constraint1 đến $constraint2 ký tự.",
     "array": "Trường này phải là một danh sách.",
+    "positive": "Giá trị phải lớn hơn 0.",
     "arrayMinSize": "Danh sách phải có ít nhất {min} phần tử."
   },
   "auth": {
@@ -123,5 +124,9 @@
   "warehouse": {
     "notFound": "Không tìm thấy kho hàng trong workspace này.",
     "codeAlreadyExists": "Mã kho hàng đã tồn tại trong workspace này."
+  },
+  "catalog": {
+    "productNotFound": "Không tìm thấy SKU trong workspace này.",
+    "productModifiedConcurrently": "SKU đã được sửa ở một phiên khác. Vui lòng tải lại để xem dữ liệu mới nhất."
   }
 }

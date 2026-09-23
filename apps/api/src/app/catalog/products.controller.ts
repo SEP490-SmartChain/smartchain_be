@@ -1,7 +1,17 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Query,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
+  ApiParam,
   ApiProperty,
   ApiTags,
 } from '@nestjs/swagger';
@@ -9,6 +19,7 @@ import {
 import {
   CatalogService,
   ProductListQueryDto,
+  UpdateProductDto,
   type Product,
   type ProductPage,
 } from '@smartchain/catalog';
@@ -17,6 +28,7 @@ import { ApplicationError } from '@smartchain/shared';
 
 import {
   ApiErrorEnvelope,
+  ApiOkEnvelope,
   ApiPaginatedEnvelope,
 } from '../common/openapi/api-envelope.decorator';
 
@@ -31,6 +43,7 @@ class ProductDto implements Product {
   @ApiProperty() declaredValue!: string;
   @ApiProperty() isActive!: boolean;
   @ApiProperty({ format: 'date-time' }) createdAt!: Date;
+  @ApiProperty({ format: 'date-time' }) updatedAt!: Date;
 }
 
 /**
@@ -71,5 +84,24 @@ export class ProductsController {
     @Query() query: ProductListQueryDto,
   ): Promise<ProductPage> {
     return this.catalog.listProducts(requireTenantId(actor), query);
+  }
+
+  /** SRS Report 3 §3.9.1 (FE-21): chỉ Tenant Admin được sửa SKU. */
+  @Patch(':id')
+  @HttpCode(200)
+  @RequireRoles('TENANT_ADMIN')
+  @ApiOperation({
+    summary: 'Update SKU dimensions, weight, declared value and status',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOkEnvelope(ProductDto, { description: 'Updated product' })
+  @ApiErrorEnvelope(404, 'Product not found in this workspace')
+  @ApiErrorEnvelope(409, 'Product was modified by another session')
+  update(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: UpdateProductDto,
+  ): Promise<Product> {
+    return this.catalog.updateProduct(requireTenantId(actor), id, dto);
   }
 }

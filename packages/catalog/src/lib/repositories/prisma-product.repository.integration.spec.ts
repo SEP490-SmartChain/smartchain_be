@@ -116,4 +116,102 @@ describeIntegration('PrismaProductRepository with real PostgreSQL RLS', () => {
     });
     expect(result.items).toHaveLength(0);
   });
+
+  describe('update', () => {
+    const changes = {
+      name: 'Alpha Product v2',
+      weightG: 1200,
+      lengthCm: 20.5,
+      widthCm: 10,
+      heightCm: 8.25,
+      declaredValue: 150000,
+      isActive: true,
+    };
+
+    async function currentUpdatedAt(tenantId: string, id: string) {
+      const page = await repository.list(tenantId, { limit: 20 });
+      const product = page.items.find((item) => item.id === id);
+      if (!product) throw new Error(`Product ${id} is not visible`);
+      return product.updatedAt;
+    }
+
+    it('persists the new dimensions when the concurrency token matches', async () => {
+      const expectedUpdatedAt = await currentUpdatedAt(tenantAId, productAId);
+
+      const result = await repository.update(tenantAId, {
+        id: productAId,
+        expectedUpdatedAt,
+        changes,
+      });
+
+      expect(result).toMatchObject({
+        status: 'UPDATED',
+        product: {
+          sku: 'ALPHA-SKU',
+          weightG: 1200,
+          lengthCm: '20.5',
+          widthCm: '10',
+          heightCm: '8.25',
+          declaredValue: '150000',
+        },
+      });
+      const stored = await ownerDb.product.findUniqueOrThrow({
+        where: { id: productAId },
+      });
+      expect(stored.weightG).toBe(1200);
+      expect(stored.lengthCm.toString()).toBe('20.5');
+    });
+
+    it('returns STALE and keeps the row unchanged when the token is outdated', async () => {
+      const staleToken = new Date('2000-01-01T00:00:00.000Z');
+      const before = await ownerDb.product.findUniqueOrThrow({
+        where: { id: productAId },
+      });
+
+      const result = await repository.update(tenantAId, {
+        id: productAId,
+        expectedUpdatedAt: staleToken,
+        changes: { ...changes, weightG: 9999 },
+      });
+
+      expect(result).toEqual({ status: 'STALE' });
+      const after = await ownerDb.product.findUniqueOrThrow({
+        where: { id: productAId },
+      });
+      expect(after.weightG).toBe(before.weightG);
+    });
+
+    it("cannot update another tenant's product under FORCE RLS", async () => {
+      const betaToken = await currentUpdatedAt(tenantBId, productBId);
+
+      const result = await repository.update(tenantAId, {
+        id: productBId,
+        expectedUpdatedAt: betaToken,
+        changes: { ...changes, weightG: 9999 },
+      });
+
+      expect(result).toEqual({ status: 'NOT_FOUND' });
+      const beta = await ownerDb.product.findUniqueOrThrow({
+        where: { id: productBId },
+      });
+      expect(beta.weightG).toBe(700);
+    });
+
+    it('matches a token read from a row whose updated_at has microsecond precision', async () => {
+      await ownerDb.$executeRaw`
+        UPDATE products
+        SET updated_at = '2026-09-02T02:00:00.123456+00'::timestamptz
+        WHERE id = ${productAId}::uuid`;
+      const expectedUpdatedAt = await currentUpdatedAt(tenantAId, productAId);
+
+      const result = await repository.update(tenantAId, {
+        id: productAId,
+        expectedUpdatedAt,
+        changes,
+      });
+
+      expect(expectedUpdatedAt.toISOString()).toBe('2026-09-02T02:00:00.123Z');
+      expect(result.status).toBe('UPDATED');
+    });
+  });
 });
