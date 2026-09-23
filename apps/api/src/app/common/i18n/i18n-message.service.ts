@@ -33,6 +33,13 @@ export class I18nMessageService {
       return value;
     }
 
-    return this.translate(descriptor.key, descriptor.key, descriptor.args);
+    const translated = this.translate(
+      descriptor.key,
+      descriptor.key,
+      descriptor.args,
+    );
+    return descriptor.path === undefined
+      ? translated
+      : `${descriptor.path}: ${translated}`;
   }
 }

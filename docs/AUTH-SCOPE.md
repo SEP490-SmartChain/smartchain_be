@@ -31,6 +31,28 @@ The email is a login selector, never an authenticated tenant context. If credent
 multiple accounts, login fails closed; an optional workspace slug disambiguates tenant login.
 Platform accounts use a separate session owner and never enter a tenant context.
 
+## Sales Channel System API Key Scope — SS-473
+
+Machine-to-machine authentication for external systems (ERP/POS/e-commerce) that push data into
+SmartChain, first used by FE-23 Sync SKU Catalog (`POST /api/v1/ingest/products`). API key
+management (create/revoke UI or API) is out of scope; keys are issued with
+`scripts/issue-api-key.ts`.
+
+Acceptance scenarios:
+
+- Routes declared with `ApiKeyRoute(...)` accept only the `X-Api-Key` header; a Bearer JWT alone
+  returns 401 and is never looked up.
+- Missing, malformed, unknown, revoked, soft-deleted or expired keys and a wrong secret all return
+  the same 401 `AUTH.UNAUTHENTICATED`, so the endpoint is not an oracle for valid prefixes.
+- A key whose workspace is suspended or deleted returns 403 `AUTH.ACCOUNT_SUSPENDED` (SRS Suspend
+  Tenant: subsequent API requests return 403).
+- A key without the route's scope returns 403 `AUTH.FORBIDDEN`; unknown stored scopes are ignored.
+- Tenant context comes only from the key; a `tenantId` in the body is rejected by validation.
+- Only the key prefix and a SHA-256 hash are stored; the secret is compared in constant time and
+  never logged.
+- The pre-authentication lookup uses RLS policy `api_key_prefix_lookup` with transaction-local
+  `app.api_key_prefix`; it grants no writes and no access to other keys.
+
 ## Password Reset Request Scope — SS-346
 
 SS-346 implements the password reset request endpoint (`POST /api/v1/auth/password-reset-requests`)

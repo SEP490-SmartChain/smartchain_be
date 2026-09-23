@@ -241,15 +241,16 @@ người dùng và cũng không phải credential để SmartChain gọi sang ca
 | `tenant_id`    | UUID        | Khoá chỉ được phép truy cập dữ liệu của tenant này                            |
 | `name`         | text        | Tên gợi nhớ, ví dụ `Odoo Production` hoặc `Website Warehouse Sync`            |
 | `key_prefix`   | text        | Phần đầu không bí mật, dùng xác định khoá khi request tới và hiển thị trên UI |
-| `key_hash`     | text        | Chỉ lưu bản băm của API key; nguyên văn chỉ hiển thị đúng một lần khi tạo     |
-| `scopes`       | text[]      | Phạm vi được phép, ví dụ `orders:write`, `inventory:write`, `shipments:read`  |
+| `key_hash`     | text        | Chỉ lưu SHA-256 của API key; nguyên văn chỉ hiển thị đúng một lần khi tạo     |
+| `scopes`       | text[]      | Phạm vi được phép, ví dụ `catalog:write`, `orders:write`, `inventory:write`   |
 | `status`       | enum        | `ACTIVE` / `REVOKED`                                                          |
 | `expires_at`   | timestamptz | NULL = không tự hết hạn; nên bắt buộc với tích hợp tạm thời                   |
 | `last_used_at` | timestamptz | Phát hiện khoá bỏ hoang hoặc hoạt động bất thường                             |
 | `revoked_at`   | timestamptz | Thời điểm thu hồi; giữ lịch sử thay vì xoá cứng                               |
 
 > Index duy nhất trên `key_prefix`; khi xác thực, tìm bằng prefix rồi so sánh `key_hash`. Không
-> log API key nguyên văn vào request log.
+> log API key nguyên văn vào request log. Vì tenant chưa biết trước khi tìm được key, RLS policy
+> `api_key_prefix_lookup` cho phép đọc đúng một dòng còn hiệu lực theo `app.api_key_prefix`.
 
 ## 16B. `integration_connections`
 

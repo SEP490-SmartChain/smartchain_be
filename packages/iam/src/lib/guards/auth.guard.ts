@@ -10,6 +10,7 @@ import { Reflector } from '@nestjs/core';
 import { forbidden, unauthenticated } from '../domain/auth.errors';
 import type { AuthPrincipal, AuthRole } from '../domain/auth.types';
 import { IamService } from '../services/iam.service';
+import { API_KEY_ROUTE } from './api-key.guard';
 
 const PUBLIC_ROUTE = 'iam.public';
 const REQUIRED_ROLES = 'iam.roles';
@@ -41,6 +42,9 @@ export class AuthGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const targets = [context.getHandler(), context.getClass()];
     if (this.reflector.getAllAndOverride<boolean>(PUBLIC_ROUTE, targets))
+      return true;
+    // `ApiKeyRoute` luôn gắn kèm `ApiKeyGuard`, guard đó xác thực thay cho JWT.
+    if (this.reflector.getAllAndOverride<unknown>(API_KEY_ROUTE, targets))
       return true;
     const request = context.switchToHttp().getRequest<AuthRequest>();
     const header = request.headers.authorization;

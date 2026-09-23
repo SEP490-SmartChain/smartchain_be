@@ -42,7 +42,10 @@
     "length": "This field must be between $constraint1 and $constraint2 characters long.",
     "array": "This field must be a list.",
     "positive": "The value must be greater than 0.",
-    "arrayMinSize": "The list must contain at least {min} elements."
+    "arrayMinSize": "The list must contain at least {min} elements.",
+    "arrayMaxSize": "The list must contain at most {max} elements.",
+    "arrayUnique": "The list must not contain duplicate elements.",
+    "object": "Each element must be an object."
   },
   "auth": {
     "invalidCredentials": "Invalid email or password.",

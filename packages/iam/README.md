@@ -33,6 +33,30 @@ npm exec nx -- run iam:integration
 Apply migrations and `scripts/sql/00-rls-bootstrap.sql` to that test database first.
 Unit tests run via `npm exec nx -- test iam`; HTTP contract tests run via `npm exec nx -- test api`.
 
+## Sales Channel System API keys (SS-473)
+
+External systems (ERP/POS/e-commerce) call SmartChain with an `X-Api-Key` header instead of a JWT.
+Mark such a route with `ApiKeyRoute(...scopes)`: it sets the metadata that makes the global
+`AuthGuard` skip JWT **and** attaches `ApiKeyGuard`, so a route cannot drop JWT without checking a
+key. Read the verified identity with `CurrentApiClient()`; the tenant always comes from the key.
+
+- **Format**: `sck_<16 hex prefix>_<43 base64url secret>` (`adapters/api-key-codec.ts`). Only the
+  prefix (unique) and a SHA-256 hash of the full key are stored in `tenant_api_keys`.
+- **Lookup**: `PrismaApiKeyRepository` sets transaction-local `app.api_key_prefix`; RLS policy
+  `api_key_prefix_lookup` (migration `20260924000000_api_key_prefix_lookup`) exposes only that
+  active, unrevoked, undeleted, unexpired row before the tenant is known.
+- **Errors**: malformed/unknown/revoked/expired key or wrong secret → generic 401
+  `AUTH.UNAUTHENTICATED`; suspended or deleted workspace → 403 `AUTH.ACCOUNT_SUSPENDED`; missing
+  scope → 403 `AUTH.FORBIDDEN`. Scopes live in `API_KEY_SCOPES` (currently `catalog:write`).
+- **Issuing keys**: there is no key-management UI in the SRS yet. For dev/demo run
+  `TENANT_SLUG=<slug> API_KEY_NAME="<name>" npx ts-node scripts/issue-api-key.ts` (optional
+  `API_KEY_SCOPES`, `API_KEY_EXPIRES_AT`); the raw key is printed once.
+- `last_used_at` is not updated yet.
+
+The repository integration spec (`prisma-api-key.repository.integration.spec.ts`) runs with the
+`iam:integration` target, which CI does not execute yet (see `.github/workflows/reusable-node-ci.yml`);
+run it locally against a `*_test` database with RLS bootstrapped.
+
 ## Workspace identity settings (SS-366)
 
 `GET /api/v1/iam/workspace` returns the authenticated tenant's display name and private logo object

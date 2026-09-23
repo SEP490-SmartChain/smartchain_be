@@ -47,7 +47,7 @@ function collectUsedKeys(root: string): Set<string> {
 
       const source = readFileSync(path, 'utf8');
       const patterns = [
-        /i18nMessage\(\s*'([^']+)'/g,
+        /i18n(?:Field)?Message\(\s*'([^']+)'/g,
         /messageKey:\s*'([^']+)'/g,
         /\[HttpStatus\.[A-Z_]+\]:\s*'([^']+)'/g,
       ];

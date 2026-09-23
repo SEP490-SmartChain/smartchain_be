@@ -8,6 +8,9 @@ import type {
   Product,
   ProductListFilter,
   ProductPage,
+  ProductSyncItem,
+  ProductSyncResult,
+  ProductSyncStatus,
 } from '../domain/product.types';
 import type { UpdateProductDto } from '../dto/update-product.dto';
 import { ProductRepository } from '../repositories/product.repository';
@@ -21,6 +24,25 @@ export class CatalogService {
     filter: ProductListFilter,
   ): Promise<ProductPage> {
     return this.products.list(tenantId, filter);
+  }
+
+  /**
+   * FE-23 Sync SKU Catalog: Sales Channel System upsert một lô SKU theo mã.
+   * ERP là nguồn dữ liệu gốc nên ghi sau thắng, không kiểm tra `updatedAt`.
+   */
+  async syncProducts(
+    tenantId: string,
+    items: readonly ProductSyncItem[],
+  ): Promise<ProductSyncResult> {
+    const outcomes = await this.products.syncBatch(tenantId, items);
+    const count = (status: ProductSyncStatus) =>
+      outcomes.filter((outcome) => outcome.status === status).length;
+    return {
+      created: count('CREATED'),
+      updated: count('UPDATED'),
+      unchanged: count('UNCHANGED'),
+      items: outcomes,
+    };
   }
 
   /**

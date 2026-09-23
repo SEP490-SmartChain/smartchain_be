@@ -42,7 +42,10 @@
     "length": "Trường này phải có độ dài từ $constraint1 đến $constraint2 ký tự.",
     "array": "Trường này phải là một danh sách.",
     "positive": "Giá trị phải lớn hơn 0.",
-    "arrayMinSize": "Danh sách phải có ít nhất {min} phần tử."
+    "arrayMinSize": "Danh sách phải có ít nhất {min} phần tử.",
+    "arrayMaxSize": "Danh sách chỉ được có tối đa {max} phần tử.",
+    "arrayUnique": "Danh sách không được chứa phần tử trùng nhau.",
+    "object": "Mỗi phần tử phải là một đối tượng."
   },
   "auth": {
     "invalidCredentials": "Email hoặc mật khẩu không chính xác.",
