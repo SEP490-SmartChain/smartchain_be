@@ -29,6 +29,23 @@ interface ClaimedOutboxEvent {
   readonly attempts: number;
 }
 
+class InvalidUserOutboxEventError extends Error {}
+
+function isProfileSnapshot(value: unknown): value is {
+  readonly fullName: string;
+  readonly phone: string | null;
+  readonly avatarUrl: string | null;
+} {
+  if (typeof value !== 'object' || value === null) return false;
+  const snapshot = value as Record<string, unknown>;
+  return (
+    typeof snapshot['fullName'] === 'string' &&
+    (typeof snapshot['phone'] === 'string' || snapshot['phone'] === null) &&
+    (typeof snapshot['avatarUrl'] === 'string' ||
+      snapshot['avatarUrl'] === null)
+  );
+}
+
 @Injectable()
 export class UserOutboxConsumerService
   implements OnApplicationBootstrap, OnApplicationShutdown
@@ -153,6 +170,8 @@ export class UserOutboxConsumerService
           await this.auditLog.record({
             tenantId: event.tenantId,
             userId: payload['actorUserId'] as string,
+            entityType: 'user',
+            entityId: event.aggregateId,
             action: 'IAM_STAFF_INVITED',
             before: {},
             after: {
@@ -168,6 +187,8 @@ export class UserOutboxConsumerService
           await this.auditLog.record({
             tenantId: event.tenantId,
             userId: payload['actorUserId'] as string,
+            entityType: 'user',
+            entityId: event.aggregateId,
             action:
               event.type === 'user.account_locked'
                 ? 'IAM_STAFF_LOCKED'
@@ -185,17 +206,20 @@ export class UserOutboxConsumerService
             profile.version !== USER_PROFILE_UPDATED_EVENT_VERSION ||
             typeof profile.actorUserId !== 'string' ||
             typeof profile.targetUserId !== 'string' ||
-            typeof profile.before !== 'object' ||
-            profile.before === null ||
-            typeof profile.after !== 'object' ||
-            profile.after === null ||
-            typeof profile.updatedAt !== 'string'
+            !isProfileSnapshot(profile.before) ||
+            !isProfileSnapshot(profile.after) ||
+            typeof profile.updatedAt !== 'string' ||
+            !Number.isFinite(Date.parse(profile.updatedAt))
           ) {
-            throw new Error('Invalid user.profile_updated event payload');
+            throw new InvalidUserOutboxEventError(
+              'Invalid user.profile_updated event payload',
+            );
           }
           await this.auditLog.record({
             tenantId: event.tenantId,
             userId: profile.actorUserId,
+            entityType: 'user',
+            entityId: profile.targetUserId,
             action: 'IAM_STAFF_PROFILE_UPDATED',
             before: {
               targetUserId: profile.targetUserId,
@@ -226,8 +250,16 @@ export class UserOutboxConsumerService
       } catch (err) {
         failed++;
         const nextAttempts = event.attempts + 1;
-        const isExhausted = nextAttempts >= 5;
-        const backoffMs = Math.min(1000 * Math.pow(2, nextAttempts), 60000);
+        const isNonRetryable = err instanceof InvalidUserOutboxEventError;
+        const isExhausted = isNonRetryable || nextAttempts >= 5;
+        const exponentialBackoffMs = Math.min(
+          1000 * Math.pow(2, nextAttempts),
+          60000,
+        );
+        const jitterMs = Math.floor(
+          Math.random() * Math.min(exponentialBackoffMs / 4, 1000),
+        );
+        const backoffMs = exponentialBackoffMs + jitterMs;
         const nextAvailableAt = new Date(Date.now() + backoffMs);
 
         this.logger.error({
@@ -236,6 +268,7 @@ export class UserOutboxConsumerService
           tenantId: event.tenantId,
           attempts: nextAttempts,
           isExhausted,
+          retryable: !isNonRetryable,
           error: err instanceof Error ? err.message : String(err),
         });
 

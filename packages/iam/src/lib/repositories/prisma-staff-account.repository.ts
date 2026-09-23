@@ -140,6 +140,16 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
     command: UpdateStaffProfileCommand,
   ): Promise<StaffAccount | null> {
     return this.db.withTenant(command.tenantId, async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id
+        FROM users
+        WHERE id = ${command.targetUserId}::uuid
+          AND tenant_id = ${command.tenantId}::uuid
+          AND deleted_at IS NULL
+        FOR UPDATE
+      `;
+      if (locked.length === 0) return null;
+
       const current = await tx.user.findFirst({
         where: {
           id: command.targetUserId,

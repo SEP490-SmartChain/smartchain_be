@@ -145,6 +145,8 @@ export class TenantOutboxConsumerService
         await this.auditLog.record({
           tenantId: event.tenantId,
           userId: payload.actorUserId,
+          entityType: 'tenant',
+          entityId: event.aggregateId,
           action: isSuspended ? 'TENANT_SUSPENDED' : 'TENANT_UNSUSPENDED',
           before: { status: payload.beforeStatus },
           after: {

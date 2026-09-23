@@ -1,6 +1,8 @@
 export interface AuditLogEntry {
   readonly tenantId: string;
   readonly userId: string;
+  readonly entityType: 'tenant' | 'user';
+  readonly entityId: string;
   readonly action:
     | 'TENANT_SUSPENDED'
     | 'TENANT_UNSUSPENDED'

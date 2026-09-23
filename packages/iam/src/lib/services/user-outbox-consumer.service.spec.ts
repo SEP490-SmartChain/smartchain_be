@@ -74,6 +74,8 @@ describe('UserOutboxConsumerService profile updates', () => {
     expect(h.auditLog.record).toHaveBeenCalledWith({
       tenantId: 'tenant-1',
       userId: 'actor-1',
+      entityType: 'user',
+      entityId: 'user-1',
       action: 'IAM_STAFF_PROFILE_UPDATED',
       before: { targetUserId: 'user-1', ...payload.before },
       after: {
@@ -135,6 +137,32 @@ describe('UserOutboxConsumerService profile updates', () => {
         attempts: 5,
         status: 'FAILED',
         lastError: 'Still unavailable',
+        availableAt: expect.any(Date),
+      },
+    });
+  });
+
+  it('fails an invalid profile event immediately without retrying', async () => {
+    const h = harness({
+      ...claimedRow,
+      payload: {
+        ...payload,
+        before: { ...payload.before, phone: 123 },
+      } as unknown as UserProfileUpdatedEventV1,
+    });
+
+    await expect(h.service.processPendingEvents(10)).resolves.toEqual({
+      processed: 1,
+      succeeded: 0,
+      failed: 1,
+    });
+    expect(h.auditLog.record).not.toHaveBeenCalled();
+    expect(h.tx.outboxEvent.update).toHaveBeenCalledWith({
+      where: { id: 'profile-event-1' },
+      data: {
+        attempts: 1,
+        status: 'FAILED',
+        lastError: 'Invalid user.profile_updated event payload',
         availableAt: expect.any(Date),
       },
     });

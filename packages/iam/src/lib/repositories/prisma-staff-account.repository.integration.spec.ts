@@ -234,6 +234,71 @@ describe('PrismaStaffAccountRepository (Integration)', () => {
       });
     });
 
+    it('serializes concurrent updates so each audit snapshot contains only its own change', async () => {
+      const tenantId = randomUUID();
+      const userId = randomUUID();
+      const actorId = randomUUID();
+
+      await ownerDb.tenant.create({
+        data: {
+          id: tenantId,
+          slug: `concurrent-${randomUUID().slice(0, 6)}`,
+          name: 'Concurrent Profile Tenant',
+          status: 'ACTIVE',
+        },
+      });
+      await ownerDb.user.create({
+        data: {
+          id: userId,
+          tenantId,
+          email: `concurrent-${randomUUID()}@example.com`,
+          fullName: 'Original Name',
+          phone: '0900000000',
+          passwordHash: 'hash',
+          status: 'ACTIVE',
+        },
+      });
+
+      await Promise.all([
+        repository.updateProfile({
+          tenantId,
+          actorUserId: actorId,
+          targetUserId: userId,
+          fullName: 'Concurrent Name',
+          updatedAt: new Date(),
+        }),
+        repository.updateProfile({
+          tenantId,
+          actorUserId: actorId,
+          targetUserId: userId,
+          phone: '0911111111',
+          updatedAt: new Date(),
+        }),
+      ]);
+
+      const events = await ownerDb.outboxEvent.findMany({
+        where: {
+          tenantId,
+          aggregateId: userId,
+          type: 'user.profile_updated',
+        },
+      });
+      expect(events).toHaveLength(2);
+
+      const changedFields = events.map((event) => {
+        const payload = event.payload as {
+          before: Record<string, unknown>;
+          after: Record<string, unknown>;
+        };
+        return Object.keys(payload.before).filter(
+          (field) => payload.before[field] !== payload.after[field],
+        );
+      });
+      expect(changedFields).toEqual(
+        expect.arrayContaining([['fullName'], ['phone']]),
+      );
+    });
+
     it('isolates profile updates across tenants under FORCE RLS', async () => {
       const tenantA = randomUUID();
       const tenantB = randomUUID();
