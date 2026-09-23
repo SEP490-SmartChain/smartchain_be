@@ -65,6 +65,8 @@ jobs:
       AUTH_TEST_APP_URL: postgresql://smartchain_app:smartchain_app@localhost:5432/smartchain_test
       CATALOG_TEST_OWNER_URL: postgresql://smartchain:smartchain@localhost:5432/smartchain_test
       CATALOG_TEST_APP_URL: postgresql://smartchain_app:smartchain_app@localhost:5432/smartchain_test
+      INVENTORY_TEST_OWNER_URL: postgresql://smartchain:smartchain@localhost:5432/smartchain_test
+      INVENTORY_TEST_APP_URL: postgresql://smartchain_app:smartchain_app@localhost:5432/smartchain_test
       CI: 'true'
       NODE_OPTIONS: --max-old-space-size=2560
       NX_DAEMON: 'false'
@@ -202,7 +204,7 @@ jobs:
       # duy nhất chứng minh RLS thật trên PostgreSQL — không nên bỏ qua chỉ vì
       # package không "affected".
       #
-      # CHỈ giới hạn ở `catalog` — `iam` cũng khai báo target này nhưng khi chạy
+      # CHỈ giới hạn ở `catalog` và `inventory` — `iam` cũng khai báo target này nhưng khi chạy
       # thật lần đầu (verify thủ công trước PR này) phát hiện: (1)
       # prisma-auth.repository.integration.spec.ts không compile được (mock
       # thiếu `isTenantBlacklisted` so với `TokenBlacklist` port hiện tại), và
@@ -213,7 +215,7 @@ jobs:
       # không thuộc phạm vi PR này. Bật `iam` vào target này sẽ chặn CI của mọi
       # PR khác cho tới khi hai vấn đề đó được xử lý riêng.
       - name: RLS integration tests (real PostgreSQL)
-        run: npx nx run-many -t integration --projects=catalog --parallel=1
+        run: npx nx run-many -t integration --projects=catalog,inventory --parallel=1
 
       - name: API E2E (affected)
         if: inputs.affected-only
