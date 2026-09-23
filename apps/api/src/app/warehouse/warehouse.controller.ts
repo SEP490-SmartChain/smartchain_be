@@ -18,7 +18,6 @@ import {
 } from '@nestjs/swagger';
 
 import { CurrentUser, RequireRoles, type AuthPrincipal } from '@smartchain/iam';
-import { ApplicationError } from '@smartchain/shared';
 import {
   CreateWarehouseDto,
   SetWarehouseStatusDto,
@@ -31,6 +30,7 @@ import {
   type WarehouseStatus,
 } from '@smartchain/catalog';
 
+import { requireTenantId } from '../common/http/require-tenant-id';
 import {
   ApiCreatedEnvelope,
   ApiErrorEnvelope,
@@ -66,18 +66,6 @@ class WarehouseResponseDto implements Warehouse {
 @ApiErrorEnvelope(403, 'Tenant Admin access is required')
 @Controller('v1/warehouses')
 export class WarehouseController {
-  private getTenantId(actor: AuthPrincipal): string {
-    if (actor.tenantId === null) {
-      throw new ApplicationError({
-        category: 'AUTHORIZATION',
-        code: 'AUTH.FORBIDDEN',
-        message: 'A tenant workspace is required.',
-        messageKey: 'common.forbidden',
-      });
-    }
-    return actor.tenantId;
-  }
-
   constructor(private readonly warehouseService: WarehouseService) {}
 
   @Post()
@@ -90,7 +78,7 @@ export class WarehouseController {
     @CurrentUser() actor: AuthPrincipal,
     @Body() dto: CreateWarehouseDto,
   ): Promise<Warehouse> {
-    return this.warehouseService.create(this.getTenantId(actor), dto);
+    return this.warehouseService.create(requireTenantId(actor), dto);
   }
 
   /**
@@ -108,7 +96,7 @@ export class WarehouseController {
     @CurrentUser() actor: AuthPrincipal,
     @Query() query: WarehouseListQueryDto,
   ): Promise<WarehousePage> {
-    return this.warehouseService.list(this.getTenantId(actor), query);
+    return this.warehouseService.list(requireTenantId(actor), query);
   }
 
   @Patch(':id')
@@ -124,7 +112,7 @@ export class WarehouseController {
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Body() dto: UpdateWarehouseDto,
   ): Promise<Warehouse> {
-    return this.warehouseService.update(this.getTenantId(actor), id, dto);
+    return this.warehouseService.update(requireTenantId(actor), id, dto);
   }
 
   @Patch(':id/status')
@@ -140,6 +128,6 @@ export class WarehouseController {
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Body() dto: SetWarehouseStatusDto,
   ): Promise<Warehouse> {
-    return this.warehouseService.setStatus(this.getTenantId(actor), id, dto);
+    return this.warehouseService.setStatus(requireTenantId(actor), id, dto);
   }
 }

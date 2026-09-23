@@ -24,8 +24,8 @@ import {
   type ProductPage,
 } from '@smartchain/catalog';
 import { CurrentUser, RequireRoles, type AuthPrincipal } from '@smartchain/iam';
-import { ApplicationError } from '@smartchain/shared';
 
+import { requireTenantId } from '../common/http/require-tenant-id';
 import {
   ApiErrorEnvelope,
   ApiOkEnvelope,
@@ -44,23 +44,6 @@ class ProductDto implements Product {
   @ApiProperty() isActive!: boolean;
   @ApiProperty({ format: 'date-time' }) createdAt!: Date;
   @ApiProperty({ format: 'date-time' }) updatedAt!: Date;
-}
-
-/**
- * Chỉ TENANT_ADMIN/DISPATCHER mới qua được `@RequireRoles` bên dưới, và hai
- * role workspace này luôn gắn với một tenant — nhánh `null` không thể xảy ra
- * trong thực tế, nhưng vẫn kiểm tra tường minh thay vì ép kiểu `as string`.
- */
-function requireTenantId(actor: AuthPrincipal): string {
-  if (actor.tenantId === null) {
-    throw new ApplicationError({
-      category: 'AUTHORIZATION',
-      code: 'AUTH.FORBIDDEN',
-      message: 'A tenant workspace is required.',
-      messageKey: 'common.forbidden',
-    });
-  }
-  return actor.tenantId;
 }
 
 @ApiTags('catalog')
