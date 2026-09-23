@@ -84,16 +84,6 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
-      # The persistent self-hosted runner can retain package caches across jobs.
-      # Remove only reproducible caches so Trivy has room to unpack its database.
-      - name: Reclaim disposable runner cache
-        shell: bash
-        run: |
-          rm -rf \
-            "${HOME}/.npm/_cacache" \
-            "${HOME}/.cache/pip" \
-            "${HOME}/.cache/trivy" \
-            "${GITHUB_WORKSPACE}/.cache/trivy"
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
