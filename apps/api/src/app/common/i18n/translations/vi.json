@@ -106,7 +106,10 @@
     "staffEmailAlreadyExists": "Email này đã tồn tại trong workspace.",
     "staffQuotaExceeded": "Đã đạt giới hạn số lượng nhân viên (50) cho workspace này.",
     "invitationInvalid": "Lời mời không hợp lệ, đã hết hạn hoặc đã được sử dụng.",
-    "permissionNotInAllowlist": "Quyền hạn được yêu cầu không nằm trong danh sách được phép cho role này."
+    "permissionNotInAllowlist": "Quyền hạn được yêu cầu không nằm trong danh sách được phép cho role này.",
+    "workspaceLogoInvalid": "Logo phải là tệp đã tải lên thuộc workspace này.",
+    "workspaceNotFound": "Không tìm thấy workspace.",
+    "avatarReferenceInvalid": "Ảnh đại diện phải là URL HTTPS hoặc ảnh đã tải lên cho người dùng này."
   },
   "upload": {
     "tenantRequired": "Bạn cần thuộc một workspace để tải tệp lên.",
@@ -115,7 +118,8 @@
     "invalidSize": "Dung lượng tệp nằm ngoài giới hạn của mục đích tải lên này.",
     "storageUnavailable": "Kho lưu trữ tạm thời không khả dụng. Vui lòng thử lại.",
     "presignRateLimited": "Bạn đã yêu cầu quá nhiều URL tải lên. Vui lòng thử lại sau.",
-    "rateLimiterUnavailable": "Tạm thời chưa thể cấp URL tải lên. Vui lòng thử lại."
+    "rateLimiterUnavailable": "Tạm thời chưa thể cấp URL tải lên. Vui lòng thử lại.",
+    "objectForbidden": "Đối tượng được yêu cầu không thuộc workspace này."
   },
   "warehouse": {
     "notFound": "Không tìm thấy kho hàng trong workspace này.",

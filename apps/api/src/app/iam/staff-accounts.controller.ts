@@ -8,6 +8,8 @@ import {
   ParseUUIDPipe,
   Patch,
   Query,
+  type ArgumentMetadata,
+  type PipeTransform,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -27,6 +29,7 @@ import {
   RequireRoles,
   StaffAccountListQueryDto,
   StaffAccountService,
+  UpdateStaffProfileDto,
   type AuthPrincipal,
   type AuthRole,
   type StaffAccount,
@@ -46,7 +49,11 @@ class StaffAccountDto implements StaffAccount {
   @ApiProperty() fullName!: string;
   @ApiProperty({ format: 'email' }) email!: string;
   @ApiProperty({ nullable: true }) phone!: string | null;
-  @ApiProperty({ format: 'uri', nullable: true }) avatarUrl!: string | null;
+  @ApiProperty({
+    description: 'HTTPS avatar URL or private object-storage key',
+    nullable: true,
+  })
+  avatarUrl!: string | null;
   @ApiProperty({
     type: [String],
     enum: ['TENANT_ADMIN', 'DISPATCHER', 'ACCOUNTANT'],
@@ -71,6 +78,15 @@ class AcceptInvitationDto {
     message: i18nMessage('auth.passwordComplexity'),
   })
   newPassword!: string;
+}
+
+class ParseUserIdOrMePipe implements PipeTransform<string, Promise<string>> {
+  private readonly uuidPipe = new ParseUUIDPipe({ version: '4' });
+
+  async transform(value: string, metadata: ArgumentMetadata): Promise<string> {
+    if (value === 'me') return value;
+    return this.uuidPipe.transform(value, metadata);
+  }
 }
 
 @ApiTags('identity-access')
@@ -124,6 +140,30 @@ export class StaffAccountsController {
     @Body() input: ChangeStaffAccountStatusDto,
   ): Promise<StaffAccount> {
     return this.staffAccounts.changeStatus(actor, userId, input.status);
+  }
+
+  @Patch(':userId')
+  @RequireRoles('TENANT_ADMIN', 'DISPATCHER', 'ACCOUNTANT')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Update staff profile information (fullName, phone, avatarUrl)',
+  })
+  @ApiParam({
+    name: 'userId',
+    description: 'Staff member user ID (UUID v4) or "me" for current user',
+  })
+  @ApiOkEnvelope(StaffAccountDto, {
+    description: 'Staff profile updated successfully',
+  })
+  @ApiErrorEnvelope(400, 'Invalid user ID or request payload')
+  @ApiErrorEnvelope(403, 'Non-admin cannot edit another staff member profile')
+  @ApiErrorEnvelope(404, 'Staff account does not exist in this workspace')
+  updateProfile(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('userId', new ParseUserIdOrMePipe()) userId: string,
+    @Body() input: UpdateStaffProfileDto,
+  ): Promise<StaffAccount> {
+    return this.staffAccounts.updateProfile(actor, userId, input);
   }
 
   /**

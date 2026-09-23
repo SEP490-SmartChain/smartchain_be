@@ -48,6 +48,7 @@ const current: Prisma.UserGetPayload<{
 
 function harness() {
   const tx = {
+    $queryRaw: jest.fn().mockResolvedValue([{ id: targetUserId }]),
     user: {
       findFirst: jest.fn().mockResolvedValue(current),
       findMany: jest.fn(),
@@ -158,5 +159,112 @@ describe('PrismaStaffAccountRepository.changeStatus', () => {
     expect(h.tx.user.update).not.toHaveBeenCalled();
     expect(h.tx.refreshToken.updateMany).not.toHaveBeenCalled();
     expect(h.tx.outboxEvent.create).not.toHaveBeenCalled();
+  });
+
+  describe('updateProfile', () => {
+    it('updates fullName, phone, and avatarUrl and emits profile_updated event', async () => {
+      const h = harness();
+      h.tx.user.findFirst.mockResolvedValue(current);
+      const updatedUser = {
+        ...current,
+        fullName: 'New Name',
+        phone: '0912345678',
+        avatarUrl: 'https://cdn.example.test/new.png',
+      };
+      h.tx.user.update.mockResolvedValue(updatedUser);
+
+      const result = await h.repository.updateProfile({
+        tenantId,
+        actorUserId,
+        targetUserId,
+        fullName: 'New Name',
+        phone: '0912345678',
+        avatarUrl: 'https://cdn.example.test/new.png',
+        updatedAt: changedAt,
+      });
+
+      expect(result).toMatchObject({
+        userId: targetUserId,
+        fullName: 'New Name',
+        phone: '0912345678',
+        avatarUrl: 'https://cdn.example.test/new.png',
+      });
+      expect(h.tx.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(h.tx.user.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: targetUserId },
+          data: {
+            fullName: 'New Name',
+            phone: '0912345678',
+            avatarUrl: 'https://cdn.example.test/new.png',
+          },
+        }),
+      );
+      expect(h.tx.outboxEvent.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          tenantId,
+          aggregateType: 'user',
+          aggregateId: targetUserId,
+          type: 'user.profile_updated',
+          payload: {
+            version: '1.0',
+            actorUserId,
+            targetUserId,
+            before: {
+              fullName: current.fullName,
+              phone: current.phone,
+              avatarUrl: current.avatarUrl,
+            },
+            after: {
+              fullName: 'New Name',
+              phone: '0912345678',
+              avatarUrl: 'https://cdn.example.test/new.png',
+            },
+            updatedAt: changedAt.toISOString(),
+          },
+        }),
+      });
+    });
+
+    it('returns current staff account without updating when no attributes changed', async () => {
+      const h = harness();
+      h.tx.user.findFirst.mockResolvedValue(current);
+
+      const result = await h.repository.updateProfile({
+        tenantId,
+        actorUserId,
+        targetUserId,
+        fullName: current.fullName,
+        phone: current.phone,
+        avatarUrl: current.avatarUrl,
+        updatedAt: changedAt,
+      });
+
+      expect(result).toMatchObject({
+        userId: targetUserId,
+        fullName: current.fullName,
+      });
+      expect(h.tx.user.update).not.toHaveBeenCalled();
+      expect(h.tx.outboxEvent.create).not.toHaveBeenCalled();
+    });
+
+    it('returns null without reading or writing when the target row cannot be locked', async () => {
+      const h = harness();
+      h.tx.$queryRaw.mockResolvedValue([]);
+
+      await expect(
+        h.repository.updateProfile({
+          tenantId,
+          actorUserId,
+          targetUserId,
+          fullName: 'New Name',
+          updatedAt: changedAt,
+        }),
+      ).resolves.toBeNull();
+
+      expect(h.tx.user.findFirst).not.toHaveBeenCalled();
+      expect(h.tx.user.update).not.toHaveBeenCalled();
+      expect(h.tx.outboxEvent.create).not.toHaveBeenCalled();
+    });
   });
 });

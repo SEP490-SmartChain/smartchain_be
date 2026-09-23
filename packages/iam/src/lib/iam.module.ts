@@ -36,7 +36,9 @@ import { PasswordResetRepository } from './repositories/password-reset.repositor
 import { PrismaAuthRepository } from './repositories/prisma-auth.repository';
 import { PrismaPasswordResetRepository } from './repositories/prisma-password-reset.repository';
 import { PrismaStaffAccountRepository } from './repositories/prisma-staff-account.repository';
+import { PrismaWorkspaceSettingsRepository } from './repositories/prisma-workspace-settings.repository';
 import { StaffAccountRepository } from './repositories/staff-account.repository';
+import { WorkspaceSettingsRepository } from './repositories/workspace-settings.repository';
 import { TenantManagementRepository } from './repositories/tenant-management.repository';
 import { EmailVerificationService } from './services/email-verification.service';
 import { IamService } from './services/iam.service';
@@ -45,6 +47,7 @@ import { PasswordResetRequestService } from './services/password-reset-request.s
 import { RegistrationService } from './services/registration.service';
 import { StaffAccountService } from './services/staff-account.service';
 import { TenantManagementService } from './services/tenant-management.service';
+import { WorkspaceSettingsService } from './services/workspace-settings.service';
 
 @Module({
   imports: [
@@ -61,6 +64,7 @@ import { TenantManagementService } from './services/tenant-management.service';
     SmtpEmailTransport,
     IamService,
     StaffAccountService,
+    WorkspaceSettingsService,
     RegistrationService,
     EmailVerificationService,
     PasswordResetRequestService,
@@ -80,6 +84,10 @@ import { TenantManagementService } from './services/tenant-management.service';
     {
       provide: StaffAccountRepository,
       useClass: PrismaStaffAccountRepository,
+    },
+    {
+      provide: WorkspaceSettingsRepository,
+      useClass: PrismaWorkspaceSettingsRepository,
     },
     { provide: OtpStore, useClass: RedisOtpStore },
     { provide: TokenBlacklist, useClass: RedisTokenBlacklist },
@@ -115,6 +123,7 @@ import { TenantManagementService } from './services/tenant-management.service';
     SmtpEmailTransport,
     IamService,
     StaffAccountService,
+    WorkspaceSettingsService,
     RegistrationService,
     EmailVerificationService,
     PasswordResetRequestService,

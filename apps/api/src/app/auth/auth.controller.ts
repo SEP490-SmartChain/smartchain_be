@@ -38,7 +38,11 @@ class AuthUserDto implements AuthProfile {
   @ApiProperty() email!: string;
   @ApiProperty() fullName!: string;
   @ApiProperty({ nullable: true }) phone!: string | null;
-  @ApiProperty({ format: 'uri', nullable: true }) avatarUrl!: string | null;
+  @ApiProperty({
+    description: 'HTTPS avatar URL or private object-storage key',
+    nullable: true,
+  })
+  avatarUrl!: string | null;
   @ApiProperty({ type: [String] }) roles!: AuthProfile['roles'];
   @ApiProperty({ type: [String] }) permissions!: readonly string[];
 }

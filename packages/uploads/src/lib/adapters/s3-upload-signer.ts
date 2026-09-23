@@ -1,6 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 
-import { PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
+import {
+  GetObjectCommand,
+  PutObjectCommand,
+  type S3Client,
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 import {
@@ -10,6 +14,7 @@ import {
 } from '../config/s3-upload.config';
 import {
   UploadSigner,
+  type SignedDownload,
   type SignedUpload,
   type SignUploadInput,
 } from '../ports/upload-signer.port';
@@ -34,5 +39,14 @@ export class S3UploadSigner extends UploadSigner {
     });
 
     return { uploadUrl, expiresInSeconds: this.config.expiresInSeconds };
+  }
+
+  override async signDownload(objectKey: string): Promise<SignedDownload> {
+    const downloadUrl = await getSignedUrl(
+      this.client,
+      new GetObjectCommand({ Bucket: this.config.bucket, Key: objectKey }),
+      { expiresIn: this.config.expiresInSeconds },
+    );
+    return { downloadUrl, expiresInSeconds: this.config.expiresInSeconds };
   }
 }

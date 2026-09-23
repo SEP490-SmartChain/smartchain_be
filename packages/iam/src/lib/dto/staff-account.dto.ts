@@ -3,13 +3,16 @@ import { Transform } from 'class-transformer';
 import {
   IsEmail,
   IsEnum,
+  IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
-  Length,
+  MinLength,
   MaxLength,
   IsArray,
   ArrayMinSize,
+  Matches,
+  ValidateIf,
 } from 'class-validator';
 
 import { CursorPaginationQueryDto, i18nMessage } from '@smartchain/shared';
@@ -79,8 +82,11 @@ export class CreateStaffAccountDto {
 
   @ApiProperty({ minLength: 2, maxLength: 100 })
   @IsString({ message: i18nMessage('validation.string') })
-  @Length(2, 100, {
+  @MinLength(2, {
     message: i18nMessage('validation.minLength', { min: 2 }),
+  })
+  @MaxLength(100, {
+    message: i18nMessage('validation.maxLength', { max: 100 }),
   })
   fullName!: string;
 
@@ -99,4 +105,59 @@ export class CreateStaffAccountDto {
   })
   @IsString({ each: true, message: i18nMessage('validation.string') })
   permissionScopes!: string[];
+}
+
+export class UpdateStaffProfileDto {
+  @ApiPropertyOptional({
+    description: 'Full name of the staff member',
+    minLength: 2,
+    maxLength: 100,
+    example: 'Nguyen Van A',
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @IsString({ message: i18nMessage('validation.string') })
+  @MinLength(2, {
+    message: i18nMessage('validation.minLength', { min: 2 }),
+  })
+  @MaxLength(100, {
+    message: i18nMessage('validation.maxLength', { max: 100 }),
+  })
+  fullName?: string;
+
+  @ApiPropertyOptional({
+    description: 'Phone number in Vietnam format, or null to clear',
+    example: '0901234567',
+    maxLength: 10,
+    nullable: true,
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @ValidateIf((_, value) => value !== null && value !== undefined)
+  @IsString({ message: i18nMessage('validation.string') })
+  @Matches(/^0[0-9]{9}$/, {
+    message: i18nMessage('auth.phoneFormat'),
+  })
+  phone?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Avatar URL or S3 object key, or null to clear',
+    example: 'https://cdn.example.test/avatars/avatar.webp',
+    nullable: true,
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @ValidateIf((_, value) => value !== null && value !== undefined)
+  @IsString({ message: i18nMessage('validation.string') })
+  @IsNotEmpty({ message: i18nMessage('validation.notEmpty') })
+  @MaxLength(2048, {
+    message: i18nMessage('validation.maxLength', { max: 2048 }),
+  })
+  avatarUrl?: string | null;
 }

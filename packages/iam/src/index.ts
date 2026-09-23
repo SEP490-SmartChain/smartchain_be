@@ -18,6 +18,9 @@ export * from './lib/dto/login.dto';
 export * from './lib/dto/register.dto';
 export * from './lib/dto/staff-account.dto';
 export * from './lib/domain/staff-account.types';
+export * from './lib/domain/workspace-settings.types';
+export * from './lib/dto/workspace-settings.dto';
+export * from './lib/services/workspace-settings.service';
 
 // Password Reset Request (SS-346) public contract
 export * from './lib/dto/request-password-reset.dto';

@@ -1,4 +1,8 @@
-export const UPLOAD_PURPOSES = ['AVATAR', 'RECONCILIATION'] as const;
+export const UPLOAD_PURPOSES = [
+  'AVATAR',
+  'WORKSPACE_LOGO',
+  'RECONCILIATION',
+] as const;
 export type UploadPurpose = (typeof UPLOAD_PURPOSES)[number];
 
 export const UPLOAD_CONTENT_TYPES = [
@@ -12,6 +16,7 @@ export const UPLOAD_CONTENT_TYPES = [
 export type UploadContentType = (typeof UPLOAD_CONTENT_TYPES)[number];
 
 export const AVATAR_UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
+export const WORKSPACE_LOGO_UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
 export const RECONCILIATION_UPLOAD_MAX_BYTES = 50 * 1024 * 1024;
 export const UPLOAD_MAX_BYTES = RECONCILIATION_UPLOAD_MAX_BYTES;
 
@@ -31,4 +36,25 @@ export interface UploadResult {
   readonly objectKey: string;
   readonly expiresInSeconds: number;
   readonly headers: Readonly<Record<'Content-Type', string>>;
+}
+
+export interface CreateWorkspaceLogoDownloadCommand {
+  readonly tenantId: string | null;
+  readonly actorRoles: readonly string[];
+  readonly objectKey: string;
+}
+
+export interface WorkspaceLogoDownloadResult {
+  readonly downloadUrl: string;
+  readonly expiresInSeconds: number;
+}
+
+export interface CreateAvatarDownloadCommand {
+  readonly tenantId: string | null;
+  readonly objectKey: string;
+}
+
+export interface AvatarDownloadResult {
+  readonly downloadUrl: string;
+  readonly expiresInSeconds: number;
 }

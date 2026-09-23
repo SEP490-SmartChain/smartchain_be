@@ -12,6 +12,7 @@ import {
 } from '../ports/upload-rate-limiter.port';
 import {
   UploadSigner,
+  type SignedDownload,
   type SignedUpload,
   type SignUploadInput,
 } from '../ports/upload-signer.port';
@@ -19,6 +20,7 @@ import { UploadService } from './upload.service';
 
 class StubUploadSigner extends UploadSigner {
   override signUpload = jest.fn<Promise<SignedUpload>, [SignUploadInput]>();
+  override signDownload = jest.fn<Promise<SignedDownload>, [string]>();
 }
 
 class StubUploadRateLimiter extends UploadRateLimiter {
@@ -47,6 +49,14 @@ const reconciliationCommand = {
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' as const,
 };
 
+const workspaceLogoCommand = {
+  ...avatarCommand,
+  actorRoles: ['TENANT_ADMIN'],
+  purpose: 'WORKSPACE_LOGO' as const,
+  fileName: 'workspace-logo.png',
+  contentType: 'image/png' as const,
+};
+
 describe('UploadService.createUploadUrl', () => {
   let signer: StubUploadSigner;
   let rateLimiter: StubUploadRateLimiter;
@@ -56,6 +66,10 @@ describe('UploadService.createUploadUrl', () => {
     signer = new StubUploadSigner();
     signer.signUpload.mockResolvedValue({
       uploadUrl: 'http://localhost:9000/bucket/signed',
+      expiresInSeconds: 900,
+    });
+    signer.signDownload.mockResolvedValue({
+      downloadUrl: 'http://localhost:9000/bucket/logo?signature=test',
       expiresInSeconds: 900,
     });
     rateLimiter = new StubUploadRateLimiter();
@@ -93,6 +107,56 @@ describe('UploadService.createUploadUrl', () => {
       code: 'UPLOAD.PURPOSE_FORBIDDEN',
       category: 'AUTHORIZATION',
     });
+  });
+
+  it('keeps workspace logo uploads tenant-scoped and Tenant Admin only', async () => {
+    const result = await service.createUploadUrl(workspaceLogoCommand);
+
+    expect(result.objectKey).toMatch(
+      /^tenants\/00000000-0000-4000-8000-000000000001\/workspace\/logo\/[0-9a-f-]+-workspace-logo\.png$/,
+    );
+    await expect(
+      service.createUploadUrl({
+        ...workspaceLogoCommand,
+        actorRoles: ['DISPATCHER'],
+      }),
+    ).rejects.toMatchObject({ code: 'UPLOAD.PURPOSE_FORBIDDEN' });
+    await expect(
+      service.createUploadUrl({
+        ...workspaceLogoCommand,
+        actorRoles: ['ACCOUNTANT'],
+      }),
+    ).rejects.toMatchObject({ code: 'UPLOAD.PURPOSE_FORBIDDEN' });
+  });
+
+  it('signs reads only for a logo owned by the current tenant', async () => {
+    const objectKey = `tenants/${workspaceLogoCommand.tenantId}/workspace/logo/logo.png`;
+
+    await expect(
+      service.createWorkspaceLogoDownloadUrl({
+        tenantId: workspaceLogoCommand.tenantId,
+        actorRoles: ['TENANT_ADMIN'],
+        objectKey,
+      }),
+    ).resolves.toMatchObject({ expiresInSeconds: 900 });
+    expect(signer.signDownload).toHaveBeenCalledWith(objectKey);
+
+    await expect(
+      service.createWorkspaceLogoDownloadUrl({
+        tenantId: workspaceLogoCommand.tenantId,
+        actorRoles: ['TENANT_ADMIN'],
+        objectKey:
+          'tenants/00000000-0000-4000-8000-000000000099/workspace/logo/logo.png',
+      }),
+    ).rejects.toMatchObject({ code: 'UPLOAD.OBJECT_FORBIDDEN' });
+
+    await expect(
+      service.createWorkspaceLogoDownloadUrl({
+        tenantId: workspaceLogoCommand.tenantId,
+        actorRoles: ['ACCOUNTANT'],
+        objectKey,
+      }),
+    ).rejects.toMatchObject({ code: 'UPLOAD.PURPOSE_FORBIDDEN' });
   });
 
   it('rejects a platform identity without a tenant before signing', async () => {
@@ -161,5 +225,47 @@ describe('UploadService.createUploadUrl', () => {
       category: 'DEPENDENCY_UNAVAILABLE',
       retryable: true,
     });
+  });
+});
+
+describe('UploadService.createAvatarDownloadUrl', () => {
+  it('signs only avatar objects belonging to the authenticated tenant', async () => {
+    const signer = new StubUploadSigner();
+    signer.signDownload.mockResolvedValue({
+      downloadUrl: 'http://localhost:9000/private-avatar?signature=test',
+      expiresInSeconds: 900,
+    });
+    const service = new UploadService(signer, new StubUploadRateLimiter());
+    const objectKey =
+      'tenants/00000000-0000-4000-8000-000000000001/users/user-1/avatars/avatar.webp';
+
+    await expect(
+      service.createAvatarDownloadUrl({
+        tenantId: '00000000-0000-4000-8000-000000000001',
+        objectKey,
+      }),
+    ).resolves.toMatchObject({ expiresInSeconds: 900 });
+    expect(signer.signDownload).toHaveBeenCalledWith(objectKey);
+
+    await expect(
+      service.createAvatarDownloadUrl({
+        tenantId: '00000000-0000-4000-8000-000000000009',
+        objectKey,
+      }),
+    ).rejects.toMatchObject({ code: 'UPLOAD.OBJECT_FORBIDDEN' });
+  });
+
+  it('maps signer failures to the stable storage error', async () => {
+    const signer = new StubUploadSigner();
+    signer.signDownload.mockRejectedValue(new Error('S3 unavailable'));
+    const service = new UploadService(signer, new StubUploadRateLimiter());
+
+    await expect(
+      service.createAvatarDownloadUrl({
+        tenantId: '00000000-0000-4000-8000-000000000001',
+        objectKey:
+          'tenants/00000000-0000-4000-8000-000000000001/users/user-1/avatars/avatar.webp',
+      }),
+    ).rejects.toMatchObject({ code: 'UPLOAD.STORAGE_UNAVAILABLE' });
   });
 });

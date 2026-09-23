@@ -18,6 +18,15 @@ export function uploadPurposeForbidden(): ApplicationError {
   });
 }
 
+export function uploadObjectForbidden(): ApplicationError {
+  return new ApplicationError({
+    category: 'AUTHORIZATION',
+    code: 'UPLOAD.OBJECT_FORBIDDEN',
+    message: 'The requested object does not belong to this workspace.',
+    messageKey: 'upload.objectForbidden',
+  });
+}
+
 export function unsupportedUploadType(): ApplicationError {
   return new ApplicationError({
     category: 'VALIDATION',
