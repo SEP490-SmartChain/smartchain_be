@@ -47,7 +47,6 @@ export class S3UploadSigner extends UploadSigner {
       new GetObjectCommand({ Bucket: this.config.bucket, Key: objectKey }),
       { expiresIn: this.config.expiresInSeconds },
     );
-
     return { downloadUrl, expiresInSeconds: this.config.expiresInSeconds };
   }
 }

@@ -9,6 +9,7 @@ import {
   invalidUploadSize,
   tenantUploadRequired,
   unsupportedUploadType,
+  uploadObjectForbidden,
   uploadPurposeForbidden,
   uploadRateLimited,
   uploadStorageUnavailable,
@@ -18,10 +19,13 @@ import {
   type AvatarDownloadResult,
   type CreateAvatarDownloadCommand,
   type CreateUploadCommand,
+  type CreateWorkspaceLogoDownloadCommand,
   RECONCILIATION_UPLOAD_MAX_BYTES,
+  WORKSPACE_LOGO_UPLOAD_MAX_BYTES,
   type UploadContentType,
   type UploadPurpose,
   type UploadResult,
+  type WorkspaceLogoDownloadResult,
 } from '../domain/upload.types';
 import { UploadRateLimiter } from '../ports/upload-rate-limiter.port';
 import { UploadSigner } from '../ports/upload-signer.port';
@@ -36,6 +40,14 @@ interface UploadPolicy {
 const UPLOAD_POLICIES: Readonly<Record<UploadPurpose, UploadPolicy>> = {
   AVATAR: {
     maxBytes: AVATAR_UPLOAD_MAX_BYTES,
+    extensionsByContentType: {
+      'image/jpeg': ['.jpg', '.jpeg'],
+      'image/png': ['.png'],
+      'image/webp': ['.webp'],
+    },
+  },
+  WORKSPACE_LOGO: {
+    maxBytes: WORKSPACE_LOGO_UPLOAD_MAX_BYTES,
     extensionsByContentType: {
       'image/jpeg': ['.jpg', '.jpeg'],
       'image/png': ['.png'],
@@ -68,12 +80,15 @@ function safeFileName(fileName: string): string {
 }
 
 function assertPurposeAuthorized(command: CreateUploadCommand): void {
-  if (
-    command.purpose === 'RECONCILIATION' &&
-    !command.actorRoles.some((role) =>
-      ['TENANT_ADMIN', 'ACCOUNTANT'].includes(role),
-    )
-  ) {
+  const authorized =
+    command.purpose === 'AVATAR' ||
+    (command.purpose === 'WORKSPACE_LOGO' &&
+      command.actorRoles.includes('TENANT_ADMIN')) ||
+    (command.purpose === 'RECONCILIATION' &&
+      command.actorRoles.some((role) =>
+        ['TENANT_ADMIN', 'ACCOUNTANT'].includes(role),
+      ));
+  if (!authorized) {
     throw uploadPurposeForbidden();
   }
 }
@@ -85,7 +100,9 @@ function buildObjectKey(
   const prefix =
     command.purpose === 'AVATAR'
       ? ['tenants', command.tenantId, 'users', command.actorUserId, 'avatars']
-      : ['tenants', command.tenantId, 'reconciliation', 'uploads'];
+      : command.purpose === 'WORKSPACE_LOGO'
+        ? ['tenants', command.tenantId, 'workspace', 'logo']
+        : ['tenants', command.tenantId, 'reconciliation', 'uploads'];
 
   return [...prefix, `${randomUUID()}-${fileName}`].join('/');
 }
@@ -145,6 +162,29 @@ export class UploadService {
         expiresInSeconds: signed.expiresInSeconds,
         headers: { 'Content-Type': command.contentType },
       };
+    } catch (error) {
+      throw uploadStorageUnavailable(error);
+    }
+  }
+
+  async createWorkspaceLogoDownloadUrl(
+    command: CreateWorkspaceLogoDownloadCommand,
+  ): Promise<WorkspaceLogoDownloadResult> {
+    if (command.tenantId === null) throw tenantUploadRequired();
+    if (!command.actorRoles.includes('TENANT_ADMIN')) {
+      throw uploadPurposeForbidden();
+    }
+
+    const prefix = `tenants/${command.tenantId}/workspace/logo/`;
+    const fileName = command.objectKey.startsWith(prefix)
+      ? command.objectKey.slice(prefix.length)
+      : '';
+    if (fileName.length === 0 || fileName.includes('/')) {
+      throw uploadObjectForbidden();
+    }
+
+    try {
+      return await this.signer.signDownload(command.objectKey);
     } catch (error) {
       throw uploadStorageUnavailable(error);
     }

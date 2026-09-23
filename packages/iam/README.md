@@ -33,6 +33,15 @@ npm exec nx -- run iam:integration
 Apply migrations and `scripts/sql/00-rls-bootstrap.sql` to that test database first.
 Unit tests run via `npm exec nx -- test iam`; HTTP contract tests run via `npm exec nx -- test api`.
 
+## Workspace identity settings (SS-366)
+
+`GET /api/v1/iam/workspace` returns the authenticated tenant's display name and private logo object
+key. `PATCH /api/v1/iam/workspace` lets a Tenant Admin update either value; the display name is
+trimmed and limited to 3–150 characters, while the logo key must belong to
+`tenants/<tenantId>/workspace/logo/`. Persistence runs under `withTenant`, locks the tenant row and
+writes a versioned `tenant.workspace_updated` outbox event in the same transaction. The worker
+turns effective changes into an immutable `WORKSPACE_SETTINGS_UPDATED` audit record.
+
 ## Staff profile updates (SS-390)
 
 `PATCH /api/v1/iam/users/:userId` updates `fullName`, `phone`, or `avatarUrl`. Tenant Admins may

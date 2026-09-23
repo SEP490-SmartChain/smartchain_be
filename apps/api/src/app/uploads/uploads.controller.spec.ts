@@ -33,6 +33,7 @@ describe('UploadsController HTTP contract', () => {
   const iam = { authenticate: jest.fn() };
   const uploads = {
     createUploadUrl: jest.fn(),
+    createWorkspaceLogoDownloadUrl: jest.fn(),
     createAvatarDownloadUrl: jest.fn(),
   };
 
@@ -73,6 +74,10 @@ describe('UploadsController HTTP contract', () => {
         'tenants/00000000-0000-4000-8000-000000000002/users/00000000-0000-4000-8000-000000000001/avatars/file.webp',
       expiresInSeconds: 900,
       headers: { 'Content-Type': 'image/webp' },
+    });
+    uploads.createWorkspaceLogoDownloadUrl.mockResolvedValue({
+      downloadUrl: 'http://localhost:9000/bucket/logo?signature=test',
+      expiresInSeconds: 900,
     });
     uploads.createAvatarDownloadUrl.mockResolvedValue({
       downloadUrl: 'http://localhost:9000/bucket/avatar.webp?signature=test',
@@ -189,5 +194,36 @@ describe('UploadsController HTTP contract', () => {
         details: { retryAfter: 42 },
       },
     });
+  });
+
+  it('passes the authenticated tenant and roles when signing a workspace logo read', async () => {
+    const objectKey = `tenants/${user.tenantId}/workspace/logo/logo.webp`;
+    const response = await fetch(`${baseUrl}/v1/uploads/workspace-logo-url`, {
+      method: 'POST',
+      headers: { ...authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ objectKey }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      success: true,
+      data: { expiresInSeconds: 900 },
+    });
+    expect(uploads.createWorkspaceLogoDownloadUrl).toHaveBeenCalledWith({
+      tenantId: user.tenantId,
+      actorRoles: user.roles,
+      objectKey,
+    });
+  });
+
+  it('rejects an empty workspace logo object key before calling the service', async () => {
+    const response = await fetch(`${baseUrl}/v1/uploads/workspace-logo-url`, {
+      method: 'POST',
+      headers: { ...authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ objectKey: '' }),
+    });
+
+    expect(response.status).toBe(400);
+    expect(uploads.createWorkspaceLogoDownloadUrl).not.toHaveBeenCalled();
   });
 });

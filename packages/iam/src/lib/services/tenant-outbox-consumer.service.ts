@@ -7,6 +7,7 @@ import {
 import { PrismaService } from '@smartchain/db';
 
 import { TenantStatusChangedEventV1 } from '../domain/tenant-status-events';
+import type { WorkspaceUpdatedEventV1 } from '../domain/workspace-settings.types';
 import { AuditLogPort } from '../ports/audit-log.port';
 
 export interface OutboxProcessingSummary {
@@ -139,28 +140,56 @@ export class TenantOutboxConsumerService
 
     for (const event of events) {
       try {
-        const payload = (event.payload ?? {}) as TenantStatusChangedEventV1;
-        const isSuspended = event.type === 'tenant.suspended';
-
-        await this.auditLog.record({
-          tenantId: event.tenantId,
-          userId: payload.actorUserId,
-          entityType: 'tenant',
-          entityId: event.aggregateId,
-          action: isSuspended ? 'TENANT_SUSPENDED' : 'TENANT_UNSUSPENDED',
-          before: { status: payload.beforeStatus },
-          after: {
-            status: payload.afterStatus,
-            ...(isSuspended
-              ? {
-                  reason: payload.reason,
-                  internalNote: payload.internalNote ?? null,
-                }
-              : { restorationReason: payload.restorationReason }),
-          },
-          ip: payload.ip,
-          outboxEventId: event.id,
-        });
+        if (event.type === 'tenant.workspace_updated') {
+          const payload = (event.payload ?? {}) as WorkspaceUpdatedEventV1;
+          if (
+            payload.version !== '1.0' ||
+            typeof payload.actorUserId !== 'string' ||
+            typeof payload.before !== 'object' ||
+            payload.before === null ||
+            typeof payload.after !== 'object' ||
+            payload.after === null
+          ) {
+            throw new Error('Invalid tenant.workspace_updated event payload');
+          }
+          await this.auditLog.record({
+            tenantId: event.tenantId,
+            userId: payload.actorUserId,
+            entityType: 'tenant',
+            entityId: event.aggregateId,
+            action: 'WORKSPACE_SETTINGS_UPDATED',
+            before: { ...payload.before },
+            after: { ...payload.after },
+            outboxEventId: event.id,
+          });
+        } else if (
+          event.type === 'tenant.suspended' ||
+          event.type === 'tenant.unsuspended'
+        ) {
+          const payload = (event.payload ?? {}) as TenantStatusChangedEventV1;
+          const isSuspended = event.type === 'tenant.suspended';
+          await this.auditLog.record({
+            tenantId: event.tenantId,
+            userId: payload.actorUserId,
+            entityType: 'tenant',
+            entityId: event.aggregateId,
+            action: isSuspended ? 'TENANT_SUSPENDED' : 'TENANT_UNSUSPENDED',
+            before: { status: payload.beforeStatus },
+            after: {
+              status: payload.afterStatus,
+              ...(isSuspended
+                ? {
+                    reason: payload.reason,
+                    internalNote: payload.internalNote ?? null,
+                  }
+                : { restorationReason: payload.restorationReason }),
+            },
+            ip: payload.ip,
+            outboxEventId: event.id,
+          });
+        } else {
+          throw new Error(`Unsupported tenant outbox event: ${event.type}`);
+        }
 
         // Mark event as PUBLISHED under worker RLS context
         await this.prisma.$transaction(async (tx) => {

@@ -9,6 +9,7 @@ export interface AuditLogEntry {
     | 'IAM_STAFF_INVITED'
     | 'IAM_STAFF_LOCKED'
     | 'IAM_STAFF_UNLOCKED'
+    | 'WORKSPACE_SETTINGS_UPDATED'
     | 'IAM_STAFF_PROFILE_UPDATED';
   readonly before: Record<string, unknown>;
   readonly after: Record<string, unknown>;
