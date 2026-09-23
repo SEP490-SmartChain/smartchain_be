@@ -43,9 +43,9 @@ export interface CreateWarehouseCommand {
   readonly longitude: number;
   readonly dailyCapacity: number;
   readonly priority?: number;
-  readonly contactName?: string;
-  readonly contactPhone?: string;
-  readonly contactEmail?: string;
+  readonly contactName?: string | null;
+  readonly contactPhone?: string | null;
+  readonly contactEmail?: string | null;
 }
 
 export interface UpdateWarehouseCommand {
