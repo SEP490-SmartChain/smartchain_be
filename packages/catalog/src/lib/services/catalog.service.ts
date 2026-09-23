@@ -35,7 +35,7 @@ export class CatalogService {
   ): Promise<Product> {
     const result = await this.products.update(tenantId, {
       id,
-      expectedUpdatedAt: new Date(dto.expectedUpdatedAt),
+      expectedUpdatedAt: dto.expectedUpdatedAt,
       changes: {
         name: dto.name,
         weightG: dto.weightG,

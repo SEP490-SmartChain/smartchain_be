@@ -1,11 +1,11 @@
 import { applyDecorators } from '@nestjs/common';
 import { ApiProperty } from '@nestjs/swagger';
 import { i18nMessage } from '@smartchain/shared';
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
+  IsDate,
   IsInt,
-  IsISO8601,
   IsNotEmpty,
   IsNumber,
   IsPositive,
@@ -16,11 +16,11 @@ import {
 } from 'class-validator';
 
 /** SRS Report 3 §3.9.1: cân nặng thực tối đa 100 kg, lưu bằng gram. */
-export const PRODUCT_MAX_WEIGHT_G = 100_000;
+const PRODUCT_MAX_WEIGHT_G = 100_000;
 /** SRS Report 3 §3.9.1: mỗi cạnh tối đa 200 cm. */
-export const PRODUCT_MAX_DIMENSION_CM = 200;
+const PRODUCT_MAX_DIMENSION_CM = 200;
 /** Giới hạn phần nguyên của cột `declared_value` DECIMAL(14, 2). */
-export const PRODUCT_MAX_DECLARED_VALUE = 999_999_999_999;
+const PRODUCT_MAX_DECLARED_VALUE = 999_999_999_999;
 
 const DIMENSION_DECIMAL_PLACES = 2;
 
@@ -99,14 +99,19 @@ export class UpdateProductDto {
   @IsBoolean({ message: i18nMessage('validation.boolean') })
   isActive!: boolean;
 
+  /**
+   * `@IsDate` sau `@Type(() => Date)` loại được cả chuỗi ISO 8601 hợp lệ nhưng
+   * `Date` không parse nổi (dạng rút gọn `20260902`, tuần `2026-W37-1`, ngày
+   * thứ tự `2026-246`). Nếu chỉ kiểm bằng `@IsISO8601`, các giá trị đó tạo ra
+   * Invalid Date và làm Prisma ném lỗi ở tầng repository, trả 500 thay vì 400.
+   */
   @ApiProperty({
     description:
       'The `updatedAt` value the client last read; the update is rejected with 409 if the SKU changed since',
     format: 'date-time',
+    type: String,
   })
-  @IsISO8601(
-    { strict: true, strictSeparator: true },
-    { message: i18nMessage('validation.isoDate') },
-  )
-  expectedUpdatedAt!: string;
+  @Type(() => Date)
+  @IsDate({ message: i18nMessage('validation.isoDate') })
+  expectedUpdatedAt!: Date;
 }

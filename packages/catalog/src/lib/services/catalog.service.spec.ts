@@ -30,7 +30,7 @@ function updateDto(
     heightCm: 8.25,
     declaredValue: 150000,
     isActive: false,
-    expectedUpdatedAt: '2026-09-02T02:00:00.000Z',
+    expectedUpdatedAt: new Date('2026-09-02T02:00:00.000Z'),
     ...overrides,
   };
 }

@@ -232,7 +232,10 @@ describe('ProductsController HTTP contract', () => {
       expect(catalog.updateProduct).toHaveBeenCalledWith(
         admin.tenantId,
         product.id,
-        expect.objectContaining(validUpdate),
+        expect.objectContaining({
+          ...validUpdate,
+          expectedUpdatedAt: new Date(validUpdate.expectedUpdatedAt),
+        }),
       );
     });
 
@@ -251,6 +254,19 @@ describe('ProductsController HTTP contract', () => {
       ['name exceeds 255 characters', { name: 'x'.repeat(256) }],
       ['isActive is not a boolean', { isActive: 'yes' }],
       ['expectedUpdatedAt is not ISO 8601', { expectedUpdatedAt: 'yesterday' }],
+      ['expectedUpdatedAt is an empty string', { expectedUpdatedAt: '' }],
+      [
+        'expectedUpdatedAt uses ISO 8601 basic format that Date cannot parse',
+        { expectedUpdatedAt: '20260902' },
+      ],
+      [
+        'expectedUpdatedAt uses ISO 8601 week format that Date cannot parse',
+        { expectedUpdatedAt: '2026-W37-1' },
+      ],
+      [
+        'expectedUpdatedAt uses ISO 8601 ordinal format that Date cannot parse',
+        { expectedUpdatedAt: '2026-246' },
+      ],
       ['the immutable sku is sent', { sku: 'SKU-NEW' }],
     ])('rejects with 400 when %s', async (_case, override) => {
       const response = await patch({ ...validUpdate, ...override });
