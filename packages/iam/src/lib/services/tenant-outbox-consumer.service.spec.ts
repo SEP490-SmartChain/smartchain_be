@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import type { PrismaService } from '@smartchain/db';
 
 import type { TenantStatusChangedEventV1 } from '../domain/tenant-status-events';
+import type { WorkspaceUpdatedEventV1 } from '../domain/workspace-settings.types';
 import type { AuditLogPort } from '../ports/audit-log.port';
 import { TenantOutboxConsumerService } from './tenant-outbox-consumer.service';
 
@@ -112,6 +113,47 @@ describe('TenantOutboxConsumerService', () => {
         publishedAt: expect.any(Date),
         lastError: null,
       },
+    });
+  });
+
+  it('records workspace setting changes with before and after values', async () => {
+    const payload: WorkspaceUpdatedEventV1 = {
+      version: '1.0',
+      tenantId: 'tenant-1',
+      actorUserId: 'admin-1',
+      before: { name: 'Old Workspace', logoKey: null },
+      after: { name: 'New Workspace', logoKey: 'logo-key' },
+      timestamp: '2026-09-22T00:00:00.000Z',
+    };
+    mockTx.$queryRaw.mockImplementation(
+      async (strings: TemplateStringsArray) =>
+        strings[0]?.includes('set_config')
+          ? []
+          : [
+              {
+                id: 'workspace-event-1',
+                tenant_id: 'tenant-1',
+                aggregate_type: 'tenant',
+                aggregate_id: 'tenant-1',
+                type: 'tenant.workspace_updated',
+                payload,
+                attempts: 0,
+              },
+            ],
+    );
+
+    await expect(service.processPendingEvents()).resolves.toEqual({
+      processed: 1,
+      succeeded: 1,
+      failed: 0,
+    });
+    expect(mockAuditLog.record).toHaveBeenCalledWith({
+      tenantId: 'tenant-1',
+      userId: 'admin-1',
+      action: 'WORKSPACE_SETTINGS_UPDATED',
+      before: payload.before,
+      after: payload.after,
+      outboxEventId: 'workspace-event-1',
     });
   });
 

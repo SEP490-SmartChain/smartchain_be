@@ -27,6 +27,7 @@ import { RegistrationController } from './auth/registration.controller';
 import { CarrierCredentialController } from './carrier-credentials/carrier-credential.controller';
 import { ProductsController } from './catalog/products.controller';
 import { StaffAccountsController } from './iam/staff-accounts.controller';
+import { WorkspaceSettingsController } from './iam/workspace-settings.controller';
 import { WarehouseController } from './warehouse/warehouse.controller';
 import { WebhookEndpointController } from './webhooks/webhook-endpoint.controller';
 
@@ -88,6 +89,7 @@ import { createLoggerParams } from './config/logger.config';
     RegistrationController,
     EmailVerificationController,
     StaffAccountsController,
+    WorkspaceSettingsController,
     WarehouseController,
     PasswordResetController,
     CarrierCredentialController,

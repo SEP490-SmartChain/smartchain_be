@@ -6,7 +6,8 @@ export interface AuditLogEntry {
     | 'TENANT_UNSUSPENDED'
     | 'IAM_STAFF_INVITED'
     | 'IAM_STAFF_LOCKED'
-    | 'IAM_STAFF_UNLOCKED';
+    | 'IAM_STAFF_UNLOCKED'
+    | 'WORKSPACE_SETTINGS_UPDATED';
   readonly before: Record<string, unknown>;
   readonly after: Record<string, unknown>;
   readonly ip?: string;

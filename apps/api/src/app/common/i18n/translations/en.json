@@ -105,7 +105,9 @@
     "staffEmailAlreadyExists": "This email already exists in this workspace.",
     "staffQuotaExceeded": "Maximum number of staff accounts (50) reached for this workspace.",
     "invitationInvalid": "Invitation token is invalid, expired, or already used.",
-    "permissionNotInAllowlist": "One or more permission scopes are not allowed for this role."
+    "permissionNotInAllowlist": "One or more permission scopes are not allowed for this role.",
+    "workspaceLogoInvalid": "The workspace logo must be an uploaded logo belonging to this workspace.",
+    "workspaceNotFound": "Workspace was not found."
   },
   "upload": {
     "tenantRequired": "A tenant workspace is required to upload files.",
@@ -114,7 +116,8 @@
     "invalidSize": "The file size is outside the allowed range for this upload purpose.",
     "storageUnavailable": "Upload storage is temporarily unavailable. Please try again.",
     "presignRateLimited": "Too many upload URL requests. Please try again later.",
-    "rateLimiterUnavailable": "Upload URL requests are temporarily unavailable. Please try again."
+    "rateLimiterUnavailable": "Upload URL requests are temporarily unavailable. Please try again.",
+    "objectForbidden": "The requested object does not belong to this workspace."
   },
   "warehouse": {
     "notFound": "Warehouse was not found in this workspace.",

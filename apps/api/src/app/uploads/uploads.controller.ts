@@ -5,13 +5,16 @@ import {
   ApiProperty,
   ApiTags,
 } from '@nestjs/swagger';
+import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
 
 import { CurrentUser, type AuthPrincipal } from '@smartchain/iam';
 import {
   CreateUploadDto,
   UploadService,
   type UploadResult,
+  type WorkspaceLogoDownloadResult,
 } from '@smartchain/uploads';
+import { i18nMessage } from '@smartchain/shared';
 
 import {
   ApiErrorEnvelope,
@@ -35,10 +38,27 @@ class UploadDto implements UploadResult {
   headers!: Readonly<Record<'Content-Type', string>>;
 }
 
+class WorkspaceLogoDownloadRequestDto {
+  @ApiProperty({
+    example: 'tenants/<tenant-id>/workspace/logo/<file>',
+  })
+  @IsString({ message: i18nMessage('validation.string') })
+  @IsNotEmpty({ message: i18nMessage('validation.notEmpty') })
+  @MaxLength(1024, {
+    message: i18nMessage('validation.maxLength', { max: 1024 }),
+  })
+  objectKey!: string;
+}
+
+class WorkspaceLogoDownloadDto implements WorkspaceLogoDownloadResult {
+  @ApiProperty({ format: 'uri' }) downloadUrl!: string;
+  @ApiProperty({ example: 900 }) expiresInSeconds!: number;
+}
+
 @ApiTags('uploads')
 @ApiBearerAuth()
 @ApiErrorEnvelope(401, 'Authentication is required')
-@ApiErrorEnvelope(403, 'The account cannot upload for the requested purpose')
+@ApiErrorEnvelope(403, 'The requested upload operation or object is forbidden')
 @Controller('v1/uploads')
 export class UploadsController {
   constructor(private readonly uploads: UploadService) {}
@@ -66,6 +86,27 @@ export class UploadsController {
       fileName: input.fileName,
       contentType: input.contentType,
       fileSizeBytes: input.fileSizeBytes,
+    });
+  }
+
+  @Post('workspace-logo-url')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Create a short-lived read URL for the current workspace logo',
+  })
+  @ApiOkEnvelope(WorkspaceLogoDownloadDto, {
+    description: 'Short-lived GET URL for a private workspace logo object',
+  })
+  @ApiErrorEnvelope(400, 'Invalid workspace logo object key')
+  @ApiErrorEnvelope(503, 'Object storage is temporarily unavailable')
+  createWorkspaceLogoDownloadUrl(
+    @CurrentUser() actor: AuthPrincipal,
+    @Body() input: WorkspaceLogoDownloadRequestDto,
+  ): Promise<WorkspaceLogoDownloadResult> {
+    return this.uploads.createWorkspaceLogoDownloadUrl({
+      tenantId: actor.tenantId,
+      actorRoles: actor.roles,
+      objectKey: input.objectKey,
     });
   }
 }
