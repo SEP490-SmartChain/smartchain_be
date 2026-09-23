@@ -4,6 +4,7 @@ import type {
   StaffAccount,
   StaffAccountListFilter,
   StaffAccountPage,
+  UpdateStaffProfileCommand,
 } from '../domain/staff-account.types';
 
 export interface ConsumeInvitationCommand {
@@ -28,6 +29,10 @@ export abstract class StaffAccountRepository {
     command: CreateStaffAccountCommand,
     maxQuota: number,
   ): Promise<StaffAccount>;
+
+  abstract updateProfile(
+    command: UpdateStaffProfileCommand,
+  ): Promise<StaffAccount | null>;
 
   /**
    *  Consume INVITATION token in a single transaction.

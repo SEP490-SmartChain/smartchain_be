@@ -394,6 +394,8 @@ describe('TenantManagementRepository', () => {
       expect(mockAuditLog.record).toHaveBeenCalledWith({
         tenantId: tenantRow.id,
         userId: actor.id,
+        entityType: 'tenant',
+        entityId: tenantRow.id,
         action: 'TENANT_SUSPENDED',
         before: { status: 'ACTIVE' },
         after: expect.objectContaining({

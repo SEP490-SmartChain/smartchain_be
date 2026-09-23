@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 
 import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 
 import { AuthGuard, IamService, type AuthPrincipal } from '@smartchain/iam';
@@ -33,6 +34,7 @@ describe('UploadsController HTTP contract', () => {
   const uploads = {
     createUploadUrl: jest.fn(),
     createWorkspaceLogoDownloadUrl: jest.fn(),
+    createAvatarDownloadUrl: jest.fn(),
   };
 
   beforeAll(async () => {
@@ -75,6 +77,10 @@ describe('UploadsController HTTP contract', () => {
     });
     uploads.createWorkspaceLogoDownloadUrl.mockResolvedValue({
       downloadUrl: 'http://localhost:9000/bucket/logo?signature=test',
+      expiresInSeconds: 900,
+    });
+    uploads.createAvatarDownloadUrl.mockResolvedValue({
+      downloadUrl: 'http://localhost:9000/bucket/avatar.webp?signature=test',
       expiresInSeconds: 900,
     });
   });
@@ -120,6 +126,46 @@ describe('UploadsController HTTP contract', () => {
 
     expect(response.status).toBe(400);
     expect(uploads.createUploadUrl).not.toHaveBeenCalled();
+  });
+
+  it('returns a signed read URL for a tenant avatar object', async () => {
+    const objectKey =
+      'tenants/00000000-0000-4000-8000-000000000002/users/00000000-0000-4000-8000-000000000001/avatars/file.webp';
+    const response = await fetch(`${baseUrl}/v1/uploads/avatar-url`, {
+      method: 'POST',
+      headers: { ...authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ objectKey }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(uploads.createAvatarDownloadUrl).toHaveBeenCalledWith({
+      tenantId: user.tenantId,
+      objectKey,
+    });
+  });
+
+  it('rejects an empty avatar object key before calling the service', async () => {
+    const response = await fetch(`${baseUrl}/v1/uploads/avatar-url`, {
+      method: 'POST',
+      headers: { ...authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ objectKey: '' }),
+    });
+
+    expect(response.status).toBe(400);
+    expect(uploads.createAvatarDownloadUrl).not.toHaveBeenCalled();
+  });
+
+  it('publishes the avatar read URL responses in OpenAPI', () => {
+    const document = SwaggerModule.createDocument(
+      app,
+      new DocumentBuilder().setTitle('SmartChain').build(),
+    );
+    const operation = document.paths['/api/v1/uploads/avatar-url']?.post;
+
+    expect(operation?.responses['200']).toBeDefined();
+    expect(operation?.responses['400']).toBeDefined();
+    expect(operation?.responses['403']).toBeDefined();
+    expect(operation?.responses['503']).toBeDefined();
   });
 
   it('returns 429 and Retry-After when the account quota is exhausted', async () => {

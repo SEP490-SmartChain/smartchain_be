@@ -227,3 +227,45 @@ describe('UploadService.createUploadUrl', () => {
     });
   });
 });
+
+describe('UploadService.createAvatarDownloadUrl', () => {
+  it('signs only avatar objects belonging to the authenticated tenant', async () => {
+    const signer = new StubUploadSigner();
+    signer.signDownload.mockResolvedValue({
+      downloadUrl: 'http://localhost:9000/private-avatar?signature=test',
+      expiresInSeconds: 900,
+    });
+    const service = new UploadService(signer, new StubUploadRateLimiter());
+    const objectKey =
+      'tenants/00000000-0000-4000-8000-000000000001/users/user-1/avatars/avatar.webp';
+
+    await expect(
+      service.createAvatarDownloadUrl({
+        tenantId: '00000000-0000-4000-8000-000000000001',
+        objectKey,
+      }),
+    ).resolves.toMatchObject({ expiresInSeconds: 900 });
+    expect(signer.signDownload).toHaveBeenCalledWith(objectKey);
+
+    await expect(
+      service.createAvatarDownloadUrl({
+        tenantId: '00000000-0000-4000-8000-000000000009',
+        objectKey,
+      }),
+    ).rejects.toMatchObject({ code: 'UPLOAD.OBJECT_FORBIDDEN' });
+  });
+
+  it('maps signer failures to the stable storage error', async () => {
+    const signer = new StubUploadSigner();
+    signer.signDownload.mockRejectedValue(new Error('S3 unavailable'));
+    const service = new UploadService(signer, new StubUploadRateLimiter());
+
+    await expect(
+      service.createAvatarDownloadUrl({
+        tenantId: '00000000-0000-4000-8000-000000000001',
+        objectKey:
+          'tenants/00000000-0000-4000-8000-000000000001/users/user-1/avatars/avatar.webp',
+      }),
+    ).rejects.toMatchObject({ code: 'UPLOAD.STORAGE_UNAVAILABLE' });
+  });
+});

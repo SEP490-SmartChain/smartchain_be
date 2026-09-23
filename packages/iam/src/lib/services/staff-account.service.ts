@@ -13,7 +13,11 @@ import type {
   StaffAccountPage,
   AdminStaffAccountStatus,
 } from '../domain/staff-account.types';
-import type { CreateStaffAccountDto } from '../dto/staff-account.dto';
+import type {
+  CreateStaffAccountDto,
+  UpdateStaffProfileDto,
+} from '../dto/staff-account.dto';
+import { invalidAvatarReference } from '../domain/staff-account.errors';
 import { StaffAccountRepository } from '../repositories/staff-account.repository';
 
 @Injectable()
@@ -121,6 +125,56 @@ export class StaffAccountService {
     return account;
   }
 
+  async updateProfile(
+    actor: AuthPrincipal,
+    targetUserId: string,
+    dto: UpdateStaffProfileDto,
+  ): Promise<StaffAccount> {
+    const resolvedTargetUserId =
+      targetUserId === 'me' ? actor.userId : targetUserId;
+
+    if (
+      resolvedTargetUserId !== actor.userId &&
+      !actor.roles.includes('TENANT_ADMIN')
+    ) {
+      throw new ApplicationError({
+        category: 'AUTHORIZATION',
+        code: 'AUTH.FORBIDDEN',
+        message:
+          'You do not have permission to update another staff member profile.',
+        messageKey: 'common.forbidden',
+      });
+    }
+
+    const tenantId = this.tenantId(actor);
+    const avatarUrl = this.validateAvatarReference(
+      tenantId,
+      resolvedTargetUserId,
+      dto.avatarUrl,
+    );
+
+    const account = await this.repository.updateProfile({
+      tenantId,
+      actorUserId: actor.userId,
+      targetUserId: resolvedTargetUserId,
+      ...(dto.fullName !== undefined ? { fullName: dto.fullName.trim() } : {}),
+      ...(dto.phone !== undefined ? { phone: dto.phone } : {}),
+      ...(avatarUrl !== undefined ? { avatarUrl } : {}),
+      updatedAt: this.clock.now(),
+    });
+
+    if (!account) {
+      throw new ApplicationError({
+        category: 'NOT_FOUND',
+        code: 'IAM.STAFF_ACCOUNT_NOT_FOUND',
+        message: 'Staff account was not found in this workspace.',
+        messageKey: 'iam.staffAccountNotFound',
+      });
+    }
+
+    return account;
+  }
+
   private tenantId(actor: AuthPrincipal): string {
     if (actor.tenantId === null) {
       throw new ApplicationError({
@@ -131,5 +185,36 @@ export class StaffAccountService {
       });
     }
     return actor.tenantId;
+  }
+
+  private validateAvatarReference(
+    tenantId: string,
+    targetUserId: string,
+    reference: string | null | undefined,
+  ): string | null | undefined {
+    if (reference === undefined || reference === null) return reference;
+
+    const expectedObjectPrefix = `tenants/${tenantId}/users/${targetUserId}/avatars/`;
+    if (reference.startsWith(expectedObjectPrefix)) {
+      const fileName = reference.slice(expectedObjectPrefix.length);
+      if (fileName.length > 0 && !fileName.includes('/')) return reference;
+      throw invalidAvatarReference();
+    }
+
+    try {
+      const url = new URL(reference);
+      if (
+        url.protocol === 'https:' &&
+        url.hostname.length > 0 &&
+        url.username.length === 0 &&
+        url.password.length === 0
+      ) {
+        return reference;
+      }
+    } catch {
+      // The stable domain error below covers malformed references.
+    }
+
+    throw invalidAvatarReference();
   }
 }

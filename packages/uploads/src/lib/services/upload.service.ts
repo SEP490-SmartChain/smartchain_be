@@ -3,6 +3,8 @@ import { extname } from 'node:path';
 
 import { Injectable } from '@nestjs/common';
 
+import { ApplicationError } from '@smartchain/shared';
+
 import {
   invalidUploadSize,
   tenantUploadRequired,
@@ -14,6 +16,8 @@ import {
 } from '../domain/upload.errors';
 import {
   AVATAR_UPLOAD_MAX_BYTES,
+  type AvatarDownloadResult,
+  type CreateAvatarDownloadCommand,
   type CreateUploadCommand,
   type CreateWorkspaceLogoDownloadCommand,
   RECONCILIATION_UPLOAD_MAX_BYTES,
@@ -177,6 +181,35 @@ export class UploadService {
       : '';
     if (fileName.length === 0 || fileName.includes('/')) {
       throw uploadObjectForbidden();
+    }
+
+    try {
+      return await this.signer.signDownload(command.objectKey);
+    } catch (error) {
+      throw uploadStorageUnavailable(error);
+    }
+  }
+
+  async createAvatarDownloadUrl(
+    command: CreateAvatarDownloadCommand,
+  ): Promise<AvatarDownloadResult> {
+    if (command.tenantId === null) throw tenantUploadRequired();
+
+    const escapedTenantId = command.tenantId.replace(
+      /[.*+?^${}()|[\]\\]/g,
+      '\\$&',
+    );
+    const avatarObjectPattern = new RegExp(
+      `^tenants/${escapedTenantId}/users/[^/]+/avatars/[^/]+$`,
+    );
+    if (!avatarObjectPattern.test(command.objectKey)) {
+      throw new ApplicationError({
+        category: 'AUTHORIZATION',
+        code: 'UPLOAD.OBJECT_FORBIDDEN',
+        message:
+          'The requested upload object is outside this tenant avatar scope.',
+        messageKey: 'upload.purposeForbidden',
+      });
     }
 
     try {

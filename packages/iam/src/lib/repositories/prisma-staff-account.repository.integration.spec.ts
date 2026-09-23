@@ -145,11 +145,16 @@ describe('PrismaStaffAccountRepository (Integration)', () => {
       });
 
       // Insert permission for tenant A
+      const perm = await ownerDb.permission.upsert({
+        where: { code: 'inventory.manage' },
+        create: { code: 'inventory.manage' },
+        update: {},
+      });
       await ownerDb.userPermission.create({
         data: {
           tenantId: tenantA,
           userId: userA,
-          permissionCode: 'inventory.manage',
+          permissionId: perm.id,
         },
       });
 
@@ -164,11 +169,180 @@ describe('PrismaStaffAccountRepository (Integration)', () => {
         return tx.userPermission.findMany();
       });
       expect(aPermissions).toHaveLength(1);
-      expect(aPermissions[0].userId).toBe(userA);
+      expect(aPermissions[0]?.userId).toBe(userA);
 
       // Attempt to read it without context (should be empty for app_user because of RLS)
       const noContextPermissions = await db.userPermission.findMany();
       expect(noContextPermissions).toHaveLength(0);
+    });
+  });
+
+  describe('updateProfile (RLS & Outbox)', () => {
+    it('updates fullName and creates outboxEvent in same transaction', async () => {
+      const tenantId = randomUUID();
+      const userId = randomUUID();
+      const actorId = randomUUID();
+
+      await ownerDb.tenant.create({
+        data: {
+          id: tenantId,
+          slug: `slug-${randomUUID().slice(0, 6)}`,
+          name: 'Test Tenant Profile',
+          status: 'ACTIVE',
+        },
+      });
+
+      await ownerDb.user.create({
+        data: {
+          id: userId,
+          tenantId,
+          email: `profile-${randomUUID()}@example.com`,
+          fullName: 'Original Name',
+          passwordHash: 'hash',
+          status: 'ACTIVE',
+        },
+      });
+
+      const updated = await repository.updateProfile({
+        tenantId,
+        actorUserId: actorId,
+        targetUserId: userId,
+        fullName: 'New Updated Name',
+        updatedAt: new Date(),
+      });
+
+      expect(updated).not.toBeNull();
+      expect(updated?.fullName).toBe('New Updated Name');
+
+      const dbUser = await ownerDb.user.findUnique({ where: { id: userId } });
+      expect(dbUser?.fullName).toBe('New Updated Name');
+
+      const outbox = await ownerDb.outboxEvent.findFirst({
+        where: {
+          tenantId,
+          aggregateId: userId,
+          type: 'user.profile_updated',
+        },
+      });
+      expect(outbox).not.toBeNull();
+      expect(outbox?.payload).toMatchObject({
+        version: '1.0',
+        actorUserId: actorId,
+        targetUserId: userId,
+        before: { fullName: 'Original Name' },
+        after: { fullName: 'New Updated Name' },
+      });
+    });
+
+    it('serializes concurrent updates so each audit snapshot contains only its own change', async () => {
+      const tenantId = randomUUID();
+      const userId = randomUUID();
+      const actorId = randomUUID();
+
+      await ownerDb.tenant.create({
+        data: {
+          id: tenantId,
+          slug: `concurrent-${randomUUID().slice(0, 6)}`,
+          name: 'Concurrent Profile Tenant',
+          status: 'ACTIVE',
+        },
+      });
+      await ownerDb.user.create({
+        data: {
+          id: userId,
+          tenantId,
+          email: `concurrent-${randomUUID()}@example.com`,
+          fullName: 'Original Name',
+          phone: '0900000000',
+          passwordHash: 'hash',
+          status: 'ACTIVE',
+        },
+      });
+
+      await Promise.all([
+        repository.updateProfile({
+          tenantId,
+          actorUserId: actorId,
+          targetUserId: userId,
+          fullName: 'Concurrent Name',
+          updatedAt: new Date(),
+        }),
+        repository.updateProfile({
+          tenantId,
+          actorUserId: actorId,
+          targetUserId: userId,
+          phone: '0911111111',
+          updatedAt: new Date(),
+        }),
+      ]);
+
+      const events = await ownerDb.outboxEvent.findMany({
+        where: {
+          tenantId,
+          aggregateId: userId,
+          type: 'user.profile_updated',
+        },
+      });
+      expect(events).toHaveLength(2);
+
+      const changedFields = events.map((event) => {
+        const payload = event.payload as {
+          before: Record<string, unknown>;
+          after: Record<string, unknown>;
+        };
+        return Object.keys(payload.before).filter(
+          (field) => payload.before[field] !== payload.after[field],
+        );
+      });
+      expect(changedFields).toEqual(
+        expect.arrayContaining([['fullName'], ['phone']]),
+      );
+    });
+
+    it('isolates profile updates across tenants under FORCE RLS', async () => {
+      const tenantA = randomUUID();
+      const tenantB = randomUUID();
+      const userA = randomUUID();
+
+      await ownerDb.tenant.createMany({
+        data: [
+          {
+            id: tenantA,
+            slug: `tA-${randomUUID().slice(0, 6)}`,
+            name: 'Tenant A',
+          },
+          {
+            id: tenantB,
+            slug: `tB-${randomUUID().slice(0, 6)}`,
+            name: 'Tenant B',
+          },
+        ],
+      });
+
+      await ownerDb.user.create({
+        data: {
+          id: userA,
+          tenantId: tenantA,
+          email: `usera-${randomUUID()}@example.com`,
+          fullName: 'User A',
+          passwordHash: 'hash',
+        },
+      });
+
+      // Tenant B tries to update User A in Tenant A
+      const result = await repository.updateProfile({
+        tenantId: tenantB,
+        actorUserId: randomUUID(),
+        targetUserId: userA,
+        fullName: 'Attacker Name',
+        updatedAt: new Date(),
+      });
+
+      expect(result).toBeNull();
+
+      // Verify User A was not modified
+      const dbUser = await ownerDb.user.findUnique({ where: { id: userA } });
+      expect(dbUser?.fullName).toBe('User A');
     });
   });
 });

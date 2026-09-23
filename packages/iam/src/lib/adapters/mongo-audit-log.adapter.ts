@@ -50,7 +50,12 @@ export class MongoAuditLogAdapter extends AuditLogPort {
       this.logger.error({
         event: 'AUDIT_LOG_PERSISTENCE_FAILED',
         reason: 'MONGODB_UNAVAILABLE',
-        entry,
+        tenantId: entry.tenantId,
+        userId: entry.userId,
+        action: entry.action,
+        entityType: entry.entityType,
+        entityId: entry.entityId,
+        outboxEventId: entry.outboxEventId,
       });
       throw new ApplicationError({
         category: 'DEPENDENCY_UNAVAILABLE',
@@ -72,8 +77,8 @@ export class MongoAuditLogAdapter extends AuditLogPort {
           tenant_id: entry.tenantId,
           user_id: entry.userId,
           action: entry.action,
-          entity_type: 'tenant',
-          entity_id: entry.tenantId,
+          entity_type: entry.entityType,
+          entity_id: entry.entityId,
           before: entry.before,
           after: entry.after,
           ip: entry.ip,
@@ -120,11 +125,13 @@ export class MongoAuditLogAdapter extends AuditLogPort {
 
     this.logger.error({
       event: 'AUDIT_LOG_EXHAUSTED_RETRIES',
-      entry,
-      error:
-        lastError instanceof Error
-          ? { message: lastError.message, stack: lastError.stack }
-          : String(lastError),
+      tenantId: entry.tenantId,
+      userId: entry.userId,
+      action: entry.action,
+      entityType: entry.entityType,
+      entityId: entry.entityId,
+      outboxEventId: entry.outboxEventId,
+      errorName: lastError instanceof Error ? lastError.name : 'UnknownError',
     });
     throw new ApplicationError({
       category: 'DEPENDENCY_UNAVAILABLE',

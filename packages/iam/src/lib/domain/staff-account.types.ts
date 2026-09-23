@@ -44,6 +44,16 @@ export interface ChangeStaffAccountStatusCommand {
   readonly changedAt: Date;
 }
 
+export interface UpdateStaffProfileCommand {
+  readonly tenantId: string;
+  readonly actorUserId: string;
+  readonly targetUserId: string;
+  readonly fullName?: string;
+  readonly phone?: string | null;
+  readonly avatarUrl?: string | null;
+  readonly updatedAt: Date;
+}
+
 export interface CreateStaffAccountCommand {
   readonly tenantId: string;
   readonly email: string;

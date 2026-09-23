@@ -107,7 +107,8 @@
     "invitationInvalid": "Lời mời không hợp lệ, đã hết hạn hoặc đã được sử dụng.",
     "permissionNotInAllowlist": "Quyền hạn được yêu cầu không nằm trong danh sách được phép cho role này.",
     "workspaceLogoInvalid": "Logo phải là tệp đã tải lên thuộc workspace này.",
-    "workspaceNotFound": "Không tìm thấy workspace."
+    "workspaceNotFound": "Không tìm thấy workspace.",
+    "avatarReferenceInvalid": "Ảnh đại diện phải là URL HTTPS hoặc ảnh đã tải lên cho người dùng này."
   },
   "upload": {
     "tenantRequired": "Bạn cần thuộc một workspace để tải tệp lên.",

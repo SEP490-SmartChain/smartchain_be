@@ -48,3 +48,13 @@ export interface WorkspaceLogoDownloadResult {
   readonly downloadUrl: string;
   readonly expiresInSeconds: number;
 }
+
+export interface CreateAvatarDownloadCommand {
+  readonly tenantId: string | null;
+  readonly objectKey: string;
+}
+
+export interface AvatarDownloadResult {
+  readonly downloadUrl: string;
+  readonly expiresInSeconds: number;
+}

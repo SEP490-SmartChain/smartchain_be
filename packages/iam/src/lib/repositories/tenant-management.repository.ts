@@ -653,6 +653,8 @@ export class TenantManagementRepository {
       await this.auditLog.record({
         tenantId: id,
         userId: actor.id,
+        entityType: 'tenant',
+        entityId: id,
         action:
           status === 'SUSPENDED' ? 'TENANT_SUSPENDED' : 'TENANT_UNSUSPENDED',
         before: { status: transactionResult.oldStatus },

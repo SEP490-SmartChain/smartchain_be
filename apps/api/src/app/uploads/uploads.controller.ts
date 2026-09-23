@@ -9,6 +9,7 @@ import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
 
 import { CurrentUser, type AuthPrincipal } from '@smartchain/iam';
 import {
+  type AvatarDownloadResult,
   CreateUploadDto,
   UploadService,
   type UploadResult,
@@ -50,7 +51,24 @@ class WorkspaceLogoDownloadRequestDto {
   objectKey!: string;
 }
 
+class AvatarDownloadRequestDto {
+  @ApiProperty({
+    example: 'tenants/<tenant-id>/users/<user-id>/avatars/<file>',
+  })
+  @IsString({ message: i18nMessage('validation.string') })
+  @IsNotEmpty({ message: i18nMessage('validation.notEmpty') })
+  @MaxLength(1024, {
+    message: i18nMessage('validation.maxLength', { max: 1024 }),
+  })
+  objectKey!: string;
+}
+
 class WorkspaceLogoDownloadDto implements WorkspaceLogoDownloadResult {
+  @ApiProperty({ format: 'uri' }) downloadUrl!: string;
+  @ApiProperty({ example: 900 }) expiresInSeconds!: number;
+}
+
+class AvatarDownloadDto implements AvatarDownloadResult {
   @ApiProperty({ format: 'uri' }) downloadUrl!: string;
   @ApiProperty({ example: 900 }) expiresInSeconds!: number;
 }
@@ -106,6 +124,26 @@ export class UploadsController {
     return this.uploads.createWorkspaceLogoDownloadUrl({
       tenantId: actor.tenantId,
       actorRoles: actor.roles,
+      objectKey: input.objectKey,
+    });
+  }
+
+  @Post('avatar-url')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Create a short-lived read URL for a tenant avatar',
+  })
+  @ApiOkEnvelope(AvatarDownloadDto, {
+    description: 'Short-lived GET URL for a private avatar object',
+  })
+  @ApiErrorEnvelope(400, 'Invalid avatar object key')
+  @ApiErrorEnvelope(503, 'Object storage is temporarily unavailable')
+  createAvatarDownloadUrl(
+    @CurrentUser() actor: AuthPrincipal,
+    @Body() input: AvatarDownloadRequestDto,
+  ): Promise<AvatarDownloadResult> {
+    return this.uploads.createAvatarDownloadUrl({
+      tenantId: actor.tenantId,
       objectKey: input.objectKey,
     });
   }

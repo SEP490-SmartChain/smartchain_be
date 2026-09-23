@@ -42,6 +42,15 @@ trimmed and limited to 3–150 characters, while the logo key must belong to
 writes a versioned `tenant.workspace_updated` outbox event in the same transaction. The worker
 turns effective changes into an immutable `WORKSPACE_SETTINGS_UPDATED` audit record.
 
+## Staff profile updates (SS-390)
+
+`PATCH /api/v1/iam/users/:userId` updates `fullName`, `phone`, or `avatarUrl`. Tenant Admins may
+update another staff account in their workspace; Dispatcher and Accountant accounts may only use
+their own ID or `me`. Phone numbers use the canonical Vietnamese `0` plus nine digits format.
+Avatars may be an HTTPS URL or a private object key scoped to the target user. Each effective
+change writes a versioned `user.profile_updated` outbox event in the same transaction; the worker
+turns it into an immutable `IAM_STAFF_PROFILE_UPDATED` audit record.
+
 ## Password Reset Requests (SS-346)
 
 `POST /api/v1/auth/password-reset-requests` allows tenant users to initiate a password reset flow.
