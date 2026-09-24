@@ -44,6 +44,7 @@ import { StaffAccountRepository } from './repositories/staff-account.repository'
 import { WorkspaceSettingsRepository } from './repositories/workspace-settings.repository';
 import { TenantManagementRepository } from './repositories/tenant-management.repository';
 import { ApiKeyAuthService } from './services/api-key-auth.service';
+import { ApiKeyManagementService } from './services/api-key-management.service';
 import { EmailVerificationService } from './services/email-verification.service';
 import { IamService } from './services/iam.service';
 import { PasswordResetConfirmService } from './services/password-reset-confirm.service';
@@ -79,6 +80,7 @@ import { WorkspaceSettingsService } from './services/workspace-settings.service'
     PasswordResetCrypto,
     AuthGuard,
     ApiKeyAuthService,
+    ApiKeyManagementService,
     ApiKeyGuard,
     {
       provide: PASSWORD_RESET_CONFIG,
@@ -138,6 +140,7 @@ import { WorkspaceSettingsService } from './services/workspace-settings.service'
     TenantManagementService,
     AuthGuard,
     ApiKeyAuthService,
+    ApiKeyManagementService,
     ApiKeyGuard,
     OtpStore,
     BullModule,

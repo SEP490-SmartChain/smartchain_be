@@ -4,6 +4,7 @@ import type {
   ProductSyncItem,
 } from '../domain/product.types';
 import type { UpdateProductDto } from '../dto/update-product.dto';
+import { ProductSyncRateLimiter } from '../ports/product-sync-rate-limiter.port';
 import { ProductRepository } from '../repositories/product.repository';
 import { CatalogService } from './catalog.service';
 
@@ -45,9 +46,15 @@ function harness() {
     update: jest.fn(),
     syncBatch: jest.fn(),
   };
+  const syncRateLimiter: jest.Mocked<ProductSyncRateLimiter> = {
+    consume: jest
+      .fn()
+      .mockResolvedValue({ isAllowed: true, retryAfterSeconds: 60 }),
+  };
   return {
     repository,
-    service: new CatalogService(repository),
+    syncRateLimiter,
+    service: new CatalogService(repository, syncRateLimiter),
   };
 }
 
@@ -166,5 +173,24 @@ describe('CatalogService.syncProducts', () => {
       items: outcomes,
     });
     expect(h.repository.syncBatch).toHaveBeenCalledWith(tenantId, items);
+    expect(h.syncRateLimiter.consume).toHaveBeenCalledWith(tenantId);
+  });
+
+  it('rejects the call with 429 and Retry-After before touching the catalog once the tenant quota is spent', async () => {
+    const h = harness();
+    h.syncRateLimiter.consume.mockResolvedValue({
+      isAllowed: false,
+      retryAfterSeconds: 23,
+    });
+
+    await expect(
+      h.service.syncProducts(tenantId, [item('SKU-A')]),
+    ).rejects.toMatchObject({
+      category: 'RATE_LIMIT',
+      code: 'CATALOG.SYNC_RATE_LIMITED',
+      messageKey: 'catalog.syncRateLimited',
+      details: { retryAfter: 23 },
+    });
+    expect(h.repository.syncBatch).not.toHaveBeenCalled();
   });
 });

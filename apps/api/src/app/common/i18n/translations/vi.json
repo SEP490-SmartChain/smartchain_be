@@ -1,5 +1,6 @@
 {
   "common": {
+    "payloadTooLarge": "Dữ liệu gửi lên vượt quá kích thước cho phép.",
     "badRequest": "Yêu cầu không hợp lệ.",
     "unauthenticated": "Bạn cần đăng nhập để thực hiện thao tác này.",
     "forbidden": "Bạn không có quyền thực hiện thao tác này.",
@@ -104,6 +105,8 @@
     "carrierNotFound": "Không tìm thấy hãng vận chuyển."
   },
   "iam": {
+    "apiKeyNotFound": "Không tìm thấy API key trong workspace này.",
+    "apiKeyAlreadyRevoked": "API key này đã bị thu hồi trước đó.",
     "selfLockForbidden": "Bạn không thể khóa tài khoản quản trị của chính mình.",
     "staffAccountNotFound": "Không tìm thấy tài khoản nhân viên trong workspace này.",
     "staffEmailAlreadyExists": "Email này đã tồn tại trong workspace.",
@@ -130,7 +133,9 @@
   },
   "catalog": {
     "productNotFound": "Không tìm thấy SKU trong workspace này.",
-    "productModifiedConcurrently": "SKU đã được sửa ở một phiên khác. Vui lòng tải lại để xem dữ liệu mới nhất."
+    "productModifiedConcurrently": "SKU đã được sửa ở một phiên khác. Vui lòng tải lại để xem dữ liệu mới nhất.",
+    "syncRateLimited": "Workspace đã gửi quá nhiều yêu cầu đồng bộ SKU. Vui lòng thử lại sau.",
+    "syncRateLimiterUnavailable": "Tạm thời chưa thể đồng bộ SKU. Vui lòng thử lại."
   },
   "inventory": {
     "reservationNotFound": "Không tìm thấy reservation nào của đơn con này trong workspace.",

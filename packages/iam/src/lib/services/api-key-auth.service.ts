@@ -33,10 +33,8 @@ export class ApiKeyAuthService {
     const keyPrefix = readApiKeyPrefix(rawKey);
     if (keyPrefix === null) throw unauthenticated();
 
-    const stored = await this.apiKeys.findActiveByPrefix(
-      keyPrefix,
-      this.clock.now(),
-    );
+    const now = this.clock.now();
+    const stored = await this.apiKeys.findActiveByPrefix(keyPrefix, now);
     if (stored === null || !apiKeyMatchesHash(rawKey, stored.keyHash))
       throw unauthenticated();
     if (!stored.isTenantActive) throw accountSuspended();
@@ -45,6 +43,8 @@ export class ApiKeyAuthService {
     if (!requiredScopes.every((scope) => scopes.includes(scope)))
       throw forbidden();
 
+    // Chỉ lần dùng hợp lệ mới tính là "dùng lần cuối" hiển thị cho Tenant Admin.
+    await this.apiKeys.markUsed(stored.id, stored.tenantId, now);
     return { apiKeyId: stored.id, tenantId: stored.tenantId, scopes };
   }
 }

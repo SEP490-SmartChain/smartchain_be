@@ -1,5 +1,6 @@
 {
   "common": {
+    "payloadTooLarge": "The request body exceeds the allowed size.",
     "badRequest": "The request is invalid.",
     "unauthenticated": "Authentication is required to perform this action.",
     "forbidden": "You do not have permission to perform this action.",
@@ -104,6 +105,8 @@
     "carrierNotFound": "Carrier was not found."
   },
   "iam": {
+    "apiKeyNotFound": "API key was not found in this workspace.",
+    "apiKeyAlreadyRevoked": "This API key has already been revoked.",
     "selfLockForbidden": "You cannot lock your own administrative account.",
     "staffAccountNotFound": "Staff account was not found in this workspace.",
     "staffEmailAlreadyExists": "This email already exists in this workspace.",
@@ -130,7 +133,9 @@
   },
   "catalog": {
     "productNotFound": "SKU was not found in this workspace.",
-    "productModifiedConcurrently": "SKU was modified by another session. Please refresh to load the latest data."
+    "productModifiedConcurrently": "SKU was modified by another session. Please refresh to load the latest data.",
+    "syncRateLimited": "This workspace sent too many catalog sync requests. Please try again later.",
+    "syncRateLimiterUnavailable": "Catalog sync is temporarily unavailable. Please try again."
   },
   "inventory": {
     "reservationNotFound": "No stock reservation was found for this fulfillment order in this workspace.",

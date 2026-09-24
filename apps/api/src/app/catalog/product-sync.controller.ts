@@ -65,6 +65,12 @@ class ProductSyncResultDto implements ProductSyncResult {
   403,
   'The API key lacks catalog:write or the workspace is suspended',
 )
+@ApiErrorEnvelope(413, 'The request body exceeds the JSON size limit')
+@ApiErrorEnvelope(
+  429,
+  'The workspace sync quota is spent; retry after the Retry-After seconds',
+)
+@ApiErrorEnvelope(503, 'Sync is temporarily unavailable; retry later')
 @Controller('v1/ingest/products')
 export class ProductSyncController {
   constructor(private readonly catalog: CatalogService) {}

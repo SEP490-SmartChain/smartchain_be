@@ -244,6 +244,51 @@ describe('ProductSyncController HTTP contract', () => {
     ]);
   });
 
+  it('rejects a body over the JSON size limit with 413 instead of a server error', async () => {
+    const response = await sync({
+      items: [{ ...validItem, name: 'x'.repeat(150_000) }],
+    });
+    const payload = await response.json();
+
+    expect(response.status).toBe(413);
+    expect(payload).toMatchObject({
+      success: false,
+      error: {
+        code: 'VALIDATION.PAYLOAD_TOO_LARGE',
+        statusCode: 413,
+        details: { limitBytes: 102_400 },
+      },
+    });
+    expect(apiKeys.authenticate).not.toHaveBeenCalled();
+    expect(catalog.syncProducts).not.toHaveBeenCalled();
+  });
+
+  it('tells the ERP when to retry once the tenant sync quota is spent', async () => {
+    catalog.syncProducts.mockRejectedValue(
+      new ApplicationError({
+        category: 'RATE_LIMIT',
+        code: 'CATALOG.SYNC_RATE_LIMITED',
+        message: 'Too many catalog sync requests.',
+        messageKey: 'catalog.syncRateLimited',
+        details: { retryAfter: 23 },
+      }),
+    );
+
+    const response = await sync({ items: [validItem] });
+    const payload = await response.json();
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get('retry-after')).toBe('23');
+    expect(payload).toMatchObject({
+      success: false,
+      error: {
+        code: 'CATALOG.SYNC_RATE_LIMITED',
+        statusCode: 429,
+        details: { retryAfter: 23 },
+      },
+    });
+  });
+
   it('rejects a Bearer token without an API key with 401 before any lookup', async () => {
     const response = await sync(
       { items: [validItem] },
@@ -294,6 +339,9 @@ describe('ProductSyncController HTTP contract', () => {
       '400',
       '401',
       '403',
+      '413',
+      '429',
+      '503',
     ]);
     expect(operation?.security).toEqual([{ 'api-key': [] }]);
     const schemas = document.components?.schemas ?? {};

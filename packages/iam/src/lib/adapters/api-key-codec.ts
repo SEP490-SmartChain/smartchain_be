@@ -8,9 +8,6 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
  * (unique) để tìm đúng một dòng; chỉ bản băm SHA-256 của **toàn bộ** key được
  * lưu ở `key_hash`. Secret có 256 bit entropy ngẫu nhiên nên một lần băm
  * SHA-256 là đủ — không như mật khẩu người dùng, không cần Argon2id.
- *
- * File này chỉ phụ thuộc `node:crypto` để `scripts/issue-api-key.ts` dùng lại
- * đúng một định dạng thay vì sao chép.
  */
 const API_KEY_PATTERN = /^sck_([0-9a-f]{16})_[A-Za-z0-9_-]{43}$/;
 const PREFIX_BYTES = 8;

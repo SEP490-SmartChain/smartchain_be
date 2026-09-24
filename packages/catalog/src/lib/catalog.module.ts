@@ -6,8 +6,10 @@ import { AxiosCarrierPingClient } from './adapters/axios-carrier-ping.client';
 import { CarrierEndpointResolver } from './adapters/carrier-endpoint.resolver';
 import { CatalogClock } from './adapters/catalog-clock';
 import { CredentialCrypto } from './adapters/credential-crypto';
+import { RedisProductSyncRateLimiter } from './adapters/redis-product-sync-rate-limiter';
 import { CarrierCredentialRepository } from './ports/carrier-credential.repository';
 import { CarrierPingHttpClient } from './ports/carrier-ping-http.client';
+import { ProductSyncRateLimiter } from './ports/product-sync-rate-limiter.port';
 import { CarrierManagementRepository } from './repositories/carrier-management.repository';
 import { PrismaCarrierCredentialRepository } from './repositories/prisma-carrier-credential.repository';
 import { PrismaProductRepository } from './repositories/prisma-product.repository';
@@ -51,6 +53,11 @@ import { WarehouseService } from './services/warehouse.service';
     },
     { provide: WarehouseRepository, useClass: PrismaWarehouseRepository },
     { provide: ProductRepository, useClass: PrismaProductRepository },
+    RedisProductSyncRateLimiter,
+    {
+      provide: ProductSyncRateLimiter,
+      useExisting: RedisProductSyncRateLimiter,
+    },
   ],
   exports: [
     CatalogService,

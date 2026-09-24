@@ -397,6 +397,31 @@ describeIntegration('PrismaProductRepository with real PostgreSQL RLS', () => {
       expect(untouched.declaredValue.toString()).toBe('250000');
     });
 
+    it('creates and then updates a full batch of 100 SKUs in one call each', async () => {
+      const run = uniqueSku('FULL');
+      const batch = Array.from({ length: 100 }, (_, index) =>
+        erpItem(`${run}-${String(index).padStart(3, '0')}`),
+      );
+
+      const created = await repository.syncBatch(tenantCId, batch);
+      const updated = await repository.syncBatch(
+        tenantCId,
+        batch.map((item) => ({ ...item, weightG: item.weightG + 1 })),
+      );
+
+      expect(created.every((result) => result.status === 'CREATED')).toBe(true);
+      expect(updated.every((result) => result.status === 'UPDATED')).toBe(true);
+      await expect(
+        ownerDb.product.count({
+          where: {
+            tenantId: tenantCId,
+            sku: { startsWith: run },
+            weightG: 401,
+          },
+        }),
+      ).resolves.toBe(100);
+    });
+
     it('keeps a single row when two batches create the same new SKU concurrently', async () => {
       const sku = uniqueSku('RACE');
 

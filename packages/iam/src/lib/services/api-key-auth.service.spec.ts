@@ -21,6 +21,10 @@ function storedKey(overrides: Partial<StoredApiKey> = {}): StoredApiKey {
 function harness(stored: StoredApiKey | null = storedKey()) {
   const repository: jest.Mocked<ApiKeyRepository> = {
     findActiveByPrefix: jest.fn().mockResolvedValue(stored),
+    create: jest.fn(),
+    list: jest.fn(),
+    revoke: jest.fn(),
+    markUsed: jest.fn().mockResolvedValue(undefined),
   };
   const clock = { now: () => NOW } as AuthClock;
   return { repository, service: new ApiKeyAuthService(repository, clock) };
@@ -41,6 +45,39 @@ describe('ApiKeyAuthService.authenticate', () => {
       '0123456789abcdef',
       NOW,
     );
+  });
+
+  it('records the successful use of the key for its workspace', async () => {
+    const h = harness();
+
+    await h.service.authenticate(RAW_KEY, ['catalog:write']);
+
+    expect(h.repository.markUsed).toHaveBeenCalledWith(
+      '00000000-0000-4000-8000-0000000000a1',
+      '00000000-0000-4000-8000-000000000002',
+      NOW,
+    );
+  });
+
+  it.each([
+    [
+      'the secret is wrong',
+      storedKey(),
+      `sck_0123456789abcdef_${'B'.repeat(43)}`,
+    ],
+    [
+      'the workspace is suspended',
+      storedKey({ isTenantActive: false }),
+      RAW_KEY,
+    ],
+    ['the scope is missing', storedKey({ scopes: ['orders:write'] }), RAW_KEY],
+  ])('does not record a use when %s', async (_case, stored, rawKey) => {
+    const h = harness(stored);
+
+    await expect(
+      h.service.authenticate(rawKey, ['catalog:write']),
+    ).rejects.toBeDefined();
+    expect(h.repository.markUsed).not.toHaveBeenCalled();
   });
 
   it('rejects with AUTH.UNAUTHENTICATED without a database lookup when the key is malformed', async () => {

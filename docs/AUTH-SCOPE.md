@@ -34,9 +34,8 @@ Platform accounts use a separate session owner and never enter a tenant context.
 ## Sales Channel System API Key Scope — SS-473
 
 Machine-to-machine authentication for external systems (ERP/POS/e-commerce) that push data into
-SmartChain, first used by FE-23 Sync SKU Catalog (`POST /api/v1/ingest/products`). API key
-management (create/revoke UI or API) is out of scope; keys are issued with
-`scripts/issue-api-key.ts`.
+SmartChain, first used by FE-23 Sync SKU Catalog (`POST /api/v1/ingest/products`). Tenant Admins
+issue, list and revoke keys through `/api/v1/iam/api-keys` (Settings → API Keys in the SPA).
 
 Acceptance scenarios:
 
@@ -52,6 +51,16 @@ Acceptance scenarios:
   never logged.
 - The pre-authentication lookup uses RLS policy `api_key_prefix_lookup` with transaction-local
   `app.api_key_prefix`; it grants no writes and no access to other keys.
+- Only Tenant Admins manage keys; Dispatcher and Accountant receive 403 and the tenant always comes
+  from the JWT.
+- The raw key is returned once, in the issue response with `Cache-Control: no-store`; listings and
+  audit records expose only the public prefix.
+- A revoked or expired key is rejected with 401 on the next request; revoking twice returns 409
+  `IAM.API_KEY_ALREADY_REVOKED` without a second audit record.
+- Issuing and revoking produce immutable audit records through the outbox in the same transaction.
+- FE-23 sync calls share one per-tenant quota across all of the tenant's keys (default 120 calls per
+  60 seconds, `CATALOG_SYNC_RATE_LIMIT_*`); exceeding it returns 429 `CATALOG.SYNC_RATE_LIMITED`
+  with `Retry-After` before any write, and a Redis outage fails closed with 503.
 
 ## Password Reset Request Scope — SS-346
 

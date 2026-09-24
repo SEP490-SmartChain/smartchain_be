@@ -19,3 +19,28 @@ export function productModifiedConcurrently(id: string): ApplicationError {
     details: { id },
   });
 }
+
+export function productSyncRateLimited(
+  retryAfterSeconds: number,
+): ApplicationError {
+  return new ApplicationError({
+    category: 'RATE_LIMIT',
+    code: 'CATALOG.SYNC_RATE_LIMITED',
+    message: 'Too many catalog sync requests. Please try again later.',
+    messageKey: 'catalog.syncRateLimited',
+    details: { retryAfter: retryAfterSeconds },
+  });
+}
+
+export function productSyncRateLimiterUnavailable(
+  cause: unknown,
+): ApplicationError {
+  return new ApplicationError({
+    category: 'DEPENDENCY_UNAVAILABLE',
+    code: 'CATALOG.SYNC_RATE_LIMITER_UNAVAILABLE',
+    message: 'Catalog sync is temporarily unavailable.',
+    messageKey: 'catalog.syncRateLimiterUnavailable',
+    retryable: true,
+    cause,
+  });
+}

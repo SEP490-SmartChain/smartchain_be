@@ -6,6 +6,12 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '@smartchain/db';
 
+import {
+  API_KEY_ISSUED_EVENT,
+  API_KEY_REVOKED_EVENT,
+  isApiKeyIssuedEventV1,
+  isApiKeyRevokedEventV1,
+} from '../domain/api-key-events';
 import { TenantStatusChangedEventV1 } from '../domain/tenant-status-events';
 import type { WorkspaceUpdatedEventV1 } from '../domain/workspace-settings.types';
 import { AuditLogPort } from '../ports/audit-log.port';
@@ -25,6 +31,19 @@ interface ClaimedOutboxEvent {
   readonly payload: unknown;
   readonly attempts: number;
 }
+
+/**
+ * Only event types this worker can audit are claimed. During a rolling deploy an
+ * older worker must leave events introduced by a newer release PENDING for the
+ * newer worker instead of burning their retries on "Unsupported" and failing them.
+ */
+const HANDLED_TENANT_EVENT_TYPES: readonly string[] = [
+  'tenant.workspace_updated',
+  'tenant.suspended',
+  'tenant.unsuspended',
+  API_KEY_ISSUED_EVENT,
+  API_KEY_REVOKED_EVENT,
+];
 
 @Injectable()
 export class TenantOutboxConsumerService
@@ -106,6 +125,7 @@ export class TenantOutboxConsumerService
           SELECT id
           FROM outbox_events
           WHERE aggregate_type = 'tenant'
+            AND type = ANY(${HANDLED_TENANT_EVENT_TYPES})
             AND status = 'PENDING'
             AND available_at <= NOW()
           ORDER BY created_at ASC
@@ -185,6 +205,47 @@ export class TenantOutboxConsumerService
                 : { restorationReason: payload.restorationReason }),
             },
             ip: payload.ip,
+            outboxEventId: event.id,
+          });
+        } else if (event.type === API_KEY_ISSUED_EVENT) {
+          if (!isApiKeyIssuedEventV1(event.payload)) {
+            throw new Error('Invalid tenant.api_key_issued event payload');
+          }
+          const payload = event.payload;
+          await this.auditLog.record({
+            tenantId: event.tenantId,
+            userId: payload.actorUserId,
+            entityType: 'api_key',
+            entityId: payload.apiKeyId,
+            action: 'IAM_API_KEY_ISSUED',
+            before: {},
+            after: {
+              name: payload.name,
+              keyPrefix: payload.keyPrefix,
+              scopes: [...payload.scopes],
+              expiresAt: payload.expiresAt,
+              issuedAt: payload.issuedAt,
+            },
+            outboxEventId: event.id,
+          });
+        } else if (event.type === API_KEY_REVOKED_EVENT) {
+          if (!isApiKeyRevokedEventV1(event.payload)) {
+            throw new Error('Invalid tenant.api_key_revoked event payload');
+          }
+          const payload = event.payload;
+          await this.auditLog.record({
+            tenantId: event.tenantId,
+            userId: payload.actorUserId,
+            entityType: 'api_key',
+            entityId: payload.apiKeyId,
+            action: 'IAM_API_KEY_REVOKED',
+            before: { status: 'ACTIVE' },
+            after: {
+              status: 'REVOKED',
+              name: payload.name,
+              keyPrefix: payload.keyPrefix,
+              revokedAt: payload.revokedAt,
+            },
             outboxEventId: event.id,
           });
         } else {

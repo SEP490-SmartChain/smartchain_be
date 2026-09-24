@@ -19,6 +19,14 @@ header `X-Api-Key` có scope `catalog:write` (xem `packages/iam/README.md`); ten
   `isDangerousGoods`, `dangerousGoodsCode` (`null` để xoá).
 - **All-or-nothing**: một SKU sai → 400, không ghi SKU nào; lỗi chỉ rõ vị trí, ví dụ
   `items.3.weightG: Giá trị phải lớn hơn 0.` Toàn bộ lô ghi trong một transaction.
+- **Kích thước**: lô 100 SKU hợp lệ tối đa khoảng 72 KB, dưới giới hạn body JSON 100 KB; body vượt
+  giới hạn trả 413 `VALIDATION.PAYLOAD_TOO_LARGE` (kèm `details.limitBytes`), không phải 500.
+- **Hạn mức**: mỗi tenant tối đa `CATALOG_SYNC_RATE_LIMIT_MAX` lượt gọi trong
+  `CATALOG_SYNC_RATE_LIMIT_WINDOW_SECONDS` giây (mặc định 120/60 giây ≈ 12.000 SKU/phút), dùng chung
+  cho mọi API key của tenant. Vượt hạn mức trả 429 `CATALOG.SYNC_RATE_LIMITED` kèm header
+  `Retry-After` và `details.retryAfter`, trước khi mở transaction. Bộ đếm nằm ở Redis key
+  `ratelimit:{tenantId}:catalog-sync`; Redis lỗi thì trả 503 `CATALOG.SYNC_RATE_LIMITER_UNAVAILABLE`
+  (fail closed, ERP thử lại được).
 - **Ghi đè**: ERP là nguồn gốc, ghi sau thắng (không dùng `expectedUpdatedAt`). Trường tuỳ chọn
   không gửi thì giữ nguyên (SKU mới dùng mặc định của DB). Dữ liệu y hệt → `UNCHANGED`, không đổi
   `updatedAt` để màn Edit SKU không báo 409 oan.

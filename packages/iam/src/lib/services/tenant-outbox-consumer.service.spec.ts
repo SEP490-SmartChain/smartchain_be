@@ -1,6 +1,11 @@
 import 'reflect-metadata';
 import type { PrismaService } from '@smartchain/db';
 
+import type {
+  ApiKeyIssuedEventV1,
+  ApiKeyRevokedEventV1,
+} from '../domain/api-key-events';
+
 import type { TenantStatusChangedEventV1 } from '../domain/tenant-status-events';
 import type { WorkspaceUpdatedEventV1 } from '../domain/workspace-settings.types';
 import type { AuditLogPort } from '../ports/audit-log.port';
@@ -161,6 +166,107 @@ describe('TenantOutboxConsumerService', () => {
     });
   });
 
+  function queueTenantEvent(id: string, type: string, payload: unknown): void {
+    mockTx.$queryRaw.mockImplementation(
+      async (strings: TemplateStringsArray) =>
+        strings[0]?.includes('set_config')
+          ? []
+          : [
+              {
+                id,
+                tenant_id: 'tenant-1',
+                aggregate_type: 'tenant',
+                aggregate_id: 'tenant-1',
+                type,
+                payload,
+                attempts: 0,
+              },
+            ],
+    );
+  }
+
+  it('records an issued API key without its secret', async () => {
+    const payload: ApiKeyIssuedEventV1 = {
+      version: '1.0',
+      actorUserId: 'admin-1',
+      apiKeyId: 'key-1',
+      name: 'Odoo Production',
+      keyPrefix: '0123456789abcdef',
+      scopes: ['catalog:write'],
+      expiresAt: '2026-10-24T03:00:00.000Z',
+      issuedAt: '2026-09-24T03:00:00.000Z',
+    };
+    queueTenantEvent('key-event-1', 'tenant.api_key_issued', payload);
+
+    await expect(service.processPendingEvents()).resolves.toEqual({
+      processed: 1,
+      succeeded: 1,
+      failed: 0,
+    });
+    expect(mockAuditLog.record).toHaveBeenCalledWith({
+      tenantId: 'tenant-1',
+      userId: 'admin-1',
+      entityType: 'api_key',
+      entityId: 'key-1',
+      action: 'IAM_API_KEY_ISSUED',
+      before: {},
+      after: {
+        name: 'Odoo Production',
+        keyPrefix: '0123456789abcdef',
+        scopes: ['catalog:write'],
+        expiresAt: '2026-10-24T03:00:00.000Z',
+        issuedAt: '2026-09-24T03:00:00.000Z',
+      },
+      outboxEventId: 'key-event-1',
+    });
+  });
+
+  it('records a revoked API key with its status change', async () => {
+    const payload: ApiKeyRevokedEventV1 = {
+      version: '1.0',
+      actorUserId: 'admin-1',
+      apiKeyId: 'key-1',
+      name: 'Odoo Production',
+      keyPrefix: '0123456789abcdef',
+      revokedAt: '2026-09-25T00:00:00.000Z',
+    };
+    queueTenantEvent('key-event-2', 'tenant.api_key_revoked', payload);
+
+    await service.processPendingEvents();
+
+    expect(mockAuditLog.record).toHaveBeenCalledWith({
+      tenantId: 'tenant-1',
+      userId: 'admin-1',
+      entityType: 'api_key',
+      entityId: 'key-1',
+      action: 'IAM_API_KEY_REVOKED',
+      before: { status: 'ACTIVE' },
+      after: {
+        status: 'REVOKED',
+        name: 'Odoo Production',
+        keyPrefix: '0123456789abcdef',
+        revokedAt: '2026-09-25T00:00:00.000Z',
+      },
+      outboxEventId: 'key-event-2',
+    });
+  });
+
+  it('refuses to audit an API key event without a key id', async () => {
+    queueTenantEvent('key-event-3', 'tenant.api_key_revoked', {
+      version: '1.0',
+      actorUserId: 'admin-1',
+      name: 'Odoo Production',
+      keyPrefix: '0123456789abcdef',
+      revokedAt: '2026-09-25T00:00:00.000Z',
+    });
+
+    await expect(service.processPendingEvents()).resolves.toMatchObject({
+      succeeded: 0,
+      failed: 1,
+    });
+    expect(mockAuditLog.record).not.toHaveBeenCalled();
+  });
+
   it('handles audit log failure by scheduling exponential retry', async () => {
     const payload: TenantStatusChangedEventV1 = {
       version: '1.0',
@@ -252,6 +358,23 @@ describe('TenantOutboxConsumerService', () => {
         availableAt: expect.any(Date),
       },
     });
+  });
+
+  it('claims only the tenant event types it can audit so an older worker never fails newer events', async () => {
+    await service.processPendingEvents(10);
+
+    const claimCall = mockTx.$queryRaw.mock.calls.find(
+      ([strings]: [TemplateStringsArray]) =>
+        strings.join('?').includes('pending_candidates'),
+    );
+    expect(claimCall?.[0].join('?')).toMatch(/AND type = ANY\(\?\)/);
+    expect([...(claimCall?.[1] ?? [])].sort()).toEqual([
+      'tenant.api_key_issued',
+      'tenant.api_key_revoked',
+      'tenant.suspended',
+      'tenant.unsuspended',
+      'tenant.workspace_updated',
+    ]);
   });
 
   it('manages polling lifecycle gracefully with bootstrap and shutdown hooks', () => {

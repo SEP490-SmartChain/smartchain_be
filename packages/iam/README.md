@@ -48,14 +48,25 @@ key. Read the verified identity with `CurrentApiClient()`; the tenant always com
 - **Errors**: malformed/unknown/revoked/expired key or wrong secret → generic 401
   `AUTH.UNAUTHENTICATED`; suspended or deleted workspace → 403 `AUTH.ACCOUNT_SUSPENDED`; missing
   scope → 403 `AUTH.FORBIDDEN`. Scopes live in `API_KEY_SCOPES` (currently `catalog:write`).
-- **Issuing keys**: there is no key-management UI in the SRS yet. For dev/demo run
-  `TENANT_SLUG=<slug> API_KEY_NAME="<name>" npx ts-node scripts/issue-api-key.ts` (optional
-  `API_KEY_SCOPES`, `API_KEY_EXPIRES_AT`); the raw key is printed once.
-- `last_used_at` is not updated yet.
+- **Managing keys** (Tenant Admin only, `ApiKeyManagementService`, `apps/api` `ApiKeysController`):
+  - `POST /api/v1/iam/api-keys` `{ name (3–100), scopes, expiresInDays? (30|90|365) }` → 201
+    `{ apiKey, rawKey }` with `Cache-Control: no-store`; `rawKey` is returned only here.
+  - `GET /api/v1/iam/api-keys?limit=&cursor=` → keys newest first (`limit` ≤ 50, UUID cursor), never
+    the hash. `status` is `ACTIVE`, `REVOKED` or derived `EXPIRED`.
+  - `POST /api/v1/iam/api-keys/:id/revoke` → 200; 404 `IAM.API_KEY_NOT_FOUND`, 409
+    `IAM.API_KEY_ALREADY_REVOKED`. Revocation keeps the row and takes effect on the next ERP request.
+- **Last use**: a successful authentication updates `last_used_at` at most once per 60 seconds per
+  key (`API_KEY_LAST_USED_RESOLUTION_MS`); rejected requests never touch it.
+- **Audit**: issuing and revoking write `tenant.api_key_issued` / `tenant.api_key_revoked` outbox
+  events in the same transaction; `TenantOutboxConsumerService` turns them into immutable
+  `IAM_API_KEY_ISSUED` / `IAM_API_KEY_REVOKED` audit records (`entity_type: api_key`). Neither the
+  raw key nor its hash is ever written to outbox, audit or logs.
+- **Rolling deploy**: the tenant outbox consumer claims only the event types it handles, so an
+  older worker leaves events introduced by a newer release `PENDING` instead of failing them.
 
-The repository integration spec (`prisma-api-key.repository.integration.spec.ts`) runs with the
-`iam:integration` target, which CI does not execute yet (see `.github/workflows/reusable-node-ci.yml`);
-run it locally against a `*_test` database with RLS bootstrapped.
+CI runs the repository integration spec (`prisma-api-key.repository.integration.spec.ts`) and
+`tenant-management.repository.integration.spec.ts` against real PostgreSQL after applying
+`scripts/sql/00-rls-bootstrap.sql` (see `.github/workflows/reusable-node-ci.yml`).
 
 ## Workspace identity settings (SS-366)
 

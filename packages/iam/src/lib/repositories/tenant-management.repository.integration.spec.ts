@@ -306,5 +306,33 @@ describeIntegration(
         }),
       );
     });
+
+    it('TenantOutboxConsumerService leaves tenant events it cannot handle pending for a newer worker', async () => {
+      const outboxId = randomUUID();
+      await ownerDb.outboxEvent.create({
+        data: {
+          id: outboxId,
+          tenantId: tenantBId,
+          aggregateType: 'tenant',
+          aggregateId: tenantBId,
+          type: 'tenant.future_event_from_newer_release',
+          payload: { version: '1.0' },
+          status: 'PENDING',
+        },
+      });
+      const consumer = new TenantOutboxConsumerService(appDb, {
+        record: jest.fn().mockResolvedValue(undefined),
+      });
+
+      await consumer.processPendingEvents(50);
+
+      await expect(
+        ownerDb.outboxEvent.findUnique({ where: { id: outboxId } }),
+      ).resolves.toMatchObject({
+        status: 'PENDING',
+        attempts: 0,
+        lastError: null,
+      });
+    });
   },
 );
