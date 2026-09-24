@@ -28,6 +28,7 @@ import { CarrierCredentialController } from './carrier-credentials/carrier-crede
 import { ProductsController } from './catalog/products.controller';
 import { StaffAccountsController } from './iam/staff-accounts.controller';
 import { WorkspaceSettingsController } from './iam/workspace-settings.controller';
+import { InventoryReservationsController } from './inventory/inventory-reservations.controller';
 import { InventoryStocksController } from './inventory/inventory-stocks.controller';
 import { WarehouseController } from './warehouse/warehouse.controller';
 import { WebhookEndpointController } from './webhooks/webhook-endpoint.controller';
@@ -96,6 +97,7 @@ import { createLoggerParams } from './config/logger.config';
     CarrierCredentialController,
     WebhookEndpointController,
     ProductsController,
+    InventoryReservationsController,
     InventoryStocksController,
     UploadsController,
   ],

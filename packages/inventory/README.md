@@ -22,3 +22,27 @@ gốc repo (`@nx/enforce-module-boundaries`). Import sai chiều sẽ làm ESLin
   của `catalog`.
 - Integration test: `nx run inventory:integration` với `INVENTORY_TEST_OWNER_URL` /
   `INVENTORY_TEST_APP_URL` trỏ tới database `*_test`.
+
+## Reservation đang giữ và nhả thủ công (SS-507, SRS §3.10.2)
+
+- `GET /api/v1/inventory/reservations` — reservation `ACTIVE` còn hạn, sắp hết hạn lên trước
+  (`expiresAt asc, id asc`), cursor theo `id`, lọc `fulfillmentOrderId`; mỗi dòng có
+  `ttlRemainingSeconds` tính bằng `InventoryClock` tại thời điểm response.
+- `GET /api/v1/inventory/reservations/summary` — `activeReservations` cho badge của màn hình.
+- `POST /api/v1/inventory/fulfillment-orders/{id}/reservations/release` — nhả **toàn bộ**
+  reservation `ACTIVE` còn hạn của đơn con (Tenant Admin, Dispatcher). `404
+INVENTORY.RESERVATION_NOT_FOUND` khi đơn con không có reservation trong tenant; `409
+INVENTORY.RESERVATION_NOT_ACTIVE` khi không còn reservation nào giữ hàng.
+- Lõi nhả hàng (`PrismaInventoryReservationRepository.releaseActiveForFulfillmentOrder`) chạy trong
+  một `withTenant`: claim có điều kiện `ACTIVE → RELEASED`, trừ `reserved_qty` bằng update nguyên
+  tử có điều kiện `reserved_qty >= qty` (không ghi `available_qty`), ghi ledger `RELEASE (0, −qty)`
+  với `ref_type = 'inventory_reservation'`, và một outbox event
+  `inventory.reservations_released` (`aggregate_type = 'inventory'`, payload V1 gồm người thao tác).
+  Gọi lại hoặc chạy song song không trừ hàng hai lần.
+- **Thứ tự khoá:** reservation theo `id`, sau đó dòng tồn theo `id`. Luồng giữ chỗ và job TTL phải
+  khoá dòng tồn theo cùng thứ tự để tránh deadlock.
+- Reservation quá hạn không được nhả thủ công; job TTL (chưa làm) sẽ đánh dấu `EXPIRED`.
+- Event chưa có consumer; orders/allocation sẽ dùng nó để cập nhật trạng thái đơn con.
+- Read model đọc `orders.external_order_code` và `fulfillment_orders.sequence_no` (cột "Parent
+  Order #" của SRS) — chỉ SELECT.
+- Dữ liệu demo: `scripts/sql/13-demo-inventory-reservations.sql` (sau `10-demo-account.sql`).

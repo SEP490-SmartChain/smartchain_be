@@ -128,5 +128,9 @@
   "catalog": {
     "productNotFound": "SKU was not found in this workspace.",
     "productModifiedConcurrently": "SKU was modified by another session. Please refresh to load the latest data."
+  },
+  "inventory": {
+    "reservationNotFound": "No stock reservation was found for this fulfillment order in this workspace.",
+    "reservationNotActive": "The reservation has already expired or been converted."
   }
 }
