@@ -1,5 +1,13 @@
 import { Module } from '@nestjs/common';
 
+import { DbModule } from '@smartchain/db';
+
+import { InventoryClock } from './adapters/inventory-clock';
+import { InventoryReservationRepository } from './repositories/inventory-reservation.repository';
+import { InventoryStockRepository } from './repositories/inventory-stock.repository';
+import { PrismaInventoryReservationRepository } from './repositories/prisma-inventory-reservation.repository';
+import { PrismaInventoryStockRepository } from './repositories/prisma-inventory-stock.repository';
+import { InventoryReservationService } from './services/inventory-reservation.service';
 import { InventoryService } from './services/inventory.service';
 
 /**
@@ -9,9 +17,21 @@ import { InventoryService } from './services/inventory.service';
  * package khác nhìn thấy. Mọi thứ còn lại là nội bộ của package.
  */
 @Module({
-  imports: [],
+  imports: [DbModule],
   controllers: [],
-  providers: [InventoryService],
-  exports: [InventoryService],
+  providers: [
+    InventoryService,
+    InventoryReservationService,
+    InventoryClock,
+    {
+      provide: InventoryStockRepository,
+      useClass: PrismaInventoryStockRepository,
+    },
+    {
+      provide: InventoryReservationRepository,
+      useClass: PrismaInventoryReservationRepository,
+    },
+  ],
+  exports: [InventoryService, InventoryReservationService],
 })
 export class InventoryModule {}

@@ -131,5 +131,9 @@
   "catalog": {
     "productNotFound": "Không tìm thấy SKU trong workspace này.",
     "productModifiedConcurrently": "SKU đã được sửa ở một phiên khác. Vui lòng tải lại để xem dữ liệu mới nhất."
+  },
+  "inventory": {
+    "reservationNotFound": "Không tìm thấy reservation nào của đơn con này trong workspace.",
+    "reservationNotActive": "Reservation đã hết hạn hoặc đã được chuyển đổi."
   }
 }
