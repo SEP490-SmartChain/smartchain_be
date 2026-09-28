@@ -15,14 +15,13 @@ import {
   Min,
 } from 'class-validator';
 
-/** SRS Report 3 §3.9.1: cân nặng thực tối đa 100 kg, lưu bằng gram. */
-const PRODUCT_MAX_WEIGHT_G = 100_000;
-/** SRS Report 3 §3.9.1: mỗi cạnh tối đa 200 cm. */
-const PRODUCT_MAX_DIMENSION_CM = 200;
-/** Giới hạn phần nguyên của cột `declared_value` DECIMAL(14, 2). */
-const PRODUCT_MAX_DECLARED_VALUE = 999_999_999_999;
-
-const DIMENSION_DECIMAL_PLACES = 2;
+import {
+  DIMENSION_DECIMAL_PLACES,
+  PRODUCT_MAX_DECLARED_VALUE,
+  PRODUCT_MAX_DIMENSION_CM,
+  PRODUCT_MAX_WEIGHT_G,
+  PRODUCT_NAME_MAX_LENGTH,
+} from '../domain/product-limits';
 
 function DimensionCm(description: string): PropertyDecorator {
   return applyDecorators(
@@ -47,14 +46,19 @@ function DimensionCm(description: string): PropertyDecorator {
 }
 
 export class UpdateProductDto {
-  @ApiProperty({ description: 'Product description', maxLength: 255 })
+  @ApiProperty({
+    description: 'Product description',
+    maxLength: PRODUCT_NAME_MAX_LENGTH,
+  })
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim() : value,
   )
   @IsString({ message: i18nMessage('validation.string') })
   @IsNotEmpty({ message: i18nMessage('validation.notEmpty') })
-  @MaxLength(255, {
-    message: i18nMessage('validation.maxLength', { max: 255 }),
+  @MaxLength(PRODUCT_NAME_MAX_LENGTH, {
+    message: i18nMessage('validation.maxLength', {
+      max: PRODUCT_NAME_MAX_LENGTH,
+    }),
   })
   name!: string;
 

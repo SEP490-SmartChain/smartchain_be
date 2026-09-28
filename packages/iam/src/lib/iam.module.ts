@@ -22,6 +22,7 @@ import {
   validatePasswordResetConfig,
 } from './config/password-reset.config';
 import { PASSWORD_RESET_QUEUE } from './domain/password-reset.types';
+import { ApiKeyGuard } from './guards/api-key.guard';
 import { AuthGuard } from './guards/auth.guard';
 import { AuditLogPort } from './ports/audit-log.port';
 import { OtpStore } from './ports/otp-store.port';
@@ -31,8 +32,10 @@ import { TenantAccessCachePort } from './ports/tenant-access-cache.port';
 import { TenantNotificationPort } from './ports/tenant-notification.port';
 import { TokenBlacklist } from './ports/token-blacklist.port';
 import { EMAIL_VERIFICATION_QUEUE } from './processors/email.processor';
+import { ApiKeyRepository } from './repositories/api-key.repository';
 import { AuthRepository } from './repositories/auth.repository';
 import { PasswordResetRepository } from './repositories/password-reset.repository';
+import { PrismaApiKeyRepository } from './repositories/prisma-api-key.repository';
 import { PrismaAuthRepository } from './repositories/prisma-auth.repository';
 import { PrismaPasswordResetRepository } from './repositories/prisma-password-reset.repository';
 import { PrismaStaffAccountRepository } from './repositories/prisma-staff-account.repository';
@@ -40,6 +43,8 @@ import { PrismaWorkspaceSettingsRepository } from './repositories/prisma-workspa
 import { StaffAccountRepository } from './repositories/staff-account.repository';
 import { WorkspaceSettingsRepository } from './repositories/workspace-settings.repository';
 import { TenantManagementRepository } from './repositories/tenant-management.repository';
+import { ApiKeyAuthService } from './services/api-key-auth.service';
+import { ApiKeyManagementService } from './services/api-key-management.service';
 import { EmailVerificationService } from './services/email-verification.service';
 import { IamService } from './services/iam.service';
 import { PasswordResetConfirmService } from './services/password-reset-confirm.service';
@@ -74,6 +79,9 @@ import { WorkspaceSettingsService } from './services/workspace-settings.service'
     PasswordHasher,
     PasswordResetCrypto,
     AuthGuard,
+    ApiKeyAuthService,
+    ApiKeyManagementService,
+    ApiKeyGuard,
     {
       provide: PASSWORD_RESET_CONFIG,
       inject: [ConfigService],
@@ -81,6 +89,7 @@ import { WorkspaceSettingsService } from './services/workspace-settings.service'
         validatePasswordResetConfig(config),
     },
     { provide: AuthRepository, useClass: PrismaAuthRepository },
+    { provide: ApiKeyRepository, useClass: PrismaApiKeyRepository },
     {
       provide: StaffAccountRepository,
       useClass: PrismaStaffAccountRepository,
@@ -130,6 +139,9 @@ import { WorkspaceSettingsService } from './services/workspace-settings.service'
     PasswordResetConfirmService,
     TenantManagementService,
     AuthGuard,
+    ApiKeyAuthService,
+    ApiKeyManagementService,
+    ApiKeyGuard,
     OtpStore,
     BullModule,
   ],

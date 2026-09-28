@@ -166,6 +166,21 @@ function isApplicationError(error: unknown): error is ApplicationError {
   );
 }
 
+/**
+ * body-parser ném lỗi `http-errors` (không phải `HttpException`) khi body vượt
+ * giới hạn JSON. Nếu rơi vào nhánh lỗi không lường trước, client nhận 500 và
+ * các hệ thống như ERP sẽ tự thử lại mãi một request không bao giờ thành công.
+ */
+function isPayloadTooLargeError(
+  error: unknown,
+): error is Record<string, unknown> {
+  return (
+    isRecord(error) &&
+    error['type'] === 'entity.too.large' &&
+    error['status'] === HttpStatus.PAYLOAD_TOO_LARGE
+  );
+}
+
 function normalizeException(error: unknown): NormalizedException {
   if (isApplicationError(error)) {
     return normalizeApplicationError(error);
@@ -173,6 +188,17 @@ function normalizeException(error: unknown): NormalizedException {
 
   if (error instanceof HttpException) {
     return normalizeHttpException(error);
+  }
+
+  if (isPayloadTooLargeError(error)) {
+    const limitBytes = error['limit'];
+    return {
+      code: 'VALIDATION.PAYLOAD_TOO_LARGE',
+      message: 'Request body is too large.',
+      messageKey: 'common.payloadTooLarge',
+      statusCode: HttpStatus.PAYLOAD_TOO_LARGE,
+      ...(typeof limitBytes === 'number' ? { details: { limitBytes } } : {}),
+    };
   }
 
   return {

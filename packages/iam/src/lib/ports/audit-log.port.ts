@@ -1,7 +1,7 @@
 export interface AuditLogEntry {
   readonly tenantId: string;
   readonly userId: string;
-  readonly entityType: 'tenant' | 'user';
+  readonly entityType: 'tenant' | 'user' | 'api_key';
   readonly entityId: string;
   readonly action:
     | 'TENANT_SUSPENDED'
@@ -10,7 +10,9 @@ export interface AuditLogEntry {
     | 'IAM_STAFF_LOCKED'
     | 'IAM_STAFF_UNLOCKED'
     | 'WORKSPACE_SETTINGS_UPDATED'
-    | 'IAM_STAFF_PROFILE_UPDATED';
+    | 'IAM_STAFF_PROFILE_UPDATED'
+    | 'IAM_API_KEY_ISSUED'
+    | 'IAM_API_KEY_REVOKED';
   readonly before: Record<string, unknown>;
   readonly after: Record<string, unknown>;
   readonly ip?: string;

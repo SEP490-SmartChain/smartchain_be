@@ -67,6 +67,37 @@ describe('createLoggerParams', () => {
     expect(parsed.res.headers['set-cookie']).toBe('[REDACTED]');
   });
 
+  it('redacts the machine-to-machine X-Api-Key header of integrations', () => {
+    const params = createLoggerParams(mockConfig);
+    const pinoHttpOptions = params.pinoHttp as pino.LoggerOptions;
+    let output = '';
+    const logger = pino(
+      { level: 'info', redact: pinoHttpOptions.redact },
+      {
+        write: (str: string) => {
+          output += str;
+        },
+      },
+    );
+
+    logger.info(
+      {
+        req: {
+          headers: {
+            'x-api-key': `sck_0123456789abcdef_${'S'.repeat(43)}`,
+            'content-type': 'application/json',
+          },
+        },
+      },
+      'ERP request',
+    );
+
+    const parsed = JSON.parse(output);
+    expect(parsed.req.headers['x-api-key']).toBe('[REDACTED]');
+    expect(parsed.req.headers['content-type']).toBe('application/json');
+    expect(output).not.toContain('SSSSSSSSSS');
+  });
+
   it('genReqId validates and preserves valid incoming x-request-id', () => {
     const params = createLoggerParams(mockConfig);
     const genReqId = (

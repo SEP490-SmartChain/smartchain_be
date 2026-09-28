@@ -5,6 +5,7 @@ import { Reflector } from '@nestjs/core';
 
 import type { AuthPrincipal } from '../domain/auth.types';
 import { IamService } from '../services/iam.service';
+import { ApiKeyRoute } from './api-key.guard';
 import {
   AuthGuard,
   PublicRoute,
@@ -17,6 +18,9 @@ class TestRoutes {
   @PublicRoute() publicRoute(): void {
     return;
   }
+  @ApiKeyRoute('catalog:write') apiKeyRoute(): void {
+    return;
+  }
   @RequireRoles('SUPER_ADMIN') platform(): void {
     return;
   }
@@ -27,7 +31,7 @@ class TestRoutes {
   }
 }
 function harness(
-  method: 'publicRoute' | 'platform' | 'orders',
+  method: 'publicRoute' | 'apiKeyRoute' | 'platform' | 'orders',
   header?: string,
 ) {
   const request: AuthRequest = { headers: { authorization: header } };
@@ -65,6 +69,14 @@ describe('AuthGuard', () => {
     await expect(h.guard.canActivate(h.context)).resolves.toBe(true);
 
     expect(h.iam.authenticate).not.toHaveBeenCalled();
+  });
+  it('leaves API-key routes to ApiKeyGuard instead of demanding a Bearer token', async () => {
+    const h = harness('apiKeyRoute');
+
+    await expect(h.guard.canActivate(h.context)).resolves.toBe(true);
+
+    expect(h.iam.authenticate).not.toHaveBeenCalled();
+    expect(h.request.user).toBeUndefined();
   });
   it('rejects with AUTH.UNAUTHENTICATED when a protected route has no Bearer token', async () => {
     const h = harness('orders');
