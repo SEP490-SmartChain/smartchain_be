@@ -12,7 +12,6 @@ import {
   actorScopeOf,
   type AuthOwner,
   type AuthProfile,
-  type AuthRole,
   type AuthSession,
   type LoginAccount,
 } from '../domain/auth.types';
@@ -205,16 +204,12 @@ export class PrismaAuthRepository extends AuthRepository {
       });
       if (!user) throw unauthenticated();
       if (user.status !== 'ACTIVE') throw accountSuspended();
-      const roles = [
-        ...new Set(
-          user.roleGrants
-            .map((grant) => grant.role.code)
-            // PLATFORM path only: a seller role granted here is ignored (fail
-            // closed), never elevated into the platform scope (AUTH-P2-04 R2).
-            .filter((role): role is AuthRole => isPlatformRole(role)),
-        ),
-      ];
-      if (roles.length === 0) throw forbidden();
+      const roleCodes = user.roleGrants.map((grant) => grant.role.code);
+      // A mixed/unknown grant invalidates the whole principal; silently
+      // dropping it would turn a malformed multi-scope account into a valid one.
+      if (roleCodes.length === 0 || !roleCodes.every(isPlatformRole))
+        throw forbidden();
+      const roles = [...new Set(roleCodes.filter(isPlatformRole))];
       const permissions = [
         ...new Set(
           user.roleGrants
@@ -261,12 +256,10 @@ export class PrismaAuthRepository extends AuthRepository {
       user.tenant.deletedAt !== null
     )
       throw accountSuspended();
-    const roles = user.roles
-      .map((item) => item.role.code)
-      // TENANT path only: an ORCA/PLATFORM role granted here is ignored (fail
-      // closed), never elevated into the tenant scope (AUTH-P2-04 R2).
-      .filter((role): role is AuthRole => isTenantRole(role));
-    if (roles.length === 0) throw forbidden();
+    const roleCodes = user.roles.map((item) => item.role.code);
+    if (roleCodes.length === 0 || !roleCodes.every(isTenantRole))
+      throw forbidden();
+    const roles = [...new Set(roleCodes.filter(isTenantRole))];
     const permissions = [
       ...new Set(
         user.roles

@@ -261,7 +261,7 @@ describe('PrismaAuthRepository', () => {
       expect(tx.refreshToken.create).not.toHaveBeenCalled();
     });
 
-    it('ignores a seller role granted on the platform path', async () => {
+    it('rejects a platform session when a seller role is mixed with a platform grant', async () => {
       tx.platformUser.findFirst.mockResolvedValue(
         platformUserFixture([
           {
@@ -274,10 +274,10 @@ describe('PrismaAuthRepository', () => {
         ]),
       );
 
-      const profile = await repo.createSession(platformOwner, session, now);
-
-      expect(profile.roles).toEqual(['ORCA_ADMIN']);
-      expect(profile.actorScope).toBe('PLATFORM');
+      await expect(
+        repo.createSession(platformOwner, session, now),
+      ).rejects.toMatchObject({ code: 'AUTH.FORBIDDEN' });
+      expect(tx.refreshToken.create).not.toHaveBeenCalled();
     });
 
     it('denies the platform session when the only grant is a seller role', async () => {
@@ -291,6 +291,20 @@ describe('PrismaAuthRepository', () => {
         repo.createSession(platformOwner, session, now),
       ).rejects.toMatchObject({ code: 'AUTH.FORBIDDEN' });
       expect(tx.refreshToken.create).not.toHaveBeenCalled();
+    });
+
+    it('invalidates an existing platform session when a cross-scope grant appears', async () => {
+      tx.refreshToken.findFirst.mockResolvedValue({ id: sessionId });
+      tx.platformUser.findFirst.mockResolvedValue(
+        platformUserFixture([
+          { role: { code: 'ORCA_ADMIN', permissions: [] } },
+          { role: { code: 'SELLER_OWNER', permissions: [] } },
+        ]),
+      );
+
+      await expect(
+        repo.findSession(platformOwner, sessionId, now),
+      ).rejects.toMatchObject({ code: 'AUTH.FORBIDDEN' });
     });
   });
 
@@ -319,7 +333,7 @@ describe('PrismaAuthRepository', () => {
       expect(db.withPlatformUser).not.toHaveBeenCalled();
     });
 
-    it('ignores an ORCA role granted on the tenant path', async () => {
+    it('rejects a tenant session when a platform role is mixed with a tenant grant', async () => {
       tx.user.findFirst.mockResolvedValue(
         tenantUserFixture([
           {
@@ -337,11 +351,10 @@ describe('PrismaAuthRepository', () => {
         ]),
       );
 
-      const profile = await repo.createSession(tenantOwner, session, now);
-
-      expect(profile.roles).toEqual(['DISPATCHER']);
-      expect(profile.permissions).toEqual(['orders.read']);
-      expect(profile.actorScope).toBe('TENANT');
+      await expect(
+        repo.createSession(tenantOwner, session, now),
+      ).rejects.toMatchObject({ code: 'AUTH.FORBIDDEN' });
+      expect(tx.refreshToken.create).not.toHaveBeenCalled();
     });
 
     it('denies the tenant session when the only role is an ORCA platform role', async () => {

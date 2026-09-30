@@ -15,6 +15,9 @@ and `RequirePermissions` (all grants), then `CurrentUser` for the verified ident
 Workspace role assignments cannot confer SUPER_ADMIN. Platform users have no tenant identity.
 Downstream repositories must pass `user.tenantId` to `PrismaService.withTenant`; never use
 client tenant headers. Permission codes are loaded from the existing RBAC tables, not JWT claims.
+An unknown or cross-scope role grant denies the whole account. Valid roles in
+one actor scope union their authorized actions, even when a warehouse staff
+role is held alongside an accountant role.
 
 See `docs/AUTH-SCOPE.md` for scope and acceptance scenarios. Access TTL is 900 seconds;
 refresh lifetime is 7 days, with atomic rotation and immediate server-side session revocation.

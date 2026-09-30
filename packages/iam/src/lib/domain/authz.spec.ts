@@ -121,8 +121,16 @@ describe('authz decide — approved §2 table', () => {
 
     expect(decide(principal, 'role.assign')).toEqual({
       allowed: false,
-      reason: 'role-not-granted',
+      reason: 'unknown-role',
     });
+    expect(
+      decide(
+        principalFor('ORCA_ADMIN', {
+          roles: ['ORCA_ADMIN', 'ORCA_ROOT' as AuthRole],
+        }),
+        'role.assign',
+      ),
+    ).toEqual({ allowed: false, reason: 'unknown-role' });
   });
 
   it('denies a principal with a missing or inconsistent actor scope', () => {
@@ -243,8 +251,20 @@ describe('authz decide — all-warehouse is not all-permissions', () => {
     const mixed = principalFor('ORCA_ADMIN', {
       roles: ['ORCA_ADMIN', 'SELLER_OWNER'],
     });
-    expect(decide(mixed, 'role.assign').allowed).toBe(true);
+    expect(decide(mixed, 'role.assign')).toEqual({
+      allowed: false,
+      reason: 'scope-mismatch',
+    });
     expect(decide(mixed, 'apikey.manage').allowed).toBe(false);
+  });
+
+  it('preserves same-scope multi-role union when one role is WAREHOUSE_STAFF', () => {
+    const principal = principalFor('WAREHOUSE_STAFF', {
+      roles: ['WAREHOUSE_STAFF', 'ORCA_ACCOUNTANT'],
+    });
+
+    expect(decide(principal, 'invoice.issue')).toEqual({ allowed: true });
+    expect(decide(principal, 'cod.reconcile')).toEqual({ allowed: true });
   });
 });
 
@@ -283,6 +303,12 @@ describe('authz decideAnyAction / decideRoles / decidePermissions', () => {
     expect(
       decideRoles(principalFor('ORCA_ADMIN'), ['ORCA_ROOT' as AuthRole]),
     ).toEqual({ allowed: false, reason: 'unknown-role' });
+    expect(
+      decideRoles(
+        principalFor('ORCA_ADMIN', { roles: ['ORCA_ADMIN', 'SELLER_OWNER'] }),
+        ['ORCA_ADMIN'],
+      ),
+    ).toEqual({ allowed: false, reason: 'scope-mismatch' });
     expect(decideRoles(principalFor('ORCA_ADMIN'), []).allowed).toBe(true);
   });
 
@@ -296,6 +322,11 @@ describe('authz decideAnyAction / decideRoles / decidePermissions', () => {
       decidePermissions(principal, ['orders.read', 'orders.write']),
     ).toEqual({ allowed: false, reason: 'role-not-granted' });
     expect(decidePermissions(principal, []).allowed).toBe(true);
+    expect(
+      decidePermissions({ ...principal, roles: ['DISPATCHER', 'ORCA_ADMIN'] }, [
+        'orders.read',
+      ]),
+    ).toEqual({ allowed: false, reason: 'scope-mismatch' });
   });
 });
 
@@ -335,15 +366,15 @@ describe('authz tenant capability role sets (AUTH-P2-05)', () => {
 });
 
 describe('authz catalog — §2 #26 apikey.read', () => {
-  it('records the scope/grant inconsistency and denies every principal', () => {
-    // The approved table grants `SELLER_OWNER` under `PLATFORM` scope, which the
-    // "TENANT never satisfies PLATFORM" invariant makes unsatisfiable. Reported
-    // as a blocking decision instead of guessing the intended scope.
+  it('uses the approved v3 TENANT/read correction for SELLER_OWNER', () => {
     expect(AUTHZ_ACTIONS['apikey.read']).toEqual({
-      scope: 'PLATFORM',
-      grants: { SELLER_OWNER: 'W' },
+      scope: 'TENANT',
+      grants: { SELLER_OWNER: 'read' },
     });
-    for (const role of TABLE_ROLES)
+    expect(decide(principalFor('SELLER_OWNER'), 'apikey.read')).toEqual({
+      allowed: true,
+    });
+    for (const role of TABLE_ROLES.filter((code) => code !== 'SELLER_OWNER'))
       expect(decide(principalFor(role), 'apikey.read').allowed).toBe(false);
   });
 });

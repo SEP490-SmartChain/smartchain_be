@@ -10,7 +10,7 @@ import {
  * Central server-side authorization policy.
  *
  * The action catalog is a 1:1 transcription of the approved §2 core-auth table
- * of `auth-refactor/proposed-permission-matrix.md` v2 (26 actions × 7 ORCA
+ * of `auth-refactor/proposed-permission-matrix.md` v3 (26 actions × 7 ORCA
  * roles). Every cell that is not explicitly granted here is a deny: unknown
  * action, unknown role, missing scope and out-of-scope resource all fail
  * closed. A TENANT principal can never satisfy a PLATFORM action and vice
@@ -87,11 +87,7 @@ export const AUTHZ_ACTIONS = {
   'cod.reconcile': { scope: 'PLATFORM', grants: { ORCA_ACCOUNTANT: 'A' } },
   // §2 #25–#26 — API keys.
   'apikey.manage': { scope: 'TENANT', grants: { SELLER_OWNER: 'W' } },
-  // §2 #26 declares scope `PLATFORM` while granting only `SELLER_OWNER` (a
-  // TENANT role). The two cells are mutually inconsistent under the
-  // "TENANT never satisfies PLATFORM" invariant, so this is transcribed
-  // verbatim and therefore denies every principal until the row is corrected.
-  'apikey.read': { scope: 'PLATFORM', grants: { SELLER_OWNER: 'W' } },
+  'apikey.read': { scope: 'TENANT', grants: { SELLER_OWNER: 'read' } },
 } as const satisfies Readonly<Record<string, AuthzActionDefinition>>;
 
 export type AuthzAction = keyof typeof AUTHZ_ACTIONS;
@@ -130,10 +126,10 @@ export function roleScopeOf(role: string): ActorScope | undefined {
     ROLE_ACTOR_SCOPES as Readonly<Record<string, ActorScope | undefined>>
   )[role];
 }
-export function isPlatformRole(role: string): boolean {
+export function isPlatformRole(role: string): role is AuthRole {
   return roleScopeOf(role) === 'PLATFORM';
 }
-export function isTenantRole(role: string): boolean {
+export function isTenantRole(role: string): role is AuthRole {
   return roleScopeOf(role) === 'TENANT';
 }
 
@@ -235,6 +231,19 @@ function hasAllWarehouseGrant(activeRoles: readonly AuthRole[]): boolean {
   return activeRoles.some((role) => ALL_WAREHOUSE_ROLES.includes(role));
 }
 
+function validatePrincipalRoles(principal: AuthzPrincipal): AuthzDecision {
+  if (!isKnownScope(principal.actorScope)) return deny('missing-scope');
+  if (actorScopeOf(principal.tenantId) !== principal.actorScope)
+    return deny('missing-scope');
+  if (principal.roles.length === 0) return deny('role-not-granted');
+  for (const role of principal.roles) {
+    const scope = roleScopeOf(role);
+    if (!scope) return deny('unknown-role');
+    if (scope !== principal.actorScope) return deny('scope-mismatch');
+  }
+  return ALLOW;
+}
+
 /**
  * Single decision point: `(principal, action, resource) → allow | deny`.
  * Pure and total — every path without an explicit grant returns deny.
@@ -247,28 +256,22 @@ export function decide(
   const definition = authzActionDefinition(action);
   if (!definition) return deny('unknown-action');
 
-  if (!isKnownScope(principal.actorScope)) return deny('missing-scope');
-  if (actorScopeOf(principal.tenantId) !== principal.actorScope)
-    return deny('missing-scope');
+  const principalDecision = validatePrincipalRoles(principal);
+  if (!principalDecision.allowed) return principalDecision;
 
   // Cross-scope principals can never satisfy an action of the other scope.
   if (definition.scope !== principal.actorScope) return deny('scope-mismatch');
 
-  const activeRoles = principal.roles.filter(
-    (role) => roleScopeOf(role) === principal.actorScope,
-  );
-  if (activeRoles.length === 0) return deny('role-not-granted');
-
-  if (
-    activeRoles.includes('WAREHOUSE_STAFF') &&
-    WAREHOUSE_STAFF_DENIED_ACTIONS.includes(action)
-  )
-    return deny('warehouse-staff-forbidden');
-
-  const grantedRoles = activeRoles.filter(
+  const grantedRoles = principal.roles.filter(
     (role) => definition.grants[role] !== undefined,
   );
-  if (grantedRoles.length === 0) return deny('role-not-granted');
+  if (grantedRoles.length === 0)
+    return deny(
+      principal.roles.includes('WAREHOUSE_STAFF') &&
+        WAREHOUSE_STAFF_DENIED_ACTIONS.includes(action)
+        ? 'warehouse-staff-forbidden'
+        : 'role-not-granted',
+    );
 
   if (definition.scope === 'TENANT') {
     if (resource.tenantId != null && resource.tenantId !== principal.tenantId)
@@ -312,6 +315,8 @@ export function decideRoles(
   principal: AuthzPrincipal,
   requiredRoles: readonly AuthRole[],
 ): AuthzDecision {
+  const principalDecision = validatePrincipalRoles(principal);
+  if (!principalDecision.allowed) return principalDecision;
   if (requiredRoles.length === 0) return ALLOW;
   const scopes = new Set<ActorScope>();
   for (const role of requiredRoles) {
@@ -322,14 +327,8 @@ export function decideRoles(
   if (scopes.size !== 1) return deny('scope-mismatch');
   const [requiredScope] = [...scopes];
   if (requiredScope === undefined) return deny('scope-mismatch');
-  if (!isKnownScope(principal.actorScope)) return deny('missing-scope');
   if (principal.actorScope !== requiredScope) return deny('scope-mismatch');
-  if (actorScopeOf(principal.tenantId) !== principal.actorScope)
-    return deny('missing-scope');
-  const held = principal.roles.filter(
-    (role) => roleScopeOf(role) === principal.actorScope,
-  );
-  if (!requiredRoles.some((role) => held.includes(role)))
+  if (!requiredRoles.some((role) => principal.roles.includes(role)))
     return deny('role-not-granted');
   return ALLOW;
 }
@@ -339,8 +338,9 @@ export function decidePermissions(
   principal: AuthzPrincipal,
   requiredPermissions: readonly string[],
 ): AuthzDecision {
+  const principalDecision = validatePrincipalRoles(principal);
+  if (!principalDecision.allowed) return principalDecision;
   if (requiredPermissions.length === 0) return ALLOW;
-  if (!isKnownScope(principal.actorScope)) return deny('missing-scope');
   return requiredPermissions.every((permission) =>
     principal.permissions.includes(permission),
   )
