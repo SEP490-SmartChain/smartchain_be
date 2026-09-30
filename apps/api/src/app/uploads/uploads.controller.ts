@@ -10,12 +10,18 @@ import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
 import {
   AuthenticatedOnly,
   CurrentUser,
+  decideRoles,
+  TENANT_RECONCILIATION_ROLES,
+  TENANT_WORKSPACE_ADMIN_ROLES,
   type AuthPrincipal,
+  type AuthRole,
 } from '@smartchain/iam';
 import {
   type AvatarDownloadResult,
   CreateUploadDto,
   UploadService,
+  uploadPurposeForbidden,
+  type UploadPurpose,
   type UploadResult,
   type WorkspaceLogoDownloadResult,
 } from '@smartchain/uploads';
@@ -25,6 +31,29 @@ import {
   ApiErrorEnvelope,
   ApiOkEnvelope,
 } from '../common/openapi/api-envelope.decorator';
+
+/**
+ * Purpose → central-policy role set. The approved §2 matrix has no
+ * workspace-settings or TENANT-scoped reconciliation action, so the policy
+ * layer owns the narrowest approved role sets (AUTH-P2-05 R1/R2). AVATAR needs
+ * no role: any authenticated tenant user may request it.
+ */
+const UPLOAD_PURPOSE_ROLES: Readonly<
+  Record<UploadPurpose, readonly AuthRole[]>
+> = {
+  AVATAR: [],
+  WORKSPACE_LOGO: TENANT_WORKSPACE_ADMIN_ROLES,
+  RECONCILIATION: TENANT_RECONCILIATION_ROLES,
+};
+
+function assertPurposeAuthorized(
+  actor: AuthPrincipal,
+  purpose: UploadPurpose,
+): void {
+  if (!decideRoles(actor, UPLOAD_PURPOSE_ROLES[purpose]).allowed) {
+    throw uploadPurposeForbidden();
+  }
+}
 
 class UploadHeadersDto {
   @ApiProperty({ example: 'image/webp' })
@@ -101,10 +130,11 @@ export class UploadsController {
     @CurrentUser() actor: AuthPrincipal,
     @Body() input: CreateUploadDto,
   ): Promise<UploadResult> {
+    assertPurposeAuthorized(actor, input.purpose);
+
     return this.uploads.createUploadUrl({
       tenantId: actor.tenantId,
       actorUserId: actor.userId,
-      actorRoles: actor.roles,
       purpose: input.purpose,
       fileName: input.fileName,
       contentType: input.contentType,
@@ -126,9 +156,10 @@ export class UploadsController {
     @CurrentUser() actor: AuthPrincipal,
     @Body() input: WorkspaceLogoDownloadRequestDto,
   ): Promise<WorkspaceLogoDownloadResult> {
+    assertPurposeAuthorized(actor, 'WORKSPACE_LOGO');
+
     return this.uploads.createWorkspaceLogoDownloadUrl({
       tenantId: actor.tenantId,
-      actorRoles: actor.roles,
       objectKey: input.objectKey,
     });
   }

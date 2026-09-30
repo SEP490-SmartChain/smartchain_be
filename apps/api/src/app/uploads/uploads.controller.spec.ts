@@ -6,7 +6,12 @@ import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 
-import { AuthGuard, IamService, type AuthPrincipal } from '@smartchain/iam';
+import {
+  AuthGuard,
+  IamService,
+  type AuthPrincipal,
+  type AuthRole,
+} from '@smartchain/iam';
 import { ApplicationError } from '@smartchain/shared';
 import { UploadService } from '@smartchain/uploads';
 
@@ -93,6 +98,9 @@ describe('UploadsController HTTP contract', () => {
     fileSizeBytes: 1024,
   };
   const authorization = { authorization: 'Bearer access-token' };
+  const authenticateAs = (roles: readonly AuthRole[]): void => {
+    iam.authenticate.mockResolvedValue({ ...user, roles });
+  };
 
   it('allows any authenticated tenant user to request an avatar upload URL', async () => {
     const response = await fetch(`${baseUrl}/v1/uploads/presign`, {
@@ -113,9 +121,108 @@ describe('UploadsController HTTP contract', () => {
     expect(uploads.createUploadUrl).toHaveBeenCalledWith({
       tenantId: user.tenantId,
       actorUserId: user.userId,
-      actorRoles: user.roles,
       ...requestBody,
     });
+  });
+
+  it('rejects a request that carries no access token', async () => {
+    const response = await fetch(`${baseUrl}/v1/uploads/presign`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(requestBody),
+    });
+
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({
+      success: false,
+      error: { code: 'AUTH.UNAUTHENTICATED', statusCode: 401 },
+    });
+    expect(uploads.createUploadUrl).not.toHaveBeenCalled();
+  });
+
+  it('authorizes workspace-logo uploads for TENANT_ADMIN only', async () => {
+    authenticateAs(['TENANT_ADMIN']);
+
+    const allowed = await fetch(`${baseUrl}/v1/uploads/presign`, {
+      method: 'POST',
+      headers: { ...authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...requestBody, purpose: 'WORKSPACE_LOGO' }),
+    });
+
+    expect(allowed.status).toBe(200);
+    expect(uploads.createUploadUrl).toHaveBeenCalledTimes(1);
+
+    for (const roles of [['DISPATCHER'], ['ACCOUNTANT']] as const) {
+      jest.resetAllMocks();
+      authenticateAs(roles);
+
+      const denied = await fetch(`${baseUrl}/v1/uploads/presign`, {
+        method: 'POST',
+        headers: { ...authorization, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...requestBody, purpose: 'WORKSPACE_LOGO' }),
+      });
+
+      expect(denied.status).toBe(403);
+      expect(await denied.json()).toMatchObject({
+        success: false,
+        error: { code: 'UPLOAD.PURPOSE_FORBIDDEN', statusCode: 403 },
+      });
+    }
+  });
+
+  it('authorizes reconciliation uploads for TENANT_ADMIN or ACCOUNTANT only', async () => {
+    for (const roles of [['TENANT_ADMIN'], ['ACCOUNTANT']] as const) {
+      jest.resetAllMocks();
+      authenticateAs(roles);
+      uploads.createUploadUrl.mockResolvedValue({ method: 'PUT' });
+
+      const allowed = await fetch(`${baseUrl}/v1/uploads/presign`, {
+        method: 'POST',
+        headers: { ...authorization, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...requestBody, purpose: 'RECONCILIATION' }),
+      });
+
+      expect(allowed.status).toBe(200);
+      expect(uploads.createUploadUrl).toHaveBeenCalledTimes(1);
+    }
+
+    jest.resetAllMocks();
+    authenticateAs(['DISPATCHER']);
+
+    const denied = await fetch(`${baseUrl}/v1/uploads/presign`, {
+      method: 'POST',
+      headers: { ...authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...requestBody, purpose: 'RECONCILIATION' }),
+    });
+
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toMatchObject({
+      success: false,
+      error: { code: 'UPLOAD.PURPOSE_FORBIDDEN', statusCode: 403 },
+    });
+    expect(uploads.createUploadUrl).not.toHaveBeenCalled();
+  });
+
+  it('denies a platform principal the tenant upload purposes', async () => {
+    iam.authenticate.mockResolvedValue({
+      ...user,
+      tenantId: null,
+      actorScope: 'PLATFORM',
+      roles: ['ORCA_ADMIN'],
+    });
+
+    const response = await fetch(`${baseUrl}/v1/uploads/presign`, {
+      method: 'POST',
+      headers: { ...authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...requestBody, purpose: 'RECONCILIATION' }),
+    });
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({
+      success: false,
+      error: { code: 'UPLOAD.PURPOSE_FORBIDDEN', statusCode: 403 },
+    });
+    expect(uploads.createUploadUrl).not.toHaveBeenCalled();
   });
 
   it('rejects unsupported content types before calling the service', async () => {
@@ -197,8 +304,10 @@ describe('UploadsController HTTP contract', () => {
     });
   });
 
-  it('passes the authenticated tenant and roles when signing a workspace logo read', async () => {
+  it('signs a workspace logo read for TENANT_ADMIN and rejects other roles', async () => {
+    authenticateAs(['TENANT_ADMIN']);
     const objectKey = `tenants/${user.tenantId}/workspace/logo/logo.webp`;
+
     const response = await fetch(`${baseUrl}/v1/uploads/workspace-logo-url`, {
       method: 'POST',
       headers: { ...authorization, 'Content-Type': 'application/json' },
@@ -212,9 +321,24 @@ describe('UploadsController HTTP contract', () => {
     });
     expect(uploads.createWorkspaceLogoDownloadUrl).toHaveBeenCalledWith({
       tenantId: user.tenantId,
-      actorRoles: user.roles,
       objectKey,
     });
+
+    jest.resetAllMocks();
+    authenticateAs(['ACCOUNTANT']);
+
+    const denied = await fetch(`${baseUrl}/v1/uploads/workspace-logo-url`, {
+      method: 'POST',
+      headers: { ...authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ objectKey }),
+    });
+
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toMatchObject({
+      success: false,
+      error: { code: 'UPLOAD.PURPOSE_FORBIDDEN', statusCode: 403 },
+    });
+    expect(uploads.createWorkspaceLogoDownloadUrl).not.toHaveBeenCalled();
   });
 
   it('rejects an empty workspace logo object key before calling the service', async () => {

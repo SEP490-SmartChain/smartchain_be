@@ -1,8 +1,10 @@
 # Uploads
 
 `POST /api/v1/uploads/presign` creates a short-lived `PUT` URL for direct browser uploads.
-The request must include a supported `purpose`; the service owns the policy instead of allowing
-clients to choose arbitrary object keys.
+The request must include a supported `purpose`; the service owns the key/purpose policy instead of
+allowing clients to choose arbitrary object keys. Purpose-level role authorization is enforced by
+the central ORCA policy (`packages/iam/src/lib/domain/authz.ts`) at the API boundary, not by role
+names inside this package.
 
 - `AVATAR`: any authenticated tenant user; JPEG, PNG, or WebP; maximum 5 MiB; object keys are
   scoped to `tenants/<tenantId>/users/<userId>/avatars/`.
