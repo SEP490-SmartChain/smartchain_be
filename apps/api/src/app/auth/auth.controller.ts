@@ -12,6 +12,7 @@ import { ApiBearerAuth, ApiProperty, ApiTags } from '@nestjs/swagger';
 import type { CookieOptions, Request, Response } from 'express';
 
 import {
+  AuthenticatedOnly,
   CurrentUser,
   IamService,
   LoginDto,
@@ -122,6 +123,7 @@ export class AuthController {
     return null;
   }
 
+  @AuthenticatedOnly()
   @Get('me')
   @ApiBearerAuth()
   @ApiOkEnvelope(AuthUserDto)

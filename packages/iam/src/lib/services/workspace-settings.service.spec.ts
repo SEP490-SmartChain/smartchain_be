@@ -11,6 +11,7 @@ const admin: AuthPrincipal = {
   userId: '00000000-0000-4000-8000-000000000002',
   tenantId,
   sessionId: 'session-1',
+  actorScope: 'TENANT',
   email: 'admin@example.test',
   fullName: 'Tenant Admin',
   phone: null,

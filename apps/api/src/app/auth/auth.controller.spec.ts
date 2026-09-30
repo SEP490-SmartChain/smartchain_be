@@ -30,11 +30,16 @@ class PlatformController {
   @Get() @RequireRoles('SUPER_ADMIN') read(): string {
     return 'platform';
   }
+
+  @Get('undecided') undecided(): string {
+    return 'undecided';
+  }
 }
 const user: AuthPrincipal = {
   userId: '00000000-0000-4000-8000-000000000001',
   tenantId: '00000000-0000-4000-8000-000000000002',
   sessionId: 'test-session',
+  actorScope: 'TENANT',
   email: 'staff@example.test',
   fullName: 'Staff',
   phone: '0901234567',
@@ -211,6 +216,17 @@ describe('AuthController HTTP contract', () => {
 
     expect(anonymous.status).toBe(401);
     expect(forbidden.status).toBe(403);
+  });
+  it('denies an authenticated principal on a route with no authorization metadata', async () => {
+    const response = await fetch(`${baseUrl}/platform-test/undecided`, {
+      headers: { authorization: 'Bearer access-token' },
+    });
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({
+      success: false,
+      error: { code: 'AUTH.FORBIDDEN', statusCode: 403 },
+    });
   });
   it('returns the safe current profile without exposing the session id', async () => {
     const response = await fetch(`${baseUrl}/v1/auth/me`, {

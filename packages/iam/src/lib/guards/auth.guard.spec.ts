@@ -7,6 +7,7 @@ import type { AuthPrincipal } from '../domain/auth.types';
 import { IamService } from '../services/iam.service';
 import {
   AuthGuard,
+  AuthenticatedOnly,
   PublicRoute,
   RequirePermissions,
   RequireRoles,
@@ -15,6 +16,12 @@ import {
 
 class TestRoutes {
   @PublicRoute() publicRoute(): void {
+    return;
+  }
+  @AuthenticatedOnly() authenticatedOnly(): void {
+    return;
+  }
+  noMetadata(): void {
     return;
   }
   @RequireRoles('SUPER_ADMIN') platform(): void {
@@ -27,13 +34,19 @@ class TestRoutes {
   }
 }
 function harness(
-  method: 'publicRoute' | 'platform' | 'orders',
+  method:
+    | 'publicRoute'
+    | 'authenticatedOnly'
+    | 'noMetadata'
+    | 'platform'
+    | 'orders',
   header?: string,
 ) {
   const request: AuthRequest = { headers: { authorization: header } };
   const user: AuthPrincipal = {
     userId: 'test-user',
     tenantId: 'test-tenant',
+    actorScope: 'TENANT',
     email: 'staff@example.test',
     fullName: 'Staff',
     phone: null,
@@ -95,6 +108,43 @@ describe('AuthGuard', () => {
       .spyOn(h.iam, 'authenticate')
       .mockResolvedValue({ ...h.user, permissions: [] });
 
+    await expect(h.guard.canActivate(h.context)).rejects.toMatchObject({
+      code: 'AUTH.FORBIDDEN',
+    });
+  });
+  it('rejects with AUTH.FORBIDDEN when a route declares no role, permission, or opt-in', async () => {
+    const h = harness('noMetadata', 'Bearer test-token');
+
+    await expect(h.guard.canActivate(h.context)).rejects.toMatchObject({
+      code: 'AUTH.FORBIDDEN',
+    });
+
+    expect(h.request.user).toBeUndefined();
+  });
+  it('allows an explicitly authenticated-only route for any verified principal', async () => {
+    const h = harness('authenticatedOnly', 'Bearer test-token');
+
+    await expect(h.guard.canActivate(h.context)).resolves.toBe(true);
+
+    expect(h.request.user).toEqual(h.user);
+  });
+  it('still rejects an authenticated-only route without a Bearer token', async () => {
+    const h = harness('authenticatedOnly');
+
+    await expect(h.guard.canActivate(h.context)).rejects.toMatchObject({
+      code: 'AUTH.UNAUTHENTICATED',
+    });
+
+    expect(h.iam.authenticate).not.toHaveBeenCalled();
+  });
+  it('denies the next request when the freshly-read roles no longer satisfy the route', async () => {
+    const h = harness('platform', 'Bearer test-token');
+    jest
+      .spyOn(h.iam, 'authenticate')
+      .mockResolvedValueOnce({ ...h.user, roles: ['SUPER_ADMIN'] })
+      .mockResolvedValueOnce({ ...h.user, roles: [] });
+
+    await expect(h.guard.canActivate(h.context)).resolves.toBe(true);
     await expect(h.guard.canActivate(h.context)).rejects.toMatchObject({
       code: 'AUTH.FORBIDDEN',
     });

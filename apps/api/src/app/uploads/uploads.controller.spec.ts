@@ -19,6 +19,7 @@ const user: AuthPrincipal = {
   userId: '00000000-0000-4000-8000-000000000001',
   tenantId: '00000000-0000-4000-8000-000000000002',
   sessionId: '00000000-0000-4000-8000-000000000003',
+  actorScope: 'TENANT',
   email: 'dispatcher@example.test',
   fullName: 'Test Dispatcher',
   phone: null,

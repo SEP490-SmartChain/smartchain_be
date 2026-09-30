@@ -7,7 +7,11 @@ import {
 } from '@nestjs/swagger';
 import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
 
-import { CurrentUser, type AuthPrincipal } from '@smartchain/iam';
+import {
+  AuthenticatedOnly,
+  CurrentUser,
+  type AuthPrincipal,
+} from '@smartchain/iam';
 import {
   type AvatarDownloadResult,
   CreateUploadDto,
@@ -75,6 +79,7 @@ class AvatarDownloadDto implements AvatarDownloadResult {
 
 @ApiTags('uploads')
 @ApiBearerAuth()
+@AuthenticatedOnly()
 @ApiErrorEnvelope(401, 'Authentication is required')
 @ApiErrorEnvelope(403, 'The requested upload operation or object is forbidden')
 @Controller('v1/uploads')

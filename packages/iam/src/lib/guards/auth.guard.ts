@@ -12,9 +12,15 @@ import type { AuthPrincipal, AuthRole } from '../domain/auth.types';
 import { IamService } from '../services/iam.service';
 
 const PUBLIC_ROUTE = 'iam.public';
+const AUTHENTICATED_ONLY = 'iam.authenticatedOnly';
 const REQUIRED_ROLES = 'iam.roles';
 const REQUIRED_PERMISSIONS = 'iam.permissions';
 export const PublicRoute = () => SetMetadata(PUBLIC_ROUTE, true);
+/**
+ * Explicit opt-out for routes that only require a valid session (for example
+ * `/auth/me`). Without it, a route that declares no role/permission is denied.
+ */
+export const AuthenticatedOnly = () => SetMetadata(AUTHENTICATED_ONLY, true);
 export const RequireRoles = (...roles: AuthRole[]) =>
   SetMetadata(REQUIRED_ROLES, roles);
 export const RequirePermissions = (...permissions: string[]) =>
@@ -59,6 +65,13 @@ export class AuthGuard implements CanActivate {
         REQUIRED_PERMISSIONS,
         targets,
       ) ?? [];
+    const authenticatedOnly =
+      this.reflector.getAllAndOverride<boolean>(AUTHENTICATED_ONLY, targets) ??
+      false;
+    // Deny-by-default (gap F2): an authenticated principal is not enough unless
+    // the route declares a role/permission requirement or opts in explicitly.
+    if (roles.length === 0 && permissions.length === 0 && !authenticatedOnly)
+      throw forbidden();
     if (roles.length > 0 && !roles.some((role) => user.roles.includes(role)))
       throw forbidden();
     if (

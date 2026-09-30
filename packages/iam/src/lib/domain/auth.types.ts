@@ -1,5 +1,22 @@
 export const ACCESS_TTL_SECONDS = 15 * 60;
 export const REFRESH_TTL_SECONDS = 7 * 24 * 60 * 60;
+/** v2 principal contract: every token must carry `actorScope` + this version. */
+export const AUTH_CLAIM_VERSION = 2;
+export const AUTH_ISSUER = 'orca';
+export const AUTH_AUDIENCES: Readonly<Record<'access' | 'refresh', string>> = {
+  access: 'orca:access',
+  refresh: 'orca:refresh',
+};
+export const ACTOR_SCOPES = ['TENANT', 'PLATFORM'] as const;
+export type ActorScope = (typeof ACTOR_SCOPES)[number];
+
+/**
+ * Scope is derived from the server-side owner identity, never from client
+ * input: a null tenant means the principal acts in the platform scope.
+ */
+export function actorScopeOf(tenantId: string | null): ActorScope {
+  return tenantId === null ? 'PLATFORM' : 'TENANT';
+}
 export const AUTH_ROLES = [
   'SUPER_ADMIN',
   'TENANT_ADMIN',
@@ -36,6 +53,7 @@ export interface AuthSession {
   readonly rememberSession: boolean;
 }
 export interface AuthPrincipal extends AuthProfile {
+  readonly actorScope: ActorScope;
   readonly sessionId: string;
 }
 export interface SessionResult {
