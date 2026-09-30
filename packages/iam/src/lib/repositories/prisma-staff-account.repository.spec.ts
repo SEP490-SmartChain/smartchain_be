@@ -123,6 +123,45 @@ describe('PrismaStaffAccountRepository.changeStatus', () => {
     });
   });
 
+  it('drops an ORCA/PLATFORM role code from a tenant staff record', async () => {
+    const h = harness();
+    const withOrcaRole = {
+      ...current,
+      status: 'LOCKED' as const,
+      roles: [
+        ...current.roles,
+        {
+          userId: targetUserId,
+          tenantId,
+          roleId: '00000000-0000-4000-8000-000000000006',
+          createdAt,
+          updatedAt: createdAt,
+          role: {
+            id: '00000000-0000-4000-8000-000000000006',
+            code: 'ORCA_ADMIN',
+            name: 'ORCA Admin',
+            description: null,
+            createdAt,
+            updatedAt: createdAt,
+            deletedAt: null,
+          },
+        },
+      ],
+    };
+    h.tx.user.findFirst.mockResolvedValue(withOrcaRole);
+    h.tx.user.update.mockResolvedValue(withOrcaRole);
+
+    const result = await h.repository.changeStatus({
+      tenantId,
+      actorUserId,
+      targetUserId,
+      status: 'LOCKED',
+      changedAt,
+    });
+
+    expect(result?.roles).toEqual(['DISPATCHER']);
+  });
+
   it('unlocks the user without revoking sessions and records the status transition', async () => {
     const h = harness();
     h.tx.user.findFirst.mockResolvedValue({ ...current, status: 'LOCKED' });

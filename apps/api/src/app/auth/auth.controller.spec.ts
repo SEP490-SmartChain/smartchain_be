@@ -27,7 +27,7 @@ import { AuthController } from './auth.controller';
 
 @Controller('platform-test')
 class PlatformController {
-  @Get() @RequireRoles('SUPER_ADMIN') read(): string {
+  @Get() @RequireRoles('ORCA_ADMIN') read(): string {
     return 'platform';
   }
 
@@ -129,7 +129,7 @@ describe('AuthController HTTP contract', () => {
       data: {
         accessToken: 'access-token',
         expiresIn: 900,
-        user: { email: user.email },
+        user: { email: user.email, actorScope: 'TENANT' },
       },
       meta: { path: '/api/v1/auth/login', requestId: expect.any(String) },
     });
@@ -191,8 +191,12 @@ describe('AuthController HTTP contract', () => {
       {},
       { cookie: 'other=value; smartchain_refresh=old-token' },
     );
+    const body = (await response.json()) as {
+      data: { user: { actorScope: string } };
+    };
 
     expect(response.status).toBe(200);
+    expect(body.data.user.actorScope).toBe('TENANT');
     expect(iam.refresh).toHaveBeenCalledWith('old-token');
   });
   it('clears the cookie and returns data null when logging out', async () => {
@@ -238,6 +242,7 @@ describe('AuthController HTTP contract', () => {
     expect(body).toMatchObject({
       data: {
         userId: user.userId,
+        actorScope: 'TENANT',
         phone: user.phone,
         avatarUrl: user.avatarUrl,
       },

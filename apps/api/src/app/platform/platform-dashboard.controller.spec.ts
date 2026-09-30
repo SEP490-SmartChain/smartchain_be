@@ -26,7 +26,7 @@ const superAdmin: AuthPrincipal = {
   fullName: 'Super Administrator',
   phone: null,
   avatarUrl: null,
-  roles: ['SUPER_ADMIN'],
+  roles: ['ORCA_ADMIN'],
   permissions: ['*'],
 };
 
@@ -190,7 +190,7 @@ describe('PlatformDashboardController', () => {
   });
 
   describe('GET /v1/platform/dashboard/overview', () => {
-    it('returns system dashboard overview for SUPER_ADMIN in unified envelope', async () => {
+    it('returns system dashboard overview for ORCA_ADMIN in unified envelope', async () => {
       const res = await fetch(`${baseUrl}/v1/platform/dashboard/overview`, {
         headers: { Authorization: 'Bearer test-token' },
       });
@@ -223,7 +223,7 @@ describe('PlatformDashboardController', () => {
       expect(body.data.tenants.total).toBe(50);
     });
 
-    it('returns 403 Forbidden when caller is not SUPER_ADMIN', async () => {
+    it('returns 403 Forbidden when caller is not ORCA_ADMIN', async () => {
       mockIamService.authenticate.mockResolvedValue(tenantAdmin);
 
       const res = await fetch(`${baseUrl}/v1/platform/dashboard/overview`, {

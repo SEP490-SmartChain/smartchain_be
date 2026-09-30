@@ -30,7 +30,7 @@ const superAdmin: AuthPrincipal = {
   fullName: 'Super Administrator',
   phone: null,
   avatarUrl: null,
-  roles: ['SUPER_ADMIN'],
+  roles: ['ORCA_ADMIN'],
   permissions: ['*'],
 };
 
@@ -172,7 +172,7 @@ describe('PlatformCarriersController', () => {
   });
 
   describe('GET /v1/platform/carriers', () => {
-    it('returns paginated list of carriers for SUPER_ADMIN in unified envelope', async () => {
+    it('returns paginated list of carriers for ORCA_ADMIN in unified envelope', async () => {
       const paginatedData: CursorPaginatedData<CarrierSummaryResponseDto> = {
         items: [sampleCarrier],
         pagination: {
@@ -208,7 +208,7 @@ describe('PlatformCarriersController', () => {
       );
     });
 
-    it('returns 403 Forbidden when caller is not SUPER_ADMIN', async () => {
+    it('returns 403 Forbidden when caller is not ORCA_ADMIN', async () => {
       mockIamService.authenticate.mockResolvedValue(tenantAdmin);
 
       const res = await fetch(`${baseUrl}/v1/platform/carriers`, {

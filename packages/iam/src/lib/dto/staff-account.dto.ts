@@ -17,7 +17,8 @@ import {
 
 import { CursorPaginationQueryDto, i18nMessage } from '@smartchain/shared';
 
-import { AUTH_ROLES, type AuthRole } from '../domain/auth.types';
+import type { AuthRole } from '../domain/auth.types';
+import { TENANT_ROLES } from '../domain/authz';
 import {
   ADMIN_STAFF_ACCOUNT_STATUSES,
   STAFF_ACCOUNT_STATUSES,
@@ -25,7 +26,11 @@ import {
   type StaffAccountStatus,
 } from '../domain/staff-account.types';
 
-const STAFF_ROLES = AUTH_ROLES.filter((role) => role !== 'SUPER_ADMIN');
+/**
+ * Tenant staff path only: ORCA/PLATFORM role codes can never be granted or
+ * filtered through here (AUTH-P2-04 R2 / AUTH-P2-03 A5).
+ */
+const STAFF_ROLES = TENANT_ROLES;
 
 export class StaffAccountListQueryDto extends CursorPaginationQueryDto {
   @ApiPropertyOptional({ format: 'uuid' })

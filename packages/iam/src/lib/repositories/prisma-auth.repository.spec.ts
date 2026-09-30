@@ -120,6 +120,7 @@ describe('PrismaAuthRepository', () => {
       expect(profile.roles).not.toContain('SUPER_ADMIN');
       expect(profile.permissions).toEqual(['role.assign']);
       expect(profile.tenantId).toBeNull();
+      expect(profile.actorScope).toBe('PLATFORM');
       expect(tx.refreshToken.create).toHaveBeenCalledTimes(1);
       expect(tx.refreshToken.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
@@ -259,6 +260,38 @@ describe('PrismaAuthRepository', () => {
 
       expect(tx.refreshToken.create).not.toHaveBeenCalled();
     });
+
+    it('ignores a seller role granted on the platform path', async () => {
+      tx.platformUser.findFirst.mockResolvedValue(
+        platformUserFixture([
+          {
+            role: {
+              code: 'ORCA_ADMIN',
+              permissions: [{ permission: { code: 'role.assign' } }],
+            },
+          },
+          { role: { code: 'SELLER_OWNER', permissions: [] } },
+        ]),
+      );
+
+      const profile = await repo.createSession(platformOwner, session, now);
+
+      expect(profile.roles).toEqual(['ORCA_ADMIN']);
+      expect(profile.actorScope).toBe('PLATFORM');
+    });
+
+    it('denies the platform session when the only grant is a seller role', async () => {
+      tx.platformUser.findFirst.mockResolvedValue(
+        platformUserFixture([
+          { role: { code: 'SELLER_OWNER', permissions: [] } },
+        ]),
+      );
+
+      await expect(
+        repo.createSession(platformOwner, session, now),
+      ).rejects.toMatchObject({ code: 'AUTH.FORBIDDEN' });
+      expect(tx.refreshToken.create).not.toHaveBeenCalled();
+    });
   });
 
   describe('tenant owner', () => {
@@ -278,11 +311,48 @@ describe('PrismaAuthRepository', () => {
 
       expect(profile.roles).toEqual(['DISPATCHER']);
       expect(profile.permissions).toEqual(['orders.read']);
+      expect(profile.actorScope).toBe('TENANT');
       expect(db.withTenant).toHaveBeenCalledWith(
         tenantId,
         expect.any(Function),
       );
       expect(db.withPlatformUser).not.toHaveBeenCalled();
+    });
+
+    it('ignores an ORCA role granted on the tenant path', async () => {
+      tx.user.findFirst.mockResolvedValue(
+        tenantUserFixture([
+          {
+            role: {
+              code: 'DISPATCHER',
+              permissions: [{ permission: { code: 'orders.read' } }],
+            },
+          },
+          {
+            role: {
+              code: 'ORCA_ADMIN',
+              permissions: [{ permission: { code: 'role.assign' } }],
+            },
+          },
+        ]),
+      );
+
+      const profile = await repo.createSession(tenantOwner, session, now);
+
+      expect(profile.roles).toEqual(['DISPATCHER']);
+      expect(profile.permissions).toEqual(['orders.read']);
+      expect(profile.actorScope).toBe('TENANT');
+    });
+
+    it('denies the tenant session when the only role is an ORCA platform role', async () => {
+      tx.user.findFirst.mockResolvedValue(
+        tenantUserFixture([{ role: { code: 'ORCA_ADMIN', permissions: [] } }]),
+      );
+
+      await expect(
+        repo.createSession(tenantOwner, session, now),
+      ).rejects.toMatchObject({ code: 'AUTH.FORBIDDEN' });
+      expect(tx.refreshToken.create).not.toHaveBeenCalled();
     });
 
     it('rejects with AUTH.FORBIDDEN and persists no session when the tenant account has no role', async () => {

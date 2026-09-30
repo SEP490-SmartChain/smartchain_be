@@ -9,12 +9,21 @@ import { Reflector } from '@nestjs/core';
 
 import { forbidden, unauthenticated } from '../domain/auth.errors';
 import type { AuthPrincipal, AuthRole } from '../domain/auth.types';
+import {
+  decideAnyAction,
+  decidePermissions,
+  decideRoles,
+  type AuthzAction,
+  type AuthzPrincipal,
+  type AuthzResource,
+} from '../domain/authz';
 import { IamService } from '../services/iam.service';
 
 const PUBLIC_ROUTE = 'iam.public';
 const AUTHENTICATED_ONLY = 'iam.authenticatedOnly';
 const REQUIRED_ROLES = 'iam.roles';
 const REQUIRED_PERMISSIONS = 'iam.permissions';
+const REQUIRED_ACTIONS = 'iam.actions';
 export const PublicRoute = () => SetMetadata(PUBLIC_ROUTE, true);
 /**
  * Explicit opt-out for routes that only require a valid session (for example
@@ -23,10 +32,17 @@ export const PublicRoute = () => SetMetadata(PUBLIC_ROUTE, true);
 export const AuthenticatedOnly = () => SetMetadata(AUTHENTICATED_ONLY, true);
 export const RequireRoles = (...roles: AuthRole[]) =>
   SetMetadata(REQUIRED_ROLES, roles);
+/**
+ * Action gate backed by the central policy catalog (approved §2 matrix). The
+ * listed actions are OR-ed: satisfying any one of them grants the route.
+ */
+export const RequireAction = (...actions: AuthzAction[]) =>
+  SetMetadata(REQUIRED_ACTIONS, actions);
 export const RequirePermissions = (...permissions: string[]) =>
   SetMetadata(REQUIRED_PERMISSIONS, permissions);
 export interface AuthRequest {
   headers: { authorization?: string };
+  params?: Record<string, string | undefined>;
   user?: AuthPrincipal;
 }
 export const CurrentUser = createParamDecorator(
@@ -36,6 +52,20 @@ export const CurrentUser = createParamDecorator(
     return user;
   },
 );
+
+function toAuthzPrincipal(principal: AuthPrincipal): AuthzPrincipal {
+  return {
+    userId: principal.userId,
+    tenantId: principal.tenantId,
+    actorScope: principal.actorScope,
+    roles: principal.roles,
+    permissions: principal.permissions,
+  };
+}
+function authzResourceOf(request: AuthRequest): AuthzResource {
+  const tenantId = request.params?.tenantId;
+  return tenantId === undefined ? {} : { tenantId };
+}
 
 @Injectable()
 export class AuthGuard implements CanActivate {
@@ -65,17 +95,36 @@ export class AuthGuard implements CanActivate {
         REQUIRED_PERMISSIONS,
         targets,
       ) ?? [];
+    const actions =
+      this.reflector.getAllAndOverride<readonly AuthzAction[]>(
+        REQUIRED_ACTIONS,
+        targets,
+      ) ?? [];
     const authenticatedOnly =
       this.reflector.getAllAndOverride<boolean>(AUTHENTICATED_ONLY, targets) ??
       false;
     // Deny-by-default (gap F2): an authenticated principal is not enough unless
-    // the route declares a role/permission requirement or opts in explicitly.
-    if (roles.length === 0 && permissions.length === 0 && !authenticatedOnly)
+    // the route declares a role/permission/action requirement or opts in.
+    if (
+      roles.length === 0 &&
+      permissions.length === 0 &&
+      actions.length === 0 &&
+      !authenticatedOnly
+    )
       throw forbidden();
-    if (roles.length > 0 && !roles.some((role) => user.roles.includes(role)))
+    // The authority for every gate below is the central policy module; the
+    // guard only maps transport metadata onto it.
+    const principal = toAuthzPrincipal(user);
+    if (roles.length > 0 && !decideRoles(principal, roles).allowed)
       throw forbidden();
     if (
-      !permissions.every((permission) => user.permissions.includes(permission))
+      permissions.length > 0 &&
+      !decidePermissions(principal, permissions).allowed
+    )
+      throw forbidden();
+    if (
+      actions.length > 0 &&
+      !decideAnyAction(principal, actions, authzResourceOf(request)).allowed
     )
       throw forbidden();
     request.user = user;

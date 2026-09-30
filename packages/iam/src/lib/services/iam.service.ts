@@ -11,7 +11,6 @@ import { accountSuspended, invalidCredentials } from '../domain/auth.errors';
 import {
   ACCESS_TTL_SECONDS,
   REFRESH_TTL_SECONDS,
-  actorScopeOf,
   type AuthPrincipal,
   type SessionResult,
 } from '../domain/auth.types';
@@ -135,12 +134,9 @@ export class IamService {
       claims.sessionId,
       this.clock.now(),
     );
-    // Scope comes from the freshly-read owner row, not from the JWT claim.
-    return {
-      ...user,
-      actorScope: actorScopeOf(user.tenantId),
-      sessionId: claims.sessionId,
-    };
+    // `actorScope` comes from the freshly-read owner row inside the repository,
+    // not from the JWT claim, so a revoked/edited owner row is authoritative.
+    return { ...user, sessionId: claims.sessionId };
   }
 
   async logout(refreshToken: string, accessToken?: string): Promise<void> {

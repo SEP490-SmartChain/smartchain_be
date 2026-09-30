@@ -36,6 +36,11 @@ export interface AuthOwner {
   readonly tenantId: string | null;
 }
 export interface AuthProfile extends AuthOwner {
+  /**
+   * Scope of the freshly-read owner row, exposed additively so the frontend
+   * can select the portal. Derived server-side, never trusted from a claim.
+   */
+  readonly actorScope: ActorScope;
   readonly email: string;
   readonly fullName: string;
   readonly phone: string | null;
@@ -53,7 +58,6 @@ export interface AuthSession {
   readonly rememberSession: boolean;
 }
 export interface AuthPrincipal extends AuthProfile {
-  readonly actorScope: ActorScope;
   readonly sessionId: string;
 }
 export interface SessionResult {

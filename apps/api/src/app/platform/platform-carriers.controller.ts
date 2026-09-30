@@ -17,10 +17,10 @@ import {
 
 @ApiTags('Platform - Carriers')
 @ApiBearerAuth()
-@RequireRoles('SUPER_ADMIN')
+@RequireRoles('ORCA_ADMIN')
 @ApiErrorEnvelope(400, 'Validation failed')
 @ApiErrorEnvelope(401, 'Authentication required')
-@ApiErrorEnvelope(403, 'Requires SUPER_ADMIN role')
+@ApiErrorEnvelope(403, 'Requires ORCA_ADMIN role')
 @Controller('v1/platform/carriers')
 export class PlatformCarriersController {
   constructor(private readonly carrierService: CarrierManagementService) {}

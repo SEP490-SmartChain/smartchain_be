@@ -6,6 +6,7 @@ import { ApplicationError } from '@smartchain/shared';
 import { AuthClock } from '../adapters/auth-clock';
 import { PasswordHasher } from '../adapters/password-hasher';
 import type { AuthPrincipal } from '../domain/auth.types';
+import { TENANT_STAFF_MANAGER_ROLES, decideRoles } from '../domain/authz';
 import type {
   AcceptInvitationCommand,
   StaffAccount,
@@ -133,9 +134,11 @@ export class StaffAccountService {
     const resolvedTargetUserId =
       targetUserId === 'me' ? actor.userId : targetUserId;
 
+    // Authority comes from the central policy (tenant staff-management roles),
+    // never from an inline role-name check in the service.
     if (
       resolvedTargetUserId !== actor.userId &&
-      !actor.roles.includes('TENANT_ADMIN')
+      !decideRoles(actor, TENANT_STAFF_MANAGER_ROLES).allowed
     ) {
       throw new ApplicationError({
         category: 'AUTHORIZATION',

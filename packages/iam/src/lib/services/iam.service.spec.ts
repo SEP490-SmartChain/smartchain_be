@@ -16,6 +16,7 @@ const owner: AuthOwner = {
 };
 const user: AuthProfile = {
   ...owner,
+  actorScope: 'TENANT',
   email: 'staff@example.test',
   fullName: 'Test Staff',
   phone: '0901234567',
@@ -240,6 +241,7 @@ describe('IamService', () => {
     const platformUser: AuthProfile = {
       ...user,
       tenantId: null,
+      actorScope: 'PLATFORM',
       roles: ['ORCA_ADMIN'],
       permissions: [],
     };

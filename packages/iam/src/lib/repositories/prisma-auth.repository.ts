@@ -9,13 +9,14 @@ import {
   unauthenticated,
 } from '../domain/auth.errors';
 import {
-  AUTH_ROLES,
+  actorScopeOf,
   type AuthOwner,
   type AuthProfile,
   type AuthRole,
   type AuthSession,
   type LoginAccount,
 } from '../domain/auth.types';
+import { isPlatformRole, isTenantRole } from '../domain/authz';
 import { AuthRepository } from './auth.repository';
 
 @Injectable()
@@ -208,9 +209,9 @@ export class PrismaAuthRepository extends AuthRepository {
         ...new Set(
           user.roleGrants
             .map((grant) => grant.role.code)
-            .filter((role): role is AuthRole =>
-              AUTH_ROLES.some((known) => known === role),
-            ),
+            // PLATFORM path only: a seller role granted here is ignored (fail
+            // closed), never elevated into the platform scope (AUTH-P2-04 R2).
+            .filter((role): role is AuthRole => isPlatformRole(role)),
         ),
       ];
       if (roles.length === 0) throw forbidden();
@@ -225,6 +226,7 @@ export class PrismaAuthRepository extends AuthRepository {
       ];
       return {
         ...owner,
+        actorScope: actorScopeOf(owner.tenantId),
         email: user.email,
         fullName: user.fullName,
         phone: null,
@@ -261,10 +263,9 @@ export class PrismaAuthRepository extends AuthRepository {
       throw accountSuspended();
     const roles = user.roles
       .map((item) => item.role.code)
-      .filter(
-        (role): role is AuthRole =>
-          AUTH_ROLES.some((known) => known === role) && role !== 'SUPER_ADMIN',
-      );
+      // TENANT path only: an ORCA/PLATFORM role granted here is ignored (fail
+      // closed), never elevated into the tenant scope (AUTH-P2-04 R2).
+      .filter((role): role is AuthRole => isTenantRole(role));
     if (roles.length === 0) throw forbidden();
     const permissions = [
       ...new Set(
@@ -277,6 +278,7 @@ export class PrismaAuthRepository extends AuthRepository {
     ];
     return {
       ...owner,
+      actorScope: actorScopeOf(owner.tenantId),
       email: user.email,
       fullName: user.fullName,
       phone: user.phone,

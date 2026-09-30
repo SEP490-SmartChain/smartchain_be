@@ -12,6 +12,7 @@ import { ApiBearerAuth, ApiProperty, ApiTags } from '@nestjs/swagger';
 import type { CookieOptions, Request, Response } from 'express';
 
 import {
+  ACTOR_SCOPES,
   AuthenticatedOnly,
   CurrentUser,
   IamService,
@@ -36,6 +37,11 @@ const COOKIE_PATH = '/api/v1/auth';
 class AuthUserDto implements AuthProfile {
   @ApiProperty({ format: 'uuid' }) userId!: string;
   @ApiProperty({ format: 'uuid', nullable: true }) tenantId!: string | null;
+  @ApiProperty({
+    enum: ACTOR_SCOPES,
+    description: 'Actor scope used by the portal to route login (additive).',
+  })
+  actorScope!: AuthProfile['actorScope'];
   @ApiProperty() email!: string;
   @ApiProperty() fullName!: string;
   @ApiProperty({ nullable: true }) phone!: string | null;
@@ -135,6 +141,7 @@ export class AuthController {
     return {
       userId: user.userId,
       tenantId: user.tenantId,
+      actorScope: user.actorScope,
       email: user.email,
       fullName: user.fullName,
       phone: user.phone,

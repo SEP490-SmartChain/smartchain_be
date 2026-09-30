@@ -33,7 +33,7 @@ const superAdmin: AuthPrincipal = {
   fullName: 'Super Administrator',
   phone: null,
   avatarUrl: null,
-  roles: ['SUPER_ADMIN'],
+  roles: ['ORCA_ADMIN'],
   permissions: ['*'],
 };
 
@@ -395,7 +395,7 @@ describe('PlatformTenantsController HTTP Contract', () => {
       });
     });
 
-    it('returns 403 forbidden when user does not have SUPER_ADMIN role', async () => {
+    it('returns 403 forbidden when user does not have ORCA_ADMIN role', async () => {
       mockIam.authenticate.mockResolvedValue(tenantAdmin);
 
       const response = await fetch(`${baseUrl}/v1/platform/tenants`, {
@@ -411,6 +411,20 @@ describe('PlatformTenantsController HTTP Contract', () => {
           statusCode: 403,
         },
       });
+      expect(mockTenantService.listTenants).not.toHaveBeenCalled();
+    });
+
+    it('returns 403 forbidden for the legacy SUPER_ADMIN platform code', async () => {
+      mockIam.authenticate.mockResolvedValue({
+        ...superAdmin,
+        roles: ['SUPER_ADMIN'],
+      });
+
+      const response = await fetch(`${baseUrl}/v1/platform/tenants`, {
+        headers: { authorization: 'Bearer legacy-platform-token' },
+      });
+
+      expect(response.status).toBe(403);
       expect(mockTenantService.listTenants).not.toHaveBeenCalled();
     });
   });
