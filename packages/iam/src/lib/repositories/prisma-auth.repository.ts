@@ -174,10 +174,9 @@ export class PrismaAuthRepository extends AuthRepository {
   ): Promise<T> {
     if (owner.tenantId !== null)
       return this.db.withTenant(owner.tenantId, operation);
-    return this.db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT set_config('app.platform_user', ${owner.userId}, true)`;
-      return operation(tx);
-    });
+    // Platform reads run with the transaction-local `app.platform_user` GUC so
+    // the RLS owner policy on `platform_user_roles` returns this user's grants.
+    return this.db.withPlatformUser(owner.userId, operation);
   }
 
   private async profile(
@@ -187,17 +186,51 @@ export class PrismaAuthRepository extends AuthRepository {
     if (owner.tenantId === null) {
       const user = await tx.platformUser.findFirst({
         where: { id: owner.userId, deletedAt: null },
+        include: {
+          roleGrants: {
+            where: { revokedAt: null, role: { deletedAt: null } },
+            include: {
+              role: {
+                include: {
+                  permissions: {
+                    where: { permission: { deletedAt: null } },
+                    include: { permission: true },
+                  },
+                },
+              },
+            },
+          },
+        },
       });
       if (!user) throw unauthenticated();
       if (user.status !== 'ACTIVE') throw accountSuspended();
+      const roles = [
+        ...new Set(
+          user.roleGrants
+            .map((grant) => grant.role.code)
+            .filter((role): role is AuthRole =>
+              AUTH_ROLES.some((known) => known === role),
+            ),
+        ),
+      ];
+      if (roles.length === 0) throw forbidden();
+      const permissions = [
+        ...new Set(
+          user.roleGrants
+            .filter((grant) => roles.some((role) => role === grant.role.code))
+            .flatMap((grant) =>
+              grant.role.permissions.map((item) => item.permission.code),
+            ),
+        ),
+      ];
       return {
         ...owner,
         email: user.email,
         fullName: user.fullName,
         phone: null,
         avatarUrl: null,
-        roles: ['SUPER_ADMIN'],
-        permissions: [],
+        roles,
+        permissions,
       };
     }
     const user = await tx.user.findFirst({

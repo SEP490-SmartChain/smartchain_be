@@ -5,6 +5,13 @@ export const AUTH_ROLES = [
   'TENANT_ADMIN',
   'DISPATCHER',
   'ACCOUNTANT',
+  'ORCA_ADMIN',
+  'OPS_DISPATCHER',
+  'WAREHOUSE_MANAGER',
+  'WAREHOUSE_STAFF',
+  'ORCA_ACCOUNTANT',
+  'SELLER_OWNER',
+  'SELLER_STAFF',
 ] as const;
 export type AuthRole = (typeof AUTH_ROLES)[number];
 export interface AuthOwner {
