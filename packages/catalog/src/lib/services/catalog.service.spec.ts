@@ -1,5 +1,10 @@
-import type { Product, ProductPage } from '../domain/product.types';
+import type {
+  Product,
+  ProductPage,
+  ProductSyncItem,
+} from '../domain/product.types';
 import type { UpdateProductDto } from '../dto/update-product.dto';
+import { ProductSyncRateLimiter } from '../ports/product-sync-rate-limiter.port';
 import { ProductRepository } from '../repositories/product.repository';
 import { CatalogService } from './catalog.service';
 
@@ -39,10 +44,17 @@ function harness() {
   const repository: jest.Mocked<ProductRepository> = {
     list: jest.fn(),
     update: jest.fn(),
+    syncBatch: jest.fn(),
+  };
+  const syncRateLimiter: jest.Mocked<ProductSyncRateLimiter> = {
+    consume: jest
+      .fn()
+      .mockResolvedValue({ isAllowed: true, retryAfterSeconds: 60 }),
   };
   return {
     repository,
-    service: new CatalogService(repository),
+    syncRateLimiter,
+    service: new CatalogService(repository, syncRateLimiter),
   };
 }
 
@@ -129,5 +141,56 @@ describe('CatalogService.updateProduct', () => {
       retryable: false,
       details: { id: product.id },
     });
+  });
+});
+
+describe('CatalogService.syncProducts', () => {
+  const item = (sku: string): ProductSyncItem => ({
+    sku,
+    name: 'ERP Product',
+    weightG: 400,
+    lengthCm: 12.5,
+    widthCm: 8,
+    heightCm: 4.25,
+    declaredValue: 250000,
+  });
+
+  it('summarises how many SKUs were created, updated and left unchanged', async () => {
+    const h = harness();
+    const items = [item('SKU-A'), item('SKU-B'), item('SKU-C'), item('SKU-D')];
+    const outcomes = [
+      { sku: 'SKU-A', id: 'id-a', status: 'CREATED' },
+      { sku: 'SKU-B', id: 'id-b', status: 'UNCHANGED' },
+      { sku: 'SKU-C', id: 'id-c', status: 'UPDATED' },
+      { sku: 'SKU-D', id: 'id-d', status: 'UNCHANGED' },
+    ] as const;
+    h.repository.syncBatch.mockResolvedValue(outcomes);
+
+    await expect(h.service.syncProducts(tenantId, items)).resolves.toEqual({
+      created: 1,
+      updated: 1,
+      unchanged: 2,
+      items: outcomes,
+    });
+    expect(h.repository.syncBatch).toHaveBeenCalledWith(tenantId, items);
+    expect(h.syncRateLimiter.consume).toHaveBeenCalledWith(tenantId);
+  });
+
+  it('rejects the call with 429 and Retry-After before touching the catalog once the tenant quota is spent', async () => {
+    const h = harness();
+    h.syncRateLimiter.consume.mockResolvedValue({
+      isAllowed: false,
+      retryAfterSeconds: 23,
+    });
+
+    await expect(
+      h.service.syncProducts(tenantId, [item('SKU-A')]),
+    ).rejects.toMatchObject({
+      category: 'RATE_LIMIT',
+      code: 'CATALOG.SYNC_RATE_LIMITED',
+      messageKey: 'catalog.syncRateLimited',
+      details: { retryAfter: 23 },
+    });
+    expect(h.repository.syncBatch).not.toHaveBeenCalled();
   });
 });

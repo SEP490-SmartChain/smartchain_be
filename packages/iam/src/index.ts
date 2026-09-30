@@ -14,6 +14,19 @@ export * from './lib/dto/verification-response.dto';
 export * from './lib/guards/auth.guard';
 export * from './lib/domain/auth.types';
 export * from './lib/domain/authz';
+
+// Sales Channel System API keys (SS-473) public contract
+export {
+  ApiKeyGuard,
+  ApiKeyRoute,
+  CurrentApiClient,
+  API_KEY_HEADER,
+} from './lib/guards/api-key.guard';
+export * from './lib/domain/api-key.types';
+export * from './lib/domain/api-key.errors';
+export * from './lib/dto/api-key.dto';
+export * from './lib/services/api-key-auth.service';
+export * from './lib/services/api-key-management.service';
 export { requireTenantId } from './lib/domain/auth.errors';
 export * from './lib/dto/login.dto';
 export * from './lib/dto/register.dto';

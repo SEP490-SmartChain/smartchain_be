@@ -349,6 +349,7 @@ exception của thư viện.
 | Loại lỗi                         | HTTP | Ví dụ code                          |
 | -------------------------------- | ---: | ----------------------------------- |
 | Request/DTO không hợp lệ         |  400 | `VALIDATION.INVALID_REQUEST`        |
+| Body vượt giới hạn kích thước    |  413 | `VALIDATION.PAYLOAD_TOO_LARGE`      |
 | Chưa xác thực                    |  401 | `AUTH.UNAUTHENTICATED`              |
 | Không có quyền                   |  403 | `AUTH.FORBIDDEN`                    |
 | Không tìm thấy trong tenant      |  404 | `ORDERS.NOT_FOUND`                  |

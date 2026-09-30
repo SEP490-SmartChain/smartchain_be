@@ -73,6 +73,16 @@ export const environmentSchema = Joi.object({
     .min(1)
     .max(3600)
     .default(60),
+  CATALOG_SYNC_RATE_LIMIT_MAX: Joi.number()
+    .integer()
+    .min(1)
+    .max(10_000)
+    .default(120),
+  CATALOG_SYNC_RATE_LIMIT_WINDOW_SECONDS: Joi.number()
+    .integer()
+    .min(1)
+    .max(3600)
+    .default(60),
 }).unknown(true);
 
 export const environmentValidationOptions = {

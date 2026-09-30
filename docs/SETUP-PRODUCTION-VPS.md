@@ -65,6 +65,14 @@ S3_PRESIGN_RATE_LIMIT_MAX=10
 S3_PRESIGN_RATE_LIMIT_WINDOW_SECONDS=60
 ```
 
+The ERP catalog sync endpoint (`POST /api/v1/ingest/products`) has a per-tenant quota shared by all
+of the tenant's API keys. The defaults allow about 12,000 SKUs per minute:
+
+```dotenv
+CATALOG_SYNC_RATE_LIMIT_MAX=120
+CATALOG_SYNC_RATE_LIMIT_WINDOW_SECONDS=60
+```
+
 Configure the bucket's CORS policy for the production frontend origin. The upload client sends a
 `PUT` request with the exact `Content-Type` header returned by the presign endpoint:
 

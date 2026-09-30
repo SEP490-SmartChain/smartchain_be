@@ -37,7 +37,30 @@ describe('environmentSchema', () => {
       S3_PRESIGN_EXPIRES_SECONDS: 900,
       S3_PRESIGN_RATE_LIMIT_MAX: 10,
       S3_PRESIGN_RATE_LIMIT_WINDOW_SECONDS: 60,
+      CATALOG_SYNC_RATE_LIMIT_MAX: 120,
+      CATALOG_SYNC_RATE_LIMIT_WINDOW_SECONDS: 60,
     });
+  });
+
+  it('coerces the catalog sync quota and rejects a zero or unbounded quota', () => {
+    const valid = environmentSchema.validate({
+      CATALOG_SYNC_RATE_LIMIT_MAX: '600',
+      CATALOG_SYNC_RATE_LIMIT_WINDOW_SECONDS: '300',
+    });
+    expect(valid.error).toBeUndefined();
+    expect(valid.value).toMatchObject({
+      CATALOG_SYNC_RATE_LIMIT_MAX: 600,
+      CATALOG_SYNC_RATE_LIMIT_WINDOW_SECONDS: 300,
+    });
+
+    for (const invalid of [
+      { CATALOG_SYNC_RATE_LIMIT_MAX: 0 },
+      { CATALOG_SYNC_RATE_LIMIT_MAX: 10_001 },
+      { CATALOG_SYNC_RATE_LIMIT_WINDOW_SECONDS: 0 },
+      { CATALOG_SYNC_RATE_LIMIT_WINDOW_SECONDS: 3601 },
+    ]) {
+      expect(environmentSchema.validate(invalid).error).toBeDefined();
+    }
   });
 
   it('coerces S3 presign settings and rejects unsafe expiry values', () => {
