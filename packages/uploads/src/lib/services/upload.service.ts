@@ -10,7 +10,6 @@ import {
   tenantUploadRequired,
   unsupportedUploadType,
   uploadObjectForbidden,
-  uploadPurposeForbidden,
   uploadRateLimited,
   uploadStorageUnavailable,
 } from '../domain/upload.errors';
@@ -79,20 +78,6 @@ function safeFileName(fileName: string): string {
   return normalized.slice(-120);
 }
 
-function assertPurposeAuthorized(command: CreateUploadCommand): void {
-  const authorized =
-    command.purpose === 'AVATAR' ||
-    (command.purpose === 'WORKSPACE_LOGO' &&
-      command.actorRoles.includes('TENANT_ADMIN')) ||
-    (command.purpose === 'RECONCILIATION' &&
-      command.actorRoles.some((role) =>
-        ['TENANT_ADMIN', 'ACCOUNTANT'].includes(role),
-      ));
-  if (!authorized) {
-    throw uploadPurposeForbidden();
-  }
-}
-
 function buildObjectKey(
   command: CreateUploadCommand & { tenantId: string },
   fileName: string,
@@ -116,7 +101,6 @@ export class UploadService {
 
   async createUploadUrl(command: CreateUploadCommand): Promise<UploadResult> {
     if (command.tenantId === null) throw tenantUploadRequired();
-    assertPurposeAuthorized(command);
 
     const policy = UPLOAD_POLICIES[command.purpose];
     if (
@@ -171,9 +155,6 @@ export class UploadService {
     command: CreateWorkspaceLogoDownloadCommand,
   ): Promise<WorkspaceLogoDownloadResult> {
     if (command.tenantId === null) throw tenantUploadRequired();
-    if (!command.actorRoles.includes('TENANT_ADMIN')) {
-      throw uploadPurposeForbidden();
-    }
 
     const prefix = `tenants/${command.tenantId}/workspace/logo/`;
     const fileName = command.objectKey.startsWith(prefix)

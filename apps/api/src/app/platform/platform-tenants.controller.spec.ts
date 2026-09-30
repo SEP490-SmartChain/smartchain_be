@@ -28,11 +28,12 @@ const superAdmin: AuthPrincipal = {
   userId: '00000000-0000-4000-8000-000000000001',
   tenantId: null,
   sessionId: '00000000-0000-4000-8000-000000000002',
+  actorScope: 'PLATFORM',
   email: 'superadmin@smartchain.vn',
   fullName: 'Super Administrator',
   phone: null,
   avatarUrl: null,
-  roles: ['SUPER_ADMIN'],
+  roles: ['ORCA_ADMIN'],
   permissions: ['*'],
 };
 
@@ -40,6 +41,7 @@ const tenantAdmin: AuthPrincipal = {
   userId: '00000000-0000-4000-8000-000000000003',
   tenantId: '00000000-0000-4000-8000-000000000004',
   sessionId: '00000000-0000-4000-8000-000000000005',
+  actorScope: 'TENANT',
   email: 'admin@acme.com',
   fullName: 'Tenant Admin',
   phone: '0901234567',
@@ -393,7 +395,7 @@ describe('PlatformTenantsController HTTP Contract', () => {
       });
     });
 
-    it('returns 403 forbidden when user does not have SUPER_ADMIN role', async () => {
+    it('returns 403 forbidden when user does not have ORCA_ADMIN role', async () => {
       mockIam.authenticate.mockResolvedValue(tenantAdmin);
 
       const response = await fetch(`${baseUrl}/v1/platform/tenants`, {
@@ -409,6 +411,20 @@ describe('PlatformTenantsController HTTP Contract', () => {
           statusCode: 403,
         },
       });
+      expect(mockTenantService.listTenants).not.toHaveBeenCalled();
+    });
+
+    it('returns 403 forbidden for the legacy SUPER_ADMIN platform code', async () => {
+      mockIam.authenticate.mockResolvedValue({
+        ...superAdmin,
+        roles: ['SUPER_ADMIN'],
+      });
+
+      const response = await fetch(`${baseUrl}/v1/platform/tenants`, {
+        headers: { authorization: 'Bearer legacy-platform-token' },
+      });
+
+      expect(response.status).toBe(403);
       expect(mockTenantService.listTenants).not.toHaveBeenCalled();
     });
   });

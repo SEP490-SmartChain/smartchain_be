@@ -33,7 +33,6 @@ class StubUploadRateLimiter extends UploadRateLimiter {
 const avatarCommand = {
   tenantId: '00000000-0000-4000-8000-000000000001',
   actorUserId: '00000000-0000-4000-8000-000000000002',
-  actorRoles: ['DISPATCHER'],
   purpose: 'AVATAR' as const,
   fileName: 'ảnh đại diện.webp',
   contentType: 'image/webp' as const,
@@ -42,7 +41,6 @@ const avatarCommand = {
 
 const reconciliationCommand = {
   ...avatarCommand,
-  actorRoles: ['ACCOUNTANT'],
   purpose: 'RECONCILIATION' as const,
   fileName: 'đối soát tháng 09.xlsx',
   contentType:
@@ -51,7 +49,6 @@ const reconciliationCommand = {
 
 const workspaceLogoCommand = {
   ...avatarCommand,
-  actorRoles: ['TENANT_ADMIN'],
   purpose: 'WORKSPACE_LOGO' as const,
   fileName: 'workspace-logo.png',
   contentType: 'image/png' as const,
@@ -92,41 +89,20 @@ describe('UploadService.createUploadUrl', () => {
     });
   });
 
-  it('keeps reconciliation uploads tenant-scoped and role-restricted', async () => {
+  it('keys reconciliation uploads under the tenant reconciliation namespace', async () => {
     const result = await service.createUploadUrl(reconciliationCommand);
 
     expect(result.objectKey).toMatch(
       /^tenants\/00000000-0000-4000-8000-000000000001\/reconciliation\/uploads\/[0-9a-f-]+-doi-soat-thang-09\.xlsx$/,
     );
-    await expect(
-      service.createUploadUrl({
-        ...reconciliationCommand,
-        actorRoles: ['DISPATCHER'],
-      }),
-    ).rejects.toMatchObject({
-      code: 'UPLOAD.PURPOSE_FORBIDDEN',
-      category: 'AUTHORIZATION',
-    });
   });
 
-  it('keeps workspace logo uploads tenant-scoped and Tenant Admin only', async () => {
+  it('keys workspace logo uploads under the tenant workspace namespace', async () => {
     const result = await service.createUploadUrl(workspaceLogoCommand);
 
     expect(result.objectKey).toMatch(
       /^tenants\/00000000-0000-4000-8000-000000000001\/workspace\/logo\/[0-9a-f-]+-workspace-logo\.png$/,
     );
-    await expect(
-      service.createUploadUrl({
-        ...workspaceLogoCommand,
-        actorRoles: ['DISPATCHER'],
-      }),
-    ).rejects.toMatchObject({ code: 'UPLOAD.PURPOSE_FORBIDDEN' });
-    await expect(
-      service.createUploadUrl({
-        ...workspaceLogoCommand,
-        actorRoles: ['ACCOUNTANT'],
-      }),
-    ).rejects.toMatchObject({ code: 'UPLOAD.PURPOSE_FORBIDDEN' });
   });
 
   it('signs reads only for a logo owned by the current tenant', async () => {
@@ -135,7 +111,6 @@ describe('UploadService.createUploadUrl', () => {
     await expect(
       service.createWorkspaceLogoDownloadUrl({
         tenantId: workspaceLogoCommand.tenantId,
-        actorRoles: ['TENANT_ADMIN'],
         objectKey,
       }),
     ).resolves.toMatchObject({ expiresInSeconds: 900 });
@@ -144,19 +119,10 @@ describe('UploadService.createUploadUrl', () => {
     await expect(
       service.createWorkspaceLogoDownloadUrl({
         tenantId: workspaceLogoCommand.tenantId,
-        actorRoles: ['TENANT_ADMIN'],
         objectKey:
           'tenants/00000000-0000-4000-8000-000000000099/workspace/logo/logo.png',
       }),
     ).rejects.toMatchObject({ code: 'UPLOAD.OBJECT_FORBIDDEN' });
-
-    await expect(
-      service.createWorkspaceLogoDownloadUrl({
-        tenantId: workspaceLogoCommand.tenantId,
-        actorRoles: ['ACCOUNTANT'],
-        objectKey,
-      }),
-    ).rejects.toMatchObject({ code: 'UPLOAD.PURPOSE_FORBIDDEN' });
   });
 
   it('rejects a platform identity without a tenant before signing', async () => {

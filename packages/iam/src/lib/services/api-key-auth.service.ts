@@ -43,7 +43,7 @@ export class ApiKeyAuthService {
     if (!requiredScopes.every((scope) => scopes.includes(scope)))
       throw forbidden();
 
-    // Chỉ lần dùng hợp lệ mới tính là "dùng lần cuối" hiển thị cho Tenant Admin.
+    // Chỉ lần dùng hợp lệ mới tính là "dùng lần cuối" hiển thị cho SELLER_OWNER.
     await this.apiKeys.markUsed(stored.id, stored.tenantId, now);
     return { apiKeyId: stored.id, tenantId: stored.tenantId, scopes };
   }

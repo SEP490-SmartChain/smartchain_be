@@ -25,6 +25,7 @@ describe('CarrierCredentialController', () => {
     roles: ['TENANT_ADMIN'],
     permissions: [],
     sessionId: 'session-1',
+    actorScope: 'TENANT',
   };
 
   const mockDto = {

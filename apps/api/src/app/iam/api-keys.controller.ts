@@ -24,7 +24,7 @@ import {
   ApiKeyManagementService,
   CreateApiKeyDto,
   CurrentUser,
-  RequireRoles,
+  RequireAction,
   type ApiKeyPage,
   type ApiKeyScope,
   type ApiKeyStatus,
@@ -74,20 +74,20 @@ class IssuedApiKeyDto implements IssuedApiKeyResult {
 }
 
 /**
- * Tenant Admin quản lý API key cho Sales Channel System (ERP/POS/website) gọi
+ * SELLER_OWNER quản lý API key cho Sales Channel System (ERP/POS/website) gọi
  * `POST /v1/ingest/products`. Key đầy đủ chỉ xuất hiện ở response tạo key.
  */
 @ApiTags('identity-access')
 @ApiBearerAuth()
-@RequireRoles('TENANT_ADMIN')
 @ApiErrorEnvelope(400, 'Invalid request data')
 @ApiErrorEnvelope(401, 'Authentication is required')
-@ApiErrorEnvelope(403, 'Tenant Admin access is required')
+@ApiErrorEnvelope(403, 'Seller Owner access is required')
 @Controller('v1/iam/api-keys')
 export class ApiKeysController {
   constructor(private readonly apiKeys: ApiKeyManagementService) {}
 
   @Post()
+  @RequireAction('apikey.manage')
   @HttpCode(201)
   @ApiOperation({ summary: 'Issue an API key for a sales channel system' })
   @ApiCreatedEnvelope(
@@ -104,6 +104,7 @@ export class ApiKeysController {
   }
 
   @Get()
+  @RequireAction('apikey.read')
   @ApiOperation({ summary: 'List API keys of the current workspace' })
   @ApiPaginatedEnvelope(ApiKeyDto, 'API keys, newest first')
   list(
@@ -114,6 +115,7 @@ export class ApiKeysController {
   }
 
   @Post(':id/revoke')
+  @RequireAction('apikey.manage')
   @HttpCode(200)
   @ApiOperation({ summary: 'Revoke an API key immediately' })
   @ApiParam({ name: 'id', format: 'uuid' })

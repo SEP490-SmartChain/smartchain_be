@@ -29,6 +29,7 @@ import {
   RequireRoles,
   StaffAccountListQueryDto,
   StaffAccountService,
+  TENANT_ROLES,
   UpdateStaffProfileDto,
   type AuthPrincipal,
   type AuthRole,
@@ -56,7 +57,8 @@ class StaffAccountDto implements StaffAccount {
   avatarUrl!: string | null;
   @ApiProperty({
     type: [String],
-    enum: ['TENANT_ADMIN', 'DISPATCHER', 'ACCOUNTANT'],
+    enum: TENANT_ROLES,
+    description: 'Tenant-scoped roles only; platform codes are never returned.',
   })
   roles!: readonly AuthRole[];
   @ApiProperty({ format: 'date-time', nullable: true })

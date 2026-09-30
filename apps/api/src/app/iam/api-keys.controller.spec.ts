@@ -21,15 +21,16 @@ import { TransformInterceptor } from '../common/http/transform.interceptor';
 import { I18nMessageService } from '../common/i18n/i18n-message.service';
 import { ApiKeysController } from './api-keys.controller';
 
-const admin: AuthPrincipal = {
+const sellerOwner: AuthPrincipal = {
   userId: '00000000-0000-4000-8000-000000000001',
   tenantId: '00000000-0000-4000-8000-000000000002',
   sessionId: '00000000-0000-4000-8000-000000000003',
-  email: 'admin@example.test',
-  fullName: 'Tenant Admin',
+  actorScope: 'TENANT',
+  email: 'owner@example.test',
+  fullName: 'Seller Owner',
   phone: null,
   avatarUrl: null,
-  roles: ['TENANT_ADMIN'],
+  roles: ['SELLER_OWNER'],
   permissions: [],
 };
 const summary: ApiKeySummary = {
@@ -87,7 +88,7 @@ describe('ApiKeysController HTTP contract', () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
-    iam.authenticate.mockResolvedValue(admin);
+    iam.authenticate.mockResolvedValue(sellerOwner);
     apiKeys.issueKey.mockResolvedValue({ apiKey: summary, rawKey: RAW_KEY });
     apiKeys.listKeys.mockResolvedValue({
       items: [summary],
@@ -129,7 +130,7 @@ describe('ApiKeysController HTTP contract', () => {
         },
       });
       expect(JSON.stringify(body)).not.toContain('keyHash');
-      expect(apiKeys.issueKey).toHaveBeenCalledWith(admin, {
+      expect(apiKeys.issueKey).toHaveBeenCalledWith(sellerOwner, {
         name: 'Odoo Production',
         scopes: ['catalog:write'],
         expiresInDays: 90,
@@ -140,7 +141,7 @@ describe('ApiKeysController HTTP contract', () => {
       await post('', { ...validCreate, name: '  Website  ' });
 
       expect(apiKeys.issueKey).toHaveBeenCalledWith(
-        admin,
+        sellerOwner,
         expect.objectContaining({ name: 'Website' }),
       );
     });
@@ -162,7 +163,10 @@ describe('ApiKeysController HTTP contract', () => {
         'expiresInDays is not an allowed value',
         { ...validCreate, expiresInDays: 7 },
       ],
-      ['the body names a tenant', { ...validCreate, tenantId: admin.tenantId }],
+      [
+        'the body names a tenant',
+        { ...validCreate, tenantId: sellerOwner.tenantId },
+      ],
     ])('rejects with 400 when %s', async (_case, body) => {
       const response = await post('', body);
       const payload = await response.json();
@@ -186,10 +190,10 @@ describe('ApiKeysController HTTP contract', () => {
       expect(apiKeys.issueKey).not.toHaveBeenCalled();
     });
 
-    it.each(['DISPATCHER', 'ACCOUNTANT'] as const)(
+    it.each(['SELLER_STAFF', 'TENANT_ADMIN'] as const)(
       'rejects the %s role with 403',
       async (role) => {
-        iam.authenticate.mockResolvedValue({ ...admin, roles: [role] });
+        iam.authenticate.mockResolvedValue({ ...sellerOwner, roles: [role] });
 
         const response = await post('', validCreate);
         const payload = await response.json();
@@ -216,9 +220,21 @@ describe('ApiKeysController HTTP contract', () => {
       });
       expect(JSON.stringify(body)).not.toContain('keyHash');
       expect(apiKeys.listKeys).toHaveBeenCalledWith(
-        admin,
+        sellerOwner,
         expect.objectContaining({ limit: 10 }),
       );
+    });
+
+    it('denies SELLER_STAFF before listing masked keys', async () => {
+      iam.authenticate.mockResolvedValue({
+        ...sellerOwner,
+        roles: ['SELLER_STAFF'],
+      });
+
+      const response = await fetch(baseUrl, { headers: authorization });
+
+      expect(response.status).toBe(403);
+      expect(apiKeys.listKeys).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -243,7 +259,19 @@ describe('ApiKeysController HTTP contract', () => {
       expect(body).toMatchObject({
         data: { id: summary.id, status: 'REVOKED' },
       });
-      expect(apiKeys.revokeKey).toHaveBeenCalledWith(admin, summary.id);
+      expect(apiKeys.revokeKey).toHaveBeenCalledWith(sellerOwner, summary.id);
+    });
+
+    it('denies SELLER_STAFF before revoking a key', async () => {
+      iam.authenticate.mockResolvedValue({
+        ...sellerOwner,
+        roles: ['SELLER_STAFF'],
+      });
+
+      const response = await post(`/${summary.id}/revoke`, {});
+
+      expect(response.status).toBe(403);
+      expect(apiKeys.revokeKey).not.toHaveBeenCalled();
     });
 
     it('rejects with 400 when the id is not a UUID', async () => {

@@ -23,7 +23,6 @@ export const UPLOAD_MAX_BYTES = RECONCILIATION_UPLOAD_MAX_BYTES;
 export interface CreateUploadCommand {
   readonly tenantId: string | null;
   readonly actorUserId: string;
-  readonly actorRoles: readonly string[];
   readonly purpose: UploadPurpose;
   readonly fileName: string;
   readonly contentType: UploadContentType;
@@ -40,7 +39,6 @@ export interface UploadResult {
 
 export interface CreateWorkspaceLogoDownloadCommand {
   readonly tenantId: string | null;
-  readonly actorRoles: readonly string[];
   readonly objectKey: string;
 }
 

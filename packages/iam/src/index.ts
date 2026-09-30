@@ -13,6 +13,7 @@ export * from './lib/dto/verification-response.dto';
 
 export * from './lib/guards/auth.guard';
 export * from './lib/domain/auth.types';
+export * from './lib/domain/authz';
 
 // Sales Channel System API keys (SS-473) public contract
 export {

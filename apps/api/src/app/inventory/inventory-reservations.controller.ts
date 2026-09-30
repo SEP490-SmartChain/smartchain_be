@@ -81,7 +81,12 @@ class ReleaseReservationsResultDto implements ReleaseReservationsResult {
   releasedReservations!: ReleasedReservationDto[];
 }
 
-/** SRS Report 3 §3.10.2: View Active Reservation + Release thủ công. */
+/**
+ * SRS Report 3 §3.10.2: View Active Reservation + Release thủ công.
+ * Legacy role gate intentionally remains closed after ORCA cutover: D8 v3 has
+ * no approved reservation view/release action. Do not map this route to an
+ * unrelated stock/order grant merely to restore access.
+ */
 @ApiTags('inventory')
 @ApiBearerAuth()
 @RequireRoles('TENANT_ADMIN', 'DISPATCHER')

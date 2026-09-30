@@ -1,8 +1,17 @@
 import 'reflect-metadata';
 import type { AddressInfo } from 'node:net';
 
-import { ValidationPipe, type INestApplication } from '@nestjs/common';
-import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import {
+  ValidationPipe,
+  type ExecutionContext,
+  type INestApplication,
+} from '@nestjs/common';
+import {
+  APP_FILTER,
+  APP_GUARD,
+  APP_INTERCEPTOR,
+  Reflector,
+} from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 
@@ -22,6 +31,7 @@ import { InventoryReservationsController } from './inventory-reservations.contro
 const admin: AuthPrincipal = {
   userId: '00000000-0000-4000-8000-000000000001',
   tenantId: '00000000-0000-4000-8000-000000000002',
+  actorScope: 'TENANT',
   sessionId: '00000000-0000-4000-8000-000000000003',
   email: 'admin@example.test',
   fullName: 'Tenant Admin',
@@ -66,7 +76,6 @@ const releasePath = `/v1/inventory/fulfillment-orders/${fulfillmentOrderId}/rese
 describe('InventoryReservationsController HTTP contract', () => {
   let app: INestApplication;
   let baseUrl: string;
-  const iam = { authenticate: jest.fn() };
   const reservations = {
     listActiveReservations: jest.fn(),
     getReservationSummary: jest.fn(),
@@ -78,10 +87,21 @@ describe('InventoryReservationsController HTTP contract', () => {
     const module = await Test.createTestingModule({
       controllers: [InventoryReservationsController],
       providers: [
-        { provide: IamService, useValue: iam },
         { provide: InventoryReservationService, useValue: reservations },
         I18nMessageService,
-        { provide: APP_GUARD, useClass: AuthGuard },
+        // HTTP contract tests exercise DTO/envelope behavior independently of
+        // the ORCA cutover. The real guard is tested against this route below.
+        {
+          provide: APP_GUARD,
+          useValue: {
+            canActivate: (context: ExecutionContext) => {
+              context
+                .switchToHttp()
+                .getRequest<{ user?: AuthPrincipal }>().user = admin;
+              return true;
+            },
+          },
+        },
         { provide: APP_FILTER, useClass: HttpExceptionFilter },
         { provide: APP_INTERCEPTOR, useClass: TransformInterceptor },
       ],
@@ -105,7 +125,6 @@ describe('InventoryReservationsController HTTP contract', () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
-    iam.authenticate.mockResolvedValue(admin);
     reservations.listActiveReservations.mockResolvedValue({
       items: [reservation],
       pagination: { limit: 20, hasNext: false, nextCursor: null },
@@ -288,60 +307,28 @@ describe('InventoryReservationsController HTTP contract', () => {
     );
   });
 
-  describe.each([
-    ['GET', '/v1/inventory/reservations', 'listActiveReservations'],
-    ['GET', '/v1/inventory/reservations/summary', 'getReservationSummary'],
-    ['POST', releasePath, 'releaseFulfillmentOrderReservations'],
-  ] as const)('authorization of %s %s', (method, path, handler) => {
-    it('rejects requests without a Bearer token with 401', async () => {
-      const response = await request(method, path, {});
-      const body = await response.json();
+  it.each(['list', 'summary', 'release'] as const)(
+    'keeps %s fail-closed under the real ORCA guard until reservation grants are approved',
+    async (handler) => {
+      const iam = {
+        authenticate: jest
+          .fn()
+          .mockResolvedValue({ ...admin, roles: ['SELLER_OWNER'] }),
+      } as unknown as IamService;
+      const guard = new AuthGuard(new Reflector(), iam);
+      const request = { headers: { authorization: 'Bearer access-token' } };
+      const context = {
+        getHandler: () => InventoryReservationsController.prototype[handler],
+        getClass: () => InventoryReservationsController,
+        switchToHttp: () => ({ getRequest: () => request }),
+      } as unknown as ExecutionContext;
 
-      expect(response.status).toBe(401);
-      expect(body).toMatchObject({
-        success: false,
-        error: { code: 'AUTH.UNAUTHENTICATED', statusCode: 401 },
+      await expect(guard.canActivate(context)).rejects.toMatchObject({
+        code: 'AUTH.FORBIDDEN',
       });
-      expect(reservations[handler]).not.toHaveBeenCalled();
-    });
-
-    it('rejects the Accountant role with 403', async () => {
-      iam.authenticate.mockResolvedValue({ ...admin, roles: ['ACCOUNTANT'] });
-
-      const response = await request(method, path);
-      const body = await response.json();
-
-      expect(response.status).toBe(403);
-      expect(body).toMatchObject({
-        success: false,
-        error: { code: 'AUTH.FORBIDDEN', statusCode: 403 },
-      });
-      expect(reservations[handler]).not.toHaveBeenCalled();
-    });
-
-    it('rejects a principal without a tenant workspace with 403', async () => {
-      iam.authenticate.mockResolvedValue({ ...admin, tenantId: null });
-
-      const response = await request(method, path);
-      const body = await response.json();
-
-      expect(response.status).toBe(403);
-      expect(body).toMatchObject({
-        success: false,
-        error: { code: 'AUTH.FORBIDDEN', statusCode: 403 },
-      });
-      expect(reservations[handler]).not.toHaveBeenCalled();
-    });
-
-    it('allows the Dispatcher role', async () => {
-      iam.authenticate.mockResolvedValue({ ...admin, roles: ['DISPATCHER'] });
-
-      const response = await request(method, path);
-
-      expect(response.status).toBe(200);
-      expect(reservations[handler]).toHaveBeenCalledTimes(1);
-    });
-  });
+      expect(iam.authenticate).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('publishes the three contracts in OpenAPI', () => {
     const document = SwaggerModule.createDocument(

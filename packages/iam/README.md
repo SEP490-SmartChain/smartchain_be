@@ -15,6 +15,9 @@ and `RequirePermissions` (all grants), then `CurrentUser` for the verified ident
 Workspace role assignments cannot confer SUPER_ADMIN. Platform users have no tenant identity.
 Downstream repositories must pass `user.tenantId` to `PrismaService.withTenant`; never use
 client tenant headers. Permission codes are loaded from the existing RBAC tables, not JWT claims.
+An unknown or cross-scope role grant denies the whole account. Valid roles in
+one actor scope union their authorized actions, even when a warehouse staff
+role is held alongside an accountant role.
 
 See `docs/AUTH-SCOPE.md` for scope and acceptance scenarios. Access TTL is 900 seconds;
 refresh lifetime is 7 days, with atomic rotation and immediate server-side session revocation.
@@ -48,7 +51,7 @@ key. Read the verified identity with `CurrentApiClient()`; the tenant always com
 - **Errors**: malformed/unknown/revoked/expired key or wrong secret → generic 401
   `AUTH.UNAUTHENTICATED`; suspended or deleted workspace → 403 `AUTH.ACCOUNT_SUSPENDED`; missing
   scope → 403 `AUTH.FORBIDDEN`. Scopes live in `API_KEY_SCOPES` (currently `catalog:write`).
-- **Managing keys** (Tenant Admin only, `ApiKeyManagementService`, `apps/api` `ApiKeysController`):
+- **Managing keys** (ORCA `SELLER_OWNER`, D8 v3 `apikey.manage` for writes and `apikey.read` for masked list; `ApiKeyManagementService`, `apps/api` `ApiKeysController`):
   - `POST /api/v1/iam/api-keys` `{ name (3–100), scopes, expiresInDays? (30|90|365) }` → 201
     `{ apiKey, rawKey }` with `Cache-Control: no-store`; `rawKey` is returned only here.
   - `GET /api/v1/iam/api-keys?limit=&cursor=` → keys newest first (`limit` ≤ 50, UUID cursor), never

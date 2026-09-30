@@ -24,7 +24,7 @@ export interface IssueApiKeyInput {
 }
 
 /**
- * Tenant Admin quản lý API key cho Sales Channel System (SS-473). Key đầy đủ
+ * SELLER_OWNER quản lý API key cho Sales Channel System (SS-473 / D8 v3). Key đầy đủ
  * chỉ tồn tại trong kết quả `issueKey`; storage chỉ nhận prefix và hash.
  */
 @Injectable()

@@ -25,11 +25,12 @@ const superAdmin: AuthPrincipal = {
   userId: '00000000-0000-4000-8000-000000000001',
   tenantId: null,
   sessionId: '00000000-0000-4000-8000-000000000002',
+  actorScope: 'PLATFORM',
   email: 'superadmin@smartchain.vn',
   fullName: 'Super Administrator',
   phone: null,
   avatarUrl: null,
-  roles: ['SUPER_ADMIN'],
+  roles: ['ORCA_ADMIN'],
   permissions: ['*'],
 };
 
@@ -37,6 +38,7 @@ const tenantAdmin: AuthPrincipal = {
   userId: '00000000-0000-4000-8000-000000000003',
   tenantId: '00000000-0000-4000-8000-000000000004',
   sessionId: '00000000-0000-4000-8000-000000000005',
+  actorScope: 'TENANT',
   email: 'admin@acme.com',
   fullName: 'Tenant Admin',
   phone: null,
@@ -170,7 +172,7 @@ describe('PlatformCarriersController', () => {
   });
 
   describe('GET /v1/platform/carriers', () => {
-    it('returns paginated list of carriers for SUPER_ADMIN in unified envelope', async () => {
+    it('returns paginated list of carriers for ORCA_ADMIN in unified envelope', async () => {
       const paginatedData: CursorPaginatedData<CarrierSummaryResponseDto> = {
         items: [sampleCarrier],
         pagination: {
@@ -206,7 +208,7 @@ describe('PlatformCarriersController', () => {
       );
     });
 
-    it('returns 403 Forbidden when caller is not SUPER_ADMIN', async () => {
+    it('returns 403 Forbidden when caller is not ORCA_ADMIN', async () => {
       mockIamService.authenticate.mockResolvedValue(tenantAdmin);
 
       const res = await fetch(`${baseUrl}/v1/platform/carriers`, {

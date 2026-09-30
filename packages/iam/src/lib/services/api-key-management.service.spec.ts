@@ -9,12 +9,13 @@ const NOW = new Date('2026-09-24T03:00:00.000Z');
 const actor: AuthPrincipal = {
   userId: '00000000-0000-4000-8000-000000000001',
   tenantId: '00000000-0000-4000-8000-000000000002',
+  actorScope: 'TENANT',
   sessionId: '00000000-0000-4000-8000-000000000003',
-  email: 'admin@example.test',
-  fullName: 'Tenant Admin',
+  email: 'owner@example.test',
+  fullName: 'Seller Owner',
   phone: null,
   avatarUrl: null,
-  roles: ['TENANT_ADMIN'],
+  roles: ['SELLER_OWNER'],
   permissions: [],
 };
 const summary: ApiKeySummary = {

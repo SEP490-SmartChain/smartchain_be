@@ -13,9 +13,9 @@ import {
 
 @ApiTags('Platform - Dashboard')
 @ApiBearerAuth()
-@RequireRoles('SUPER_ADMIN')
+@RequireRoles('ORCA_ADMIN')
 @ApiErrorEnvelope(401, 'Authentication required')
-@ApiErrorEnvelope(403, 'Requires SUPER_ADMIN role')
+@ApiErrorEnvelope(403, 'Requires ORCA_ADMIN role')
 @Controller('v1/platform/dashboard')
 export class PlatformDashboardController {
   constructor(private readonly dashboardService: PlatformDashboardService) {}

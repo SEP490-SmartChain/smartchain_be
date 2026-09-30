@@ -134,6 +134,8 @@ export class IamService {
       claims.sessionId,
       this.clock.now(),
     );
+    // `actorScope` comes from the freshly-read owner row inside the repository,
+    // not from the JWT claim, so a revoked/edited owner row is authoritative.
     return { ...user, sessionId: claims.sessionId };
   }
 

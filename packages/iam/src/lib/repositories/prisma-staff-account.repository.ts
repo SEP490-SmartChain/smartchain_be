@@ -5,7 +5,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { ApplicationError } from '@smartchain/shared';
 import { PrismaService } from '@smartchain/db';
 
-import { AUTH_ROLES, type AuthRole } from '../domain/auth.types';
+import type { AuthRole } from '../domain/auth.types';
+import { isTenantRole } from '../domain/authz';
 import {
   USER_PROFILE_UPDATED_EVENT_VERSION,
   type UserProfileUpdatedEventV1,
@@ -401,9 +402,9 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
   private toStaffAccount(record: StaffAccountRecord): StaffAccount {
     const roles = record.roles
       .map((assignment) => assignment.role.code)
-      .filter((role): role is AuthRole =>
-        AUTH_ROLES.some((knownRole) => knownRole === role),
-      );
+      // Tenant staff path only: a row pointing at an ORCA/PLATFORM role is
+      // dropped instead of leaking a platform code into a tenant response.
+      .filter((role): role is AuthRole => isTenantRole(role));
     return {
       userId: record.id,
       fullName: record.fullName,
