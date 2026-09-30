@@ -350,6 +350,8 @@ model PlatformUser {
 
   warehouseAssignments     PlatformUserWarehouse[] @relation("PlatformUserWarehouseAssignee")
   warehouseAssignmentsMade PlatformUserWarehouse[] @relation("PlatformUserWarehouseAssignedBy")
+  roleGrants               PlatformUserRole[]      @relation("PlatformUserRoleAssignee")
+  roleGrantsMade           PlatformUserRole[]      @relation("PlatformUserRoleAssignedBy")
 
   @@map("platform_users")
 }
@@ -379,6 +381,33 @@ model PlatformUserWarehouse {
   @@map("platform_user_warehouses")
 }
 
+/// ORCA PLATFORM-scope role grant (AUTH-P1-01b).
+/// Deliberately a NEW table, separate from TENANT-scope `user_roles` (user decision
+/// R2-D1): `user_roles.tenant_id` stays NOT NULL and TENANT/PLATFORM grants are never
+/// mixed in one table. This is the DB source of platform roles that AUTH-P2-04 reads.
+model PlatformUserRole {
+  id             String    @id @default(uuid()) @db.Uuid
+  platformUserId String    @map("platform_user_id") @db.Uuid
+  roleId         String    @map("role_id") @db.Uuid
+  assignedAt     DateTime  @default(now()) @map("assigned_at") @db.Timestamptz(6)
+  assignedBy     String?   @map("assigned_by") @db.Uuid
+  revokedAt      DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  platformUser   PlatformUser  @relation("PlatformUserRoleAssignee", fields: [platformUserId], references: [id])
+  assignedByUser PlatformUser? @relation("PlatformUserRoleAssignedBy", fields: [assignedBy], references: [id])
+  role           Role          @relation(fields: [roleId], references: [id])
+
+  // Only one ACTIVE grant per (platform_user_id, role_id); revoked rows are kept as
+  // history. The guard is a partial unique index created by migration 20260930120000
+  // (a plain unique constraint on the pair would block revoke → re-grant). Prisma
+  // cannot express partial indexes, so it is intentionally not declared here; do not drop it.
+  @@index([platformUserId, revokedAt])
+  @@index([roleId, revokedAt])
+  @@map("platform_user_roles")
+}
+
 model UserToken {
   id             String        @id @default(uuid()) @db.Uuid
   userId         String?       @map("user_id") @db.Uuid
@@ -403,15 +432,16 @@ model UserToken {
 }
 
 model Role {
-  id          String           @id @default(uuid()) @db.Uuid
-  code        String           @unique
-  name        String
-  description String?
-  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
-  deletedAt   DateTime?        @map("deleted_at") @db.Timestamptz(6)
-  permissions RolePermission[]
-  users       UserRole[]
+  id                String             @id @default(uuid()) @db.Uuid
+  code              String             @unique
+  name              String
+  description       String?
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt         DateTime?          @map("deleted_at") @db.Timestamptz(6)
+  permissions       RolePermission[]
+  users             UserRole[]
+  platformUserRoles PlatformUserRole[]
 
   @@map("roles")
 }
