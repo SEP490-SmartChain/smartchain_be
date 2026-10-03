@@ -125,15 +125,15 @@ Tài liệu chính thức SePay mô tả checkout ký HMAC-SHA256 và IPN có `X
 
 ## 5. Thứ tự chuyển đổi đề xuất
 
-| Giai đoạn                      | Đầu ra                                                                       | Phụ thuộc và tiêu chí qua bước                                                              |
-| ------------------------------ | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| 0 Chốt baseline                | SRS version, auth action matrix, payment adapter, warehouse mapping          | Khép C01–C08 ở phần liên quan; không cần chờ optional AI.                                   |
-| 1 Seller và platform scope     | Kho/account platform; RLS mới; DTO projections; role cutover                 | Assignment revoke có hiệu lực request kế tiếp; không cross-seller/cross-warehouse leak.     |
-| 2 Inbound và inventory         | Zones/bins/lots, receiving/QC/putaway, stock/reservation/movement            | Hai seller tranh cùng bin; 100 request tranh unit cuối; lot blocked không allocate.         |
-| 3 Order và warehouse outbound  | FEFO allocation, split/COD, wave/pick/pack, packed-only dispatch, manifest   | Quantities/COD bảo toàn; rollback toàn allocation; pick/putback có evidence.                |
-| 4 Recovery và reverse          | Label uncertainty, tracking, returns, recall, count, claim                   | Không duplicate active waybill; return đúng original lot; không auto-dispose.               |
-| 5 Billing và seller settlement | Tariff snapshots, fee ledger, invoice, verified payment, COD posting, payout | Replay cả tháng không đổi tổng; receipt và transfer unique; không trả tiền disputed amount. |
-| 6 Evidence và optional         | Streaming reconciliation, analytics, backup drill; sau đó AI                 | Chạy baseline khi AI/n8n tắt; đo NFR theo profile đã ghi.                                   |
+| Giai đoạn                       | Đầu ra                                                                                                 | Phụ thuộc và tiêu chí qua bước                                                              |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| 0 Chốt baseline                 | SRS version, auth action matrix, payment adapter, warehouse mapping                                    | Khép C01–C08 ở phần liên quan; không cần chờ optional AI.                                   |
+| 1 Seller và platform scope      | Kho/account platform; RLS mới; DTO projections; role cutover                                           | Assignment revoke có hiệu lực request kế tiếp; không cross-seller/cross-warehouse leak.     |
+| 2 Inbound và inventory          | Zones/bins/lots, receiving/QC/putaway, stock/reservation/movement                                      | Hai seller tranh cùng bin; 100 request tranh unit cuối; lot blocked không allocate.         |
+| 3 Order và warehouse outbound   | FEFO allocation, split/COD, wave/pick/pack, packed-only dispatch, manifest                             | Quantities/COD bảo toàn; rollback toàn allocation; pick/putback có evidence.                |
+| 4 Recovery và reverse           | Label uncertainty, tracking, returns, recall, count, claim                                             | Không duplicate active waybill; return đúng original lot; không auto-dispose.               |
+| 5 Billing và seller settlement  | Tariff snapshots, fee ledger, invoice, verified payment, COD posting, payout                           | Replay cả tháng không đổi tổng; receipt và transfer unique; không trả tiền disputed amount. |
+| 6 Edge, evidence và optional AI | n8n baseline connectors/reports, streaming reconciliation, analytics, backup drill; sau đó optional AI | UC-69/70/146 có kiểm thử riêng; core vẫn chạy khi n8n/AI tắt theo BR-46/NFR-15.             |
 
 Billing nên được thiết kế sớm song song với outbound, vì các operation phải phát billable event ngay tại transaction boundary. Bảng trên là thứ tự đưa luồng vào nghiệm thu, không khuyến khích để việc ghi fee đến cuối mới làm.
 

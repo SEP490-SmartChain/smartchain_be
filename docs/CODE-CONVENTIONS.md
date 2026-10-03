@@ -740,8 +740,16 @@ không scaffold mọi tên module trong SRS như side effect của một task.
 
 ### 18.4 Verification và edge dependencies
 
-- n8n dùng scoped public APIs/signed events; AI trả PENDING suggestion, human acceptance qua normal
-  permission/validation. Core inbound → handover và finance không phụ thuộc availability của AI/n8n.
+- n8n là integration edge thuộc hệ thống ORCA; UC-69 (Google Sheets feed), UC-70 (channel stock
+  publishing) và UC-146 (weekly seller report) thuộc baseline, không phải optional AI. Stack
+  n8n triển khai riêng ở `infrastructure/docker/docker-compose.n8n.yml`, không là Nx application.
+- BR-46/NFR-15: n8n dùng scoped public APIs/signed outbound events; retry notification/sync độc
+  lập, không ghi business DB trực tiếp. Core inbound → handover và finance vẫn hoạt động khi
+  n8n ngừng. Không diễn giải yêu cầu độc lập này thành "không có n8n"; D-05 của SmartChain cũ
+  không là baseline hiện hành. Kiểm tra workflow/export, scopes, dedup/replay và outage recovery
+  riêng; Compose có sẵn không chứng minh workflow đã hoàn tất.
+- Optional AI trả PENDING suggestion, human acceptance qua normal permission/validation;
+  core nghiệp vụ không phụ thuộc availability của AI.
 - Benchmark mục tiêu và kết quả đo phải tách: 100 concurrent last-unit requests, 10.000 FEFO orders,
   1.000.000 recon rows, critical-service coverage 70% và backup/restore evidence theo NFR.
 - Các test bắt buộc và coverage đầy đủ xem [`ORCA-SRS-TRACEABILITY.md`](ORCA-SRS-TRACEABILITY.md).

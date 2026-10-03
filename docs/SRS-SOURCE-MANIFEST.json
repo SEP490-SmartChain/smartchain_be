@@ -135,5 +135,15 @@
       "dedicated_database_integration": "skipped by existing test configuration; disposable SQL tests run separately"
     },
     "shellcheck": "severity=error pass for CI shell scripts and new DB test scripts"
-  }
+  },
+  "source_rechecks": [
+    {
+      "date": "2026-10-03",
+      "file": "Report3_Software Requirement Specification.docx",
+      "current_sha256": "f1af661a039d04752ae8f33b787c2f87c1e2fa9a103220466c58a8336226947d",
+      "scope": "n8n actor, baseline connectors/reports and core independence only",
+      "confirmed_refs": ["UC-69", "UC-70", "UC-146", "BR-46", "NFR-15"],
+      "note": "Current file hash differs from the 02/10 snapshot. Historical sources and coverage counts are preserved; this recheck does not establish a full comparison of the updated SRS."
+    }
+  ]
 }

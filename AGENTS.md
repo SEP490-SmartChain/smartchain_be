@@ -83,8 +83,20 @@ hoặc review code. Đây là cổng bắt buộc, không phải tài liệu tha
 | `mock3pl` | Giả lập carrier và fault injection               | dev        | 3100 |
 | `api-e2e` | E2E test harness                                 | test/CI    | —    |
 
-Production **chỉ** triển khai `api + worker`. `mock3pl` không phải production service và **KHÔNG**
-được Traefik publish ra Internet.
+Hai tiến trình NestJS production là `api + worker`. **n8n thuộc hệ thống ORCA** với vai trò
+integration edge, có stack riêng tại
+[`infrastructure/docker/docker-compose.n8n.yml`](infrastructure/docker/docker-compose.n8n.yml).
+n8n không phải Nx application nên không nằm trong bảng project trên; không suy điều đó thành
+"ORCA không có n8n" hoặc chỉ cho phép n8n ở demo. `mock3pl` là simulator dev, không phải production
+carrier service và **KHÔNG** được Traefik publish ra Internet.
+
+Theo SRS, n8n Edge Connector tham gia UC-69 (Google Sheets order feed), UC-70 (đồng bộ available
+stock ra kênh) và UC-146 (báo cáo tuần cho seller), đều là baseline. BR-46/NFR-15 yêu cầu connector
+dùng scoped public APIs/signed outbound events, retry độc lập; core intake, allocation, pick/pack
+và handover vẫn chạy khi n8n ngừng. Đây là ranh giới vận hành, không loại n8n khỏi phạm vi.
+Quyết định D-05 "bỏ n8n" trong `SmartChain_SRS_v1.0.docx` là lịch sử đã bị baseline ORCA thay thế.
+Compose có sẵn không chứng minh các workflow đã triển khai hoặc đang chạy; đối chiếu source/export
+workflow và kiểm thử từng UC trước khi báo hoàn tất.
 
 **Package library (15):** `shared`, `db` (foundation); `iam`, `catalog` (identity/master data);
 `inventory`, `rules`, `rating`, `orders`, `allocation` (order planning); `dispatch`, `tracking`

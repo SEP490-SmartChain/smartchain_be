@@ -3,7 +3,9 @@
 SmartChain là nền tảng SaaS đa tenant điều phối kho vận, tự động chọn kho và hãng vận chuyển,
 theo dõi giao nhận, đối soát cước và tích hợp ERP/WMS/3PL. Backend được tổ chức dưới dạng Nx
 monorepo theo kiến trúc Modular Monolith: một codebase, các package nghiệp vụ có ranh giới phụ
-thuộc được kiểm tra tự động, và hai tiến trình production độc lập là `api` và `worker`.
+thuộc được kiểm tra tự động, với hai tiến trình NestJS production là `api` và `worker`.
+Baseline ORCA còn có n8n làm integration edge, cấu hình bằng stack riêng; không tính n8n vào
+danh sách Nx projects hoặc đưa orchestration giao dịch lõi sang workflow.
 
 > [!IMPORTANT]
 > [`docs/CODE-CONVENTIONS.md`](docs/CODE-CONVENTIONS.md) là nguồn sự thật đầy đủ về quy ước code.
@@ -21,13 +23,13 @@ thuộc được kiểm tra tự động, và hai tiến trình production độ
 | --------------------- | -------------------------------------------------------------------- |
 | Kiến trúc             | Modular Monolith trên Nx, dependency graph phải là DAG               |
 | Quy mô workspace      | 19 Nx projects: 4 application projects và 15 libraries               |
-| Runtime production    | `api` và `worker`                                                    |
-| Runtime local/dev     | `api`, `worker`, `mock3pl`; có thể bật thêm `n8n` cho demo           |
+| Runtime production    | NestJS: `api` và `worker`; integration edge: n8n qua stack riêng     |
+| Runtime local/dev     | `api`, `worker`, `mock3pl`; n8n cho connector/notification workflows |
 | Dữ liệu giao dịch     | PostgreSQL; thiết kế multi-tenant dùng Row-Level Security            |
 | Queue/cache           | Redis; BullMQ là hàng đợi tác vụ bất đồng bộ theo kiến trúc mục tiêu |
 | Log tích hợp          | MongoDB chỉ chứa audit trail và payload/log append-only              |
 | Object storage        | S3-compatible storage; local dùng MinIO                              |
-| Edge proxy            | Traefik; chỉ route production API                                    |
+| Edge proxy            | Traefik cho API và n8n; không publish DB hoặc Mock 3PL               |
 | Triển khai            | Docker Compose trên VPS, image GHCR dùng immutable digest            |
 | Supply-chain security | Cosign, SBOM, provenance và Trivy                                    |
 
@@ -37,6 +39,8 @@ thuộc được kiểm tra tự động, và hai tiến trình production độ
 flowchart LR
     Client[ERP / WMS / Admin / Partner] -->|HTTPS| Edge[Traefik]
     Edge --> API[API :3000]
+    Channels[Google Sheets / connected channels] --> N8N[n8n Edge Connector]
+    N8N -->|scoped public API| Edge
 
     API -->|transaction + outbox| Postgres[(PostgreSQL)]
     API -->|enqueue| Redis[(Redis / BullMQ)]
@@ -47,12 +51,14 @@ flowchart LR
     Worker --> S3[(S3-compatible storage)]
     API --> Mongo[(MongoDB logs)]
     Worker --> Mongo
+    Worker -. signed outbound events .-> N8N
 
     Worker -. local / dev .-> Mock3PL[Mock 3PL :3100]
 ```
 
-PostgreSQL, Redis, MongoDB, S3 và Traefik là infrastructure dependencies. Chúng không trở thành
-package nghiệp vụ và không làm thay đổi Package Diagram. API không gọi 3PL trong request path;
+PostgreSQL, Redis, MongoDB, S3, Traefik và n8n là các dịch vụ ngoài danh sách Nx applications.
+n8n thuộc integration edge, không trở thành package sở hữu giao dịch nghiệp vụ và không thay đổi
+Package Diagram. API không gọi 3PL trong request path;
 `worker` là tiến trình duy nhất thực hiện lời gọi carrier và không mở HTTP server.
 
 ## 2. Thành phần runtime
@@ -64,8 +70,25 @@ package nghiệp vụ và không làm thay đổi Package Diagram. API không g�
 | `mock3pl` | Giả lập carrier và fault injection                                      | dev        | 3100  |
 | `api-e2e` | Test harness cho API                                                    | test/CI    | Không |
 
-Production chỉ triển khai `api + worker`. `mock3pl` không phải production service và không được
-Traefik publish ra Internet.
+Danh sách trên là Nx projects; hai app NestJS production là `api + worker`. n8n có cấu hình
+production riêng tại
+[`infrastructure/docker/docker-compose.n8n.yml`](infrastructure/docker/docker-compose.n8n.yml)
+và hướng dẫn trong [VPS runbook](docs/SETUP-PRODUCTION-VPS.md#4-start-long-lived-production-data-n8n-and-traefik).
+`mock3pl` không phải production carrier service và không được Traefik publish ra Internet.
+
+### n8n trong baseline ORCA
+
+| Requirement | Công việc connector                                                                               |
+| ----------- | ------------------------------------------------------------------------------------------------- |
+| UC-69       | Map Google Sheets order feed, submit API idempotently và ghi lại order reference/status.          |
+| UC-70       | Publish authorized available stock ra connected channels từ outbound events, log acknowledgement. |
+| UC-146      | Gửi báo cáo stock/performance theo seller, kỳ báo cáo và configured channel.                      |
+
+Đây là baseline trong SRS, tách khỏi 11 UC optional AI. BR-46/NFR-15 yêu cầu scoped public APIs,
+signed events và retry độc lập; core intake → handover phải chạy được khi n8n ngừng. Yêu cầu này
+không có nghĩa hệ thống bỏ n8n. Mapping nguồn ở
+[`docs/ORCA-SRS-TRACEABILITY.md`](docs/ORCA-SRS-TRACEABILITY.md). Cấu hình Compose có sẵn chưa là
+bằng chứng workflow đã triển khai đầy đủ hoặc đang chạy trên môi trường thực tế.
 
 ## 3. Công nghệ sử dụng
 
