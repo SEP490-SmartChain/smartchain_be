@@ -13,11 +13,22 @@ về sản phẩm, phạm vi, kiến trúc và quy trình.
 > Đường dẫn trên là path local của máy maintainer. Trên máy/CI khác, phải xác nhận lại vị trí bộ
 > report trước khi dùng; **KHÔNG** coi path này là bảo đảm tồn tại.
 
-Mốc đã hoàn thiện hiện tại là Report 3, gồm:
+Baseline làm việc cho đợt chỉnh tài liệu ORCA ngày 02/10/2026 là Report 3 cập nhật, gồm:
 
 1. `Report1_Project Introduction.docx`
 2. `Report2_Project Management Plan.docx`
 3. `Report3_Software Requirement Specification.docx`
+
+Tên file/ngày sửa không chứng minh báo cáo đã được phê duyệt. Khi review implementation, xác nhận
+baseline đang hiệu lực và ghi status approval chưa biết nếu không có bằng chứng. Bản
+`Folder_Backup/Report3_Software Requirement Specification.docx` còn mô hình SmartChain BYOA và kho thuộc tenant,
+chỉ dùng đối chiếu lịch sử trong đợt này. `ORCA_SRS_v1.2.docx` là nguồn quyết định/luồng hỗ trợ nhưng
+còn mâu thuẫn version, 170 BUC và provider VNPay với bản mới 165 UC/SePay; không âm thầm chọn nó
+thay nguồn actor/BR mới. Xung đột và hiện trạng xem `ORCA-SRS-CHANGE-ANALYSIS.md`.
+
+Report 4 hiện có DB/template placeholder và nội dung kiến trúc SmartChain; không gọi toàn bộ Report
+4 là thiết kế ORCA đã chốt. Diagram đã được nhóm chốt vẫn tuân thủ quy tắc ở dưới; diagram đề xuất
+trong `db.md` không tự thay thế diagram được phê duyệt.
 
 Trước **mỗi lần review**, phải liệt kê lại thư mục report và đọc lại các phần liên quan trong toàn
 bộ report đã hoàn thiện từ Report 1 tới mốc mới nhất; **KHÔNG** chỉ dựa vào nội dung đã nhớ từ lần

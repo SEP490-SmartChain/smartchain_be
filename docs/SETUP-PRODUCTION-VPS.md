@@ -13,9 +13,13 @@ Internet -> Traefik (smartchain-edge) -> production-api
 production api + worker -> smartchain-data
 ```
 
-Production runs only `api` and `worker`. `mock3pl` is a test simulator and must not be exposed as
-a production carrier service. Redis uses AOF plus `noeviction` because BullMQ job state cannot be
-discarded like an ordinary cache.
+The production NestJS processes are `api` and `worker`. n8n is an ORCA integration edge service
+with its own long-lived Compose stack, started in section 4; it is not an Nx application.
+Baseline UC-69, UC-70 and UC-146 use n8n for channel integration and seller reports. BR-46/NFR-15
+require the core to keep working during connector outages, not the removal of n8n. Workflows use
+scoped public APIs and signed events, without direct business database access.
+`mock3pl` is a test simulator and must not be exposed as a production carrier service. Redis uses
+AOF plus `noeviction` because BullMQ job state cannot be discarded like an ordinary cache.
 
 ## 2. Prepare the server
 

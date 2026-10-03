@@ -25,5 +25,38 @@ API và worker phải khai báo `@prisma/client` trong runtime dependencies và 
 trong tsdown. Engine được generate cho hệ điều hành hiện tại trong `node_modules/.prisma/client`;
 không bundle generated client vào `main.cjs`, không chia sẻ `node_modules` giữa các hệ điều hành.
 
-Sau khi chạy Prisma migration, chạy `scripts/sql/00-rls-bootstrap.sql` bằng database owner để
-tạo application role và bật Row-Level Security cho các bảng có `tenant_id`.
+## ORCA schema và migration
+
+Schema hiện có 111 models/75 enums; snapshot trước ORCA là 65/28. Đợt sửa DB chưa thay business
+service/API/UI. Đọc [bàn giao DB](../../docs/ORCA-DB-IMPLEMENTATION-HANDOFF.md) trước khi dùng client mới:
+warehouse ownership nullable, stock lot/bin, nullable assigned-reservation expiry, booking history,
+financial evidence và RLS context đều ảnh hưởng consumer.
+
+Bốn migration theo thứ tự:
+
+1. `20261002090000_orca_enum_expansion`: mở enum cũ trong transaction riêng.
+2. `20261002090100_orca_schema_expansion`: bảng/field/FK/index và backfill có nguồn.
+3. `20261002090200_orca_integrity`: CHECK/partial unique/lock/provenance/immutable evidence.
+4. `20261002090300_orca_resource_rls`: 69 bảng với policy resource/action/role/seller/kho.
+
+Kho/rule/batch legacy giữ ownership cũ; tồn chưa map giữ quantity nhưng không được coi sellable.
+Không sinh lot/hạn dùng hoặc actor giả. Migration mới chưa chạy lên DB thật.
+
+`scripts/sql/00-rls-bootstrap.sql` vẫn tạo application role và bootstrap cho các bảng hiện có;
+ORCA migration bổ sung permissive và restrictive guards. Test đã rerun bootstrap sau migration
+để kiểm blanket tenant/admin policy không vượt guard mới. Runtime connection không dùng owner
+hoặc BYPASSRLS. Helper `withTenant/withPlatformAdmin/withPlatformUser` hiện chưa đặt đủ settings mới;
+nhóm phải bổ sung actor/action context và worker principal trước cutover. SYSTEM hiện deny.
+
+## Kiểm thử DB dùng một lần
+
+```sh
+docker run --rm --network none -e ORCA_DISPOSABLE_DB=1 \
+  -v "$PWD:/repo:ro" --entrypoint sh postgres:16-alpine \
+  /repo/packages/db/prisma/tests/run-postgres.sh
+```
+
+Chạy từ root BE; đổi image sang `postgres:15-alpine` để kiểm phiên bản infra. Container không mở
+port, repo read-only, toàn bộ DB nằm trong container rồi tự xóa. Script replay cả lịch sử migration
+trên DB mới và DB có legacy fixtures, kiểm FK/CHECK/RLS/financial/booking/provenance và concurrency.
+Không dùng URL trong `.env`. Kết quả và giới hạn ở [verification](../../docs/ORCA-SRS-VERIFICATION.md).

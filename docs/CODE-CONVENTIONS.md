@@ -1,7 +1,15 @@
-# SmartChain Backend Code Conventions
+# ORCA Backend Code Conventions
 
-Tài liệu này là nguồn sự thật duy nhất về quy ước code của SmartChain Backend. Áp dụng cho mọi
+Tài liệu này là nguồn sự thật duy nhất về quy ước code của ORCA Backend (repository `smartchain_be`). Áp dụng cho mọi
 thay đổi trong `apps/`, `packages/`, `scripts/`, Prisma, test và cấu hình liên quan đến code.
+
+Baseline nghiệp vụ làm việc từ 02/10/2026: `Report3_Software Requirement Specification.docx`, đối chiếu
+Report 1 và Report 2. Đây là baseline cho đợt chỉnh tài liệu, chưa là xác nhận phê duyệt báo cáo.
+SRS quyết định hành vi; convention quyết định cách hiện thực. Gap hiện tại và xung đột nguồn xem
+[`ORCA-SRS-CHANGE-ANALYSIS.md`](ORCA-SRS-CHANGE-ANALYSIS.md). Các bảng/trạng thái đích trong
+[`../db.md`](../db.md) đã có schema/migration ORCA trong repo từ 03/10/2026; mới kiểm thử DB dùng một lần,
+chưa apply lên DB của dự án. Nhóm sửa code phải theo contract và lỗi tương thích trong
+[`ORCA-DB-IMPLEMENTATION-HANDOFF.md`](ORCA-DB-IMPLEMENTATION-HANDOFF.md).
 
 Từ khoá **BẮT BUỘC**, **KHÔNG ĐƯỢC**, **NÊN** và **CÓ THỂ** mang nghĩa quy phạm. Nếu code hiện
 tại chưa tuân thủ, không sao chép điểm sai sang code mới. Nếu yêu cầu công việc buộc phải ngoại
@@ -216,15 +224,36 @@ Nhờ discriminator và shape cố định, frontend chỉ cần một response/
 
 ## 8. Multi-tenancy và phân quyền
 
-- Mọi bảng thuộc tenant phải có `tenant_id`/`tenantId`, index phù hợp và RLS theo thiết kế DB.
+- `tenant_id`/`tenantId` trên dữ liệu hàng hóa và tài chính chỉ **seller**. Warehouse, zone,
+  bin, ORCA staff, carrier account và policy routing chung là hạ tầng platform; không ép chúng
+  vào một seller tenant giả. Bảng seller-scoped phải có tenant, index và RLS phù hợp.
+- Principal có hai scope `TENANT`/`PLATFORM`; bảy role ORCA là `SELLER_OWNER`, `SELLER_STAFF`
+  và `ORCA_ADMIN`, `OPS_DISPATCHER`, `WAREHOUSE_MANAGER`, `WAREHOUSE_STAFF`, `ORCA_ACCOUNTANT`.
+  Multi-role chỉ union trong cùng scope. Legacy role không được tự ánh xạ hoặc union để cấp
+  platform access. Guest và external system không phải staff role được gán.
 - Tenant context lấy từ identity đã xác thực hoặc API key; **không** lấy tenant có hiệu lực từ
   body, query hoặc header tuỳ ý của client.
+- Warehouse context phải resolve từ resource và assignment hiện hành. Admin/Accountant có phạm
+  vi mọi kho theo policy đã ghi, vẫn cần permission action và RLS; các platform role khác cần
+  assignment active. Thu hồi role/kho có hiệu lực request tiếp theo, không tin claim warehouse
+  cũ cho tới JWT hết hạn. Thiếu scope/action/resource metadata phải deny.
 - Mọi query, unique constraint, cache key, idempotency key, job và event thuộc tenant phải mang
   tenant context. Không dùng UUID khó đoán thay cho authorization.
 - Không bypass RLS bằng raw SQL hoặc tài khoản đặc quyền trong request path. Tác vụ platform cần
   quyền riêng, audit và code path tách biệt.
 - Authorization kiểm tra permission ở server cho từng hành động; ẩn nút trên UI không phải kiểm
   soát truy cập.
+- Ma trận screen `R/W/A` không cấp mọi action trên screen. Rule mới phải có mapping
+  role × action × resource × scope và nguồn UC/BR; action chưa chốt deny mặc định.
+- `SELLER_STAFF` là role cố định: order/stock read và ASN; không SKU edit, sales order create,
+  risky-COD confirm, finance/API key hoặc staff administration. Warehouse Staff không thấy
+  order value/COD/invoice/secret; recipient PII chỉ trong authorized packing task/label.
+- RLS kiểm soát **dòng**, không tự che field tài chính hoặc credential. Query projection, DTO,
+  export, label và optional AI retrieval phải allowlist field theo role/task. Seller được xem
+  metadata kho phù hợp nhưng không inventory của seller khác tại cùng kho.
+- Seller SUSPENDED chặn **new order/ASN intake**; accepted work và storage billing tiếp tục theo
+  BR-40. Không blanket-block mọi worker/read/auth request chỉ vì seller suspended. Debt hold,
+  service suspension, email verification và contract/payment gate là các chiều riêng.
 - Test cho repository/use case tenant-scoped phải có tình huống tenant khác không đọc hoặc sửa
   được dữ liệu.
 
@@ -242,12 +271,20 @@ Nhờ discriminator và shape cố định, frontend chỉ cần một response/
   `deletedAt` và unique index phải xét đúng hành vi khôi phục/tạo lại.
 - Tiền không dùng JavaScript floating point. Dùng `Decimal` nhất quán hoặc integer minor unit;
   không chuyển sang `number` trước khi tính toán.
+- Target ORCA đề xuất integer VND/decimal string và precision theo `db.md`; schema cũ có
+  Decimal(14,2). Phải preflight phần lẻ/range trước migration, không cast/round silently.
 - Trọng lượng lưu integer gram; timestamp lưu `timestamptz`/UTC; mã bên ngoài thường lưu `text`
   dù carrier trả số để không mất leading zero.
 - Transaction bao trọn các thay đổi cần atomic. Không giữ database transaction mở trong lúc gọi
   HTTP carrier; dùng state machine/outbox để nối hai bước.
 - Cập nhật tồn kho cạnh tranh phải dùng atomic update/row lock đúng thiết kế, không read-modify-
   write không khoá. Ledger chỉ append và phải được ghi cùng transaction với số dư hiện tại.
+- Stock position target là seller × SKU × lot × bin; FK phải bảo đảm SKU/lot/order/stock cùng
+  seller và warehouse nhất quán. RLS không thay composite FK. Bin occupancy/capacity là invariant
+  nhiều row: khóa bin và dùng transaction/constraint trigger phù hợp, không giả định row CHECK
+  hoặc unique `(bin_id, tenant_id)` bảo vệ một bin chỉ một seller.
+- Lot expiry là date-only; physical available khác allocatable. FEFO/FIFO phải lọc lot block,
+  stock quarantine, min shelf life và warehouse eligibility trước khi reserve.
 - Raw SQL phải parameterized, có lý do Prisma không đáp ứng, tuân thủ tenant/RLS và có test.
 
 ## 10. Event, queue và outbox
@@ -261,6 +298,11 @@ Nhờ discriminator và shape cố định, frontend chỉ cần một response/
   thiết kế operation tự idempotent.
 - Job payload phải chứa ID và tenant context, không nhét entity lớn hoặc secret. Worker tải trạng
   thái mới nhất trước khi xử lý.
+- Với platform-owned aggregate, event/job ghi owner scope + resource/warehouse/action context
+  thay vì tenant giả. Field nullable phải có owner-kind invariant. Cross-seller batch chỉ chạy
+  qua processor được phân quyền; event fan-out tách từng seller và không lộ line của seller khác.
+- Durable dedup dùng business-effect reference + payload hash; cùng key khác payload là conflict.
+  Redis lock hoặc response-cache TTL không thay unique financial/stock effect trong PostgreSQL.
 - Retry chỉ áp dụng lỗi tạm thời, có exponential backoff, jitter và số lần tối đa. Lỗi validation
   không retry; lỗi hết lượt phải vào DLQ hoặc trạng thái cần can thiệp.
 - Không dùng fire-and-forget thiếu quan sát. Mọi job/event phải có correlation/request ID và log
@@ -450,8 +492,17 @@ factory/module error catalog, nhưng error code và details vẫn phải typed, 
   validate protocol và allowlist theo nghiệp vụ.
 - So sánh chữ ký/HMAC bằng constant-time API; kiểm tra timestamp/replay window và deduplicate
   webhook trước khi tạo side effect.
-- Password dùng Argon2id theo thiết kế; token dùng một lần và API key chỉ lưu hash. Không tự tạo
+- Password dùng Argon2id theo thiết kế; token dùng một lần và API key thiết kế mới chỉ lưu hash. Không tự tạo
   thuật toán mã hoá.
+- Field invitation `raw_token` hiện có là gap cần review, không được nhân rộng pattern plaintext
+  token vào feature mới hoặc tuyên bố schema hiện tại tuyệt đối chỉ lưu hash.
+- Payment/tracking callback xác thực theo **provider và interface version**. Không áp một HMAC
+  algorithm cho mọi provider. BR-61 đang ghi SePay HMAC-SHA512 nhưng tài liệu provider khác; phải
+  chốt adapter contract trước code. Chỉ verified callback/query hoặc bank evidence mới post tiền;
+  ReturnUrl không post. Kiểm merchant/reference/amount/currency/state và replay cùng transaction.
+- Callback ACK, binary label và external protocol là transport exception nếu provider yêu cầu
+  shape riêng: opt-out envelope bằng metadata rõ, document và contract test. Không thay contract
+  toàn bộ API chỉ để đáp ứng một callback.
 - Thao tác nhạy cảm như credential, permission, manual reconciliation mapping và tenant status
   phải tạo audit log.
 - Dependency mới cần lý do, kiểm tra maintenance/license/security và không thêm nếu platform hiện
@@ -616,6 +667,8 @@ toàn bộ wording của `message` trừ khi message chính là public contract 
 Một thay đổi code chỉ hoàn tất khi:
 
 - [ ] Đúng yêu cầu và không chứa thay đổi ngoài phạm vi.
+- [ ] Có traceability UC/BR/NFR theo baseline ORCA; số UC không trộn namespace SRS cũ và WBS mới.
+- [ ] Seller/warehouse scope và field privacy đúng ở API, worker, export, label và audit.
 - [ ] Tuân thủ Nx boundary, tenant isolation và security rule.
 - [ ] DTO/API/event/schema tương thích hoặc có kế hoạch migration rõ ràng.
 - [ ] JSON API trả đúng success/error envelope; controller không tự wrap response.
@@ -629,3 +682,75 @@ Một thay đổi code chỉ hoàn tất khi:
 
 Nếu chưa chạy được một kiểm tra, người thực hiện hoặc AI phải ghi rõ lệnh chưa chạy, nguyên nhân
 và rủi ro còn lại; không được mô tả công việc là đã được xác minh đầy đủ.
+
+## 18. Invariant ORCA phải giữ khi viết nghiệp vụ
+
+Các quy tắc sau áp dụng cho feature triển khai mới; không tuyên bố source hiện tại đã đáp ứng.
+Thứ tự phụ thuộc package vẫn theo Nx DAG hiện hành. Package mới và thay diagram cần review;
+không scaffold mọi tên module trong SRS như side effect của một task.
+
+### 18.1 Inbound inventory và outbound
+
+- ASN declared quantity không làm tăng sellable stock. Dùng actual receipt/QC; chỉ confirmed
+  putaway mới SELLABLE. Receipt → putaway không ghi tăng cùng quantity hai lần (BR-10/11).
+- Reserve FEFO cho expiry SKU, FIFO cho non-expiry, stable tie-break và lock order. Blocked lot
+  không allocate; default thresholds là cấu hình versioned, không magic number (BR-05–09).
+- Allocation children/reservations/provenance atomic; thiếu hàng toàn mạng BACKORDER với zero
+  partial holds. Tối đa ba automatic parcels; hơn ba MANUAL_REVIEW. ON_HOLD không reserve.
+  Putaway/eligible return đã commit requeue scoped backorders; quá bảy ngày nhắc, không tự hủy.
+- Unassigned reservation hết hạn sau 30 phút; PICK_ASSIGNED không auto-expire. Pick scan phải
+  khớp bin/SKU/lot/remaining quantity; substitute lot cần Manager approval + eligibility.
+- Confirmed pick giảm on-hand và reserved, append mỗi pick confirmation cùng actor/time/source.
+  Không đợi delivery mới trừ stock. Picked cancellation tạo putback, chỉ physical confirm mới
+  nhập lại (BR-19/32, UC-50/82).
+- PACKED cần verified contents và actual weight/dimensions; chỉ lúc đó rate/book. Manifest có
+  confirmed waybills cùng warehouse/account, signed membership immutable (BR-20–24).
+- Child quantities và COD bảo toàn parent. COD merchandise proportional, residual và buyer freight
+  chỉ child đầu; money exact. SALES parent dùng một quota, WITHDRAWAL không dùng quota/không buyer
+  COD. Seller không chọn normal sales warehouse/carrier, nhưng chọn kho ASN/withdrawal được phép.
+
+### 18.2 External uncertainty và returns
+
+- Booking timeout có khả năng carrier đã tạo label: LABEL_VERIFYING/UNKNOWN, query stable
+  reference trước retry/fallback. Unknown cancellation không mở booking slot hoặc restore stock.
+  PostgreSQL uniqueness không tự chứng minh external carrier chưa tạo waybill (BR-58).
+- Tracking dedup và event-time/state guard; terminal/parent status aggregate từ mọi child.
+- Return trỏ original item-lot provenance, cumulative quantity không vượt eligible delivered qty.
+  QC reviewed và lot hiện còn eligible mới restock; unknown/damaged quarantine (BR-28/29/47).
+- Disposal cần seller consent hoặc explicit EXPIRED/RECALLED authorized policy; không tự hủy hàng
+  khi seller không trả lời. Count adjustment cần consistent snapshot, approval và append movement.
+  Claim approved by Accountant, cap snapshot và một CLAIM_CREDIT; carrier recovery không chặn
+  seller credit đã approved (BR-30/31/48/49).
+
+### 18.3 Pricing payments và settlements
+
+- Tách carrier purchase tariff, seller freight tariff và service tariff. Freeze effective version,
+  measurements và amount; fallback không đổi seller price hoặc double-charge (BR-34/37/53).
+- Standard acceptance không chờ individual Admin approval; custom contract có Admin confirmation.
+  Activation kiểm đủ verified initial obligations, không chỉ email/contract status (BR-59).
+- BillableEvent unique business reference, ledger append-only; ISSUED invoice và reviewed financial
+  evidence không sửa trực tiếp. Correction ADJUST có source/reversal và document sau (BR-35/36).
+- COD chỉ credit sau verified carrier remittance; net-of-freight normalization không double deduct.
+  Bảo vệ effect across batch, không chỉ row identity trong một file (BR-39, UC-125/140).
+- Deposit riêng operating balance; debt hold không tự dừng accepted work. Closeout offset phải
+  approved/evidenced; deposit refund sau final obligations, không wallet nạp/rút (BR-40/52/59).
+- Statement Monday, review Tuesday 23:59 theo business timezone; undisputed eligible amounts
+  auto-confirm; Accountant approval và Wednesday manual transfer là hai evidence khác nhau.
+  PAID chỉ sau actual transfer; dispute line carry-forward rõ, không trả một amount hai lần (BR-60).
+
+### 18.4 Verification và edge dependencies
+
+- n8n là integration edge thuộc hệ thống ORCA; UC-69 (Google Sheets feed), UC-70 (channel stock
+  publishing) và UC-146 (weekly seller report) thuộc baseline, không phải optional AI. Stack
+  n8n triển khai riêng ở `infrastructure/docker/docker-compose.n8n.yml`, không là Nx application.
+- BR-46/NFR-15: n8n dùng scoped public APIs/signed outbound events; retry notification/sync độc
+  lập, không ghi business DB trực tiếp. Core inbound → handover và finance vẫn hoạt động khi
+  n8n ngừng. Không diễn giải yêu cầu độc lập này thành "không có n8n"; D-05 của SmartChain cũ
+  không là baseline hiện hành. Kiểm tra workflow/export, scopes, dedup/replay và outage recovery
+  riêng; Compose có sẵn không chứng minh workflow đã hoàn tất.
+- Optional AI trả PENDING suggestion, human acceptance qua normal permission/validation;
+  core nghiệp vụ không phụ thuộc availability của AI.
+- Benchmark mục tiêu và kết quả đo phải tách: 100 concurrent last-unit requests, 10.000 FEFO orders,
+  1.000.000 recon rows, critical-service coverage 70% và backup/restore evidence theo NFR.
+- Các test bắt buộc và coverage đầy đủ xem [`ORCA-SRS-TRACEABILITY.md`](ORCA-SRS-TRACEABILITY.md).
+  Không viết test chỉ mirror implementation hoặc gọi mock DB là RLS integration test.

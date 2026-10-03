@@ -1,0 +1,149 @@
+{
+  "analysis_date": "2026-10-02",
+  "timezone": "Asia/Ho_Chi_Minh",
+  "working_baseline": "Report3_Software Requirement Specification.docx",
+  "approval_status": "not independently verified",
+  "sources": [
+    {
+      "file": "Report3_Software Requirement Specification.docx",
+      "sha256": "6006fd846841139f27dbcd8cabe5e5c111f80af8d97e289e2642a67103355fae",
+      "paragraphs": 2951,
+      "tables": 9,
+      "chars": 392206,
+      "original_filename": "Report3_ORCA_Updated_For_Drive.docx"
+    },
+    {
+      "file": "Folder_Backup/Report3_Software Requirement Specification.docx",
+      "sha256": "fd2646694eb129e4b76ab670f57976152537bd2f67c3bb0c5bb261681550728e",
+      "paragraphs": 2193,
+      "tables": 7,
+      "chars": 180639
+    },
+    {
+      "file": "ORCA_SRS_v1.2.docx",
+      "sha256": "2d97b89aebbc78a0b5113380a5af903dede86e7e6a532c8ffbb9f9821c7d0754",
+      "paragraphs": 423,
+      "tables": 61,
+      "chars": 165304
+    },
+    {
+      "file": "SmartChain_SRS_v1.0.docx",
+      "sha256": "33c94980764b7224b46bacbb087009357bda93f83889d90ae4ae9436e0d01fcc",
+      "paragraphs": 215,
+      "tables": 36,
+      "chars": 49742
+    },
+    {
+      "file": "Report4_Software Design Document.docx",
+      "sha256": "dd48bcee5cab8d60d23c54c63cd63d67919387d138d83a670b14fa9c2f094f5d",
+      "paragraphs": 103,
+      "tables": 3,
+      "chars": 17175
+    },
+    {
+      "file": "Report1_Project Introduction.docx",
+      "sha256": "cf5816ab974758ab71e78c6116a6aef9f6c13bc5dea2ebeb0bb83c60131233dd",
+      "paragraphs": 176,
+      "tables": 2,
+      "chars": 23257
+    },
+    {
+      "file": "Report2_Project Management Plan.docx",
+      "sha256": "8e554c3739ad63da9e833e1644754bbfe7926a11dceeb4dcbb9ad51a0e48222f",
+      "paragraphs": 125,
+      "tables": 10,
+      "chars": 18297
+    }
+  ],
+  "repository_snapshot": {
+    "model_count": 65,
+    "enum_count": 28,
+    "uc_count": 165,
+    "baseline_uc_count": 154,
+    "optional_uc_count": 11,
+    "br_count": 61,
+    "entity_count": 56,
+    "old_catalog_count": 67,
+    "schema_sha256": "96cec56c94bad937d88bd36fd1c6df9b9224b33b68b1b6eb31446303b625103b",
+    "backend_head": "6e9fe95d3a81ab0d2f3b00a8809fd9b00b685996",
+    "frontend_head": "aa46da57bb1e75d17b5005b05572302a65273ff5"
+  },
+  "coverage": {
+    "ucs": 165,
+    "baseline_ucs": 154,
+    "optional_ucs": 11,
+    "brs": 61,
+    "nfrs": 20,
+    "logical_entities": 56,
+    "current_models": 65,
+    "current_enums": 28,
+    "proposed_tables": 46,
+    "baseline_additions": 43,
+    "credential_replacement_tables": 1,
+    "optional_tables": 2
+  },
+  "db_implementation": {
+    "date": "2026-10-03",
+    "status": "implemented_in_repository_tested_disposable_only",
+    "models": 111,
+    "enums": 75,
+    "added_tables": 46,
+    "rls_resource_tables": 69,
+    "schema_sha256": "c95c8457aede52eb9fd42f13cbd8e6b3a77dee83dac50b3ca39037fec54a619f",
+    "migrations": [
+      {
+        "name": "20261002090000_orca_enum_expansion",
+        "sha256": "a44c356a3d51a6c98a7fe5a41f944f0bf059de36f3e02b1b65f5a05001ffe6e9"
+      },
+      {
+        "name": "20261002090100_orca_schema_expansion",
+        "sha256": "b6e198a4ee39bf1066a94efb0b0eca8f51e88db1d81c789ceeffe0022a9e1cc1"
+      },
+      {
+        "name": "20261002090200_orca_integrity",
+        "sha256": "6601cb69def7833e0d1270eb4f24e40c5dea9a14e18b90b8a8d8fc89ea81eddb"
+      },
+      {
+        "name": "20261002090300_orca_resource_rls",
+        "sha256": "970cca538cc814b29b3826445c628d6bf8c72f62934e4135882e75d29615a948"
+      }
+    ],
+    "sql_assertions": 62,
+    "concurrency_scenarios": 2,
+    "postgres_versions": [15, 16],
+    "db_package_checks": "build/lint/test pass",
+    "consumer_build": {
+      "passed": 12,
+      "failed": [],
+      "verification": "uncached catalog/inventory/api build plus 13 dependency tasks"
+    },
+    "business_source_changed": true,
+    "applied_to_project_database": false,
+    "compatibility_only_files": [
+      "packages/catalog/src/lib/domain/warehouse.types.ts",
+      "packages/inventory/src/lib/repositories/prisma-inventory-reservation.repository.ts"
+    ],
+    "business_engines_changed": false,
+    "quality_gate": {
+      "command": "npm run check:local",
+      "result": "pass",
+      "projects": 19,
+      "tasks": 57,
+      "cache_hits": 45,
+      "api_suites": 26,
+      "api_tests": 310,
+      "dedicated_database_integration": "skipped by existing test configuration; disposable SQL tests run separately"
+    },
+    "shellcheck": "severity=error pass for CI shell scripts and new DB test scripts"
+  },
+  "source_rechecks": [
+    {
+      "date": "2026-10-03",
+      "file": "Report3_Software Requirement Specification.docx",
+      "current_sha256": "f1af661a039d04752ae8f33b787c2f87c1e2fa9a103220466c58a8336226947d",
+      "scope": "n8n actor, baseline connectors/reports and core independence only",
+      "confirmed_refs": ["UC-69", "UC-70", "UC-146", "BR-46", "NFR-15"],
+      "note": "Current file hash differs from the 02/10 snapshot. Historical sources and coverage counts are preserved; this recheck does not establish a full comparison of the updated SRS."
+    }
+  ]
+}
