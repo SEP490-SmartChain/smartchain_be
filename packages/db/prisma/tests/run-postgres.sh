@@ -1,0 +1,42 @@
+#!/bin/sh
+# Run only in a disposable postgres:15/16-alpine container, with the repo read-only.
+set -eu
+if [ "${ORCA_DISPOSABLE_DB:-}" != "1" ] || ! command -v su-exec >/dev/null 2>&1; then
+  echo 'Run this script in the documented disposable PostgreSQL container.' >&2
+  exit 1
+fi
+repo=/repo
+pgdata=/tmp/orca-postgres-data
+mkdir -p "$pgdata" /tmp/orca-postgres-socket
+chown -R postgres:postgres "$pgdata" /tmp/orca-postgres-socket
+su-exec postgres initdb -D "$pgdata" -A trust >/tmp/orca-init.log
+su-exec postgres pg_ctl -D "$pgdata" -l /tmp/orca-postgres.log -o "-k /tmp/orca-postgres-socket -c listen_addresses='' -c max_connections=160" -w start >/dev/null
+trap 'su-exec postgres pg_ctl -D "$pgdata" -m immediate -w stop >/dev/null' EXIT
+export PGHOST=/tmp/orca-postgres-socket PGUSER=postgres
+migrations="$repo/packages/db/prisma/migrations"
+for db in orca_fresh orca_upgrade; do
+  createdb "$db"
+  for migration in "$migrations"/2026*/migration.sql; do
+    case "$migration" in
+      */20261002*/migration.sql) continue ;;
+    esac
+    psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$migration" >/tmp/orca-migration.log 2>&1 || { cat /tmp/orca-migration.log; exit 1; }
+  done
+  if [ "$db" = orca_upgrade ]; then
+    psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$repo/scripts/sql/10-demo-account.sql" >/tmp/orca-seed.log 2>&1 || { cat /tmp/orca-seed.log; exit 1; }
+    psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$repo/scripts/sql/13-demo-inventory-reservations.sql" >/tmp/orca-seed.log 2>&1 || { cat /tmp/orca-seed.log; exit 1; }
+  fi
+  for migration in "$migrations"/20261002*/migration.sql; do
+    psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$migration" >/tmp/orca-migration.log 2>&1 || { echo "$migration"; cat /tmp/orca-migration.log; exit 1; }
+  done
+  echo "PASS: migration replay $db"
+done
+psql -X -v ON_ERROR_STOP=1 -q -d orca_upgrade -f "$repo/packages/db/prisma/tests/legacy-preservation.sql"
+psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/scripts/sql/00-rls-bootstrap.sql" >/tmp/orca-bootstrap.log 2>&1 || { cat /tmp/orca-bootstrap.log; exit 1; }
+if [ -f "$repo/packages/db/prisma/tests/orca-invariants.sql" ]; then
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/orca-invariants.sql" >/tmp/orca-invariants.log 2>&1 || { cat /tmp/orca-invariants.log; exit 1; }
+  sed -n '/NOTICE:  PASS:/p' /tmp/orca-invariants.log
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/shipping-and-provenance.sql" >/tmp/orca-shipping.log 2>&1 || { cat /tmp/orca-shipping.log; exit 1; }
+  sed -n '/NOTICE:  PASS:/p' /tmp/orca-shipping.log
+  sh "$repo/packages/db/prisma/tests/concurrency.sh"
+fi

@@ -319,6 +319,11 @@ export class PrismaInventoryReservationRepository extends InventoryReservationRe
     record: ActiveReservationRecord,
     now: Date,
   ): ActiveReservation {
+    // ACTIVE query and DB constraint require expiry; PICK_ASSIGNED is not in this read model.
+    const expiresAt = record.expiresAt;
+    if (expiresAt === null) {
+      throw new Error('Active reservation is missing its required expiry.');
+    }
     return {
       id: record.id,
       fulfillmentOrderId: record.fulfillmentOrderId,
@@ -332,12 +337,10 @@ export class PrismaInventoryReservationRepository extends InventoryReservationRe
       warehouseName: record.warehouse.name,
       qty: record.qty,
       createdAt: record.createdAt,
-      expiresAt: record.expiresAt,
+      expiresAt,
       ttlRemainingSeconds: Math.max(
         0,
-        Math.floor(
-          (record.expiresAt.getTime() - now.getTime()) / MS_PER_SECOND,
-        ),
+        Math.floor((expiresAt.getTime() - now.getTime()) / MS_PER_SECOND),
       ),
     };
   }

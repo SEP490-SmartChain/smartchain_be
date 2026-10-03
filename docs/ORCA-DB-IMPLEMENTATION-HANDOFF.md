@@ -1,0 +1,129 @@
+# Bàn giao DB ORCA cho nhóm phát triển
+
+Ngày 03/10/2026, Asia/Ho_Chi_Minh. Theo yêu cầu sửa DB trước và để các thành viên sửa code, đợt này sửa Prisma, migration, SQL integrity/RLS và kiểm thử DB trong repo BE. Có hai sửa đổi tương thích tối thiểu để quality gate qua: read model Warehouse cho phép owner/district null và mapper reservation ACTIVE kiểm tra expiry bắt buộc. Các engine/service nghiệp vụ ORCA, API, worker và UI vẫn để nhóm triển khai; không sửa dữ liệu trên Drive. Migration chỉ được chạy trong PostgreSQL dùng một lần; chưa apply lên DB của dự án.
+
+## 1. Kết quả và thứ tự migration
+
+Schema có **111 models và 75 enums**, từ snapshot trước ORCA là 65/28. Thêm đủ 46 bảng trong danh mục [db.md](../db.md): 43 bảng baseline, một bảng carrier account thay ownership BYOA và hai bảng optional AI. Giữ bảng cũ để bảo toàn lịch sử; việc có bảng AI không kích hoạt tính năng AI.
+
+| Migration                              | Công việc                                                                                                                       |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `20261002090000_orca_enum_expansion`   | Mở rộng enum cũ trong transaction riêng, trước khi dùng giá trị mới.                                                            |
+| `20261002090100_orca_schema_expansion` | Thêm bảng, field, compound FK/index; chuyển nullable để hỗ trợ ownership mới; backfill các field có nguồn chứng minh.           |
+| `20261002090200_orca_integrity`        | CHECK, partial unique index, khóa bin, provenance, booking, immutable evidence, payment/payout allocations và activation guard. |
+| `20261002090300_orca_resource_rls`     | Policy theo resource/action, bảy role, seller và warehouse assignment; 69 bảng chịu policy ORCA.                                |
+
+Mọi migration cũ giữ nguyên. DDL có transaction và lock timeout; migration expansion có thể cần quét/khóa bảng lớn. Đây là thay đổi schema có ảnh hưởng tương thích ứng dụng, cần triển khai cùng phần code được bàn giao dưới đây.
+
+## 2. Bảo toàn dữ liệu cũ và cutover
+
+- Warehouse/rule/carrier reconciliation batch cũ giữ `tenant_id`, được đánh dấu `LEGACY_TENANT`. Record platform mới có `ownership_scope = PLATFORM`, `tenant_id = null`. Không tự gộp kho cùng tên, không tạo tenant ORCA giả.
+- Stock cũ giữ nguyên số lượng, được đánh dấu `LEGACY_UNMAPPED`, `stock_state = RECEIVING`, chưa có lot/bin. Không sinh lot, hạn dùng hoặc tọa độ vật lý giả. Các row này chưa đủ điều kiện allocation ORCA.
+- Reservation cũ giữ quantity và references cũ; không gán provenance giả. Muốn dùng luồng mới phải map parent order item, stock position và lot provenance sau đối chiếu.
+- Shipment cũ giữ credential/tracking/history. Những row có `cancelled_at` hoặc `delivered_at` được đánh dấu inactive từ bằng chứng có sẵn. Booking mới bắt buộc ORCA carrier account; field credential BYOA chỉ giữ cho lịch sử.
+- Tiền cũ `numeric(14,2)` không bị cast hoặc làm tròn. Tiền nghiệp vụ mới dùng `numeric(20,0)` VND. Việc chuyển tiền cũ cần thống kê phần lẻ và đối chiếu tổng riêng.
+
+Trước cutover thực tế, nhóm cần map warehouse, kiểm kê seller/SKU/lot/bin, đối chiếu reservations/vận đơn mở và kiểm tra dữ liệu vi phạm compound FK/CHECK. Migration sẽ dừng nếu dữ liệu cũ không nhất quán; không tự sửa, bỏ row hoặc gán admin thay actor chưa rõ. Chưa thực hiện kiểm kê hoặc backup/restore trên DB thật.
+
+## 3. Các thay đổi Prisma mà code phải theo
+
+| Thay đổi                                                                                                                              | Cách nhóm sửa code                                                                                                                                                                               |
+| ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Warehouse.tenantId`, các owner platform và địa chỉ district nullable                                                                 | Tách ownership platform/legacy khỏi seller filter. Không dùng non-null assertion hoặc gán seller giả.                                                                                            |
+| Stock unique theo `tenantId_productId_lotId_binId`                                                                                    | Chọn đúng position. Query warehouse/SKU có thể trả nhiều row; không giữ giả định một stock cho một SKU/kho. Index legacy nằm trong SQL.                                                          |
+| Stock `unitWeightG`, `unitVolumeM3`                                                                                                   | Bắt buộc với LOT_BIN; lưu snapshot đơn vị của hàng đang có. Không đổi snapshot khi stock còn dương để vượt capacity hoặc đổi storage basis.                                                      |
+| `InventoryReservation.expiresAt: Date \| null`                                                                                        | ACTIVE còn expiry; PICK_ASSIGNED có assigned evidence và không auto-expire. Lọc job expiry theo ACTIVE và chưa assign.                                                                           |
+| Fulfillment item có `parentOrderItemId`, `warehouseId`; allocation có `FulfillmentItemLot`                                            | Ghi đúng parent order/SKU và nguồn stock/lot/bin. Một item có nhiều allocations/confirmations; không overwrite nguồn pick cuối.                                                                  |
+| `FulfillmentOrder.shipments[]`, `dispatchDecisions[]`                                                                                 | Đọc booking history; chọn active booking theo direction. Unique quyết định theo kind/version.                                                                                                    |
+| Shipment tracking và credential nullable; thêm `carrierAccountId`, `warehouseId`, `bookingRef`, `bookingState`, `direction`, `active` | Ghi intent trước gọi carrier, giữ slot khi UNKNOWN/CANCEL_UNKNOWN. Tracking nullable trong intent; không coi null là không tồn tại booking.                                                      |
+| Platform actors và batch nhiều seller                                                                                                 | ORCA actor trỏ `platform_users`; seller actor trỏ `users`. Chưa match seller thì record reconciliation có thể null tenant; không lấy seller của uploader áp cho toàn batch.                      |
+| `Tenant.currentContractId`, `serviceStatus`                                                                                           | Chọn contract cùng seller. Guard ACTIVE kiểm accepted/confirmed current contract và phân bổ tiền đã verified đủ plan fee/deposit; email/debt/renewal logic vẫn thuộc use case.                   |
+| Ledger, billable event, payment allocation, inventory transaction, pick confirmation, recon posting, daily snapshot append-only       | Sửa bằng correction/reversal có source/effect mới. Không cập nhật/xóa row chứng cứ để làm tổng khớp.                                                                                             |
+| Plan/tariff version                                                                                                                   | Tạo lines ở DRAFT trước publish. Giá/quota/content đã phát hành giữ nguyên; đổi content bằng version mới. Có thể đóng `effective_to` hoặc retire theo guard, nhưng vẫn phải kiểm kỳ không chồng. |
+| Decimal và BigInt                                                                                                                     | Dùng Prisma Decimal/decimal string cho tiền; BigInt capacity phải serialize có chủ đích. Không chuyển qua JS Number rồi mất chính xác.                                                           |
+| Outbox nullable tenant và `ownerScope`                                                                                                | Ghi seller hoặc platform/system scope rõ. Producer có thể insert event trong transaction action được phép; worker consumer chưa có service-principal contract.                                   |
+
+Các relation `Orca...` bổ sung giữ tên tường minh trong Prisma. FK được truy vết trong schema; không hardcode lại relation name từ bản dictionary lịch sử.
+
+### Tương thích build đã sửa
+
+Lần build đầu có bốn lỗi nullable tại `catalog` và `inventory`. Để commit/push với hook bắt buộc, chỉ sửa hai file:
+
+| File                                                                                 | Sửa đổi tối thiểu                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/catalog/src/lib/domain/warehouse.types.ts`                                 | Read model cho phép `tenantId` và `districtCode` là `string \| null`, khớp Prisma. Command tạo/sửa kho vẫn theo luồng hiện tại.                                                         |
+| `packages/inventory/src/lib/repositories/prisma-inventory-reservation.repository.ts` | Mapper ACTIVE yêu cầu expiry khác null trước tính TTL; dừng bằng lỗi nội bộ nếu dữ liệu vi phạm invariant. Không tạo ngày hết hạn giả và không đưa PICK_ASSIGNED vào read model ACTIVE. |
+
+Build lại `catalog`, `inventory`, `api` cùng 13 dependency tasks, tắt Nx cache, đã qua. Đủ 12 package consumer từng kiểm tra đều build được: `iam`, `platform`, `fanout`, `allocation`, `orders`, `rules`, `dispatch`, `tracking`, `rating`, `reconciliation`, `catalog`, `inventory`.
+
+`npm run check:local` đã qua lint, test, build và runtime-check cho 19 projects (57 tasks; 45 cache hits). Riêng API: 26 suites, 310 tests qua. ShellCheck mức error cho scripts của CI và hai script DB mới cũng qua. Các integration suites cần dedicated test URLs vẫn skip theo cấu hình hiện có; bộ SQL disposable ở mục 6 được chạy riêng.
+
+Build và test hiện có qua chưa chứng minh endpoint hoặc state machine đã hỗ trợ ORCA. Stock aggregate, RLS helpers, worker principal, assigned reservations và các use case ở mục 5 vẫn cần nhóm sửa.
+
+## 4. Contract transaction cho RLS
+
+`PrismaService.withTenant/withPlatformAdmin/withPlatformUser` hiện chưa đặt đủ context ORCA. **Không apply migration rồi chạy ứng dụng cũ như một bản tương thích hoàn chỉnh:** truy vấn các bảng ORCA thiếu context sẽ bị từ chối hoặc không thấy row. Nhóm phụ trách DB adapter/auth cần bổ sung helper dùng transaction-local settings từ principal đã xác thực.
+
+| Setting              | TENANT                               | PLATFORM                                                     |
+| -------------------- | ------------------------------------ | ------------------------------------------------------------ |
+| `app.actor_scope`    | `TENANT`                             | `PLATFORM`                                                   |
+| `app.seller_user`    | UUID user đang xác thực              | Rỗng                                                         |
+| `app.platform_user`  | Rỗng                                 | UUID platform user đang xác thực                             |
+| `app.current_tenant` | Seller của user                      | Seller của operation khi cần; không cấp quyền bằng field này |
+| `app.warehouse`      | Kho operation khi cần                | Kho operation, được đối chiếu assignment hiện hành           |
+| `app.orca_action`    | Resource/action được server cho phép | Resource/action được server cho phép                         |
+
+Hai actor IDs không cùng xuất hiện. Settings chỉ có hiệu lực trong cùng transaction; dùng parameterized `set_config(..., true)`, không dùng session-level SET cho pool. Không lấy actor/seller/warehouse/action từ body làm quyền; kiểm endpoint permission trước đặt action. Legacy `app.is_platform_admin = true` không vượt restrictive guards.
+
+Resource/action hiện dùng `<resource>.read|create|update|delete`. Ví dụ: `inventory.update`, `asn.create`, `execution.create`, `shipment.create`, `finance.create`, `statement_review.update`. Danh sách table/resource đầy đủ ở migration RLS; không suy từ tên model thành permission.
+
+Policy đọc grant và warehouse assignment còn hiệu lực trong DB. Admin/Accountant có phạm vi warehouse toàn mạng nhưng vẫn qua action/role. Warehouse roles và Ops qua assignment. Seller Owner/Staff đọc stock own seller qua nhiều kho; Staff không đọc financial ledger.
+
+Các parent locks trong một operation được cho phép tường minh: warehouse/bin khi đổi stock, fulfillment/packing khi book và receipt/ledger/invoice khi tạo allocation/line. Trigger vẫn chặn sửa metadata warehouse của staff và chặn Ops đổi COD hoặc packing evidence; Ops chỉ cập nhật nhánh label state có tăng version. Outbox insert kế thừa quyền của action gốc và scope của event.
+
+`SYSTEM` đang **deny** trong ORCA policy. Nhóm cần thiết kế principal/capability riêng cho expiry, fee posting, outbox, tracking và scheduler, kèm scope của job và idempotency. Không giải quyết bằng superuser, BYPASSRLS, blanket admin flag hoặc giữ transaction của API trong lúc gọi carrier.
+
+RLS bảo vệ dòng, không che field trong row được đọc. DTO/select/export/label phải có allowlist: Warehouse Staff không nhận COD/cost/secret; blind count không nhận expected quantity; Seller Staff không nhận trường tài chính. Auth/login/grant tables còn dùng chính sách hiện có; đợt này không thay toàn bộ auth catalog hoặc `role_permissions`.
+
+## 5. Phân chia việc DB và use case
+
+| DB đã thực thi                                                                                               | Nhóm cần hiện thực trong code và acceptance test                                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Compound FK seller/SKU/warehouse, source stock/lot/bin; original parent/parcel/lot guards                    | FEFO/FIFO, shelf-life thresholds, capacity của plan và lựa chọn tối đa ba automatic parcels.                                                                       |
+| Nonnegative stock và reserved không vượt on-hand; bin owner/capacity có parent lock                          | Transaction allocate/pick/putaway/return phải đồng bộ counters, movement, billable event và outbox; tránh partial commit.                                          |
+| Append-only confirmations và source provenance không được rewrite                                            | Deduct đúng confirmed pick; partial pick, cancel/putback vật lý; tổng return không vượt actual shipped units qua mọi loại return.                                  |
+| PACKED measurement check, book sau packing, active booking uniqueness, UNKNOWN không được bỏ slot            | Query carrier bằng stable reference, xác minh cancellation/fallback, trạng thái carrier terminal, outbound/return lifecycle và provider-specific retry.            |
+| Verified receipt/evidence, khóa receipt/obligation, giới hạn allocation, guard service activation            | Email verification, pending payment query, callback auth/schema/merchant/reference/amount; SePay contract C02 còn phải chốt.                                       |
+| Financial dedup keys, immutable posted evidence, payout nguồn OPERATING và tổng allocation không vượt source | Pricing theo event-time/version, kỳ/tier không chồng, COD remittance reconciliation, ageing/debt holds, disputes, weekly cut-off, transfer + ledger + PAID atomic. |
+| Signed manifest và issued invoice/lines được freeze; approved destruction cần consent/exception và evidence  | Nội dung manifest đúng account/direction/parcel, approved count adjustment, disposal thực tế, claim investigation và unique compensation effect.                   |
+| RLS role/seller/warehouse/action và immutable/metadata guards                                                | Endpoint action policy, field privacy, projection, error sanitization và worker principal; API/UI integration.                                                     |
+
+Putaway task có typed source FK và original-lot guard; tạo task chưa tự claim occupancy hoặc tăng tồn. Workflow phải khóa bin, claim occupancy cho task còn mở và chỉ release khi cả stock/reservations/task đều hết. Migration không tự tạo tồn từ ASN hoặc tự cập nhật số dư khi tạo pick/return record.
+
+Không coi SQL concurrency test là chứng minh toàn bộ reservation use case: test dùng cập nhật có điều kiện và kiểm final quantity trên stock bằng role thật. Service mới phải giữ thao tác có điều kiện/lock tương đương cùng provenance và outbox.
+
+## 6. Chạy lại kiểm thử
+
+Từ root BE, dùng image PostgreSQL Alpine. Container mount repo read-only, không publish port, không có mạng, tạo hai DB mới rồi tự xóa:
+
+```sh
+docker run --rm --network none -e ORCA_DISPOSABLE_DB=1 \
+  -v "$PWD:/repo:ro" --entrypoint sh postgres:16-alpine \
+  /repo/packages/db/prisma/tests/run-postgres.sh
+```
+
+Đổi image thành `postgres:15-alpine` để kiểm phiên bản của infra hiện tại. Script từ chối chạy ngoài môi trường test đã khai báo. Không dùng DATABASE_URL/DIRECT_DATABASE_URL trong `.env` cho các kiểm tra này.
+
+Kiểm tra Prisma không kết nối DB:
+
+```sh
+env DATABASE_URL=postgresql://orca_test:orca_test@localhost:5432/orca_disposable \
+  DIRECT_DATABASE_URL=postgresql://orca_test:orca_test@localhost:5432/orca_disposable \
+  npm run db:validate
+env DATABASE_URL=postgresql://orca_test:orca_test@localhost:5432/orca_disposable \
+  DIRECT_DATABASE_URL=postgresql://orca_test:orca_test@localhost:5432/orca_disposable \
+  npm run db:generate
+npm exec nx -- run-many -t build lint test --projects=db --skipNxCache
+```
+
+Kết quả chi tiết và giới hạn ở [ORCA-SRS-VERIFICATION.md](ORCA-SRS-VERIFICATION.md). Đã chạy các test API hiện có trong quality gate; chưa chạy acceptance API/UI cho nghiệp vụ ORCA mới, payment sandbox, load NFR hoặc backup/restore. Bảng auth/grant ngoài 69 resource tables phải được audit khi nhóm hoàn tất code; quyền theo dòng không thay field allowlist.

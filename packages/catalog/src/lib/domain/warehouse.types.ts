@@ -3,12 +3,13 @@ export type WarehouseStatus = (typeof WAREHOUSE_STATUSES)[number];
 
 export interface Warehouse {
   readonly id: string;
-  readonly tenantId: string;
+  /** Null for an ORCA-owned warehouse; legacy warehouses retain their Seller. */
+  readonly tenantId: string | null;
   readonly code: string;
   readonly name: string;
   readonly address: string;
   readonly provinceCode: string;
-  readonly districtCode: string;
+  readonly districtCode: string | null;
   readonly wardCode: string;
   readonly latitude: number;
   readonly longitude: number;
