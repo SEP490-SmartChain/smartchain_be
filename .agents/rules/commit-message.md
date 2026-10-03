@@ -21,7 +21,15 @@ type(scope): short description
 
 ## Valid Scopes
 
-`api`, `worker`, `mock3pl`, `platform`, `iam`, `catalog`, `inventory`, `orders`, `rules`, `database`, `deps`, `ci`, `deploy`
+Use the module or responsibility actually changed. Existing project scopes include:
+
+`api`, `worker`, `mock3pl`, `shared`, `db`, `iam`, `catalog`, `inventory`, `orders`, `allocation`,
+`rules`, `rating`, `dispatch`, `tracking`, `fanout`, `reconciliation`, `uploads`, `platform`.
+
+Cross-cutting scopes include `agents`, `docs`, `deps`, `ci`, `deploy`. Use `db` for Prisma,
+migrations and DB integrity; `database` remains a historical scope. These examples are not a
+closed whitelist; follow the actual changed scope and the title validator. ORCA is the product
+baseline, while repository/package names and aliases keep their existing `smartchain` names.
 
 ## Examples
 
@@ -29,6 +37,7 @@ type(scope): short description
 - `fix(api): resolve CORS preflight error`
 - `refactor(orders): extract allocation logic`
 - `chore(deps): bump nestjs to v11`
+- `docs(agents): align ORCA project instructions`
 
 ## Anti-patterns (DO NOT do this)
 
