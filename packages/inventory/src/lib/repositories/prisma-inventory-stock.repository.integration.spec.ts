@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 
 import { PrismaClient, TenantStatus, WarehouseStatus } from '@prisma/client';
 
-import { PrismaService } from '@smartchain/db';
+import { type OrcaRlsContext, PrismaService } from '@smartchain/db';
 
 import { PrismaInventoryStockRepository } from './prisma-inventory-stock.repository';
 
@@ -204,10 +204,25 @@ describeIntegration(
       }
     });
 
+    const rlsCtx = (tenantId: string): OrcaRlsContext => ({
+      actorScope: 'TENANT',
+      sellerUserId: randomUUID(),
+      tenantId,
+      action: 'inventory.read',
+    });
+
     describe('list', () => {
       it("returns only the requesting tenant's stock levels", async () => {
-        const pageA = await repository.list(tenantAId, { limit: 20 });
-        const pageB = await repository.list(tenantBId, { limit: 20 });
+        const pageA = await repository.list(
+          tenantAId,
+          { limit: 20 },
+          rlsCtx(tenantAId),
+        );
+        const pageB = await repository.list(
+          tenantBId,
+          { limit: 20 },
+          rlsCtx(tenantBId),
+        );
 
         expect(pageA.items.map((item) => item.id).sort()).toEqual(
           visibleTenantAStockIds,
@@ -216,10 +231,14 @@ describeIntegration(
       });
 
       it("returns an empty page when filtering by another tenant's warehouse", async () => {
-        const page = await repository.list(tenantAId, {
-          limit: 20,
-          warehouseId: betaWarehouseId,
-        });
+        const page = await repository.list(
+          tenantAId,
+          {
+            limit: 20,
+            warehouseId: betaWarehouseId,
+          },
+          rlsCtx(tenantAId),
+        );
 
         expect(page.items).toEqual([]);
         expect(page.pagination).toEqual({
@@ -230,7 +249,11 @@ describeIntegration(
       });
 
       it('excludes soft-deleted products and warehouses', async () => {
-        const page = await repository.list(tenantAId, { limit: 20 });
+        const page = await repository.list(
+          tenantAId,
+          { limit: 20 },
+          rlsCtx(tenantAId),
+        );
         const ids = page.items.map((item) => item.id);
 
         expect(ids).not.toContain(deletedProductStockId);
@@ -238,11 +261,15 @@ describeIntegration(
       });
 
       it('maps quantities and joined product and warehouse fields', async () => {
-        const page = await repository.list(tenantAId, {
-          limit: 20,
-          warehouseId: hanoiId,
-          search: 'ALPHA-TEE',
-        });
+        const page = await repository.list(
+          tenantAId,
+          {
+            limit: 20,
+            warehouseId: hanoiId,
+            search: 'ALPHA-TEE',
+          },
+          rlsCtx(tenantAId),
+        );
 
         expect(page.items).toHaveLength(1);
         expect(page.items[0]).toMatchObject({
@@ -261,10 +288,14 @@ describeIntegration(
       });
 
       it('matches the search term against SKU case-insensitively', async () => {
-        const page = await repository.list(tenantAId, {
-          limit: 20,
-          search: 'alpha-tee',
-        });
+        const page = await repository.list(
+          tenantAId,
+          {
+            limit: 20,
+            search: 'alpha-tee',
+          },
+          rlsCtx(tenantAId),
+        );
 
         expect(page.items.map((item) => item.id).sort()).toEqual(
           [teeHanoiId, teeSaigonId].sort(),
@@ -272,10 +303,14 @@ describeIntegration(
       });
 
       it('matches the search term against the product name case-insensitively', async () => {
-        const page = await repository.list(tenantAId, {
-          limit: 20,
-          search: 'CERAMIC',
-        });
+        const page = await repository.list(
+          tenantAId,
+          {
+            limit: 20,
+            search: 'CERAMIC',
+          },
+          rlsCtx(tenantAId),
+        );
 
         expect(page.items.map((item) => item.id).sort()).toEqual(
           [mugHanoiId, mugDanangId].sort(),
@@ -285,7 +320,13 @@ describeIntegration(
       it('returns only literal matches when the search term contains LIKE wildcards', async () => {
         const teeIds = [teeHanoiId, teeSaigonId].sort();
         const idsFor = async (search: string) =>
-          (await repository.list(tenantAId, { limit: 20, search })).items
+          (
+            await repository.list(
+              tenantAId,
+              { limit: 20, search },
+              rlsCtx(tenantAId),
+            )
+          ).items
             .map((item) => item.id)
             .sort();
 
@@ -296,10 +337,14 @@ describeIntegration(
       });
 
       it('filters by warehouse', async () => {
-        const page = await repository.list(tenantAId, {
-          limit: 20,
-          warehouseId: hanoiId,
-        });
+        const page = await repository.list(
+          tenantAId,
+          {
+            limit: 20,
+            warehouseId: hanoiId,
+          },
+          rlsCtx(tenantAId),
+        );
 
         expect(page.items.map((item) => item.id).sort()).toEqual(
           [teeHanoiId, mugHanoiId].sort(),
@@ -307,15 +352,27 @@ describeIntegration(
       });
 
       it('walks every page with the cursor without duplicates or gaps', async () => {
-        const first = await repository.list(tenantAId, { limit: 2 });
-        const second = await repository.list(tenantAId, {
-          limit: 2,
-          cursor: first.pagination.nextCursor ?? undefined,
-        });
-        const third = await repository.list(tenantAId, {
-          limit: 2,
-          cursor: second.pagination.nextCursor ?? undefined,
-        });
+        const first = await repository.list(
+          tenantAId,
+          { limit: 2 },
+          rlsCtx(tenantAId),
+        );
+        const second = await repository.list(
+          tenantAId,
+          {
+            limit: 2,
+            cursor: first.pagination.nextCursor ?? undefined,
+          },
+          rlsCtx(tenantAId),
+        );
+        const third = await repository.list(
+          tenantAId,
+          {
+            limit: 2,
+            cursor: second.pagination.nextCursor ?? undefined,
+          },
+          rlsCtx(tenantAId),
+        );
 
         expect(first.pagination.hasNext).toBe(true);
         expect(second.pagination.hasNext).toBe(true);
@@ -336,21 +393,27 @@ describeIntegration(
       it('counts active SKUs and sums available units of active SKUs in ACTIVE warehouses only', async () => {
         // 8 (TEE@HN) + 5 (MUG@HN) + 4 (TEE@HCM); loại MUG@DN (kho INACTIVE),
         // OLD@HCM (SKU ngừng bán), GONE (SKU xoá) và TEE@OLD (kho xoá).
-        await expect(repository.summarize(tenantAId)).resolves.toEqual({
+        await expect(
+          repository.summarize(tenantAId, rlsCtx(tenantAId)),
+        ).resolves.toEqual({
           totalSkus: 2,
           availableUnits: 17,
         });
       });
 
       it("does not include another tenant's catalog or stock", async () => {
-        await expect(repository.summarize(tenantBId)).resolves.toEqual({
+        await expect(
+          repository.summarize(tenantBId, rlsCtx(tenantBId)),
+        ).resolves.toEqual({
           totalSkus: 1,
           availableUnits: 50,
         });
       });
 
       it('returns zero available units when the tenant has no stock rows', async () => {
-        await expect(repository.summarize(tenantEmptyId)).resolves.toEqual({
+        await expect(
+          repository.summarize(tenantEmptyId, rlsCtx(tenantEmptyId)),
+        ).resolves.toEqual({
           totalSkus: 0,
           availableUnits: 0,
         });

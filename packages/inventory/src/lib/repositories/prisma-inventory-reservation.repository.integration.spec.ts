@@ -10,7 +10,7 @@ import {
   TenantStatus,
 } from '@prisma/client';
 
-import { PrismaService } from '@smartchain/db';
+import { type OrcaRlsContext, PrismaService } from '@smartchain/db';
 
 import type {
   ReleaseReservationsCommand,
@@ -762,11 +762,19 @@ describeIntegration(
         ];
       });
 
+      const rlsCtx: OrcaRlsContext = {
+        actorScope: 'TENANT',
+        sellerUserId: randomUUID(),
+        tenantId: tenantListId,
+        action: 'inventory.read',
+      };
+
       it('returns only active unexpired reservations of the tenant, soonest to expire first', async () => {
         const page = await repository.list(
           tenantListId,
           { limit: 20 },
           listNow,
+          rlsCtx,
         );
 
         expect(page.items.map((item) => item.id)).toEqual(expectedOrder);
@@ -782,6 +790,7 @@ describeIntegration(
           tenantListId,
           { limit: 20, fulfillmentOrderId: soon.fulfillmentOrderId },
           listNow,
+          rlsCtx,
         );
 
         expect(page.items).toEqual([
@@ -809,6 +818,7 @@ describeIntegration(
           tenantListId,
           { limit: 20, fulfillmentOrderId: later.fulfillmentOrderId },
           listNow,
+          rlsCtx,
         );
 
         expect(page.items.map((item) => item.id)).toEqual(
@@ -824,6 +834,7 @@ describeIntegration(
             tenantListId,
             { limit: 1, cursor },
             listNow,
+            rlsCtx,
           );
           seen.push(...page.items.map((item) => item.id));
           expect(page.pagination.hasNext).toBe(pageIndex < 3);
@@ -835,12 +846,13 @@ describeIntegration(
 
       it('counts active reservations that are still unexpired at the given time', async () => {
         await expect(
-          repository.summarize(tenantListId, listNow),
+          repository.summarize(tenantListId, listNow, rlsCtx),
         ).resolves.toEqual({ activeReservations: 4 });
         await expect(
           repository.summarize(
             tenantListId,
             new Date(listNow.getTime() + 10 * MINUTE_MS),
+            rlsCtx,
           ),
         ).resolves.toEqual({ activeReservations: 2 });
       });

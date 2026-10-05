@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { OrcaRlsContext } from '@smartchain/db';
 
 import type {
   InventoryStockListFilter,
@@ -15,12 +16,16 @@ export class InventoryService {
   listStockLevels(
     tenantId: string,
     filter: InventoryStockListFilter,
+    context: OrcaRlsContext,
   ): Promise<InventoryStockPage> {
-    return this.stocks.list(tenantId, filter);
+    return this.stocks.list(tenantId, filter, context);
   }
 
   /** KPI của màn Global Inventory: số SKU active và tồn khả dụng của SKU active ở kho ACTIVE. */
-  getStockSummary(tenantId: string): Promise<InventoryStockSummary> {
-    return this.stocks.summarize(tenantId);
+  getStockSummary(
+    tenantId: string,
+    context: OrcaRlsContext,
+  ): Promise<InventoryStockSummary> {
+    return this.stocks.summarize(tenantId, context);
   }
 }

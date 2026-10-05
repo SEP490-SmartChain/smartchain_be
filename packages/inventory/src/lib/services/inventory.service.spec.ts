@@ -1,3 +1,4 @@
+import type { OrcaRlsContext } from '@smartchain/db';
 import type {
   InventoryStockLevel,
   InventoryStockPage,
@@ -7,6 +8,12 @@ import { InventoryStockRepository } from '../repositories/inventory-stock.reposi
 import { InventoryService } from './inventory.service';
 
 const tenantId = '00000000-0000-4000-8000-000000000002';
+const mockContext: OrcaRlsContext = {
+  actorScope: 'TENANT',
+  sellerUserId: '00000000-0000-4000-8000-000000000001',
+  tenantId,
+  action: 'inventory.read',
+};
 
 const stockLevel: InventoryStockLevel = {
   id: '00000000-0000-4000-8000-000000000020',
@@ -44,11 +51,15 @@ describe('InventoryService.listStockLevels', () => {
       warehouseId: stockLevel.warehouseId,
     };
 
-    await expect(h.service.listStockLevels(tenantId, filter)).resolves.toEqual(
-      page,
-    );
+    await expect(
+      h.service.listStockLevels(tenantId, filter, mockContext),
+    ).resolves.toEqual(page);
 
-    expect(h.repository.list).toHaveBeenCalledWith(tenantId, filter);
+    expect(h.repository.list).toHaveBeenCalledWith(
+      tenantId,
+      filter,
+      mockContext,
+    );
   });
 });
 
@@ -58,8 +69,10 @@ describe('InventoryService.getStockSummary', () => {
     const summary: InventoryStockSummary = { totalSkus: 2, availableUnits: 22 };
     h.repository.summarize.mockResolvedValue(summary);
 
-    await expect(h.service.getStockSummary(tenantId)).resolves.toEqual(summary);
+    await expect(
+      h.service.getStockSummary(tenantId, mockContext),
+    ).resolves.toEqual(summary);
 
-    expect(h.repository.summarize).toHaveBeenCalledWith(tenantId);
+    expect(h.repository.summarize).toHaveBeenCalledWith(tenantId, mockContext);
   });
 });

@@ -55,7 +55,7 @@ function harness() {
       update: jest.fn().mockResolvedValue({ ...current, status: 'LOCKED' }),
     },
     refreshToken: { updateMany: jest.fn().mockResolvedValue({ count: 2 }) },
-    outboxEvent: { create: jest.fn().mockResolvedValue({ id: 'event-id' }) },
+    outboxEvent: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
   };
   const withTenant = jest.fn(
     async (
@@ -63,11 +63,18 @@ function harness() {
       operation: (transaction: Prisma.TransactionClient) => Promise<unknown>,
     ) => operation(tx as unknown as Prisma.TransactionClient),
   );
-  const db = { withTenant } as unknown as PrismaService;
+  const withOrcaContext = jest.fn(
+    async (
+      _ctx: unknown,
+      operation: (transaction: Prisma.TransactionClient) => Promise<unknown>,
+    ) => operation(tx as unknown as Prisma.TransactionClient),
+  );
+  const db = { withTenant, withOrcaContext } as unknown as PrismaService;
 
   return {
     tx,
     withTenant,
+    withOrcaContext,
     repository: new PrismaStaffAccountRepository(db),
   };
 }
@@ -91,7 +98,15 @@ describe('PrismaStaffAccountRepository.changeStatus', () => {
       status: 'LOCKED',
     });
 
-    expect(h.withTenant).toHaveBeenCalledWith(tenantId, expect.any(Function));
+    expect(h.withOrcaContext).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorScope: 'TENANT',
+        sellerUserId: actorUserId,
+        tenantId,
+        action: 'staff.update',
+      }),
+      expect.any(Function),
+    );
     expect(h.tx.user.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: targetUserId, tenantId, deletedAt: null },
@@ -107,19 +122,21 @@ describe('PrismaStaffAccountRepository.changeStatus', () => {
       where: { tenantId, userId: targetUserId, revokedAt: null },
       data: { revokedAt: changedAt },
     });
-    expect(h.tx.outboxEvent.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        tenantId,
-        aggregateType: 'user',
-        aggregateId: targetUserId,
-        type: 'user.account_locked',
-        payload: {
-          actorUserId,
-          beforeStatus: 'ACTIVE',
-          afterStatus: 'LOCKED',
-          changedAt: changedAt.toISOString(),
-        },
-      }),
+    expect(h.tx.outboxEvent.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          tenantId,
+          aggregateType: 'user',
+          aggregateId: targetUserId,
+          type: 'user.account_locked',
+          payload: {
+            actorUserId,
+            beforeStatus: 'ACTIVE',
+            afterStatus: 'LOCKED',
+            changedAt: changedAt.toISOString(),
+          },
+        }),
+      ],
     });
   });
 
@@ -176,8 +193,8 @@ describe('PrismaStaffAccountRepository.changeStatus', () => {
     });
 
     expect(h.tx.refreshToken.updateMany).not.toHaveBeenCalled();
-    expect(h.tx.outboxEvent.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ type: 'user.account_unlocked' }),
+    expect(h.tx.outboxEvent.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ type: 'user.account_unlocked' })],
     });
   });
 
@@ -197,7 +214,7 @@ describe('PrismaStaffAccountRepository.changeStatus', () => {
 
     expect(h.tx.user.update).not.toHaveBeenCalled();
     expect(h.tx.refreshToken.updateMany).not.toHaveBeenCalled();
-    expect(h.tx.outboxEvent.create).not.toHaveBeenCalled();
+    expect(h.tx.outboxEvent.createMany).not.toHaveBeenCalled();
   });
 
   describe('updateProfile', () => {
@@ -239,29 +256,31 @@ describe('PrismaStaffAccountRepository.changeStatus', () => {
           },
         }),
       );
-      expect(h.tx.outboxEvent.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({
-          tenantId,
-          aggregateType: 'user',
-          aggregateId: targetUserId,
-          type: 'user.profile_updated',
-          payload: {
-            version: '1.0',
-            actorUserId,
-            targetUserId,
-            before: {
-              fullName: current.fullName,
-              phone: current.phone,
-              avatarUrl: current.avatarUrl,
+      expect(h.tx.outboxEvent.createMany).toHaveBeenCalledWith({
+        data: [
+          expect.objectContaining({
+            tenantId,
+            aggregateType: 'user',
+            aggregateId: targetUserId,
+            type: 'user.profile_updated',
+            payload: {
+              version: '1.0',
+              actorUserId,
+              targetUserId,
+              before: {
+                fullName: current.fullName,
+                phone: current.phone,
+                avatarUrl: current.avatarUrl,
+              },
+              after: {
+                fullName: 'New Name',
+                phone: '0912345678',
+                avatarUrl: 'https://cdn.example.test/new.png',
+              },
+              updatedAt: changedAt.toISOString(),
             },
-            after: {
-              fullName: 'New Name',
-              phone: '0912345678',
-              avatarUrl: 'https://cdn.example.test/new.png',
-            },
-            updatedAt: changedAt.toISOString(),
-          },
-        }),
+          }),
+        ],
       });
     });
 
@@ -284,7 +303,7 @@ describe('PrismaStaffAccountRepository.changeStatus', () => {
         fullName: current.fullName,
       });
       expect(h.tx.user.update).not.toHaveBeenCalled();
-      expect(h.tx.outboxEvent.create).not.toHaveBeenCalled();
+      expect(h.tx.outboxEvent.createMany).not.toHaveBeenCalled();
     });
 
     it('returns null without reading or writing when the target row cannot be locked', async () => {
@@ -303,7 +322,7 @@ describe('PrismaStaffAccountRepository.changeStatus', () => {
 
       expect(h.tx.user.findFirst).not.toHaveBeenCalled();
       expect(h.tx.user.update).not.toHaveBeenCalled();
-      expect(h.tx.outboxEvent.create).not.toHaveBeenCalled();
+      expect(h.tx.outboxEvent.createMany).not.toHaveBeenCalled();
     });
   });
 });

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { WarehouseStatus, type Prisma } from '@prisma/client';
 
-import { PrismaService } from '@smartchain/db';
+import { type OrcaRlsContext, PrismaService } from '@smartchain/db';
 
 import type {
   InventoryStockLevel,
@@ -53,8 +53,9 @@ export class PrismaInventoryStockRepository extends InventoryStockRepository {
   override async list(
     tenantId: string,
     filter: InventoryStockListFilter,
+    context: OrcaRlsContext,
   ): Promise<InventoryStockPage> {
-    return this.db.withTenant(tenantId, async (tx) => {
+    const run = async (tx: Prisma.TransactionClient) => {
       const records = await tx.inventoryStock.findMany({
         where: this.listWhere(tenantId, filter),
         select: STOCK_LEVEL_SELECT,
@@ -75,11 +76,16 @@ export class PrismaInventoryStockRepository extends InventoryStockRepository {
           nextCursor: hasNext ? (page.at(-1)?.id ?? null) : null,
         },
       };
-    });
+    };
+
+    return this.db.withOrcaContext(context, run);
   }
 
-  override async summarize(tenantId: string): Promise<InventoryStockSummary> {
-    return this.db.withTenant(tenantId, async (tx) => {
+  override async summarize(
+    tenantId: string,
+    context: OrcaRlsContext,
+  ): Promise<InventoryStockSummary> {
+    const run = async (tx: Prisma.TransactionClient) => {
       const totalSkus = await tx.product.count({
         where: { tenantId, deletedAt: null, isActive: true },
       });
@@ -99,7 +105,9 @@ export class PrismaInventoryStockRepository extends InventoryStockRepository {
         totalSkus,
         availableUnits: available._sum.availableQty ?? 0,
       };
-    });
+    };
+
+    return this.db.withOrcaContext(context, run);
   }
 
   private listWhere(

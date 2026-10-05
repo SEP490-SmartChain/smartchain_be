@@ -18,7 +18,7 @@ for db in orca_fresh orca_upgrade; do
   createdb "$db"
   for migration in "$migrations"/2026*/migration.sql; do
     case "$migration" in
-      */20261002*/migration.sql) continue ;;
+      */202610*/migration.sql) continue ;;
     esac
     psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$migration" >/tmp/orca-migration.log 2>&1 || { cat /tmp/orca-migration.log; exit 1; }
   done
@@ -26,13 +26,14 @@ for db in orca_fresh orca_upgrade; do
     psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$repo/scripts/sql/10-demo-account.sql" >/tmp/orca-seed.log 2>&1 || { cat /tmp/orca-seed.log; exit 1; }
     psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$repo/scripts/sql/13-demo-inventory-reservations.sql" >/tmp/orca-seed.log 2>&1 || { cat /tmp/orca-seed.log; exit 1; }
   fi
-  for migration in "$migrations"/20261002*/migration.sql; do
+  for migration in "$migrations"/202610*/migration.sql; do
     psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$migration" >/tmp/orca-migration.log 2>&1 || { echo "$migration"; cat /tmp/orca-migration.log; exit 1; }
   done
   echo "PASS: migration replay $db"
 done
 psql -X -v ON_ERROR_STOP=1 -q -d orca_upgrade -f "$repo/packages/db/prisma/tests/legacy-preservation.sql"
 psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/scripts/sql/00-rls-bootstrap.sql" >/tmp/orca-bootstrap.log 2>&1 || { cat /tmp/orca-bootstrap.log; exit 1; }
+psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -c "ALTER ROLE orca_worker_app WITH LOGIN PASSWORD 'change_me_local_only';"
 if [ -f "$repo/packages/db/prisma/tests/orca-invariants.sql" ]; then
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/orca-invariants.sql" >/tmp/orca-invariants.log 2>&1 || { cat /tmp/orca-invariants.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-invariants.log

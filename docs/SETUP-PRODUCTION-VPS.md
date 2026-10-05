@@ -46,9 +46,30 @@ Copy `infrastructure/vps/.env.production.example` to `/srv/smartchain/.env` and 
 manually. Keep the real file mode `600`. `CREDENTIAL_ENCRYPTION_KEY` must be 64 hexadecimal
 characters.
 
-The application URL uses the restricted `app_user`; `DIRECT_DATABASE_URL` uses the owner role for
-administrative migration/backup work. After the database is created, provision the restricted role
-and RLS using the reviewed SQL/migration procedure before accepting tenant traffic.
+The API process uses the restricted `app_user` role via `DATABASE_URL`; the asynchronous worker process uses the `orca_worker_app` role via `WORKER_DATABASE_URL`; and `DIRECT_DATABASE_URL` uses the database owner role for administrative migration/backup work.
+
+### 3.0 Provision Production Database Roles & Secrets
+
+Role creation is split across two steps:
+
+- Prisma migration `20261005010000_orca_worker_principal_system_scope` creates `orca_worker_app` as `NOLOGIN` with no password.
+- `app_user` is **not** created by migrations. `scripts/sql/00-rls-bootstrap.sql` (run once as the database owner after `prisma migrate deploy`) creates it with the local-development password `app_password` if it does not exist yet. The script never resets the password of an existing role.
+
+Because of that default, always rotate both passwords right after the bootstrap. Generate strong random passwords and set them via psql as database owner:
+
+```sql
+-- Generate strong cryptographically random passwords for production
+ALTER ROLE app_user WITH LOGIN PASSWORD '<STRONG_RANDOM_PASSWORD_API>';
+ALTER ROLE orca_worker_app WITH LOGIN PASSWORD '<STRONG_RANDOM_PASSWORD_WORKER>';
+```
+
+Store these passwords only in the protected `/srv/smartchain/.env` (or VPS secrets manager), never in the Git repository:
+
+```dotenv
+DATABASE_URL=postgresql://app_user:<STRONG_RANDOM_PASSWORD_API>@orcaaxis-postgres:5432/orcaaxis?schema=public
+WORKER_DATABASE_URL=postgresql://orca_worker_app:<STRONG_RANDOM_PASSWORD_WORKER>@orcaaxis-postgres:5432/orcaaxis?schema=public
+DIRECT_DATABASE_URL=postgresql://orcaaxis:<OWNER_PASSWORD>@orcaaxis-postgres:5432/orcaaxis?schema=public
+```
 
 ### 3.1 Configure Cloudflare R2 uploads
 

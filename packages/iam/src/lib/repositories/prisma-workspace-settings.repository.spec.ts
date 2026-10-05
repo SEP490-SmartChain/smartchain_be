@@ -23,12 +23,16 @@ function harness() {
       upsert: jest.fn().mockResolvedValue({}),
     },
     outboxEvent: {
-      create: jest.fn().mockResolvedValue({ id: 'event-1' }),
+      createMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
   };
   const prisma = {
     withTenant: jest.fn(
       async (_tenantId: string, callback: (client: typeof tx) => unknown) =>
+        callback(tx),
+    ),
+    withOrcaContext: jest.fn(
+      async (_ctx: unknown, callback: (client: typeof tx) => unknown) =>
         callback(tx),
     ),
   };
@@ -70,19 +74,21 @@ describe('PrismaWorkspaceSettingsRepository', () => {
         update: expect.objectContaining({ value: logoKey, deletedAt: null }),
       }),
     );
-    expect(h.tx.outboxEvent.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        tenantId,
-        aggregateType: 'tenant',
-        type: 'tenant.workspace_updated',
-        status: 'PENDING',
-        payload: expect.objectContaining({
-          version: '1.0',
-          actorUserId: 'admin-1',
-          before: { name: 'Old Workspace', logoKey: 'old-logo-key' },
-          after: { name: 'New Workspace', logoKey },
+    expect(h.tx.outboxEvent.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          tenantId,
+          aggregateType: 'tenant',
+          type: 'tenant.workspace_updated',
+          status: 'PENDING',
+          payload: expect.objectContaining({
+            version: '1.0',
+            actorUserId: 'admin-1',
+            before: { name: 'Old Workspace', logoKey: 'old-logo-key' },
+            after: { name: 'New Workspace', logoKey },
+          }),
         }),
-      }),
+      ],
     });
   });
 
@@ -96,6 +102,6 @@ describe('PrismaWorkspaceSettingsRepository', () => {
     });
 
     expect(h.tx.tenant.update).not.toHaveBeenCalled();
-    expect(h.tx.outboxEvent.create).not.toHaveBeenCalled();
+    expect(h.tx.outboxEvent.createMany).not.toHaveBeenCalled();
   });
 });

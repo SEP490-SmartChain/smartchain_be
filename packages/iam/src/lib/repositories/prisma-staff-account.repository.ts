@@ -19,7 +19,6 @@ import type {
   StaffAccountPage,
   UpdateStaffProfileCommand,
 } from '../domain/staff-account.types';
-import { ROLE_PERMISSION_ALLOWLIST } from '../domain/staff-account.types';
 import { StaffAccountRepository } from './staff-account.repository';
 
 type StaffAccountRecord = Prisma.UserGetPayload<{
@@ -88,60 +87,78 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
   override async changeStatus(
     command: ChangeStaffAccountStatusCommand,
   ): Promise<StaffAccount | null> {
-    return this.db.withTenant(command.tenantId, async (tx) => {
-      const current = await tx.user.findFirst({
-        where: {
-          id: command.targetUserId,
-          tenantId: command.tenantId,
-          deletedAt: null,
-        },
-        include: { roles: { include: { role: true } } },
-      });
-      if (!current) return null;
-      if (current.status === command.status)
-        return this.toStaffAccount(current);
-
-      const changed = await tx.user.update({
-        where: { id: current.id },
-        data: { status: command.status },
-        include: { roles: { include: { role: true } } },
-      });
-      if (command.status === 'LOCKED') {
-        await tx.refreshToken.updateMany({
+    return this.db.withOrcaContext(
+      {
+        actorScope: 'TENANT',
+        sellerUserId: command.actorUserId,
+        tenantId: command.tenantId,
+        action: 'staff.update',
+      },
+      async (tx) => {
+        const current = await tx.user.findFirst({
           where: {
+            id: command.targetUserId,
             tenantId: command.tenantId,
-            userId: command.targetUserId,
-            revokedAt: null,
+            deletedAt: null,
           },
-          data: { revokedAt: command.changedAt },
+          include: { roles: { include: { role: true } } },
         });
-      }
-      await tx.outboxEvent.create({
-        data: {
-          tenantId: command.tenantId,
-          aggregateType: 'user',
-          aggregateId: command.targetUserId,
-          type:
-            command.status === 'LOCKED'
-              ? 'user.account_locked'
-              : 'user.account_unlocked',
-          payload: {
-            actorUserId: command.actorUserId,
-            beforeStatus: current.status,
-            afterStatus: command.status,
-            changedAt: command.changedAt.toISOString(),
-          },
-        },
-      });
-      return this.toStaffAccount(changed);
-    });
+        if (!current) return null;
+        if (current.status === command.status)
+          return this.toStaffAccount(current);
+
+        const changed = await tx.user.update({
+          where: { id: current.id },
+          data: { status: command.status },
+          include: { roles: { include: { role: true } } },
+        });
+        if (command.status === 'LOCKED') {
+          await tx.refreshToken.updateMany({
+            where: {
+              tenantId: command.tenantId,
+              userId: command.targetUserId,
+              revokedAt: null,
+            },
+            data: { revokedAt: command.changedAt },
+          });
+        }
+        // createMany = INSERT without RETURNING: tenant producers may write outbox but RLS denies reading it back.
+        await tx.outboxEvent.createMany({
+          data: [
+            {
+              tenantId: command.tenantId,
+              aggregateType: 'user',
+              aggregateId: command.targetUserId,
+              type:
+                command.status === 'LOCKED'
+                  ? 'user.account_locked'
+                  : 'user.account_unlocked',
+              payload: {
+                actorUserId: command.actorUserId,
+                beforeStatus: current.status,
+                afterStatus: command.status,
+                changedAt: command.changedAt.toISOString(),
+              },
+            },
+          ],
+        });
+        return this.toStaffAccount(changed);
+      },
+    );
   }
 
   override async updateProfile(
     command: UpdateStaffProfileCommand,
   ): Promise<StaffAccount | null> {
-    return this.db.withTenant(command.tenantId, async (tx) => {
-      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+    return this.db.withOrcaContext(
+      {
+        actorScope: 'TENANT',
+        sellerUserId: command.actorUserId,
+        tenantId: command.tenantId,
+        action: 'staff.update',
+      },
+      async (tx) => {
+        const locked = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id
         FROM users
         WHERE id = ${command.targetUserId}::uuid
@@ -149,211 +166,190 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
           AND deleted_at IS NULL
         FOR UPDATE
       `;
-      if (locked.length === 0) return null;
+        if (locked.length === 0) return null;
 
-      const current = await tx.user.findFirst({
-        where: {
-          id: command.targetUserId,
-          tenantId: command.tenantId,
-          deletedAt: null,
-        },
-        include: { roles: { include: { role: true } } },
-      });
-      if (!current) return null;
+        const current = await tx.user.findFirst({
+          where: {
+            id: command.targetUserId,
+            tenantId: command.tenantId,
+            deletedAt: null,
+          },
+          include: { roles: { include: { role: true } } },
+        });
+        if (!current) return null;
 
-      const dataToUpdate: Prisma.UserUpdateInput = {};
-      if (
-        command.fullName !== undefined &&
-        command.fullName !== current.fullName
-      ) {
-        dataToUpdate.fullName = command.fullName;
-      }
-      if (command.phone !== undefined && command.phone !== current.phone) {
-        dataToUpdate.phone = command.phone;
-      }
-      if (
-        command.avatarUrl !== undefined &&
-        command.avatarUrl !== current.avatarUrl
-      ) {
-        dataToUpdate.avatarUrl = command.avatarUrl;
-      }
+        const dataToUpdate: Prisma.UserUpdateInput = {};
+        if (
+          command.fullName !== undefined &&
+          command.fullName !== current.fullName
+        ) {
+          dataToUpdate.fullName = command.fullName;
+        }
+        if (command.phone !== undefined && command.phone !== current.phone) {
+          dataToUpdate.phone = command.phone;
+        }
+        if (
+          command.avatarUrl !== undefined &&
+          command.avatarUrl !== current.avatarUrl
+        ) {
+          dataToUpdate.avatarUrl = command.avatarUrl;
+        }
 
-      if (Object.keys(dataToUpdate).length === 0) {
-        return this.toStaffAccount(current);
-      }
+        if (Object.keys(dataToUpdate).length === 0) {
+          return this.toStaffAccount(current);
+        }
 
-      const changed = await tx.user.update({
-        where: { id: current.id },
-        data: dataToUpdate,
-        include: { roles: { include: { role: true } } },
-      });
+        const changed = await tx.user.update({
+          where: { id: current.id },
+          data: dataToUpdate,
+          include: { roles: { include: { role: true } } },
+        });
 
-      const payload: UserProfileUpdatedEventV1 = {
-        version: USER_PROFILE_UPDATED_EVENT_VERSION,
-        actorUserId: command.actorUserId,
-        targetUserId: command.targetUserId,
-        before: {
-          fullName: current.fullName,
-          phone: current.phone,
-          avatarUrl: current.avatarUrl,
-        },
-        after: {
-          fullName: changed.fullName,
-          phone: changed.phone,
-          avatarUrl: changed.avatarUrl,
-        },
-        updatedAt: command.updatedAt.toISOString(),
-      };
+        const payload: UserProfileUpdatedEventV1 = {
+          version: USER_PROFILE_UPDATED_EVENT_VERSION,
+          actorUserId: command.actorUserId,
+          targetUserId: command.targetUserId,
+          before: {
+            fullName: current.fullName,
+            phone: current.phone,
+            avatarUrl: current.avatarUrl,
+          },
+          after: {
+            fullName: changed.fullName,
+            phone: changed.phone,
+            avatarUrl: changed.avatarUrl,
+          },
+          updatedAt: command.updatedAt.toISOString(),
+        };
 
-      await tx.outboxEvent.create({
-        data: {
-          tenantId: command.tenantId,
-          aggregateType: 'user',
-          aggregateId: command.targetUserId,
-          type: 'user.profile_updated',
-          payload: payload as unknown as Prisma.InputJsonValue,
-        },
-      });
+        // createMany = INSERT without RETURNING: tenant producers may write outbox but RLS denies reading it back.
+        await tx.outboxEvent.createMany({
+          data: [
+            {
+              tenantId: command.tenantId,
+              aggregateType: 'user',
+              aggregateId: command.targetUserId,
+              type: 'user.profile_updated',
+              payload: payload as unknown as Prisma.InputJsonValue,
+            },
+          ],
+        });
 
-      return this.toStaffAccount(changed);
-    });
+        return this.toStaffAccount(changed);
+      },
+    );
   }
 
   override async create(
     command: CreateStaffAccountCommand,
     maxQuota: number,
   ): Promise<StaffAccount> {
-    return this.db.withTenant(command.tenantId, async (tx) => {
-      // 1. Quota Enforcement with Lock to prevent race condition
-      const lockKey =
-        parseInt(command.tenantId.replace(/-/g, '').slice(0, 15), 16) %
-        2147483647;
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lockKey})`;
+    return this.db.withOrcaContext(
+      {
+        actorScope: 'TENANT',
+        sellerUserId: command.invitedBy,
+        tenantId: command.tenantId,
+        action: 'staff.create',
+      },
+      async (tx) => {
+        // 1. Quota Enforcement with Lock to prevent race condition
+        const lockKey =
+          parseInt(command.tenantId.replace(/-/g, '').slice(0, 15), 16) %
+          2147483647;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lockKey})`;
 
-      const count = await tx.user.count({
-        where: { tenantId: command.tenantId, deletedAt: null },
-      });
-
-      if (count >= maxQuota) {
-        throw new ApplicationError({
-          category: 'BUSINESS_RULE',
-          code: 'IAM.STAFF_QUOTA_EXCEEDED',
-          message:
-            'Maximum number of staff accounts reached for this workspace.',
-          messageKey: 'iam.staffQuotaExceeded',
+        const count = await tx.user.count({
+          where: { tenantId: command.tenantId, deletedAt: null },
         });
-      }
 
-      // 2. Resolve Role and Permissions
-      const role = await tx.role.findUnique({
-        where: { code: command.roleCode },
-      });
-      if (!role) {
-        throw new ApplicationError({
-          category: 'VALIDATION',
-          code: 'IAM.ROLE_NOT_FOUND',
-          message: 'Role not found.',
-        });
-      }
-
-      // Validate permission scopes are within delegation boundary for this role.
-      // Prevents Tenant Admin from escalating privileges beyond the allowlist.
-      const allowedScopes = ROLE_PERMISSION_ALLOWLIST[command.roleCode];
-      const invalidScopes = command.permissionScopes.filter(
-        (s) => !(allowedScopes as readonly string[]).includes(s),
-      );
-      if (invalidScopes.length > 0) {
-        throw new ApplicationError({
-          category: 'VALIDATION',
-          code: 'IAM.PERMISSION_NOT_IN_ALLOWLIST',
-          message: `Permissions not allowed for role ${command.roleCode}: ${invalidScopes.join(', ')}`,
-          messageKey: 'iam.permissionNotInAllowlist',
-        });
-      }
-
-      const permissions = await tx.permission.findMany({
-        where: { code: { in: command.permissionScopes } },
-      });
-      if (
-        permissions.length === 0 ||
-        permissions.length !== command.permissionScopes.length
-      ) {
-        throw new ApplicationError({
-          category: 'VALIDATION',
-          code: 'IAM.PERMISSION_NOT_FOUND',
-          message: 'One or more permissions not found.',
-        });
-      }
-
-      let user;
-      try {
-        user = await tx.user.create({
-          data: {
-            tenantId: command.tenantId,
-            email: command.email, // Already lowercased by service
-            fullName: command.fullName,
-            passwordHash: '',
-            status: 'PENDING',
-            roles: {
-              create: [{ roleId: role.id, tenantId: command.tenantId }],
-            },
-            userPermissions: {
-              create: permissions.map((p) => ({
-                permissionId: p.id,
-                tenantId: command.tenantId,
-              })),
-            },
-          },
-          include: { roles: { include: { role: true } } },
-        });
-      } catch (err: unknown) {
-        if ((err as { code?: string }).code === 'P2002') {
+        if (count >= maxQuota) {
           throw new ApplicationError({
-            category: 'CONFLICT',
-            code: 'IAM.STAFF_EMAIL_ALREADY_EXISTS',
-            message: 'This email already exists in this workspace.',
-            messageKey: 'iam.staffEmailAlreadyExists',
+            category: 'BUSINESS_RULE',
+            code: 'IAM.STAFF_QUOTA_EXCEEDED',
+            message:
+              'Maximum number of staff accounts reached for this workspace.',
+            messageKey: 'iam.staffQuotaExceeded',
           });
         }
-        throw err;
-      }
 
-      // 3. Generate idempotent invitation token.
-      // rawToken is stored in the user_tokens column — never in outbox or job queue.
-      // The processor reads rawToken from DB, builds the invite URL, then clears the column.
-      const rawToken = `${command.tenantId}.${randomUUID()}`;
-      const tokenHash = createHash('sha256').update(rawToken).digest('hex');
-      const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
+        // 2. Resolve the fixed role; its capabilities come from the role, not per-user grants.
+        const role = await tx.role.findUnique({
+          where: { code: command.roleCode },
+        });
+        if (!role) {
+          throw new ApplicationError({
+            category: 'VALIDATION',
+            code: 'IAM.ROLE_NOT_FOUND',
+            message: 'Role not found.',
+          });
+        }
 
-      await tx.userToken.create({
-        data: {
-          userId: user.id,
-          tenantId: command.tenantId,
-          type: 'INVITATION',
-          tokenHash,
-          expiresAt,
-          rawToken, // Stored in DB only — cleared after email delivery
-        },
-      });
+        let user;
+        try {
+          user = await tx.user.create({
+            data: {
+              tenantId: command.tenantId,
+              email: command.email, // Already lowercased by service
+              fullName: command.fullName,
+              passwordHash: '',
+              status: 'PENDING',
+              // tenant_id comes from the composite (tenantId, userId) user relation.
+              roles: { create: [{ roleId: role.id }] },
+            },
+            include: { roles: { include: { role: true } } },
+          });
+        } catch (err: unknown) {
+          if ((err as { code?: string }).code === 'P2002') {
+            throw new ApplicationError({
+              category: 'CONFLICT',
+              code: 'IAM.STAFF_EMAIL_ALREADY_EXISTS',
+              message: 'This email already exists in this workspace.',
+              messageKey: 'iam.staffEmailAlreadyExists',
+            });
+          }
+          throw err;
+        }
 
-      // 4. Outbox Event — contains only IDs, no secrets.
-      await tx.outboxEvent.create({
-        data: {
-          tenantId: command.tenantId,
-          aggregateType: 'user',
-          aggregateId: user.id,
-          type: 'user.staff_invited',
-          payload: {
-            actorUserId: command.invitedBy,
+        // 3. Generate idempotent invitation token.
+        // rawToken is stored in the user_tokens column — never in outbox or job queue.
+        // The processor reads rawToken from DB, builds the invite URL, then clears the column.
+        const rawToken = `${command.tenantId}.${randomUUID()}`;
+        const tokenHash = createHash('sha256').update(rawToken).digest('hex');
+        const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
+
+        await tx.userToken.create({
+          data: {
             userId: user.id,
-            createdAt: command.createdAt.toISOString(),
-            // rawToken intentionally NOT included — convention: job payload must not contain secrets
+            tenantId: command.tenantId,
+            type: 'INVITATION',
+            tokenHash,
+            expiresAt,
+            rawToken, // Stored in DB only — cleared after email delivery
           },
-        },
-      });
+        });
 
-      return this.toStaffAccount(user as StaffAccountRecord);
-    });
+        // 4. Outbox Event — contains only IDs, no secrets.
+        // createMany = INSERT without RETURNING: tenant producers may write outbox but RLS denies reading it back.
+        await tx.outboxEvent.createMany({
+          data: [
+            {
+              tenantId: command.tenantId,
+              aggregateType: 'user',
+              aggregateId: user.id,
+              type: 'user.staff_invited',
+              payload: {
+                actorUserId: command.invitedBy,
+                userId: user.id,
+                createdAt: command.createdAt.toISOString(),
+                // rawToken intentionally NOT included — convention: job payload must not contain secrets
+              },
+            },
+          ],
+        });
+
+        return this.toStaffAccount(user as StaffAccountRecord);
+      },
+    );
   }
 
   override async acceptInvitation(

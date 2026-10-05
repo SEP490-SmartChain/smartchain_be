@@ -107,20 +107,21 @@ export class TenantOutboxConsumerService
   private async claimPendingEvents(
     limit: number,
   ): Promise<ClaimedOutboxEvent[]> {
-    return this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT set_config('app.is_worker', 'true', true)`;
-
-      const claimed = await tx.$queryRaw<
-        Array<{
-          id: string;
-          tenant_id: string;
-          aggregate_type: string;
-          aggregate_id: string;
-          type: string;
-          payload: unknown;
-          attempts: number;
-        }>
-      >`
+    return this.prisma.withSystemJobContext(
+      'iam_outbox_audit',
+      'outbox.update',
+      async (tx) => {
+        const claimed = await tx.$queryRaw<
+          Array<{
+            id: string;
+            tenant_id: string;
+            aggregate_type: string;
+            aggregate_id: string;
+            type: string;
+            payload: unknown;
+            attempts: number;
+          }>
+        >`
         WITH pending_candidates AS (
           SELECT id
           FROM outbox_events
@@ -140,16 +141,17 @@ export class TenantOutboxConsumerService
         RETURNING o.id, o.tenant_id, o.aggregate_type, o.aggregate_id, o.type, o.payload, o.attempts
       `;
 
-      return claimed.map((row) => ({
-        id: row.id,
-        tenantId: row.tenant_id,
-        aggregateType: row.aggregate_type,
-        aggregateId: row.aggregate_id,
-        type: row.type,
-        payload: row.payload,
-        attempts: row.attempts,
-      }));
-    });
+        return claimed.map((row) => ({
+          id: row.id,
+          tenantId: row.tenant_id,
+          aggregateType: row.aggregate_type,
+          aggregateId: row.aggregate_id,
+          type: row.type,
+          payload: row.payload,
+          attempts: row.attempts,
+        }));
+      },
+    );
   }
 
   async processPendingEvents(limit = 20): Promise<OutboxProcessingSummary> {
@@ -253,17 +255,21 @@ export class TenantOutboxConsumerService
         }
 
         // Mark event as PUBLISHED under worker RLS context
-        await this.prisma.$transaction(async (tx) => {
-          await tx.$queryRaw`SELECT set_config('app.is_worker', 'true', true)`;
-          await tx.outboxEvent.update({
-            where: { id: event.id },
-            data: {
-              status: 'PUBLISHED',
-              publishedAt: new Date(),
-              lastError: null,
-            },
-          });
-        });
+        await this.prisma.withSystemJobContext(
+          'iam_outbox_audit',
+          'outbox.update',
+          async (tx) => {
+            await tx.outboxEvent.update({
+              where: { id: event.id },
+              data: {
+                status: 'PUBLISHED',
+                publishedAt: new Date(),
+                lastError: null,
+              },
+            });
+          },
+          { tenantId: event.tenantId, jobId: event.id },
+        );
         succeeded++;
       } catch (err) {
         failed++;
@@ -283,18 +289,22 @@ export class TenantOutboxConsumerService
 
         const errorMsg = err instanceof Error ? err.message : String(err);
 
-        await this.prisma.$transaction(async (tx) => {
-          await tx.$queryRaw`SELECT set_config('app.is_worker', 'true', true)`;
-          await tx.outboxEvent.update({
-            where: { id: event.id },
-            data: {
-              attempts: nextAttempts,
-              status: isExhausted ? 'FAILED' : 'PENDING',
-              lastError: errorMsg,
-              availableAt: nextAvailableAt,
-            },
-          });
-        });
+        await this.prisma.withSystemJobContext(
+          'iam_outbox_audit',
+          'outbox.update',
+          async (tx) => {
+            await tx.outboxEvent.update({
+              where: { id: event.id },
+              data: {
+                attempts: nextAttempts,
+                status: isExhausted ? 'FAILED' : 'PENDING',
+                lastError: errorMsg,
+                availableAt: nextAvailableAt,
+              },
+            });
+          },
+          { tenantId: event.tenantId, jobId: event.id },
+        );
       }
     }
 

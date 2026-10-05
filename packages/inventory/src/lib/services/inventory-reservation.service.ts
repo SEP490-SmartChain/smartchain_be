@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { OrcaRlsContext } from '@smartchain/db';
 
 import { InventoryClock } from '../adapters/inventory-clock';
 import {
@@ -25,13 +26,17 @@ export class InventoryReservationService {
   listActiveReservations(
     tenantId: string,
     filter: ActiveReservationListFilter,
+    context: OrcaRlsContext,
   ): Promise<ActiveReservationPage> {
-    return this.reservations.list(tenantId, filter, this.clock.now());
+    return this.reservations.list(tenantId, filter, this.clock.now(), context);
   }
 
   /** "Summary Badge" của SRS §3.10.2: số reservation còn giữ hàng. */
-  getReservationSummary(tenantId: string): Promise<ReservationSummary> {
-    return this.reservations.summarize(tenantId, this.clock.now());
+  getReservationSummary(
+    tenantId: string,
+    context: OrcaRlsContext,
+  ): Promise<ReservationSummary> {
+    return this.reservations.summarize(tenantId, this.clock.now(), context);
   }
 
   /**

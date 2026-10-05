@@ -48,6 +48,13 @@ describe('UserOutboxConsumerService profile updates', () => {
         async (callback: (client: typeof tx) => Promise<unknown>) =>
           callback(tx),
       ),
+      withSystemJobContext: jest.fn(
+        async (
+          _job: string,
+          _action: string,
+          callback: (client: typeof tx) => Promise<unknown>,
+        ) => callback(tx),
+      ),
     };
     const invitationQueue: jest.Mocked<StaffInvitationQueuePort> = {
       enqueue: jest.fn().mockResolvedValue(undefined),

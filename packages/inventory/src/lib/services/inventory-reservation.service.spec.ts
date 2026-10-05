@@ -120,6 +120,13 @@ describe('InventoryReservationService.releaseFulfillmentOrderReservations', () =
 });
 
 describe('InventoryReservationService.listActiveReservations', () => {
+  const mockContext = {
+    actorScope: 'TENANT' as const,
+    sellerUserId: actorUserId,
+    tenantId,
+    action: 'inventory.read' as const,
+  };
+
   it('returns the repository page for the tenant, filter and current clock time', async () => {
     const h = harness();
     const page: ActiveReservationPage = {
@@ -130,22 +137,40 @@ describe('InventoryReservationService.listActiveReservations', () => {
     const filter = { limit: 20, fulfillmentOrderId };
 
     await expect(
-      h.service.listActiveReservations(tenantId, filter),
+      h.service.listActiveReservations(tenantId, filter, mockContext),
     ).resolves.toEqual(page);
 
-    expect(h.repository.list).toHaveBeenCalledWith(tenantId, filter, now);
+    expect(h.repository.list).toHaveBeenCalledWith(
+      tenantId,
+      filter,
+      now,
+      mockContext,
+    );
   });
 });
 
 describe('InventoryReservationService.getReservationSummary', () => {
+  const mockContext = {
+    actorScope: 'TENANT' as const,
+    sellerUserId: actorUserId,
+    tenantId,
+    action: 'inventory.read' as const,
+  };
+
   it('returns the repository summary for the tenant at the current clock time', async () => {
     const h = harness();
     h.repository.summarize.mockResolvedValue({ activeReservations: 4 });
 
-    await expect(h.service.getReservationSummary(tenantId)).resolves.toEqual({
+    await expect(
+      h.service.getReservationSummary(tenantId, mockContext),
+    ).resolves.toEqual({
       activeReservations: 4,
     });
 
-    expect(h.repository.summarize).toHaveBeenCalledWith(tenantId, now);
+    expect(h.repository.summarize).toHaveBeenCalledWith(
+      tenantId,
+      now,
+      mockContext,
+    );
   });
 });

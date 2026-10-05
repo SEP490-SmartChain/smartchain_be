@@ -241,7 +241,7 @@ describe('PrismaPasswordResetRepository', () => {
 
     beforeEach(async () => {
       currentPasswordHash = await hasher.hash('OldPassw0rd!');
-    });
+    }, 15000);
 
     it('returns invalid when no token matches the pre-auth lookup', async () => {
       tx.userToken.findFirst.mockResolvedValue(null);

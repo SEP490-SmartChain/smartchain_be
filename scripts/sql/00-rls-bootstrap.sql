@@ -35,6 +35,32 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO app_user;
 
+-- 1B. Role riêng cho Worker background jobs, không có superuser, không có BYPASSRLS.
+-- Chỉ tạo khi chưa tồn tại (giống app_user): script KHÔNG đặt lại mật khẩu role đã có.
+-- Migration 20261005010000 đã tạo sẵn role này ở dạng NOLOGIN; khi đó người vận hành
+-- tự đặt mật khẩu bằng `ALTER ROLE orca_worker_app WITH LOGIN PASSWORD '...'`.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'orca_worker_app') THEN
+    CREATE ROLE orca_worker_app LOGIN PASSWORD 'change_me_local_only';
+  END IF;
+END
+$$;
+
+DO $$
+BEGIN
+  EXECUTE format('GRANT CONNECT ON DATABASE %I TO orca_worker_app', current_database());
+END
+$$;
+GRANT USAGE ON SCHEMA public TO orca_worker_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO orca_worker_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO orca_worker_app;
+
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO orca_worker_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO orca_worker_app;
+
 
 -- 2. Bật RLS + policy cho mọi bảng có cột tenant_id
 --    FORCE ROW LEVEL SECURITY để chính owner cũng bị chặn — tránh việc chạy

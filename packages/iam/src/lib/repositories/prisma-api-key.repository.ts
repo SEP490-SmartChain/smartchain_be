@@ -85,39 +85,50 @@ export class PrismaApiKeyRepository extends ApiKeyRepository {
   }
 
   override async create(command: CreateApiKeyCommand): Promise<ApiKeySummary> {
-    return this.db.withTenant(command.tenantId, async (tx) => {
-      const record = await tx.tenantApiKey.create({
-        data: {
-          tenantId: command.tenantId,
-          name: command.name,
-          keyPrefix: command.keyPrefix,
-          keyHash: command.keyHash,
-          scopes: [...command.scopes],
-          expiresAt: command.expiresAt,
-        },
-        select: SUMMARY_SELECT,
-      });
-      const payload: ApiKeyIssuedEventV1 = {
-        version: API_KEY_EVENT_VERSION,
-        actorUserId: command.actorUserId,
-        apiKeyId: record.id,
-        name: record.name,
-        keyPrefix: record.keyPrefix,
-        scopes: record.scopes,
-        expiresAt: record.expiresAt?.toISOString() ?? null,
-        issuedAt: command.now.toISOString(),
-      };
-      await tx.outboxEvent.create({
-        data: {
-          tenantId: command.tenantId,
-          aggregateType: 'tenant',
-          aggregateId: command.tenantId,
-          type: API_KEY_ISSUED_EVENT,
-          payload: { ...payload },
-        },
-      });
-      return this.toSummary(record, command.now);
-    });
+    return this.db.withOrcaContext(
+      {
+        actorScope: 'TENANT',
+        sellerUserId: command.actorUserId,
+        tenantId: command.tenantId,
+        action: 'api_key.create',
+      },
+      async (tx) => {
+        const record = await tx.tenantApiKey.create({
+          data: {
+            tenantId: command.tenantId,
+            name: command.name,
+            keyPrefix: command.keyPrefix,
+            keyHash: command.keyHash,
+            scopes: [...command.scopes],
+            expiresAt: command.expiresAt,
+          },
+          select: SUMMARY_SELECT,
+        });
+        const payload: ApiKeyIssuedEventV1 = {
+          version: API_KEY_EVENT_VERSION,
+          actorUserId: command.actorUserId,
+          apiKeyId: record.id,
+          name: record.name,
+          keyPrefix: record.keyPrefix,
+          scopes: record.scopes,
+          expiresAt: record.expiresAt?.toISOString() ?? null,
+          issuedAt: command.now.toISOString(),
+        };
+        // createMany = INSERT without RETURNING: tenant producers may write outbox but RLS denies reading it back.
+        await tx.outboxEvent.createMany({
+          data: [
+            {
+              tenantId: command.tenantId,
+              aggregateType: 'tenant',
+              aggregateId: command.tenantId,
+              type: API_KEY_ISSUED_EVENT,
+              payload: { ...payload },
+            },
+          ],
+        });
+        return this.toSummary(record, command.now);
+      },
+    );
   }
 
   override async list(
@@ -152,42 +163,60 @@ export class PrismaApiKeyRepository extends ApiKeyRepository {
   override async revoke(
     command: RevokeApiKeyCommand,
   ): Promise<RevokeApiKeyResult> {
-    return this.db.withTenant(command.tenantId, async (tx) => {
-      const { count } = await tx.tenantApiKey.updateMany({
-        where: {
-          id: command.id,
-          tenantId: command.tenantId,
-          deletedAt: null,
-          status: 'ACTIVE',
-        },
-        data: { status: 'REVOKED', revokedAt: command.now },
-      });
-      const record = await tx.tenantApiKey.findFirst({
-        where: { id: command.id, tenantId: command.tenantId, deletedAt: null },
-        select: SUMMARY_SELECT,
-      });
-      if (record === null) return { status: 'NOT_FOUND' };
-      if (count === 0) return { status: 'ALREADY_REVOKED' };
+    return this.db.withOrcaContext(
+      {
+        actorScope: 'TENANT',
+        sellerUserId: command.actorUserId,
+        tenantId: command.tenantId,
+        action: 'api_key.update',
+      },
+      async (tx) => {
+        const { count } = await tx.tenantApiKey.updateMany({
+          where: {
+            id: command.id,
+            tenantId: command.tenantId,
+            deletedAt: null,
+            status: 'ACTIVE',
+          },
+          data: { status: 'REVOKED', revokedAt: command.now },
+        });
+        const record = await tx.tenantApiKey.findFirst({
+          where: {
+            id: command.id,
+            tenantId: command.tenantId,
+            deletedAt: null,
+          },
+          select: SUMMARY_SELECT,
+        });
+        if (record === null) return { status: 'NOT_FOUND' };
+        if (count === 0) return { status: 'ALREADY_REVOKED' };
 
-      const payload: ApiKeyRevokedEventV1 = {
-        version: API_KEY_EVENT_VERSION,
-        actorUserId: command.actorUserId,
-        apiKeyId: record.id,
-        name: record.name,
-        keyPrefix: record.keyPrefix,
-        revokedAt: command.now.toISOString(),
-      };
-      await tx.outboxEvent.create({
-        data: {
-          tenantId: command.tenantId,
-          aggregateType: 'tenant',
-          aggregateId: command.tenantId,
-          type: API_KEY_REVOKED_EVENT,
-          payload: { ...payload },
-        },
-      });
-      return { status: 'REVOKED', apiKey: this.toSummary(record, command.now) };
-    });
+        const payload: ApiKeyRevokedEventV1 = {
+          version: API_KEY_EVENT_VERSION,
+          actorUserId: command.actorUserId,
+          apiKeyId: record.id,
+          name: record.name,
+          keyPrefix: record.keyPrefix,
+          revokedAt: command.now.toISOString(),
+        };
+        // createMany = INSERT without RETURNING: tenant producers may write outbox but RLS denies reading it back.
+        await tx.outboxEvent.createMany({
+          data: [
+            {
+              tenantId: command.tenantId,
+              aggregateType: 'tenant',
+              aggregateId: command.tenantId,
+              type: API_KEY_REVOKED_EVENT,
+              payload: { ...payload },
+            },
+          ],
+        });
+        return {
+          status: 'REVOKED',
+          apiKey: this.toSummary(record, command.now),
+        };
+      },
+    );
   }
 
   override async markUsed(

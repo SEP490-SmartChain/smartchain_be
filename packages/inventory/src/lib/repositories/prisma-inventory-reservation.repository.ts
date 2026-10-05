@@ -5,7 +5,7 @@ import {
   Prisma,
 } from '@prisma/client';
 
-import { PrismaService } from '@smartchain/db';
+import { type OrcaRlsContext, PrismaService } from '@smartchain/db';
 
 import { reservationStockMismatch } from '../domain/inventory-reservation.errors';
 import {
@@ -97,8 +97,9 @@ export class PrismaInventoryReservationRepository extends InventoryReservationRe
     tenantId: string,
     filter: ActiveReservationListFilter,
     now: Date,
+    context: OrcaRlsContext,
   ): Promise<ActiveReservationPage> {
-    return this.db.withTenant(tenantId, async (tx) => {
+    const run = async (tx: Prisma.TransactionClient) => {
       const records = await tx.inventoryReservation.findMany({
         where: activeReservationWhere(tenantId, now, filter.fulfillmentOrderId),
         select: ACTIVE_RESERVATION_SELECT,
@@ -119,44 +120,57 @@ export class PrismaInventoryReservationRepository extends InventoryReservationRe
           nextCursor: hasNext ? (page.at(-1)?.id ?? null) : null,
         },
       };
-    });
+    };
+
+    return this.db.withOrcaContext(context, run);
   }
 
   override async summarize(
     tenantId: string,
     now: Date,
+    context: OrcaRlsContext,
   ): Promise<ReservationSummary> {
-    return this.db.withTenant(tenantId, async (tx) => ({
+    const run = async (tx: Prisma.TransactionClient) => ({
       activeReservations: await tx.inventoryReservation.count({
         where: activeReservationWhere(tenantId, now),
       }),
-    }));
+    });
+
+    return this.db.withOrcaContext(context, run);
   }
 
   override async releaseActiveForFulfillmentOrder(
     command: ReleaseReservationsCommand,
   ): Promise<ReleaseReservationsOutcome> {
-    return this.db.withTenant(command.tenantId, async (tx) => {
-      const ownedCount = await tx.inventoryReservation.count({
-        where: {
-          tenantId: command.tenantId,
-          fulfillmentOrderId: command.fulfillmentOrderId,
-        },
-      });
-      if (ownedCount === 0) return { status: 'NOT_FOUND' };
+    return this.db.withOrcaContext(
+      {
+        actorScope: 'TENANT',
+        sellerUserId: command.actorUserId,
+        tenantId: command.tenantId,
+        action: 'inventory.update',
+      },
+      async (tx) => {
+        const ownedCount = await tx.inventoryReservation.count({
+          where: {
+            tenantId: command.tenantId,
+            fulfillmentOrderId: command.fulfillmentOrderId,
+          },
+        });
+        if (ownedCount === 0) return { status: 'NOT_FOUND' };
 
-      const claimed = await this.claimActiveReservations(tx, command);
-      if (claimed.length === 0) return { status: 'NOT_ACTIVE' };
+        const claimed = await this.claimActiveReservations(tx, command);
+        if (claimed.length === 0) return { status: 'NOT_ACTIVE' };
 
-      const releasedReservations = await this.returnReservedStock(
-        tx,
-        command.tenantId,
-        claimed,
-      );
-      await this.recordReleasedEvent(tx, command, releasedReservations);
+        const releasedReservations = await this.returnReservedStock(
+          tx,
+          command.tenantId,
+          claimed,
+        );
+        await this.recordReleasedEvent(tx, command, releasedReservations);
 
-      return { status: 'RELEASED', releasedReservations };
-    });
+        return { status: 'RELEASED', releasedReservations };
+      },
+    );
   }
 
   /**
@@ -303,15 +317,18 @@ export class PrismaInventoryReservationRepository extends InventoryReservationRe
       ),
       timestamp: command.now.toISOString(),
     };
-    await tx.outboxEvent.create({
-      data: {
-        tenantId: command.tenantId,
-        aggregateType: INVENTORY_AGGREGATE_TYPE,
-        aggregateId: command.fulfillmentOrderId,
-        type: RESERVATIONS_RELEASED_EVENT_TYPE,
-        // Prisma JSON input không nhận interface (không có index signature) — cùng cách iam ghi outbox.
-        payload: payload as unknown as Prisma.InputJsonValue,
-      },
+    // createMany = INSERT without RETURNING: tenant producers may write outbox but RLS denies reading it back.
+    await tx.outboxEvent.createMany({
+      data: [
+        {
+          tenantId: command.tenantId,
+          aggregateType: INVENTORY_AGGREGATE_TYPE,
+          aggregateId: command.fulfillmentOrderId,
+          type: RESERVATIONS_RELEASED_EVENT_TYPE,
+          // Prisma JSON input không nhận interface (không có index signature) — cùng cách iam ghi outbox.
+          payload: payload as unknown as Prisma.InputJsonValue,
+        },
+      ],
     });
   }
 
