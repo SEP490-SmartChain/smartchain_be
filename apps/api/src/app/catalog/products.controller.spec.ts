@@ -25,10 +25,10 @@ const admin: AuthPrincipal = {
   sessionId: '00000000-0000-4000-8000-000000000003',
   actorScope: 'TENANT',
   email: 'admin@example.test',
-  fullName: 'Tenant Admin',
+  fullName: 'Seller Owner',
   phone: null,
   avatarUrl: null,
-  roles: ['TENANT_ADMIN'],
+  roles: ['SELLER_OWNER'],
   permissions: [],
 };
 const product: Product = {
@@ -155,24 +155,32 @@ describe('ProductsController HTTP contract', () => {
     expect(catalog.listProducts).not.toHaveBeenCalled();
   });
 
-  it('rejects authenticated users without Tenant Admin or Dispatcher role with a stable error envelope', async () => {
-    iam.authenticate.mockResolvedValue({ ...admin, roles: ['ACCOUNTANT'] });
+  it('rejects authenticated users without Seller Owner or Seller Staff role with a stable error envelope', async () => {
+    for (const roles of [
+      ['ACCOUNTANT'],
+      ['TENANT_ADMIN'],
+      ['DISPATCHER'],
+      ['ORCA_ADMIN'],
+      ['SELLER_OWNER', 'ORCA_ADMIN'],
+    ] as const) {
+      iam.authenticate.mockResolvedValue({ ...admin, roles });
 
-    const response = await fetch(`${baseUrl}/v1/catalog/products`, {
-      headers: authorization,
-    });
-    const body = await response.json();
+      const response = await fetch(`${baseUrl}/v1/catalog/products`, {
+        headers: authorization,
+      });
+      const body = await response.json();
 
-    expect(response.status).toBe(403);
-    expect(body).toMatchObject({
-      success: false,
-      error: { code: 'AUTH.FORBIDDEN', statusCode: 403 },
-    });
+      expect(response.status).toBe(403);
+      expect(body).toMatchObject({
+        success: false,
+        error: { code: 'AUTH.FORBIDDEN', statusCode: 403 },
+      });
+    }
     expect(catalog.listProducts).not.toHaveBeenCalled();
   });
 
-  it('allows the Dispatcher role to view the product catalog', async () => {
-    iam.authenticate.mockResolvedValue({ ...admin, roles: ['DISPATCHER'] });
+  it('allows the Seller Staff role to view the product catalog', async () => {
+    iam.authenticate.mockResolvedValue({ ...admin, roles: ['SELLER_STAFF'] });
 
     const response = await fetch(`${baseUrl}/v1/catalog/products`, {
       headers: authorization,
@@ -311,8 +319,8 @@ describe('ProductsController HTTP contract', () => {
       expect(catalog.updateProduct).not.toHaveBeenCalled();
     });
 
-    it('rejects the Dispatcher role with 403 because only Tenant Admin can edit SKUs', async () => {
-      iam.authenticate.mockResolvedValue({ ...admin, roles: ['DISPATCHER'] });
+    it('rejects the Seller Staff role with 403 because only Seller Owner can edit SKUs', async () => {
+      iam.authenticate.mockResolvedValue({ ...admin, roles: ['SELLER_STAFF'] });
 
       const response = await patch(validUpdate);
       const body = await response.json();
@@ -322,6 +330,27 @@ describe('ProductsController HTTP contract', () => {
         success: false,
         error: { code: 'AUTH.FORBIDDEN', statusCode: 403 },
       });
+      expect(catalog.updateProduct).not.toHaveBeenCalled();
+    });
+
+    it('rejects legacy roles and mixed scope principals with 403 when updating SKUs', async () => {
+      for (const roles of [
+        ['TENANT_ADMIN'],
+        ['DISPATCHER'],
+        ['ACCOUNTANT'],
+        ['SELLER_OWNER', 'ORCA_ADMIN'],
+      ] as const) {
+        iam.authenticate.mockResolvedValue({ ...admin, roles });
+
+        const response = await patch(validUpdate);
+        const body = await response.json();
+
+        expect(response.status).toBe(403);
+        expect(body).toMatchObject({
+          success: false,
+          error: { code: 'AUTH.FORBIDDEN', statusCode: 403 },
+        });
+      }
       expect(catalog.updateProduct).not.toHaveBeenCalled();
     });
 

@@ -59,6 +59,21 @@ class AuthDataDto {
   @ApiProperty({ type: AuthUserDto }) user!: AuthUserDto;
 }
 
+/** Response allowlist: never forward unknown fields (e.g. passwordHash) to the client. */
+function toAuthUser(user: AuthProfile): AuthProfile {
+  return {
+    userId: user.userId,
+    tenantId: user.tenantId,
+    actorScope: user.actorScope,
+    email: user.email,
+    fullName: user.fullName,
+    phone: user.phone,
+    avatarUrl: user.avatarUrl,
+    roles: user.roles,
+    permissions: user.permissions,
+  };
+}
+
 @ApiTags('auth')
 @ApiErrorEnvelope(400, 'Invalid request')
 @ApiErrorEnvelope(401, 'Invalid credentials or session')
@@ -138,17 +153,7 @@ export class AuthController {
     @Res({ passthrough: true }) response: Response,
   ): AuthProfile {
     response.setHeader('Cache-Control', 'no-store');
-    return {
-      userId: user.userId,
-      tenantId: user.tenantId,
-      actorScope: user.actorScope,
-      email: user.email,
-      fullName: user.fullName,
-      phone: user.phone,
-      avatarUrl: user.avatarUrl,
-      roles: user.roles,
-      permissions: user.permissions,
-    };
+    return toAuthUser(user);
   }
 
   private deliver(result: SessionResult, response: Response): AuthDataDto {
@@ -160,7 +165,7 @@ export class AuthController {
     return {
       accessToken: result.accessToken,
       expiresIn: result.expiresIn,
-      user: result.user,
+      user: toAuthUser(result.user),
     };
   }
 

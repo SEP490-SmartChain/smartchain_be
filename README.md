@@ -314,6 +314,32 @@ Script bootstrap dùng tài khoản/mật khẩu local mẫu, không dùng nguy�
 Nếu `app_user` đã tồn tại, script giữ nguyên mật khẩu; cần đảm bảo `DATABASE_URL` khớp với role
 hiện có. Thay `.env` không tự đổi mật khẩu trong volume PostgreSQL đã khởi tạo.
 
+Role `orca_worker_app` do migration tạo ở dạng `NOLOGIN` và bootstrap không đặt lại mật khẩu.
+Tiến trình worker bắt buộc có `WORKER_DATABASE_URL`; với local dev, đặt mật khẩu khớp `.env.example`:
+
+```bash
+docker compose -f infrastructure/docker/docker-compose.yml exec -T postgres psql -v ON_ERROR_STOP=1 -U smartchain -d smartchain -c "ALTER ROLE orca_worker_app WITH LOGIN PASSWORD 'change_me_local_only';"
+```
+
+Khởi tạo 7 tài khoản test theo 7 role ORCA (idempotent, mật khẩu chung `Demo@123456`):
+
+```bash
+docker compose -f infrastructure/docker/docker-compose.yml cp scripts/sql/14-orca-role-accounts.sql postgres:/tmp/14-orca-role-accounts.sql
+docker compose -f infrastructure/docker/docker-compose.yml exec -T postgres psql -v ON_ERROR_STOP=1 -U smartchain -d smartchain -f /tmp/14-orca-role-accounts.sql
+```
+
+Bảng tài khoản mẫu phục vụ dev & test local:
+
+| Email                  | Password      | Scope    | Role                | Ghi chú                                                      |
+| :--------------------- | :------------ | :------- | :------------------ | :----------------------------------------------------------- |
+| `owner@orca.test`      | `Demo@123456` | TENANT   | `SELLER_OWNER`      | Chủ workspace `smartchain-demo`, toàn quyền seller           |
+| `staff@orca.test`      | `Demo@123456` | TENANT   | `SELLER_STAFF`      | Nhân viên workspace `smartchain-demo` (đọc tồn kho/đơn, ASN) |
+| `admin@orca.test`      | `Demo@123456` | PLATFORM | `ORCA_ADMIN`        | Quản trị viên nền tảng ORCA                                  |
+| `ops@orca.test`        | `Demo@123456` | PLATFORM | `OPS_DISPATCHER`    | Điều phối vận hành (gán kho DEMO-RSV-HN)                     |
+| `manager@orca.test`    | `Demo@123456` | PLATFORM | `WAREHOUSE_MANAGER` | Quản lý kho (gán kho DEMO-RSV-HN)                            |
+| `whstaff@orca.test`    | `Demo@123456` | PLATFORM | `WAREHOUSE_STAFF`   | Nhân viên kho (gán kho DEMO-RSV-HN)                          |
+| `accountant@orca.test` | `Demo@123456` | PLATFORM | `ORCA_ACCOUNTANT`   | Kế toán nền tảng ORCA                                        |
+
 Chạy API ở chế độ watch:
 
 ```bash

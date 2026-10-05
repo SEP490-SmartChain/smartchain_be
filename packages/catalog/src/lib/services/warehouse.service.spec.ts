@@ -8,7 +8,7 @@ const admin = {
   sessionId: '00000000-0000-4000-8000-000000000003',
   email: 'admin@example.test',
   fullName: 'Tenant Admin',
-  roles: ['TENANT_ADMIN'],
+  roles: ['SELLER_OWNER'],
   permissions: [],
 };
 
@@ -47,6 +47,21 @@ function harness() {
   };
 }
 
+const mockCreateContext = {
+  actorScope: 'TENANT' as const,
+  sellerUserId: admin.userId,
+  tenantId: admin.tenantId,
+  action: 'warehouse.create' as const,
+};
+
+const mockUpdateContext = {
+  actorScope: 'TENANT' as const,
+  sellerUserId: admin.userId,
+  tenantId: admin.tenantId,
+  warehouseId: 'w-0001',
+  action: 'warehouse.update' as const,
+};
+
 describe('WarehouseService', () => {
   describe('create', () => {
     it('creates a warehouse', async () => {
@@ -65,13 +80,20 @@ describe('WarehouseService', () => {
         dailyCapacity: 100,
       };
 
-      const result = await h.service.create(admin.tenantId, dto);
+      const result = await h.service.create(
+        admin.tenantId,
+        dto,
+        mockCreateContext,
+      );
 
       expect(result).toEqual(warehouse);
-      expect(h.repository.create).toHaveBeenCalledWith({
-        tenantId: admin.tenantId,
-        ...dto,
-      });
+      expect(h.repository.create).toHaveBeenCalledWith(
+        {
+          tenantId: admin.tenantId,
+          ...dto,
+        },
+        mockCreateContext,
+      );
     });
   });
 
@@ -81,14 +103,22 @@ describe('WarehouseService', () => {
       h.repository.update.mockResolvedValue(warehouse);
 
       const dto = { name: 'Updated' };
-      const result = await h.service.update(admin.tenantId, 'w-0001', dto);
+      const result = await h.service.update(
+        admin.tenantId,
+        'w-0001',
+        dto,
+        mockUpdateContext,
+      );
 
       expect(result).toEqual(warehouse);
-      expect(h.repository.update).toHaveBeenCalledWith({
-        tenantId: admin.tenantId,
-        id: 'w-0001',
-        ...dto,
-      });
+      expect(h.repository.update).toHaveBeenCalledWith(
+        {
+          tenantId: admin.tenantId,
+          id: 'w-0001',
+          ...dto,
+        },
+        mockUpdateContext,
+      );
     });
 
     it('rejects with WAREHOUSE.NOT_FOUND if warehouse does not exist', async () => {
@@ -96,7 +126,12 @@ describe('WarehouseService', () => {
       h.repository.update.mockResolvedValue(null);
 
       await expect(
-        h.service.update(admin.tenantId, 'w-9999', { name: 'Updated' }),
+        h.service.update(
+          admin.tenantId,
+          'w-9999',
+          { name: 'Updated' },
+          mockUpdateContext,
+        ),
       ).rejects.toMatchObject({ code: 'WAREHOUSE.NOT_FOUND' });
     });
   });
@@ -109,16 +144,22 @@ describe('WarehouseService', () => {
         status: 'INACTIVE',
       });
 
-      const result = await h.service.setStatus(admin.tenantId, 'w-0001', {
-        status: 'INACTIVE',
-      });
+      const result = await h.service.setStatus(
+        admin.tenantId,
+        'w-0001',
+        { status: 'INACTIVE' },
+        mockUpdateContext,
+      );
 
       expect(result).toMatchObject({ status: 'INACTIVE' });
-      expect(h.repository.setStatus).toHaveBeenCalledWith({
-        tenantId: admin.tenantId,
-        id: 'w-0001',
-        status: 'INACTIVE',
-      });
+      expect(h.repository.setStatus).toHaveBeenCalledWith(
+        {
+          tenantId: admin.tenantId,
+          id: 'w-0001',
+          status: 'INACTIVE',
+        },
+        mockUpdateContext,
+      );
     });
   });
 });

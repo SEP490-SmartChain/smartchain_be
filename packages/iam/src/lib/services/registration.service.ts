@@ -29,7 +29,7 @@ export class RegistrationService {
    * Registers a new business workspace and its initial tenant administrator account (Self-Service SaaS).
    *
    * Enforces pre-registration email verification via OTP.
-   * Creates Tenant, initial User (including phone), TenantSettings (company phone, taxId), and assigns the TENANT_ADMIN role.
+   * Creates Tenant, initial User (including phone), TenantSettings (company phone, taxId), and assigns the SELLER_OWNER role.
    * Supports cross-tenant email (the same email can register under multiple distinct tenants).
    */
   async registerBusiness(
@@ -124,21 +124,20 @@ export class RegistrationService {
         ],
       });
 
-      // 4.3. Ensure TENANT_ADMIN role exists (fallback if seed hasn't run)
+      // 4.3. Ensure SELLER_OWNER role exists (fallback if seed hasn't run)
       let role = await tx.role.findUnique({
-        where: { code: 'TENANT_ADMIN' },
+        where: { code: 'SELLER_OWNER' },
       });
 
       if (!role) {
         this.logger.warn(
-          'Role TENANT_ADMIN not found, creating it as fallback',
+          'Role SELLER_OWNER not found, creating it as fallback',
         );
         role = await tx.role.create({
           data: {
-            code: 'TENANT_ADMIN',
-            name: 'Tenant Admin',
-            description:
-              'The business owner or operations manager of a specific tenant',
+            code: 'SELLER_OWNER',
+            name: 'Seller Owner',
+            description: 'The owner of a seller tenant workspace',
           },
         });
       }
@@ -156,7 +155,7 @@ export class RegistrationService {
         },
       });
 
-      // 4.5. Assign TENANT_ADMIN role
+      // 4.5. Assign SELLER_OWNER role
       await tx.userRole.create({
         data: {
           userId: user.id,

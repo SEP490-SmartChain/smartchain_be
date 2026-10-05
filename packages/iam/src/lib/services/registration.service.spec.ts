@@ -82,7 +82,7 @@ function setupSuccessfulTransaction(
   const mockRole =
     opts.roleResult !== undefined
       ? opts.roleResult
-      : { id: 'role-id', code: 'TENANT_ADMIN' };
+      : { id: 'role-id', code: 'SELLER_OWNER' };
   const mockUser = { id: 'user-id', email: 'admin@abc.com' };
 
   mockPrisma.$transaction.mockImplementation(
@@ -102,7 +102,7 @@ function setupSuccessfulTransaction(
           findUnique: jest.fn().mockResolvedValue(mockRole),
           create: jest
             .fn()
-            .mockResolvedValue({ id: 'new-role-id', code: 'TENANT_ADMIN' }),
+            .mockResolvedValue({ id: 'new-role-id', code: 'SELLER_OWNER' }),
         },
         user: {
           create: jest.fn().mockResolvedValue(mockUser),
@@ -291,14 +291,14 @@ describe('RegistrationService', () => {
     });
   });
 
-  it('should fallback to create TENANT_ADMIN role if not found in DB', async () => {
+  it('should fallback to create SELLER_OWNER role if not found in DB', async () => {
     const { service, mockPrisma } = harness();
     mockPrisma.tenantSetting.findFirst.mockResolvedValue(null);
     mockPrisma.tenant.findMany.mockResolvedValue([]);
 
     const createRoleSpy = jest
       .fn()
-      .mockResolvedValue({ id: 'new-role-id', code: 'TENANT_ADMIN' });
+      .mockResolvedValue({ id: 'new-role-id', code: 'SELLER_OWNER' });
     mockPrisma.$transaction.mockImplementation(
       async (callback: (tx: MockTx) => Promise<unknown>) =>
         callback({
@@ -324,7 +324,7 @@ describe('RegistrationService', () => {
     await service.registerBusiness(validDto);
 
     expect(createRoleSpy).toHaveBeenCalledWith({
-      data: expect.objectContaining({ code: 'TENANT_ADMIN' }),
+      data: expect.objectContaining({ code: 'SELLER_OWNER' }),
     });
   });
 

@@ -6,7 +6,12 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 
-import { CurrentUser, RequireRoles, type AuthPrincipal } from '@smartchain/iam';
+import {
+  CurrentUser,
+  RequireRoles,
+  type AuthPrincipal,
+  buildOrcaContext,
+} from '@smartchain/iam';
 import {
   InventoryService,
   InventoryStockListQueryDto,
@@ -61,9 +66,9 @@ class InventoryStockSummaryDto implements InventoryStockSummary {
 /** SRS Report 3 §3.10.1 (FE-22): View Global Inventory. */
 @ApiTags('inventory')
 @ApiBearerAuth()
-@RequireRoles('TENANT_ADMIN', 'DISPATCHER')
+@RequireRoles('SELLER_OWNER', 'SELLER_STAFF')
 @ApiErrorEnvelope(401, 'Authentication is required')
-@ApiErrorEnvelope(403, 'Tenant Admin or Dispatcher access is required')
+@ApiErrorEnvelope(403, 'Seller Owner or Seller Staff access is required')
 @Controller('v1/inventory/stocks')
 export class InventoryStocksController {
   constructor(private readonly inventory: InventoryService) {}
@@ -79,7 +84,11 @@ export class InventoryStocksController {
     @CurrentUser() actor: AuthPrincipal,
     @Query() query: InventoryStockListQueryDto,
   ): Promise<InventoryStockPage> {
-    return this.inventory.listStockLevels(requireTenantId(actor), query);
+    const tenantId = requireTenantId(actor);
+    const context = buildOrcaContext(actor, 'inventory.read', {
+      warehouseId: query.warehouseId,
+    });
+    return this.inventory.listStockLevels(tenantId, query, context);
   }
 
   @Get('summary')
@@ -88,6 +97,8 @@ export class InventoryStocksController {
     description: 'Inventory KPIs of the authenticated tenant workspace',
   })
   summary(@CurrentUser() actor: AuthPrincipal): Promise<InventoryStockSummary> {
-    return this.inventory.getStockSummary(requireTenantId(actor));
+    const tenantId = requireTenantId(actor);
+    const context = buildOrcaContext(actor, 'inventory.read');
+    return this.inventory.getStockSummary(tenantId, context);
   }
 }

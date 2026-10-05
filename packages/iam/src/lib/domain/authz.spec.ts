@@ -3,8 +3,8 @@ import {
   AUTHZ_ACTIONS,
   PLATFORM_ROLES,
   ROLE_ACTOR_SCOPES,
-  TENANT_RECONCILIATION_ROLES,
   TENANT_ROLES,
+  TENANT_STAFF_MANAGER_ROLES,
   TENANT_WORKSPACE_ADMIN_ROLES,
   WAREHOUSE_STAFF_DENIED_ACTIONS,
   decide,
@@ -331,36 +331,42 @@ describe('authz decideAnyAction / decideRoles / decidePermissions', () => {
 });
 
 describe('authz tenant capability role sets (AUTH-P2-05)', () => {
-  it('grants the workspace-logo capability to TENANT_ADMIN only', () => {
+  it('grants the workspace-logo capability to SELLER_OWNER only', () => {
     expect(
-      decideRoles(principalFor('TENANT_ADMIN'), TENANT_WORKSPACE_ADMIN_ROLES)
+      decideRoles(principalFor('SELLER_OWNER'), TENANT_WORKSPACE_ADMIN_ROLES)
         .allowed,
     ).toBe(true);
+    expect(
+      decideRoles(principalFor('TENANT_ADMIN'), TENANT_WORKSPACE_ADMIN_ROLES),
+    ).toEqual({ allowed: false, reason: 'role-not-granted' });
     expect(
       decideRoles(principalFor('DISPATCHER'), TENANT_WORKSPACE_ADMIN_ROLES),
     ).toEqual({ allowed: false, reason: 'role-not-granted' });
     expect(
-      decideRoles(principalFor('SELLER_OWNER'), TENANT_WORKSPACE_ADMIN_ROLES),
+      decideRoles(principalFor('SELLER_STAFF'), TENANT_WORKSPACE_ADMIN_ROLES),
     ).toEqual({ allowed: false, reason: 'role-not-granted' });
     expect(
       decideRoles(principalFor('ORCA_ADMIN'), TENANT_WORKSPACE_ADMIN_ROLES),
     ).toEqual({ allowed: false, reason: 'scope-mismatch' });
   });
 
-  it('grants reconciliation upload to TENANT_ADMIN or ACCOUNTANT only', () => {
-    for (const role of ['TENANT_ADMIN', 'ACCOUNTANT'] as const) {
+  it('grants staff management to SELLER_OWNER only', () => {
+    expect(
+      decideRoles(principalFor('SELLER_OWNER'), TENANT_STAFF_MANAGER_ROLES)
+        .allowed,
+    ).toBe(true);
+    for (const role of [
+      'TENANT_ADMIN',
+      'DISPATCHER',
+      'ACCOUNTANT',
+      'SELLER_STAFF',
+    ] as const) {
       expect(
-        decideRoles(principalFor(role), TENANT_RECONCILIATION_ROLES).allowed,
-      ).toBe(true);
+        decideRoles(principalFor(role), TENANT_STAFF_MANAGER_ROLES),
+      ).toEqual({ allowed: false, reason: 'role-not-granted' });
     }
     expect(
-      decideRoles(principalFor('DISPATCHER'), TENANT_RECONCILIATION_ROLES),
-    ).toEqual({ allowed: false, reason: 'role-not-granted' });
-    expect(
-      decideRoles(principalFor('SELLER_OWNER'), TENANT_RECONCILIATION_ROLES),
-    ).toEqual({ allowed: false, reason: 'role-not-granted' });
-    expect(
-      decideRoles(principalFor('ORCA_ACCOUNTANT'), TENANT_RECONCILIATION_ROLES),
+      decideRoles(principalFor('ORCA_ADMIN'), TENANT_STAFF_MANAGER_ROLES),
     ).toEqual({ allowed: false, reason: 'scope-mismatch' });
   });
 });

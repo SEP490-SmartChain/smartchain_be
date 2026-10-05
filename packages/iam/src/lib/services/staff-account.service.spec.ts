@@ -16,7 +16,7 @@ const admin: AuthPrincipal = {
   fullName: 'Tenant Admin',
   phone: '0901234567',
   avatarUrl: null,
-  roles: ['TENANT_ADMIN'],
+  roles: ['SELLER_OWNER'],
   permissions: [],
 };
 const staff: StaffAccount = {
@@ -25,7 +25,7 @@ const staff: StaffAccount = {
   email: 'staff@example.test',
   phone: '0987654321',
   avatarUrl: 'https://cdn.example.test/staff.webp',
-  roles: ['DISPATCHER'],
+  roles: ['SELLER_STAFF'],
   lastSessionAt: new Date('2026-09-10T02:00:00.000Z'),
   status: 'ACTIVE',
 };
@@ -63,8 +63,7 @@ describe('StaffAccountService', () => {
       const result = await h.service.create(admin, {
         email: 'staff@example.test',
         fullName: 'Test Staff',
-        roleCode: 'DISPATCHER',
-        permissionScopes: ['orders.view'],
+        roleCode: 'SELLER_STAFF',
       });
 
       expect(result).toEqual(staff);
@@ -73,8 +72,7 @@ describe('StaffAccountService', () => {
           tenantId: admin.tenantId,
           email: 'staff@example.test',
           fullName: 'Test Staff',
-          roleCode: 'DISPATCHER',
-          permissionScopes: ['orders.view'],
+          roleCode: 'SELLER_STAFF',
           invitedBy: admin.userId,
           createdAt: now,
         },
@@ -193,7 +191,7 @@ describe('StaffAccountService', () => {
   });
 
   describe('updateProfile', () => {
-    it('updates fullName of another staff account when actor is TENANT_ADMIN', async () => {
+    it('updates fullName of another staff account when actor is SELLER_OWNER', async () => {
       const h = harness();
       const updatedStaff = { ...staff, fullName: 'Updated Name' };
       h.repository.updateProfile.mockResolvedValue(updatedStaff);
@@ -212,7 +210,7 @@ describe('StaffAccountService', () => {
       });
     });
 
-    it('updates phone and avatarUrl when actor is TENANT_ADMIN', async () => {
+    it('updates phone and avatarUrl when actor is SELLER_OWNER', async () => {
       const h = harness();
       const updatedStaff = {
         ...staff,

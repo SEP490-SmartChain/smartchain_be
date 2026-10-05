@@ -73,20 +73,37 @@ describeIntegration('PrismaWarehouseRepository (Integration)', () => {
         ],
       });
 
-      const createdA = await repository.create({
-        tenantId: tenantAId,
-        code: `WHA-${randomUUID().slice(0, 6)}`,
-        name: 'WH A',
-        address: '123 A',
-        provinceCode: '01',
-        districtCode: '001',
-        wardCode: '00001',
-        latitude: 10.0,
-        longitude: 106.0,
-        dailyCapacity: 100,
-      });
+      const createdA = await repository.create(
+        {
+          tenantId: tenantAId,
+          code: `WHA-${randomUUID().slice(0, 6)}`,
+          name: 'WH A',
+          address: '123 A',
+          provinceCode: '01',
+          districtCode: '001',
+          wardCode: '00001',
+          latitude: 10.0,
+          longitude: 106.0,
+          dailyCapacity: 100,
+        },
+        {
+          actorScope: 'TENANT',
+          sellerUserId: randomUUID(),
+          tenantId: tenantAId,
+          action: 'warehouse.create',
+        },
+      );
 
-      const listedB = await repository.list(tenantBId, { limit: 10 });
+      const listedB = await repository.list(
+        tenantBId,
+        { limit: 10 },
+        {
+          actorScope: 'TENANT',
+          sellerUserId: randomUUID(),
+          tenantId: tenantBId,
+          action: 'warehouse.read',
+        },
+      );
       expect(listedB.items.find((w) => w.id === createdA.id)).toBeUndefined();
     });
 
@@ -115,13 +132,27 @@ describeIntegration('PrismaWarehouseRepository (Integration)', () => {
         contactName: 'Test Contact',
       };
 
-      const created = await repository.create(warehouseInfo);
+      const created = await repository.create(warehouseInfo, {
+        actorScope: 'TENANT',
+        sellerUserId: randomUUID(),
+        tenantId,
+        action: 'warehouse.create',
+      });
       expect(created.id).toBeDefined();
       expect(created.tenantId).toBe(tenantId);
       expect(created.code).toBe(warehouseInfo.code);
 
       // Verify list uses RLS / tenant isolation implicitly through repository
-      const listed = await repository.list(tenantId, { limit: 10 });
+      const listed = await repository.list(
+        tenantId,
+        { limit: 10 },
+        {
+          actorScope: 'TENANT',
+          sellerUserId: randomUUID(),
+          tenantId,
+          action: 'warehouse.read',
+        },
+      );
       expect(listed.items.length).toBeGreaterThanOrEqual(1);
       expect(listed.items.find((w) => w.id === created.id)).toBeDefined();
     });

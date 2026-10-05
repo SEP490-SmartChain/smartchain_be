@@ -26,7 +26,7 @@ const admin: AuthPrincipal = {
   fullName: 'Tenant Admin',
   phone: null,
   avatarUrl: null,
-  roles: ['TENANT_ADMIN'],
+  roles: ['SELLER_OWNER'],
   permissions: [],
 };
 const warehouseId = '00000000-0000-4000-8000-000000000030';
@@ -128,6 +128,12 @@ describe('InventoryStocksController HTTP contract', () => {
       expect(inventory.listStockLevels).toHaveBeenCalledWith(
         admin.tenantId,
         expect.objectContaining({ limit: 20, search: 'sku', warehouseId }),
+        expect.objectContaining({
+          actorScope: 'TENANT',
+          sellerUserId: admin.userId,
+          tenantId: admin.tenantId,
+          action: 'inventory.read',
+        }),
       );
     });
 
@@ -138,6 +144,12 @@ describe('InventoryStocksController HTTP contract', () => {
       expect(inventory.listStockLevels).toHaveBeenCalledWith(
         admin.tenantId,
         expect.objectContaining({ limit: 20, search: 'tee' }),
+        expect.objectContaining({
+          actorScope: 'TENANT',
+          sellerUserId: admin.userId,
+          tenantId: admin.tenantId,
+          action: 'inventory.read',
+        }),
       );
     });
 
@@ -181,7 +193,15 @@ describe('InventoryStocksController HTTP contract', () => {
         success: true,
         data: { totalSkus: 248, availableUnits: 14820 },
       });
-      expect(inventory.getStockSummary).toHaveBeenCalledWith(admin.tenantId);
+      expect(inventory.getStockSummary).toHaveBeenCalledWith(
+        admin.tenantId,
+        expect.objectContaining({
+          actorScope: 'TENANT',
+          sellerUserId: admin.userId,
+          tenantId: admin.tenantId,
+          action: 'inventory.read',
+        }),
+      );
     });
   });
 
@@ -201,8 +221,27 @@ describe('InventoryStocksController HTTP contract', () => {
       expect(inventory[handler]).not.toHaveBeenCalled();
     });
 
-    it('rejects the Accountant role with 403', async () => {
-      iam.authenticate.mockResolvedValue({ ...admin, roles: ['ACCOUNTANT'] });
+    it('allows the SELLER_STAFF role with 200', async () => {
+      iam.authenticate.mockResolvedValue({
+        ...admin,
+        roles: ['SELLER_STAFF'],
+      });
+
+      const response = await get(path);
+
+      expect(response.status).toBe(200);
+      expect(inventory[handler]).toHaveBeenCalledTimes(1);
+      expect(inventory[handler].mock.calls[0]?.[0]).toBe(admin.tenantId);
+    });
+
+    it.each([
+      ['legacy TENANT_ADMIN', ['TENANT_ADMIN']],
+      ['legacy DISPATCHER', ['DISPATCHER']],
+      ['legacy ACCOUNTANT', ['ACCOUNTANT']],
+      ['platform ORCA_ADMIN', ['ORCA_ADMIN']],
+      ['mixed scope roles', ['SELLER_OWNER', 'ORCA_ADMIN']],
+    ])('rejects %s with 403', async (_label, roles) => {
+      iam.authenticate.mockResolvedValue({ ...admin, roles });
 
       const response = await get(path);
       const body = await response.json();
@@ -227,16 +266,6 @@ describe('InventoryStocksController HTTP contract', () => {
         error: { code: 'AUTH.FORBIDDEN', statusCode: 403 },
       });
       expect(inventory[handler]).not.toHaveBeenCalled();
-    });
-
-    it('allows the Dispatcher role', async () => {
-      iam.authenticate.mockResolvedValue({ ...admin, roles: ['DISPATCHER'] });
-
-      const response = await get(path);
-
-      expect(response.status).toBe(200);
-      expect(inventory[handler]).toHaveBeenCalledTimes(1);
-      expect(inventory[handler].mock.calls[0]?.[0]).toBe(admin.tenantId);
     });
   });
 

@@ -67,10 +67,11 @@ export class CreateWarehouseDto {
   @MaxLength(20, { message: i18nMessage('validation.maxLength', { max: 20 }) })
   provinceCode!: string;
 
-  @ApiProperty({ maxLength: 20 })
+  @ApiPropertyOptional({ maxLength: 20 })
+  @IsOptional()
   @IsString({ message: i18nMessage('validation.string') })
   @MaxLength(20, { message: i18nMessage('validation.maxLength', { max: 20 }) })
-  districtCode!: string;
+  districtCode?: string | null;
 
   @ApiProperty({ maxLength: 20 })
   @IsString({ message: i18nMessage('validation.string') })

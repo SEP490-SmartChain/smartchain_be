@@ -25,6 +25,7 @@ describe('TenantManagementRepository', () => {
       updateMany: jest.Mock;
     };
     withTenant: jest.Mock;
+    withOrcaContext: jest.Mock;
     $transaction: jest.Mock;
   };
 
@@ -128,6 +129,7 @@ describe('TenantManagementRepository', () => {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       withTenant: jest.fn(async (_tenantId, callback) => callback(mockTx)),
+      withOrcaContext: jest.fn(async (_ctx, callback) => callback(mockTx)),
       $transaction: jest.fn(async (callback) => callback(mockTx)),
     };
 

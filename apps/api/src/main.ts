@@ -6,6 +6,11 @@
 // reflect-metadata must load before any decorated class so Nest can read
 // the metadata emitted by emitDecoratorMetadata (DI + route reflection).
 import 'reflect-metadata';
+
+// Process boundary: api process must NEVER load or use WORKER_DATABASE_URL
+process.env['ORCA_PROCESS_TYPE'] = 'api';
+delete process.env['WORKER_DATABASE_URL'];
+
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';

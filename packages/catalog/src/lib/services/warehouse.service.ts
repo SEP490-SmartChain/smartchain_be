@@ -1,5 +1,13 @@
 import { Injectable } from '@nestjs/common';
-import type { Warehouse, WarehousePage } from '../domain/warehouse.types';
+import type { OrcaRlsContext } from '@smartchain/db';
+
+import type {
+  CreateWarehouseCommand,
+  SetWarehouseStatusCommand,
+  UpdateWarehouseCommand,
+  Warehouse,
+  WarehousePage,
+} from '../domain/warehouse.types';
 import { warehouseNotFound } from '../domain/warehouse.errors';
 import { WarehouseRepository } from '../repositories/warehouse.repository';
 import type {
@@ -13,37 +21,47 @@ import type {
 export class WarehouseService {
   constructor(private readonly repository: WarehouseRepository) {}
 
-  async create(tenantId: string, dto: CreateWarehouseDto): Promise<Warehouse> {
-    return this.repository.create({ tenantId, ...dto });
+  async create(
+    tenantId: string | null,
+    dto: CreateWarehouseDto,
+    context: OrcaRlsContext,
+  ): Promise<Warehouse> {
+    const cmd: CreateWarehouseCommand = { tenantId, ...dto };
+    return this.repository.create(cmd, context);
   }
 
   async list(
     tenantId: string,
     query: WarehouseListQueryDto,
+    context: OrcaRlsContext,
   ): Promise<WarehousePage> {
-    return this.repository.list(tenantId, query);
+    return this.repository.list(tenantId, query, context);
   }
 
   async update(
-    tenantId: string,
+    tenantId: string | null,
     id: string,
     dto: UpdateWarehouseDto,
+    context: OrcaRlsContext,
   ): Promise<Warehouse> {
-    const result = await this.repository.update({ tenantId, id, ...dto });
+    const cmd: UpdateWarehouseCommand = { tenantId, id, ...dto };
+    const result = await this.repository.update(cmd, context);
     if (!result) throw warehouseNotFound();
     return result;
   }
 
   async setStatus(
-    tenantId: string,
+    tenantId: string | null,
     id: string,
     dto: SetWarehouseStatusDto,
+    context: OrcaRlsContext,
   ): Promise<Warehouse> {
-    const result = await this.repository.setStatus({
+    const cmd: SetWarehouseStatusCommand = {
       tenantId,
       id,
       status: dto.status,
-    });
+    };
+    const result = await this.repository.setStatus(cmd, context);
     if (!result) throw warehouseNotFound();
     return result;
   }

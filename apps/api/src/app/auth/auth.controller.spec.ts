@@ -44,7 +44,7 @@ const user: AuthPrincipal = {
   fullName: 'Staff',
   phone: '0901234567',
   avatarUrl: 'https://cdn.example.test/avatar.webp',
-  roles: ['DISPATCHER'],
+  roles: ['SELLER_STAFF'],
   permissions: [],
 };
 
@@ -141,6 +141,30 @@ describe('AuthController HTTP contract', () => {
     expect(iam.login).toHaveBeenCalledWith(
       expect.objectContaining({ email: 'staff@example.test' }),
     );
+  });
+  it('returns only allowlisted user fields when the session user carries a password hash', async () => {
+    iam.login.mockResolvedValue({
+      user: { ...user, passwordHash: '$argon2id$v=19$leak' },
+      accessToken: 'access-token',
+      refreshToken: 'secret-refresh-token',
+      expiresIn: 900,
+      expiresAt: new Date('2030-01-01'),
+      rememberSession: true,
+    });
+
+    const response = await post('login', {
+      email: 'staff@example.test',
+      password: 'TestOnly!42',
+    });
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      data: { user: { userId: user.userId, email: user.email } },
+    });
+    expect(body).not.toHaveProperty('data.user.passwordHash');
+    expect(body).not.toHaveProperty('data.user.sessionId');
+    expect(JSON.stringify(body)).not.toContain('argon2id');
   });
   it('returns 400 and does not call login when input is malformed or tries to supply a tenant', async () => {
     const response = await post('login', {

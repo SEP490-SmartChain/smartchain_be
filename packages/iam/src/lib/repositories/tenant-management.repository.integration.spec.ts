@@ -93,10 +93,10 @@ describeIntegration(
         },
       });
 
-      // Upsert TENANT_ADMIN role and assign to admin user
+      // Upsert SELLER_OWNER role and assign to admin user
       const adminRole = await ownerDb.role.upsert({
-        where: { code: 'TENANT_ADMIN' },
-        create: { code: 'TENANT_ADMIN', name: 'Tenant Administrator' },
+        where: { code: 'SELLER_OWNER' },
+        create: { code: 'SELLER_OWNER', name: 'Seller Owner' },
         update: {},
       });
 

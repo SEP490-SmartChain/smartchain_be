@@ -29,7 +29,7 @@ const user: AuthPrincipal = {
   fullName: 'Test Dispatcher',
   phone: null,
   avatarUrl: null,
-  roles: ['DISPATCHER'],
+  roles: ['SELLER_STAFF'],
   permissions: [],
 };
 
@@ -140,8 +140,8 @@ describe('UploadsController HTTP contract', () => {
     expect(uploads.createUploadUrl).not.toHaveBeenCalled();
   });
 
-  it('authorizes workspace-logo uploads for TENANT_ADMIN only', async () => {
-    authenticateAs(['TENANT_ADMIN']);
+  it('authorizes workspace-logo uploads for SELLER_OWNER only', async () => {
+    authenticateAs(['SELLER_OWNER']);
 
     const allowed = await fetch(`${baseUrl}/v1/uploads/presign`, {
       method: 'POST',
@@ -152,7 +152,12 @@ describe('UploadsController HTTP contract', () => {
     expect(allowed.status).toBe(200);
     expect(uploads.createUploadUrl).toHaveBeenCalledTimes(1);
 
-    for (const roles of [['DISPATCHER'], ['ACCOUNTANT']] as const) {
+    for (const roles of [
+      ['SELLER_STAFF'],
+      ['TENANT_ADMIN'],
+      ['DISPATCHER'],
+      ['ACCOUNTANT'],
+    ] as const) {
       jest.resetAllMocks();
       authenticateAs(roles);
 
@@ -170,37 +175,30 @@ describe('UploadsController HTTP contract', () => {
     }
   });
 
-  it('authorizes reconciliation uploads for TENANT_ADMIN or ACCOUNTANT only', async () => {
-    for (const roles of [['TENANT_ADMIN'], ['ACCOUNTANT']] as const) {
+  it('keeps reconciliation uploads closed for every tenant role until an action is approved', async () => {
+    for (const roles of [
+      ['SELLER_OWNER'],
+      ['SELLER_STAFF'],
+      ['TENANT_ADMIN'],
+      ['DISPATCHER'],
+      ['ACCOUNTANT'],
+    ] as const) {
       jest.resetAllMocks();
       authenticateAs(roles);
-      uploads.createUploadUrl.mockResolvedValue({ method: 'PUT' });
 
-      const allowed = await fetch(`${baseUrl}/v1/uploads/presign`, {
+      const denied = await fetch(`${baseUrl}/v1/uploads/presign`, {
         method: 'POST',
         headers: { ...authorization, 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...requestBody, purpose: 'RECONCILIATION' }),
       });
 
-      expect(allowed.status).toBe(200);
-      expect(uploads.createUploadUrl).toHaveBeenCalledTimes(1);
+      expect(denied.status).toBe(403);
+      expect(await denied.json()).toMatchObject({
+        success: false,
+        error: { code: 'UPLOAD.PURPOSE_FORBIDDEN', statusCode: 403 },
+      });
+      expect(uploads.createUploadUrl).not.toHaveBeenCalled();
     }
-
-    jest.resetAllMocks();
-    authenticateAs(['DISPATCHER']);
-
-    const denied = await fetch(`${baseUrl}/v1/uploads/presign`, {
-      method: 'POST',
-      headers: { ...authorization, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...requestBody, purpose: 'RECONCILIATION' }),
-    });
-
-    expect(denied.status).toBe(403);
-    expect(await denied.json()).toMatchObject({
-      success: false,
-      error: { code: 'UPLOAD.PURPOSE_FORBIDDEN', statusCode: 403 },
-    });
-    expect(uploads.createUploadUrl).not.toHaveBeenCalled();
   });
 
   it('denies a platform principal the tenant upload purposes', async () => {
@@ -304,8 +302,8 @@ describe('UploadsController HTTP contract', () => {
     });
   });
 
-  it('signs a workspace logo read for TENANT_ADMIN and rejects other roles', async () => {
-    authenticateAs(['TENANT_ADMIN']);
+  it('signs a workspace logo read for SELLER_OWNER and rejects other roles', async () => {
+    authenticateAs(['SELLER_OWNER']);
     const objectKey = `tenants/${user.tenantId}/workspace/logo/logo.webp`;
 
     const response = await fetch(`${baseUrl}/v1/uploads/workspace-logo-url`, {
@@ -324,21 +322,28 @@ describe('UploadsController HTTP contract', () => {
       objectKey,
     });
 
-    jest.resetAllMocks();
-    authenticateAs(['ACCOUNTANT']);
+    for (const roles of [
+      ['SELLER_STAFF'],
+      ['TENANT_ADMIN'],
+      ['DISPATCHER'],
+      ['ACCOUNTANT'],
+    ] as const) {
+      jest.resetAllMocks();
+      authenticateAs(roles);
 
-    const denied = await fetch(`${baseUrl}/v1/uploads/workspace-logo-url`, {
-      method: 'POST',
-      headers: { ...authorization, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ objectKey }),
-    });
+      const denied = await fetch(`${baseUrl}/v1/uploads/workspace-logo-url`, {
+        method: 'POST',
+        headers: { ...authorization, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ objectKey }),
+      });
 
-    expect(denied.status).toBe(403);
-    expect(await denied.json()).toMatchObject({
-      success: false,
-      error: { code: 'UPLOAD.PURPOSE_FORBIDDEN', statusCode: 403 },
-    });
-    expect(uploads.createWorkspaceLogoDownloadUrl).not.toHaveBeenCalled();
+      expect(denied.status).toBe(403);
+      expect(await denied.json()).toMatchObject({
+        success: false,
+        error: { code: 'UPLOAD.PURPOSE_FORBIDDEN', statusCode: 403 },
+      });
+      expect(uploads.createWorkspaceLogoDownloadUrl).not.toHaveBeenCalled();
+    }
   });
 
   it('rejects an empty workspace logo object key before calling the service', async () => {

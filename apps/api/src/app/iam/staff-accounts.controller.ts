@@ -93,9 +93,9 @@ class ParseUserIdOrMePipe implements PipeTransform<string, Promise<string>> {
 
 @ApiTags('identity-access')
 @ApiBearerAuth()
-@RequireRoles('TENANT_ADMIN')
+@RequireRoles('SELLER_OWNER')
 @ApiErrorEnvelope(401, 'Authentication is required')
-@ApiErrorEnvelope(403, 'Tenant Admin access is required')
+@ApiErrorEnvelope(403, 'Seller Owner access is required')
 @Controller('v1/iam/users')
 export class StaffAccountsController {
   constructor(private readonly staffAccounts: StaffAccountService) {}
@@ -134,7 +134,7 @@ export class StaffAccountsController {
     description: 'Locks or unlocks a staff account',
   })
   @ApiErrorEnvelope(404, 'Staff account does not exist in this workspace')
-  @ApiErrorEnvelope(422, 'Tenant Admin cannot lock their own account')
+  @ApiErrorEnvelope(422, 'Seller Owner cannot lock their own account')
   @ApiErrorEnvelope(400, 'Invalid user ID or account status')
   changeStatus(
     @CurrentUser() actor: AuthPrincipal,
@@ -145,7 +145,7 @@ export class StaffAccountsController {
   }
 
   @Patch(':userId')
-  @RequireRoles('TENANT_ADMIN', 'DISPATCHER', 'ACCOUNTANT')
+  @RequireRoles('SELLER_OWNER', 'SELLER_STAFF')
   @HttpCode(200)
   @ApiOperation({
     summary: 'Update staff profile information (fullName, phone, avatarUrl)',
@@ -158,7 +158,7 @@ export class StaffAccountsController {
     description: 'Staff profile updated successfully',
   })
   @ApiErrorEnvelope(400, 'Invalid user ID or request payload')
-  @ApiErrorEnvelope(403, 'Non-admin cannot edit another staff member profile')
+  @ApiErrorEnvelope(403, 'Non-owner cannot edit another staff member profile')
   @ApiErrorEnvelope(404, 'Staff account does not exist in this workspace')
   updateProfile(
     @CurrentUser() actor: AuthPrincipal,

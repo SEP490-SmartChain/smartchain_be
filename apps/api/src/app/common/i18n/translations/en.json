@@ -112,7 +112,6 @@
     "staffEmailAlreadyExists": "This email already exists in this workspace.",
     "staffQuotaExceeded": "Maximum number of staff accounts (50) reached for this workspace.",
     "invitationInvalid": "Invitation token is invalid, expired, or already used.",
-    "permissionNotInAllowlist": "One or more permission scopes are not allowed for this role.",
     "workspaceLogoInvalid": "The workspace logo must be an uploaded logo belonging to this workspace.",
     "workspaceNotFound": "Workspace was not found.",
     "avatarReferenceInvalid": "Avatar must be an HTTPS URL or an avatar uploaded for this user."

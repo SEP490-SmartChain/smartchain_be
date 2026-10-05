@@ -221,7 +221,7 @@ export class TenantManagementRepository {
                 deletedAt: null,
                 roles: {
                   some: {
-                    role: { code: 'TENANT_ADMIN' },
+                    role: { code: 'SELLER_OWNER' },
                   },
                 },
               },
@@ -370,7 +370,7 @@ export class TenantManagementRepository {
             roles: {
               some: {
                 role: {
-                  code: 'TENANT_ADMIN',
+                  code: 'SELLER_OWNER',
                 },
               },
             },
@@ -522,112 +522,122 @@ export class TenantManagementRepository {
     const expectedOldStatus: TenantStatus =
       status === 'SUSPENDED' ? 'ACTIVE' : 'SUSPENDED';
 
-    const transactionResult = await this.prisma.withTenant(id, async (tx) => {
-      // 1. Acquire exclusive row lock to eliminate race conditions
-      const lockedRows = await tx.$queryRaw<
-        Array<{ id: string; status: string }>
-      >`
+    const transactionResult = await this.prisma.withOrcaContext(
+      {
+        actorScope: 'PLATFORM',
+        platformUserId: actor.id,
+        tenantId: id,
+        action: 'seller_status.update',
+      },
+      async (tx) => {
+        // 1. Acquire exclusive row lock to eliminate race conditions
+        const lockedRows = await tx.$queryRaw<
+          Array<{ id: string; status: string }>
+        >`
         SELECT id, status FROM tenants
         WHERE id = ${id}::uuid AND deleted_at IS NULL
         FOR UPDATE
       `;
 
-      if (!lockedRows || lockedRows.length === 0) {
-        throw tenantNotFound(id);
-      }
-
-      const currentStatus = lockedRows[0]?.status;
-
-      if (currentStatus === status) {
-        throw invalidTenantStatusTransition(currentStatus, status);
-      }
-
-      // 2. Perform conditional atomic update on tenant record columns per Report 3 (p. 122)
-      const now = new Date(nowIso);
-      if (status === 'SUSPENDED') {
-        const updateResult = await tx.tenant.updateMany({
-          where: { id, status: expectedOldStatus, deletedAt: null },
-          data: {
-            status: 'SUSPENDED',
-            suspendedAt: now,
-            suspendedBy: actor.email,
-            suspensionReason: reason,
-            suspensionInternalNote: internalNote ?? null,
-            unsuspendedAt: null,
-            unsuspendedBy: null,
-            restorationReason: null,
-          },
-        });
-
-        if (updateResult.count === 0) {
-          throw invalidTenantStatusTransition(
-            currentStatus ?? 'UNKNOWN',
-            status,
-          );
+        if (!lockedRows || lockedRows.length === 0) {
+          throw tenantNotFound(id);
         }
 
-        // Revoke active refresh sessions
-        await tx.refreshToken.updateMany({
-          where: { tenantId: id, revokedAt: null },
-          data: { revokedAt: now },
-        });
-      } else if (status === 'ACTIVE') {
-        const updateResult = await tx.tenant.updateMany({
-          where: { id, status: expectedOldStatus, deletedAt: null },
-          data: {
-            status: 'ACTIVE',
-            unsuspendedAt: now,
-            unsuspendedBy: actor.email,
-            restorationReason: reason,
-            suspendedAt: null,
-            suspendedBy: null,
-            suspensionReason: null,
-            suspensionInternalNote: null,
-          },
-        });
+        const currentStatus = lockedRows[0]?.status;
 
-        if (updateResult.count === 0) {
-          throw invalidTenantStatusTransition(
-            currentStatus ?? 'UNKNOWN',
-            status,
-          );
+        if (currentStatus === status) {
+          throw invalidTenantStatusTransition(currentStatus, status);
         }
-      }
 
-      // 3. Record transactional outbox event
-      const outboxPayload: TenantStatusChangedEventV1 = {
-        version: TENANT_STATUS_CHANGED_EVENT_VERSION,
-        tenantId: id,
-        beforeStatus: currentStatus ?? 'UNKNOWN',
-        afterStatus: status,
-        actorUserId: actor.id,
-        actorEmail: actor.email,
-        reason: status === 'SUSPENDED' ? reason : undefined,
-        internalNote:
-          status === 'SUSPENDED' ? (internalNote ?? null) : undefined,
-        restorationReason: status === 'ACTIVE' ? reason : undefined,
-        requestId: context?.requestId,
-        ip: context?.ip,
-        timestamp: nowIso,
-      };
+        // 2. Perform conditional atomic update on tenant record columns per Report 3 (p. 122)
+        const now = new Date(nowIso);
+        if (status === 'SUSPENDED') {
+          const updateResult = await tx.tenant.updateMany({
+            where: { id, status: expectedOldStatus, deletedAt: null },
+            data: {
+              status: 'SUSPENDED',
+              suspendedAt: now,
+              suspendedBy: actor.email,
+              suspensionReason: reason,
+              suspensionInternalNote: internalNote ?? null,
+              unsuspendedAt: null,
+              unsuspendedBy: null,
+              restorationReason: null,
+            },
+          });
 
-      const createdOutbox = await tx.outboxEvent.create({
-        data: {
+          if (updateResult.count === 0) {
+            throw invalidTenantStatusTransition(
+              currentStatus ?? 'UNKNOWN',
+              status,
+            );
+          }
+
+          // Revoke active refresh sessions
+          await tx.refreshToken.updateMany({
+            where: { tenantId: id, revokedAt: null },
+            data: { revokedAt: now },
+          });
+        } else if (status === 'ACTIVE') {
+          const updateResult = await tx.tenant.updateMany({
+            where: { id, status: expectedOldStatus, deletedAt: null },
+            data: {
+              status: 'ACTIVE',
+              unsuspendedAt: now,
+              unsuspendedBy: actor.email,
+              restorationReason: reason,
+              suspendedAt: null,
+              suspendedBy: null,
+              suspensionReason: null,
+              suspensionInternalNote: null,
+            },
+          });
+
+          if (updateResult.count === 0) {
+            throw invalidTenantStatusTransition(
+              currentStatus ?? 'UNKNOWN',
+              status,
+            );
+          }
+        }
+
+        // 3. Record transactional outbox event
+        const outboxPayload: TenantStatusChangedEventV1 = {
+          version: TENANT_STATUS_CHANGED_EVENT_VERSION,
           tenantId: id,
-          aggregateType: 'tenant',
-          aggregateId: id,
-          type:
-            status === 'SUSPENDED' ? 'tenant.suspended' : 'tenant.unsuspended',
-          payload: outboxPayload as unknown as Prisma.InputJsonValue,
-          status: 'PENDING',
-        },
-      });
+          beforeStatus: currentStatus ?? 'UNKNOWN',
+          afterStatus: status,
+          actorUserId: actor.id,
+          actorEmail: actor.email,
+          reason: status === 'SUSPENDED' ? reason : undefined,
+          internalNote:
+            status === 'SUSPENDED' ? (internalNote ?? null) : undefined,
+          restorationReason: status === 'ACTIVE' ? reason : undefined,
+          requestId: context?.requestId,
+          ip: context?.ip,
+          timestamp: nowIso,
+        };
 
-      return {
-        oldStatus: currentStatus ?? expectedOldStatus,
-        outboxEventId: createdOutbox.id,
-      };
-    });
+        const createdOutbox = await tx.outboxEvent.create({
+          data: {
+            tenantId: id,
+            aggregateType: 'tenant',
+            aggregateId: id,
+            type:
+              status === 'SUSPENDED'
+                ? 'tenant.suspended'
+                : 'tenant.unsuspended',
+            payload: outboxPayload as unknown as Prisma.InputJsonValue,
+            status: 'PENDING',
+          },
+        });
+
+        return {
+          oldStatus: currentStatus ?? expectedOldStatus,
+          outboxEventId: createdOutbox.id,
+        };
+      },
+    );
 
     // 4. Invalidate / block cache & API ingest with Redis retry (3 attempts)
     // Report 3 (p. 123): When Redis fails after 3 retries, log critical but DB suspension remains effective.

@@ -10,10 +10,10 @@ const principal: AuthPrincipal = {
   sessionId: '00000000-0000-4000-8000-000000000003',
   actorScope: 'TENANT',
   email: 'admin@example.test',
-  fullName: 'Tenant Admin',
+  fullName: 'Seller Owner',
   phone: null,
   avatarUrl: null,
-  roles: ['TENANT_ADMIN'],
+  roles: ['SELLER_OWNER'],
   permissions: [],
 };
 
