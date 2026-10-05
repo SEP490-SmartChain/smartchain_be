@@ -50,6 +50,7 @@ export class PrismaWarehouseRepository extends WarehouseRepository {
       const record = await tx.warehouse.create({
         data: {
           tenantId: command.tenantId,
+          ownershipScope: command.tenantId ? 'LEGACY_TENANT' : 'PLATFORM',
           code: command.code,
           name: command.name,
           address: command.address,

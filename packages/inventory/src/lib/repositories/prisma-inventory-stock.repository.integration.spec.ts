@@ -72,6 +72,7 @@ describeIntegration(
       return {
         id,
         tenantId,
+        ownershipScope: 'LEGACY_TENANT' as const,
         code,
         name: `${code} Warehouse`,
         address: '1 Test Street',
@@ -114,7 +115,15 @@ describeIntegration(
       onHandQty: number,
       reservedQty: number,
     ) {
-      return { id, tenantId, warehouseId, productId, onHandQty, reservedQty };
+      return {
+        id,
+        tenantId,
+        warehouseId,
+        productId,
+        positionKind: 'LEGACY_UNMAPPED' as const,
+        onHandQty,
+        reservedQty,
+      };
     }
 
     beforeAll(async () => {

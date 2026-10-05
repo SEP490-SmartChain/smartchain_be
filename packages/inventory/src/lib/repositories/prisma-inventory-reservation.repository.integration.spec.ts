@@ -120,6 +120,7 @@ describeIntegration(
         data: {
           id: warehouseId,
           tenantId,
+          ownershipScope: 'LEGACY_TENANT',
           code: warehouseCode,
           name: `${warehouseCode} Warehouse`,
           address: '1 Test Street',
@@ -187,6 +188,7 @@ describeIntegration(
             tenantId,
             warehouseId,
             productId,
+            positionKind: 'LEGACY_UNMAPPED',
             onHandQty: line.onHandQty,
             reservedQty: line.reservedQty,
           },
