@@ -115,114 +115,126 @@ describeIntegration(
       const orderId = randomUUID();
       const orderCode = `DH-${suffix}`;
       const fulfillmentOrderId = randomUUID();
+      const testSellerUserId = randomUUID();
 
-      await ownerDb.warehouse.create({
-        data: {
-          id: warehouseId,
-          tenantId,
-          ownershipScope: 'LEGACY_TENANT',
-          code: warehouseCode,
-          name: `${warehouseCode} Warehouse`,
-          address: '1 Test Street',
-          provinceCode: '01',
-          districtCode: '001',
-          wardCode: '00001',
-          latitude: 21.0,
-          longitude: 105.8,
-          dailyCapacity: 100,
-        },
-      });
-      await ownerDb.order.create({
-        data: {
-          id: orderId,
-          tenantId,
-          externalOrderCode: orderCode,
-          sourceChannel: 'API',
-          recipientName: 'Test Recipient',
-          recipientPhone: '0900000000',
-          recipientAddress: '2 Test Street',
-          toProvinceCode: '01',
-          toDistrictCode: '001',
-          toWardCode: '00001',
-          declaredValue: '100000.00',
-          codAmount: '0.00',
-          totalAmount: '100000.00',
-          shippingFeePayer: ShippingFeePayer.SENDER,
-          customerShippingFee: '0.00',
-        },
-      });
-      await ownerDb.fulfillmentOrder.create({
-        data: {
-          id: fulfillmentOrderId,
-          tenantId,
-          parentOrderId: orderId,
-          warehouseId,
-          sequenceNo: 1,
-          codAmount: '0.00',
-          chargeableWeightG: 500,
-          status: FulfillmentOrderStatus.STOCK_RESERVED,
-        },
-      });
+      return ownerDb.$transaction(async (tx) => {
+        // Set TENANT RLS context for fixture creation (product, order, fulfillment, inventory, reservation)
+        await tx.$queryRaw`SELECT
+          set_config('app.actor_scope', 'TENANT', true),
+          set_config('app.seller_user', ${testSellerUserId}, true),
+          set_config('app.platform_user', '', true),
+          set_config('app.current_tenant', ${tenantId}, true),
+          set_config('app.warehouse', '', true),
+          set_config('app.orca_action', 'inventory.create', true)`;
 
-      const arrangedLines: ArrangedLine[] = [];
-      for (const [index, line] of lines.entries()) {
-        const productId = randomUUID();
-        const sku = `SKU-${suffix}-${index}`;
-        const stockId = randomUUID();
-        await ownerDb.product.create({
+        await tx.warehouse.create({
           data: {
-            id: productId,
+            id: warehouseId,
             tenantId,
-            sku,
-            name: `Product ${suffix} ${index}`,
-            weightG: 500,
-            lengthCm: '10.00',
-            widthCm: '5.00',
-            heightCm: '3.00',
+            ownershipScope: 'LEGACY_TENANT',
+            code: warehouseCode,
+            name: `${warehouseCode} Warehouse`,
+            address: '1 Test Street',
+            provinceCode: '01',
+            districtCode: '001',
+            wardCode: '00001',
+            latitude: 21.0,
+            longitude: 105.8,
+            dailyCapacity: 100,
+          },
+        });
+        await tx.order.create({
+          data: {
+            id: orderId,
+            tenantId,
+            externalOrderCode: orderCode,
+            sourceChannel: 'API',
+            recipientName: 'Test Recipient',
+            recipientPhone: '0900000000',
+            recipientAddress: '2 Test Street',
+            toProvinceCode: '01',
+            toDistrictCode: '001',
+            toWardCode: '00001',
             declaredValue: '100000.00',
+            codAmount: '0.00',
+            totalAmount: '100000.00',
+            shippingFeePayer: ShippingFeePayer.SENDER,
+            customerShippingFee: '0.00',
           },
         });
-        await ownerDb.inventoryStock.create({
+        await tx.fulfillmentOrder.create({
           data: {
-            id: stockId,
+            id: fulfillmentOrderId,
             tenantId,
+            parentOrderId: orderId,
             warehouseId,
-            productId,
-            positionKind: 'LEGACY_UNMAPPED',
-            onHandQty: line.onHandQty,
-            reservedQty: line.reservedQty,
+            sequenceNo: 1,
+            codAmount: '0.00',
+            chargeableWeightG: 500,
+            status: FulfillmentOrderStatus.STOCK_RESERVED,
           },
         });
-        const reservationIds: string[] = [];
-        for (const reservation of line.reservations) {
-          const id = randomUUID();
-          await ownerDb.inventoryReservation.create({
+
+        const arrangedLines: ArrangedLine[] = [];
+        for (const [index, line] of lines.entries()) {
+          const productId = randomUUID();
+          const sku = `SKU-${suffix}-${index}`;
+          const stockId = randomUUID();
+          await tx.product.create({
             data: {
-              id,
+              id: productId,
               tenantId,
-              fulfillmentOrderId,
-              productId,
-              warehouseId,
-              qty: reservation.qty,
-              status: reservation.status ?? InventoryReservationStatus.ACTIVE,
-              expiresAt: new Date(
-                now.getTime() +
-                  (reservation.expiresInMinutes ?? 30) * MINUTE_MS,
-              ),
+              sku,
+              name: `Product ${suffix} ${index}`,
+              weightG: 500,
+              lengthCm: '10.00',
+              widthCm: '5.00',
+              heightCm: '3.00',
+              declaredValue: '100000.00',
             },
           });
-          reservationIds.push(id);
+          await tx.inventoryStock.create({
+            data: {
+              id: stockId,
+              tenantId,
+              warehouseId,
+              productId,
+              positionKind: 'LEGACY_UNMAPPED',
+              onHandQty: line.onHandQty,
+              reservedQty: line.reservedQty,
+            },
+          });
+          const reservationIds: string[] = [];
+          for (const reservation of line.reservations) {
+            const id = randomUUID();
+            await tx.inventoryReservation.create({
+              data: {
+                id,
+                tenantId,
+                fulfillmentOrderId,
+                productId,
+                warehouseId,
+                qty: reservation.qty,
+                status: reservation.status ?? InventoryReservationStatus.ACTIVE,
+                expiresAt: new Date(
+                  now.getTime() +
+                    (reservation.expiresInMinutes ?? 30) * MINUTE_MS,
+                ),
+              },
+            });
+            reservationIds.push(id);
+          }
+          arrangedLines.push({ productId, sku, stockId, reservationIds });
         }
-        arrangedLines.push({ productId, sku, stockId, reservationIds });
-      }
 
-      return {
-        warehouseId,
-        warehouseCode,
-        orderCode,
-        fulfillmentOrderId,
-        lines: arrangedLines,
-      };
+        return {
+          warehouseId,
+          warehouseCode,
+          orderCode,
+          fulfillmentOrderId,
+          lines: arrangedLines,
+        };
+      });
     }
 
     function command(
@@ -278,13 +290,22 @@ describeIntegration(
       });
       repository = new PrismaInventoryReservationRepository(appDb);
 
-      await ownerDb.tenant.createMany({
-        data: tenantIds.map((id, index) => ({
-          id,
-          name: `Reservation Tenant ${index}`,
-          slug: `reservation-${id}`,
-          status: TenantStatus.ACTIVE,
-        })),
+      // Create tenants with RLS context bypass for test fixture setup
+      await ownerDb.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT set_config('app.actor_scope', 'PLATFORM', true),
+          set_config('app.platform_user', 'test-admin', true),
+          set_config('app.seller_user', '', true),
+          set_config('app.current_tenant', '', true),
+          set_config('app.orca_action', 'seller_status.create', true)`;
+
+        await tx.tenant.createMany({
+          data: tenantIds.map((id, index) => ({
+            id,
+            name: `Reservation Tenant ${index}`,
+            slug: `reservation-${id}`,
+            status: TenantStatus.ACTIVE,
+          })),
+        });
       });
     });
 

@@ -137,65 +137,105 @@ describeIntegration(
       });
       repository = new PrismaInventoryStockRepository(appDb);
 
-      await ownerDb.tenant.createMany({
-        data: tenantIds.map((id, index) => ({
-          id,
-          name: `Inventory Tenant ${index}`,
-          slug: `inventory-${id}`,
-          status: TenantStatus.ACTIVE,
-        })),
-      });
-      await ownerDb.warehouse.createMany({
-        data: [
-          warehouse(hanoiId, tenantAId, 'HN-01'),
-          warehouse(saigonId, tenantAId, 'HCM-01'),
-          warehouse(danangInactiveId, tenantAId, 'DN-01', {
-            status: WarehouseStatus.INACTIVE,
-          }),
-          warehouse(deletedWarehouseId, tenantAId, 'OLD-01', {
-            deletedAt: new Date('2026-09-01T00:00:00.000Z'),
-          }),
-          warehouse(betaWarehouseId, tenantBId, 'BETA-01'),
-        ],
-      });
-      await ownerDb.product.createMany({
-        data: [
-          product(teeId, tenantAId, 'ALPHA-TEE', 'Alpha Cotton Tee 100%'),
-          product(mugId, tenantAId, 'ALPHA-MUG', 'Alpha Ceramic Mug'),
-          product(inactiveProductId, tenantAId, 'ALPHA-OLD', 'Alpha Retired', {
-            isActive: false,
-          }),
-          product(deletedProductId, tenantAId, 'ALPHA-GONE', 'Alpha Deleted', {
-            deletedAt: new Date('2026-09-01T00:00:00.000Z'),
-          }),
-          product(betaProductId, tenantBId, 'BETA-SKU', 'Beta Product'),
-        ],
-      });
-      await ownerDb.inventoryStock.createMany({
-        data: [
-          stock(teeHanoiId, tenantAId, hanoiId, teeId, 10, 2),
-          stock(mugHanoiId, tenantAId, hanoiId, mugId, 5, 0),
-          stock(teeSaigonId, tenantAId, saigonId, teeId, 7, 3),
-          stock(mugDanangId, tenantAId, danangInactiveId, mugId, 20, 0),
-          stock(inactiveSaigonId, tenantAId, saigonId, inactiveProductId, 6, 1),
-          stock(
-            deletedProductStockId,
-            tenantAId,
-            hanoiId,
-            deletedProductId,
-            9,
-            0,
-          ),
-          stock(
-            deletedWarehouseStockId,
-            tenantAId,
-            deletedWarehouseId,
-            teeId,
-            11,
-            0,
-          ),
-          stock(betaStockId, tenantBId, betaWarehouseId, betaProductId, 50, 0),
-        ],
+      await ownerDb.$transaction(async (tx) => {
+        // Set RLS context for fixture creation
+        await tx.$queryRaw`SELECT
+          set_config('app.actor_scope', 'PLATFORM', true),
+          set_config('app.platform_user', 'test-admin', true),
+          set_config('app.seller_user', '', true),
+          set_config('app.current_tenant', '', true),
+          set_config('app.orca_action', 'seller_status.create', true)`;
+
+        await tx.tenant.createMany({
+          data: tenantIds.map((id, index) => ({
+            id,
+            name: `Inventory Tenant ${index}`,
+            slug: `inventory-${id}`,
+            status: TenantStatus.ACTIVE,
+          })),
+        });
+
+        await tx.$queryRaw`SELECT
+          set_config('app.orca_action', 'inventory.create', true)`;
+
+        await tx.warehouse.createMany({
+          data: [
+            warehouse(hanoiId, tenantAId, 'HN-01'),
+            warehouse(saigonId, tenantAId, 'HCM-01'),
+            warehouse(danangInactiveId, tenantAId, 'DN-01', {
+              status: WarehouseStatus.INACTIVE,
+            }),
+            warehouse(deletedWarehouseId, tenantAId, 'OLD-01', {
+              deletedAt: new Date('2026-09-01T00:00:00.000Z'),
+            }),
+            warehouse(betaWarehouseId, tenantBId, 'BETA-01'),
+          ],
+        });
+        await tx.product.createMany({
+          data: [
+            product(teeId, tenantAId, 'ALPHA-TEE', 'Alpha Cotton Tee 100%'),
+            product(mugId, tenantAId, 'ALPHA-MUG', 'Alpha Ceramic Mug'),
+            product(
+              inactiveProductId,
+              tenantAId,
+              'ALPHA-OLD',
+              'Alpha Retired',
+              {
+                isActive: false,
+              },
+            ),
+            product(
+              deletedProductId,
+              tenantAId,
+              'ALPHA-GONE',
+              'Alpha Deleted',
+              {
+                deletedAt: new Date('2026-09-01T00:00:00.000Z'),
+              },
+            ),
+            product(betaProductId, tenantBId, 'BETA-SKU', 'Beta Product'),
+          ],
+        });
+        await tx.inventoryStock.createMany({
+          data: [
+            stock(teeHanoiId, tenantAId, hanoiId, teeId, 10, 2),
+            stock(mugHanoiId, tenantAId, hanoiId, mugId, 5, 0),
+            stock(teeSaigonId, tenantAId, saigonId, teeId, 7, 3),
+            stock(mugDanangId, tenantAId, danangInactiveId, mugId, 20, 0),
+            stock(
+              inactiveSaigonId,
+              tenantAId,
+              saigonId,
+              inactiveProductId,
+              6,
+              1,
+            ),
+            stock(
+              deletedProductStockId,
+              tenantAId,
+              hanoiId,
+              deletedProductId,
+              9,
+              0,
+            ),
+            stock(
+              deletedWarehouseStockId,
+              tenantAId,
+              deletedWarehouseId,
+              teeId,
+              11,
+              0,
+            ),
+            stock(
+              betaStockId,
+              tenantBId,
+              betaWarehouseId,
+              betaProductId,
+              50,
+              0,
+            ),
+          ],
+        });
       });
     });
 
