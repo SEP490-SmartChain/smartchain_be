@@ -74,6 +74,7 @@ export class MongoAuditLogAdapter extends AuditLogPort {
             | undefined) || mongoose.model('AuditLog', AuditLogSchema);
 
         const auditDoc = new AuditModel({
+          owner_scope: entry.ownerScope ?? 'TENANT',
           tenant_id: entry.tenantId,
           user_id: entry.userId,
           action: entry.action,

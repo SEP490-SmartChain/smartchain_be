@@ -52,6 +52,11 @@ class AuthUserDto implements AuthProfile {
   avatarUrl!: string | null;
   @ApiProperty({ type: [String] }) roles!: AuthProfile['roles'];
   @ApiProperty({ type: [String] }) permissions!: readonly string[];
+  @ApiProperty({
+    type: [String],
+    description: 'Current warehouse assignments; never used as JWT authority.',
+  })
+  warehouseIds!: readonly string[];
 }
 class AuthDataDto {
   @ApiProperty() accessToken!: string;
@@ -60,7 +65,7 @@ class AuthDataDto {
 }
 
 /** Response allowlist: never forward unknown fields (e.g. passwordHash) to the client. */
-function toAuthUser(user: AuthProfile): AuthProfile {
+function toAuthUser(user: AuthProfile): AuthUserDto {
   return {
     userId: user.userId,
     tenantId: user.tenantId,
@@ -71,6 +76,7 @@ function toAuthUser(user: AuthProfile): AuthProfile {
     avatarUrl: user.avatarUrl,
     roles: user.roles,
     permissions: user.permissions,
+    warehouseIds: user.warehouseIds ?? [],
   };
 }
 

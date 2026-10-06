@@ -61,11 +61,16 @@ function toAuthzPrincipal(principal: AuthPrincipal): AuthzPrincipal {
     actorScope: principal.actorScope,
     roles: principal.roles,
     permissions: principal.permissions,
+    warehouseIds: principal.warehouseIds,
   };
 }
 function authzResourceOf(request: AuthRequest): AuthzResource {
   const tenantId = request.params?.tenantId;
-  return tenantId === undefined ? {} : { tenantId };
+  const warehouseId = request.params?.warehouseId;
+  return {
+    ...(tenantId === undefined ? {} : { tenantId }),
+    ...(warehouseId === undefined ? {} : { warehouseId }),
+  };
 }
 
 @Injectable()

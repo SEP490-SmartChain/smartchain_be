@@ -139,5 +139,9 @@
   "inventory": {
     "reservationNotFound": "No stock reservation was found for this fulfillment order in this workspace.",
     "reservationNotActive": "The reservation has already expired or been converted."
+  },
+  "platformStaff": {
+    "notFound": "Active platform staff account was not found.",
+    "invalidWarehouse": "Choose only active platform warehouses."
   }
 }

@@ -8,7 +8,28 @@ const immutableRequiredString = {
 
 export const AuditLogSchema = new Schema(
   {
-    tenant_id: immutableRequiredString,
+    owner_scope: {
+      type: String,
+      enum: ['TENANT', 'PLATFORM'],
+      default: 'TENANT',
+      immutable: true,
+    },
+    tenant_id: {
+      type: String,
+      immutable: true,
+      required: function (this: { owner_scope?: string }) {
+        return this.owner_scope !== 'PLATFORM';
+      },
+      validate: {
+        validator: function (
+          this: { owner_scope?: string },
+          value: string | null,
+        ) {
+          return this.owner_scope !== 'PLATFORM' || value === null;
+        },
+        message: 'Platform audit entries cannot have a tenant owner.',
+      },
+    },
     user_id: { type: String, immutable: true },
     action: immutableRequiredString,
     entity_type: immutableRequiredString,

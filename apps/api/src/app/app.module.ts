@@ -1,3 +1,4 @@
+import { PlatformStaffController } from './iam/platform-staff.controller';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_INTERCEPTOR, APP_GUARD } from '@nestjs/core';
@@ -93,6 +94,7 @@ import { createLoggerParams } from './config/logger.config';
     RegistrationController,
     EmailVerificationController,
     StaffAccountsController,
+    PlatformStaffController,
     ApiKeysController,
     WorkspaceSettingsController,
     WarehouseController,
