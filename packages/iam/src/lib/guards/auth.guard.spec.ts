@@ -42,6 +42,9 @@ const platformUser: AuthPrincipal = {
 };
 
 class TestRoutes {
+  @RequireAction('staff.read') warehouseStaff(): void {
+    return;
+  }
   @PublicRoute() publicRoute(): void {
     return;
   }
@@ -72,6 +75,7 @@ class TestRoutes {
 }
 function harness(
   method:
+    | 'warehouseStaff'
     | 'publicRoute'
     | 'apiKeyRoute'
     | 'authenticatedOnly'
@@ -101,6 +105,25 @@ function harness(
   };
 }
 describe('AuthGuard', () => {
+  it('rejects an unassigned warehouse and applies revocation on the next request', async () => {
+    const h = harness('warehouseStaff', 'Bearer access-token', {
+      ...platformUser,
+      roles: ['WAREHOUSE_MANAGER'],
+      warehouseIds: ['warehouse-1'],
+    });
+    h.request.params = { warehouseId: 'warehouse-1' };
+    await expect(h.guard.canActivate(h.context)).resolves.toBe(true);
+    h.iam.authenticate = jest
+      .fn()
+      .mockResolvedValue({ ...h.user, warehouseIds: [] });
+    await expect(h.guard.canActivate(h.context)).rejects.toMatchObject({
+      code: 'AUTH.FORBIDDEN',
+    });
+    h.request.params = { warehouseId: 'warehouse-2' };
+    await expect(h.guard.canActivate(h.context)).rejects.toMatchObject({
+      code: 'AUTH.FORBIDDEN',
+    });
+  });
   it('allows explicitly public routes without looking up a session', async () => {
     const h = harness('publicRoute');
 
