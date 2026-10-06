@@ -155,7 +155,14 @@ describeIntegration(
           })),
         });
 
+        // Switch to TENANT scope for inventory resource creation (warehouses, products, stocks)
+        // Create resources for tenant A
         await tx.$queryRaw`SELECT
+          set_config('app.actor_scope', 'TENANT', true),
+          set_config('app.seller_user', 'test-seller-a', true),
+          set_config('app.platform_user', '', true),
+          set_config('app.current_tenant', ${tenantAId}, true),
+          set_config('app.warehouse', '', true),
           set_config('app.orca_action', 'inventory.create', true)`;
 
         await tx.warehouse.createMany({
@@ -168,9 +175,21 @@ describeIntegration(
             warehouse(deletedWarehouseId, tenantAId, 'OLD-01', {
               deletedAt: new Date('2026-09-01T00:00:00.000Z'),
             }),
-            warehouse(betaWarehouseId, tenantBId, 'BETA-01'),
           ],
         });
+
+        // Create resources for tenant B
+        await tx.$queryRaw`SELECT
+          set_config('app.current_tenant', ${tenantBId}, true)`;
+
+        await tx.warehouse.createMany({
+          data: [warehouse(betaWarehouseId, tenantBId, 'BETA-01')],
+        });
+
+        // Reset to tenant A for products
+        await tx.$queryRaw`SELECT
+          set_config('app.current_tenant', ${tenantAId}, true)`;
+
         await tx.product.createMany({
           data: [
             product(teeId, tenantAId, 'ALPHA-TEE', 'Alpha Cotton Tee 100%'),
@@ -193,9 +212,21 @@ describeIntegration(
                 deletedAt: new Date('2026-09-01T00:00:00.000Z'),
               },
             ),
-            product(betaProductId, tenantBId, 'BETA-SKU', 'Beta Product'),
           ],
         });
+
+        // Switch to tenant B for products
+        await tx.$queryRaw`SELECT
+          set_config('app.current_tenant', ${tenantBId}, true)`;
+
+        await tx.product.createMany({
+          data: [product(betaProductId, tenantBId, 'BETA-SKU', 'Beta Product')],
+        });
+
+        // Reset to tenant A for inventory stocks
+        await tx.$queryRaw`SELECT
+          set_config('app.current_tenant', ${tenantAId}, true)`;
+
         await tx.inventoryStock.createMany({
           data: [
             stock(teeHanoiId, tenantAId, hanoiId, teeId, 10, 2),
@@ -226,6 +257,15 @@ describeIntegration(
               11,
               0,
             ),
+          ],
+        });
+
+        // Switch to tenant B for inventory stocks
+        await tx.$queryRaw`SELECT
+          set_config('app.current_tenant', ${tenantBId}, true)`;
+
+        await tx.inventoryStock.createMany({
+          data: [
             stock(
               betaStockId,
               tenantBId,

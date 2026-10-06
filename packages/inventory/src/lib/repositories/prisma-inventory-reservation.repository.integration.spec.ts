@@ -119,12 +119,13 @@ describeIntegration(
 
       return ownerDb.$transaction(async (tx) => {
         // Set TENANT RLS context for fixture creation (product, order, fulfillment, inventory, reservation)
+        // Include warehouse context for warehouse creation
         await tx.$queryRaw`SELECT
           set_config('app.actor_scope', 'TENANT', true),
           set_config('app.seller_user', ${testSellerUserId}, true),
           set_config('app.platform_user', '', true),
           set_config('app.current_tenant', ${tenantId}, true),
-          set_config('app.warehouse', '', true),
+          set_config('app.warehouse', ${warehouseId}, true),
           set_config('app.orca_action', 'inventory.create', true)`;
 
         await tx.warehouse.create({
