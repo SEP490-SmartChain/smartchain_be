@@ -17,7 +17,12 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 
-import { CurrentUser, RequireRoles, type AuthPrincipal } from '@smartchain/iam';
+import {
+  CurrentUser,
+  RequireRoles,
+  type AuthPrincipal,
+  buildOrcaContext,
+} from '@smartchain/iam';
 import {
   CreateWarehouseDto,
   SetWarehouseStatusDto,
@@ -39,13 +44,13 @@ import {
 } from '../common/openapi/api-envelope.decorator';
 
 class WarehouseResponseDto implements Warehouse {
+  @ApiProperty({ format: 'uuid', nullable: true }) tenantId!: string | null;
   @ApiProperty({ format: 'uuid' }) id!: string;
-  @ApiProperty({ format: 'uuid' }) tenantId!: string;
   @ApiProperty() code!: string;
   @ApiProperty() name!: string;
   @ApiProperty() address!: string;
   @ApiProperty() provinceCode!: string;
-  @ApiProperty() districtCode!: string;
+  @ApiProperty({ nullable: true }) districtCode!: string | null;
   @ApiProperty() wardCode!: string;
   @ApiProperty() latitude!: number;
   @ApiProperty() longitude!: number;
@@ -61,73 +66,90 @@ class WarehouseResponseDto implements Warehouse {
 
 @ApiTags('warehouses')
 @ApiBearerAuth()
-@RequireRoles('TENANT_ADMIN')
 @ApiErrorEnvelope(401, 'Authentication is required')
-@ApiErrorEnvelope(403, 'Tenant Admin access is required')
 @Controller('v1/warehouses')
 export class WarehouseController {
   constructor(private readonly warehouseService: WarehouseService) {}
 
   @Post()
   @HttpCode(201)
+  @RequireRoles('ORCA_ADMIN')
   @ApiOperation({ summary: 'Create a new warehouse' })
   @ApiCreatedEnvelope(WarehouseResponseDto, 'Warehouse created successfully')
+  @ApiErrorEnvelope(403, 'ORCA Admin access is required')
   @ApiErrorEnvelope(409, 'Warehouse code already exists')
   @ApiErrorEnvelope(400, 'Invalid request payload')
   create(
     @CurrentUser() actor: AuthPrincipal,
     @Body() dto: CreateWarehouseDto,
   ): Promise<Warehouse> {
-    return this.warehouseService.create(requireTenantId(actor), dto);
+    const tenantId = actor.tenantId ?? null;
+    const context = buildOrcaContext(actor, 'warehouse.create');
+    return this.warehouseService.create(tenantId, dto, context);
   }
 
   /**
-   * Fix P1 #4: GET list accessible to TENANT_ADMIN and DISPATCHER.
    * SRS Report 3 p.12, FE-15: View Warehouse List.
+   * Seller reads warehouses available in their workspace.
    */
   @Get()
-  @RequireRoles('TENANT_ADMIN', 'DISPATCHER')
+  @RequireRoles('SELLER_OWNER', 'SELLER_STAFF')
   @ApiOperation({ summary: 'List warehouses in the current workspace' })
   @ApiPaginatedEnvelope(
     WarehouseResponseDto,
     'Warehouses in the authenticated tenant workspace',
   )
+  @ApiErrorEnvelope(403, 'Seller Owner or Seller Staff access is required')
   list(
     @CurrentUser() actor: AuthPrincipal,
     @Query() query: WarehouseListQueryDto,
   ): Promise<WarehousePage> {
-    return this.warehouseService.list(requireTenantId(actor), query);
+    const tenantId = requireTenantId(actor);
+    const context = buildOrcaContext(actor, 'warehouse.read');
+    return this.warehouseService.list(tenantId, query, context);
   }
 
   @Patch(':id')
   @HttpCode(200)
+  @RequireRoles('ORCA_ADMIN')
   @ApiOperation({ summary: 'Update warehouse information' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiOkEnvelope(WarehouseResponseDto, {
     description: 'Warehouse updated successfully',
   })
+  @ApiErrorEnvelope(403, 'ORCA Admin access is required')
   @ApiErrorEnvelope(404, 'Warehouse not found')
   update(
     @CurrentUser() actor: AuthPrincipal,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Body() dto: UpdateWarehouseDto,
   ): Promise<Warehouse> {
-    return this.warehouseService.update(requireTenantId(actor), id, dto);
+    const tenantId = actor.tenantId ?? null;
+    const context = buildOrcaContext(actor, 'warehouse.update', {
+      warehouseId: id,
+    });
+    return this.warehouseService.update(tenantId, id, dto, context);
   }
 
   @Patch(':id/status')
   @HttpCode(200)
+  @RequireRoles('ORCA_ADMIN')
   @ApiOperation({ summary: 'Enable or disable a warehouse operational status' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiOkEnvelope(WarehouseResponseDto, {
     description: 'Warehouse status changed successfully',
   })
+  @ApiErrorEnvelope(403, 'ORCA Admin access is required')
   @ApiErrorEnvelope(404, 'Warehouse not found')
   setStatus(
     @CurrentUser() actor: AuthPrincipal,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Body() dto: SetWarehouseStatusDto,
   ): Promise<Warehouse> {
-    return this.warehouseService.setStatus(requireTenantId(actor), id, dto);
+    const tenantId = actor.tenantId ?? null;
+    const context = buildOrcaContext(actor, 'warehouse.update', {
+      warehouseId: id,
+    });
+    return this.warehouseService.setStatus(tenantId, id, dto, context);
   }
 }

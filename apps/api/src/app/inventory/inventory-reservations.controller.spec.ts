@@ -15,7 +15,12 @@ import {
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 
-import { AuthGuard, IamService, type AuthPrincipal } from '@smartchain/iam';
+import {
+  AuthGuard,
+  IamService,
+  type AuthPrincipal,
+  type AuthRole,
+} from '@smartchain/iam';
 import {
   InventoryReservationService,
   type ActiveReservation,
@@ -37,7 +42,7 @@ const admin: AuthPrincipal = {
   fullName: 'Tenant Admin',
   phone: null,
   avatarUrl: null,
-  roles: ['TENANT_ADMIN'],
+  roles: ['SELLER_OWNER'],
   permissions: [],
 };
 const fulfillmentOrderId = '00000000-0000-4000-8000-000000000040';
@@ -174,6 +179,12 @@ describe('InventoryReservationsController HTTP contract', () => {
       expect(reservations.listActiveReservations).toHaveBeenCalledWith(
         admin.tenantId,
         expect.objectContaining({ limit: 20, fulfillmentOrderId }),
+        expect.objectContaining({
+          actorScope: 'TENANT',
+          sellerUserId: admin.userId,
+          tenantId: admin.tenantId,
+          action: 'inventory.read',
+        }),
       );
     });
 
@@ -184,6 +195,12 @@ describe('InventoryReservationsController HTTP contract', () => {
       expect(reservations.listActiveReservations).toHaveBeenCalledWith(
         admin.tenantId,
         expect.objectContaining({ limit: 20 }),
+        expect.objectContaining({
+          actorScope: 'TENANT',
+          sellerUserId: admin.userId,
+          tenantId: admin.tenantId,
+          action: 'inventory.read',
+        }),
       );
     });
 
@@ -225,6 +242,12 @@ describe('InventoryReservationsController HTTP contract', () => {
       });
       expect(reservations.getReservationSummary).toHaveBeenCalledWith(
         admin.tenantId,
+        expect.objectContaining({
+          actorScope: 'TENANT',
+          sellerUserId: admin.userId,
+          tenantId: admin.tenantId,
+          action: 'inventory.read',
+        }),
       );
     });
   });
@@ -246,11 +269,19 @@ describe('InventoryReservationsController HTTP contract', () => {
       });
       expect(
         reservations.releaseFulfillmentOrderReservations,
-      ).toHaveBeenCalledWith({
-        tenantId: admin.tenantId,
-        fulfillmentOrderId,
-        actorUserId: admin.userId,
-      });
+      ).toHaveBeenCalledWith(
+        {
+          tenantId: admin.tenantId,
+          fulfillmentOrderId,
+          actorUserId: admin.userId,
+        },
+        {
+          actorScope: 'TENANT',
+          sellerUserId: admin.userId,
+          tenantId: admin.tenantId,
+          action: 'inventory.update',
+        },
+      );
     });
 
     it('rejects with 400 when the fulfillment order id is not a UUID', async () => {
@@ -307,28 +338,53 @@ describe('InventoryReservationsController HTTP contract', () => {
     );
   });
 
-  it.each(['list', 'summary', 'release'] as const)(
-    'keeps %s fail-closed under the real ORCA guard until reservation grants are approved',
-    async (handler) => {
+  describe('authorization under real ORCA guard', () => {
+    function createGuardContext(
+      handlerName: 'list' | 'summary' | 'release',
+      actor: AuthPrincipal,
+    ): { guard: AuthGuard; context: ExecutionContext } {
       const iam = {
-        authenticate: jest
-          .fn()
-          .mockResolvedValue({ ...admin, roles: ['SELLER_OWNER'] }),
+        authenticate: jest.fn().mockResolvedValue(actor),
       } as unknown as IamService;
       const guard = new AuthGuard(new Reflector(), iam);
       const request = { headers: { authorization: 'Bearer access-token' } };
       const context = {
-        getHandler: () => InventoryReservationsController.prototype[handler],
+        getHandler: () =>
+          InventoryReservationsController.prototype[handlerName],
         getClass: () => InventoryReservationsController,
         switchToHttp: () => ({ getRequest: () => request }),
       } as unknown as ExecutionContext;
+      return { guard, context };
+    }
 
-      await expect(guard.canActivate(context)).rejects.toMatchObject({
-        code: 'AUTH.FORBIDDEN',
-      });
-      expect(iam.authenticate).toHaveBeenCalledTimes(1);
-    },
-  );
+    it.each(['list', 'summary', 'release'] as const)(
+      'keeps %s fail-closed for every role until reservation grants are approved',
+      async (handler) => {
+        const rejectedRoles = [
+          ['SELLER_OWNER'],
+          ['SELLER_STAFF'],
+          ['ORCA_ADMIN'],
+          ['OPS_DISPATCHER'],
+          ['WAREHOUSE_MANAGER'],
+          ['WAREHOUSE_STAFF'],
+          ['ORCA_ACCOUNTANT'],
+          ['TENANT_ADMIN'],
+          ['DISPATCHER'],
+          ['ACCOUNTANT'],
+          ['SELLER_OWNER', 'ORCA_ADMIN'],
+        ] as const satisfies readonly (readonly AuthRole[])[];
+        for (const roles of rejectedRoles) {
+          const { guard, context } = createGuardContext(handler, {
+            ...admin,
+            roles,
+          });
+          await expect(guard.canActivate(context)).rejects.toMatchObject({
+            code: 'AUTH.FORBIDDEN',
+          });
+        }
+      },
+    );
+  });
 
   it('publishes the three contracts in OpenAPI', () => {
     const document = SwaggerModule.createDocument(

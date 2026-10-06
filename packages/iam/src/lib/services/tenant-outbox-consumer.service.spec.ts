@@ -21,6 +21,7 @@ describe('TenantOutboxConsumerService', () => {
   };
   let mockPrisma: {
     $transaction: jest.Mock;
+    withSystemJobContext: jest.Mock;
     $queryRaw: jest.Mock;
     outboxEvent: {
       findMany: jest.Mock;
@@ -40,6 +41,13 @@ describe('TenantOutboxConsumerService', () => {
     mockPrisma = {
       $transaction: jest.fn(
         async (cb: (tx: typeof mockTx) => Promise<unknown>) => cb(mockTx),
+      ),
+      withSystemJobContext: jest.fn(
+        async (
+          _job: string,
+          _action: string,
+          cb: (tx: typeof mockTx) => Promise<unknown>,
+        ) => cb(mockTx),
       ),
       $queryRaw: jest.fn().mockResolvedValue([]),
       outboxEvent: {

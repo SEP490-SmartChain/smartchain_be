@@ -28,12 +28,17 @@ describeIntegration(
   () => {
     let ownerDb: PrismaClient;
     let appDb: PrismaService;
+    /** Connects as `orca_worker_app`: the only role SYSTEM-scope jobs may run as. */
+    let workerDb: PrismaService;
     let repository: TenantManagementRepository;
+    /** Real ORCA_ADMIN platform user: `seller_status.update` is checked against the DB. */
+    let platformAdminId: string;
 
     const tenantAId = randomUUID();
     const tenantBId = randomUUID();
     const adminUserAId = randomUUID();
     const adminUserAEmail = `admin-a-${tenantAId}@example.test`;
+    const workerPassword = `worker-${randomUUID()}`;
 
     const fakeCache: TenantAccessCachePort = {
       blockTenantIngest: jest.fn().mockResolvedValue(undefined),
@@ -55,6 +60,18 @@ describeIntegration(
       });
       appDb = new PrismaService({
         datasources: { db: { url: requiredTestUrl('AUTH_TEST_APP_URL') } },
+      });
+
+      // The migration creates the worker role NOLOGIN. Enable login only for this disposable
+      // test database and restore it in afterAll.
+      await ownerDb.$executeRawUnsafe(
+        `ALTER ROLE orca_worker_app WITH LOGIN PASSWORD '${workerPassword}'`,
+      );
+      const workerUrl = new URL(requiredTestUrl('AUTH_TEST_OWNER_URL'));
+      workerUrl.username = 'orca_worker_app';
+      workerUrl.password = workerPassword;
+      workerDb = new PrismaService({
+        datasources: { db: { url: workerUrl.toString() } },
       });
 
       repository = new TenantManagementRepository(
@@ -93,10 +110,10 @@ describeIntegration(
         },
       });
 
-      // Upsert TENANT_ADMIN role and assign to admin user
+      // Upsert SELLER_OWNER role and assign to admin user
       const adminRole = await ownerDb.role.upsert({
-        where: { code: 'TENANT_ADMIN' },
-        create: { code: 'TENANT_ADMIN', name: 'Tenant Administrator' },
+        where: { code: 'SELLER_OWNER' },
+        create: { code: 'SELLER_OWNER', name: 'Seller Owner' },
         update: {},
       });
 
@@ -106,6 +123,25 @@ describeIntegration(
           tenantId: tenantAId,
           roleId: adminRole.id,
         },
+      });
+
+      const orcaAdminRole = await ownerDb.role.upsert({
+        where: { code: 'ORCA_ADMIN' },
+        create: { code: 'ORCA_ADMIN', name: 'ORCA Admin' },
+        update: {},
+      });
+      platformAdminId = randomUUID();
+      await ownerDb.platformUser.create({
+        data: {
+          id: platformAdminId,
+          email: `orca-admin-${platformAdminId}@example.test`,
+          passwordHash: 'dummy_hash',
+          fullName: 'ORCA Admin',
+          status: 'ACTIVE',
+        },
+      });
+      await ownerDb.platformUserRole.create({
+        data: { platformUserId: platformAdminId, roleId: orcaAdminRole.id },
       });
 
       // Create tenant settings using withTenant
@@ -147,10 +183,22 @@ describeIntegration(
         await ownerDb.tenant.deleteMany({
           where: { id: { in: [tenantAId, tenantBId] } },
         });
+        await ownerDb.platformUserRole.deleteMany({
+          where: { platformUserId: platformAdminId },
+        });
+        await ownerDb.platformUser.deleteMany({
+          where: { id: platformAdminId },
+        });
+        await ownerDb.$executeRawUnsafe(
+          'ALTER ROLE orca_worker_app WITH NOLOGIN PASSWORD NULL',
+        );
         await ownerDb.$disconnect();
       }
       if (appDb) {
         await appDb.$disconnect();
+      }
+      if (workerDb) {
+        await workerDb.$disconnect();
       }
     });
 
@@ -197,7 +245,7 @@ describeIntegration(
 
     it('handles race conditions safely via row locks and conditional updateMany', async () => {
       const actor = {
-        id: randomUUID(),
+        id: platformAdminId,
         email: 'admin@smartchain.vn',
       };
 
@@ -230,7 +278,7 @@ describeIntegration(
 
     it('clears stale suspension data upon unsuspend', async () => {
       const actor = {
-        id: randomUUID(),
+        id: platformAdminId,
         email: 'admin@smartchain.vn',
       };
 
@@ -285,7 +333,7 @@ describeIntegration(
       };
 
       const consumer = new TenantOutboxConsumerService(
-        appDb,
+        workerDb,
         auditMock as unknown as AuditLogPort,
       );
       const summary = await consumer.processPendingEvents(10);
@@ -320,7 +368,7 @@ describeIntegration(
           status: 'PENDING',
         },
       });
-      const consumer = new TenantOutboxConsumerService(appDb, {
+      const consumer = new TenantOutboxConsumerService(workerDb, {
         record: jest.fn().mockResolvedValue(undefined),
       });
 
@@ -333,6 +381,31 @@ describeIntegration(
         attempts: 0,
         lastError: null,
       });
+    });
+
+    it('does not let the API role claim outbox events: SYSTEM scope is worker-only', async () => {
+      const outboxId = randomUUID();
+      await ownerDb.outboxEvent.create({
+        data: {
+          id: outboxId,
+          tenantId: tenantBId,
+          aggregateType: 'tenant',
+          aggregateId: tenantBId,
+          type: 'tenant.suspended',
+          payload: { version: '1.0' },
+          status: 'PENDING',
+        },
+      });
+      const audit = { record: jest.fn().mockResolvedValue(undefined) };
+
+      await expect(
+        new TenantOutboxConsumerService(appDb, audit).processPendingEvents(10),
+      ).rejects.toThrow(/SYSTEM scope/);
+
+      expect(audit.record).not.toHaveBeenCalled();
+      await expect(
+        ownerDb.outboxEvent.findUnique({ where: { id: outboxId } }),
+      ).resolves.toMatchObject({ status: 'PENDING', attempts: 0 });
     });
   },
 );

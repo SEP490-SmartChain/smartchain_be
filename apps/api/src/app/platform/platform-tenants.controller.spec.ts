@@ -46,7 +46,7 @@ const tenantAdmin: AuthPrincipal = {
   fullName: 'Tenant Admin',
   phone: '0901234567',
   avatarUrl: null,
-  roles: ['TENANT_ADMIN'],
+  roles: ['SELLER_OWNER'],
   permissions: [],
 };
 

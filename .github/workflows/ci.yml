@@ -57,7 +57,8 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-      - run: npm audit --omit=dev --audit-level=high
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: bash scripts/audit-prod.sh
 
   zizmor:
     name: Zizmor workflow lint

@@ -54,7 +54,6 @@ export class StaffAccountService {
         email: dto.email.trim().toLowerCase(),
         fullName: dto.fullName,
         roleCode: dto.roleCode,
-        permissionScopes: dto.permissionScopes,
         invitedBy: actor.userId,
         createdAt: this.clock.now(),
       },

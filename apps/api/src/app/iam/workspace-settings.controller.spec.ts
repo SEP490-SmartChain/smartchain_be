@@ -27,7 +27,7 @@ const admin: AuthPrincipal = {
   fullName: 'Tenant Admin',
   phone: null,
   avatarUrl: null,
-  roles: ['TENANT_ADMIN'],
+  roles: ['SELLER_OWNER'],
   permissions: [],
 };
 const settings = {
@@ -120,16 +120,26 @@ describe('WorkspaceSettingsController HTTP contract', () => {
     expect(workspace.update).not.toHaveBeenCalled();
   });
 
-  it('rejects authenticated users without the Tenant Admin role', async () => {
-    iam.authenticate.mockResolvedValue({ ...admin, roles: ['DISPATCHER'] });
+  it.each([
+    ['SELLER_STAFF', ['SELLER_STAFF']],
+    ['legacy TENANT_ADMIN', ['TENANT_ADMIN']],
+    ['legacy DISPATCHER', ['DISPATCHER']],
+    ['legacy ACCOUNTANT', ['ACCOUNTANT']],
+    ['platform ORCA_ADMIN', ['ORCA_ADMIN']],
+    ['mixed scope roles', ['SELLER_OWNER', 'ORCA_ADMIN']],
+  ])(
+    'rejects authenticated users with %s from accessing workspace settings',
+    async (_label, roles) => {
+      iam.authenticate.mockResolvedValue({ ...admin, roles });
 
-    const response = await fetch(`${baseUrl}/v1/iam/workspace`, {
-      headers: authorization,
-    });
+      const response = await fetch(`${baseUrl}/v1/iam/workspace`, {
+        headers: authorization,
+      });
 
-    expect(response.status).toBe(403);
-    expect(workspace.get).not.toHaveBeenCalled();
-  });
+      expect(response.status).toBe(403);
+      expect(workspace.get).not.toHaveBeenCalled();
+    },
+  );
 
   it('publishes read and update contracts in OpenAPI', () => {
     const document = SwaggerModule.createDocument(

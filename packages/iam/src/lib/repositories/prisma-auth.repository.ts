@@ -12,6 +12,7 @@ import {
   actorScopeOf,
   type AuthOwner,
   type AuthProfile,
+  type AuthRole,
   type AuthSession,
   type LoginAccount,
 } from '../domain/auth.types';
@@ -209,18 +210,22 @@ export class PrismaAuthRepository extends AuthRepository {
       // dropping it would turn a malformed multi-scope account into a valid one.
       if (roleCodes.length === 0 || !roleCodes.every(isPlatformRole))
         throw forbidden();
-      const roles = [...new Set(roleCodes.filter(isPlatformRole))];
-      const permissions = [
-        ...new Set(
+      const roles: AuthRole[] = Array.from(
+        new Set(roleCodes.filter(isPlatformRole)),
+      );
+      const permissions: string[] = Array.from(
+        new Set(
           user.roleGrants
             .filter((grant) => roles.some((role) => role === grant.role.code))
             .flatMap((grant) =>
               grant.role.permissions.map((item) => item.permission.code),
             ),
         ),
-      ];
+      );
+      // Never spread `owner`: during login it is a LoginAccount carrying passwordHash.
       return {
-        ...owner,
+        userId: owner.userId,
+        tenantId: owner.tenantId,
         actorScope: actorScopeOf(owner.tenantId),
         email: user.email,
         fullName: user.fullName,
@@ -270,7 +275,8 @@ export class PrismaAuthRepository extends AuthRepository {
       ),
     ];
     return {
-      ...owner,
+      userId: owner.userId,
+      tenantId: owner.tenantId,
       actorScope: actorScopeOf(owner.tenantId),
       email: user.email,
       fullName: user.fullName,

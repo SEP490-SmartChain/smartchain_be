@@ -125,6 +125,7 @@ services:
     env_file: ../../.env
     environment:
       DATABASE_URL: postgresql://app_user:app_password@postgres:5432/smartchain?schema=public
+      WORKER_DATABASE_URL: postgresql://orca_worker_app:change_me_local_only@postgres:5432/smartchain?schema=public
       DIRECT_DATABASE_URL: postgresql://smartchain:smartchain@postgres:5432/smartchain?schema=public
       REDIS_URL: redis://redis:6379
       MONGO_URL: mongodb://mongo:27017/smartchain_logs

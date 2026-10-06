@@ -125,5 +125,95 @@ SELECT set_config('app.actor_scope','TENANT',true),set_config('app.seller_user',
 SELECT orca_test_error('UPDATE payout_statements SET eligible_amount_vnd=200,status=''CONFIRMED'',confirmed_by_user_id=''00000200-0000-0000-0000-000000000001'',confirmed_at=now() WHERE id=''00000920-0000-0000-0000-000000000001''','23514','Owner review cannot alter statement amounts');
 UPDATE payout_statements SET status='CONFIRMED',confirmed_by_user_id='00000200-0000-0000-0000-000000000001',confirmed_at=now() WHERE id='00000920-0000-0000-0000-000000000001';
 SELECT orca_test_assert(((SELECT status='CONFIRMED' FROM payout_statements WHERE id='00000920-0000-0000-0000-000000000001')),'Owner can confirm own statement');
+SELECT set_config('app.actor_scope','TENANT',true),set_config('app.seller_user','00000200-0000-0000-0000-000000000001',true),set_config('app.platform_user','',true),set_config('app.current_tenant','00000100-0000-0000-0000-000000000001',true),set_config('app.warehouse','',true),set_config('app.orca_action','staff.create',true),set_config('app.is_platform_admin','',true);
+INSERT INTO outbox_events (id, tenant_id, aggregate_type, aggregate_id, type, payload, created_at, updated_at) VALUES ('00000950-0000-0000-0000-000000000001', '00000100-0000-0000-0000-000000000001', 'staff', '00000200-0000-0000-0000-000000000099', 'staff.created', '{}', now(), now());
 RESET ROLE;
+SELECT orca_test_assert(((SELECT count(*) FROM outbox_events WHERE id='00000950-0000-0000-0000-000000000001')=1), 'Owner shop A can write outbox on staff.create');
+SET LOCAL ROLE app_user;
+SELECT set_config('app.actor_scope','TENANT',true),set_config('app.seller_user','00000200-0000-0000-0000-000000000002',true),set_config('app.platform_user','',true),set_config('app.current_tenant','00000100-0000-0000-0000-000000000001',true),set_config('app.warehouse','',true),set_config('app.orca_action','staff.create',true),set_config('app.is_platform_admin','',true);
+SELECT orca_test_error('INSERT INTO outbox_events (id, tenant_id, aggregate_type, aggregate_id, type, payload) VALUES (''00000950-0000-0000-0000-000000000002'', ''00000100-0000-0000-0000-000000000001'', ''staff'', ''00000200-0000-0000-0000-000000000099'', ''staff.created'', ''{}'')', '42501', 'Seller Staff blocked from writing outbox on staff.create');
+SELECT set_config('app.actor_scope','TENANT',true),set_config('app.seller_user','00000200-0000-0000-0000-000000000001',true),set_config('app.platform_user','',true),set_config('app.current_tenant','00000100-0000-0000-0000-000000000001',true),set_config('app.warehouse','',true),set_config('app.orca_action','staff.create',true),set_config('app.is_platform_admin','',true);
+SELECT orca_test_error('INSERT INTO outbox_events (id, tenant_id, aggregate_type, aggregate_id, type, payload) VALUES (''00000950-0000-0000-0000-000000000003'', ''00000100-0000-0000-0000-000000000002'', ''staff'', ''00000200-0000-0000-0000-000000000099'', ''staff.created'', ''{}'')', '42501', 'Shop A cannot write outbox for tenant_id of Shop B');
+SELECT set_config('app.actor_scope','',true),set_config('app.seller_user','',true),set_config('app.platform_user','',true),set_config('app.current_tenant','',true),set_config('app.warehouse','',true),set_config('app.orca_action','',true),set_config('app.is_platform_admin','',true);
+SELECT orca_test_error('INSERT INTO outbox_events (id, tenant_id, aggregate_type, aggregate_id, type, payload) VALUES (''00000950-0000-0000-0000-000000000004'', ''00000100-0000-0000-0000-000000000001'', ''staff'', ''00000200-0000-0000-0000-000000000099'', ''staff.created'', ''{}'')', '42501', 'Missing context blocked from writing outbox');
+
+-- ----------------------------------------------------------------------------
+-- Part 4: Worker Principal v2 & SYSTEM Scope Invariants
+-- ----------------------------------------------------------------------------
+-- Invariant 1: app_user attempting to set actor_scope=SYSTEM is blocked (42501 / deny)
+SELECT set_config('app.actor_scope','SYSTEM',true),set_config('app.seller_user','',true),set_config('app.platform_user','',true),set_config('app.system_job','iam_outbox_audit',true),set_config('app.current_tenant','',true),set_config('app.warehouse','',true),set_config('app.orca_action','outbox.read',true),set_config('app.is_platform_admin','',true);
+SELECT orca_test_assert(((SELECT count(*) FROM outbox_events)=0), 'app_user attempting SYSTEM scope is denied data');
+SELECT orca_test_error('UPDATE outbox_events SET status=''PUBLISHED'' WHERE id=''00000950-0000-0000-0000-000000000001''', '42501', 'app_user cannot write under SYSTEM scope');
+
+-- Switch to role orca_worker_app
+RESET ROLE;
+SET LOCAL ROLE orca_worker_app;
+
+-- Invariant 2: orca_worker_app with unknown system_job is blocked
+SELECT set_config('app.actor_scope','SYSTEM',true),set_config('app.seller_user','',true),set_config('app.platform_user','',true),set_config('app.system_job','unknown_malicious_job',true),set_config('app.current_tenant','',true),set_config('app.warehouse','',true),set_config('app.orca_action','outbox.read',true),set_config('app.is_platform_admin','',true);
+SELECT orca_test_assert(((SELECT count(*) FROM outbox_events)=0), 'orca_worker_app with unknown system_job is denied data');
+SELECT orca_test_error('UPDATE outbox_events SET status=''PUBLISHED'' WHERE id=''00000950-0000-0000-0000-000000000001''', '42501', 'orca_worker_app with unknown system_job cannot update outbox');
+
+-- Invariant 3: iam_outbox_audit only read/update outbox, cannot write to other tables (Least Privilege)
+SELECT set_config('app.actor_scope','SYSTEM',true),set_config('app.seller_user','',true),set_config('app.platform_user','',true),set_config('app.system_job','iam_outbox_audit',true),set_config('app.current_tenant','',true),set_config('app.warehouse','',true),set_config('app.orca_action','outbox.read',true),set_config('app.is_platform_admin','',true);
+SELECT orca_test_assert(((SELECT count(*) FROM outbox_events WHERE id='00000950-0000-0000-0000-000000000001')=1), 'orca_worker_app with iam_outbox_audit can read outbox');
+SELECT set_config('app.orca_action','outbox.update',true);
+UPDATE outbox_events SET status='PUBLISHED', published_at=now() WHERE id='00000950-0000-0000-0000-000000000001';
+SELECT orca_test_assert(((SELECT status='PUBLISHED' FROM outbox_events WHERE id='00000950-0000-0000-0000-000000000001')), 'orca_worker_app with iam_outbox_audit can update outbox status');
+-- Cannot write to inventory_stocks
+SELECT orca_test_error('UPDATE inventory_stocks SET reserved_qty=5 WHERE id=''00000700-0000-0000-0000-000000000001''', '42501', 'iam_outbox_audit cannot write to inventory_stocks');
+-- Cannot insert to outbox_events (only read and update permitted for iam_outbox_audit)
+SELECT orca_test_error('INSERT INTO outbox_events (id, tenant_id, aggregate_type, aggregate_id, type, payload) VALUES (''00000950-0000-0000-0000-000000000009'', ''00000100-0000-0000-0000-000000000001'', ''staff'', ''00000200-0000-0000-0000-000000000099'', ''staff.created'', ''{}'')', '42501', 'iam_outbox_audit cannot insert new outbox events');
+
+-- Invariant 4: orca_worker_app with dirty context (seller_user or platform_user non-empty) is blocked
+SELECT set_config('app.actor_scope','SYSTEM',true),set_config('app.seller_user','00000200-0000-0000-0000-000000000001',true),set_config('app.platform_user','',true),set_config('app.system_job','iam_outbox_audit',true),set_config('app.current_tenant','',true),set_config('app.warehouse','',true),set_config('app.orca_action','outbox.read',true),set_config('app.is_platform_admin','',true);
+SELECT orca_test_assert(((SELECT count(*) FROM outbox_events)=0), 'orca_worker_app with dirty seller_user context is denied data');
+SELECT orca_test_error('UPDATE outbox_events SET status=''FAILED'' WHERE id=''00000950-0000-0000-0000-000000000001''', '42501', 'orca_worker_app with dirty context cannot update outbox');
+
+-- Invariant 5: the worker has no blanket write privilege on tables outside its allowlist.
+-- RLS does not guard auth/grant tables, so only table/column GRANTs stop a valid-looking
+-- SYSTEM context (iam_outbox_audit + outbox.update) from rewriting them.
+SELECT set_config('app.actor_scope','SYSTEM',true),set_config('app.seller_user','',true),set_config('app.platform_user','',true),set_config('app.system_job','iam_outbox_audit',true),set_config('app.current_tenant','',true),set_config('app.warehouse','',true),set_config('app.orca_action','outbox.update',true),set_config('app.is_platform_admin','',true);
+SELECT orca_test_error('UPDATE platform_users SET status=''LOCKED'' WHERE id=''00000300-0000-0000-0000-000000000001''', '42501', 'worker cannot UPDATE platform_users (Admin account)');
+SELECT orca_test_error('UPDATE platform_users SET password_hash=''x'' WHERE id=''00000300-0000-0000-0000-000000000001''', '42501', 'worker cannot rewrite platform_users.password_hash');
+SELECT orca_test_error('INSERT INTO platform_users (id, email, password_hash, full_name, updated_at) VALUES (''00000300-0000-0000-0000-000000000099'', ''worker-insert@example.test'', ''x'', ''X'', now())', '42501', 'worker cannot INSERT platform_users');
+SELECT orca_test_error('DELETE FROM platform_users WHERE id=''00000300-0000-0000-0000-000000000005''', '42501', 'worker cannot DELETE platform_users');
+SELECT orca_test_error('INSERT INTO platform_user_roles(id,platform_user_id,role_id,created_at,updated_at) SELECT gen_random_uuid(),''00000300-0000-0000-0000-000000000005'',id,now(),now() FROM roles WHERE code=''ORCA_ADMIN''', '42501', 'worker cannot grant itself a platform role');
+SELECT orca_test_error('UPDATE users SET status=''LOCKED'' WHERE id=''00000200-0000-0000-0000-000000000001''', '42501', 'worker cannot UPDATE users');
+SELECT orca_test_error('UPDATE user_roles SET updated_at=now()', '42501', 'worker cannot rewrite seller role grants');
+SELECT orca_test_error('DELETE FROM user_tokens', '42501', 'worker cannot DELETE user_tokens');
+SELECT orca_test_error('UPDATE user_tokens SET token_hash=''x''', '42501', 'worker cannot rewrite user_tokens.token_hash');
+SELECT orca_test_error('UPDATE outbox_events SET payload=''{}'' WHERE id=''00000950-0000-0000-0000-000000000001''', '42501', 'worker cannot rewrite outbox payload');
+SELECT orca_test_error('DELETE FROM outbox_events WHERE id=''00000950-0000-0000-0000-000000000001''', '42501', 'worker cannot DELETE outbox_events');
+-- Credential columns stay unreadable; the columns the reset processor selects remain readable.
+SELECT orca_test_error('SELECT password_hash FROM platform_users', '42501', 'worker cannot read platform_users.password_hash');
+SELECT orca_test_assert(((SELECT count(*) FROM (SELECT id, email, status, deleted_at FROM platform_users) p)>=1), 'worker can read the platform_users columns the reset processor needs');
+-- Future tables must not inherit worker privileges.
+RESET ROLE;
+CREATE TABLE orca_worker_default_privilege_probe (id int);
+SELECT orca_test_assert((NOT has_table_privilege('orca_worker_app','orca_worker_default_privilege_probe','SELECT')), 'worker has no default privileges on future tables');
+DROP TABLE orca_worker_default_privilege_probe;
+
+-- ----------------------------------------------------------------------------
+-- Part 5: producer events that must not need staff administration / tenant ownership
+-- ----------------------------------------------------------------------------
+SET LOCAL ROLE app_user;
+-- profile.update: any Seller role audits only its own profile (UC-16)
+SELECT set_config('app.actor_scope','TENANT',true),set_config('app.seller_user','00000200-0000-0000-0000-000000000002',true),set_config('app.platform_user','',true),set_config('app.current_tenant','00000100-0000-0000-0000-000000000001',true),set_config('app.warehouse','',true),set_config('app.orca_action','profile.update',true),set_config('app.is_platform_admin','',true);
+INSERT INTO outbox_events (id, tenant_id, aggregate_type, aggregate_id, type, payload, updated_at) VALUES ('00000950-0000-0000-0000-000000000010', '00000100-0000-0000-0000-000000000001', 'user', '00000200-0000-0000-0000-000000000002', 'user.profile_updated', '{}', now());
+SELECT orca_test_error('INSERT INTO outbox_events (id, tenant_id, aggregate_type, aggregate_id, type, payload, updated_at) VALUES (''00000950-0000-0000-0000-000000000011'', ''00000100-0000-0000-0000-000000000001'', ''user'', ''00000200-0000-0000-0000-000000000001'', ''user.profile_updated'', ''{}'', now())', '42501', 'Seller Staff cannot audit another user''s profile under profile.update');
+SELECT orca_test_error('INSERT INTO outbox_events (id, tenant_id, aggregate_type, aggregate_id, type, payload, updated_at) VALUES (''00000950-0000-0000-0000-000000000012'', ''00000100-0000-0000-0000-000000000001'', ''user'', ''00000200-0000-0000-0000-000000000002'', ''user.account_locked'', ''{}'', now())', '42501', 'profile.update cannot emit a staff-administration event');
+SELECT orca_test_error('INSERT INTO outbox_events (id, tenant_id, aggregate_type, aggregate_id, type, payload, updated_at) VALUES (''00000950-0000-0000-0000-000000000013'', ''00000100-0000-0000-0000-000000000002'', ''user'', ''00000200-0000-0000-0000-000000000002'', ''user.profile_updated'', ''{}'', now())', '42501', 'profile.update cannot write an event for another Seller tenant');
+SELECT set_config('app.orca_action','staff.update',true);
+SELECT orca_test_error('INSERT INTO outbox_events (id, tenant_id, aggregate_type, aggregate_id, type, payload, updated_at) VALUES (''00000950-0000-0000-0000-000000000014'', ''00000100-0000-0000-0000-000000000001'', ''user'', ''00000200-0000-0000-0000-000000000002'', ''user.profile_updated'', ''{}'', now())', '42501', 'Seller Staff still has no staff.update outbox access');
+-- warehouse.update: ORCA Admin emits a PLATFORM-owned warehouse event
+SELECT set_config('app.actor_scope','PLATFORM',true),set_config('app.seller_user','',true),set_config('app.platform_user','00000300-0000-0000-0000-000000000001',true),set_config('app.current_tenant','',true),set_config('app.warehouse','00000400-0000-0000-0000-000000000001',true),set_config('app.orca_action','warehouse.update',true),set_config('app.is_platform_admin','',true);
+INSERT INTO outbox_events (id, tenant_id, owner_scope, warehouse_id, aggregate_type, aggregate_id, type, payload, updated_at) VALUES ('00000950-0000-0000-0000-000000000020', NULL, 'PLATFORM', '00000400-0000-0000-0000-000000000001', 'warehouse', '00000400-0000-0000-0000-000000000001', 'warehouse.status_changed', '{}', now());
+SELECT orca_test_error('INSERT INTO outbox_events (id, tenant_id, warehouse_id, aggregate_type, aggregate_id, type, payload, updated_at) VALUES (''00000950-0000-0000-0000-000000000021'', NULL, ''00000400-0000-0000-0000-000000000001'', ''warehouse'', ''00000400-0000-0000-0000-000000000001'', ''warehouse.status_changed'', ''{}'', now())', '23514', 'Platform warehouse event without ownerScope PLATFORM violates outbox_owner_check');
+SELECT set_config('app.platform_user','00000300-0000-0000-0000-000000000002',true);
+SELECT orca_test_error('INSERT INTO outbox_events (id, tenant_id, owner_scope, warehouse_id, aggregate_type, aggregate_id, type, payload, updated_at) VALUES (''00000950-0000-0000-0000-000000000022'', NULL, ''PLATFORM'', ''00000400-0000-0000-0000-000000000001'', ''warehouse'', ''00000400-0000-0000-0000-000000000001'', ''warehouse.status_changed'', ''{}'', now())', '42501', 'Ops Dispatcher cannot emit a warehouse configuration event');
+RESET ROLE;
+SELECT orca_test_assert(((SELECT count(*) FROM outbox_events WHERE id IN ('00000950-0000-0000-0000-000000000010','00000950-0000-0000-0000-000000000020'))=2), 'Own-profile and platform warehouse events were persisted');
+SELECT orca_test_assert(((SELECT owner_scope='PLATFORM' AND tenant_id IS NULL AND warehouse_id IS NOT NULL FROM outbox_events WHERE id='00000950-0000-0000-0000-000000000020')), 'Warehouse event stores PLATFORM ownership and warehouse context');
+
 COMMIT;

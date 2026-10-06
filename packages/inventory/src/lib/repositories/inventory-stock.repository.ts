@@ -1,3 +1,5 @@
+import type { OrcaRlsContext } from '@smartchain/db';
+
 import type {
   InventoryStockListFilter,
   InventoryStockPage,
@@ -8,7 +10,11 @@ export abstract class InventoryStockRepository {
   abstract list(
     tenantId: string,
     filter: InventoryStockListFilter,
+    context: OrcaRlsContext,
   ): Promise<InventoryStockPage>;
 
-  abstract summarize(tenantId: string): Promise<InventoryStockSummary>;
+  abstract summarize(
+    tenantId: string,
+    context: OrcaRlsContext,
+  ): Promise<InventoryStockSummary>;
 }

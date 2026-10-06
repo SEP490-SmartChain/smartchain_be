@@ -17,9 +17,9 @@ import {
 
 @ApiTags('workspace-settings')
 @ApiBearerAuth()
-@RequireRoles('TENANT_ADMIN')
+@RequireRoles('SELLER_OWNER')
 @ApiErrorEnvelope(401, 'Authentication is required')
-@ApiErrorEnvelope(403, 'Tenant Admin access is required')
+@ApiErrorEnvelope(403, 'Seller Owner access is required')
 @Controller('v1/iam/workspace')
 export class WorkspaceSettingsController {
   constructor(private readonly workspace: WorkspaceSettingsService) {}

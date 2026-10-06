@@ -5,9 +5,12 @@ import {
   Prisma,
 } from '@prisma/client';
 
-import { PrismaService } from '@smartchain/db';
+import { type OrcaRlsContext, PrismaService } from '@smartchain/db';
 
-import { reservationStockMismatch } from '../domain/inventory-reservation.errors';
+import {
+  reservationReleaseForbidden,
+  reservationStockMismatch,
+} from '../domain/inventory-reservation.errors';
 import {
   RESERVATIONS_RELEASED_EVENT_TYPE,
   RESERVATIONS_RELEASED_EVENT_VERSION,
@@ -97,8 +100,9 @@ export class PrismaInventoryReservationRepository extends InventoryReservationRe
     tenantId: string,
     filter: ActiveReservationListFilter,
     now: Date,
+    context: OrcaRlsContext,
   ): Promise<ActiveReservationPage> {
-    return this.db.withTenant(tenantId, async (tx) => {
+    const run = async (tx: Prisma.TransactionClient) => {
       const records = await tx.inventoryReservation.findMany({
         where: activeReservationWhere(tenantId, now, filter.fulfillmentOrderId),
         select: ACTIVE_RESERVATION_SELECT,
@@ -119,24 +123,35 @@ export class PrismaInventoryReservationRepository extends InventoryReservationRe
           nextCursor: hasNext ? (page.at(-1)?.id ?? null) : null,
         },
       };
-    });
+    };
+
+    return this.db.withOrcaContext(context, run);
   }
 
   override async summarize(
     tenantId: string,
     now: Date,
+    context: OrcaRlsContext,
   ): Promise<ReservationSummary> {
-    return this.db.withTenant(tenantId, async (tx) => ({
+    const run = async (tx: Prisma.TransactionClient) => ({
       activeReservations: await tx.inventoryReservation.count({
         where: activeReservationWhere(tenantId, now),
       }),
-    }));
+    });
+
+    return this.db.withOrcaContext(context, run);
   }
 
+  /**
+   * Physical inventory mutation: RLS lets only a warehouse role with an active assignment write
+   * `inventory`. The caller supplies the authenticated context (`inventory.update`); this method
+   * must never invent one, because a Seller context here is denied by the database.
+   */
   override async releaseActiveForFulfillmentOrder(
     command: ReleaseReservationsCommand,
+    context: OrcaRlsContext,
   ): Promise<ReleaseReservationsOutcome> {
-    return this.db.withTenant(command.tenantId, async (tx) => {
+    return this.db.withOrcaContext(context, async (tx) => {
       const ownedCount = await tx.inventoryReservation.count({
         where: {
           tenantId: command.tenantId,
@@ -185,6 +200,14 @@ export class PrismaInventoryReservationRepository extends InventoryReservationRe
         data: { status: InventoryReservationStatus.RELEASED },
       });
       if (count === 1) claimed.push(candidate);
+    }
+    if (claimed.length === 0 && candidates.length > 0) {
+      // Every UPDATE matched nothing. A concurrent release leaves the rows non-ACTIVE; rows that
+      // are still ACTIVE were never claimed by anyone, so RLS refused the write.
+      const stillActive = await tx.inventoryReservation.count({
+        where: { ...where, id: { in: candidates.map(({ id }) => id) } },
+      });
+      if (stillActive > 0) throw reservationReleaseForbidden();
     }
     return claimed;
   }
@@ -303,15 +326,24 @@ export class PrismaInventoryReservationRepository extends InventoryReservationRe
       ),
       timestamp: command.now.toISOString(),
     };
-    await tx.outboxEvent.create({
-      data: {
-        tenantId: command.tenantId,
-        aggregateType: INVENTORY_AGGREGATE_TYPE,
-        aggregateId: command.fulfillmentOrderId,
-        type: RESERVATIONS_RELEASED_EVENT_TYPE,
-        // Prisma JSON input không nhận interface (không có index signature) — cùng cách iam ghi outbox.
-        payload: payload as unknown as Prisma.InputJsonValue,
-      },
+    // A fulfillment order is bound to a single warehouse (composite FK on its reservations), so every
+    // released reservation shares it. The outbox policy resolves warehouse scope from this column.
+    const [first] = released;
+    if (first === undefined) throw reservationStockMismatch();
+    // createMany = INSERT without RETURNING: the producer may write outbox but RLS denies reading it back.
+    await tx.outboxEvent.createMany({
+      data: [
+        {
+          tenantId: command.tenantId,
+          ownerScope: 'TENANT',
+          warehouseId: first.warehouseId,
+          aggregateType: INVENTORY_AGGREGATE_TYPE,
+          aggregateId: command.fulfillmentOrderId,
+          type: RESERVATIONS_RELEASED_EVENT_TYPE,
+          // Prisma JSON input không nhận interface (không có index signature) — cùng cách iam ghi outbox.
+          payload: payload as unknown as Prisma.InputJsonValue,
+        },
+      ],
     });
   }
 

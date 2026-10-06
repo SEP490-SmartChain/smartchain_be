@@ -39,10 +39,10 @@ import {
 @ApiTags('webhooks')
 @Controller('v1/webhooks')
 @ApiBearerAuth()
-@RequireRoles('TENANT_ADMIN')
+@RequireRoles('SELLER_OWNER')
 @ApiErrorEnvelope(400, 'Invalid request data')
 @ApiErrorEnvelope(401, 'Authentication required')
-@ApiErrorEnvelope(403, 'Insufficient permissions - TENANT_ADMIN role required')
+@ApiErrorEnvelope(403, 'Insufficient permissions - SELLER_OWNER role required')
 @ApiErrorEnvelope(404, 'Webhook endpoint not found')
 export class WebhookEndpointController {
   constructor(private readonly webhookService: WebhookEndpointService) {}

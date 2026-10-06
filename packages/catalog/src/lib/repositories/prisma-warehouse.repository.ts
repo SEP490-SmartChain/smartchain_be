@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 
-import { PrismaService } from '@smartchain/db';
+import { type OrcaRlsContext, PrismaService } from '@smartchain/db';
 import { ApplicationError } from '@smartchain/shared';
 
 import type {
@@ -24,11 +24,18 @@ export class PrismaWarehouseRepository extends WarehouseRepository {
     super();
   }
 
-  override async create(command: CreateWarehouseCommand): Promise<Warehouse> {
-    return this.db.withTenant(command.tenantId, async (tx) => {
-      const existing = await tx.warehouse.findUnique({
+  override async create(
+    command: CreateWarehouseCommand,
+    context: OrcaRlsContext,
+  ): Promise<Warehouse> {
+    const run = async (tx: Prisma.TransactionClient) => {
+      const existing = await tx.warehouse.findFirst({
         where: {
-          tenantId_code: { tenantId: command.tenantId, code: command.code },
+          code: command.code,
+          ...(command.tenantId === null
+            ? { tenantId: null }
+            : { tenantId: command.tenantId }),
+          deletedAt: null,
         },
       });
       if (existing) {
@@ -43,11 +50,12 @@ export class PrismaWarehouseRepository extends WarehouseRepository {
       const record = await tx.warehouse.create({
         data: {
           tenantId: command.tenantId,
+          ownershipScope: command.tenantId ? 'LEGACY_TENANT' : 'PLATFORM',
           code: command.code,
           name: command.name,
           address: command.address,
           provinceCode: command.provinceCode,
-          districtCode: command.districtCode,
+          districtCode: command.districtCode ?? null,
           wardCode: command.wardCode,
           latitude: command.latitude,
           longitude: command.longitude,
@@ -60,17 +68,20 @@ export class PrismaWarehouseRepository extends WarehouseRepository {
       });
 
       return this.toWarehouse(record);
-    });
+    };
+
+    return this.db.withOrcaContext(context, run);
   }
 
   override async list(
     tenantId: string,
     filter: WarehouseListFilter,
+    context: OrcaRlsContext,
   ): Promise<WarehousePage> {
-    return this.db.withTenant(tenantId, async (tx) => {
+    const run = async (tx: Prisma.TransactionClient) => {
       const records = await tx.warehouse.findMany({
         where: {
-          tenantId,
+          OR: [{ tenantId }, { tenantId: null }],
           deletedAt: null,
           ...(filter.status ? { status: filter.status } : {}),
           ...(filter.search
@@ -98,27 +109,41 @@ export class PrismaWarehouseRepository extends WarehouseRepository {
           nextCursor: hasNext ? (page.at(-1)?.id ?? null) : null,
         },
       };
-    });
+    };
+
+    return this.db.withOrcaContext(context, run);
   }
 
   override async findById(
     tenantId: string,
     id: string,
+    context: OrcaRlsContext,
   ): Promise<Warehouse | null> {
-    return this.db.withTenant(tenantId, async (tx) => {
+    const run = async (tx: Prisma.TransactionClient) => {
       const record = await tx.warehouse.findFirst({
-        where: { tenantId, id, deletedAt: null },
+        where: {
+          id,
+          OR: [{ tenantId }, { tenantId: null }],
+          deletedAt: null,
+        },
       });
       return record ? this.toWarehouse(record) : null;
-    });
+    };
+
+    return this.db.withOrcaContext(context, run);
   }
 
   override async update(
     command: UpdateWarehouseCommand,
+    context: OrcaRlsContext,
   ): Promise<Warehouse | null> {
-    return this.db.withTenant(command.tenantId, async (tx) => {
+    const run = async (tx: Prisma.TransactionClient) => {
       const existing = await tx.warehouse.findFirst({
-        where: { tenantId: command.tenantId, id: command.id, deletedAt: null },
+        where: {
+          id: command.id,
+          ...(command.tenantId !== null ? { tenantId: command.tenantId } : {}),
+          deletedAt: null,
+        },
       });
       if (!existing) return null;
 
@@ -160,15 +185,22 @@ export class PrismaWarehouseRepository extends WarehouseRepository {
       });
 
       return this.toWarehouse(record);
-    });
+    };
+
+    return this.db.withOrcaContext(context, run);
   }
 
   override async setStatus(
     command: SetWarehouseStatusCommand,
+    context: OrcaRlsContext,
   ): Promise<Warehouse | null> {
-    return this.db.withTenant(command.tenantId, async (tx) => {
+    const run = async (tx: Prisma.TransactionClient) => {
       const existing = await tx.warehouse.findFirst({
-        where: { tenantId: command.tenantId, id: command.id, deletedAt: null },
+        where: {
+          id: command.id,
+          ...(command.tenantId !== null ? { tenantId: command.tenantId } : {}),
+          deletedAt: null,
+        },
       });
       if (!existing) return null;
       if (existing.status === command.status) return this.toWarehouse(existing);
@@ -178,21 +210,29 @@ export class PrismaWarehouseRepository extends WarehouseRepository {
         data: { status: command.status },
       });
 
-      await tx.outboxEvent.create({
-        data: {
-          tenantId: command.tenantId,
-          aggregateType: 'warehouse',
-          aggregateId: command.id,
-          type: 'warehouse.status_changed',
-          payload: {
-            beforeStatus: existing.status,
-            afterStatus: command.status,
+      // createMany = INSERT without RETURNING: the producer may write outbox but RLS denies reading it back.
+      // PLATFORM warehouses have no seller: ownership comes from the warehouse row, never a fake tenant.
+      await tx.outboxEvent.createMany({
+        data: [
+          {
+            tenantId: existing.tenantId,
+            ownerScope: existing.tenantId === null ? 'PLATFORM' : 'TENANT',
+            warehouseId: existing.id,
+            aggregateType: 'warehouse',
+            aggregateId: existing.id,
+            type: 'warehouse.status_changed',
+            payload: {
+              beforeStatus: existing.status,
+              afterStatus: command.status,
+            },
           },
-        },
+        ],
       });
 
       return this.toWarehouse(record);
-    });
+    };
+
+    return this.db.withOrcaContext(context, run);
   }
 
   private toWarehouse(record: WarehouseRecord): Warehouse {

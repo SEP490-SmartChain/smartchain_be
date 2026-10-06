@@ -225,10 +225,25 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
 
         // 4. Start worker process pointed to our local SMTP fixture
         let workerProcess: ChildProcess | undefined;
+        // The worker must connect as `orca_worker_app` (WORKER_DATABASE_URL is mandatory, no fallback
+        // to the API role). The migration creates that role NOLOGIN, so unless the environment already
+        // provides a URL, enable login for this disposable test database and restore it afterwards.
+        const workerUrl = new URL(String(process.env['DIRECT_DATABASE_URL']));
+        const workerPassword = `worker-${randomUUID()}`;
+        const enabledWorkerLogin = !process.env['WORKER_DATABASE_URL'];
         try {
+          if (enabledWorkerLogin) {
+            await prisma.$executeRawUnsafe(
+              `ALTER ROLE orca_worker_app WITH LOGIN PASSWORD '${workerPassword}'`,
+            );
+            workerUrl.username = 'orca_worker_app';
+            workerUrl.password = workerPassword;
+          }
           workerProcess = fork(workerDistPath, [], {
             env: {
               ...process.env,
+              WORKER_DATABASE_URL:
+                process.env['WORKER_DATABASE_URL'] ?? workerUrl.toString(),
               NODE_ENV: 'development',
               SMTP_HOST: '127.0.0.1',
               SMTP_PORT: String(smtpPort),
@@ -296,6 +311,11 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
             workerProcess.kill('SIGTERM');
           }
           smtpServer.close();
+          if (enabledWorkerLogin) {
+            await prisma.$executeRawUnsafe(
+              'ALTER ROLE orca_worker_app WITH NOLOGIN PASSWORD NULL',
+            );
+          }
           await prisma.userToken.deleteMany({ where: { tenantId } });
           await prisma.refreshToken.deleteMany({ where: { tenantId } });
           await prisma.user.deleteMany({ where: { id: userId } });

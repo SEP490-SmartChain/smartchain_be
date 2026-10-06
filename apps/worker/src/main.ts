@@ -5,6 +5,10 @@
  * application context thay vì HTTP server (chỉ mở cổng cho health check nếu cần).
  */
 import 'reflect-metadata';
+
+// Process boundary: worker process connects with WORKER_DATABASE_URL role orca_worker_app
+process.env['ORCA_PROCESS_TYPE'] = 'worker';
+
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 

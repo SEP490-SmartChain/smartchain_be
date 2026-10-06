@@ -156,36 +156,14 @@ export const WAREHOUSE_STAFF_DENIED_ACTIONS: readonly AuthzAction[] = [
   'apikey.read',
 ];
 
-/**
- * Capability to manage another member of the same tenant workspace.
- * The approved §2 matrix has no `staff.update` action, so this stays on the
- * tenant staff-management column: `SELLER_OWNER` (approved) plus the legacy
- * `TENANT_ADMIN` code it replaces at cutover (`CONTRACT-v0.2.md` §9).
- */
-export const TENANT_STAFF_MANAGER_ROLES: readonly AuthRole[] = [
-  'TENANT_ADMIN',
-  'SELLER_OWNER',
-];
+export const TENANT_STAFF_MANAGER_ROLES: readonly AuthRole[] = ['SELLER_OWNER'];
 
 /**
- * Workspace-logo upload/read capability. The approved §2 matrix has no
- * workspace-settings action, so this keeps the current tenant behavior
- * (`TENANT_ADMIN` only) instead of inventing a new action. Needs an official
- * `workspace.settings` action before the legacy role is removed (AUTH-P2-05 R1).
+ * Workspace-logo upload/read capability. ORCA cutover restricts this action
+ * to SELLER_OWNER.
  */
 export const TENANT_WORKSPACE_ADMIN_ROLES: readonly AuthRole[] = [
-  'TENANT_ADMIN',
-];
-
-/**
- * Reconciliation-file upload capability. §2 has no TENANT-scoped reconciliation
- * action (`cod.reconcile` is PLATFORM/`ORCA_ACCOUNTANT`), so this keeps the
- * current tenant behavior (`TENANT_ADMIN` or `ACCOUNTANT`) instead of guessing
- * an action. Needs an official action before cutover (AUTH-P2-05 R2).
- */
-export const TENANT_RECONCILIATION_ROLES: readonly AuthRole[] = [
-  'TENANT_ADMIN',
-  'ACCOUNTANT',
+  'SELLER_OWNER',
 ];
 
 export interface AuthzPrincipal {

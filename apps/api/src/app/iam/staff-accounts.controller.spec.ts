@@ -29,7 +29,7 @@ const admin: AuthPrincipal = {
   fullName: 'Tenant Admin',
   phone: '0901234567',
   avatarUrl: null,
-  roles: ['TENANT_ADMIN'],
+  roles: ['SELLER_OWNER'],
   permissions: [],
 };
 const staff: StaffAccount = {
@@ -38,7 +38,7 @@ const staff: StaffAccount = {
   email: 'staff@example.test',
   phone: '0987654321',
   avatarUrl: 'https://cdn.example.test/staff.webp',
-  roles: ['DISPATCHER'],
+  roles: ['SELLER_STAFF'],
   lastSessionAt: new Date('2026-09-10T02:00:00.000Z'),
   status: 'ACTIVE',
 };
@@ -103,7 +103,7 @@ describe('StaffAccountsController HTTP contract', () => {
 
   it('returns a tenant-scoped paginated directory', async () => {
     const response = await fetch(
-      `${baseUrl}/v1/iam/users?limit=20&search=staff&role=DISPATCHER&status=ACTIVE`,
+      `${baseUrl}/v1/iam/users?limit=20&search=staff&role=SELLER_STAFF&status=ACTIVE`,
       { headers: authorization },
     );
     const body = await response.json();
@@ -128,7 +128,7 @@ describe('StaffAccountsController HTTP contract', () => {
       expect.objectContaining({
         limit: 20,
         search: 'staff',
-        role: 'DISPATCHER',
+        role: 'SELLER_STAFF',
         status: 'ACTIVE',
       }),
     );
@@ -193,16 +193,26 @@ describe('StaffAccountsController HTTP contract', () => {
     });
   });
 
-  it('rejects authenticated users without the Tenant Admin role', async () => {
-    iam.authenticate.mockResolvedValue({ ...admin, roles: ['DISPATCHER'] });
+  it.each([
+    ['SELLER_STAFF', ['SELLER_STAFF']],
+    ['legacy TENANT_ADMIN', ['TENANT_ADMIN']],
+    ['legacy DISPATCHER', ['DISPATCHER']],
+    ['legacy ACCOUNTANT', ['ACCOUNTANT']],
+    ['platform ORCA_ADMIN', ['ORCA_ADMIN']],
+    ['mixed scope roles', ['SELLER_OWNER', 'ORCA_ADMIN']],
+  ])(
+    'rejects authenticated users with %s from listing staff accounts',
+    async (_label, roles) => {
+      iam.authenticate.mockResolvedValue({ ...admin, roles });
 
-    const response = await fetch(`${baseUrl}/v1/iam/users`, {
-      headers: authorization,
-    });
+      const response = await fetch(`${baseUrl}/v1/iam/users`, {
+        headers: authorization,
+      });
 
-    expect(response.status).toBe(403);
-    expect(staffAccounts.list).not.toHaveBeenCalled();
-  });
+      expect(response.status).toBe(403);
+      expect(staffAccounts.list).not.toHaveBeenCalled();
+    },
+  );
 
   it('updates staff profile and returns the standard success envelope', async () => {
     const response = await fetch(`${baseUrl}/v1/iam/users/${staff.userId}`, {

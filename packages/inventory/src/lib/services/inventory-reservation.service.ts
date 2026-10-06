@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { OrcaRlsContext } from '@smartchain/db';
 
 import { InventoryClock } from '../adapters/inventory-clock';
 import {
@@ -25,27 +26,34 @@ export class InventoryReservationService {
   listActiveReservations(
     tenantId: string,
     filter: ActiveReservationListFilter,
+    context: OrcaRlsContext,
   ): Promise<ActiveReservationPage> {
-    return this.reservations.list(tenantId, filter, this.clock.now());
+    return this.reservations.list(tenantId, filter, this.clock.now(), context);
   }
 
   /** "Summary Badge" của SRS §3.10.2: số reservation còn giữ hàng. */
-  getReservationSummary(tenantId: string): Promise<ReservationSummary> {
-    return this.reservations.summarize(tenantId, this.clock.now());
+  getReservationSummary(
+    tenantId: string,
+    context: OrcaRlsContext,
+  ): Promise<ReservationSummary> {
+    return this.reservations.summarize(tenantId, this.clock.now(), context);
   }
 
   /**
-   * SRS §3.10.2 "Release": Dispatcher/Tenant Admin nhả toàn bộ hàng mà đơn con đang giữ.
-   * Caller hệ thống sau này (job TTL, huỷ đơn) gọi repository và coi `NOT_ACTIVE` là no-op.
+   * Nhả toàn bộ hàng mà một đơn con đang giữ (đường legacy SRS §3.10.2 "Release"). Theo ORCA đây là
+   * thay đổi tồn kho vật lý: chưa có action được phê duyệt cho route (controller đang đóng) và
+   * context seller bị RLS từ chối. `context` phải là principal kho `inventory.update` đã xác thực;
+   * UC-50 (huỷ đơn có kiểm tra trạng thái/putback) không đồng nghĩa endpoint nhả tự do này.
+   * Caller hệ thống sau này (job TTL, huỷ đơn) coi `NOT_ACTIVE` là no-op.
    */
   async releaseFulfillmentOrderReservations(
     input: ReleaseFulfillmentOrderReservationsInput,
+    context: OrcaRlsContext,
   ): Promise<ReleaseReservationsResult> {
-    const outcome = await this.reservations.releaseActiveForFulfillmentOrder({
-      ...input,
-      reason: 'MANUAL',
-      now: this.clock.now(),
-    });
+    const outcome = await this.reservations.releaseActiveForFulfillmentOrder(
+      { ...input, reason: 'MANUAL', now: this.clock.now() },
+      context,
+    );
 
     switch (outcome.status) {
       case 'RELEASED':

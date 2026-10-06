@@ -11,7 +11,6 @@ import {
   AuthenticatedOnly,
   CurrentUser,
   decideRoles,
-  TENANT_RECONCILIATION_ROLES,
   TENANT_WORKSPACE_ADMIN_ROLES,
   type AuthPrincipal,
   type AuthRole,
@@ -38,19 +37,24 @@ import {
  * layer owns the narrowest approved role sets (AUTH-P2-05 R1/R2). AVATAR needs
  * no role: any authenticated tenant user may request it.
  */
+// `null` = closed for everyone. Not `[]`: decideRoles treats an empty list as
+// "any authenticated principal" (that is how AVATAR works).
 const UPLOAD_PURPOSE_ROLES: Readonly<
-  Record<UploadPurpose, readonly AuthRole[]>
+  Record<UploadPurpose, readonly AuthRole[] | null>
 > = {
   AVATAR: [],
   WORKSPACE_LOGO: TENANT_WORKSPACE_ADMIN_ROLES,
-  RECONCILIATION: TENANT_RECONCILIATION_ROLES,
+  // No approved TENANT-scoped reconciliation action: reconciliation belongs to
+  // ORCA_ACCOUNTANT (PLATFORM). Closed until an action/UC is agreed.
+  RECONCILIATION: null,
 };
 
 function assertPurposeAuthorized(
   actor: AuthPrincipal,
   purpose: UploadPurpose,
 ): void {
-  if (!decideRoles(actor, UPLOAD_PURPOSE_ROLES[purpose]).allowed) {
+  const roles = UPLOAD_PURPOSE_ROLES[purpose];
+  if (roles === null || !decideRoles(actor, roles).allowed) {
     throw uploadPurposeForbidden();
   }
 }

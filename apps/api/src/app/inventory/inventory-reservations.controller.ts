@@ -15,7 +15,11 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 
-import { CurrentUser, RequireRoles, type AuthPrincipal } from '@smartchain/iam';
+import {
+  CurrentUser,
+  type AuthPrincipal,
+  buildOrcaContext,
+} from '@smartchain/iam';
 import {
   InventoryReservationListQueryDto,
   InventoryReservationService,
@@ -83,15 +87,16 @@ class ReleaseReservationsResultDto implements ReleaseReservationsResult {
 
 /**
  * SRS Report 3 §3.10.2: View Active Reservation + Release thủ công.
- * Legacy role gate intentionally remains closed after ORCA cutover: D8 v3 has
- * no approved reservation view/release action. Do not map this route to an
- * unrelated stock/order grant merely to restore access.
+ * Intentionally closed after ORCA cutover: D8 v3 has no approved reservation
+ * view/release action (FE capability is still PROPOSED). No role metadata here,
+ * so AuthGuard denies every principal by default. Do not map this route to an
+ * unrelated stock/order grant merely to restore access. Release in particular
+ * must not open to sellers: RLS denies seller writes to `inventory`.
  */
 @ApiTags('inventory')
 @ApiBearerAuth()
-@RequireRoles('TENANT_ADMIN', 'DISPATCHER')
 @ApiErrorEnvelope(401, 'Authentication is required')
-@ApiErrorEnvelope(403, 'Tenant Admin or Dispatcher access is required')
+@ApiErrorEnvelope(403, 'No approved ORCA action for this route yet')
 @Controller('v1/inventory')
 export class InventoryReservationsController {
   constructor(private readonly reservations: InventoryReservationService) {}
@@ -107,10 +112,9 @@ export class InventoryReservationsController {
     @CurrentUser() actor: AuthPrincipal,
     @Query() query: InventoryReservationListQueryDto,
   ): Promise<ActiveReservationPage> {
-    return this.reservations.listActiveReservations(
-      requireTenantId(actor),
-      query,
-    );
+    const tenantId = requireTenantId(actor);
+    const context = buildOrcaContext(actor, 'inventory.read');
+    return this.reservations.listActiveReservations(tenantId, query, context);
   }
 
   @Get('reservations/summary')
@@ -119,7 +123,9 @@ export class InventoryReservationsController {
     description: 'Active reservation count of the authenticated tenant',
   })
   summary(@CurrentUser() actor: AuthPrincipal): Promise<ReservationSummary> {
-    return this.reservations.getReservationSummary(requireTenantId(actor));
+    const tenantId = requireTenantId(actor);
+    const context = buildOrcaContext(actor, 'inventory.read');
+    return this.reservations.getReservationSummary(tenantId, context);
   }
 
   @Post('fulfillment-orders/:fulfillmentOrderId/reservations/release')
@@ -145,10 +151,13 @@ export class InventoryReservationsController {
     @Param('fulfillmentOrderId', new ParseUUIDPipe({ version: '4' }))
     fulfillmentOrderId: string,
   ): Promise<ReleaseReservationsResult> {
-    return this.reservations.releaseFulfillmentOrderReservations({
-      tenantId: requireTenantId(actor),
-      fulfillmentOrderId,
-      actorUserId: actor.userId,
-    });
+    return this.reservations.releaseFulfillmentOrderReservations(
+      {
+        tenantId: requireTenantId(actor),
+        fulfillmentOrderId,
+        actorUserId: actor.userId,
+      },
+      buildOrcaContext(actor, 'inventory.update'),
+    );
   }
 }

@@ -34,7 +34,7 @@ const admin: AuthPrincipal = {
   fullName: 'Admin',
   phone: null,
   avatarUrl: null,
-  roles: ['TENANT_ADMIN'],
+  roles: ['SELLER_OWNER'],
   permissions: [],
 };
 
@@ -446,10 +446,17 @@ describe('WebhookEndpointController HTTP contract', () => {
     expect(svc.create).not.toHaveBeenCalled();
   });
 
-  it('returns 403 when the caller is not TENANT_ADMIN', async () => {
+  it.each([
+    ['SELLER_STAFF', ['SELLER_STAFF']],
+    ['legacy TENANT_ADMIN', ['TENANT_ADMIN']],
+    ['legacy DISPATCHER', ['DISPATCHER']],
+    ['legacy ACCOUNTANT', ['ACCOUNTANT']],
+    ['platform ORCA_ADMIN', ['ORCA_ADMIN']],
+    ['mixed scope roles', ['SELLER_OWNER', 'ORCA_ADMIN']],
+  ])('returns 403 when the caller has %s', async (_label, roles) => {
     iam.authenticate.mockResolvedValue({
       ...admin,
-      roles: ['DISPATCHER'],
+      roles,
     });
     const res = await req('GET', '');
     expect(res.status).toBe(403);

@@ -48,10 +48,10 @@ class ProductDto implements Product {
 
 @ApiTags('catalog')
 @ApiBearerAuth()
-@RequireRoles('TENANT_ADMIN', 'DISPATCHER')
+@RequireRoles('SELLER_OWNER', 'SELLER_STAFF')
 @ApiErrorEnvelope(400, 'Validation failed')
 @ApiErrorEnvelope(401, 'Authentication is required')
-@ApiErrorEnvelope(403, 'Tenant Admin or Dispatcher access is required')
+@ApiErrorEnvelope(403, 'Seller Owner or Seller Staff access is required')
 @Controller('v1/catalog/products')
 export class ProductsController {
   constructor(private readonly catalog: CatalogService) {}
@@ -69,10 +69,10 @@ export class ProductsController {
     return this.catalog.listProducts(requireTenantId(actor), query);
   }
 
-  /** SRS Report 3 §3.9.1 (FE-21): chỉ Tenant Admin được sửa SKU. */
+  /** SRS Report 3 §3.9.1 (FE-21): chỉ Seller Owner được sửa SKU. */
   @Patch(':id')
   @HttpCode(200)
-  @RequireRoles('TENANT_ADMIN')
+  @RequireRoles('SELLER_OWNER')
   @ApiOperation({
     summary: 'Update SKU dimensions, weight, declared value and status',
   })

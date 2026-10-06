@@ -9,8 +9,6 @@ import {
   IsUUID,
   MinLength,
   MaxLength,
-  IsArray,
-  ArrayMinSize,
   Matches,
   ValidateIf,
 } from 'class-validator';
@@ -76,8 +74,8 @@ export class ChangeStaffAccountStatusDto {
   status!: AdminStaffAccountStatus;
 }
 
-// Roles a TENANT_ADMIN may invite — TENANT_ADMIN cannot invite another TENANT_ADMIN
-const INVITABLE_ROLES = ['DISPATCHER', 'ACCOUNTANT'] as const;
+// Roles a SELLER_OWNER may invite — SELLER_STAFF only (UI-04)
+export const INVITABLE_ROLES = ['SELLER_STAFF'] as const;
 export type InvitableRole = (typeof INVITABLE_ROLES)[number];
 
 export class CreateStaffAccountDto {
@@ -95,21 +93,10 @@ export class CreateStaffAccountDto {
   })
   fullName!: string;
 
+  // SELLER_STAFF is a fixed role (CODE-CONVENTIONS §8): no per-user permission delegation.
   @ApiProperty({ enum: INVITABLE_ROLES })
   @IsEnum(INVITABLE_ROLES, { message: i18nMessage('validation.enum') })
   roleCode!: InvitableRole;
-
-  @ApiProperty({
-    description: 'List of permission scopes to grant to the staff account',
-    type: [String],
-    example: ['orders.view', 'inventory.manage'],
-  })
-  @IsArray({ message: i18nMessage('validation.array') })
-  @ArrayMinSize(1, {
-    message: i18nMessage('validation.arrayMinSize', { min: 1 }),
-  })
-  @IsString({ each: true, message: i18nMessage('validation.string') })
-  permissionScopes!: string[];
 }
 
 export class UpdateStaffProfileDto {

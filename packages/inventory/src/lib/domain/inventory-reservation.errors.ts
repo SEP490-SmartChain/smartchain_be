@@ -32,3 +32,17 @@ export function reservationStockMismatch(cause?: unknown): ApplicationError {
     cause,
   });
 }
+
+/**
+ * Reservation vẫn ACTIVE nhưng UPDATE không khớp dòng nào: không phải request khác đã claim mà
+ * RLS từ chối ghi tồn kho vật lý (chỉ role kho có assignment được ghi). Không thay đổi gì.
+ */
+export function reservationReleaseForbidden(): ApplicationError {
+  return new ApplicationError({
+    category: 'AUTHORIZATION',
+    code: 'AUTH.FORBIDDEN',
+    message:
+      'The authenticated principal may not release stock reservations in this warehouse.',
+    messageKey: 'common.forbidden',
+  });
+}

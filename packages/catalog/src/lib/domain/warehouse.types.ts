@@ -33,12 +33,12 @@ export interface WarehousePage {
 }
 
 export interface CreateWarehouseCommand {
-  readonly tenantId: string;
+  readonly tenantId: string | null;
   readonly code: string;
   readonly name: string;
   readonly address: string;
   readonly provinceCode: string;
-  readonly districtCode: string;
+  readonly districtCode?: string | null;
   readonly wardCode: string;
   readonly latitude: number;
   readonly longitude: number;
@@ -50,12 +50,12 @@ export interface CreateWarehouseCommand {
 }
 
 export interface UpdateWarehouseCommand {
-  readonly tenantId: string;
+  readonly tenantId: string | null;
   readonly id: string;
   readonly name?: string;
   readonly address?: string;
   readonly provinceCode?: string;
-  readonly districtCode?: string;
+  readonly districtCode?: string | null;
   readonly wardCode?: string;
   /**  lat/lng must be updated with address to avoid stale GPS data (SRS p.70-71) */
   readonly latitude?: number;
@@ -67,7 +67,7 @@ export interface UpdateWarehouseCommand {
 }
 
 export interface SetWarehouseStatusCommand {
-  readonly tenantId: string;
+  readonly tenantId: string | null;
   readonly id: string;
   readonly status: WarehouseStatus;
 }

@@ -2,47 +2,65 @@
 
 Nx tags: `type:feature`, `scope:inventory`
 
-Tồn kho đa điểm thời gian thực, đồng bộ tồn từ ERP/WMS, giữ chỗ nguyên tử bằng pessimistic locking, cập nhật sổ cái khi giao thành công hoặc huỷ. Ánh xạ FE-12 → FE-15.
+Tồn kho theo baseline ORCA: vị trí tồn đích là seller × SKU × lot × bin, trong kho do platform sở hữu.
+Package hiện mới có **read model** tồn theo SKU × kho cho seller và đường nhả reservation legacy (đang
+đóng). Chưa có ASN/QC/putaway, FEFO/FIFO, allocation, pick/pack hay sổ cái khi pick; các mô tả cũ của
+SmartChain về đồng bộ tồn từ ERP, giữ chỗ pessimistic lock và cập nhật sổ cái khi giao thành công
+**không còn là baseline** (ORCA trừ tồn khi pick được xác nhận, không đợi giao hàng — BR-19/32). Đọc
+`docs/ORCA-DB-IMPLEMENTATION-HANDOFF.md` §4–§5 trước khi sửa persistence/authorization.
 
 Ranh giới phụ thuộc của package này được khai báo trong `eslint.config.mjs` ở
 gốc repo (`@nx/enforce-module-boundaries`). Import sai chiều sẽ làm ESLint fail.
 
 ## API đọc tồn kho (SS-442, SRS §3.10.1)
 
-- `GET /api/v1/inventory/stocks` — tồn theo SKU × kho (`onHandQty`, `reservedQty`,
-  `availableQty`, `lastSyncedAt = updated_at`), lọc `search`/`warehouseId`, cursor theo `id`.
+- `GET /api/v1/inventory/stocks` — `SELLER_OWNER`/`SELLER_STAFF`, action RLS `inventory.read`: tồn
+  của seller theo SKU × kho (`onHandQty`, `reservedQty`, `availableQty`, `lastSyncedAt = updated_at`),
+  lọc `search`/`warehouseId`, cursor theo `id`. Seller xem tồn của mình ở mọi kho, không thấy tồn seller khác.
 - `GET /api/v1/inventory/stocks/summary` — `totalSkus` (SKU active) và `availableUnits`
   (tổng `available_qty` của SKU active ở kho `ACTIVE` — tồn "sẵn sàng phân bổ" theo SRS; bảng
   chi tiết vẫn hiển thị cả SKU ngừng bán và kho tạm ngừng).
 - `lastSyncedAt` tạm lấy `updated_at` (đổi ở mọi biến động tồn, kể cả giữ chỗ) vì schema chưa có
-  mốc đồng bộ ERP; FE-24 (Sync Inbound Inventory) cần bổ sung cột `last_synced_at` do job đồng bộ ghi.
+  mốc đồng bộ riêng; chưa có luồng đồng bộ tồn từ hệ thống ngoài.
 - Ô tìm kiếm escape `\`, `%`, `_` trước khi đưa vào `ILIKE` để tìm đúng chuỗi người dùng nhập.
 - `PrismaInventoryStockRepository` là read model: chỉ đọc `sku/name` của `products` và
   `code/name` của `warehouses` theo SRS ("inventory JOIN warehouses và skus"); không ghi bảng
   của `catalog`.
 - Integration test: `nx run inventory:integration` với `INVENTORY_TEST_OWNER_URL` /
-  `INVENTORY_TEST_APP_URL` trỏ tới database `*_test`.
+  `INVENTORY_TEST_APP_URL` trỏ tới database `*_test` (app role không phải superuser, đã chạy
+  `scripts/sql/00-rls-bootstrap.sql`). Principal thật (seller user + role, platform user + role +
+  assignment kho) được tạo bởi `integration-principals.fixture.ts` qua owner connection; test gọi
+  repository bằng app role. Đừng điền `app.seller_user`/`app.platform_user` bằng UUID ngẫu nhiên: RLS
+  tra user, role và assignment trong DB nên context giả không tạo ra quyền.
 
-## Reservation đang giữ và nhả thủ công (SS-507, SRS §3.10.2)
+## Reservation đang giữ và nhả (đường legacy SRS §3.10.2 — đang đóng)
 
-- `GET /api/v1/inventory/reservations` — reservation `ACTIVE` còn hạn, sắp hết hạn lên trước
-  (`expiresAt asc, id asc`), cursor theo `id`, lọc `fulfillmentOrderId`; mỗi dòng có
-  `ttlRemainingSeconds` tính bằng `InventoryClock` tại thời điểm response.
-- `GET /api/v1/inventory/reservations/summary` — `activeReservations` cho badge của màn hình.
-- `POST /api/v1/inventory/fulfillment-orders/{id}/reservations/release` — nhả **toàn bộ**
-  reservation `ACTIVE` còn hạn của đơn con (Tenant Admin, Dispatcher). `404
-INVENTORY.RESERVATION_NOT_FOUND` khi đơn con không có reservation trong tenant; `409
-INVENTORY.RESERVATION_NOT_ACTIVE` khi không còn reservation nào giữ hàng.
-- Lõi nhả hàng (`PrismaInventoryReservationRepository.releaseActiveForFulfillmentOrder`) chạy trong
-  một `withTenant`: claim có điều kiện `ACTIVE → RELEASED`, trừ `reserved_qty` bằng update nguyên
-  tử có điều kiện `reserved_qty >= qty` (không ghi `available_qty`), ghi ledger `RELEASE (0, −qty)`
-  với `ref_type = 'inventory_reservation'`, và một outbox event
-  `inventory.reservations_released` (`aggregate_type = 'inventory'`, payload V1 gồm người thao tác).
-  Gọi lại hoặc chạy song song không trừ hàng hai lần.
-- **Thứ tự khoá:** reservation theo `id`, sau đó dòng tồn theo `id`. Luồng giữ chỗ và job TTL phải
-  khoá dòng tồn theo cùng thứ tự để tránh deadlock.
-- Reservation quá hạn không được nhả thủ công; job TTL (chưa làm) sẽ đánh dấu `EXPIRED`.
-- Event chưa có consumer; orders/allocation sẽ dùng nó để cập nhật trạng thái đơn con.
-- Read model đọc `orders.external_order_code` và `fulfillment_orders.sequence_no` (cột "Parent
-  Order #" của SRS) — chỉ SELECT.
+`InventoryReservationsController` **không khai báo role/action**, nên `AuthGuard` từ chối mọi principal:
+D8 v3 chưa có action được phê duyệt cho xem/nhả reservation, và nhả hàng là thay đổi tồn kho vật lý mà
+RLS không cho seller ghi. Giữ route ở trạng thái fail closed; không mở role chỉ để route chạy, và mô tả
+PR/UI không được coi đây là chức năng đã hoàn tất. UC-50 (huỷ đơn: kiểm trạng thái, đơn con,
+carrier uncertainty, putback vật lý) và UC-49 (job hết hạn 30 phút) chưa được triển khai và không
+đồng nghĩa với endpoint nhả tự do này.
+
+Hành vi của repository (đã kiểm thử với PostgreSQL thật):
+
+- **Đọc** (`list`, `summarize`): `PrismaInventoryReservationRepository` nhận `OrcaRlsContext` của
+  principal đã xác thực (`inventory.read`). Seller đọc reservation tenant mình và mã đơn cha (policy
+  `orders` quyết định; role kho không có quyền đọc đơn). Đọc `orders.external_order_code` và
+  `fulfillment_orders.sequence_no` chỉ SELECT. `ttlRemainingSeconds` tính bằng `InventoryClock`.
+- **Nhả** (`releaseActiveForFulfillmentOrder(command, context)`): context `inventory.update` do **caller**
+  cung cấp, repository không tự dựng. RLS chỉ cho role kho (Warehouse Manager/Staff) có assignment
+  active ghi `inventory`. Trong một transaction: claim có điều kiện `ACTIVE → RELEASED`, trừ
+  `reserved_qty` bằng update nguyên tử có điều kiện `reserved_qty >= qty` (không ghi `available_qty`),
+  ghi ledger `RELEASE (0, −qty)` với `ref_type = 'inventory_reservation'` và một outbox event
+  `inventory.reservations_released` (`ownerScope = TENANT`, `tenantId` seller, `warehouseId` kho của đơn
+  con; payload V1 gồm người thao tác). Gọi lại hoặc chạy song song không trừ hàng hai lần.
+- Kết quả: `RELEASED`; `NOT_FOUND` khi principal không thấy reservation nào của đơn con (không tồn tại,
+  tenant khác hoặc kho chưa được assign); `NOT_ACTIVE` khi không còn reservation giữ hàng. Principal
+  thấy reservation nhưng không có quyền ghi (Seller, Ops Dispatcher) nhận `AUTH.FORBIDDEN`, không đổi
+  gì.
+- **Thứ tự khoá:** reservation theo `id`, sau đó dòng tồn theo `id`. Luồng giữ chỗ và job TTL phải khoá
+  dòng tồn theo cùng thứ tự để tránh deadlock.
+- Reservation quá hạn không được nhả; job TTL (chưa làm) sẽ đánh dấu `EXPIRED`.
+- Event chưa có consumer.
 - Dữ liệu demo: `scripts/sql/13-demo-inventory-reservations.sql` (sau `10-demo-account.sql`).

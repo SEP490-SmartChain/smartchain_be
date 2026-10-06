@@ -216,8 +216,9 @@ jobs:
       # duy nhất chứng minh RLS thật trên PostgreSQL — không nên bỏ qua chỉ vì
       # package không "affected".
       #
-      # `iam` chỉ chạy các suite đã verify ổn định dưới RLS thật: API key (SS-473) và tenant
-      # management (cô lập tenant settings, consumer outbox). Test "isolates tenant settings" từng
+      # `iam` chỉ chạy các suite đã verify ổn định dưới RLS thật: API key (SS-473), tenant
+      # management (cô lập tenant settings, consumer outbox chạy bằng role orca_worker_app), staff
+      # account (own-profile/audit outbox) và worker-privileges (grant tối thiểu của worker). Test "isolates tenant settings" từng
       # fail vì CI chưa chạy RLS bootstrap ở trên, không phải lỗi rò rỉ của repository. Chưa bật:
       # prisma-auth.repository.integration.spec.ts (giả định role tên `app_user` và bảng outbox
       # rỗng, khác role `smartchain_app` của CI) và password-reset (beforeEach băm Argon2 dễ vượt
@@ -225,7 +226,7 @@ jobs:
       - name: RLS integration tests (real PostgreSQL)
         run: |
           npx nx run-many -t integration --projects=catalog,inventory --parallel=1
-          npx nx run iam:integration --testPathPatterns=prisma-api-key --testPathPatterns=tenant-management
+          npx nx run iam:integration --testPathPatterns=prisma-api-key --testPathPatterns=tenant-management --testPathPatterns=prisma-staff-account --testPathPatterns=worker-privileges
 
       - name: API E2E (affected)
         if: inputs.affected-only
