@@ -269,11 +269,19 @@ describe('InventoryReservationsController HTTP contract', () => {
       });
       expect(
         reservations.releaseFulfillmentOrderReservations,
-      ).toHaveBeenCalledWith({
-        tenantId: admin.tenantId,
-        fulfillmentOrderId,
-        actorUserId: admin.userId,
-      });
+      ).toHaveBeenCalledWith(
+        {
+          tenantId: admin.tenantId,
+          fulfillmentOrderId,
+          actorUserId: admin.userId,
+        },
+        {
+          actorScope: 'TENANT',
+          sellerUserId: admin.userId,
+          tenantId: admin.tenantId,
+          action: 'inventory.update',
+        },
+      );
     });
 
     it('rejects with 400 when the fulfillment order id is not a UUID', async () => {

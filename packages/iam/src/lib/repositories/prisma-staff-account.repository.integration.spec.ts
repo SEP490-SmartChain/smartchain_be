@@ -178,111 +178,224 @@ describe('PrismaStaffAccountRepository (Integration)', () => {
   });
 
   describe('updateProfile (RLS & Outbox)', () => {
-    it('updates fullName and creates outboxEvent in same transaction', async () => {
-      const tenantId = randomUUID();
-      const userId = randomUUID();
-      const actorId = randomUUID();
+    interface SeededTenant {
+      readonly tenantId: string;
+      readonly ownerId: string;
+      readonly staffId: string;
+      readonly otherStaffId: string;
+    }
 
+    let sellerOwnerRoleId: string;
+    let sellerStaffRoleId: string;
+
+    beforeAll(async () => {
+      const [ownerRole, staffRole] = await Promise.all(
+        [
+          ['SELLER_OWNER', 'Seller Owner'],
+          ['SELLER_STAFF', 'Seller Staff'],
+        ].map(([code, name]) =>
+          ownerDb.role.upsert({
+            where: { code: code as string },
+            create: { code: code as string, name: name as string },
+            update: {},
+          }),
+        ),
+      );
+      sellerOwnerRoleId = ownerRole?.id ?? '';
+      sellerStaffRoleId = staffRole?.id ?? '';
+    });
+
+    /** Real principals: RLS resolves each user and role from the database, not from context text. */
+    async function seedTenant(): Promise<SeededTenant> {
+      const tenantId = randomUUID();
+      const ownerId = randomUUID();
+      const staffId = randomUUID();
+      const otherStaffId = randomUUID();
       await ownerDb.tenant.create({
         data: {
           id: tenantId,
-          slug: `slug-${randomUUID().slice(0, 6)}`,
-          name: 'Test Tenant Profile',
+          slug: `profile-${randomUUID().slice(0, 8)}`,
+          name: 'Profile Tenant',
           status: 'ACTIVE',
         },
       });
+      const members = [
+        [ownerId, 'Original Owner', sellerOwnerRoleId],
+        [staffId, 'Original Name', sellerStaffRoleId],
+        [otherStaffId, 'Other Staff', sellerStaffRoleId],
+      ] as const;
+      for (const [id, fullName, roleId] of members) {
+        await ownerDb.user.create({
+          data: {
+            id,
+            tenantId,
+            email: `profile-${id}@example.test`,
+            fullName,
+            phone: '0900000000',
+            passwordHash: 'hash',
+            status: 'ACTIVE',
+          },
+        });
+        await ownerDb.userRole.create({
+          data: { userId: id, tenantId, roleId },
+        });
+      }
+      return { tenantId, ownerId, staffId, otherStaffId };
+    }
 
-      await ownerDb.user.create({
-        data: {
-          id: userId,
+    function profileEvents(tenantId: string, targetUserId: string) {
+      return ownerDb.outboxEvent.findMany({
+        where: {
           tenantId,
-          email: `profile-${randomUUID()}@example.com`,
-          fullName: 'Original Name',
-          passwordHash: 'hash',
-          status: 'ACTIVE',
+          aggregateId: targetUserId,
+          type: 'user.profile_updated',
         },
       });
+    }
+
+    it('lets Seller Staff edit their own profile and writes the audit event in the same transaction', async () => {
+      const { tenantId, staffId } = await seedTenant();
 
       const updated = await repository.updateProfile({
         tenantId,
-        actorUserId: actorId,
-        targetUserId: userId,
+        actorUserId: staffId,
+        targetUserId: staffId,
         fullName: 'New Updated Name',
         updatedAt: new Date(),
       });
 
-      expect(updated).not.toBeNull();
       expect(updated?.fullName).toBe('New Updated Name');
-
-      const dbUser = await ownerDb.user.findUnique({ where: { id: userId } });
+      const dbUser = await ownerDb.user.findUnique({ where: { id: staffId } });
       expect(dbUser?.fullName).toBe('New Updated Name');
-
-      const outbox = await ownerDb.outboxEvent.findFirst({
-        where: {
-          tenantId,
-          aggregateId: userId,
-          type: 'user.profile_updated',
-        },
-      });
-      expect(outbox).not.toBeNull();
-      expect(outbox?.payload).toMatchObject({
+      const events = await profileEvents(tenantId, staffId);
+      expect(events).toHaveLength(1);
+      expect(events[0]?.payload).toMatchObject({
         version: '1.0',
-        actorUserId: actorId,
-        targetUserId: userId,
+        actorUserId: staffId,
+        targetUserId: staffId,
         before: { fullName: 'Original Name' },
         after: { fullName: 'New Updated Name' },
       });
     });
 
-    it('serializes concurrent updates so each audit snapshot contains only its own change', async () => {
-      const tenantId = randomUUID();
-      const userId = randomUUID();
-      const actorId = randomUUID();
+    it('lets Seller Owner edit a staff profile through staff administration', async () => {
+      const { tenantId, ownerId, staffId } = await seedTenant();
 
-      await ownerDb.tenant.create({
-        data: {
-          id: tenantId,
-          slug: `concurrent-${randomUUID().slice(0, 6)}`,
-          name: 'Concurrent Profile Tenant',
-          status: 'ACTIVE',
-        },
+      const updated = await repository.updateProfile({
+        tenantId,
+        actorUserId: ownerId,
+        targetUserId: staffId,
+        phone: '0911111111',
+        updatedAt: new Date(),
       });
+
+      expect(updated?.phone).toBe('0911111111');
+      const events = await profileEvents(tenantId, staffId);
+      expect(events).toHaveLength(1);
+      expect(events[0]?.payload).toMatchObject({
+        actorUserId: ownerId,
+        targetUserId: staffId,
+      });
+    });
+
+    it("denies Seller Staff editing another user's profile and rolls back the update", async () => {
+      const { tenantId, staffId, otherStaffId } = await seedTenant();
+
+      await expect(
+        repository.updateProfile({
+          tenantId,
+          actorUserId: staffId,
+          targetUserId: otherStaffId,
+          fullName: 'Hijacked Name',
+          updatedAt: new Date(),
+        }),
+      ).rejects.toThrow(/row-level security|42501/);
+
+      const dbUser = await ownerDb.user.findUnique({
+        where: { id: otherStaffId },
+      });
+      expect(dbUser?.fullName).toBe('Other Staff');
+      expect(await profileEvents(tenantId, otherStaffId)).toHaveLength(0);
+    });
+
+    it('denies an own-profile edit from a user who holds no Seller role', async () => {
+      const { tenantId } = await seedTenant();
+      const roleless = randomUUID();
       await ownerDb.user.create({
         data: {
-          id: userId,
+          id: roleless,
           tenantId,
-          email: `concurrent-${randomUUID()}@example.com`,
-          fullName: 'Original Name',
-          phone: '0900000000',
+          email: `profile-${roleless}@example.test`,
+          fullName: 'No Role',
           passwordHash: 'hash',
           status: 'ACTIVE',
         },
       });
 
+      await expect(
+        repository.updateProfile({
+          tenantId,
+          actorUserId: roleless,
+          targetUserId: roleless,
+          fullName: 'Still No Role',
+          updatedAt: new Date(),
+        }),
+      ).rejects.toThrow(/row-level security|42501/);
+
+      const dbUser = await ownerDb.user.findUnique({ where: { id: roleless } });
+      expect(dbUser?.fullName).toBe('No Role');
+      expect(await profileEvents(tenantId, roleless)).toHaveLength(0);
+    });
+
+    it('rolls the profile update back when the audit event cannot be written', async () => {
+      const { tenantId, staffId } = await seedTenant();
+      // Force only the audit INSERT to fail; NOT VALID still checks every new row.
+      await ownerDb.$executeRawUnsafe(
+        `ALTER TABLE outbox_events ADD CONSTRAINT zz_test_reject_profile_event
+           CHECK (type <> 'user.profile_updated') NOT VALID`,
+      );
+      try {
+        await expect(
+          repository.updateProfile({
+            tenantId,
+            actorUserId: staffId,
+            targetUserId: staffId,
+            fullName: 'Should Roll Back',
+            updatedAt: new Date(),
+          }),
+        ).rejects.toThrow();
+      } finally {
+        await ownerDb.$executeRawUnsafe(
+          'ALTER TABLE outbox_events DROP CONSTRAINT zz_test_reject_profile_event',
+        );
+      }
+
+      const dbUser = await ownerDb.user.findUnique({ where: { id: staffId } });
+      expect(dbUser?.fullName).toBe('Original Name');
+      expect(await profileEvents(tenantId, staffId)).toHaveLength(0);
+    });
+
+    it('serializes concurrent updates so each audit snapshot contains only its own change', async () => {
+      const { tenantId, ownerId, staffId } = await seedTenant();
+
       await Promise.all([
         repository.updateProfile({
           tenantId,
-          actorUserId: actorId,
-          targetUserId: userId,
+          actorUserId: ownerId,
+          targetUserId: staffId,
           fullName: 'Concurrent Name',
           updatedAt: new Date(),
         }),
         repository.updateProfile({
           tenantId,
-          actorUserId: actorId,
-          targetUserId: userId,
+          actorUserId: ownerId,
+          targetUserId: staffId,
           phone: '0911111111',
           updatedAt: new Date(),
         }),
       ]);
 
-      const events = await ownerDb.outboxEvent.findMany({
-        where: {
-          tenantId,
-          aggregateId: userId,
-          type: 'user.profile_updated',
-        },
-      });
+      const events = await profileEvents(tenantId, staffId);
       expect(events).toHaveLength(2);
 
       const changedFields = events.map((event) => {
@@ -300,49 +413,23 @@ describe('PrismaStaffAccountRepository (Integration)', () => {
     });
 
     it('isolates profile updates across tenants under FORCE RLS', async () => {
-      const tenantA = randomUUID();
-      const tenantB = randomUUID();
-      const userA = randomUUID();
+      const tenantA = await seedTenant();
+      const tenantB = await seedTenant();
 
-      await ownerDb.tenant.createMany({
-        data: [
-          {
-            id: tenantA,
-            slug: `tA-${randomUUID().slice(0, 6)}`,
-            name: 'Tenant A',
-          },
-          {
-            id: tenantB,
-            slug: `tB-${randomUUID().slice(0, 6)}`,
-            name: 'Tenant B',
-          },
-        ],
-      });
-
-      await ownerDb.user.create({
-        data: {
-          id: userA,
-          tenantId: tenantA,
-          email: `usera-${randomUUID()}@example.com`,
-          fullName: 'User A',
-          passwordHash: 'hash',
-        },
-      });
-
-      // Tenant B tries to update User A in Tenant A
+      // Tenant B's Seller Owner tries to update a user that lives in Tenant A.
       const result = await repository.updateProfile({
-        tenantId: tenantB,
-        actorUserId: randomUUID(),
-        targetUserId: userA,
+        tenantId: tenantB.tenantId,
+        actorUserId: tenantB.ownerId,
+        targetUserId: tenantA.staffId,
         fullName: 'Attacker Name',
         updatedAt: new Date(),
       });
 
       expect(result).toBeNull();
-
-      // Verify User A was not modified
-      const dbUser = await ownerDb.user.findUnique({ where: { id: userA } });
-      expect(dbUser?.fullName).toBe('User A');
+      const dbUser = await ownerDb.user.findUnique({
+        where: { id: tenantA.staffId },
+      });
+      expect(dbUser?.fullName).toBe('Original Name');
     });
   });
 });

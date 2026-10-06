@@ -7,7 +7,10 @@ import {
 
 import { type OrcaRlsContext, PrismaService } from '@smartchain/db';
 
-import { reservationStockMismatch } from '../domain/inventory-reservation.errors';
+import {
+  reservationReleaseForbidden,
+  reservationStockMismatch,
+} from '../domain/inventory-reservation.errors';
 import {
   RESERVATIONS_RELEASED_EVENT_TYPE,
   RESERVATIONS_RELEASED_EVENT_VERSION,
@@ -139,38 +142,36 @@ export class PrismaInventoryReservationRepository extends InventoryReservationRe
     return this.db.withOrcaContext(context, run);
   }
 
+  /**
+   * Physical inventory mutation: RLS lets only a warehouse role with an active assignment write
+   * `inventory`. The caller supplies the authenticated context (`inventory.update`); this method
+   * must never invent one, because a Seller context here is denied by the database.
+   */
   override async releaseActiveForFulfillmentOrder(
     command: ReleaseReservationsCommand,
+    context: OrcaRlsContext,
   ): Promise<ReleaseReservationsOutcome> {
-    return this.db.withOrcaContext(
-      {
-        actorScope: 'TENANT',
-        sellerUserId: command.actorUserId,
-        tenantId: command.tenantId,
-        action: 'inventory.update',
-      },
-      async (tx) => {
-        const ownedCount = await tx.inventoryReservation.count({
-          where: {
-            tenantId: command.tenantId,
-            fulfillmentOrderId: command.fulfillmentOrderId,
-          },
-        });
-        if (ownedCount === 0) return { status: 'NOT_FOUND' };
+    return this.db.withOrcaContext(context, async (tx) => {
+      const ownedCount = await tx.inventoryReservation.count({
+        where: {
+          tenantId: command.tenantId,
+          fulfillmentOrderId: command.fulfillmentOrderId,
+        },
+      });
+      if (ownedCount === 0) return { status: 'NOT_FOUND' };
 
-        const claimed = await this.claimActiveReservations(tx, command);
-        if (claimed.length === 0) return { status: 'NOT_ACTIVE' };
+      const claimed = await this.claimActiveReservations(tx, command);
+      if (claimed.length === 0) return { status: 'NOT_ACTIVE' };
 
-        const releasedReservations = await this.returnReservedStock(
-          tx,
-          command.tenantId,
-          claimed,
-        );
-        await this.recordReleasedEvent(tx, command, releasedReservations);
+      const releasedReservations = await this.returnReservedStock(
+        tx,
+        command.tenantId,
+        claimed,
+      );
+      await this.recordReleasedEvent(tx, command, releasedReservations);
 
-        return { status: 'RELEASED', releasedReservations };
-      },
-    );
+      return { status: 'RELEASED', releasedReservations };
+    });
   }
 
   /**
@@ -199,6 +200,14 @@ export class PrismaInventoryReservationRepository extends InventoryReservationRe
         data: { status: InventoryReservationStatus.RELEASED },
       });
       if (count === 1) claimed.push(candidate);
+    }
+    if (claimed.length === 0 && candidates.length > 0) {
+      // Every UPDATE matched nothing. A concurrent release leaves the rows non-ACTIVE; rows that
+      // are still ACTIVE were never claimed by anyone, so RLS refused the write.
+      const stillActive = await tx.inventoryReservation.count({
+        where: { ...where, id: { in: candidates.map(({ id }) => id) } },
+      });
+      if (stillActive > 0) throw reservationReleaseForbidden();
     }
     return claimed;
   }
@@ -317,11 +326,17 @@ export class PrismaInventoryReservationRepository extends InventoryReservationRe
       ),
       timestamp: command.now.toISOString(),
     };
-    // createMany = INSERT without RETURNING: tenant producers may write outbox but RLS denies reading it back.
+    // A fulfillment order is bound to a single warehouse (composite FK on its reservations), so every
+    // released reservation shares it. The outbox policy resolves warehouse scope from this column.
+    const [first] = released;
+    if (first === undefined) throw reservationStockMismatch();
+    // createMany = INSERT without RETURNING: the producer may write outbox but RLS denies reading it back.
     await tx.outboxEvent.createMany({
       data: [
         {
           tenantId: command.tenantId,
+          ownerScope: 'TENANT',
+          warehouseId: first.warehouseId,
           aggregateType: INVENTORY_AGGREGATE_TYPE,
           aggregateId: command.fulfillmentOrderId,
           type: RESERVATIONS_RELEASED_EVENT_TYPE,

@@ -11,6 +11,12 @@ const tenantId = '00000000-0000-4000-8000-000000000002';
 const actorUserId = '00000000-0000-4000-8000-000000000001';
 const fulfillmentOrderId = '00000000-0000-4000-8000-000000000040';
 const now = new Date('2026-09-24T03:00:00.000Z');
+const releaseContext = {
+  actorScope: 'PLATFORM' as const,
+  platformUserId: actorUserId,
+  tenantId,
+  action: 'inventory.update' as const,
+};
 
 const released: ReleasedReservation = {
   reservationId: '00000000-0000-4000-8000-000000000050',
@@ -61,23 +67,19 @@ describe('InventoryReservationService.releaseFulfillmentOrderReservations', () =
     });
 
     await expect(
-      h.service.releaseFulfillmentOrderReservations({
-        tenantId,
-        fulfillmentOrderId,
-        actorUserId,
-      }),
+      h.service.releaseFulfillmentOrderReservations(
+        { tenantId, fulfillmentOrderId, actorUserId },
+        releaseContext,
+      ),
     ).resolves.toEqual({
       fulfillmentOrderId,
       releasedReservations: [released],
     });
 
-    expect(h.repository.releaseActiveForFulfillmentOrder).toHaveBeenCalledWith({
-      tenantId,
-      fulfillmentOrderId,
-      actorUserId,
-      reason: 'MANUAL',
-      now,
-    });
+    expect(h.repository.releaseActiveForFulfillmentOrder).toHaveBeenCalledWith(
+      { tenantId, fulfillmentOrderId, actorUserId, reason: 'MANUAL', now },
+      releaseContext,
+    );
   });
 
   it('rejects with INVENTORY.RESERVATION_NOT_FOUND when the fulfillment order holds no reservation', async () => {
@@ -87,11 +89,10 @@ describe('InventoryReservationService.releaseFulfillmentOrderReservations', () =
     });
 
     await expect(
-      h.service.releaseFulfillmentOrderReservations({
-        tenantId,
-        fulfillmentOrderId,
-        actorUserId,
-      }),
+      h.service.releaseFulfillmentOrderReservations(
+        { tenantId, fulfillmentOrderId, actorUserId },
+        releaseContext,
+      ),
     ).rejects.toMatchObject({
       code: 'INVENTORY.RESERVATION_NOT_FOUND',
       category: 'NOT_FOUND',
@@ -106,11 +107,10 @@ describe('InventoryReservationService.releaseFulfillmentOrderReservations', () =
     });
 
     await expect(
-      h.service.releaseFulfillmentOrderReservations({
-        tenantId,
-        fulfillmentOrderId,
-        actorUserId,
-      }),
+      h.service.releaseFulfillmentOrderReservations(
+        { tenantId, fulfillmentOrderId, actorUserId },
+        releaseContext,
+      ),
     ).rejects.toMatchObject({
       code: 'INVENTORY.RESERVATION_NOT_ACTIVE',
       category: 'CONFLICT',

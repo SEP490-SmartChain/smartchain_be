@@ -53,6 +53,7 @@ The API process uses the restricted `app_user` role via `DATABASE_URL`; the asyn
 Role creation is split across two steps:
 
 - Prisma migration `20261005010000_orca_worker_principal_system_scope` creates `orca_worker_app` as `NOLOGIN` with no password.
+- Prisma migration `20261006000000_orca_worker_least_privilege` grants that role only the table/column privileges the worker uses (see `docs/ORCA-WORKER-PRINCIPAL.md` §2). Do not re-grant `ALL TABLES` to it.
 - `app_user` is **not** created by migrations. `scripts/sql/00-rls-bootstrap.sql` (run once as the database owner after `prisma migrate deploy`) creates it with the local-development password `app_password` if it does not exist yet. The script never resets the password of an existing role.
 
 Because of that default, always rotate both passwords right after the bootstrap. Generate strong random passwords and set them via psql as database owner:

@@ -1,148 +1,137 @@
-# Thiết Kế Chi Tiết: Worker Principal & System Scope cho ORCA (Bản sửa đổi v2)
+# Worker Principal & System Scope cho ORCA
 
-> **Tài liệu phục vụ phê duyệt (Check-point ⛔ CẦN DUYỆT - Task BE-01)**
-> **Tham chiếu:** `A1-ORCA-RLS-CONTEXT.md` §2 Phần 4, `ORCA-DB-IMPLEMENTATION-HANDOFF.md` §4, `CODE-CONVENTIONS.md` §8.
+> **Trạng thái:** đã triển khai một phần (migration `20261005010000` và `20261006000000`). Tài liệu
+> này mô tả contract đang có trong code và những gì **chưa** được xác minh; không còn là đề xuất chờ duyệt.
+> **Tham chiếu:** `ORCA-DB-IMPLEMENTATION-HANDOFF.md` §4, `CODE-CONVENTIONS.md` §8 và §10.
+
+---
+
+## 0. Trạng thái triển khai
+
+| Hạng mục                                                                               | Trạng thái                                                                                                                                                                                                                                                                                                        |
+| -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Role `orca_worker_app` (không superuser, không BYPASSRLS), tạo bởi migration NOLOGIN   | Đã có (`20261005010000`)                                                                                                                                                                                                                                                                                          |
+| `orca_system_job_allowed` và nhánh `SYSTEM` của `orca_resource_allowed`                | Đã có (`20261005010000`)                                                                                                                                                                                                                                                                                          |
+| Grant bảng/cột tối thiểu cho worker, bỏ blanket + default privileges                   | Đã có (`20261006000000`); trước đó role có quyền ghi mọi bảng không có RLS ORCA, ví dụ `platform_users`                                                                                                                                                                                                           |
+| `PrismaService.withSystemJobContext` + tách `WORKER_DATABASE_URL`                      | Đã có; worker bắt buộc `WORKER_DATABASE_URL`, API không nạp biến này                                                                                                                                                                                                                                              |
+| Consumer `tenant-outbox-consumer` / `user-outbox-consumer` dùng job `iam_outbox_audit` | Đã có                                                                                                                                                                                                                                                                                                             |
+| Allowlist job                                                                          | **Chỉ `iam_outbox_audit`** (`outbox` read/update). Job khác (expiry, fee posting, tracking, scheduler) vẫn **deny** cho tới khi được thêm từng job kèm scope, grant, idempotency và negative test                                                                                                                 |
+| Kiểm thử                                                                               | SQL disposable (`orca-invariants.sql` Part 4–5) và integration trên PostgreSQL thật (`tenant-management`, `worker-privileges`) — xem §4                                                                                                                                                                           |
+| **Chưa xác minh**                                                                      | Chưa apply lên DB dự án; chưa chạy worker process đầy đủ (BullMQ + Redis + SMTP) dưới role này; `users`/`tenants` vẫn đọc được toàn bảng (kể cả `users.password_hash`) vì processor mời nhân viên đọc cả dòng `users`; `carriers`/`carrier_endpoints` không có RLS ORCA nên chỉ được giới hạn bằng GRANT `SELECT` |
 
 ---
 
 ## 1. Mục tiêu & Nguyên tắc
 
 1. **Không blanket admin, không bypass RLS:**
-   - Tuyệt đối không dùng superuser, cờ `app.is_platform_admin = 'true'`, hay `BYPASSRLS`.
-   - Không tạo tài khoản giả mạo (fake user) trong bảng `platform_users`.
-2. **Nguyên tắc Zero-Trust & Defense-in-Depth:**
-   - Tách biệt hoàn toàn tầng kết nối database của tiến trình Worker (`WORKER_DATABASE_URL`) sử dụng role PostgreSQL riêng: `orca_worker_app`.
-   - Tiến trình `api` (kết nối qua `app_user`) không thể mạo danh scope `SYSTEM`.
-   - RLS policy chỉ chấp nhận scope `SYSTEM` khi và chỉ khi `current_user = 'orca_worker_app'`.
-   - Mọi thao tác nền phải được gắn với một định danh công việc cụ thể (`app.system_job`) và được kiểm tra qua bảng kiểm duyệt quyền nghiêm ngặt (job-level allowlist).
+   - Không dùng superuser, cờ `app.is_platform_admin = 'true'` hay `BYPASSRLS`.
+   - Không tạo tài khoản giả trong `platform_users`.
+2. **Zero-Trust & Defense-in-Depth — hai lớp độc lập:**
+   - **Lớp RLS:** policy chỉ chấp nhận `SYSTEM` khi `current_user = 'orca_worker_app'`, hai actor id rỗng,
+     action khớp `<resource>.<operation>` và `app.system_job` nằm trong allowlist. Lớp này **chỉ bảo vệ
+     các bảng có policy gọi `orca_resource_allowed`**.
+   - **Lớp GRANT:** worker chỉ có đúng quyền bảng/cột nó dùng (§2). Các bảng không có RLS ORCA
+     (`platform_users`, `users`, grant/role...) chỉ được bảo vệ bởi lớp này — allowlist job không che chúng.
+3. Tiến trình `api` (`app_user`) không thể mạo danh `SYSTEM`; `WORKER_DATABASE_URL` chỉ nạp ở `apps/worker`.
+4. Mọi thao tác nền gắn một định danh job (`app.system_job`) và `app.job_id`.
 
 ---
 
-## 2. Kiến trúc Hạ Tầng & Database Role
+## 2. Role & quyền của `orca_worker_app`
 
-### A. Role PostgreSQL `orca_worker_app`
+Quyền do migration `20261006000000_orca_worker_least_privilege` cấp; `scripts/sql/00-rls-bootstrap.sql`
+chỉ bảo đảm role tồn tại, `CONNECT` và `USAGE` schema, **không** cấp quyền bảng.
 
-Trong `scripts/sql/00-rls-bootstrap.sql`:
+| Bảng                            | Quyền                                                                                     | Dùng bởi                                                              |
+| ------------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `outbox_events`                 | `SELECT`; `UPDATE (status, attempts, available_at, published_at, last_error, updated_at)` | `tenant-outbox-consumer`, `user-outbox-consumer` (`iam_outbox_audit`) |
+| `users`, `tenants`              | `SELECT`                                                                                  | `StaffInvitationProcessor`, `createResetToken` (trạng thái tenant)    |
+| `platform_users`                | `SELECT (id, email, status, deleted_at)` — không đọc `password_hash`                      | `createResetToken` cho tài khoản platform                             |
+| `user_tokens`                   | `SELECT`, `INSERT`; `UPDATE (raw_token, updated_at)`                                      | Phát token đặt lại mật khẩu; xoá `raw_token` sau khi gửi lời mời      |
+| `carriers`, `carrier_endpoints` | `SELECT`                                                                                  | `CarrierHealthProbeService`                                           |
 
-```sql
--- Role riêng cho Worker background jobs, không có superuser, không có BYPASSRLS
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'orca_worker_app') THEN
-    CREATE ROLE orca_worker_app LOGIN PASSWORD 'change_me_local_only';
-  END IF;
-END
-$$;
+Không có quyền nào khác, không có quyền trên sequence và không có default privileges cho bảng tương lai.
+Thêm job/tác vụ nền cần bảng mới **phải** thêm `GRANT` riêng trong migration của chính job đó, kèm mục
+`orca_system_job_allowed` và test từ chối (SQL + integration).
 
-GRANT CONNECT ON DATABASE current_database() TO orca_worker_app;
-GRANT USAGE ON SCHEMA public TO orca_worker_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO orca_worker_app;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO orca_worker_app;
+Sửa sai lệch đã gặp: bản đầu cấp `SELECT, INSERT, UPDATE, DELETE ON ALL TABLES` và default privileges, nên một
+transaction `SYSTEM`/`iam_outbox_audit`/`outbox.update` hợp lệ vẫn `UPDATE platform_users` thành công
+(không cần superuser hay BYPASSRLS).
 
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
-  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO orca_worker_app;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
-  GRANT USAGE, SELECT ON SEQUENCES TO orca_worker_app;
-```
+### Biến môi trường
 
-### B. Biến môi trường & Phân tách tiến trình (Process Isolation)
-
-Cập nhật `.env.example`:
+`.env.example`:
 
 ```env
-# URL kết nối cho API server (app_user)
+# API server (app_user)
 DATABASE_URL="postgresql://app_user:change_me_local_only@localhost:5432/smartchain?schema=public"
 
-# URL kết nối riêng cho Worker background processors (orca_worker_app)
+# Worker background processors (orca_worker_app)
 WORKER_DATABASE_URL="postgresql://orca_worker_app:change_me_local_only@localhost:5432/smartchain?schema=public"
 ```
 
-- **Ràng buộc tiến trình:** Biến `WORKER_DATABASE_URL` chỉ được phép đọc/nạp trong tiến trình `worker` (hoặc `apps/worker`). Tiến trình `api` (`apps/api`) bị chặn không được nạp `WORKER_DATABASE_URL` vào ConfigService (schema validation loại bỏ hoặc cấm kết nối).
+Role được migration tạo ở dạng `NOLOGIN`; người vận hành đặt mật khẩu bằng
+`ALTER ROLE orca_worker_app WITH LOGIN PASSWORD '...'` (xem `SETUP-PRODUCTION-VPS.md`).
 
 ---
 
 ## 3. RLS Contract & System Scope
 
-### A. Context Transaction cho Worker
+### A. Context transaction cho worker
 
-Khi worker processor bắt đầu một job, worker thiết lập transaction context:
+`PrismaService.withSystemJobContext(job, action, operation, { jobId, tenantId })` đặt (transaction-local):
 
-- `app.actor_scope = 'SYSTEM'`
-- `app.seller_user = ''` (bắt buộc rỗng)
-- `app.platform_user = ''` (bắt buộc rỗng)
-- `app.system_job = '<job_name>'` (ví dụ: `'iam_outbox_audit'`)
-- `app.job_id = '<correlation_or_job_uuid>'`
-- `app.orca_action = '<resource>.<operation>'` (ví dụ: `'outbox.read'`, `'outbox.update'`)
-- `app.current_tenant = '<tenant_id>'` (nếu job chạy trong phạm vi tenant cụ thể)
+- `app.actor_scope = 'SYSTEM'`; `app.seller_user = ''`; `app.platform_user = ''`
+- `app.system_job = '<job_name>'`, `app.job_id = '<correlation_or_job_uuid>'`
+- `app.orca_action = '<resource>.<operation>'`
+- `app.current_tenant = '<tenant_id>'` khi job chạy trong phạm vi một tenant
 
-### B. Allowlist Hàm `orca_system_job_allowed`
-
-Tạo một hàm kiểm duyệt allowlist trong PostgreSQL:
+### B. Allowlist `orca_system_job_allowed`
 
 ```sql
-CREATE OR REPLACE FUNCTION orca_system_job_allowed(job text, resource text, operation text)
-RETURNS boolean LANGUAGE sql STABLE SET search_path = pg_catalog, public AS $$
-  SELECT CASE job
-    -- Job 1: Quét và cập nhật audit log từ outbox IAM
-    WHEN 'iam_outbox_audit' THEN
-      resource = 'outbox' AND operation IN ('read', 'update')
-    -- Các job sau này bổ sung tại đây (ví dụ: inventory_expiry_sweep, fee_posting_scheduler)
-    ELSE false
-  END;
-$$;
+SELECT CASE job
+  WHEN 'iam_outbox_audit' THEN resource = 'outbox' AND operation IN ('read', 'update')
+  ELSE false
+END;
 ```
 
-### C. Mở rộng `orca_resource_allowed` cho Scope `SYSTEM`
+### C. Nhánh `SYSTEM` của `orca_resource_allowed`
 
-Trong hàm `orca_resource_allowed`:
+Với ghi: sai role/context/job ném `42501`; với đọc: trả `false`. Điều kiện đồng thời: `current_user =
+'orca_worker_app'`, `seller_user` và `platform_user` rỗng, action khớp resource/operation (cho phép đọc khi
+đang `update`), và job nằm trong allowlist. Chi tiết SQL: migration `20261005010000`.
 
-```sql
-  IF actor_scope='TENANT' THEN
-    IF nullif(current_setting('app.seller_user',true),'') IS NULL OR nullif(current_setting('app.platform_user',true),'') IS NOT NULL THEN RETURN false; END IF;
-  ELSIF actor_scope='PLATFORM' THEN
-    IF nullif(current_setting('app.platform_user',true),'') IS NULL OR nullif(current_setting('app.seller_user',true),'') IS NOT NULL THEN RETURN false; END IF;
-  ELSIF actor_scope='SYSTEM' THEN
-    -- RÀNG BUỘC SỐNG CÒN 1: Chỉ chấp nhận khi kết nối từ database role orca_worker_app
-    IF current_user <> 'orca_worker_app' THEN RETURN false; END IF;
-    -- RÀNG BUỘC SỐNG CÒN 2: Bắt buộc cả seller_user và platform_user đều phải rỗng
-    IF nullif(current_setting('app.seller_user',true),'') IS NOT NULL OR nullif(current_setting('app.platform_user',true),'') IS NOT NULL THEN RETURN false; END IF;
-    -- Kiểm tra allowlist của job
-    RETURN public.orca_system_job_allowed(
-      current_setting('app.system_job', true),
-      resource,
-      operation
-    );
-  ELSE RETURN false;
-  END IF;
-```
+### D. Audit
 
-### D. Audit Logging
-
-Mỗi khi worker hoàn thành hoặc ghi nhận sự kiện, audit record / log collection (MongoDB) ghi nhận:
-
-- `actor_type = 'SYSTEM'`
-- `system_job = current_setting('app.system_job')`
-- `job_id = current_setting('app.job_id')`
-- Không giả mạo bất kỳ `user_id` hay `platform_user_id` nào.
+Audit record ghi `actor_type = 'SYSTEM'`, `system_job`, `job_id`; không giả mạo `user_id`/`platform_user_id`.
+Consumer IAM ghi audit qua `AuditLogPort` (MongoDB, idempotent theo `outboxEventId`).
 
 ---
 
-## 4. Bộ Test SQL Invariants (Bổ sung vào `orca-invariants.sql`)
+## 4. Kiểm thử
 
-1. **Kiểm tra chống mạo danh (Spoofing Prevention):**
-   `app_user` kết nối và cố tình đặt `app.actor_scope = 'SYSTEM'` -> bị chặn (`42501` / deny).
-2. **Kiểm tra job lạ (Unknown Job Rejection):**
-   `orca_worker_app` kết nối với `app.system_job = 'unknown_malicious_job'` -> bị chặn (`42501` / deny).
-3. **Kiểm tra giới hạn thao tác của `iam_outbox_audit` (Least Privilege):**
-   `orca_worker_app` với `iam_outbox_audit` được phép `SELECT` và `UPDATE status` trên `outbox_events`, nhưng bị chặn khi cố ghi vào bất kỳ bảng nào khác (ví dụ: `inventory_stocks`, `orders`, `platform_users`).
-4. **Kiểm tra nhiễm bẩn context (No Cross-Identity):**
-   `orca_worker_app` đặt `app.actor_scope = 'SYSTEM'` kèm `app.seller_user` hoặc `app.platform_user` khác rỗng -> bị chặn ngay lập tức.
+SQL disposable (`packages/db/prisma/tests/orca-invariants.sql`, chạy bằng `run-postgres.sh`):
+
+1. `app_user` đặt `SYSTEM` bị chặn (không thấy dữ liệu, ghi bị `42501`).
+2. Job lạ bị chặn.
+3. `iam_outbox_audit` đọc/cập nhật được outbox; không ghi được `inventory_stocks`, không INSERT outbox.
+4. Context nhiễm bẩn (`seller_user`/`platform_user` khác rỗng) bị chặn.
+5. **Least privilege:** với context `SYSTEM` hợp lệ, worker bị `42501` khi `UPDATE`/`INSERT`/`DELETE` `platform_users`,
+   chèn `platform_user_roles`, `UPDATE users`/`user_roles`, `DELETE`/`UPDATE token_hash` của `user_tokens`,
+   ghi `payload` hoặc `DELETE` `outbox_events`, đọc `platform_users.password_hash`; đọc được các cột reset
+   processor cần; bảng tạo sau không kế thừa quyền.
+
+Integration trên PostgreSQL thật, app role không superuser (chạy ở CI bước "RLS integration tests"):
+
+- `tenant-management.repository.integration.spec.ts`: consumer chạy bằng `orca_worker_app` xử lý event,
+  để nguyên event chưa hỗ trợ; role API **không** claim được event (`SYSTEM` chỉ dành cho worker).
+- `worker-privileges.integration.spec.ts`: `createResetToken` (seller và platform), `StaffInvitationProcessor` chạy dưới
+  role worker; worker không UPDATE `platform_users`/`users`, không INSERT `platform_user_roles`, không đọc `password_hash`.
 
 ---
 
-## 5. Kế hoạch Hiện thực Khi Được Duyệt
+## 5. Việc còn lại
 
-1. Migration thêm role `orca_worker_app` vào bootstrap script và thêm hàm `orca_system_job_allowed` + sửa `orca_resource_allowed` hỗ trợ scope `SYSTEM`.
-2. Bổ sung `withSystemJobContext` trong `PrismaService` (chỉ kích hoạt với `WORKER_DATABASE_URL`).
-3. Chuyển đổi `tenant-outbox-consumer.service.ts` và `user-outbox-consumer.service.ts` sử dụng job `iam_outbox_audit`.
-4. Bổ sung 4 test case SQL vào `orca-invariants.sql`.
+1. Thu hẹp đọc `users` (`select` tường minh trong `StaffInvitationProcessor` rồi grant theo cột) để worker không đọc `password_hash`.
+2. Job SYSTEM cho các tác vụ nền khác (expiry reservation 30 phút, fee posting, tracking, scheduler) — từng job một.
+3. Chạy worker process đầy đủ dưới `WORKER_DATABASE_URL` trên DB staging; apply migration lên DB dự án theo quy trình, không từ đợt này.

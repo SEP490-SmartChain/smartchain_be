@@ -151,10 +151,13 @@ export class InventoryReservationsController {
     @Param('fulfillmentOrderId', new ParseUUIDPipe({ version: '4' }))
     fulfillmentOrderId: string,
   ): Promise<ReleaseReservationsResult> {
-    return this.reservations.releaseFulfillmentOrderReservations({
-      tenantId: requireTenantId(actor),
-      fulfillmentOrderId,
-      actorUserId: actor.userId,
-    });
+    return this.reservations.releaseFulfillmentOrderReservations(
+      {
+        tenantId: requireTenantId(actor),
+        fulfillmentOrderId,
+        actorUserId: actor.userId,
+      },
+      buildOrcaContext(actor, 'inventory.update'),
+    );
   }
 }

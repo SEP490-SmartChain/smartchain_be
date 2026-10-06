@@ -5,6 +5,7 @@ import { PrismaClient, TenantStatus, WarehouseStatus } from '@prisma/client';
 
 import { type OrcaRlsContext, PrismaService } from '@smartchain/db';
 
+import { IntegrationPrincipals } from './integration-principals.fixture';
 import { PrismaInventoryStockRepository } from './prisma-inventory-stock.repository';
 
 function requiredTestUrl(name: string): string {
@@ -28,6 +29,11 @@ describeIntegration(
     let ownerDb: PrismaClient;
     let appDb: PrismaService;
     let repository: PrismaInventoryStockRepository;
+    let principals: IntegrationPrincipals;
+    /** Real SELLER_OWNER of each tenant, resolved by RLS from user_roles. */
+    const sellerOwnerByTenant = new Map<string, string>();
+    let sellerStaffAId: string;
+    let rolelessAId: string;
 
     const tenantAId = randomUUID();
     const tenantBId = randomUUID();
@@ -137,15 +143,8 @@ describeIntegration(
       });
       repository = new PrismaInventoryStockRepository(appDb);
 
+      // Fixtures go through the owner connection; the behavior under test runs through the app role.
       await ownerDb.$transaction(async (tx) => {
-        // Set RLS context for fixture creation
-        await tx.$queryRaw`SELECT
-          set_config('app.actor_scope', 'PLATFORM', true),
-          set_config('app.platform_user', 'test-admin', true),
-          set_config('app.seller_user', '', true),
-          set_config('app.current_tenant', '', true),
-          set_config('app.orca_action', 'seller_status.create', true)`;
-
         await tx.tenant.createMany({
           data: tenantIds.map((id, index) => ({
             id,
@@ -154,16 +153,6 @@ describeIntegration(
             status: TenantStatus.ACTIVE,
           })),
         });
-
-        // Switch to TENANT scope for inventory resource creation (warehouses, products, stocks)
-        // Create resources for tenant A
-        await tx.$queryRaw`SELECT
-          set_config('app.actor_scope', 'TENANT', true),
-          set_config('app.seller_user', 'test-seller-a', true),
-          set_config('app.platform_user', '', true),
-          set_config('app.current_tenant', ${tenantAId}, true),
-          set_config('app.warehouse', '', true),
-          set_config('app.orca_action', 'inventory.create', true)`;
 
         await tx.warehouse.createMany({
           data: [
@@ -178,17 +167,9 @@ describeIntegration(
           ],
         });
 
-        // Create resources for tenant B
-        await tx.$queryRaw`SELECT
-          set_config('app.current_tenant', ${tenantBId}, true)`;
-
         await tx.warehouse.createMany({
           data: [warehouse(betaWarehouseId, tenantBId, 'BETA-01')],
         });
-
-        // Reset to tenant A for products
-        await tx.$queryRaw`SELECT
-          set_config('app.current_tenant', ${tenantAId}, true)`;
 
         await tx.product.createMany({
           data: [
@@ -215,17 +196,9 @@ describeIntegration(
           ],
         });
 
-        // Switch to tenant B for products
-        await tx.$queryRaw`SELECT
-          set_config('app.current_tenant', ${tenantBId}, true)`;
-
         await tx.product.createMany({
           data: [product(betaProductId, tenantBId, 'BETA-SKU', 'Beta Product')],
         });
-
-        // Reset to tenant A for inventory stocks
-        await tx.$queryRaw`SELECT
-          set_config('app.current_tenant', ${tenantAId}, true)`;
 
         await tx.inventoryStock.createMany({
           data: [
@@ -260,10 +233,6 @@ describeIntegration(
           ],
         });
 
-        // Switch to tenant B for inventory stocks
-        await tx.$queryRaw`SELECT
-          set_config('app.current_tenant', ${tenantBId}, true)`;
-
         await tx.inventoryStock.createMany({
           data: [
             stock(
@@ -277,6 +246,16 @@ describeIntegration(
           ],
         });
       });
+
+      principals = new IntegrationPrincipals(ownerDb);
+      for (const tenantId of tenantIds) {
+        sellerOwnerByTenant.set(
+          tenantId,
+          await principals.sellerUser(tenantId, 'SELLER_OWNER'),
+        );
+      }
+      sellerStaffAId = await principals.sellerUser(tenantAId, 'SELLER_STAFF');
+      rolelessAId = await principals.sellerUser(tenantAId, null);
     });
 
     afterAll(async () => {
@@ -285,6 +264,7 @@ describeIntegration(
         await ownerDb.inventoryStock.deleteMany({ where });
         await ownerDb.product.deleteMany({ where });
         await ownerDb.warehouse.deleteMany({ where });
+        await principals?.cleanup();
         await ownerDb.tenant.deleteMany({ where: { id: { in: tenantIds } } });
         await ownerDb.$disconnect();
       }
@@ -293,12 +273,22 @@ describeIntegration(
       }
     });
 
-    const rlsCtx = (tenantId: string): OrcaRlsContext => ({
+    const sellerCtx = (
+      sellerUserId: string,
+      tenantId: string,
+    ): OrcaRlsContext => ({
       actorScope: 'TENANT',
-      sellerUserId: randomUUID(),
+      sellerUserId,
       tenantId,
       action: 'inventory.read',
     });
+
+    /** Context of the tenant's real Seller Owner. */
+    const rlsCtx = (tenantId: string): OrcaRlsContext => {
+      const sellerUserId = sellerOwnerByTenant.get(tenantId);
+      if (sellerUserId === undefined) throw new Error('Unseeded tenant');
+      return sellerCtx(sellerUserId, tenantId);
+    };
 
     describe('list', () => {
       it("returns only the requesting tenant's stock levels", async () => {
@@ -475,6 +465,79 @@ describeIntegration(
             .map((item) => item.id)
             .sort(),
         ).toEqual(visibleTenantAStockIds);
+      });
+    });
+
+    describe('principal and scope isolation', () => {
+      it('lets Seller Staff read the same tenant stock as Seller Owner', async () => {
+        const asStaff = await repository.list(
+          tenantAId,
+          { limit: 20 },
+          sellerCtx(sellerStaffAId, tenantAId),
+        );
+
+        expect(asStaff.items.map((item) => item.id).sort()).toEqual(
+          visibleTenantAStockIds,
+        );
+      });
+
+      it('returns nothing to a Seller user who holds no Seller role', async () => {
+        const context = sellerCtx(rolelessAId, tenantAId);
+
+        await expect(
+          repository.list(tenantAId, { limit: 20 }, context),
+        ).resolves.toMatchObject({ items: [] });
+        // Catalog SKUs (products) are not gated by an inventory role; only stock quantities are.
+        await expect(
+          repository.summarize(tenantAId, context),
+        ).resolves.toMatchObject({ availableUnits: 0 });
+      });
+
+      it("returns nothing when another tenant's Seller Owner asks for this tenant's stock", async () => {
+        const ownerB = sellerOwnerByTenant.get(tenantBId) ?? '';
+
+        // Context of tenant B, filter of tenant A.
+        await expect(
+          repository.list(
+            tenantAId,
+            { limit: 20 },
+            sellerCtx(ownerB, tenantBId),
+          ),
+        ).resolves.toMatchObject({ items: [] });
+        // Tenant B's user presenting tenant A as its workspace is not a member of it.
+        await expect(
+          repository.list(
+            tenantAId,
+            { limit: 20 },
+            sellerCtx(ownerB, tenantAId),
+          ),
+        ).resolves.toMatchObject({ items: [] });
+      });
+
+      it('does not let a Seller write physical inventory', async () => {
+        const context: OrcaRlsContext = {
+          ...rlsCtx(tenantAId),
+          action: 'inventory.update',
+        };
+
+        const updated = await appDb
+          .withOrcaContext(context, (tx) =>
+            tx.inventoryStock.updateMany({
+              where: { id: teeHanoiId },
+              data: { reservedQty: 9 },
+            }),
+          )
+          .then(
+            (result) => result.count,
+            () => 0,
+          );
+
+        expect(updated).toBe(0);
+        const row = await ownerDb.inventoryStock.findUniqueOrThrow({
+          where: { id: teeHanoiId },
+          select: { reservedQty: true },
+        });
+        expect(row.reservedQty).toBe(2);
       });
     });
 

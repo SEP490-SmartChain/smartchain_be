@@ -150,12 +150,16 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
   override async updateProfile(
     command: UpdateStaffProfileCommand,
   ): Promise<StaffAccount | null> {
+    // UC-16: editing one's own profile is open to every Seller role and must not need staff
+    // administration. RLS pins `profile.update` audit events to the actor's own user row; editing
+    // someone else still runs as `staff.update` (Seller Owner / Admin only).
+    const isOwnProfile = command.actorUserId === command.targetUserId;
     return this.db.withOrcaContext(
       {
         actorScope: 'TENANT',
         sellerUserId: command.actorUserId,
         tenantId: command.tenantId,
-        action: 'staff.update',
+        action: isOwnProfile ? 'profile.update' : 'staff.update',
       },
       async (tx) => {
         const locked = await tx.$queryRaw<Array<{ id: string }>>`

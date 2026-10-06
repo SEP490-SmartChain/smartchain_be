@@ -138,7 +138,41 @@ describe('PrismaApiKeyRepository management with real PostgreSQL RLS', () => {
   const repository = new PrismaApiKeyRepository(appDb);
   const tenantId = randomUUID();
   const otherTenantId = randomUUID();
-  const actorUserId = randomUUID();
+  /** Real SELLER_OWNER of `tenantId`: RLS resolves the actor and role from the database. */
+  let actorUserId: string;
+  const ownerByTenant = new Map<string, string>();
+  const seededUserIds: string[] = [];
+
+  async function seedSellerOwner(forTenantId: string): Promise<string> {
+    const role = await ownerDb.role.upsert({
+      where: { code: 'SELLER_OWNER' },
+      create: { code: 'SELLER_OWNER', name: 'Seller Owner' },
+      update: {},
+    });
+    const id = randomUUID();
+    await ownerDb.user.create({
+      data: {
+        id,
+        tenantId: forTenantId,
+        email: `key-owner-${id}@example.test`,
+        fullName: 'Key Owner',
+        passwordHash: 'hash',
+        status: 'ACTIVE',
+      },
+    });
+    await ownerDb.userRole.create({
+      data: { userId: id, tenantId: forTenantId, roleId: role.id },
+    });
+    ownerByTenant.set(forTenantId, id);
+    seededUserIds.push(id);
+    return id;
+  }
+
+  const ownerOf = (forTenantId: string): string => {
+    const id = ownerByTenant.get(forTenantId);
+    if (id === undefined) throw new Error('Unseeded tenant');
+    return id;
+  };
   const now = new Date('2026-09-24T03:00:00.000Z');
   const run = randomUUID().replaceAll('-', '').slice(0, 8);
   let sequence = 0;
@@ -146,7 +180,7 @@ describe('PrismaApiKeyRepository management with real PostgreSQL RLS', () => {
 
   const command = (overrides: Partial<CreateApiKeyCommand> = {}) => ({
     tenantId,
-    actorUserId,
+    actorUserId: ownerOf(overrides.tenantId ?? tenantId),
     name: 'Odoo Production',
     keyPrefix: nextPrefix(),
     keyHash: 'f'.repeat(64),
@@ -163,12 +197,18 @@ describe('PrismaApiKeyRepository management with real PostgreSQL RLS', () => {
         { id: otherTenantId, name: 'Key Other', slug: `keys-${otherTenantId}` },
       ],
     });
+    actorUserId = await seedSellerOwner(tenantId);
+    await seedSellerOwner(otherTenantId);
   });
 
   afterAll(async () => {
     const tenants = { in: [tenantId, otherTenantId] };
     await ownerDb.outboxEvent.deleteMany({ where: { tenantId: tenants } });
     await ownerDb.tenantApiKey.deleteMany({ where: { tenantId: tenants } });
+    await ownerDb.userRole.deleteMany({
+      where: { userId: { in: seededUserIds } },
+    });
+    await ownerDb.user.deleteMany({ where: { id: { in: seededUserIds } } });
     await ownerDb.tenant.deleteMany({ where: { id: tenants } });
     await ownerDb.$disconnect();
     await appDb.$disconnect();
@@ -225,6 +265,7 @@ describe('PrismaApiKeyRepository management with real PostgreSQL RLS', () => {
         slug: `keys-${listTenantId}`,
       },
     });
+    await seedSellerOwner(listTenantId);
     const older = await repository.create(
       command({ tenantId: listTenantId, name: 'Older' }),
     );
@@ -265,6 +306,8 @@ describe('PrismaApiKeyRepository management with real PostgreSQL RLS', () => {
     await ownerDb.tenantApiKey.deleteMany({
       where: { tenantId: listTenantId },
     });
+    await ownerDb.userRole.deleteMany({ where: { tenantId: listTenantId } });
+    await ownerDb.user.deleteMany({ where: { tenantId: listTenantId } });
     await ownerDb.tenant.delete({ where: { id: listTenantId } });
   });
 

@@ -210,17 +210,23 @@ export class PrismaWarehouseRepository extends WarehouseRepository {
         data: { status: command.status },
       });
 
-      await tx.outboxEvent.create({
-        data: {
-          tenantId: command.tenantId ?? existing.tenantId ?? null,
-          aggregateType: 'warehouse',
-          aggregateId: command.id,
-          type: 'warehouse.status_changed',
-          payload: {
-            beforeStatus: existing.status,
-            afterStatus: command.status,
+      // createMany = INSERT without RETURNING: the producer may write outbox but RLS denies reading it back.
+      // PLATFORM warehouses have no seller: ownership comes from the warehouse row, never a fake tenant.
+      await tx.outboxEvent.createMany({
+        data: [
+          {
+            tenantId: existing.tenantId,
+            ownerScope: existing.tenantId === null ? 'PLATFORM' : 'TENANT',
+            warehouseId: existing.id,
+            aggregateType: 'warehouse',
+            aggregateId: existing.id,
+            type: 'warehouse.status_changed',
+            payload: {
+              beforeStatus: existing.status,
+              afterStatus: command.status,
+            },
           },
-        },
+        ],
       });
 
       return this.toWarehouse(record);

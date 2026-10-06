@@ -284,6 +284,54 @@ describe('PrismaStaffAccountRepository.changeStatus', () => {
       });
     });
 
+    it('runs under staff.update when the actor edits another user profile', async () => {
+      const h = harness();
+
+      await h.repository.updateProfile({
+        tenantId,
+        actorUserId,
+        targetUserId,
+        fullName: 'Edited By Owner',
+        updatedAt: changedAt,
+      });
+
+      expect(h.withOrcaContext).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actorScope: 'TENANT',
+          sellerUserId: actorUserId,
+          tenantId,
+          action: 'staff.update',
+        }),
+        expect.any(Function),
+      );
+    });
+
+    it('runs under profile.update, not staff.update, when the actor edits their own profile', async () => {
+      const h = harness();
+
+      await h.repository.updateProfile({
+        tenantId,
+        actorUserId: targetUserId,
+        targetUserId,
+        fullName: 'Edited By Self',
+        updatedAt: changedAt,
+      });
+
+      expect(h.withOrcaContext).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actorScope: 'TENANT',
+          sellerUserId: targetUserId,
+          tenantId,
+          action: 'profile.update',
+        }),
+        expect.any(Function),
+      );
+      expect(h.withOrcaContext).not.toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'staff.update' }),
+        expect.any(Function),
+      );
+    });
+
     it('returns current staff account without updating when no attributes changed', async () => {
       const h = harness();
       h.tx.user.findFirst.mockResolvedValue(current);

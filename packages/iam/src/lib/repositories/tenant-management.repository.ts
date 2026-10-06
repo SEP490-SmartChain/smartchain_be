@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Prisma, TenantStatus } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
 import { PrismaService } from '@smartchain/db';
 
 import {
@@ -618,23 +619,29 @@ export class TenantManagementRepository {
           timestamp: nowIso,
         };
 
-        const createdOutbox = await tx.outboxEvent.create({
-          data: {
-            tenantId: id,
-            aggregateType: 'tenant',
-            aggregateId: id,
-            type:
-              status === 'SUSPENDED'
-                ? 'tenant.suspended'
-                : 'tenant.unsuspended',
-            payload: outboxPayload as unknown as Prisma.InputJsonValue,
-            status: 'PENDING',
-          },
+        // createMany = INSERT without RETURNING: a seller_status.update producer may write the outbox
+        // but RLS denies reading the row back, so the id is generated here instead of returned.
+        const outboxEventId = randomUUID();
+        await tx.outboxEvent.createMany({
+          data: [
+            {
+              id: outboxEventId,
+              tenantId: id,
+              aggregateType: 'tenant',
+              aggregateId: id,
+              type:
+                status === 'SUSPENDED'
+                  ? 'tenant.suspended'
+                  : 'tenant.unsuspended',
+              payload: outboxPayload as unknown as Prisma.InputJsonValue,
+              status: 'PENDING',
+            },
+          ],
         });
 
         return {
           oldStatus: currentStatus ?? expectedOldStatus,
-          outboxEventId: createdOutbox.id,
+          outboxEventId,
         };
       },
     );

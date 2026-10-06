@@ -53,13 +53,11 @@ BEGIN
 END
 $$;
 GRANT USAGE ON SCHEMA public TO orca_worker_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO orca_worker_app;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO orca_worker_app;
-
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
-  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO orca_worker_app;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
-  GRANT USAGE, SELECT ON SEQUENCES TO orca_worker_app;
+-- KHÔNG cấp quyền bảng ở đây. Worker chỉ có đúng các GRANT bảng/cột trong migration
+-- 20261006000000_orca_worker_least_privilege (outbox_events, user_tokens, ... — xem
+-- docs/ORCA-WORKER-PRINCIPAL.md §2). Cấp blanket / default privileges cho worker làm
+-- policy allowlist của orca_system_job_allowed vô nghĩa với các bảng không có RLS ORCA
+-- (ví dụ platform_users).
 
 
 -- 2. Bật RLS + policy cho mọi bảng có cột tenant_id

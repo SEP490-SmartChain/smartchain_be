@@ -16,6 +16,7 @@ import type {
   ReleaseReservationsCommand,
   ReleasedReservation,
 } from '../domain/inventory-reservation.types';
+import { IntegrationPrincipals } from './integration-principals.fixture';
 import { PrismaInventoryReservationRepository } from './prisma-inventory-reservation.repository';
 
 function requiredTestUrl(name: string): string {
@@ -102,7 +103,15 @@ describeIntegration(
     const tenantBId = randomUUID();
     const tenantListId = randomUUID();
     const tenantIds = [tenantAId, tenantBId, tenantListId];
-    const actorUserId = randomUUID();
+    let principals: IntegrationPrincipals;
+    /** Warehouse Manager assigned to every arranged warehouse: the approved physical-release principal. */
+    let actorUserId: string;
+    /** Ops Dispatcher assigned to every arranged warehouse: may read inventory but not write it. */
+    let opsDispatcherId: string;
+    /** Warehouse Manager with no warehouse assignment. */
+    let unassignedManagerId: string;
+    const sellerOwnerByTenant = new Map<string, string>();
+    const sellerStaffByTenant = new Map<string, string>();
 
     async function arrange(
       tenantId: string,
@@ -115,19 +124,9 @@ describeIntegration(
       const orderId = randomUUID();
       const orderCode = `DH-${suffix}`;
       const fulfillmentOrderId = randomUUID();
-      const testSellerUserId = randomUUID();
 
-      return ownerDb.$transaction(async (tx) => {
-        // Set TENANT RLS context for fixture creation (product, order, fulfillment, inventory, reservation)
-        // Include warehouse context for warehouse creation
-        await tx.$queryRaw`SELECT
-          set_config('app.actor_scope', 'TENANT', true),
-          set_config('app.seller_user', ${testSellerUserId}, true),
-          set_config('app.platform_user', '', true),
-          set_config('app.current_tenant', ${tenantId}, true),
-          set_config('app.warehouse', ${warehouseId}, true),
-          set_config('app.orca_action', 'inventory.create', true)`;
-
+      // Fixtures go through the owner connection; the behavior under test runs through the app role.
+      const arranged = await ownerDb.$transaction(async (tx) => {
         await tx.warehouse.create({
           data: {
             id: warehouseId,
@@ -236,7 +235,21 @@ describeIntegration(
           lines: arrangedLines,
         };
       });
+      await principals.assignWarehouse(actorUserId, warehouseId);
+      await principals.assignWarehouse(opsDispatcherId, warehouseId);
+      return arranged;
     }
+
+    /** Authenticated Warehouse Manager performing the physical release (`inventory.update`). */
+    const releaseContext = (
+      tenantId: string,
+      platformUserId: string = actorUserId,
+    ): OrcaRlsContext => ({
+      actorScope: 'PLATFORM',
+      platformUserId,
+      tenantId,
+      action: 'inventory.update',
+    });
 
     function command(
       tenantId: string,
@@ -291,14 +304,7 @@ describeIntegration(
       });
       repository = new PrismaInventoryReservationRepository(appDb);
 
-      // Create tenants with RLS context bypass for test fixture setup
       await ownerDb.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT set_config('app.actor_scope', 'PLATFORM', true),
-          set_config('app.platform_user', 'test-admin', true),
-          set_config('app.seller_user', '', true),
-          set_config('app.current_tenant', '', true),
-          set_config('app.orca_action', 'seller_status.create', true)`;
-
         await tx.tenant.createMany({
           data: tenantIds.map((id, index) => ({
             id,
@@ -308,18 +314,39 @@ describeIntegration(
           })),
         });
       });
+
+      principals = new IntegrationPrincipals(ownerDb);
+      for (const tenantId of tenantIds) {
+        sellerOwnerByTenant.set(
+          tenantId,
+          await principals.sellerUser(tenantId, 'SELLER_OWNER'),
+        );
+        sellerStaffByTenant.set(
+          tenantId,
+          await principals.sellerUser(tenantId, 'SELLER_STAFF'),
+        );
+      }
+      actorUserId = await principals.platformUser('WAREHOUSE_MANAGER');
+      opsDispatcherId = await principals.platformUser('OPS_DISPATCHER');
+      unassignedManagerId = await principals.platformUser('WAREHOUSE_MANAGER');
     });
 
     afterAll(async () => {
       if (ownerDb) {
         const where = { tenantId: { in: tenantIds } };
         await ownerDb.outboxEvent.deleteMany({ where });
-        await ownerDb.inventoryTransaction.deleteMany({ where });
+        // The ledger is append-only by trigger. Test teardown on the disposable *_test database is
+        // the only place allowed to bypass it, and only for this suite's own tenants.
+        await ownerDb.$transaction(async (tx) => {
+          await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+          await tx.inventoryTransaction.deleteMany({ where });
+        });
         await ownerDb.inventoryReservation.deleteMany({ where });
         await ownerDb.fulfillmentOrder.deleteMany({ where });
         await ownerDb.order.deleteMany({ where });
         await ownerDb.inventoryStock.deleteMany({ where });
         await ownerDb.product.deleteMany({ where });
+        await principals?.cleanup();
         await ownerDb.warehouse.deleteMany({ where });
         await ownerDb.tenant.deleteMany({ where: { id: { in: tenantIds } } });
         await ownerDb.$disconnect();
@@ -346,6 +373,7 @@ describeIntegration(
 
         const outcome = await repository.releaseActiveForFulfillmentOrder(
           command(tenantAId, order.fulfillmentOrderId, now),
+          releaseContext(tenantAId),
         );
 
         expect(outcome.status).toBe('RELEASED');
@@ -422,6 +450,9 @@ describeIntegration(
         const events = await outboxEvents(tenantAId, order.fulfillmentOrderId);
         expect(events).toHaveLength(1);
         expect(events[0]).toMatchObject({
+          tenantId: tenantAId,
+          ownerScope: 'TENANT',
+          warehouseId: order.warehouseId,
           aggregateType: 'inventory',
           aggregateId: order.fulfillmentOrderId,
           type: 'inventory.reservations_released',
@@ -460,11 +491,13 @@ describeIntegration(
         const line = lineAt(order, 0);
         await repository.releaseActiveForFulfillmentOrder(
           command(tenantAId, order.fulfillmentOrderId, now),
+          releaseContext(tenantAId),
         );
 
         await expect(
           repository.releaseActiveForFulfillmentOrder(
             command(tenantAId, order.fulfillmentOrderId, now),
+            releaseContext(tenantAId),
           ),
         ).resolves.toEqual({ status: 'NOT_ACTIVE' });
 
@@ -491,9 +524,11 @@ describeIntegration(
         const outcomes = await Promise.all([
           repository.releaseActiveForFulfillmentOrder(
             command(tenantAId, order.fulfillmentOrderId, now),
+            releaseContext(tenantAId),
           ),
           repository.releaseActiveForFulfillmentOrder(
             command(tenantAId, order.fulfillmentOrderId, now),
+            releaseContext(tenantAId),
           ),
         ]);
 
@@ -535,6 +570,7 @@ describeIntegration(
 
         const outcome = await repository.releaseActiveForFulfillmentOrder(
           command(tenantAId, order.fulfillmentOrderId, now),
+          releaseContext(tenantAId),
         );
 
         expect(outcome).toMatchObject({
@@ -584,6 +620,7 @@ describeIntegration(
         await expect(
           repository.releaseActiveForFulfillmentOrder(
             command(tenantAId, order.fulfillmentOrderId, now),
+            releaseContext(tenantAId),
           ),
         ).resolves.toEqual({ status: 'NOT_ACTIVE' });
 
@@ -613,6 +650,7 @@ describeIntegration(
 
         await repository.releaseActiveForFulfillmentOrder(
           command(tenantAId, released.fulfillmentOrderId, now),
+          releaseContext(tenantAId),
         );
 
         await expect(
@@ -634,11 +672,13 @@ describeIntegration(
         await expect(
           repository.releaseActiveForFulfillmentOrder(
             command(tenantBId, order.fulfillmentOrderId, now),
+            releaseContext(tenantBId),
           ),
         ).resolves.toEqual({ status: 'NOT_FOUND' });
         await expect(
           repository.releaseActiveForFulfillmentOrder(
             command(tenantAId, randomUUID(), now),
+            releaseContext(tenantAId),
           ),
         ).resolves.toEqual({ status: 'NOT_FOUND' });
 
@@ -665,6 +705,7 @@ describeIntegration(
         await expect(
           repository.releaseActiveForFulfillmentOrder(
             command(tenantAId, order.fulfillmentOrderId, now),
+            releaseContext(tenantAId),
           ),
         ).rejects.toMatchObject({
           code: 'INVENTORY.RESERVATION_STOCK_MISMATCH',
@@ -688,6 +729,100 @@ describeIntegration(
         ).resolves.toEqual([]);
       });
 
+      describe('authorization', () => {
+        async function arrangeOneReservation() {
+          const now = new Date();
+          const order = await arrange(
+            tenantAId,
+            [{ onHandQty: 5, reservedQty: 2, reservations: [{ qty: 2 }] }],
+            now,
+          );
+          return { now, order, line: lineAt(order, 0) };
+        }
+
+        async function expectNothingChanged(
+          order: ArrangedFulfillmentOrder,
+          line: ArrangedLine,
+        ) {
+          await expect(
+            reservationStatuses(allReservationIds(order)),
+          ).resolves.toEqual([InventoryReservationStatus.ACTIVE]);
+          await expect(stockQuantities(line.stockId)).resolves.toEqual({
+            onHandQty: 5,
+            reservedQty: 2,
+            availableQty: 3,
+          });
+          await expect(ledgerRows(line.reservationIds)).resolves.toEqual([]);
+          await expect(
+            outboxEvents(tenantAId, order.fulfillmentOrderId),
+          ).resolves.toEqual([]);
+        }
+
+        it.each([
+          ['Seller Owner', sellerOwnerByTenant],
+          ['Seller Staff', sellerStaffByTenant],
+        ])(
+          'denies a %s: physical inventory is not writable by a Seller',
+          async (_role, sellers) => {
+            const { now, order, line } = await arrangeOneReservation();
+            const sellerUserId = sellers.get(tenantAId) ?? '';
+
+            await expect(
+              repository.releaseActiveForFulfillmentOrder(
+                command(tenantAId, order.fulfillmentOrderId, now),
+                {
+                  actorScope: 'TENANT',
+                  sellerUserId,
+                  tenantId: tenantAId,
+                  action: 'inventory.update',
+                },
+              ),
+            ).rejects.toMatchObject({ code: 'AUTH.FORBIDDEN' });
+
+            await expectNothingChanged(order, line);
+          },
+        );
+
+        it('denies an assigned Ops Dispatcher: reading inventory does not grant release', async () => {
+          const { now, order, line } = await arrangeOneReservation();
+
+          await expect(
+            repository.releaseActiveForFulfillmentOrder(
+              command(tenantAId, order.fulfillmentOrderId, now),
+              releaseContext(tenantAId, opsDispatcherId),
+            ),
+          ).rejects.toMatchObject({ code: 'AUTH.FORBIDDEN' });
+
+          await expectNothingChanged(order, line);
+        });
+
+        it('returns NOT_FOUND for a Warehouse Manager without an assignment to the warehouse', async () => {
+          const { now, order, line } = await arrangeOneReservation();
+
+          await expect(
+            repository.releaseActiveForFulfillmentOrder(
+              command(tenantAId, order.fulfillmentOrderId, now),
+              releaseContext(tenantAId, unassignedManagerId),
+            ),
+          ).resolves.toEqual({ status: 'NOT_FOUND' });
+
+          await expectNothingChanged(order, line);
+        });
+
+        it('denies a context with no action granting physical write', async () => {
+          const { now, order, line } = await arrangeOneReservation();
+
+          await expect(
+            repository.releaseActiveForFulfillmentOrder(
+              command(tenantAId, order.fulfillmentOrderId, now),
+              { ...releaseContext(tenantAId), action: 'inventory.read' },
+            ),
+          ).rejects.toThrow();
+
+          await expectNothingChanged(order, line);
+        });
+      });
+
       it('rolls back when the stock row of a reservation is missing', async () => {
         const now = new Date();
         const order = await arrange(
@@ -702,6 +837,7 @@ describeIntegration(
         await expect(
           repository.releaseActiveForFulfillmentOrder(
             command(tenantAId, order.fulfillmentOrderId, now),
+            releaseContext(tenantAId),
           ),
         ).rejects.toMatchObject({
           code: 'INVENTORY.RESERVATION_STOCK_MISMATCH',
@@ -786,12 +922,16 @@ describeIntegration(
         ];
       });
 
-      const rlsCtx: OrcaRlsContext = {
+      const sellerCtx = (sellerUserId: string): OrcaRlsContext => ({
         actorScope: 'TENANT',
-        sellerUserId: randomUUID(),
+        sellerUserId,
         tenantId: tenantListId,
         action: 'inventory.read',
-      };
+      });
+      let rlsCtx: OrcaRlsContext;
+      beforeAll(() => {
+        rlsCtx = sellerCtx(sellerOwnerByTenant.get(tenantListId) ?? '');
+      });
 
       it('returns only active unexpired reservations of the tenant, soonest to expire first', async () => {
         const page = await repository.list(
