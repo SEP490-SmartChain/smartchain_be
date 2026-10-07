@@ -1,4 +1,6 @@
 export interface Product {
+  readonly barcode?: string | null;
+  readonly declaredCostVnd?: string | null;
   readonly id: string;
   readonly sku: string;
   readonly name: string;
@@ -8,8 +10,23 @@ export interface Product {
   readonly heightCm: string;
   readonly declaredValue: string;
   readonly isActive: boolean;
+  readonly trackLot?: boolean;
+  readonly trackExpiry?: boolean;
+  readonly shelfLifeDays?: number | null;
+  readonly minInboundShelfLifePct?: string;
+  readonly minOutboundDays?: number;
+  readonly nearExpiryDays?: number;
   readonly createdAt: Date;
   readonly updatedAt: Date;
+}
+
+export interface ProductOutstandingWork {
+  readonly stockUnits: number;
+  readonly openOrders: number;
+}
+export interface ProductDeactivationResult {
+  readonly product: Product;
+  readonly outstanding: ProductOutstandingWork;
 }
 
 export interface ProductPage {
@@ -33,6 +50,8 @@ export interface ProductListFilter {
  * không có mặt ở đây.
  */
 export interface ProductChanges {
+  readonly barcode?: string | null;
+  readonly declaredCostVnd?: string | null;
   readonly name: string;
   readonly weightG: number;
   readonly lengthCm: number;
@@ -96,6 +115,38 @@ export interface ProductSyncSnapshot {
 }
 
 export type ProductSyncChanges = Partial<Omit<ProductSyncItem, 'sku'>>;
+
+export interface ProductLotConfiguration {
+  readonly trackLot: boolean;
+  readonly trackExpiry: boolean;
+  readonly shelfLifeDays: number | null;
+  readonly minInboundShelfLifePct: number;
+  readonly minOutboundDays: number;
+  readonly nearExpiryDays: number;
+}
+
+export type CreateProductInput = ProductSyncItem &
+  ProductLotConfiguration & {
+    readonly barcode?: string | null;
+    readonly declaredCostVnd?: string | null;
+  };
+export type ProductCreateResult = {
+  readonly status: 'CREATED' | 'UNCHANGED' | 'DUPLICATE';
+  readonly product: Product;
+};
+export interface ProductImportRow {
+  readonly row: number;
+  readonly sku: string | null;
+  readonly status: 'CREATED' | 'UNCHANGED' | 'INVALID' | 'DUPLICATE';
+  readonly id?: string;
+  readonly fields?: readonly string[];
+}
+export interface ProductImportResult {
+  readonly items: readonly ProductImportRow[];
+  readonly created: number;
+  readonly unchanged: number;
+  readonly rejected: number;
+}
 
 export type ProductSyncStatus = 'CREATED' | 'UPDATED' | 'UNCHANGED';
 

@@ -30,3 +30,5 @@ export * from './lib/domain/product.types';
 export * from './lib/domain/product.errors';
 export * from './lib/dto/update-product.dto';
 export * from './lib/dto/sync-products.dto';
+export * from './lib/dto/create-product.dto';
+export * from './lib/dto/deactivate-product.dto';

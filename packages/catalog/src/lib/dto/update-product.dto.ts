@@ -5,6 +5,8 @@ import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
   IsDate,
+  IsOptional,
+  Matches,
   IsInt,
   IsNotEmpty,
   IsNumber,
@@ -46,6 +48,25 @@ function DimensionCm(description: string): PropertyDecorator {
 }
 
 export class UpdateProductDto {
+  @ApiProperty({ required: false, nullable: true, maxLength: 128 })
+  @IsOptional()
+  @IsString({ message: i18nMessage('validation.string') })
+  @MaxLength(128, {
+    message: i18nMessage('validation.maxLength', { max: 128 }),
+  })
+  barcode?: string | null;
+
+  @ApiProperty({
+    required: false,
+    nullable: true,
+    description: 'Exact whole VND declared cost',
+    type: String,
+    pattern: '^[0-9]{1,20}$',
+  })
+  @IsOptional()
+  @Matches(/^[0-9]{1,20}$/, { message: i18nMessage('validation.pattern') })
+  declaredCostVnd?: string | null;
+
   @ApiProperty({
     description: 'Product description',
     maxLength: PRODUCT_NAME_MAX_LENGTH,

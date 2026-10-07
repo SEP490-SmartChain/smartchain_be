@@ -251,3 +251,10 @@ $$;
 -- Nếu để `false`, giá trị sẽ dính vào connection và rò sang request kế tiếp
 -- dùng lại connection đó từ pool. Đây là lỗi bảo mật rất khó phát hiện.
 -- ============================================================================
+
+-- Only the own-seller aggregate read model; PUBLIC EXECUTE is revoked in its migration.
+DO $$ BEGIN
+ IF to_regprocedure('public.orca_product_outstanding(uuid)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_product_outstanding(uuid) TO app_user;
+ END IF;
+END $$;

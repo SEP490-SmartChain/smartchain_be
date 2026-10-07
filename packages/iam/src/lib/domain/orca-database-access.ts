@@ -1,0 +1,104 @@
+import type { OrcaDatabaseAction, OrcaDatabaseContext } from '@smartchain/db';
+
+import { accountSuspended, forbidden } from './auth.errors';
+import {
+  ALL_WAREHOUSE_ROLES,
+  decideRoles,
+  type AuthzDecision,
+  type AuthzPrincipal,
+  type AuthzResource,
+} from './authz';
+import { ORCA_ROLES, type AuthRole } from './auth.types';
+
+interface DatabaseActionGrant {
+  readonly roles: readonly AuthRole[];
+  readonly requiresWarehouse?: boolean;
+}
+
+/** UC-18–29,45–46,103,148–150; SQL resource policy remains the final row gate. */
+const DATABASE_ACTION_GRANTS: Readonly<
+  Partial<Record<OrcaDatabaseAction, DatabaseActionGrant>>
+> = {
+  'catalog.read': { roles: ['SELLER_OWNER'] },
+  'catalog.update': { roles: ['SELLER_OWNER'] },
+
+};
+
+export function decideOrcaDatabaseAction(
+  actor: AuthzPrincipal & { readonly sellerStatus?: 'ACTIVE' | 'SUSPENDED' },
+  action: OrcaDatabaseAction,
+  resource: AuthzResource = {},
+): AuthzDecision {
+  if (
+    actor.roles.some(
+      (role) => !(ORCA_ROLES as readonly string[]).includes(role),
+    )
+  )
+    return { allowed: false, reason: 'unknown-role' };
+  const validPrincipal = decideRoles(actor, actor.roles);
+  if (!validPrincipal.allowed) return validPrincipal;
+  const grant = DATABASE_ACTION_GRANTS[action];
+  if (!grant) return { allowed: false, reason: 'unknown-action' };
+  const grantedRoles = actor.roles.filter((role) => grant.roles.includes(role));
+  if (grantedRoles.length === 0)
+    return { allowed: false, reason: 'role-not-granted' };
+  if (actor.actorScope === 'TENANT') {
+    if (resource.tenantId != null && resource.tenantId !== actor.tenantId)
+      return { allowed: false, reason: 'resource-out-of-scope' };
+    if (
+      action === 'identity.update' &&
+      !grantedRoles.includes('SELLER_OWNER') &&
+      resource.ownerUserId !== actor.userId
+    )
+      return { allowed: false, reason: 'resource-out-of-scope' };
+    return { allowed: true };
+  }
+  const reachesEveryWarehouse = grantedRoles.some((role) =>
+    ALL_WAREHOUSE_ROLES.includes(role),
+  );
+  if (!reachesEveryWarehouse) {
+    if (grant.requiresWarehouse && !resource.warehouseId)
+      return { allowed: false, reason: 'resource-out-of-scope' };
+    if (resource.warehouseId != null) {
+      if (!actor.warehouseIds?.includes(resource.warehouseId))
+        return { allowed: false, reason: 'resource-out-of-scope' };
+    } else if (!actor.warehouseIds?.length) {
+      return { allowed: false, reason: 'resource-out-of-scope' };
+    }
+  }
+  return { allowed: true };
+}
+
+/** The actor is server-authenticated; resource IDs are filters, never grants. */
+export function orcaDatabaseContext(
+  actor: AuthzPrincipal & { readonly sellerStatus?: 'ACTIVE' | 'SUSPENDED' },
+  action: OrcaDatabaseAction,
+  resource: AuthzResource = {},
+): OrcaDatabaseContext {
+  if (!decideOrcaDatabaseAction(actor, action, resource).allowed)
+    throw forbidden();
+  if (
+    actor.sellerStatus === 'SUSPENDED' &&
+    (action === 'orders.create' || action === 'asn.create')
+  )
+    throw accountSuspended();
+  const warehouse =
+    resource.warehouseId == null ? {} : { warehouseId: resource.warehouseId };
+  if (actor.actorScope === 'TENANT') {
+    if (actor.tenantId === null) throw forbidden();
+    return {
+      actorScope: 'TENANT',
+      sellerUserId: actor.userId,
+      tenantId: actor.tenantId,
+      action,
+      ...warehouse,
+    };
+  }
+  return {
+    actorScope: 'PLATFORM',
+    platformUserId: actor.userId,
+    action,
+    ...warehouse,
+    ...(resource.tenantId == null ? {} : { tenantId: resource.tenantId }),
+  };
+}

@@ -2,6 +2,7 @@ import { ApplicationError } from '@smartchain/shared';
 
 const ORCA_RESOURCES = [
   'identity',
+  'catalog',
   'warehouse',
   'bin_occupancy',
   'inventory',

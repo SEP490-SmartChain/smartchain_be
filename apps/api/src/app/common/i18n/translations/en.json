@@ -27,8 +27,7 @@
     "otpDigits": "OTP code must contain numbers only.",
     "minLength": "The value must be at least {min} characters.",
     "notEmpty": "This field must not be empty.",
-    "array": "The value must be an array.",
-    "boolean": "The value must be a boolean.",
+    "array": "This field must be a list.",
     "lengthBetween": "The value must be between {min} and {max} characters.",
     "enum": "The value must be one of the allowed options.",
     "uuid": "The value must be a valid UUID.",
@@ -37,11 +36,9 @@
     "tenantIdOrSlug": "Tenant identifier must be a valid UUID or slug format (e.g. acme-logistics).",
     "isoDate": "The value must be a valid ISO 8601 date string.",
     "dateRange": "End date must be greater than or equal to start date.",
-    "boolean": "The value must be a boolean.",
     "suspensionReasonInvalid": "Suspension reason must be one of: PAYMENT_DEFAULT, CONTRACT_VIOLATION, ADMIN_REQUEST.",
     "restorationReasonLength": "Restoration reason must be between 10 and 500 characters.",
     "length": "This field must be between $constraint1 and $constraint2 characters long.",
-    "array": "This field must be a list.",
     "positive": "The value must be greater than 0.",
     "arrayMinSize": "The list must contain at least {min} elements.",
     "arrayMaxSize": "The list must contain at most {max} elements.",
@@ -134,7 +131,10 @@
     "productNotFound": "SKU was not found in this workspace.",
     "productModifiedConcurrently": "SKU was modified by another session. Please refresh to load the latest data.",
     "syncRateLimited": "This workspace sent too many catalog sync requests. Please try again later.",
-    "syncRateLimiterUnavailable": "Catalog sync is temporarily unavailable. Please try again."
+    "syncRateLimiterUnavailable": "Catalog sync is temporarily unavailable. Please try again.",
+    "skuAlreadyExists": "SKU already exists in this seller catalog.",
+    "expiryRequiresLot": "Expiry tracking requires lot tracking.",
+    "deactivationRequired": "Review outstanding work and provide a reason to deactivate this SKU."
   },
   "inventory": {
     "reservationNotFound": "No stock reservation was found for this fulfillment order in this workspace.",

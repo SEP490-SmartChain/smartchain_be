@@ -701,6 +701,7 @@ model TenantUsageCounter {
 }
 
 model User {
+  deactivatedProducts     Product[]                     @relation("ProductDeactivatedBy")
   id                      String                        @id @default(uuid()) @db.Uuid
   tenantId                String                        @map("tenant_id") @db.Uuid
   email                   String
@@ -1166,6 +1167,11 @@ model WarehouseBlackout {
 }
 
 model Product {
+  barcode               String?
+  deactivationReason    String?                @map("deactivation_reason")
+  deactivatedAt         DateTime?              @map("deactivated_at") @db.Timestamptz(6)
+  deactivatedByUserId   String?                @map("deactivated_by_user_id") @db.Uuid
+  deactivatedBy         User?                  @relation("ProductDeactivatedBy", fields: [tenantId, deactivatedByUserId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   id                    String                 @id @default(uuid()) @db.Uuid
   tenantId              String                 @map("tenant_id") @db.Uuid
   sku                   String
@@ -1197,6 +1203,7 @@ model Product {
   shelfLifeDays                       Int?                     @map("shelf_life_days")
   minInboundShelfLifePct              Decimal                  @default(50) @map("min_inbound_shelf_life_pct") @db.Decimal(5, 2)
   minOutboundDays                     Int                      @default(30) @map("min_outbound_days")
+  nearExpiryDays                      Int                      @default(30) @map("near_expiry_days")
   declaredCostVnd                     Decimal?                 @map("declared_cost_vnd") @db.Decimal(20, 0)
   version                             Int                      @default(1) @map("version")
   orcaProductLotProductId             ProductLot[]             @relation("OrcaProductLotProductId")
