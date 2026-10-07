@@ -1,0 +1,57 @@
+{
+  "id": "orcaSellerInventory",
+  "name": "ORCA seller inventory read smoke",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "manual",
+      "name": "Manual smoke",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "url": "https://api.orcaaxis.tech/api/v1/inventory/stocks",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 5000
+        }
+      },
+      "id": "inventory",
+      "name": "Read scoped inventory",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [250, 0],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "orca-seller-jwt",
+          "name": "ORCA Seller JWT"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Manual smoke": {
+      "main": [
+        [
+          {
+            "node": "Read scoped inventory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "tags": []
+}
