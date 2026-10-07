@@ -7,6 +7,10 @@ import {
 import { Prisma, PrismaClient } from '@prisma/client';
 
 import {
+  type OrcaDatabaseContext,
+  validateOrcaDatabaseContext,
+} from './orca-database-context';
+import {
   type OrcaRlsAction,
   type OrcaRlsContext,
   validateOrcaRlsContext,
@@ -83,7 +87,9 @@ export class PrismaService
       set_config('app.job_id', ${jobId}, true),
       set_config('app.current_tenant', ${currentTenant}, true),
       set_config('app.warehouse', ${warehouse}, true),
-      set_config('app.orca_action', ${action}, true)`;
+      set_config('app.orca_action', ${action}, true),
+      set_config('app.is_platform_admin', 'false', true),
+      set_config('app.is_worker', 'false', true)`;
   }
 
   /**
@@ -99,6 +105,15 @@ export class PrismaService
       await PrismaService.applyOrcaContext(transaction, ctx);
       return operation(transaction);
     });
+  }
+
+  /** Strict human-actor entry point; shares transaction settings with the worker-aware helper. */
+  async withOrcaActor<TResult>(
+    context: OrcaDatabaseContext,
+    operation: (transaction: Prisma.TransactionClient) => Promise<TResult>,
+  ): Promise<TResult> {
+    validateOrcaDatabaseContext(context);
+    return this.withOrcaContext(context, operation);
   }
 
   /**
