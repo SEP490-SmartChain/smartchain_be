@@ -21,7 +21,6 @@ const DATABASE_ACTION_GRANTS: Readonly<
 > = {
   'catalog.read': { roles: ['SELLER_OWNER'] },
   'catalog.update': { roles: ['SELLER_OWNER'] },
-
 };
 
 export function decideOrcaDatabaseAction(
