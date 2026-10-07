@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { WarehouseStatus, type Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 
 import { type OrcaRlsContext, PrismaService } from '@smartchain/db';
 
@@ -10,22 +10,6 @@ import type {
   InventoryStockSummary,
 } from '../domain/inventory-stock.types';
 import { InventoryStockRepository } from './inventory-stock.repository';
-
-const STOCK_LEVEL_SELECT = {
-  id: true,
-  productId: true,
-  warehouseId: true,
-  onHandQty: true,
-  reservedQty: true,
-  availableQty: true,
-  updatedAt: true,
-  product: { select: { sku: true, name: true } },
-  warehouse: { select: { code: true, name: true } },
-} satisfies Prisma.InventoryStockSelect;
-
-type StockLevelRecord = Prisma.InventoryStockGetPayload<{
-  select: typeof STOCK_LEVEL_SELECT;
-}>;
 
 /**
  * `contains` của Prisma dựng `ILIKE '%<giá trị>%'` mà không escape ký tự đại
@@ -56,24 +40,40 @@ export class PrismaInventoryStockRepository extends InventoryStockRepository {
     context: OrcaRlsContext,
   ): Promise<InventoryStockPage> {
     const run = async (tx: Prisma.TransactionClient) => {
-      const records = await tx.inventoryStock.findMany({
-        where: this.listWhere(tenantId, filter),
-        select: STOCK_LEVEL_SELECT,
-        orderBy: { id: 'asc' },
-        ...(filter.cursor === undefined
-          ? {}
-          : { cursor: { id: filter.cursor }, skip: 1 }),
-        take: filter.limit + 1,
-      });
-      const hasNext = records.length > filter.limit;
-      const page = records.slice(0, filter.limit);
-
+      // Pagination operates on SKU × warehouse groups, never on the individual lot/bin rows.
+      // The lowest position id is the stable anchor used by the existing public cursor contract.
+      const search = filter.search
+        ? `%${escapeLikePattern(filter.search)}%`
+        : undefined;
+      // Cast UUID to text for MIN: PostgreSQL has UUID ordering but no MIN(uuid) aggregate.
+      // Group, metadata and sums are read in one statement under the actor's RLS context.
+      const groups = await tx.$queryRaw<InventoryStockLevel[]>(Prisma.sql`
+        SELECT MIN(s.id::text COLLATE "C")::uuid AS id,
+          s.product_id AS "productId", p.sku, p.name AS "productName",
+          s.warehouse_id AS "warehouseId", w.code AS "warehouseCode", w.name AS "warehouseName",
+          SUM(s.on_hand_qty)::integer AS "onHandQty",
+          SUM(s.reserved_qty)::integer AS "reservedQty",
+          SUM(s.available_qty)::integer AS "availableQty",
+          MAX(s.updated_at) AS "lastSyncedAt"
+        FROM inventory_stocks s
+        JOIN products p ON p.id = s.product_id AND p.tenant_id = s.tenant_id
+        JOIN warehouses w ON w.id = s.warehouse_id
+        WHERE s.tenant_id = ${tenantId}::uuid AND p.deleted_at IS NULL AND w.deleted_at IS NULL
+          ${filter.warehouseId === undefined ? Prisma.empty : Prisma.sql`AND s.warehouse_id = ${filter.warehouseId}::uuid`}
+          ${search === undefined ? Prisma.empty : Prisma.sql`AND (p.sku ILIKE ${search} OR p.name ILIKE ${search})`}
+        GROUP BY s.product_id, s.warehouse_id, p.sku, p.name, w.code, w.name
+        ${filter.cursor === undefined ? Prisma.empty : Prisma.sql`HAVING MIN(s.id::text COLLATE "C")::uuid > ${filter.cursor}::uuid`}
+        ORDER BY MIN(s.id::text COLLATE "C")::uuid ASC
+        LIMIT ${filter.limit + 1}
+      `);
+      const hasNext = groups.length > filter.limit;
+      const items = groups.slice(0, filter.limit);
       return {
-        items: page.map((record) => this.toStockLevel(record)),
+        items,
         pagination: {
           limit: filter.limit,
           hasNext,
-          nextCursor: hasNext ? (page.at(-1)?.id ?? null) : null,
+          nextCursor: hasNext ? (items.at(-1)?.id ?? null) : null,
         },
       };
     };
@@ -89,73 +89,34 @@ export class PrismaInventoryStockRepository extends InventoryStockRepository {
       const totalSkus = await tx.product.count({
         where: { tenantId, deletedAt: null, isActive: true },
       });
-      // SRS §3.10.1: "unreserved units ready for allocation" — chỉ SKU còn bán
-      // (db.md §19: `is_active = false` là ngừng bán) tại kho ACTIVE (BR-07),
-      // cùng tập SKU với `totalSkus` để hai KPI nhất quán.
-      const available = await tx.inventoryStock.aggregate({
-        where: {
-          tenantId,
-          product: { deletedAt: null, isActive: true },
-          warehouse: { deletedAt: null, status: WarehouseStatus.ACTIVE },
-        },
-        _sum: { availableQty: true },
-      });
+      // Prisma cannot compare a lot's expiry with its SKU's outbound threshold. This read-only,
+      // parameterized query runs under the same actor RLS transaction, including joined resources.
+      const [available] = await tx.$queryRaw<
+        { availableUnits: number }[]
+      >(Prisma.sql`
+        SELECT COALESCE(SUM(s.available_qty), 0)::integer AS "availableUnits"
+        FROM inventory_stocks s
+        JOIN products p ON p.id = s.product_id AND p.tenant_id = s.tenant_id
+        JOIN warehouses w ON w.id = s.warehouse_id
+        JOIN product_lots l ON l.id = s.lot_id AND l.tenant_id = s.tenant_id
+        JOIN bin_locations b ON b.id = s.bin_id AND b.warehouse_id = s.warehouse_id
+        JOIN warehouse_zones z ON z.id = b.zone_id
+        WHERE s.tenant_id = ${tenantId}::uuid
+          AND s.position_kind = 'LOT_BIN' AND s.stock_state = 'SELLABLE'
+          AND p.deleted_at IS NULL AND p.is_active
+          AND w.deleted_at IS NULL AND w.status = 'ACTIVE' AND w.ownership_scope = 'PLATFORM'
+          AND b.is_active AND z.is_active AND z.zone_type = 'STORAGE'
+          AND l.status IN ('SELLABLE', 'NEAR_EXPIRY')
+          AND (NOT p.track_expiry OR l.expires_on >=
+            (CURRENT_TIMESTAMP AT TIME ZONE w.time_zone)::date + p.min_outbound_days)
+      `);
 
       return {
         totalSkus,
-        availableUnits: available._sum.availableQty ?? 0,
+        availableUnits: available?.availableUnits ?? 0,
       };
     };
 
     return this.db.withOrcaContext(context, run);
-  }
-
-  private listWhere(
-    tenantId: string,
-    filter: InventoryStockListFilter,
-  ): Prisma.InventoryStockWhereInput {
-    const search =
-      filter.search === undefined || filter.search.length === 0
-        ? undefined
-        : escapeLikePattern(filter.search);
-
-    return {
-      tenantId,
-      ...(filter.warehouseId === undefined
-        ? {}
-        : { warehouseId: filter.warehouseId }),
-      warehouse: { deletedAt: null },
-      product: {
-        deletedAt: null,
-        ...(search === undefined
-          ? {}
-          : {
-              OR: [
-                { sku: { contains: search, mode: 'insensitive' } },
-                { name: { contains: search, mode: 'insensitive' } },
-              ],
-            }),
-      },
-    };
-  }
-
-  private toStockLevel(record: StockLevelRecord): InventoryStockLevel {
-    return {
-      id: record.id,
-      productId: record.productId,
-      sku: record.product.sku,
-      productName: record.product.name,
-      warehouseId: record.warehouseId,
-      warehouseCode: record.warehouse.code,
-      warehouseName: record.warehouse.name,
-      onHandQty: record.onHandQty,
-      reservedQty: record.reservedQty,
-      availableQty: record.availableQty,
-      // Schema chưa có mốc đồng bộ ERP riêng: `updated_at` đổi ở MỌI biến động
-      // tồn (kể cả giữ chỗ) và đứng yên khi ERP đồng bộ mà số lượng không đổi.
-      // Khi làm FE-24 (Sync Inbound Inventory) cần cột `last_synced_at` do job
-      // đồng bộ ghi, rồi map sang đây.
-      lastSyncedAt: record.updatedAt,
-    };
   }
 }
