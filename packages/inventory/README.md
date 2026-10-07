@@ -15,12 +15,11 @@ gốc repo (`@nx/enforce-module-boundaries`). Import sai chiều sẽ làm ESLin
 ## API đọc tồn kho (SS-442, SRS §3.10.1)
 
 - `GET /api/v1/inventory/stocks` — `SELLER_OWNER`/`SELLER_STAFF`, action RLS `inventory.read`: tồn
-  của seller theo SKU × kho (`onHandQty`, `reservedQty`, `availableQty`, `lastSyncedAt = updated_at`),
-  lọc `search`/`warehouseId`, cursor theo `id`. Seller xem tồn của mình ở mọi kho, không thấy tồn seller khác.
+  của seller theo SKU × kho (`onHandQty`, `reservedQty`, `availableQty`, `lastSyncedAt = MAX(updated_at)`),
+  cộng mọi position lot/bin và legacy trong group; `availableQty` là tồn vật lý chưa giữ, gồm cả blocked/unmapped. Lọc `search`/`warehouseId`, cursor theo stock `id` nhỏ nhất của group. Seller xem tồn của mình ở mọi kho, không thấy tồn seller khác.
 - `GET /api/v1/inventory/stocks/summary` — `totalSkus` (SKU active) và `availableUnits`
-  (tổng `available_qty` của SKU active ở kho `ACTIVE` — tồn "sẵn sàng phân bổ" theo SRS; bảng
-  chi tiết vẫn hiển thị cả SKU ngừng bán và kho tạm ngừng).
-- `lastSyncedAt` tạm lấy `updated_at` (đổi ở mọi biến động tồn, kể cả giữ chỗ) vì schema chưa có
+  (chỉ LOT_BIN SELLABLE, lot SELLABLE/NEAR_EXPIRY, SKU/kho/bin/zone STORAGE active và hạn dùng đủ `minOutboundDays` theo timezone kho). Allocation phải recheck downtime/capacity ở luồng nghiệp vụ; bảng chi tiết vẫn hiển thị cả SKU ngừng bán và kho tạm ngừng.
+- `lastSyncedAt` tạm lấy `MAX(updated_at)` (đổi ở mọi biến động tồn, kể cả giữ chỗ) vì schema chưa có
   mốc đồng bộ riêng; chưa có luồng đồng bộ tồn từ hệ thống ngoài.
 - Ô tìm kiếm escape `\`, `%`, `_` trước khi đưa vào `ILIKE` để tìm đúng chuỗi người dùng nhập.
 - `PrismaInventoryStockRepository` là read model: chỉ đọc `sku/name` của `products` và
@@ -63,4 +62,5 @@ Hành vi của repository (đã kiểm thử với PostgreSQL thật):
   dòng tồn theo cùng thứ tự để tránh deadlock.
 - Reservation quá hạn không được nhả; job TTL (chưa làm) sẽ đánh dấu `EXPIRED`.
 - Event chưa có consumer.
-- Dữ liệu demo: `scripts/sql/13-demo-inventory-reservations.sql` (sau `10-demo-account.sql`).
+- Mapped reservation nhả đúng `stockId`; source legacy chỉ chọn `LEGACY_UNMAPPED`. Ledger lưu stock/lot/bin, actor và operation key. ACTIVE đã assign hoặc consume không đi qua primitive này.
+- Demo Sprint 3: `npm run demo:reset`; xem [handoff](../../docs/ORCA-SPRINT3.md). Seed legacy 13 chỉ phục vụ regression, không là dữ liệu ORCA mới.
