@@ -201,6 +201,10 @@ export class PrismaAuthRepository extends AuthRepository {
               },
             },
           },
+          warehouseAssignments: {
+            where: { revokedAt: null },
+            select: { warehouseId: true },
+          },
         },
       });
       if (!user) throw unauthenticated();
@@ -233,6 +237,13 @@ export class PrismaAuthRepository extends AuthRepository {
         avatarUrl: null,
         roles,
         permissions,
+        warehouseIds: [
+          ...new Set(
+            user.warehouseAssignments.map(
+              (assignment) => assignment.warehouseId,
+            ),
+          ),
+        ],
       };
     }
     const user = await tx.user.findFirst({

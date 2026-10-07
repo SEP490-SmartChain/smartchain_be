@@ -2,7 +2,6 @@
 
 Nx tags: `type:feature`, `scope:rules`
 
-Rule Engine động: rule JSON IF-THEN, xếp ưu tiên, versioning và rollback, Rule Simulator, cấu hình tách đơn, vùng cấm giao, chuỗi fallback. Ánh xạ FE-16 → FE-21.
+Sprint 3 export `RuleEngine` qua `RulesModule`: `evaluate(type, facts)` nhận ALLOCATION/CARRIER và trả `RuleEvaluation | null`. Implementation hiện tại luôn trả null. RoutingRule schema đã có kind ALLOCATION/CARRIER; thực thi IF/THEN, priority, simulator, versioning và rollback chưa được triển khai trong contract stub.
 
-Ranh giới phụ thuộc của package này được khai báo trong `eslint.config.mjs` ở
-gốc repo (`@nx/enforce-module-boundaries`). Import sai chiều sẽ làm ESLint fail.
+Chi tiết: [Sprint 3](../../docs/SS-1047-INBOUND-RULES-CONTRACTS.md). Ranh giới package theo `eslint.config.mjs`; import chéo qua public index.

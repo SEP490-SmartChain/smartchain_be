@@ -1,0 +1,100 @@
+import { ApplicationError } from '@smartchain/shared';
+
+const ORCA_RESOURCES = [
+  'identity',
+  'catalog',
+  'warehouse',
+  'warehouse_status',
+  'warehouse_layout',
+  'warehouse_downtime',
+  'bin_occupancy',
+  'inventory',
+  'lot',
+  'asn',
+  'execution',
+  'execution_internal',
+  'count_internal',
+  'returns',
+  'disposition',
+  'claim',
+  'contract',
+  'finance',
+  'payout_review',
+  'statement_review',
+  'tariff',
+  'carrier',
+  'carrier_purchase',
+  'rule',
+  'orders',
+  'shipment',
+  'reconciliation',
+  'outbox',
+  'exception',
+  'ai',
+] as const;
+
+export type OrcaDatabaseAction =
+  `${(typeof ORCA_RESOURCES)[number]}.${'read' | 'create' | 'update' | 'delete'}`;
+
+/** Supplied only after server authentication and action authorization. */
+export type OrcaDatabaseContext = {
+  readonly action: OrcaDatabaseAction;
+  readonly warehouseId?: string;
+} & (
+  | {
+      readonly actorScope: 'TENANT';
+      readonly sellerUserId: string;
+      readonly platformUserId?: never;
+      readonly tenantId: string;
+    }
+  | {
+      readonly actorScope: 'PLATFORM';
+      readonly platformUserId: string;
+      readonly sellerUserId?: never;
+      readonly tenantId?: string;
+    }
+);
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const OPERATIONS = new Set(['read', 'create', 'update', 'delete']);
+const RESOURCES: ReadonlySet<string> = new Set(ORCA_RESOURCES);
+
+export function validateOrcaDatabaseContext(
+  context: OrcaDatabaseContext,
+): void {
+  const [resource, operation, extra] =
+    typeof context.action === 'string' ? context.action.split('.') : [];
+  const hasValidAction =
+    resource !== undefined &&
+    RESOURCES.has(resource) &&
+    operation !== undefined &&
+    OPERATIONS.has(operation) &&
+    extra === undefined;
+  const hasValidActor =
+    (context.actorScope === 'TENANT' &&
+      isUuid(context.sellerUserId) &&
+      isUuid(context.tenantId) &&
+      context.platformUserId === undefined) ||
+    (context.actorScope === 'PLATFORM' &&
+      isUuid(context.platformUserId) &&
+      context.sellerUserId === undefined);
+
+  if (
+    !hasValidAction ||
+    !hasValidActor ||
+    (context.tenantId !== undefined && !isUuid(context.tenantId)) ||
+    (context.warehouseId !== undefined && !isUuid(context.warehouseId))
+  ) {
+    throw new ApplicationError({
+      category: 'AUTHORIZATION',
+      code: 'DB.INVALID_ORCA_CONTEXT',
+      message: 'A valid authenticated ORCA database context is required.',
+      messageKey: 'common.forbidden',
+    });
+  }
+}
+
+function isUuid(value: unknown): boolean {
+  return typeof value === 'string' && UUID_PATTERN.test(value);
+}

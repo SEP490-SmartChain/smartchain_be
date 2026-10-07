@@ -3,6 +3,12 @@ export type WarehouseStatus = (typeof WAREHOUSE_STATUSES)[number];
 
 export interface Warehouse {
   readonly id: string;
+  readonly region: string;
+  readonly timeZone: string;
+  readonly cutoffMinute: number;
+  readonly operatingStartMinute: number;
+  readonly operatingEndMinute: number;
+  readonly version: number;
   /** Null for an ORCA-owned warehouse; legacy warehouses retain their Seller. */
   readonly tenantId: string | null;
   readonly code: string;
@@ -33,7 +39,11 @@ export interface WarehousePage {
 }
 
 export interface CreateWarehouseCommand {
-  readonly tenantId: string | null;
+  readonly region?: 'NORTH' | 'CENTRAL' | 'SOUTH';
+  readonly timeZone?: string;
+  readonly cutoffMinute?: number;
+  readonly operatingStartMinute?: number;
+  readonly operatingEndMinute?: number;
   readonly code: string;
   readonly name: string;
   readonly address: string;
@@ -50,12 +60,17 @@ export interface CreateWarehouseCommand {
 }
 
 export interface UpdateWarehouseCommand {
-  readonly tenantId: string | null;
+  readonly expectedVersion: number;
+  readonly timeZone?: string;
+  readonly cutoffMinute?: number;
+  readonly operatingStartMinute?: number;
+  readonly operatingEndMinute?: number;
   readonly id: string;
+
   readonly name?: string;
   readonly address?: string;
   readonly provinceCode?: string;
-  readonly districtCode?: string | null;
+  readonly districtCode?: string;
   readonly wardCode?: string;
   /**  lat/lng must be updated with address to avoid stale GPS data (SRS p.70-71) */
   readonly latitude?: number;
@@ -67,8 +82,10 @@ export interface UpdateWarehouseCommand {
 }
 
 export interface SetWarehouseStatusCommand {
-  readonly tenantId: string | null;
+  readonly expectedVersion: number;
+  readonly reason: string;
   readonly id: string;
+
   readonly status: WarehouseStatus;
 }
 
@@ -77,4 +94,25 @@ export interface WarehouseListFilter {
   readonly cursor?: string;
   readonly status?: WarehouseStatus;
   readonly search?: string;
+}
+
+export interface WarehouseOutstanding {
+  readonly stockUnits: number;
+  readonly openTasks: number;
+  readonly openWaves: number;
+}
+export interface WarehouseDowntime {
+  readonly id: string;
+  readonly warehouseId: string;
+  readonly startAt: Date;
+  readonly endAt: Date;
+  readonly reason: string;
+  readonly operationKey: string | null;
+}
+export interface ScheduleDowntimeCommand {
+  readonly startAt: Date;
+  readonly endAt: Date;
+  readonly reason: string;
+  readonly operationKey: string;
+  readonly expectedVersion: number;
 }

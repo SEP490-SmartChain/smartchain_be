@@ -5,3 +5,4 @@ export * from './lib/dto/inventory-stock-list-query.dto';
 export * from './lib/domain/inventory-reservation.types';
 export * from './lib/services/inventory-reservation.service';
 export * from './lib/dto/inventory-reservation-list-query.dto';
+export * from './lib/domain/inbound-contracts';

@@ -19,11 +19,14 @@ import {
 
 import {
   CurrentUser,
-  RequireRoles,
+  RequireOrcaAction,
+  orcaDatabaseContext,
   type AuthPrincipal,
-  buildOrcaContext,
 } from '@smartchain/iam';
 import {
+  ScheduleWarehouseDowntimeDto,
+  type WarehouseDowntime,
+  type WarehouseOutstanding,
   CreateWarehouseDto,
   SetWarehouseStatusDto,
   UpdateWarehouseDto,
@@ -35,7 +38,6 @@ import {
   type WarehouseStatus,
 } from '@smartchain/catalog';
 
-import { requireTenantId } from '../common/http/require-tenant-id';
 import {
   ApiCreatedEnvelope,
   ApiErrorEnvelope,
@@ -44,8 +46,14 @@ import {
 } from '../common/openapi/api-envelope.decorator';
 
 class WarehouseResponseDto implements Warehouse {
-  @ApiProperty({ format: 'uuid', nullable: true }) tenantId!: string | null;
+  @ApiProperty({ enum: ['NORTH', 'CENTRAL', 'SOUTH'] }) region!: string;
+  @ApiProperty() timeZone!: string;
+  @ApiProperty() cutoffMinute!: number;
+  @ApiProperty() operatingStartMinute!: number;
+  @ApiProperty() operatingEndMinute!: number;
+  @ApiProperty() version!: number;
   @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty({ format: 'uuid', nullable: true }) tenantId!: string | null;
   @ApiProperty() code!: string;
   @ApiProperty() name!: string;
   @ApiProperty() address!: string;
@@ -64,92 +72,156 @@ class WarehouseResponseDto implements Warehouse {
   @ApiProperty({ format: 'date-time' }) updatedAt!: Date;
 }
 
+class WarehouseOutstandingResponseDto {
+  @ApiProperty() stockUnits!: number;
+  @ApiProperty() openTasks!: number;
+  @ApiProperty() openWaves!: number;
+}
+class WarehouseDowntimeResponseDto {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty({ format: 'uuid' }) warehouseId!: string;
+  @ApiProperty({ format: 'date-time' }) startAt!: Date;
+  @ApiProperty({ format: 'date-time' }) endAt!: Date;
+  @ApiProperty() reason!: string;
+  @ApiProperty({ nullable: true }) operationKey!: string | null;
+}
 @ApiTags('warehouses')
 @ApiBearerAuth()
+@ApiErrorEnvelope(400, 'Invalid warehouse operating data or downtime interval')
+@ApiErrorEnvelope(404, 'Warehouse not visible')
+@ApiErrorEnvelope(409, 'Stale version, outstanding work or conflicting retry')
 @ApiErrorEnvelope(401, 'Authentication is required')
+@ApiErrorEnvelope(403, 'Role or assigned warehouse does not permit this action')
 @Controller('v1/warehouses')
 export class WarehouseController {
   constructor(private readonly warehouseService: WarehouseService) {}
 
   @Post()
+  @RequireOrcaAction('warehouse.create')
   @HttpCode(201)
-  @RequireRoles('ORCA_ADMIN')
   @ApiOperation({ summary: 'Create a new warehouse' })
   @ApiCreatedEnvelope(WarehouseResponseDto, 'Warehouse created successfully')
-  @ApiErrorEnvelope(403, 'ORCA Admin access is required')
   @ApiErrorEnvelope(409, 'Warehouse code already exists')
   @ApiErrorEnvelope(400, 'Invalid request payload')
   create(
     @CurrentUser() actor: AuthPrincipal,
     @Body() dto: CreateWarehouseDto,
   ): Promise<Warehouse> {
-    const tenantId = actor.tenantId ?? null;
-    const context = buildOrcaContext(actor, 'warehouse.create');
-    return this.warehouseService.create(tenantId, dto, context);
+    return this.warehouseService.create(
+      orcaDatabaseContext(actor, 'warehouse.create'),
+      dto,
+    );
   }
 
-  /**
-   * SRS Report 3 p.12, FE-15: View Warehouse List.
-   * Seller reads warehouses available in their workspace.
-   */
+  /** Directory reads use the authenticated actor scope. */
   @Get()
-  @RequireRoles('SELLER_OWNER', 'SELLER_STAFF')
-  @ApiOperation({ summary: 'List warehouses in the current workspace' })
+  @RequireOrcaAction('warehouse.read')
+  @ApiOperation({ summary: 'List visible ORCA platform warehouses' })
   @ApiPaginatedEnvelope(
     WarehouseResponseDto,
-    'Warehouses in the authenticated tenant workspace',
+    'ORCA warehouses visible to the authenticated actor',
   )
-  @ApiErrorEnvelope(403, 'Seller Owner or Seller Staff access is required')
   list(
     @CurrentUser() actor: AuthPrincipal,
     @Query() query: WarehouseListQueryDto,
   ): Promise<WarehousePage> {
-    const tenantId = requireTenantId(actor);
-    const context = buildOrcaContext(actor, 'warehouse.read');
-    return this.warehouseService.list(tenantId, query, context);
+    return this.warehouseService.list(
+      orcaDatabaseContext(actor, 'warehouse.read'),
+      query,
+    );
   }
 
-  @Patch(':id')
+  @Patch(':warehouseId')
+  @RequireOrcaAction('warehouse.update')
   @HttpCode(200)
-  @RequireRoles('ORCA_ADMIN')
   @ApiOperation({ summary: 'Update warehouse information' })
-  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiParam({ name: 'warehouseId', format: 'uuid' })
   @ApiOkEnvelope(WarehouseResponseDto, {
     description: 'Warehouse updated successfully',
   })
-  @ApiErrorEnvelope(403, 'ORCA Admin access is required')
   @ApiErrorEnvelope(404, 'Warehouse not found')
   update(
     @CurrentUser() actor: AuthPrincipal,
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' })) id: string,
     @Body() dto: UpdateWarehouseDto,
   ): Promise<Warehouse> {
-    const tenantId = actor.tenantId ?? null;
-    const context = buildOrcaContext(actor, 'warehouse.update', {
-      warehouseId: id,
-    });
-    return this.warehouseService.update(tenantId, id, dto, context);
+    return this.warehouseService.update(
+      orcaDatabaseContext(actor, 'warehouse.update', { warehouseId: id }),
+      id,
+      dto,
+    );
   }
 
-  @Patch(':id/status')
+  @Patch(':warehouseId/status')
+  @RequireOrcaAction('warehouse_status.update')
   @HttpCode(200)
-  @RequireRoles('ORCA_ADMIN')
   @ApiOperation({ summary: 'Enable or disable a warehouse operational status' })
-  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiParam({ name: 'warehouseId', format: 'uuid' })
   @ApiOkEnvelope(WarehouseResponseDto, {
     description: 'Warehouse status changed successfully',
   })
-  @ApiErrorEnvelope(403, 'ORCA Admin access is required')
   @ApiErrorEnvelope(404, 'Warehouse not found')
   setStatus(
     @CurrentUser() actor: AuthPrincipal,
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' })) id: string,
     @Body() dto: SetWarehouseStatusDto,
   ): Promise<Warehouse> {
-    const tenantId = actor.tenantId ?? null;
-    const context = buildOrcaContext(actor, 'warehouse.update', {
-      warehouseId: id,
-    });
-    return this.warehouseService.setStatus(tenantId, id, dto, context);
+    return this.warehouseService.setStatus(
+      orcaDatabaseContext(actor, 'warehouse_status.update', {
+        warehouseId: id,
+      }),
+      id,
+      dto,
+    );
+  }
+
+  @Get(':warehouseId/outstanding')
+  @RequireOrcaAction('warehouse_status.read')
+  @ApiOperation({
+    summary: 'Review aggregate outstanding work before deactivation',
+  })
+  @ApiOkEnvelope(WarehouseOutstandingResponseDto)
+  outstanding(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' })) id: string,
+  ): Promise<WarehouseOutstanding> {
+    return this.warehouseService.outstanding(
+      orcaDatabaseContext(actor, 'warehouse_status.read', { warehouseId: id }),
+      id,
+    );
+  }
+  @Get(':warehouseId/downtime')
+  @RequireOrcaAction('warehouse_downtime.read')
+  @ApiOperation({ summary: 'List downtime and retained affected work (UC-25)' })
+  @ApiOkEnvelope(WarehouseDowntimeResponseDto, { isArray: true })
+  downtime(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' })) id: string,
+  ): Promise<readonly WarehouseDowntime[]> {
+    return this.warehouseService.downtime(
+      orcaDatabaseContext(actor, 'warehouse_downtime.read', {
+        warehouseId: id,
+      }),
+      id,
+    );
+  }
+  @Post(':warehouseId/downtime')
+  @RequireOrcaAction('warehouse_downtime.create')
+  @ApiOperation({
+    summary: 'Schedule downtime without cancelling existing tasks (UC-25)',
+  })
+  @ApiCreatedEnvelope(WarehouseDowntimeResponseDto)
+  schedule(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: ScheduleWarehouseDowntimeDto,
+  ): Promise<WarehouseDowntime> {
+    return this.warehouseService.schedule(
+      orcaDatabaseContext(actor, 'warehouse_downtime.create', {
+        warehouseId: id,
+      }),
+      id,
+      dto,
+    );
   }
 }

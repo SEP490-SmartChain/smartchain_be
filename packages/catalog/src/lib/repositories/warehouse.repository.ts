@@ -1,6 +1,9 @@
-import type { OrcaRlsContext } from '@smartchain/db';
+import type { OrcaDatabaseContext } from '@smartchain/db';
 
 import type {
+  WarehouseOutstanding,
+  WarehouseDowntime,
+  ScheduleDowntimeCommand,
   CreateWarehouseCommand,
   SetWarehouseStatusCommand,
   UpdateWarehouseCommand,
@@ -10,26 +13,37 @@ import type {
 } from '../domain/warehouse.types';
 
 export abstract class WarehouseRepository {
+  abstract outstanding(
+    context: OrcaDatabaseContext,
+    id: string,
+  ): Promise<WarehouseOutstanding>;
+  abstract downtime(
+    context: OrcaDatabaseContext,
+    id: string,
+  ): Promise<readonly WarehouseDowntime[]>;
+  abstract schedule(
+    context: OrcaDatabaseContext,
+    id: string,
+    command: ScheduleDowntimeCommand,
+  ): Promise<WarehouseDowntime>;
   abstract create(
+    context: OrcaDatabaseContext,
     command: CreateWarehouseCommand,
-    context: OrcaRlsContext,
   ): Promise<Warehouse>;
   abstract list(
-    tenantId: string,
+    context: OrcaDatabaseContext,
     filter: WarehouseListFilter,
-    context: OrcaRlsContext,
   ): Promise<WarehousePage>;
   abstract findById(
-    tenantId: string,
+    context: OrcaDatabaseContext,
     id: string,
-    context: OrcaRlsContext,
   ): Promise<Warehouse | null>;
   abstract update(
+    context: OrcaDatabaseContext,
     command: UpdateWarehouseCommand,
-    context: OrcaRlsContext,
   ): Promise<Warehouse | null>;
   abstract setStatus(
+    context: OrcaDatabaseContext,
     command: SetWarehouseStatusCommand,
-    context: OrcaRlsContext,
   ): Promise<Warehouse | null>;
 }

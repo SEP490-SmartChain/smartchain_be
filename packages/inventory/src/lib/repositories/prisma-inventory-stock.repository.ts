@@ -105,7 +105,7 @@ export class PrismaInventoryStockRepository extends InventoryStockRepository {
           AND s.position_kind = 'LOT_BIN' AND s.stock_state = 'SELLABLE'
           AND p.deleted_at IS NULL AND p.is_active
           AND w.deleted_at IS NULL AND w.status = 'ACTIVE' AND w.ownership_scope = 'PLATFORM'
-          AND b.is_active AND z.is_active AND z.zone_type = 'STORAGE'
+          AND orca_stock_storage_eligible(s.id)
           AND l.status IN ('SELLABLE', 'NEAR_EXPIRY')
           AND (NOT p.track_expiry OR l.expires_on >=
             (CURRENT_TIMESTAMP AT TIME ZONE w.time_zone)::date + p.min_outbound_days)

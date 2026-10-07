@@ -8,7 +8,12 @@ import {
   Res,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ApiBearerAuth, ApiProperty, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiProperty,
+  ApiPropertyOptional,
+  ApiTags,
+} from '@nestjs/swagger';
 import type { CookieOptions, Request, Response } from 'express';
 
 import {
@@ -52,6 +57,11 @@ class AuthUserDto implements AuthProfile {
   avatarUrl!: string | null;
   @ApiProperty({ type: [String] }) roles!: AuthProfile['roles'];
   @ApiProperty({ type: [String] }) permissions!: readonly string[];
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'Active warehouse assignments read on this request.',
+  })
+  warehouseIds?: readonly string[];
 }
 class AuthDataDto {
   @ApiProperty() accessToken!: string;
@@ -71,6 +81,9 @@ function toAuthUser(user: AuthProfile): AuthProfile {
     avatarUrl: user.avatarUrl,
     roles: user.roles,
     permissions: user.permissions,
+    ...(user.warehouseIds === undefined
+      ? {}
+      : { warehouseIds: user.warehouseIds }),
   };
 }
 

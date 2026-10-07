@@ -8,25 +8,14 @@ credential 3PL kiểu BYOA, bảng giá hợp đồng theo tenant — **không c
 còn lại chỉ để bảo toàn lịch sử và fail closed (xem "Trạng thái legacy"). Đọc
 `docs/ORCA-DB-IMPLEMENTATION-HANDOFF.md` trước khi sửa persistence/authorization.
 
-## Kho (platform scope)
+## API kho platform
 
-Kho/bin dùng chung thuộc ORCA: bản ghi mới có `ownershipScope = PLATFORM` và `tenantId = null`; không
-tạo seller giả. Kho cũ giữ `LEGACY_TENANT` để bảo toàn lịch sử.
+SS-1057 implements UC-18–25 following RP3. Admin creates/status-controls platform warehouses;
+assigned Managers update operating metadata, zones/bins and downtime. Admin layout access is
+read-only. Directory metadata remains visible to eligible seller/platform roles.
 
-| Endpoint                               | Role                           | Action RLS         |
-| -------------------------------------- | ------------------------------ | ------------------ |
-| `POST /api/v1/warehouses`              | `ORCA_ADMIN`                   | `warehouse.create` |
-| `PATCH /api/v1/warehouses/{id}`        | `ORCA_ADMIN`                   | `warehouse.update` |
-| `PATCH /api/v1/warehouses/{id}/status` | `ORCA_ADMIN`                   | `warehouse.update` |
-| `GET /api/v1/warehouses`               | `SELLER_OWNER`, `SELLER_STAFF` | `warehouse.read`   |
-
-- Mọi truy vấn đi qua `PrismaService.withOrcaContext` với principal đã xác thực; RLS kiểm role, seller
-  và assignment kho trong DB. Kho/bin metadata chỉ `ORCA_ADMIN` được ghi.
-- Đổi trạng thái kho ghi outbox `warehouse.status_changed` **cùng transaction** với `UPDATE`: kho
-  PLATFORM ghi `ownerScope = PLATFORM`, `tenantId = null`, `warehouseId` = kho (kho `LEGACY_TENANT` ghi
-  `ownerScope = TENANT` kèm tenant). Event dùng `createMany` (INSERT không RETURNING) vì policy outbox
-  cho phép producer ghi nhưng không đọc lại. Lỗi ghi event rollback cả thay đổi trạng thái.
-- Trạng thái không đổi thì không phát event.
+See [warehouse operations contract](../../docs/SS-1057-WAREHOUSE-OPERATIONS.md) for endpoints,
+version/reason/idempotency rules, aggregate read-model authorization and disposable-DB evidence.
 
 ## Trạng thái legacy
 
@@ -39,7 +28,7 @@ tạo seller giả. Kho cũ giữ `LEGACY_TENANT` để bảo toàn lịch sử.
 
 ## SKU
 
-- `GET /api/v1/catalog/products`: `SELLER_OWNER`, `SELLER_STAFF` (đọc). `PATCH /api/v1/catalog/products/{id}`:
+- `GET /api/v1/catalog/products`: `SELLER_OWNER` (priced catalog read). `PATCH /api/v1/catalog/products/{id}`:
   chỉ `SELLER_OWNER` (UC-27).
 - Seller chỉ thấy SKU của tenant mình; tenant lấy từ identity, không từ body/query.
 

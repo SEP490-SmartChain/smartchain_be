@@ -34,6 +34,7 @@ function platformUserFixture(
     fullName: 'Platform Admin',
     status,
     roleGrants,
+    warehouseAssignments: [],
   };
 }
 
@@ -201,6 +202,39 @@ describe('PrismaAuthRepository', () => {
       const { user } = await repo.findSession(platformOwner, sessionId, now);
 
       expect(user.roles).toEqual(['WAREHOUSE_MANAGER']);
+    });
+
+    it('re-reads active warehouse assignments on each authenticated request', async () => {
+      tx.refreshToken.findFirst.mockResolvedValue({ id: sessionId });
+      const warehouseId = '00000000-0000-4000-8000-000000000009';
+      const fixture = platformUserFixture([
+        { role: { code: 'WAREHOUSE_STAFF', permissions: [] } },
+      ]);
+      tx.platformUser.findFirst.mockResolvedValue({
+        ...fixture,
+        warehouseAssignments: [{ warehouseId }],
+      });
+
+      const first = await repo.findSession(platformOwner, sessionId, now);
+      tx.platformUser.findFirst.mockResolvedValue(fixture);
+      const afterRevocation = await repo.findSession(
+        platformOwner,
+        sessionId,
+        now,
+      );
+
+      expect(first.user.warehouseIds).toEqual([warehouseId]);
+      expect(afterRevocation.user.warehouseIds).toEqual([]);
+      expect(tx.platformUser.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include: expect.objectContaining({
+            warehouseAssignments: {
+              where: { revokedAt: null },
+              select: { warehouseId: true },
+            },
+          }),
+        }),
+      );
     });
 
     it('rejects with AUTH.FORBIDDEN when the only grant code is unknown', async () => {

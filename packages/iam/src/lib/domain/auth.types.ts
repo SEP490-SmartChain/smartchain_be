@@ -31,6 +31,17 @@ export const AUTH_ROLES = [
   'SELLER_STAFF',
 ] as const;
 export type AuthRole = (typeof AUTH_ROLES)[number];
+/** Legacy codes stay in the wire type for migration diagnostics, never grants. */
+export const ORCA_ROLES = [
+  'ORCA_ADMIN',
+  'OPS_DISPATCHER',
+  'WAREHOUSE_MANAGER',
+  'WAREHOUSE_STAFF',
+  'ORCA_ACCOUNTANT',
+  'SELLER_OWNER',
+  'SELLER_STAFF',
+] as const satisfies readonly AuthRole[];
+export type OrcaRole = (typeof ORCA_ROLES)[number];
 export interface AuthOwner {
   readonly userId: string;
   readonly tenantId: string | null;
@@ -47,6 +58,8 @@ export interface AuthProfile extends AuthOwner {
   readonly avatarUrl: string | null;
   readonly roles: readonly AuthRole[];
   readonly permissions: readonly string[];
+  /** Active assignments read from the database on every authenticated request. */
+  readonly warehouseIds?: readonly string[];
 }
 export interface LoginAccount extends AuthOwner {
   readonly passwordHash: string;

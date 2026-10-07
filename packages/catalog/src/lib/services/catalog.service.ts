@@ -1,4 +1,14 @@
 import { Injectable } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+
+import type { OrcaDatabaseContext } from '@smartchain/db';
+import type { DeactivateProductDto } from '../dto/deactivate-product.dto';
+import type {
+  ProductOutstandingWork,
+  ProductDeactivationResult,
+} from '../domain/product.types';
+import { ApplicationError } from '@smartchain/shared';
 
 import {
   productModifiedConcurrently,
@@ -12,10 +22,17 @@ import type {
   ProductSyncItem,
   ProductSyncResult,
   ProductSyncStatus,
+  ProductImportResult,
+  ProductImportRow,
+  ProductLotConfiguration,
 } from '../domain/product.types';
 import type { UpdateProductDto } from '../dto/update-product.dto';
 import { ProductSyncRateLimiter } from '../ports/product-sync-rate-limiter.port';
 import { ProductRepository } from '../repositories/product.repository';
+import {
+  CreateProductDto,
+  type ConfigureProductDto,
+} from '../dto/create-product.dto';
 
 @Injectable()
 export class CatalogService {
@@ -23,6 +40,141 @@ export class CatalogService {
     private readonly products: ProductRepository,
     private readonly syncRateLimiter: ProductSyncRateLimiter,
   ) {}
+
+  async productOutstanding(
+    context: OrcaDatabaseContext,
+    id: string,
+  ): Promise<ProductOutstandingWork> {
+    const result = await this.products.outstanding(context, id);
+    if (!result) throw productNotFound(id);
+    return result;
+  }
+  async deactivateProduct(
+    context: OrcaDatabaseContext,
+    id: string,
+    dto: DeactivateProductDto,
+  ): Promise<ProductDeactivationResult> {
+    const result = await this.products.deactivate(context, id, dto);
+    if (!result) throw productNotFound(id);
+    return result;
+  }
+
+  async createProduct(
+    tenantId: string,
+    dto: CreateProductDto,
+  ): Promise<Product> {
+    this.validateConfiguration(dto);
+    const result = await this.products.create(tenantId, dto);
+    if (result.status !== 'CREATED')
+      throw new ApplicationError({
+        category: 'CONFLICT',
+        code: 'CATALOG.SKU_ALREADY_EXISTS',
+        message: 'SKU already exists in this seller catalog.',
+        messageKey: 'catalog.skuAlreadyExists',
+      });
+    return result.product;
+  }
+
+  async configureProduct(
+    tenantId: string,
+    id: string,
+    dto: ConfigureProductDto,
+  ): Promise<Product> {
+    this.validateConfiguration(dto);
+    const { expectedUpdatedAt, ...configuration } = dto;
+    const result = await this.products.configure(
+      tenantId,
+      id,
+      expectedUpdatedAt,
+      configuration,
+    );
+    if (result.status === 'NOT_FOUND') throw productNotFound(id);
+    if (result.status === 'STALE') throw productModifiedConcurrently(id);
+    return result.product;
+  }
+
+  async importProducts(
+    tenantId: string,
+    rows: readonly unknown[],
+  ): Promise<ProductImportResult> {
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      if (
+        typeof row === 'object' &&
+        row !== null &&
+        'sku' in row &&
+        typeof row.sku === 'string'
+      ) {
+        const sku = row.sku.trim();
+        counts.set(sku, (counts.get(sku) ?? 0) + 1);
+      }
+    }
+    const items: ProductImportRow[] = [];
+    for (const [index, row] of rows.entries()) {
+      if (typeof row !== 'object' || row === null || Array.isArray(row)) {
+        items.push({
+          row: index + 2,
+          sku: null,
+          status: 'INVALID',
+          fields: ['row'],
+        });
+        continue;
+      }
+      const dto = plainToInstance(CreateProductDto, row);
+      const errors = await validate(dto, {
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        forbidUnknownValues: true,
+      });
+      if (errors.length || (dto.trackExpiry && !dto.trackLot)) {
+        items.push({
+          row: index + 2,
+          sku: typeof dto.sku === 'string' ? dto.sku : null,
+          status: 'INVALID',
+          fields: errors.length
+            ? errors.map((error) => error.property)
+            : ['trackLot'],
+        });
+        continue;
+      }
+      if ((counts.get(dto.sku) ?? 0) > 1) {
+        items.push({
+          row: index + 2,
+          sku: dto.sku,
+          status: 'DUPLICATE',
+          fields: ['sku'],
+        });
+        continue;
+      }
+      const result = await this.products.create(tenantId, dto);
+      items.push({
+        row: index + 2,
+        sku: dto.sku,
+        status: result.status,
+        ...(result.status === 'DUPLICATE'
+          ? { fields: ['sku'] }
+          : { id: result.product.id }),
+      });
+    }
+    return {
+      items,
+      created: items.filter((item) => item.status === 'CREATED').length,
+      unchanged: items.filter((item) => item.status === 'UNCHANGED').length,
+      rejected: items.filter(
+        (item) => item.status === 'INVALID' || item.status === 'DUPLICATE',
+      ).length,
+    };
+  }
+
+  private validateConfiguration(configuration: ProductLotConfiguration): void {
+    if (configuration.trackExpiry && !configuration.trackLot)
+      throw new ApplicationError({
+        category: 'VALIDATION',
+        code: 'CATALOG.EXPIRY_REQUIRES_LOT',
+        message: 'Expiry tracking requires lot tracking.',
+        messageKey: 'catalog.expiryRequiresLot',
+      });
+  }
 
   listProducts(
     tenantId: string,
@@ -70,6 +222,10 @@ export class CatalogService {
       id,
       expectedUpdatedAt: dto.expectedUpdatedAt,
       changes: {
+        ...(dto.barcode === undefined ? {} : { barcode: dto.barcode }),
+        ...(dto.declaredCostVnd === undefined
+          ? {}
+          : { declaredCostVnd: dto.declaredCostVnd }),
         name: dto.name,
         weightG: dto.weightG,
         lengthCm: dto.lengthCm,
