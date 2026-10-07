@@ -488,3 +488,7 @@ với phiên bản app trước để rollback vẫn an toàn.
 | [`.github/workflows/README.md`](.github/workflows/README.md)   | CI/CD, GitHub Environments, secrets và artifact promotion         |
 | [`db.md`](db.md)                                               | Data dictionary/thiết kế DB; không thay thế schema hoặc migration |
 | `apps/*/README.md`, `packages/*/README.md`                     | Trách nhiệm, Nx tags và ranh giới của từng project                |
+
+### Demo ORCA Sprint 3
+
+Chạy `npm run demo:reset` để dựng DB demo dùng một lần riêng trên cổng 55432: 3 kho, 600 bin, 3 seller, 30 SKU, 60 lot. Lệnh có guard tên/label DB và container, không dùng DB/volume dự án. Kết nối API, tài khoản mẫu và phạm vi hai story SS-1103/SS-1109 xem [docs/ORCA-SPRINT3.md](docs/ORCA-SPRINT3.md); n8n smoke exports và cách import xem [infrastructure/n8n/README.md](infrastructure/n8n/README.md).

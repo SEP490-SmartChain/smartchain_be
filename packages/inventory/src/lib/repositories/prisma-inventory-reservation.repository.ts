@@ -32,6 +32,7 @@ const INVENTORY_AGGREGATE_TYPE = 'inventory';
 
 interface ClaimedReservation {
   readonly id: string;
+  readonly stockId: string | null;
   readonly productId: string;
   readonly warehouseId: string;
   readonly qty: number;
@@ -46,6 +47,8 @@ function activeReservationWhere(
   return {
     tenantId,
     status: InventoryReservationStatus.ACTIVE,
+    assignedAt: null,
+    consumedQty: 0,
     expiresAt: { gt: now },
     ...(fulfillmentOrderId === undefined ? {} : { fulfillmentOrderId }),
   };
@@ -167,6 +170,7 @@ export class PrismaInventoryReservationRepository extends InventoryReservationRe
         tx,
         command.tenantId,
         claimed,
+        context,
       );
       await this.recordReleasedEvent(tx, command, releasedReservations);
 
@@ -189,7 +193,13 @@ export class PrismaInventoryReservationRepository extends InventoryReservationRe
     );
     const candidates = await tx.inventoryReservation.findMany({
       where,
-      select: { id: true, productId: true, warehouseId: true, qty: true },
+      select: {
+        id: true,
+        stockId: true,
+        productId: true,
+        warehouseId: true,
+        qty: true,
+      },
       orderBy: { id: 'asc' },
     });
 
@@ -217,25 +227,43 @@ export class PrismaInventoryReservationRepository extends InventoryReservationRe
     tx: Prisma.TransactionClient,
     tenantId: string,
     claimed: readonly ClaimedReservation[],
+    context: OrcaRlsContext,
   ): Promise<ReleasedReservation[]> {
     const stocks = await tx.inventoryStock.findMany({
       where: {
         tenantId,
-        OR: claimed.map(({ warehouseId, productId }) => ({
+        OR: claimed.map(({ stockId, warehouseId, productId }) => ({
           warehouseId,
           productId,
+          ...(stockId === null
+            ? { positionKind: 'LEGACY_UNMAPPED' as const }
+            : { id: stockId, positionKind: 'LOT_BIN' as const }),
         })),
       },
-      select: { id: true, warehouseId: true, productId: true },
+      select: {
+        id: true,
+        warehouseId: true,
+        productId: true,
+        lotId: true,
+        binId: true,
+        positionKind: true,
+      },
     });
-    const stockIdByKey = new Map(
-      stocks.map((stock) => [stockKey(stock), stock.id]),
-    );
     const steps = claimed
       .map((reservation) => {
-        const stockId = stockIdByKey.get(stockKey(reservation));
-        if (stockId === undefined) throw reservationStockMismatch();
-        return { reservation, stockId };
+        // Unmapped historical holds may only release their single historical position. Never
+        // infer an ORCA lot/bin from warehouse × SKU when provenance is absent.
+        const matches = stocks.filter(
+          (stock) =>
+            stockKey(stock) === stockKey(reservation) &&
+            (reservation.stockId === null
+              ? stock.positionKind === 'LEGACY_UNMAPPED'
+              : stock.id === reservation.stockId),
+        );
+        const [stock] = matches;
+        if (matches.length !== 1 || stock === undefined)
+          throw reservationStockMismatch();
+        return { reservation, stock, stockId: stock.id };
       })
       .sort(
         (a, b) =>
@@ -244,7 +272,7 @@ export class PrismaInventoryReservationRepository extends InventoryReservationRe
       );
 
     const released: ReleasedReservation[] = [];
-    for (const { reservation, stockId } of steps) {
+    for (const { reservation, stock, stockId } of steps) {
       const after = await this.decrementReserved(
         tx,
         tenantId,
@@ -263,6 +291,16 @@ export class PrismaInventoryReservationRepository extends InventoryReservationRe
           reservedAfter: after.reservedQty,
           refType: RESERVATION_LEDGER_REF_TYPE,
           refId: reservation.id,
+          stockId,
+          lotId: stock.lotId,
+          binId: stock.binId,
+          operationKey: `reservation-release:${reservation.id}`,
+          actorScope: context.actorScope,
+          ...(context.actorScope === 'PLATFORM'
+            ? { actorPlatformUserId: context.platformUserId }
+            : context.actorScope === 'TENANT'
+              ? { actorUserId: context.sellerUserId }
+              : { systemReference: context.jobId ?? context.systemJob }),
         },
       });
       released.push({

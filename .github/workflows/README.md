@@ -22,13 +22,28 @@ as a force-rebuild path.
 
 All jobs run on one persistent Linux x64 self-hosted runner. The supported baseline is 2 vCPU,
 4 GB RAM, 4 GB swap and at least 60 GB of SSD storage. Register only one runner process on this
-machine so jobs remain sequential. Nx uses one parallel task, CodeQL uses one thread with a 2 GB
-memory limit, and Docker builds one image at a time. The quality gate still generates the native
+machine so jobs remain sequential. Nx uses one parallel task, CodeQL uses one thread with a 3 GiB
+total memory budget, and Docker builds one image at a time. The quality gate still generates the native
 Prisma client and verifies engine loading from the built API/worker paths.
 
 Install Docker Engine with Buildx and Compose plus `git`, `curl`, `jq`, `gh`, `pipx`, `shellcheck`,
 `rsync` and the OpenSSH client on the runner. The runner user must be able to use Docker. Keep the
 runner on a separate machine from production because Docker access is effectively privileged.
+
+### CodeQL memory failures
+
+The CodeQL job sets `CODEQL_RAM=3072` and `CODEQL_THREADS=1` for both initialization and analysis.
+These supported environment variables override inherited runner settings in the pinned Action.
+The RAM budget covers more than Java heap; `Java heap maximum: 808 MiB` with the former 2048 MiB
+budget does not mean the host has run out of RAM. `free -h` after stopping the evaluator shows
+memory released by the process, not its peak usage. Swap does not increase the evaluator's heap limit.
+
+Start a new CI run on the commit containing this workflow update; pushing to an existing PR triggers
+one. Rerunning the old failed run reuses its original commit and memory settings. Do not exclude
+queries or suppress failures to work around an OOM. The 3 GiB budget is a tuning attempt within the current sequential 4 GB runner,
+not proof that every database fits. If it still fails or the host starts swapping heavily, move the
+runner to at least 8 GB RAM instead of increasing this budget further on the 4 GB machine.
+[GitHub recommends at least 8 GB for small CodeQL codebases](https://docs.github.com/en/code-security/reference/code-scanning/codeql/hardware-resources-for-codeql).
 
 ## Affected Docker builds
 
