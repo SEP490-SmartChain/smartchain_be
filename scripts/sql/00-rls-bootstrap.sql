@@ -258,3 +258,16 @@ DO $$ BEGIN
   GRANT EXECUTE ON FUNCTION public.orca_product_outstanding(uuid) TO app_user;
  END IF;
 END $$;
+
+-- Scoped warehouse aggregates and boolean eligibility/assignment helpers; PUBLIC EXECUTE is revoked.
+DO $$ BEGIN
+ IF to_regprocedure('public.orca_stock_storage_eligible(uuid)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_stock_storage_eligible(uuid) TO app_user;
+ END IF;
+ IF to_regprocedure('public.orca_warehouse_outstanding(uuid)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_warehouse_outstanding(uuid) TO app_user;
+ END IF;
+ IF to_regprocedure('public.orca_manager_assignment(uuid)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_manager_assignment(uuid) TO app_user;
+ END IF;
+END $$;

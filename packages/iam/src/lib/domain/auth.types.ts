@@ -58,6 +58,8 @@ export interface AuthProfile extends AuthOwner {
   readonly avatarUrl: string | null;
   readonly roles: readonly AuthRole[];
   readonly permissions: readonly string[];
+  /** Active assignments read from the database on every authenticated request. */
+  readonly warehouseIds?: readonly string[];
 }
 export interface LoginAccount extends AuthOwner {
   readonly passwordHash: string;

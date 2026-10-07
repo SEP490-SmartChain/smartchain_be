@@ -21,7 +21,42 @@ const DATABASE_ACTION_GRANTS: Readonly<
 > = {
   'catalog.read': { roles: ['SELLER_OWNER'] },
   'catalog.update': { roles: ['SELLER_OWNER'] },
-
+  'warehouse.read': {
+    roles: [
+      'SELLER_OWNER',
+      'SELLER_STAFF',
+      'ORCA_ADMIN',
+      'OPS_DISPATCHER',
+      'WAREHOUSE_MANAGER',
+      'WAREHOUSE_STAFF',
+    ],
+  },
+  'warehouse.create': { roles: ['ORCA_ADMIN'] },
+  'warehouse.update': { roles: ['WAREHOUSE_MANAGER'], requiresWarehouse: true },
+  'warehouse_status.read': {
+    roles: ['ORCA_ADMIN', 'WAREHOUSE_MANAGER', 'OPS_DISPATCHER'],
+  },
+  'warehouse_status.update': { roles: ['ORCA_ADMIN'], requiresWarehouse: true },
+  'warehouse_layout.read': {
+    roles: ['ORCA_ADMIN', 'WAREHOUSE_MANAGER'],
+    requiresWarehouse: true,
+  },
+  'warehouse_layout.create': {
+    roles: ['WAREHOUSE_MANAGER'],
+    requiresWarehouse: true,
+  },
+  'warehouse_layout.update': {
+    roles: ['WAREHOUSE_MANAGER'],
+    requiresWarehouse: true,
+  },
+  'warehouse_downtime.read': {
+    roles: ['ORCA_ADMIN', 'WAREHOUSE_MANAGER', 'OPS_DISPATCHER'],
+    requiresWarehouse: true,
+  },
+  'warehouse_downtime.create': {
+    roles: ['WAREHOUSE_MANAGER'],
+    requiresWarehouse: true,
+  },
 };
 
 export function decideOrcaDatabaseAction(

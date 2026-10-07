@@ -125,7 +125,19 @@
   },
   "warehouse": {
     "notFound": "Không tìm thấy kho hàng trong workspace này.",
-    "codeAlreadyExists": "Mã kho hàng đã tồn tại trong workspace này."
+    "codeAlreadyExists": "Mã kho hàng đã tồn tại trong workspace này.",
+    "layoutNOT_FOUND": "Không tìm thấy kho, zone hoặc bin trong phạm vi hiện tại.",
+    "layoutSTALE": "Phiên khác đã sửa zone hoặc bin. Tải lại trước khi lưu.",
+    "layoutINVALID": "Sức chứa hoặc phạm vi sinh bin không hợp lệ.",
+    "layoutDUPLICATE": "Mã zone hoặc bin đã tồn tại với cấu hình khác.",
+    "layoutIN_USE": "Zone hoặc bin đang có bin hoạt động, hàng tồn hoặc công việc chưa xong. Không thể giảm sức chứa dưới lượng tồn hiện tại.",
+    "operationSTALE": "Kho đã thay đổi. Tải lại trước khi chỉnh sửa.",
+    "operationIN_USE": "Kho còn tồn hoặc công việc mở nên chưa thể ngừng.",
+    "operationINVALID_HOURS": "Cut-off phải nằm trong giờ hoạt động hợp lệ.",
+    "operationINVALID_INTERVAL": "Kết thúc phải sau bắt đầu tạm ngừng.",
+    "operationRETRY_CONFLICT": "Mã thao tác đã được dùng cho lịch tạm ngừng khác.",
+    "operationINACTIVE": "Chỉ đặt downtime cho kho đang hoạt động.",
+    "operationNOT_FOUND": "Không tìm thấy kho trong phạm vi quyền của bạn."
   },
   "catalog": {
     "productNotFound": "Không tìm thấy SKU trong workspace này.",

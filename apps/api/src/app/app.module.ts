@@ -33,6 +33,7 @@ import { WorkspaceSettingsController } from './iam/workspace-settings.controller
 import { InventoryReservationsController } from './inventory/inventory-reservations.controller';
 import { InventoryStocksController } from './inventory/inventory-stocks.controller';
 import { WarehouseController } from './warehouse/warehouse.controller';
+import { WarehouseLayoutController } from './warehouse/warehouse-layout.controller';
 import { WebhookEndpointController } from './webhooks/webhook-endpoint.controller';
 
 import { HealthController } from './health.controller';
@@ -96,6 +97,7 @@ import { createLoggerParams } from './config/logger.config';
     ApiKeysController,
     WorkspaceSettingsController,
     WarehouseController,
+    WarehouseLayoutController,
     PasswordResetController,
     CarrierCredentialController,
     WebhookEndpointController,

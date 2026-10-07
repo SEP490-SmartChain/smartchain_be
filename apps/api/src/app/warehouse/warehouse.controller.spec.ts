@@ -11,7 +11,12 @@ import {
   type WarehousePage,
   WarehouseService,
 } from '@smartchain/catalog';
-import { AuthGuard, IamService, type AuthPrincipal } from '@smartchain/iam';
+import {
+  AuthGuard,
+  OrcaActionGuard,
+  IamService,
+  type AuthPrincipal,
+} from '@smartchain/iam';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
@@ -48,6 +53,12 @@ const orcaAdmin: AuthPrincipal = {
 };
 
 const sampleWarehouse: Warehouse = {
+  region: 'NORTH',
+  timeZone: 'Asia/Ho_Chi_Minh',
+  cutoffMinute: 840,
+  operatingStartMinute: 480,
+  operatingEndMinute: 1080,
+  version: 1,
   id: warehouseId,
   tenantId: null,
   code: 'HN-HUB',
@@ -78,6 +89,9 @@ describe('WarehouseController HTTP contract', () => {
   let baseUrl: string;
   const iam = { authenticate: jest.fn() };
   const warehouseService = {
+    outstanding: jest.fn(),
+    downtime: jest.fn(),
+    schedule: jest.fn(),
     create: jest.fn(),
     list: jest.fn(),
     update: jest.fn(),
@@ -93,6 +107,7 @@ describe('WarehouseController HTTP contract', () => {
         { provide: WarehouseService, useValue: warehouseService },
         I18nMessageService,
         { provide: APP_GUARD, useClass: AuthGuard },
+        { provide: APP_GUARD, useClass: OrcaActionGuard },
         { provide: APP_FILTER, useClass: HttpExceptionFilter },
         { provide: APP_INTERCEPTOR, useClass: TransformInterceptor },
       ],
@@ -138,9 +153,8 @@ describe('WarehouseController HTTP contract', () => {
         data: [{ id: warehouseId, code: 'HN-HUB' }],
       });
       expect(warehouseService.list).toHaveBeenCalledWith(
-        tenantId,
+        expect.objectContaining({ action: 'warehouse.read', tenantId }),
         expect.anything(),
-        expect.objectContaining({ action: 'warehouse.read' }),
       );
     });
 
@@ -176,6 +190,7 @@ describe('WarehouseController HTTP contract', () => {
 
   describe('POST /v1/warehouses', () => {
     const validBody = {
+      region: 'CENTRAL',
       code: 'NEW-HUB',
       name: 'New Logistics Hub',
       address: '456 Le Duan, Da Nang',
@@ -196,9 +211,8 @@ describe('WarehouseController HTTP contract', () => {
 
       expect(res.status).toBe(201);
       expect(warehouseService.create).toHaveBeenCalledWith(
-        null,
-        expect.objectContaining({ code: 'NEW-HUB' }),
         expect.objectContaining({ action: 'warehouse.create' }),
+        expect.objectContaining({ code: 'NEW-HUB' }),
       );
     });
 
@@ -220,20 +234,23 @@ describe('WarehouseController HTTP contract', () => {
   });
 
   describe('PATCH /v1/warehouses/:id', () => {
-    it('allows ORCA_ADMIN to update warehouse with 200', async () => {
-      iam.authenticate.mockResolvedValue(orcaAdmin);
+    it('allows assigned WAREHOUSE_MANAGER to update warehouse with 200', async () => {
+      iam.authenticate.mockResolvedValue({
+        ...orcaAdmin,
+        roles: ['WAREHOUSE_MANAGER'],
+        warehouseIds: [warehouseId],
+      });
       const res = await fetch(`${baseUrl}/v1/warehouses/${warehouseId}`, {
         method: 'PATCH',
         headers: { ...authorization, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'Updated Hub Name' }),
+        body: JSON.stringify({ name: 'Updated Hub Name', expectedVersion: 1 }),
       });
 
       expect(res.status).toBe(200);
       expect(warehouseService.update).toHaveBeenCalledWith(
-        null,
+        expect.objectContaining({ action: 'warehouse.update', warehouseId }),
         warehouseId,
         expect.objectContaining({ name: 'Updated Hub Name' }),
-        expect.objectContaining({ action: 'warehouse.update' }),
       );
     });
 
@@ -242,7 +259,7 @@ describe('WarehouseController HTTP contract', () => {
       const res = await fetch(`${baseUrl}/v1/warehouses/${warehouseId}`, {
         method: 'PATCH',
         headers: { ...authorization, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'Updated Hub Name' }),
+        body: JSON.stringify({ name: 'Updated Hub Name', expectedVersion: 1 }),
       });
 
       expect(res.status).toBe(403);
@@ -258,16 +275,22 @@ describe('WarehouseController HTTP contract', () => {
         {
           method: 'PATCH',
           headers: { ...authorization, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: 'INACTIVE' }),
+          body: JSON.stringify({
+            status: 'INACTIVE',
+            expectedVersion: 1,
+            reason: 'Maintenance',
+          }),
         },
       );
 
       expect(res.status).toBe(200);
       expect(warehouseService.setStatus).toHaveBeenCalledWith(
-        null,
+        expect.objectContaining({
+          action: 'warehouse_status.update',
+          warehouseId,
+        }),
         warehouseId,
         expect.objectContaining({ status: 'INACTIVE' }),
-        expect.objectContaining({ action: 'warehouse.update' }),
       );
     });
 
@@ -278,7 +301,11 @@ describe('WarehouseController HTTP contract', () => {
         {
           method: 'PATCH',
           headers: { ...authorization, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: 'INACTIVE' }),
+          body: JSON.stringify({
+            status: 'INACTIVE',
+            expectedVersion: 1,
+            reason: 'Maintenance',
+          }),
         },
       );
 
@@ -287,6 +314,67 @@ describe('WarehouseController HTTP contract', () => {
     });
   });
 
+  it.each([
+    'ORCA_ADMIN',
+    'OPS_DISPATCHER',
+    'WAREHOUSE_STAFF',
+    'ORCA_ACCOUNTANT',
+  ])('denies metadata edits by %s', async (role) => {
+    iam.authenticate.mockResolvedValue({
+      ...orcaAdmin,
+      roles: [role],
+      warehouseIds: [warehouseId],
+    });
+    const res = await fetch(`${baseUrl}/v1/warehouses/${warehouseId}`, {
+      method: 'PATCH',
+      headers: { ...authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Forbidden', expectedVersion: 1 }),
+    });
+    expect(res.status).toBe(403);
+    expect(warehouseService.update).not.toHaveBeenCalled();
+  });
+  it('requires live assigned Manager scope for downtime and rejects injected tenant', async () => {
+    iam.authenticate.mockResolvedValue({
+      ...orcaAdmin,
+      roles: ['WAREHOUSE_MANAGER'],
+      warehouseIds: [warehouseId],
+    });
+    warehouseService.schedule.mockResolvedValue({
+      id: warehouseId,
+      warehouseId,
+    });
+    const dto = {
+      startAt: '2026-10-10T00:00:00Z',
+      endAt: '2026-10-11T00:00:00Z',
+      reason: 'Maintenance',
+      operationKey: warehouseId,
+      expectedVersion: 1,
+    };
+    const request = (payload: unknown) =>
+      fetch(`${baseUrl}/v1/warehouses/${warehouseId}/downtime`, {
+        method: 'POST',
+        headers: { ...authorization, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+    expect((await request(dto)).status).toBe(201);
+    expect(warehouseService.schedule).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'warehouse_downtime.create',
+        warehouseId,
+      }),
+      warehouseId,
+      expect.objectContaining({ startAt: new Date(dto.startAt) }),
+    );
+    expect((await request({ ...dto, tenantId })).status).toBe(400);
+    iam.authenticate.mockResolvedValue({
+      ...orcaAdmin,
+      roles: ['WAREHOUSE_MANAGER'],
+      warehouseIds: [],
+    });
+    expect((await request(dto)).status).toBe(403);
+    iam.authenticate.mockResolvedValue(orcaAdmin);
+    expect((await request(dto)).status).toBe(403);
+  });
   it('publishes OpenAPI document for warehouses', () => {
     const document = SwaggerModule.createDocument(
       app,
@@ -294,8 +382,9 @@ describe('WarehouseController HTTP contract', () => {
     );
     const list = document.paths['/api/v1/warehouses']?.get;
     const create = document.paths['/api/v1/warehouses']?.post;
-    const update = document.paths['/api/v1/warehouses/{id}']?.patch;
-    const status = document.paths['/api/v1/warehouses/{id}/status']?.patch;
+    const update = document.paths['/api/v1/warehouses/{warehouseId}']?.patch;
+    const status =
+      document.paths['/api/v1/warehouses/{warehouseId}/status']?.patch;
 
     expect(list?.responses['200']).toBeDefined();
     expect(list?.responses['403']).toBeDefined();

@@ -1073,6 +1073,11 @@ model IntegrationConnection {
 }
 
 model Warehouse {
+  region String @default("SOUTH")
+  operatingStartMinute Int @default(480) @map("operating_start_minute")
+  operatingEndMinute Int @default(1080) @map("operating_end_minute")
+  version Int @default(1)
+  statusReason String? @map("status_reason")
   orcaInboundReceipts      InboundReceipt[]             @relation("OrcaInboundReceiptWarehouse")
   orcaInboundDiscrepancies InboundDiscrepancy[]         @relation("OrcaInboundDiscrepancyWarehouse")
   id                       String                       @id @default(uuid()) @db.Uuid
@@ -1146,6 +1151,7 @@ model Warehouse {
 }
 
 model WarehouseBlackout {
+  operationKey String? @map("operation_key") @db.Uuid
   id          String    @id @default(uuid()) @db.Uuid
   tenantId    String?   @map("tenant_id") @db.Uuid
   warehouseId String    @map("warehouse_id") @db.Uuid
@@ -1163,6 +1169,7 @@ model WarehouseBlackout {
   @@unique([tenantId, id, warehouseId])
   @@unique([tenantId, id])
   @@index([tenantId, warehouseId, startAt, endAt])
+  @@unique([warehouseId, operationKey])
   @@map("warehouse_blackouts")
 }
 

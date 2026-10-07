@@ -125,7 +125,19 @@
   },
   "warehouse": {
     "notFound": "Warehouse was not found in this workspace.",
-    "codeAlreadyExists": "Warehouse code already exists in this workspace."
+    "codeAlreadyExists": "Warehouse code already exists in this workspace.",
+    "layoutNOT_FOUND": "Warehouse, zone or bin was not found in your current scope.",
+    "layoutSTALE": "Another session changed this zone or bin. Refresh before saving again.",
+    "layoutINVALID": "The bin capacity or generation range is invalid.",
+    "layoutDUPLICATE": "A zone or bin code already exists with different settings.",
+    "layoutIN_USE": "This zone or bin has active bins, stock or open work. Its capacity cannot be reduced below current occupancy.",
+    "operationSTALE": "Warehouse changed. Refresh before editing.",
+    "operationIN_USE": "Stock or open work prevents closure.",
+    "operationINVALID_HOURS": "Cut-off must fall within valid opening hours.",
+    "operationINVALID_INTERVAL": "Downtime end must follow start.",
+    "operationRETRY_CONFLICT": "Retry key already belongs to different downtime data.",
+    "operationINACTIVE": "Downtime requires an active warehouse.",
+    "operationNOT_FOUND": "Warehouse not found in your scope."
   },
   "catalog": {
     "productNotFound": "SKU was not found in this workspace.",

@@ -1,12 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import type { OrcaRlsContext } from '@smartchain/db';
-
+import type { OrcaDatabaseContext } from '@smartchain/db';
 import type {
-  CreateWarehouseCommand,
-  SetWarehouseStatusCommand,
-  UpdateWarehouseCommand,
   Warehouse,
   WarehousePage,
+  ScheduleDowntimeCommand,
 } from '../domain/warehouse.types';
 import { warehouseNotFound } from '../domain/warehouse.errors';
 import { WarehouseRepository } from '../repositories/warehouse.repository';
@@ -19,49 +16,54 @@ import type {
 
 @Injectable()
 export class WarehouseService {
+  outstanding(context: OrcaDatabaseContext, id: string) {
+    return this.repository.outstanding(context, id);
+  }
+  downtime(context: OrcaDatabaseContext, id: string) {
+    return this.repository.downtime(context, id);
+  }
+  schedule(
+    context: OrcaDatabaseContext,
+    id: string,
+    dto: ScheduleDowntimeCommand,
+  ) {
+    return this.repository.schedule(context, id, dto);
+  }
   constructor(private readonly repository: WarehouseRepository) {}
 
   async create(
-    tenantId: string | null,
+    context: OrcaDatabaseContext,
     dto: CreateWarehouseDto,
-    context: OrcaRlsContext,
   ): Promise<Warehouse> {
-    const cmd: CreateWarehouseCommand = { tenantId, ...dto };
-    return this.repository.create(cmd, context);
+    return this.repository.create(context, dto);
   }
 
   async list(
-    tenantId: string,
+    context: OrcaDatabaseContext,
     query: WarehouseListQueryDto,
-    context: OrcaRlsContext,
   ): Promise<WarehousePage> {
-    return this.repository.list(tenantId, query, context);
+    return this.repository.list(context, query);
   }
 
   async update(
-    tenantId: string | null,
+    context: OrcaDatabaseContext,
     id: string,
     dto: UpdateWarehouseDto,
-    context: OrcaRlsContext,
   ): Promise<Warehouse> {
-    const cmd: UpdateWarehouseCommand = { tenantId, id, ...dto };
-    const result = await this.repository.update(cmd, context);
+    const result = await this.repository.update(context, { id, ...dto });
     if (!result) throw warehouseNotFound();
     return result;
   }
 
   async setStatus(
-    tenantId: string | null,
+    context: OrcaDatabaseContext,
     id: string,
     dto: SetWarehouseStatusDto,
-    context: OrcaRlsContext,
   ): Promise<Warehouse> {
-    const cmd: SetWarehouseStatusCommand = {
-      tenantId,
+    const result = await this.repository.setStatus(context, {
       id,
-      status: dto.status,
-    };
-    const result = await this.repository.setStatus(cmd, context);
+      ...dto,
+    });
     if (!result) throw warehouseNotFound();
     return result;
   }
