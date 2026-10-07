@@ -38,8 +38,9 @@ The RAM budget covers more than Java heap; `Java heap maximum: 808 MiB` with the
 budget does not mean the host has run out of RAM. `free -h` after stopping the evaluator shows
 memory released by the process, not its peak usage. Swap does not increase the evaluator's heap limit.
 
-Rerun the failed CodeQL job after the workflow update. Do not exclude queries or suppress failures to
-work around an OOM. The 3 GiB budget is a tuning attempt within the current sequential 4 GB runner,
+Start a new CI run on the commit containing this workflow update; pushing to an existing PR triggers
+one. Rerunning the old failed run reuses its original commit and memory settings. Do not exclude
+queries or suppress failures to work around an OOM. The 3 GiB budget is a tuning attempt within the current sequential 4 GB runner,
 not proof that every database fits. If it still fails or the host starts swapping heavily, move the
 runner to at least 8 GB RAM instead of increasing this budget further on the 4 GB machine.
 [GitHub recommends at least 8 GB for small CodeQL codebases](https://docs.github.com/en/code-security/reference/code-scanning/codeql/hardware-resources-for-codeql).
