@@ -395,7 +395,7 @@ describeDatabase(
       ).resolves.toMatchObject({ availableUnits: 16 });
     });
 
-    it('includes non-expiry lots and excludes stock in inactive bins', async () => {
+    it('includes non-expiry lots and rejects deactivation of a bin with physical stock', async () => {
       const f = await arrange();
       await owner.product.update({
         where: { id: f.productId },
@@ -408,13 +408,22 @@ describeDatabase(
       await expect(
         stocks.summarize(f.tenantId, sellerContext(f)),
       ).resolves.toMatchObject({ availableUnits: 26 });
-      await owner.binLocation.update({
-        where: { id: positionAt(f, 0).binId },
-        data: { isActive: false },
-      });
+      // UC-23 now protects occupied bins at the DB boundary, including owner writes.
+      await expect(
+        owner.binLocation.update({
+          where: { id: positionAt(f, 0).binId },
+          data: { isActive: false },
+        }),
+      ).rejects.toThrow('23514');
+      expect(
+        await owner.binLocation.findUniqueOrThrow({
+          where: { id: positionAt(f, 0).binId },
+          select: { isActive: true },
+        }),
+      ).toEqual({ isActive: true });
       await expect(
         stocks.summarize(f.tenantId, sellerContext(f)),
-      ).resolves.toMatchObject({ availableUnits: 18 });
+      ).resolves.toMatchObject({ availableUnits: 26 });
     });
 
     it('releases only the recorded source position and preserves lot/bin/actor in immutable ledger', async () => {

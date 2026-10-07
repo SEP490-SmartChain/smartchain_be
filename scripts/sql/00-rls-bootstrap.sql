@@ -259,6 +259,17 @@ DO $$ BEGIN
  END IF;
 END $$;
 
+-- CI provisions its restricted application role after migrations. Keep PUBLIC revoked.
+DO $$ DECLARE helper text; BEGIN
+ IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='smartchain_app') THEN
+  FOREACH helper IN ARRAY ARRAY['public.orca_product_outstanding(uuid)','public.orca_stock_storage_eligible(uuid)','public.orca_warehouse_outstanding(uuid)','public.orca_manager_assignment(uuid)'] LOOP
+   IF to_regprocedure(helper) IS NOT NULL THEN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO smartchain_app',to_regprocedure(helper));
+   END IF;
+  END LOOP;
+ END IF;
+END $$;
+
 -- Scoped warehouse aggregates and boolean eligibility/assignment helpers; PUBLIC EXECUTE is revoked.
 DO $$ BEGIN
  IF to_regprocedure('public.orca_stock_storage_eligible(uuid)') IS NOT NULL THEN

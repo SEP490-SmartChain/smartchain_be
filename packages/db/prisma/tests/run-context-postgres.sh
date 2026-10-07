@@ -11,11 +11,11 @@ case "$image" in
 esac
 
 container=$(docker run --detach --publish 127.0.0.1::5432 \
-  --env POSTGRES_DB=orca_context_test --env POSTGRES_PASSWORD=orca-test-only \
+  --env POSTGRES_DB=smartchain_test --env POSTGRES_PASSWORD=orca-test-only \
   "$image")
 trap 'docker rm --force "$container" >/dev/null' EXIT
 attempt=0
-until docker exec "$container" pg_isready -h 127.0.0.1 -U postgres -d orca_context_test >/dev/null 2>&1; do
+until docker exec "$container" pg_isready -h 127.0.0.1 -U postgres -d smartchain_test >/dev/null 2>&1; do
   attempt=$((attempt + 1))
   if [ "$attempt" -ge 30 ]; then docker logs "$container"; exit 1; fi
   sleep 1
@@ -26,17 +26,33 @@ tar -cf - packages/db/prisma/migrations packages/db/prisma/tests scripts/sql | \
   docker exec --interactive "$container" sh -c 'mkdir /repo; tar -xf - -C /repo'
 docker exec --interactive "$container" sh <<'SETUP'
 set -eu
-export PGUSER=postgres PGDATABASE=orca_context_test PGHOST=127.0.0.1 PGPASSWORD=orca-test-only
+export PGUSER=postgres PGDATABASE=smartchain_test PGHOST=127.0.0.1 PGPASSWORD=orca-test-only
 for migration in /repo/packages/db/prisma/migrations/*/migration.sql; do
   psql -X -q -v ON_ERROR_STOP=1 -f "$migration" >/tmp/migration.log 2>&1 || { cat /tmp/migration.log; exit 1; }
 done
+SETUP
+port=$(docker port "$container" 5432/tcp | sed -n 's/^127\.0\.0\.1://p')
+owner_url="postgresql://postgres:orca-test-only@127.0.0.1:$port/smartchain_test"
+# Match CI: provision the restricted role after migrations, then bootstrap RLS.
+env DATABASE_URL="$owner_url" DIRECT_DATABASE_URL="$owner_url" node scripts/provision-rls-test-role.mjs
+docker exec --interactive "$container" sh <<'SETUP'
+set -eu
+export PGUSER=postgres PGDATABASE=smartchain_test PGHOST=127.0.0.1 PGPASSWORD=orca-test-only
 psql -X -q -v ON_ERROR_STOP=1 -f /repo/scripts/sql/00-rls-bootstrap.sql >/tmp/bootstrap.log 2>&1 || { cat /tmp/bootstrap.log; exit 1; }
 psql -X -q -v ON_ERROR_STOP=1 -f /repo/packages/db/prisma/tests/orca-invariants.sql >/tmp/fixtures.log 2>&1 || { cat /tmp/fixtures.log; exit 1; }
 psql -X -q -v ON_ERROR_STOP=1 -f /repo/packages/db/prisma/tests/sprint3-fixtures.sql >/tmp/sprint3-fixtures.log 2>&1 || { cat /tmp/sprint3-fixtures.log; exit 1; }
 psql -X -q -v ON_ERROR_STOP=1 -f /repo/packages/db/prisma/tests/warehouse-operations.sql >/tmp/warehouse.log 2>&1 || { cat /tmp/warehouse.log; exit 1; }
+psql -X -q -v ON_ERROR_STOP=1 -f /repo/packages/db/prisma/tests/warehouse-ci-regressions.sql >/tmp/warehouse-ci.log 2>&1 || { cat /tmp/warehouse-ci.log; exit 1; }
+sed -n '/NOTICE:  PASS:/p' /tmp/warehouse-ci.log
 psql -X -q -v ON_ERROR_STOP=1 -c "ALTER ROLE app_user PASSWORD 'orca-test-only';"
 SETUP
-port=$(docker port "$container" 5432/tcp | sed -n 's/^127\.0\.0\.1://p')
-test_url="postgresql://app_user:orca-test-only@127.0.0.1:$port/orca_context_test"
-env DATABASE_URL="$test_url" DIRECT_DATABASE_URL="$test_url" \
-  ORCA_DB_TEST_OWNER_URL="postgresql://postgres:orca-test-only@127.0.0.1:$port/orca_context_test" ORCA_DB_TEST_APP_URL="$test_url" npm exec nx -- run-many -t test --projects=db,catalog,inventory,platform,iam --skipNxCache --parallel=1 --runInBand
+test_url="postgresql://smartchain_app:smartchain_app@127.0.0.1:$port/smartchain_test"
+export DATABASE_URL="$test_url" DIRECT_DATABASE_URL="$test_url" \
+  ORCA_DB_TEST_OWNER_URL="$owner_url" ORCA_DB_TEST_APP_URL="$test_url" \
+  AUTH_TEST_OWNER_URL="$owner_url" AUTH_TEST_APP_URL="$test_url" \
+  CATALOG_TEST_OWNER_URL="$owner_url" CATALOG_TEST_APP_URL="$test_url" \
+  INVENTORY_TEST_OWNER_URL="$owner_url" INVENTORY_TEST_APP_URL="$test_url"
+npm exec nx -- run-many -t test --projects=db,catalog,inventory,platform,iam --skipNxCache --parallel=1 --runInBand
+# Exercise the separate CI integration targets as well as suites in the unit target.
+npm exec nx -- run-many -t integration --projects=catalog,inventory --parallel=1
+npm exec nx -- run iam:integration --testPathPatterns=prisma-api-key --testPathPatterns=tenant-management --testPathPatterns=prisma-staff-account --testPathPatterns=worker-privileges
