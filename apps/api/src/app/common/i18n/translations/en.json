@@ -1,4 +1,13 @@
 {
+  "orders": {
+    "INVALID_IDEMPOTENCY_KEY": "Provide X-Idempotency-Key using 1–128 printable ASCII characters.",
+    "IDEMPOTENCY_CONFLICT": "This idempotency key was used with another payload.",
+    "DUPLICATE_EXTERNAL_CODE": "This external order code already exists.",
+    "INVALID_PRODUCT": "One or more products are unavailable in your catalog.",
+    "AMOUNT_OUT_OF_RANGE": "The order total exceeds the supported VND range.",
+    "SELLER_NOT_ACTIVE": "Activate your seller service before submitting orders.",
+    "PAYMENT_REQUIRED": "Payment is required before accepting new orders."
+  },
   "common": {
     "payloadTooLarge": "The request body exceeds the allowed size.",
     "badRequest": "The request is invalid.",

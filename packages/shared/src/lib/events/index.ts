@@ -2,6 +2,8 @@
  * Hợp đồng domain event dùng chung. `fanout` chỉ biết tới các kiểu ở đây,
  * nhờ vậy phát được sự kiện mới mà không phải sửa `fanout`.
  */
+export * from './package-packed.event';
+
 export interface DomainEvent<TPayload = unknown> {
   readonly eventId: string;
   readonly eventType: string;

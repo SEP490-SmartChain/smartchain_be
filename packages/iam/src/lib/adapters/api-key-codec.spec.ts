@@ -12,7 +12,7 @@ describe('api key codec', () => {
     it('issues a key whose prefix and hash identify it without storing the secret', () => {
       const issued = issueApiKey();
 
-      expect(issued.rawKey).toMatch(/^sck_[0-9a-f]{16}_[A-Za-z0-9_-]{43}$/);
+      expect(issued.rawKey).toMatch(/^orca_[0-9a-f]{16}_[A-Za-z0-9_-]{43}$/);
       expect(readApiKeyPrefix(issued.rawKey)).toBe(issued.keyPrefix);
       expect(apiKeyMatchesHash(issued.rawKey, issued.keyHash)).toBe(true);
       expect(issued.keyHash).not.toContain(issued.rawKey.slice(21));
@@ -36,6 +36,11 @@ describe('api key codec', () => {
   });
 
   describe('readApiKeyPrefix', () => {
+    it('accepts ORCA keys while preserving existing legacy credentials', () => {
+      expect(readApiKeyPrefix(WELL_FORMED_KEY.replace('sck_', 'orca_'))).toBe(
+        '0123456789abcdef',
+      );
+    });
     it('returns the public prefix of a well-formed key', () => {
       expect(readApiKeyPrefix(WELL_FORMED_KEY)).toBe('0123456789abcdef');
     });

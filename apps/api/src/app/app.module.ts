@@ -28,6 +28,7 @@ import { CarrierCredentialController } from './carrier-credentials/carrier-crede
 import { ProductSyncController } from './catalog/product-sync.controller';
 import { ProductsController } from './catalog/products.controller';
 import { ApiKeysController } from './iam/api-keys.controller';
+import { OrderIngestController } from './orders/order-ingest.controller';
 import { StaffAccountsController } from './iam/staff-accounts.controller';
 import { WorkspaceSettingsController } from './iam/workspace-settings.controller';
 import { InventoryReservationsController } from './inventory/inventory-reservations.controller';
@@ -94,6 +95,7 @@ import { createLoggerParams } from './config/logger.config';
     EmailVerificationController,
     StaffAccountsController,
     ApiKeysController,
+    OrderIngestController,
     WorkspaceSettingsController,
     WarehouseController,
     PasswordResetController,

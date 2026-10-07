@@ -1,0 +1,98 @@
+import { ApiProperty } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  IsArray,
+  IsIn,
+  IsInt,
+  IsString,
+  IsUUID,
+  Length,
+  Matches,
+  Max,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+
+import { i18nMessage } from '@smartchain/shared';
+
+import type { OrderIntakeInput } from '../domain/order-intake.types';
+
+// Existing Order money columns are Decimal(14,2); reject overflow and fractional VND.
+const VND_PATTERN = /^(0|[1-9][0-9]{0,11})$/;
+function Vnd(): PropertyDecorator {
+  return (target, key) => {
+    ApiProperty({
+      type: String,
+      pattern: VND_PATTERN.source,
+      example: '100000',
+      description: 'Nonnegative integer VND as a decimal string',
+    })(target, key);
+    Matches(VND_PATTERN, { message: i18nMessage('validation.pattern') })(
+      target,
+      key,
+    );
+  };
+}
+function Text(min: number, max: number): PropertyDecorator {
+  return (target, key) => {
+    ApiProperty({ minLength: min, maxLength: max })(target, key);
+    IsString({ message: i18nMessage('validation.string') })(target, key);
+    Length(min, max, {
+      message: i18nMessage('validation.lengthBetween', { min, max }),
+    })(target, key);
+    Matches(/\S/, { message: i18nMessage('validation.pattern') })(target, key);
+  };
+}
+export class IngestOrderItemDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID('4', { message: i18nMessage('validation.uuid') })
+  productId!: string;
+  @ApiProperty({ minimum: 1, maximum: 1000000 })
+  @IsInt({ message: i18nMessage('validation.integer') })
+  @Min(1, { message: i18nMessage('validation.minimum', { min: 1 }) })
+  @Max(1000000, {
+    message: i18nMessage('validation.maximum', { max: 1000000 }),
+  })
+  qty!: number;
+  @Vnd() unitPrice!: string;
+}
+export class IngestOrderDto implements OrderIntakeInput {
+  @Text(1, 100) externalOrderCode!: string;
+  @Text(1, 100) sourceChannel!: string;
+  @Text(1, 150) recipientName!: string;
+  @ApiProperty({ pattern: '^0[0-9]{9}$', example: '0900000000' })
+  @Matches(/^0[0-9]{9}$/, { message: i18nMessage('validation.pattern') })
+  recipientPhone!: string;
+  @Text(1, 500) recipientAddress!: string;
+  @Text(1, 20) toProvinceCode!: string;
+  @Text(1, 20) toWardCode!: string;
+  @Vnd() codAmount!: string;
+  @Vnd() declaredValue!: string;
+  @Vnd() customerShippingFee!: string;
+  @ApiProperty({ enum: ['SENDER', 'RECIPIENT'] })
+  @IsIn(['SENDER', 'RECIPIENT'], { message: i18nMessage('validation.enum') })
+  shippingFeePayer!: 'SENDER' | 'RECIPIENT';
+  @ApiProperty({ type: [IngestOrderItemDto], minItems: 1, maxItems: 100 })
+  @IsArray({ message: i18nMessage('validation.array') })
+  @ArrayMinSize(1, {
+    message: i18nMessage('validation.arrayMinSize', { min: 1 }),
+  })
+  @ArrayMaxSize(100, {
+    message: i18nMessage('validation.arrayMaxSize', { max: 100 }),
+  })
+  @ArrayUnique(
+    (item: unknown) =>
+      item !== null && typeof item === 'object'
+        ? (item as Record<string, unknown>)['productId']
+        : item,
+    {
+      message: i18nMessage('validation.arrayUnique'),
+    },
+  )
+  @ValidateNested({ each: true })
+  @Type(() => IngestOrderItemDto)
+  items!: IngestOrderItemDto[];
+}

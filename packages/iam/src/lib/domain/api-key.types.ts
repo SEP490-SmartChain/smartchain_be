@@ -2,7 +2,7 @@
  * Quyền của API key máy-với-máy (`tenant_api_keys.scopes`). Chỉ khai báo scope
  * đã có endpoint dùng; scope lạ lưu trong DB bị bỏ qua khi xác thực.
  */
-export const API_KEY_SCOPES = ['catalog:write'] as const;
+export const API_KEY_SCOPES = ['catalog:write', 'orders:write'] as const;
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
 
 export function isApiKeyScope(value: string): value is ApiKeyScope {
