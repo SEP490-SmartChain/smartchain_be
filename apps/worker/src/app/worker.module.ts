@@ -7,6 +7,7 @@ import { DbModule } from '@smartchain/db';
 import { DispatchModule } from '@smartchain/dispatch';
 import { FanoutModule } from '@smartchain/fanout';
 import { IamWorkerModule } from '@smartchain/iam';
+import { OrdersWorkerModule } from '@smartchain/orders';
 import { RatingModule } from '@smartchain/rating';
 import { ReconciliationModule } from '@smartchain/reconciliation';
 import { createBullAsyncOptions } from '@smartchain/shared';
@@ -25,6 +26,7 @@ import { WorkerHeartbeatService } from './worker-heartbeat.service';
     BullModule.forRootAsync(createBullAsyncOptions()),
     DbModule,
     IamWorkerModule,
+    OrdersWorkerModule,
     AllocationModule,
     RatingModule,
     DispatchModule,

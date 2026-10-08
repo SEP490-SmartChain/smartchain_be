@@ -1,4 +1,13 @@
 {
+  "orders": {
+    "INVALID_IDEMPOTENCY_KEY": "Gửi X-Idempotency-Key gồm 1–128 ký tự ASCII có thể in.",
+    "IDEMPOTENCY_CONFLICT": "Idempotency key này đã được dùng với nội dung khác.",
+    "DUPLICATE_EXTERNAL_CODE": "Mã đơn hàng bên ngoài này đã tồn tại.",
+    "INVALID_PRODUCT": "Một hoặc nhiều sản phẩm không khả dụng trong danh mục của bạn.",
+    "AMOUNT_OUT_OF_RANGE": "Tổng tiền đơn hàng vượt giới hạn VND được hỗ trợ.",
+    "SELLER_NOT_ACTIVE": "Kích hoạt dịch vụ seller trước khi gửi đơn hàng.",
+    "PAYMENT_REQUIRED": "Cần thanh toán trước khi tiếp nhận đơn hàng mới."
+  },
   "common": {
     "payloadTooLarge": "Dữ liệu gửi lên vượt quá kích thước cho phép.",
     "badRequest": "Yêu cầu không hợp lệ.",

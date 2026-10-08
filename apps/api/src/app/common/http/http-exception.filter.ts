@@ -77,7 +77,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function normalizeApplicationError(
   error: ApplicationError,
 ): NormalizedException {
-  const statusCode = CATEGORY_STATUS[error.category];
+  const statusCode =
+    error.code === 'ORDERS.PAYMENT_REQUIRED'
+      ? HttpStatus.PAYMENT_REQUIRED
+      : CATEGORY_STATUS[error.category];
   const isUnexpected =
     statusCode >= HttpStatus.INTERNAL_SERVER_ERROR &&
     error.category === 'UNEXPECTED';

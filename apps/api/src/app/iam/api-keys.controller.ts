@@ -50,7 +50,8 @@ class ApiKeyDto implements ApiKeySummary {
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty() name!: string;
   @ApiProperty({
-    description: 'Public part of the key, shown as sck_<keyPrefix>…',
+    description:
+      'Public key identifier; issued keys use orca_, existing sck_ keys remain valid',
   })
   keyPrefix!: string;
   @ApiProperty({ enum: API_KEY_SCOPES, isArray: true })
