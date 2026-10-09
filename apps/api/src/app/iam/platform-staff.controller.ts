@@ -40,6 +40,7 @@ export class PlatformStaffController {
   constructor(private readonly staff: PlatformStaffService) {}
 
   @Get()
+  @RequireAction('staff.read')
   @ApiOperation({
     summary: 'List active platform staff and current warehouse assignments',
   })
@@ -58,7 +59,7 @@ export class PlatformStaffController {
   warehouseOptions(
     @CurrentUser() actor: AuthPrincipal,
     @Query() query: PlatformStaffQueryDto,
-  ) {
+  ): Promise<CursorPaginatedData<StaffWarehouseOptionDto>> {
     return this.staff.warehouseOptions(actor, query);
   }
   @Put(':id/warehouses')

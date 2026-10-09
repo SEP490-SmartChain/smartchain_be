@@ -38,6 +38,8 @@ PUT body:
 ```
 
 At most 100 distinct UUID v4 values, all referring to active platform warehouses.
+UUID identity is case-insensitive: uppercase input is accepted, mixed-case duplicates
+are rejected, and assignment responses and audit payloads use lowercase warehouse IDs.
 `{"warehouseIds": []}` revokes all warehouse assignments. This replaces the whole set;
 it does not change roles. Repeating the same set has no additional effect.
 

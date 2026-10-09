@@ -142,7 +142,7 @@ export class PlatformStaffRepository {
             messageKey: 'platformStaff.notFound',
           });
         const current = toStaff(target);
-        const requested = [...warehouseIds].sort();
+        const requested = warehouseIds.map((id) => id.toLowerCase()).sort();
         if (
           current.warehouseIds.length === requested.length &&
           current.warehouseIds.every((id, index) => id === requested[index])

@@ -92,6 +92,12 @@ describe('PlatformStaffController HTTP contract', () => {
   });
   it.each([
     { warehouseIds: [id, id] },
+    {
+      warehouseIds: [
+        '00000000-0000-4000-8000-00000000000a',
+        '00000000-0000-4000-8000-00000000000A',
+      ],
+    },
     { warehouseIds: ['invalid'] },
     { warehouseIds: [], actorScope: 'PLATFORM' },
     {},
@@ -114,6 +120,43 @@ describe('PlatformStaffController HTTP contract', () => {
   it('requires authentication with 401', async () => {
     const response = await fetch(url);
     expect(response.status).toBe(401);
+    expect(staff.list).not.toHaveBeenCalled();
+  });
+  it('returns staff to an authorized Admin through the read action guard', async () => {
+    staff.list.mockResolvedValue({
+      items: [
+        {
+          userId: id,
+          fullName: 'Staff',
+          email: 'staff@example.test',
+          warehouseIds: [],
+        },
+      ],
+      pagination: { limit: 20, hasNext: false, nextCursor: null },
+    });
+
+    const response = await fetch(url, { headers });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      success: true,
+      data: [{ userId: id, warehouseIds: [] }],
+      meta: { pagination: { limit: 20, hasNext: false, nextCursor: null } },
+    });
+    expect(staff.list).toHaveBeenCalledWith(
+      actor,
+      expect.objectContaining({ limit: 20 }),
+    );
+  });
+  it('rejects Manager list access even though the role has a staff read action', async () => {
+    iam.authenticate.mockResolvedValue({
+      ...actor,
+      roles: ['WAREHOUSE_MANAGER'],
+    });
+
+    const response = await fetch(url, { headers });
+
+    expect(response.status).toBe(403);
     expect(staff.list).not.toHaveBeenCalled();
   });
   it.each([

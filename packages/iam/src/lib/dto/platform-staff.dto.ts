@@ -36,7 +36,10 @@ export class AssignStaffWarehousesDto {
   @ArrayMaxSize(100, {
     message: i18nMessage('validation.arrayMaxSize', { max: 100 }),
   })
-  @ArrayUnique({ message: i18nMessage('validation.arrayUnique') })
+  @ArrayUnique(
+    (id: unknown) => (typeof id === 'string' ? id.toLowerCase() : id),
+    { message: i18nMessage('validation.arrayUnique') },
+  )
   @IsUUID('4', { each: true, message: i18nMessage('validation.uuid') })
   warehouseIds!: string[];
 }

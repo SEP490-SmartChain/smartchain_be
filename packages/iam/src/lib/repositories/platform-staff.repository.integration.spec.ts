@@ -40,7 +40,7 @@ describe('PlatformStaffRepository integration with application RLS', () => {
   beforeEach(async () => {
     const adminId = randomUUID();
     managerId = randomUUID();
-    warehouseId = randomUUID();
+    warehouseId = `a${randomUUID().slice(1)}`;
     for (const [id, code] of [
       [adminId, 'ORCA_ADMIN'],
       [managerId, 'WAREHOUSE_MANAGER'],
@@ -162,6 +162,38 @@ describe('PlatformStaffRepository integration with application RLS', () => {
         )
       ).user.warehouseIds,
     ).toEqual([]);
+  });
+  it('returns canonical UUIDs and creates one grant and audit when casing changes on retry', async () => {
+    const first = await repository.replace(
+      admin,
+      managerId,
+      [warehouseId.toUpperCase()],
+      now,
+    );
+    const repeated = await repository.replace(
+      admin,
+      managerId,
+      [warehouseId],
+      now,
+    );
+    const uppercaseRetry = await repository.replace(
+      admin,
+      managerId,
+      [warehouseId.toUpperCase()],
+      now,
+    );
+
+    expect(first.warehouseIds).toEqual([warehouseId]);
+    expect(repeated).toEqual(first);
+    expect(uppercaseRetry).toEqual(first);
+    expect(
+      await owner.platformUserWarehouse.count({
+        where: { platformUserId: managerId },
+      }),
+    ).toBe(1);
+    expect(
+      await owner.outboxEvent.count({ where: { aggregateId: managerId } }),
+    ).toBe(1);
   });
   it('rolls back invalid warehouse selection without changing assignments or outbox', async () => {
     await repository.replace(admin, managerId, [warehouseId], now);
