@@ -4,6 +4,7 @@ import { PrismaService } from '@smartchain/db';
 import { ApplicationError, type CursorPaginatedData } from '@smartchain/shared';
 
 import type { AuthPrincipal } from '../domain/auth.types';
+import { WAREHOUSE_ASSIGNABLE_ROLES } from '../domain/authz';
 import { buildOrcaContext } from '../domain/orca-context';
 import type {
   PlatformStaffQueryDto,
@@ -66,6 +67,16 @@ export class PlatformStaffRepository {
           where: {
             deletedAt: null,
             status: 'ACTIVE',
+            roleGrants: {
+              some: {
+                revokedAt: null,
+                role: {
+                  code: {
+                    in: [...WAREHOUSE_ASSIGNABLE_ROLES],
+                  },
+                },
+              },
+            },
             ...(query.cursor ? { id: { gt: query.cursor } } : {}),
             ...(query.search
               ? {
@@ -131,7 +142,21 @@ export class PlatformStaffRepository {
         // Serialize replacement requests for the same user, including an empty assignment set.
         await tx.$queryRaw`SELECT id FROM platform_users WHERE id = ${targetId}::uuid FOR UPDATE`;
         const target = await tx.platformUser.findFirst({
-          where: { id: targetId, deletedAt: null, status: 'ACTIVE' },
+          where: {
+            id: targetId,
+            deletedAt: null,
+            status: 'ACTIVE',
+            roleGrants: {
+              some: {
+                revokedAt: null,
+                role: {
+                  code: {
+                    in: [...WAREHOUSE_ASSIGNABLE_ROLES],
+                  },
+                },
+              },
+            },
+          },
           select: STAFF_SELECT,
         });
         if (!target)
