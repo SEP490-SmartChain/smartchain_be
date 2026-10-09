@@ -3,6 +3,8 @@ import { Module } from '@nestjs/common';
 import { DbModule } from '@smartchain/db';
 
 import { InventoryClock } from './adapters/inventory-clock';
+import { InventoryFacade } from './domain/inventory-facade.types';
+import { UnavailableInventoryFacade } from './services/unavailable-inventory-facade';
 import { InventoryReservationRepository } from './repositories/inventory-reservation.repository';
 import { InventoryStockRepository } from './repositories/inventory-stock.repository';
 import { PrismaInventoryReservationRepository } from './repositories/prisma-inventory-reservation.repository';
@@ -20,6 +22,7 @@ import { InventoryService } from './services/inventory.service';
   imports: [DbModule],
   controllers: [],
   providers: [
+    { provide: InventoryFacade, useClass: UnavailableInventoryFacade },
     InventoryService,
     InventoryReservationService,
     InventoryClock,
@@ -32,6 +35,6 @@ import { InventoryService } from './services/inventory.service';
       useClass: PrismaInventoryReservationRepository,
     },
   ],
-  exports: [InventoryService, InventoryReservationService],
+  exports: [InventoryService, InventoryReservationService, InventoryFacade],
 })
 export class InventoryModule {}
