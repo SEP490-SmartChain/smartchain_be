@@ -10,3 +10,4 @@ export * from './lib/domain/inventory-facade.types';
 export * from './lib/domain/inventory-detail.types';
 export * from './lib/dto/inventory-detail-query.dto';
 export * from './lib/services/inventory-detail.service';
+export * from './lib/inventory-worker.module';

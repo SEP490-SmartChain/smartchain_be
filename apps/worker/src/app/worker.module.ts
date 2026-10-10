@@ -7,6 +7,7 @@ import { DbModule } from '@smartchain/db';
 import { DispatchModule } from '@smartchain/dispatch';
 import { FanoutModule } from '@smartchain/fanout';
 import { IamWorkerModule } from '@smartchain/iam';
+import { InventoryWorkerModule } from '@smartchain/inventory';
 import { OrdersWorkerModule } from '@smartchain/orders';
 import { RatingModule } from '@smartchain/rating';
 import { ReconciliationModule } from '@smartchain/reconciliation';
@@ -27,6 +28,7 @@ import { WorkerHeartbeatService } from './worker-heartbeat.service';
     DbModule,
     IamWorkerModule,
     OrdersWorkerModule,
+    InventoryWorkerModule,
     AllocationModule,
     RatingModule,
     DispatchModule,

@@ -25,7 +25,6 @@ import {
 import { inventoryError } from '../domain/inventory-operation.errors';
 import { planFefo, type FefoCandidate } from '../domain/fefo-plan';
 import { InventoryClock } from '../adapters/inventory-clock';
-import { UnavailableInventoryFacade } from './unavailable-inventory-facade';
 
 function effect(stock: InventoryStock): StockEffect {
   return {
@@ -236,18 +235,257 @@ export class PrismaInventoryFacade extends InventoryFacade {
     );
   }
   override async consume(
-    _command: ConsumeStockCommand,
-    _context: OrcaRlsContext,
-    _tx?: Prisma.TransactionClient,
+    command: ConsumeStockCommand,
+    context: OrcaRlsContext,
+    tx?: Prisma.TransactionClient,
   ): Promise<readonly StockEffect[]> {
-    return new UnavailableInventoryFacade().consume();
+    return this.operation('consume', command, context, tx, async (client) => {
+      await client.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${command.tenantId + ':pick:' + command.pickConfirmationId}, 0))`;
+      const reservation = await this.lockReservation(client, command);
+      if (
+        reservation.status !== 'PICK_ASSIGNED' ||
+        !reservation.assignedAt ||
+        !reservation.fulfillmentItemLotId
+      )
+        throw inventoryError(
+          'PICK_ASSIGNMENT_REQUIRED',
+          'Only assigned source reservations can be picked.',
+        );
+      const proof = await client.pickConfirmation.findFirst({
+        where: {
+          id: command.pickConfirmationId,
+          tenantId: command.tenantId,
+          warehouseId: command.warehouseId,
+          fulfillmentItemLotId: reservation.fulfillmentItemLotId,
+        },
+      });
+      if (
+        !proof ||
+        context.actorScope !== 'PLATFORM' ||
+        proof.pickedByPlatformUserId !== context.platformUserId
+      )
+        throw inventoryError(
+          'PICK_CONFIRMATION_REQUIRED',
+          'Matching physical confirmation by this picker is required.',
+        );
+      if (
+        await client.inventoryTransaction.count({
+          where: {
+            tenantId: command.tenantId,
+            type: 'PICK',
+            refType: 'pick_confirmation',
+            refId: proof.id,
+          },
+        })
+      )
+        throw inventoryError(
+          'ALREADY_PICKED',
+          'This physical pick was already posted.',
+        );
+      this.quantity(proof.qty);
+      if (proof.qty > reservation.qty - reservation.consumedQty)
+        throw inventoryError(
+          'INVALID_QUANTITY',
+          'Pick exceeds the remaining source reservation.',
+        );
+      const allocated = await client.fulfillmentItemLot.findUniqueOrThrow({
+        where: { id: reservation.fulfillmentItemLotId },
+      });
+      if (allocated.pickedQty !== reservation.consumedQty)
+        throw inventoryError(
+          'SOURCE_MISMATCH',
+          'Picked counters differ from the source reservation.',
+        );
+      const stockId = reservation.stockId;
+      if (!stockId)
+        throw inventoryError(
+          'INVALID_SOURCE',
+          'Mapped reservation is required.',
+        );
+      const changed = await client.inventoryStock.updateMany({
+        where: {
+          id: stockId,
+          tenantId: command.tenantId,
+          warehouseId: command.warehouseId,
+          reservedQty: { gte: proof.qty },
+          onHandQty: { gte: proof.qty },
+        },
+        data: {
+          onHandQty: { decrement: proof.qty },
+          reservedQty: { decrement: proof.qty },
+          version: { increment: 1 },
+        },
+      });
+      if (changed.count !== 1)
+        throw inventoryError(
+          'SOURCE_MISMATCH',
+          'Held physical stock is unavailable.',
+        );
+      const consumedQty = reservation.consumedQty + proof.qty;
+      await client.inventoryReservation.update({
+        where: { id: reservation.id },
+        data: {
+          consumedQty,
+          status:
+            consumedQty === reservation.qty ? 'CONSUMED' : 'PICK_ASSIGNED',
+          version: { increment: 1 },
+        },
+      });
+      await client.fulfillmentItemLot.update({
+        where: { id: allocated.id },
+        data: { pickedQty: consumedQty, version: { increment: 1 } },
+      });
+      const after = await client.inventoryStock.findUniqueOrThrow({
+        where: { id: stockId },
+      });
+      await this.ledger(
+        client,
+        command,
+        context,
+        after,
+        'PICK',
+        -proof.qty,
+        -proof.qty,
+        'pick_confirmation',
+        proof.id,
+        proof.id,
+      );
+      return [effect(after)];
+    });
   }
   override async release(
-    _command: ReleaseStockCommand,
-    _context: OrcaRlsContext,
-    _tx?: Prisma.TransactionClient,
+    command: ReleaseStockCommand,
+    context: OrcaRlsContext,
+    tx?: Prisma.TransactionClient,
   ): Promise<readonly StockEffect[]> {
-    return new UnavailableInventoryFacade().release();
+    if (
+      context.actorScope === 'SYSTEM' &&
+      (context.systemJob !== 'reservation_sweep' ||
+        context.jobId !== command.reservationId ||
+        context.tenantId !== command.tenantId ||
+        command.reason !== 'EXPIRED')
+    )
+      throw inventoryError(
+        'FORBIDDEN',
+        'Expiry worker must be scoped to this reservation.',
+      );
+    return this.operation('release', command, context, tx, async (client) => {
+      const reservation = await this.lockReservation(client, command);
+      if (['RELEASED', 'EXPIRED', 'CONSUMED'].includes(reservation.status))
+        return [];
+      if (command.reason === 'EXPIRED') {
+        // Assignment and partial consumption are absolute exclusions, even after the TTL.
+        if (
+          reservation.status !== 'ACTIVE' ||
+          reservation.assignedAt ||
+          reservation.consumedQty !== 0 ||
+          !reservation.expiresAt ||
+          reservation.expiresAt > this.clock.now()
+        )
+          return [];
+      } else if (command.reason === 'CANCEL') {
+        const order = await client.fulfillmentOrder.findFirst({
+          where: {
+            id: reservation.fulfillmentOrderId,
+            tenantId: command.tenantId,
+            warehouseId: command.warehouseId,
+            status: 'CANCELLED',
+          },
+          select: { id: true },
+        });
+        if (!order)
+          throw inventoryError(
+            'CANCELLATION_REQUIRED',
+            'P4 must confirm parcel cancellation before releasing its unpicked hold.',
+          );
+      } else throw inventoryError('INVALID_REASON', 'Unknown release reason.');
+      if (!reservation.stockId)
+        throw inventoryError(
+          'INVALID_SOURCE',
+          'Mapped reservation is required.',
+        );
+      const qty = reservation.qty - reservation.consumedQty;
+      if (qty <= 0) return [];
+      const changed = await client.inventoryStock.updateMany({
+        where: {
+          id: reservation.stockId,
+          tenantId: command.tenantId,
+          warehouseId: command.warehouseId,
+          reservedQty: { gte: qty },
+        },
+        data: { reservedQty: { decrement: qty }, version: { increment: 1 } },
+      });
+      if (changed.count !== 1)
+        throw inventoryError(
+          'SOURCE_MISMATCH',
+          'Reserved source balance is inconsistent.',
+        );
+      await client.inventoryReservation.update({
+        where: { id: reservation.id },
+        data: {
+          status: command.reason === 'EXPIRED' ? 'EXPIRED' : 'RELEASED',
+          version: { increment: 1 },
+        },
+      });
+      const after = await client.inventoryStock.findUniqueOrThrow({
+        where: { id: reservation.stockId },
+      });
+      await this.ledger(
+        client,
+        command,
+        context,
+        after,
+        'RELEASE',
+        0,
+        -qty,
+        'inventory_reservation',
+        reservation.id,
+        'release',
+      );
+      return [effect(after)];
+    });
+  }
+
+  private async lockReservation(
+    client: Prisma.TransactionClient,
+    command: ReleaseStockCommand | ConsumeStockCommand,
+  ) {
+    const prior = await client.inventoryReservation.findFirst({
+      where: {
+        id: command.reservationId,
+        tenantId: command.tenantId,
+        warehouseId: command.warehouseId,
+      },
+      select: { stockId: true },
+    });
+    if (!prior?.stockId)
+      throw inventoryError('NOT_FOUND', 'Mapped reservation is unavailable.');
+    const stock = await client.inventoryStock.findFirst({
+      where: {
+        id: prior.stockId,
+        tenantId: command.tenantId,
+        warehouseId: command.warehouseId,
+      },
+      select: { binId: true },
+    });
+    if (!stock?.binId)
+      throw inventoryError(
+        'INVALID_SOURCE',
+        'Mapped reservation source is unavailable.',
+      );
+    const bins = await this.lockBins(client, command.warehouseId, [
+      stock.binId,
+    ]);
+    if (!bins.length)
+      throw inventoryError('INVALID_BIN', 'Source bin is unavailable.');
+    await client.$queryRaw`SELECT id FROM inventory_reservations WHERE id=${command.reservationId}::uuid AND tenant_id=${command.tenantId}::uuid FOR UPDATE`;
+    return client.inventoryReservation.findFirstOrThrow({
+      where: {
+        id: command.reservationId,
+        tenantId: command.tenantId,
+        warehouseId: command.warehouseId,
+      },
+    });
   }
 
   override transaction<T>(
@@ -738,8 +976,15 @@ export class PrismaInventoryFacade extends InventoryFacade {
     const run = async (client: Prisma.TransactionClient) => {
       await client.$executeRaw`SET LOCAL lock_timeout = '3s'`;
       const [settings] = await client.$queryRaw<
-        { scope: string; action: string; actor: string }[]
-      >`SELECT current_setting('app.actor_scope',true) AS scope, current_setting('app.orca_action',true) AS action, CASE WHEN current_setting('app.actor_scope',true)='PLATFORM' THEN current_setting('app.platform_user',true) ELSE current_setting('app.system_job',true) END AS actor`;
+        {
+          scope: string;
+          action: string;
+          actor: string;
+          tenant: string;
+          warehouse: string;
+          jobId: string;
+        }[]
+      >`SELECT current_setting('app.actor_scope',true) AS scope, current_setting('app.orca_action',true) AS action, current_setting('app.current_tenant',true) AS tenant, current_setting('app.warehouse',true) AS warehouse, current_setting('app.job_id',true) AS "jobId", CASE WHEN current_setting('app.actor_scope',true)='PLATFORM' THEN current_setting('app.platform_user',true) ELSE current_setting('app.system_job',true) END AS actor`;
       const actor =
         context.actorScope === 'PLATFORM'
           ? context.platformUserId
@@ -748,7 +993,14 @@ export class PrismaInventoryFacade extends InventoryFacade {
         !settings ||
         settings.scope !== context.actorScope ||
         settings.action !== context.action ||
-        settings.actor !== actor
+        settings.actor !== actor ||
+        settings.tenant !== (context.tenantId ?? '') ||
+        settings.warehouse !==
+          (context.actorScope === 'PLATFORM'
+            ? (context.warehouseId ?? '')
+            : '') ||
+        settings.jobId !==
+          (context.actorScope === 'SYSTEM' ? (context.jobId ?? '') : '')
       )
         throw inventoryError(
           'FORBIDDEN',

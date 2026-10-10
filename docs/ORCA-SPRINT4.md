@@ -63,3 +63,18 @@ Lock timeout is 3 seconds. The full line is planned before any counter change, a
 transaction rolls back all lines on shortage. Source allocation, 30-minute reservation, immutable
 RESERVE ledger, durable replay and outbox are atomic. This primitive does not implement P4 routing
 or change order status; P4 must supply validated mapped parcel lines and authorization.
+
+## SS-1123 pick, cancellation primitive and TTL
+
+Dependency: SS-1122 (7879cbe). `consume` requires an assigned reservation and immutable pick
+confirmation matching its source and authenticated picker. It reduces on-hand and reserved balances,
+increments picked/consumed counters and posts PICK evidence atomically, once per confirmation.
+Cancellation releases only remaining unpicked units after P4 marks the parcel CANCELLED; picked
+stock still requires the separate physical putback workflow owned by P4.
+
+Worker imports `InventoryWorkerModule`, schedules `q.reservation.sweep` every minute with retry,
+and scans at most 100 due unassigned ACTIVE holds per run. PICK_ASSIGNED or partially consumed holds
+never expire. Discovery and each write use distinct SYSTEM scopes through `WORKER_DATABASE_URL`;
+the write scope binds job ID to the exact reservation and seller/warehouse. RLS plus write guards
+deny API-role SYSTEM writes, unrelated fields, unknown jobs and foreign sellers. No n8n DB writes.
+Integration requires `INVENTORY_TEST_WORKER_URL` for a loopback disposable `_test` database.

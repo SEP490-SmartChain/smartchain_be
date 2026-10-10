@@ -8,9 +8,11 @@ import { IntegrationPrincipals } from '../repositories/integration-principals.fi
 import { PrismaInventoryFacade } from './prisma-inventory-facade';
 import { InventoryDetailService } from './inventory-detail.service';
 import { InventoryClock } from '../adapters/inventory-clock';
+import { ReservationSweepService } from './reservation-sweep.service';
 
 const ownerUrl = process.env['INVENTORY_TEST_OWNER_URL'];
 const appUrl = process.env['INVENTORY_TEST_APP_URL'];
+const workerUrl = process.env['INVENTORY_TEST_WORKER_URL'];
 const integration = ownerUrl && appUrl ? describe : describe.skip;
 
 integration(
@@ -241,6 +243,175 @@ integration(
       await expect(
         facade.reserveFefo({ ...command, operationKey: randomUUID() }, context),
       ).rejects.toMatchObject({ code: 'INVENTORY.ALREADY_RESERVED' });
+    });
+
+    it('consumes confirmed physical picks once and never expires an assigned hold', async () => {
+      const f = await fixture(3);
+      const allocationCommand = await allocation(f.product.id, 3);
+      const [hold] = await facade.reserveFefo(allocationCommand, context);
+      if (!hold) throw new Error('Missing fixture hold');
+      await owner.inventoryReservation.update({
+        where: { id: hold.reservationId },
+        data: {
+          status: 'PICK_ASSIGNED',
+          assignedAt: new Date(),
+          expiresAt: new Date(0),
+        },
+      });
+      expect(
+        await facade.release(
+          {
+            tenantId,
+            warehouseId,
+            reservationId: hold.reservationId,
+            operationKey: randomUUID(),
+            reason: 'EXPIRED',
+          },
+          context,
+        ),
+      ).toEqual([]);
+      const proof = await owner.pickConfirmation.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          warehouseId,
+          fulfillmentItemLotId: hold.fulfillmentItemLotId,
+          qty: 2,
+          pickedByPlatformUserId: managerId,
+          pickedAt: new Date(),
+          operationKey: randomUUID(),
+        },
+      });
+      const command = {
+        tenantId,
+        warehouseId,
+        reservationId: hold.reservationId,
+        pickConfirmationId: proof.id,
+        operationKey: randomUUID(),
+      };
+      const picked = await facade.consume(command, context);
+      expect(picked[0]).toMatchObject({ onHandQty: 1, reservedQty: 1 });
+      expect(await facade.consume(command, context)).toEqual(picked);
+      await expect(
+        facade.consume({ ...command, operationKey: randomUUID() }, context),
+      ).rejects.toMatchObject({ code: 'INVENTORY.ALREADY_PICKED' });
+      await owner.fulfillmentOrder.update({
+        where: { id: allocationCommand.fulfillmentOrderId },
+        data: { status: 'CANCELLED' },
+      });
+      const released = await facade.release(
+        {
+          tenantId,
+          warehouseId,
+          reservationId: hold.reservationId,
+          operationKey: randomUUID(),
+          reason: 'CANCEL',
+        },
+        context,
+      );
+      expect(released[0]).toMatchObject({ onHandQty: 1, reservedQty: 0 });
+      expect(
+        (
+          await owner.fulfillmentItemLot.findUniqueOrThrow({
+            where: { id: hold.fulfillmentItemLotId },
+          })
+        ).pickedQty,
+      ).toBe(2);
+    });
+
+    it('sweeps only due unassigned holds with restricted worker scope and idempotent retry', async () => {
+      if (!workerUrl)
+        throw new Error(
+          'INVENTORY_TEST_WORKER_URL is required for TTL integration.',
+        );
+      const url = new URL(workerUrl);
+      if (
+        !url.pathname.endsWith('_test') ||
+        !['127.0.0.1', 'localhost'].includes(url.hostname)
+      )
+        throw new Error('Only disposable worker database allowed.');
+      const worker = new PrismaService({
+        datasources: { db: { url: workerUrl } },
+      });
+      try {
+        const [role] = await worker.$queryRaw<
+          { current_user: string; rolsuper: boolean; rolbypassrls: boolean }[]
+        >`SELECT current_user,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user`;
+        expect(role).toMatchObject({
+          current_user: 'orca_worker_app',
+          rolsuper: false,
+          rolbypassrls: false,
+        });
+        const f = await fixture(1);
+        const command = await allocation(f.product.id, 1);
+        const [hold] = await facade.reserveFefo(command, context);
+        if (!hold) throw new Error('Missing fixture hold');
+        await owner.inventoryReservation.update({
+          where: { id: hold.reservationId },
+          data: { expiresAt: new Date(0) },
+        });
+        const scoped = {
+          actorScope: 'SYSTEM' as const,
+          systemJob: 'reservation_sweep',
+          tenantId,
+          jobId: hold.reservationId,
+          action: 'inventory.update' as const,
+        };
+        const release = {
+          tenantId,
+          warehouseId,
+          reservationId: hold.reservationId,
+          reason: 'EXPIRED' as const,
+          operationKey: `ttl:${hold.reservationId}`,
+        };
+        await expect(facade.release(release, scoped)).rejects.toBeDefined();
+        const sweeper = new ReservationSweepService(
+          worker,
+          new PrismaInventoryFacade(worker, new InventoryClock()),
+          new InventoryClock(),
+        );
+        await sweeper.sweep();
+        expect(
+          (
+            await owner.inventoryReservation.findUniqueOrThrow({
+              where: { id: hold.reservationId },
+            })
+          ).status,
+        ).toBe('EXPIRED');
+        expect(
+          (
+            await owner.inventoryStock.findUniqueOrThrow({
+              where: { id: f.stock.id },
+            })
+          ).reservedQty,
+        ).toBe(0);
+        await sweeper.sweep();
+        expect(
+          await owner.inventoryTransaction.count({
+            where: { refId: hold.reservationId, type: 'RELEASE' },
+          }),
+        ).toBe(1);
+        expect(
+          await worker.withSystemJobContext(
+            'reservation_sweep',
+            'inventory.update',
+            (tx) => tx.inventoryStock.findMany(),
+            {
+              jobId: hold.reservationId,
+              tenantId: randomUUID(),
+            },
+          ),
+        ).toEqual([]);
+        expect(
+          await worker.withSystemJobContext(
+            'unknown_job',
+            'inventory.read',
+            (tx) => tx.inventoryStock.findMany(),
+          ),
+        ).toEqual([]);
+      } finally {
+        await worker.$disconnect();
+      }
     });
 
     it('rolls back every line in a caller-owned transaction if another line is short', async () => {
