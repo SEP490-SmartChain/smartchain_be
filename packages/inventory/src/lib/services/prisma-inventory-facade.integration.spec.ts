@@ -414,6 +414,68 @@ integration(
       }
     });
 
+    it('SS-1124 demo: 100 competing facade requests for one unit have exactly one winner', async () => {
+      const f = await fixture(1);
+      const requests = [];
+      for (let index = 0; index < 100; index++)
+        requests.push(await allocation(f.product.id, 1));
+      const outcomes = await Promise.allSettled(
+        requests.map((command) => facade.reserveFefo(command, context)),
+      );
+      const winners = outcomes.filter(
+        (result) => result.status === 'fulfilled',
+      );
+      const losers = outcomes.filter((result) => result.status === 'rejected');
+      expect(winners).toHaveLength(1);
+      expect(losers).toHaveLength(99);
+      for (const loser of losers) {
+        if (loser.status === 'rejected')
+          expect(loser.reason).toMatchObject({
+            code: 'INVENTORY.INSUFFICIENT_STOCK',
+          });
+      }
+      const after = await owner.inventoryStock.findUniqueOrThrow({
+        where: { id: f.stock.id },
+      });
+      expect(after).toMatchObject({
+        onHandQty: 1,
+        reservedQty: 1,
+        availableQty: 0,
+      });
+      expect(
+        await owner.inventoryReservation.count({
+          where: { stockId: f.stock.id, status: 'ACTIVE' },
+        }),
+      ).toBe(1);
+      expect(
+        await owner.inventoryTransaction.count({
+          where: { stockId: f.stock.id, type: 'RESERVE' },
+        }),
+      ).toBe(1);
+      expect(
+        await owner.inventoryOperationRecord.count({
+          where: {
+            tenantId,
+            operationKey: {
+              in: requests.map((command) => command.operationKey),
+            },
+          },
+        }),
+      ).toBe(1);
+      process.stdout.write(
+        JSON.stringify({
+          task: 'SS-1124',
+          requests: 100,
+          winners: winners.length,
+          rejected: losers.length,
+          onHandQty: after.onHandQty,
+          reservedQty: after.reservedQty,
+          availableQty: after.availableQty,
+          connectionLimit: 10,
+        }) + '\n',
+      );
+    });
+
     it('rolls back every line in a caller-owned transaction if another line is short', async () => {
       const first = await fixture(2);
       const second = await fixture(1);

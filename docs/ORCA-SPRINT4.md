@@ -78,3 +78,13 @@ never expire. Discovery and each write use distinct SYSTEM scopes through `WORKE
 the write scope binds job ID to the exact reservation and seller/warehouse. RLS plus write guards
 deny API-role SYSTEM writes, unrelated fields, unknown jobs and foreign sellers. No n8n DB writes.
 Integration requires `INVENTORY_TEST_WORKER_URL` for a loopback disposable `_test` database.
+
+## SS-1124 reproducible contention demo
+
+Dependency: SS-1123 (871945c). The `SS-1124 demo` integration case builds 100 distinct mapped
+parcel lines against one mapped eligible unit, then concurrently calls the actual facade through
+restricted app-user connections (pool limit 10). It requires exactly one successful hold and 99
+`INVENTORY.INSUFFICIENT_STOCK` outcomes, final balances 1/1/0 and exactly one reservation,
+RESERVE ledger and operation record. Output is a synthetic JSON summary with no customer data.
+Set the three `INVENTORY_TEST_*_URL` values for a migrated disposable PostgreSQL database and run
+`npm exec nx -- run inventory:integration`. This is a facade/DB contention demo, not an HTTP load test.
