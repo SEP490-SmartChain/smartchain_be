@@ -35,11 +35,11 @@ export class UpdateAsnDto {
   })
   externalReference?: string;
 
-  @ApiPropertyOptional({ format: 'date-time' })
+  @ApiPropertyOptional({ format: 'date-time', nullable: true })
   @IsOptional()
   @Type(() => Date)
   @IsDate({ message: i18nMessage('validation.isoDate') })
-  expectedArrivalAt?: Date;
+  expectedArrivalAt?: Date | null;
 
   @ApiPropertyOptional({ type: [CreateAsnLineDto], minItems: 1, maxItems: 100 })
   @ValidateIf((_object, value: unknown) => value !== undefined)

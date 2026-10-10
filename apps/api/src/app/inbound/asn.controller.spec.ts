@@ -167,6 +167,19 @@ describe('ASN HTTP authorization and input contract', () => {
       '2027-01-01',
     );
   });
+  it('accepts explicit null to clear the optional expected arrival date', async () => {
+    const response = await fetch(`${url}/asns/${id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ version: 1, expectedArrivalAt: null }),
+    });
+    expect(response.status).toBe(200);
+    expect(asns.update).toHaveBeenCalledWith(
+      id,
+      expect.objectContaining({ version: 1, expectedArrivalAt: null }),
+      expect.anything(),
+    );
+  });
   it.each([{ cartonCount: null }, { lines: null }])(
     'rejects explicit null for non-nullable draft edits',
     async (changes) => {

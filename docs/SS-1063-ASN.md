@@ -24,6 +24,8 @@ integers. Expiry is a strict date-only value. No draft/submission adds available
 stock. SKU ownership and active state/dimensions are checked again on submission.
 Suspended sellers cannot create or submit; they can still cancel an eligible ASN.
 
+Draft edits preserve an omitted `expectedArrivalAt`; explicit `null` clears it.
+
 Creation retries reuse `operationKey` within the same seller. A transaction advisory
 lock and unique tenant/key constraint serialize concurrent retries. A different
 payload under the same key returns `INBOUND.ASN_DUPLICATE`. Edit, submit, cancellation
@@ -54,9 +56,9 @@ claim notification delivery or expose arbitrary worker execution.
 ## Verification
 
 - Fresh PostgreSQL 16 disposable database: all migrations and RLS bootstrap replayed.
-- Restricted `app_user`, real role grants/warehouse assignments: 23 ASN integration
+- Restricted `app_user`, real role grants/warehouse assignments: 24 ASN integration
   tests covering concurrent retries, state/version guards, cross-seller and selected
   warehouse isolation, revoked grants, actual quantities and no stock from draft.
-- HTTP authorization/DTO suite: 26 cases; translation coverage: 4 cases.
+- HTTP authorization/DTO suite: 27 cases; translation coverage: 4 cases.
 - Full local quality gate and frontend browser evidence are recorded in the PR.
   Migrations have not been applied to the project database.

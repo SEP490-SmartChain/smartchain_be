@@ -23,7 +23,7 @@ export interface CreateAsnInput {
 
 export interface UpdateAsnInput {
   externalReference?: string;
-  expectedArrivalAt?: Date;
+  expectedArrivalAt?: Date | null;
   cartonCount?: number;
   lines?: CreateAsnLineInput[];
   version: number;

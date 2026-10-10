@@ -417,6 +417,29 @@ const enabled = Boolean(
       ).rejects.toMatchObject({ code: 'INBOUND.ASN_VERSION_CONFLICT' });
       expect((await repo.get(draft.id, ctx('asn.read')))?.version).toBe(2);
     });
+    it('preserves an omitted arrival date and clears it only for explicit null', async () => {
+      const expectedArrivalAt = new Date('2026-10-20T00:00:00Z');
+      const draft = await repo.create(
+        { ...input(), expectedArrivalAt },
+        ctx('asn.create'),
+      );
+      const preserved = await repo.update(
+        draft.id,
+        { version: 1, externalReference: 'ETA unchanged' },
+        ctx('asn.update'),
+      );
+      expect(preserved.expectedArrivalAt).toEqual(expectedArrivalAt);
+      const cleared = await repo.update(
+        draft.id,
+        { version: 2, expectedArrivalAt: null },
+        ctx('asn.update', staffId),
+      );
+      expect(cleared.expectedArrivalAt).toBeNull();
+      expect(
+        (await repo.get(draft.id, ctx('asn.read')))?.expectedArrivalAt,
+      ).toBeNull();
+      expect(cleared.version).toBe(3);
+    });
     it('concurrent submits return the same carton references and commit once', async () => {
       const draft = await repo.create(input(), ctx('asn.create'));
       const results = await Promise.all([
