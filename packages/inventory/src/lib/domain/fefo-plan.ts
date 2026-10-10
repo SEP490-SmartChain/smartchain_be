@@ -9,6 +9,58 @@ export interface FefoCandidate {
   readonly firstReceivedAt: Date;
 }
 
+export interface AllocationCandidate extends FefoCandidate {
+  readonly trackExpiry: boolean;
+  readonly lotStatus: string;
+  readonly stockState: string;
+  readonly activePosition: boolean;
+  readonly storageZone: boolean;
+  readonly minOutboundDays: number;
+  readonly localDate: string;
+}
+
+/** Calendar-day eligibility, independent of host timezone. localDate is warehouse-owned. */
+export function isAllocatable(row: AllocationCandidate): boolean {
+  return (
+    row.activePosition &&
+    row.storageZone &&
+    row.stockState === 'SELLABLE' &&
+    ['SELLABLE', 'NEAR_EXPIRY'].includes(row.lotStatus) &&
+    row.availableQty > 0 &&
+    (!row.trackExpiry ||
+      (row.expiresOn !== null &&
+        Date.parse(row.expiresOn) >=
+          Date.parse(row.localDate) + row.minOutboundDays * 86_400_000))
+  );
+}
+
+/** BR-05 permits an entered expiry with configured shelf life, without manufacture date. */
+export function meetsInboundShelfLife(input: {
+  expiresOn: Date | null;
+  manufacturedOn: Date | null;
+  shelfLifeDays: number | null;
+  localDate: string;
+  minimumPct: number;
+}): boolean {
+  if (!input.expiresOn)
+    throw inventoryError(
+      'MISSING_EXPIRY',
+      'Expiry-controlled receipt needs an expiry date.',
+    );
+  const total = input.manufacturedOn
+    ? input.expiresOn.getTime() - input.manufacturedOn.getTime()
+    : (input.shelfLifeDays ?? 0) * 86_400_000;
+  if (total <= 0)
+    throw inventoryError(
+      'MISSING_EXPIRY',
+      'Shelf-life duration is required to evaluate an entered expiry.',
+    );
+  return (
+    (input.expiresOn.getTime() - Date.parse(input.localDate)) * 100 >=
+    total * input.minimumPct
+  );
+}
+
 /** Inputs are eligible, locked positions. Equal expiry uses receipt time then UUID bytes. */
 export function planFefo(
   candidates: readonly FefoCandidate[],

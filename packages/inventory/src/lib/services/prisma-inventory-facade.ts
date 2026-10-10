@@ -23,7 +23,12 @@ import {
   StockEffect,
 } from '../domain/inventory-facade.types';
 import { inventoryError } from '../domain/inventory-operation.errors';
-import { planFefo, type FefoCandidate } from '../domain/fefo-plan';
+import {
+  planFefo,
+  isAllocatable,
+  meetsInboundShelfLife,
+  type AllocationCandidate,
+} from '../domain/fefo-plan';
 import { InventoryClock } from '../adapters/inventory-clock';
 
 function effect(stock: InventoryStock): StockEffect {
@@ -133,25 +138,26 @@ export class PrismaInventoryFacade extends InventoryFacade {
           );
         const now = this.clock.now();
         const candidates = await client.$queryRaw<
-          (FefoCandidate & { trackExpiry: boolean })[]
+          AllocationCandidate[]
         >(Prisma.sql`
         SELECT s.id,s.lot_id AS "lotId",s.bin_id AS "binId",s.available_qty AS "availableQty",
-          l.expires_on::text AS "expiresOn",l.first_received_at AS "firstReceivedAt",p.track_expiry AS "trackExpiry"
+          l.expires_on::text AS "expiresOn",l.first_received_at AS "firstReceivedAt",p.track_expiry AS "trackExpiry",
+          l.status::text AS "lotStatus",s.stock_state::text AS "stockState",p.min_outbound_days AS "minOutboundDays",
+          (${now}::timestamptz AT TIME ZONE w.time_zone)::date::text AS "localDate",
+          (p.is_active AND p.deleted_at IS NULL AND w.status='ACTIVE' AND w.deleted_at IS NULL AND b.is_active AND z.is_active) AS "activePosition",
+          (z.zone_type='STORAGE') AS "storageZone"
         FROM inventory_stocks s JOIN product_lots l ON l.id=s.lot_id AND l.tenant_id=s.tenant_id
         JOIN products p ON p.id=s.product_id AND p.tenant_id=s.tenant_id
         JOIN warehouses w ON w.id=s.warehouse_id JOIN bin_locations b ON b.id=s.bin_id
         JOIN warehouse_zones z ON z.id=b.zone_id
         WHERE s.tenant_id=${command.tenantId}::uuid AND s.warehouse_id=${command.warehouseId}::uuid
           AND s.product_id=${command.productId}::uuid AND s.bin_id IN (${Prisma.join(bins.map((b) => Prisma.sql`${b.id}::uuid`))})
-          AND s.position_kind='LOT_BIN' AND s.stock_state='SELLABLE' AND s.available_qty>0
-          AND l.status IN ('SELLABLE','NEAR_EXPIRY') AND p.is_active AND p.deleted_at IS NULL
-          AND w.status='ACTIVE' AND w.deleted_at IS NULL AND b.is_active AND z.is_active AND z.zone_type='STORAGE'
-          AND (NOT p.track_expiry OR (l.expires_on IS NOT NULL AND l.expires_on>=(${now}::timestamptz AT TIME ZONE w.time_zone)::date+p.min_outbound_days))
+          AND s.position_kind='LOT_BIN' AND s.available_qty>0
         ORDER BY CASE WHEN p.track_expiry THEN l.expires_on END ASC NULLS LAST,l.first_received_at,l.id,s.id
         FOR UPDATE OF s FOR SHARE OF l,p
       `);
         const plan = planFefo(
-          candidates,
+          candidates.filter(isAllocatable),
           command.qty,
           candidates[0]?.trackExpiry ?? false,
         );
@@ -513,7 +519,12 @@ export class PrismaInventoryFacade extends InventoryFacade {
         },
         include: { orcaLot: { include: { orcaProduct: true } } },
       });
-      if (!receipt || receipt.qcState !== 'APPROVED' || !receipt.evidenceKey)
+      if (
+        !receipt ||
+        receipt.qcState !== 'APPROVED' ||
+        !receipt.evidenceKey ||
+        !receipt.approvedByPlatformUserId
+      )
         throw inventoryError(
           'INVALID_RECEIPT',
           'Reviewed actual receipt evidence is required.',
@@ -550,12 +561,6 @@ export class PrismaInventoryFacade extends InventoryFacade {
       let accepted = receipt.acceptedQty;
       let quarantine = receipt.quarantinedQty;
       if (product.trackExpiry) {
-        if (!lot.expiresOn || !lot.manufacturedOn)
-          throw inventoryError(
-            'MISSING_EXPIRY',
-            'Expiry-controlled receipt needs manufacturing and expiry dates.',
-          );
-        const total = lot.expiresOn.getTime() - lot.manufacturedOn.getTime();
         const [day] = await client.$queryRaw<
           { localDate: string }[]
         >`SELECT (${receipt.receivedAt}::timestamptz AT TIME ZONE time_zone)::date::text AS "localDate" FROM warehouses WHERE id=${command.warehouseId}::uuid`;
@@ -564,9 +569,15 @@ export class PrismaInventoryFacade extends InventoryFacade {
             'INVALID_RECEIPT',
             'Receipt warehouse is unavailable.',
           );
-        const remaining =
-          lot.expiresOn.getTime() - new Date(day.localDate).getTime();
-        if (remaining * 100 < total * Number(product.minInboundShelfLifePct)) {
+        if (
+          !meetsInboundShelfLife({
+            expiresOn: lot.expiresOn,
+            manufacturedOn: lot.manufacturedOn,
+            shelfLifeDays: product.shelfLifeDays,
+            localDate: day.localDate,
+            minimumPct: Number(product.minInboundShelfLifePct),
+          })
+        ) {
           quarantine += accepted;
           accepted = 0;
         }

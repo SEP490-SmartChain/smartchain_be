@@ -88,3 +88,14 @@ restricted app-user connections (pool limit 10). It requires exactly one success
 RESERVE ledger and operation record. Output is a synthetic JSON summary with no customer data.
 Set the three `INVENTORY_TEST_*_URL` values for a migrated disposable PostgreSQL database and run
 `npm exec nx -- run inventory:integration`. This is a facade/DB contention demo, not an HTTP load test.
+
+## SS-1306 eligibility acceptance
+
+Dependency: SS-1124 (c66b8d7). Production selection uses the tested calendar-day eligibility predicate
+on locked candidates, then stable FEFO/FIFO. Entered expiry may use SKU shelf-life duration when
+manufacturing date is unavailable (BR-05); exactly 50% inbound shelf life is accepted, below it stays
+quarantined. Missing expiry/duration is rejected. A real PostgreSQL case covers 29/30-day outbound
+boundaries across warehouse midnight, receipt-time ties, near-expiry, quarantine, recall and expiry.
+The deterministic property case compares the actual production selector against an independent
+individual-unit oracle for 10,000 random orders (SRS NFR-08) and more than 10,000 generated lots
+(Jira SS-1306). Separate real DB tests prove atomicity and the 100-request last-unit invariant.

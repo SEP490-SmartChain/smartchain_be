@@ -414,6 +414,99 @@ integration(
       }
     });
 
+    it('SS-1306 reserves only eligible lots with warehouse-calendar shelf life and received-time ties', async () => {
+      const f = await fixture(1);
+      const instant = new Date('2026-10-10T18:01:00Z'); // Asia/Ho_Chi_Minh is already 11 October.
+      const exp = (days: number) =>
+        new Date(Date.parse('2026-10-11') + days * 86_400_000);
+      await owner.product.update({
+        where: { id: f.product.id },
+        data: { trackExpiry: true, shelfLifeDays: 100 },
+      });
+      await owner.productLot.update({
+        where: { id: f.lot.id },
+        data: { expiresOn: exp(29) },
+      });
+      const created = [];
+      for (const input of [
+        {
+          status: 'SELLABLE' as const,
+          days: 45,
+          received: new Date('2026-09-01'),
+        },
+        {
+          status: 'SELLABLE' as const,
+          days: 30,
+          received: new Date('2026-10-10'),
+        },
+        {
+          status: 'NEAR_EXPIRY' as const,
+          days: 30,
+          received: new Date('2026-10-09'),
+        },
+        {
+          status: 'QUARANTINE' as const,
+          days: 30,
+          received: new Date('2026-09-01'),
+        },
+        {
+          status: 'RECALLED' as const,
+          days: 30,
+          received: new Date('2026-09-01'),
+        },
+        {
+          status: 'EXPIRED' as const,
+          days: -1,
+          received: new Date('2026-09-01'),
+        },
+      ]) {
+        const lot = await owner.productLot.create({
+          data: {
+            id: randomUUID(),
+            tenantId,
+            productId: f.product.id,
+            lotCode: randomUUID(),
+            expiresOn: exp(input.days),
+            firstReceivedAt: input.received,
+            status: input.status,
+          },
+        });
+        const stock = await owner.inventoryStock.create({
+          data: {
+            id: randomUUID(),
+            tenantId,
+            warehouseId,
+            productId: f.product.id,
+            lotId: lot.id,
+            binId: f.first.id,
+            stockState: 'SELLABLE',
+            unitWeightG: 100,
+            unitVolumeM3: '0.001',
+            onHandQty: 1,
+          },
+        });
+        created.push({ lot, stock });
+      }
+      const scopedFacade = new PrismaInventoryFacade(app, {
+        now: () => instant,
+      });
+      const command = await allocation(f.product.id, 2);
+      const held = await scopedFacade.reserveFefo(command, context);
+      expect(held.map((row) => row.lotId)).toEqual([
+        created[2]?.lot.id,
+        created[1]?.lot.id,
+      ]);
+      const stocks = await owner.inventoryStock.findMany({
+        where: { tenantId, productId: f.product.id },
+      });
+      expect(stocks.filter((row) => row.reservedQty > 0)).toHaveLength(2);
+      expect(
+        stocks.every(
+          (row) => row.reservedQty >= 0 && row.reservedQty <= row.onHandQty,
+        ),
+      ).toBe(true);
+    });
+
     it('SS-1124 demo: 100 competing facade requests for one unit have exactly one winner', async () => {
       const f = await fixture(1);
       const requests = [];
