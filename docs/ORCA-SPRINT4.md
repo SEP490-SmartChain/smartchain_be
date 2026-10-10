@@ -86,6 +86,9 @@ parcel lines against one mapped eligible unit, then concurrently calls the actua
 restricted app-user connections (pool limit 10). It requires exactly one successful hold and 99
 `INVENTORY.INSUFFICIENT_STOCK` outcomes, final balances 1/1/0 and exactly one reservation,
 RESERVE ledger and operation record. Output is a synthetic JSON summary with no customer data.
+Each logical request retries only retryable `INVENTORY.CONTENTION` with the same operation key,
+up to four attempts. The pool is explicitly capped at 10 on every runner. Final business outcomes
+still require one winner and 99 insufficient-stock errors; unexpected errors or exhausted retries fail.
 Set the three `INVENTORY_TEST_*_URL` values for a migrated disposable PostgreSQL database and run
 `npm exec nx -- run inventory:integration`. This is a facade/DB contention demo, not an HTTP load test.
 
@@ -122,6 +125,9 @@ expiry. A held bin proves the 3-second lock timeout returns retryable `INVENTORY
 back every effect, and can retry with the original key. Cancellation, pick evidence and caller-owned
 transaction context have explicit negative cases. Receive and putaway share-lock SKU/lot metadata.
 Prisma relations are aligned with the already-existing operation-record migration foreign keys.
+The reusable CI job supplies the restricted worker URL and dedicated Redis port. Its provisioning
+script enables worker login only on the disposable loopback `smartchain_test` database and retains
+the migration-defined worker grants and RLS.
 
 ## Verification and branch handoff
 

@@ -13,6 +13,16 @@ const DATABASE_NAME = 'smartchain_test';
 const APP_ROLE = 'smartchain_app';
 const APP_ROLE_PASSWORD = 'smartchain_app';
 
+// This script enables a worker login only in the disposable CI database.
+const databaseUrl = new URL(process.env['DATABASE_URL'] ?? '');
+if (
+  !['localhost', '127.0.0.1'].includes(databaseUrl.hostname) ||
+  databaseUrl.pathname !== `/${DATABASE_NAME}`
+)
+  throw new Error(
+    'RLS test provisioning requires a loopback smartchain_test database.',
+  );
+
 const statements = [
   `DO $$
   BEGIN
@@ -25,6 +35,8 @@ const statements = [
   `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${APP_ROLE}`,
   `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${APP_ROLE}`,
   `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${APP_ROLE}`,
+  // Migrations own this role's scoped grants and RLS. Do not grant worker blanket access.
+  `ALTER ROLE orca_worker_app LOGIN PASSWORD 'orca_worker_ci_test_only' NOSUPERUSER NOBYPASSRLS`,
 ];
 
 const prisma = new PrismaClient();
@@ -33,7 +45,7 @@ try {
     await prisma.$executeRawUnsafe(sql);
   }
   console.log(
-    `Provisioned restricted role "${APP_ROLE}" for RLS integration tests.`,
+    `Provisioned restricted app and worker logins for RLS integration tests.`,
   );
 } finally {
   await prisma.$disconnect();

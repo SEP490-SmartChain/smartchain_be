@@ -22,7 +22,7 @@ jobs:
   # Tiêu đề PR sẽ thành commit message khi squash merge.
   pr-title:
     name: Lint tiêu đề PR
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       pull-requests: read
@@ -45,7 +45,7 @@ jobs:
 
   dependency-audit:
     name: Audit dependency production
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
@@ -62,7 +62,7 @@ jobs:
 
   zizmor:
     name: Zizmor workflow lint
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
@@ -76,7 +76,7 @@ jobs:
 
   trivy-fs:
     name: Trivy filesystem scan
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       actions: read
@@ -108,10 +108,10 @@ jobs:
 
   codeql:
     name: CodeQL
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      # Total evaluator budget, not Java heap size. Leave headroom on the 4 GB runner.
+      # Total evaluator budget, not Java heap size. Keep headroom for other job processes.
       CODEQL_RAM: 3072
       CODEQL_THREADS: 1
     permissions:
@@ -141,7 +141,7 @@ jobs:
 
   workflow-syntax:
     name: Shell · Compose
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read

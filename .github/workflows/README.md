@@ -20,15 +20,12 @@ as a force-rebuild path.
 | `reusable-vps-deploy.yml` | Verify artifacts, sync files, backup, deploy, and rollback         |
 | `bootstrap-vps.yml`       | One-time `/srv/smartchain` and Docker-network bootstrap            |
 
-All jobs run on one persistent Linux x64 self-hosted runner. The supported baseline is 2 vCPU,
-4 GB RAM, 4 GB swap and at least 60 GB of SSD storage. Register only one runner process on this
-machine so jobs remain sequential. Nx uses one parallel task, CodeQL uses one thread with a 3 GiB
-total memory budget, and Docker builds one image at a time. The quality gate still generates the native
-Prisma client and verifies engine loading from the built API/worker paths.
-
-Install Docker Engine with Buildx and Compose plus `git`, `curl`, `jq`, `gh`, `pipx`, `shellcheck`,
-`rsync` and the OpenSSH client on the runner. The runner user must be able to use Docker. Keep the
-runner on a separate machine from production because Docker access is effectively privileged.
+All jobs use GitHub-hosted `ubuntu-latest` runners. Each job receives a fresh VM; there is no
+persistent runner to register on the VPS. See [GitHub-hosted runners](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners).
+Nx uses one parallel task, CodeQL uses one thread with a 3 GiB total memory budget, and Docker
+builds one image at a time. The quality gate still generates the native Prisma client and verifies
+engine loading from the built API/worker paths. Deployment and bootstrap connect to the VPS over
+SSH with the configured known-hosts secret.
 
 ### CodeQL memory failures
 
@@ -40,9 +37,9 @@ memory released by the process, not its peak usage. Swap does not increase the e
 
 Start a new CI run on the commit containing this workflow update; pushing to an existing PR triggers
 one. Rerunning the old failed run reuses its original commit and memory settings. Do not exclude
-queries or suppress failures to work around an OOM. The 3 GiB budget is a tuning attempt within the current sequential 4 GB runner,
-not proof that every database fits. If it still fails or the host starts swapping heavily, move the
-runner to at least 8 GB RAM instead of increasing this budget further on the 4 GB machine.
+queries or suppress failures to work around an OOM. The 3 GiB budget is a tuning setting, not proof
+that every database fits. If it still fails, inspect the job's runner resources and use a larger
+runner with an appropriate evaluator budget.
 [GitHub recommends at least 8 GB for small CodeQL codebases](https://docs.github.com/en/code-security/reference/code-scanning/codeql/hardware-resources-for-codeql).
 
 ## Affected Docker builds
@@ -94,3 +91,8 @@ signed `migrator` image and runs `prisma migrate deploy` exactly once after the 
 before replacing API/worker containers. Never move migration commands into API/worker entrypoints.
 Schema changes must remain backward compatible with the previous application version so rollback
 is still possible.
+
+The quality job provisions restricted application and worker logins only in its disposable
+loopback `smartchain_test` database. Worker grants and RLS remain migration-owned. Inventory TTL
+tests receive `INVENTORY_TEST_WORKER_URL` and use the disposable Redis service through port
+`16379`; the other suites retain port `6379`. These test passwords are fixture values, not VPS secrets.

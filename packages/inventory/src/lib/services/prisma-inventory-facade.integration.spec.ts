@@ -6,6 +6,7 @@ import { Test, type TestingModule } from '@nestjs/testing';
 import { Queue, QueueEvents } from 'bullmq';
 
 import { PrismaService, type OrcaRlsContext } from '@smartchain/db';
+import { ApplicationError } from '@smartchain/shared';
 
 import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
 import { PrismaInventoryFacade } from './prisma-inventory-facade';
@@ -18,6 +19,7 @@ import { InventoryWorkerModule } from '../inventory-worker.module';
 const ownerUrl = process.env['INVENTORY_TEST_OWNER_URL'];
 const appUrl = process.env['INVENTORY_TEST_APP_URL'];
 const workerUrl = process.env['INVENTORY_TEST_WORKER_URL'];
+const connectionLimit = 10;
 const integration = ownerUrl && appUrl ? describe : describe.skip;
 
 integration(
@@ -45,7 +47,14 @@ integration(
           );
       }
       owner = new PrismaClient({ datasources: { db: { url: ownerUrl } } });
-      app = new PrismaService({ datasources: { db: { url: appUrl } } });
+      const boundedAppUrl = new URL(appUrl ?? '');
+      boundedAppUrl.searchParams.set(
+        'connection_limit',
+        String(connectionLimit),
+      );
+      app = new PrismaService({
+        datasources: { db: { url: boundedAppUrl.toString() } },
+      });
       const [role] = await app.$queryRaw<
         { rolsuper: boolean; rolbypassrls: boolean }[]
       >`SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user`;
@@ -1086,8 +1095,26 @@ integration(
       const requests = [];
       for (let index = 0; index < 100; index++)
         requests.push(await allocation(f.product.id, 1));
+      let contentionRetries = 0;
       const outcomes = await Promise.allSettled(
-        requests.map((command) => facade.reserveFefo(command, context)),
+        requests.map(async (command) => {
+          // A timeout is retryable, not a completed allocation outcome. Keep the
+          // same operation key and bounded pool; never relax the one-winner invariant.
+          for (let attempt = 0; ; attempt++) {
+            try {
+              return await facade.reserveFefo(command, context);
+            } catch (error) {
+              if (
+                !(error instanceof ApplicationError) ||
+                error.code !== 'INVENTORY.CONTENTION' ||
+                attempt >= 3
+              )
+                throw error;
+              expect(error.retryable).toBe(true);
+              contentionRetries++;
+            }
+          }
+        }),
       );
       const winners = outcomes.filter(
         (result) => result.status === 'fulfilled',
@@ -1138,10 +1165,11 @@ integration(
           onHandQty: after.onHandQty,
           reservedQty: after.reservedQty,
           availableQty: after.availableQty,
-          connectionLimit: 10,
+          connectionLimit,
+          contentionRetries,
         }) + '\n',
       );
-    });
+    }, 60000);
 
     it('rolls back every line in a caller-owned transaction if another line is short', async () => {
       const first = await fixture(2);

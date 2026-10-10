@@ -26,7 +26,7 @@ permissions:
 jobs:
   quality:
     name: Lint · Typecheck · Test · Build
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       actions: read
@@ -48,7 +48,8 @@ jobs:
           --health-interval=5s --health-timeout=3s --health-retries=10
       redis:
         image: redis:7-alpine
-        ports: ['6379:6379']
+        # TTL acceptance uses a dedicated loopback port, on this disposable service.
+        ports: ['6379:6379', '16379:6379']
         options: >-
           --health-cmd="redis-cli ping"
           --health-interval=5s --health-timeout=3s --health-retries=10
@@ -67,6 +68,8 @@ jobs:
       CATALOG_TEST_APP_URL: postgresql://smartchain_app:smartchain_app@localhost:5432/smartchain_test
       INVENTORY_TEST_OWNER_URL: postgresql://smartchain:smartchain@localhost:5432/smartchain_test
       INVENTORY_TEST_APP_URL: postgresql://smartchain_app:smartchain_app@localhost:5432/smartchain_test
+      INVENTORY_TEST_WORKER_URL: postgresql://orca_worker_app:orca_worker_ci_test_only@localhost:5432/smartchain_test
+      INVENTORY_TEST_REDIS_PORT: '16379'
       CI: 'true'
       NODE_OPTIONS: --max-old-space-size=2560
       NX_DAEMON: 'false'
