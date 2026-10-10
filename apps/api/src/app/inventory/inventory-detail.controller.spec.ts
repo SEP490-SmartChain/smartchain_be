@@ -136,10 +136,22 @@ describe('InventoryDetailController HTTP authorization and filters', () => {
     'limit=101',
     'warehouseId=bad',
     'expiresBefore=not-a-date',
+    'expiresBefore=2026-02-30',
+    'expiresBefore=2026-10-10T00:00:00Z',
     'movementType=UNKNOWN',
   ])('rejects invalid query %s', async (query) => {
     expect((await get('/positions?' + query)).status).toBe(400);
     expect(inventory.positions).not.toHaveBeenCalled();
+  });
+  it('accepts canonical PostgreSQL UUIDs used by deterministic demo seed IDs', async () => {
+    const seedId = '00000015-0000-0000-0000-000000000001';
+    expect(
+      (await get(`/positions?warehouseId=${seedId}&cursor=${seedId}`)).status,
+    ).toBe(200);
+    expect(inventory.positions).toHaveBeenCalledWith(
+      expect.objectContaining({ warehouseId: seedId, cursor: seedId }),
+      expect.anything(),
+    );
   });
   it('documents both read contracts in Swagger', () => {
     const swagger = SwaggerModule.createDocument(
