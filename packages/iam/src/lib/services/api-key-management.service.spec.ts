@@ -56,7 +56,7 @@ describe('ApiKeyManagementService.issueKey', () => {
     });
 
     expect(result.apiKey).toBe(summary);
-    expect(result.rawKey).toMatch(/^sck_[0-9a-f]{16}_[A-Za-z0-9_-]{43}$/);
+    expect(result.rawKey).toMatch(/^orca_[0-9a-f]{16}_[A-Za-z0-9_-]{43}$/);
     expect(h.repository.create).toHaveBeenCalledWith({
       tenantId: actor.tenantId,
       actorUserId: actor.userId,

@@ -1,4 +1,13 @@
 {
+  "orders": {
+    "INVALID_IDEMPOTENCY_KEY": "Provide X-Idempotency-Key using 1–128 printable ASCII characters.",
+    "IDEMPOTENCY_CONFLICT": "This idempotency key was used with another payload.",
+    "DUPLICATE_EXTERNAL_CODE": "This external order code already exists.",
+    "INVALID_PRODUCT": "One or more products are unavailable in your catalog.",
+    "AMOUNT_OUT_OF_RANGE": "The order total exceeds the supported VND range.",
+    "SELLER_NOT_ACTIVE": "Activate your seller service before submitting orders.",
+    "PAYMENT_REQUIRED": "Payment is required before accepting new orders."
+  },
   "common": {
     "payloadTooLarge": "The request body exceeds the allowed size.",
     "badRequest": "The request is invalid.",
@@ -27,8 +36,7 @@
     "otpDigits": "OTP code must contain numbers only.",
     "minLength": "The value must be at least {min} characters.",
     "notEmpty": "This field must not be empty.",
-    "array": "The value must be an array.",
-    "boolean": "The value must be a boolean.",
+    "array": "This field must be a list.",
     "lengthBetween": "The value must be between {min} and {max} characters.",
     "enum": "The value must be one of the allowed options.",
     "uuid": "The value must be a valid UUID.",
@@ -37,11 +45,9 @@
     "tenantIdOrSlug": "Tenant identifier must be a valid UUID or slug format (e.g. acme-logistics).",
     "isoDate": "The value must be a valid ISO 8601 date string.",
     "dateRange": "End date must be greater than or equal to start date.",
-    "boolean": "The value must be a boolean.",
     "suspensionReasonInvalid": "Suspension reason must be one of: PAYMENT_DEFAULT, CONTRACT_VIOLATION, ADMIN_REQUEST.",
     "restorationReasonLength": "Restoration reason must be between 10 and 500 characters.",
     "length": "This field must be between $constraint1 and $constraint2 characters long.",
-    "array": "This field must be a list.",
     "positive": "The value must be greater than 0.",
     "arrayMinSize": "The list must contain at least {min} elements.",
     "arrayMaxSize": "The list must contain at most {max} elements.",
@@ -128,13 +134,28 @@
   },
   "warehouse": {
     "notFound": "Warehouse was not found in this workspace.",
-    "codeAlreadyExists": "Warehouse code already exists in this workspace."
+    "codeAlreadyExists": "Warehouse code already exists in this workspace.",
+    "layoutNOT_FOUND": "Warehouse, zone or bin was not found in your current scope.",
+    "layoutSTALE": "Another session changed this zone or bin. Refresh before saving again.",
+    "layoutINVALID": "The bin capacity or generation range is invalid.",
+    "layoutDUPLICATE": "A zone or bin code already exists with different settings.",
+    "layoutIN_USE": "This zone or bin has active bins, stock or open work. Its capacity cannot be reduced below current occupancy.",
+    "operationSTALE": "Warehouse changed. Refresh before editing.",
+    "operationIN_USE": "Stock or open work prevents closure.",
+    "operationINVALID_HOURS": "Cut-off must fall within valid opening hours.",
+    "operationINVALID_INTERVAL": "Downtime end must follow start.",
+    "operationRETRY_CONFLICT": "Retry key already belongs to different downtime data.",
+    "operationINACTIVE": "Downtime requires an active warehouse.",
+    "operationNOT_FOUND": "Warehouse not found in your scope."
   },
   "catalog": {
     "productNotFound": "SKU was not found in this workspace.",
     "productModifiedConcurrently": "SKU was modified by another session. Please refresh to load the latest data.",
     "syncRateLimited": "This workspace sent too many catalog sync requests. Please try again later.",
-    "syncRateLimiterUnavailable": "Catalog sync is temporarily unavailable. Please try again."
+    "syncRateLimiterUnavailable": "Catalog sync is temporarily unavailable. Please try again.",
+    "skuAlreadyExists": "SKU already exists in this seller catalog.",
+    "expiryRequiresLot": "Expiry tracking requires lot tracking.",
+    "deactivationRequired": "Review outstanding work and provide a reason to deactivate this SKU."
   },
   "inventory": {
     "reservationNotFound": "No stock reservation was found for this fulfillment order in this workspace.",

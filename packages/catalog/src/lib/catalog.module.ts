@@ -13,14 +13,12 @@ import { ProductSyncRateLimiter } from './ports/product-sync-rate-limiter.port';
 import { CarrierManagementRepository } from './repositories/carrier-management.repository';
 import { PrismaCarrierCredentialRepository } from './repositories/prisma-carrier-credential.repository';
 import { PrismaProductRepository } from './repositories/prisma-product.repository';
-import { PrismaWarehouseRepository } from './repositories/prisma-warehouse.repository';
 import { ProductRepository } from './repositories/product.repository';
-import { WarehouseRepository } from './repositories/warehouse.repository';
 import { CarrierCredentialService } from './services/carrier-credential.service';
 import { CarrierManagementService } from './services/carrier-management.service';
 import { CarrierPingService } from './services/carrier-ping.service';
 import { CatalogService } from './services/catalog.service';
-import { WarehouseService } from './services/warehouse.service';
+import { WarehouseModule } from './warehouse.module';
 
 /**
  * CatalogModule — public API của package `@smartchain/catalog`.
@@ -31,7 +29,7 @@ import { WarehouseService } from './services/warehouse.service';
  * Tham khảo Package Diagram: Report 4, trang 11.
  */
 @Module({
-  imports: [ConfigModule, DbModule],
+  imports: [ConfigModule, DbModule, WarehouseModule],
   controllers: [],
   providers: [
     CatalogService,
@@ -42,7 +40,6 @@ import { WarehouseService } from './services/warehouse.service';
     CarrierEndpointResolver,
     CarrierPingService,
     CarrierCredentialService,
-    WarehouseService,
     {
       provide: CarrierPingHttpClient,
       useClass: AxiosCarrierPingClient,
@@ -51,7 +48,6 @@ import { WarehouseService } from './services/warehouse.service';
       provide: CarrierCredentialRepository,
       useClass: PrismaCarrierCredentialRepository,
     },
-    { provide: WarehouseRepository, useClass: PrismaWarehouseRepository },
     { provide: ProductRepository, useClass: PrismaProductRepository },
     RedisProductSyncRateLimiter,
     {
@@ -68,7 +64,7 @@ import { WarehouseService } from './services/warehouse.service';
     CarrierCredentialRepository,
     CarrierPingHttpClient,
     CredentialCrypto,
-    WarehouseService,
+    WarehouseModule,
   ],
 })
 export class CatalogModule {}

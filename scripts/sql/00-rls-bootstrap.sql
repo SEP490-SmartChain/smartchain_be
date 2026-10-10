@@ -251,3 +251,34 @@ $$;
 -- Nếu để `false`, giá trị sẽ dính vào connection và rò sang request kế tiếp
 -- dùng lại connection đó từ pool. Đây là lỗi bảo mật rất khó phát hiện.
 -- ============================================================================
+
+-- Only the own-seller aggregate read model; PUBLIC EXECUTE is revoked in its migration.
+DO $$ BEGIN
+ IF to_regprocedure('public.orca_product_outstanding(uuid)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_product_outstanding(uuid) TO app_user;
+ END IF;
+END $$;
+
+-- CI provisions its restricted application role after migrations. Keep PUBLIC revoked.
+DO $$ DECLARE helper text; BEGIN
+ IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='smartchain_app') THEN
+  FOREACH helper IN ARRAY ARRAY['public.orca_product_outstanding(uuid)','public.orca_stock_storage_eligible(uuid)','public.orca_warehouse_outstanding(uuid)','public.orca_manager_assignment(uuid)'] LOOP
+   IF to_regprocedure(helper) IS NOT NULL THEN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO smartchain_app',to_regprocedure(helper));
+   END IF;
+  END LOOP;
+ END IF;
+END $$;
+
+-- Scoped warehouse aggregates and boolean eligibility/assignment helpers; PUBLIC EXECUTE is revoked.
+DO $$ BEGIN
+ IF to_regprocedure('public.orca_stock_storage_eligible(uuid)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_stock_storage_eligible(uuid) TO app_user;
+ END IF;
+ IF to_regprocedure('public.orca_warehouse_outstanding(uuid)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_warehouse_outstanding(uuid) TO app_user;
+ END IF;
+ IF to_regprocedure('public.orca_manager_assignment(uuid)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_manager_assignment(uuid) TO app_user;
+ END IF;
+END $$;

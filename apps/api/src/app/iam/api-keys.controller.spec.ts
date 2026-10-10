@@ -157,7 +157,7 @@ describe('ApiKeysController HTTP contract', () => {
       ],
       [
         'scopes has an unknown scope',
-        { ...validCreate, scopes: ['orders:write'] },
+        { ...validCreate, scopes: ['orders:admin'] },
       ],
       [
         'expiresInDays is not an allowed value',

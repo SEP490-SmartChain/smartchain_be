@@ -19,6 +19,8 @@ function productRow(overrides: Partial<Record<string, unknown>> = {}) {
     lengthCm: new Prisma.Decimal('10.50'),
     widthCm: new Prisma.Decimal('5.25'),
     heightCm: new Prisma.Decimal('3.00'),
+    barcode: '001234',
+    declaredCostVnd: new Prisma.Decimal('99999999999999999999'),
     declaredValue: new Prisma.Decimal('120000.00'),
     isActive: true,
     createdAt,
@@ -167,6 +169,8 @@ describe('PrismaProductRepository.list', () => {
       lengthCm: '10.5',
       widthCm: '5.25',
       heightCm: '3',
+      barcode: '001234',
+      declaredCostVnd: '99999999999999999999',
       declaredValue: '120000',
       isActive: true,
       createdAt,
@@ -183,7 +187,7 @@ describe('PrismaProductRepository.update', () => {
     widthCm: 10,
     heightCm: 8.25,
     declaredValue: 150000,
-    isActive: false,
+    isActive: true,
   };
   const update = { id: productId, expectedUpdatedAt: updatedAt, changes };
 
@@ -196,7 +200,7 @@ describe('PrismaProductRepository.update', () => {
         name: 'Sample Product v2',
         weightG: 750,
         lengthCm: new Prisma.Decimal('20.50'),
-        isActive: false,
+        isActive: true,
         updatedAt: newUpdatedAt,
       }),
     );
@@ -223,7 +227,7 @@ describe('PrismaProductRepository.update', () => {
         sku: 'SKU-001',
         weightG: 750,
         lengthCm: '20.5',
-        isActive: false,
+        isActive: true,
         updatedAt: newUpdatedAt,
       }),
     });
@@ -250,5 +254,16 @@ describe('PrismaProductRepository.update', () => {
     const result = await h.repository.update(tenantId, update);
 
     expect(result).toEqual({ status: 'STALE' });
+  });
+  it('requires controlled deactivation instead of generic PATCH for an active SKU', async () => {
+    const h = harness();
+    h.tx.product.findFirst.mockResolvedValue(productRow());
+    await expect(
+      h.repository.update(tenantId, {
+        ...update,
+        changes: { ...changes, isActive: false },
+      }),
+    ).rejects.toMatchObject({ code: 'CATALOG.DEACTIVATION_REQUIRED' });
+    expect(h.tx.product.updateMany).not.toHaveBeenCalled();
   });
 });

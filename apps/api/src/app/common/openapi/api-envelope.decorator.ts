@@ -60,6 +60,20 @@ export function ApiOkEnvelope(
   );
 }
 
+export function ApiAcceptedEnvelope(
+  model: Type<unknown>,
+  description?: string,
+) {
+  return applyDecorators(
+    ApiExtraModels(model),
+    ApiResponse({
+      status: 202,
+      description,
+      schema: successSchema(model, false),
+    }),
+  );
+}
+
 export function ApiCreatedEnvelope(model: Type<unknown>, description?: string) {
   return applyDecorators(
     ApiExtraModels(model),

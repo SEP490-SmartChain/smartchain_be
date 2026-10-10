@@ -1,5 +1,11 @@
 import { Module } from '@nestjs/common';
 
+import { DbModule } from '@smartchain/db';
+
+import { BillingFacade } from './ports/billing-facade';
+import { OrderIntakeRepository } from './repositories/order-intake.repository';
+import { PrismaOrderIntakeRepository } from './repositories/prisma-order-intake.repository';
+
 import { OrdersService } from './services/orders.service';
 
 /**
@@ -9,9 +15,13 @@ import { OrdersService } from './services/orders.service';
  * package khác nhìn thấy. Mọi thứ còn lại là nội bộ của package.
  */
 @Module({
-  imports: [],
+  imports: [DbModule],
   controllers: [],
-  providers: [OrdersService],
+  providers: [
+    OrdersService,
+    BillingFacade,
+    { provide: OrderIntakeRepository, useClass: PrismaOrderIntakeRepository },
+  ],
   exports: [OrdersService],
 })
 export class OrdersModule {}

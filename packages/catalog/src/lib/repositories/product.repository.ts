@@ -1,13 +1,39 @@
+import type { OrcaDatabaseContext } from '@smartchain/db';
+import type { DeactivateProductDto } from '../dto/deactivate-product.dto';
 import type {
+  ProductOutstandingWork,
+  ProductDeactivationResult,
   ProductListFilter,
   ProductPage,
   ProductSyncItem,
   ProductSyncItemResult,
   ProductUpdate,
   ProductUpdateResult,
+  CreateProductInput,
+  ProductCreateResult,
+  ProductLotConfiguration,
 } from '../domain/product.types';
 
 export abstract class ProductRepository {
+  abstract outstanding(
+    context: OrcaDatabaseContext,
+    id: string,
+  ): Promise<ProductOutstandingWork | null>;
+  abstract deactivate(
+    context: OrcaDatabaseContext,
+    id: string,
+    dto: DeactivateProductDto,
+  ): Promise<ProductDeactivationResult | null>;
+  abstract create(
+    tenantId: string,
+    input: CreateProductInput,
+  ): Promise<ProductCreateResult>;
+  abstract configure(
+    tenantId: string,
+    id: string,
+    expectedUpdatedAt: Date,
+    configuration: ProductLotConfiguration,
+  ): Promise<ProductUpdateResult>;
   abstract list(
     tenantId: string,
     filter: ProductListFilter,

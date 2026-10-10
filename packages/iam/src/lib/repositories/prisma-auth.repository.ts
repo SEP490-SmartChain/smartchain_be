@@ -188,10 +188,6 @@ export class PrismaAuthRepository extends AuthRepository {
       const user = await tx.platformUser.findFirst({
         where: { id: owner.userId, deletedAt: null },
         include: {
-          warehouseAssignments: {
-            where: { revokedAt: null },
-            select: { warehouseId: true },
-          },
           roleGrants: {
             where: { revokedAt: null, role: { deletedAt: null } },
             include: {
@@ -204,6 +200,10 @@ export class PrismaAuthRepository extends AuthRepository {
                 },
               },
             },
+          },
+          warehouseAssignments: {
+            where: { revokedAt: null },
+            select: { warehouseId: true },
           },
         },
       });
@@ -237,9 +237,13 @@ export class PrismaAuthRepository extends AuthRepository {
         avatarUrl: null,
         roles,
         permissions,
-        warehouseIds: user.warehouseAssignments.map(
-          (assignment) => assignment.warehouseId,
-        ),
+        warehouseIds: [
+          ...new Set(
+            user.warehouseAssignments.map(
+              (assignment) => assignment.warehouseId,
+            ),
+          ),
+        ],
       };
     }
     const user = await tx.user.findFirst({

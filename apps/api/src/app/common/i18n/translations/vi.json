@@ -1,4 +1,13 @@
 {
+  "orders": {
+    "INVALID_IDEMPOTENCY_KEY": "Gửi X-Idempotency-Key gồm 1–128 ký tự ASCII có thể in.",
+    "IDEMPOTENCY_CONFLICT": "Idempotency key này đã được dùng với nội dung khác.",
+    "DUPLICATE_EXTERNAL_CODE": "Mã đơn hàng bên ngoài này đã tồn tại.",
+    "INVALID_PRODUCT": "Một hoặc nhiều sản phẩm không khả dụng trong danh mục của bạn.",
+    "AMOUNT_OUT_OF_RANGE": "Tổng tiền đơn hàng vượt giới hạn VND được hỗ trợ.",
+    "SELLER_NOT_ACTIVE": "Kích hoạt dịch vụ seller trước khi gửi đơn hàng.",
+    "PAYMENT_REQUIRED": "Cần thanh toán trước khi tiếp nhận đơn hàng mới."
+  },
   "common": {
     "payloadTooLarge": "Dữ liệu gửi lên vượt quá kích thước cho phép.",
     "badRequest": "Yêu cầu không hợp lệ.",
@@ -16,7 +25,7 @@
   "validation": {
     "failed": "Dữ liệu không hợp lệ.",
     "integer": "Giá trị phải là số nguyên.",
-    "boolean": "Giá trị phải là kiểu đúng/sai (boolean).",
+    "boolean": "Giá trị phải là true hoặc false.",
     "minimum": "Giá trị phải lớn hơn hoặc bằng {min}.",
     "maximum": "Giá trị không được vượt quá {max}.",
     "string": "Giá trị phải là chuỗi.",
@@ -27,8 +36,7 @@
     "otpDigits": "Mã OTP chỉ được chứa chữ số.",
     "minLength": "Giá trị phải có ít nhất {min} ký tự.",
     "notEmpty": "Trường này không được để trống.",
-    "array": "Giá trị phải là một danh sách.",
-    "boolean": "Giá trị phải là boolean.",
+    "array": "Trường này phải là một danh sách.",
     "lengthBetween": "Giá trị phải có độ dài từ {min} đến {max} ký tự.",
     "enum": "Giá trị phải thuộc danh sách các lựa chọn được cho phép.",
     "uuid": "Giá trị phải là định dạng UUID hợp lệ.",
@@ -37,11 +45,9 @@
     "tenantIdOrSlug": "Định danh doanh nghiệp phải là UUID hoặc mã định danh hợp lệ (ví dụ: acme-logistics).",
     "isoDate": "Giá trị phải là chuỗi ngày tháng định dạng ISO 8601 hợp lệ.",
     "dateRange": "Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu.",
-    "boolean": "Giá trị phải là true hoặc false.",
     "suspensionReasonInvalid": "Lý do đình chỉ phải thuộc một trong các giá trị: PAYMENT_DEFAULT, CONTRACT_VIOLATION, ADMIN_REQUEST.",
     "restorationReasonLength": "Lý do phục hồi phải có độ dài từ 10 đến 500 ký tự.",
     "length": "Trường này phải có độ dài từ $constraint1 đến $constraint2 ký tự.",
-    "array": "Trường này phải là một danh sách.",
     "positive": "Giá trị phải lớn hơn 0.",
     "arrayMinSize": "Danh sách phải có ít nhất {min} phần tử.",
     "arrayMaxSize": "Danh sách chỉ được có tối đa {max} phần tử.",
@@ -128,13 +134,28 @@
   },
   "warehouse": {
     "notFound": "Không tìm thấy kho hàng trong workspace này.",
-    "codeAlreadyExists": "Mã kho hàng đã tồn tại trong workspace này."
+    "codeAlreadyExists": "Mã kho hàng đã tồn tại trong workspace này.",
+    "layoutNOT_FOUND": "Không tìm thấy kho, zone hoặc bin trong phạm vi hiện tại.",
+    "layoutSTALE": "Phiên khác đã sửa zone hoặc bin. Tải lại trước khi lưu.",
+    "layoutINVALID": "Sức chứa hoặc phạm vi sinh bin không hợp lệ.",
+    "layoutDUPLICATE": "Mã zone hoặc bin đã tồn tại với cấu hình khác.",
+    "layoutIN_USE": "Zone hoặc bin đang có bin hoạt động, hàng tồn hoặc công việc chưa xong. Không thể giảm sức chứa dưới lượng tồn hiện tại.",
+    "operationSTALE": "Kho đã thay đổi. Tải lại trước khi chỉnh sửa.",
+    "operationIN_USE": "Kho còn tồn hoặc công việc mở nên chưa thể ngừng.",
+    "operationINVALID_HOURS": "Cut-off phải nằm trong giờ hoạt động hợp lệ.",
+    "operationINVALID_INTERVAL": "Kết thúc phải sau bắt đầu tạm ngừng.",
+    "operationRETRY_CONFLICT": "Mã thao tác đã được dùng cho lịch tạm ngừng khác.",
+    "operationINACTIVE": "Chỉ đặt downtime cho kho đang hoạt động.",
+    "operationNOT_FOUND": "Không tìm thấy kho trong phạm vi quyền của bạn."
   },
   "catalog": {
     "productNotFound": "Không tìm thấy SKU trong workspace này.",
     "productModifiedConcurrently": "SKU đã được sửa ở một phiên khác. Vui lòng tải lại để xem dữ liệu mới nhất.",
     "syncRateLimited": "Workspace đã gửi quá nhiều yêu cầu đồng bộ SKU. Vui lòng thử lại sau.",
-    "syncRateLimiterUnavailable": "Tạm thời chưa thể đồng bộ SKU. Vui lòng thử lại."
+    "syncRateLimiterUnavailable": "Tạm thời chưa thể đồng bộ SKU. Vui lòng thử lại.",
+    "skuAlreadyExists": "Mã SKU đã tồn tại trong danh mục của seller.",
+    "expiryRequiresLot": "Theo dõi hạn dùng yêu cầu bật theo dõi lô.",
+    "deactivationRequired": "Kiểm tra tồn kho, đơn hàng đang xử lý và nhập lý do ngừng sử dụng SKU."
   },
   "inventory": {
     "reservationNotFound": "Không tìm thấy reservation nào của đơn con này trong workspace.",

@@ -26,6 +26,7 @@ import {
 import { PASSWORD_RESET_QUEUE } from './domain/password-reset.types';
 import { ApiKeyGuard } from './guards/api-key.guard';
 import { AuthGuard } from './guards/auth.guard';
+import { OrcaActionGuard } from './guards/orca-action.guard';
 import { AuditLogPort } from './ports/audit-log.port';
 import { OtpStore } from './ports/otp-store.port';
 import { PasswordResetQueue } from './ports/password-reset-queue.port';
@@ -83,6 +84,7 @@ import { WorkspaceSettingsService } from './services/workspace-settings.service'
     PasswordHasher,
     PasswordResetCrypto,
     AuthGuard,
+    OrcaActionGuard,
     ApiKeyAuthService,
     ApiKeyManagementService,
     ApiKeyGuard,
@@ -144,6 +146,7 @@ import { WorkspaceSettingsService } from './services/workspace-settings.service'
     PasswordResetConfirmService,
     TenantManagementService,
     AuthGuard,
+    OrcaActionGuard,
     ApiKeyAuthService,
     ApiKeyManagementService,
     ApiKeyGuard,

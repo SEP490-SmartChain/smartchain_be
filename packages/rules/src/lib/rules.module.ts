@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { RulesService } from './services/rules.service';
+import { RuleEngine } from './services/rule-engine.service';
 
 /**
  * RulesModule — public API của package `@smartchain/rules`.
@@ -11,7 +12,7 @@ import { RulesService } from './services/rules.service';
 @Module({
   imports: [],
   controllers: [],
-  providers: [RulesService],
-  exports: [RulesService],
+  providers: [RulesService, RuleEngine],
+  exports: [RulesService, RuleEngine],
 })
 export class RulesModule {}

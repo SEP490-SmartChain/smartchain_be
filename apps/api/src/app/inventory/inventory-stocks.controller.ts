@@ -28,7 +28,12 @@ import {
 } from '../common/openapi/api-envelope.decorator';
 
 class InventoryStockLevelDto implements InventoryStockLevel {
-  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty({
+    format: 'uuid',
+    description:
+      'Lowest stock-position id in the SKU/warehouse group; pagination anchor',
+  })
+  id!: string;
   @ApiProperty({ format: 'uuid' }) productId!: string;
   @ApiProperty() sku!: string;
   @ApiProperty() productName!: string;
@@ -42,10 +47,15 @@ class InventoryStockLevelDto implements InventoryStockLevel {
   })
   onHandQty!: number;
   @ApiProperty({ minimum: 0 }) reservedQty!: number;
-  @ApiProperty({ minimum: 0 }) availableQty!: number;
+  @ApiProperty({
+    minimum: 0,
+    description:
+      'Physical unreserved units across all positions, including blocked or unmapped stock; not an allocation promise',
+  })
+  availableQty!: number;
   @ApiProperty({
     format: 'date-time',
-    description: 'Last time this stock row changed',
+    description: 'Latest update time across the stock positions in this group',
   })
   lastSyncedAt!: Date;
 }
@@ -58,7 +68,8 @@ class InventoryStockSummaryDto implements InventoryStockSummary {
   totalSkus!: number;
   @ApiProperty({
     minimum: 0,
-    description: 'Available units of active SKUs held in ACTIVE warehouses',
+    description:
+      'Unreserved LOT_BIN SELLABLE units in active storage bins/platform warehouses, with eligible lot status and configured outbound shelf life; excludes legacy stock. Allocation also rechecks downtime and capacity.',
   })
   availableUnits!: number;
 }

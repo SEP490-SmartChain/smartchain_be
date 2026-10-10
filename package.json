@@ -13,7 +13,8 @@
     "db:generate": "prisma generate --schema packages/db/prisma/schema.prisma",
     "db:validate": "prisma validate --schema packages/db/prisma/schema.prisma",
     "lint:commit": "node scripts/validate-conventional-title.mjs",
-    "prepare": "husky"
+    "prepare": "husky",
+    "demo:reset": "bash scripts/reset-orca-demo.sh"
   },
   "overrides": {
     "multer": "^2.4.0",
@@ -37,7 +38,7 @@
     "bullmq": "^6.3.4",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
-    "handlebars": "^4.7.9",
+    "handlebars": "^4.7.10",
     "ioredis": "^6.0.0",
     "joi": "^18.2.9",
     "jsonwebtoken": "9.0.3",

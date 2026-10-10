@@ -3,6 +3,12 @@ import type {
   ProductPage,
   ProductSyncItem,
 } from '../domain/product.types';
+import { plainToInstance } from 'class-transformer';
+import {
+  CreateProductDto,
+  ConfigureProductDto,
+} from '../dto/create-product.dto';
+
 import type { UpdateProductDto } from '../dto/update-product.dto';
 import { ProductSyncRateLimiter } from '../ports/product-sync-rate-limiter.port';
 import { ProductRepository } from '../repositories/product.repository';
@@ -42,6 +48,10 @@ function updateDto(
 
 function harness() {
   const repository: jest.Mocked<ProductRepository> = {
+    outstanding: jest.fn(),
+    deactivate: jest.fn(),
+    create: jest.fn(),
+    configure: jest.fn(),
     list: jest.fn(),
     update: jest.fn(),
     syncBatch: jest.fn(),
@@ -192,5 +202,229 @@ describe('CatalogService.syncProducts', () => {
       details: { retryAfter: 23 },
     });
     expect(h.repository.syncBatch).not.toHaveBeenCalled();
+  });
+});
+
+describe('Sprint 3 seller SKU management', () => {
+  const row = {
+    sku: 'NEW-SKU',
+    name: 'New SKU',
+    weightG: 500,
+    lengthCm: 10,
+    widthCm: 5,
+    heightCm: 2,
+    declaredValue: 1000,
+  };
+  const create = (overrides: Record<string, unknown> = {}) =>
+    plainToInstance(CreateProductDto, { ...row, ...overrides });
+  const configure = (overrides: Record<string, unknown> = {}) =>
+    plainToInstance(ConfigureProductDto, {
+      trackLot: true,
+      trackExpiry: true,
+      shelfLifeDays: 90,
+      minInboundShelfLifePct: 50,
+      minOutboundDays: 7,
+      nearExpiryDays: 30,
+      expectedUpdatedAt: product.updatedAt,
+      ...overrides,
+    });
+  it('returns the created SKU with defaults when its code is available [UTC-SKU-01]', async () => {
+    const h = harness();
+    const created = { ...product, sku: row.sku };
+    h.repository.create.mockResolvedValue({
+      status: 'CREATED',
+      product: created,
+    });
+
+    const result = await h.service.createProduct(tenantId, create());
+
+    expect(result).toEqual(created);
+    expect(h.repository.create).toHaveBeenCalledWith(
+      tenantId,
+      expect.objectContaining({
+        sku: row.sku,
+        trackLot: true,
+        trackExpiry: false,
+        shelfLifeDays: null,
+        minInboundShelfLifePct: 50,
+        minOutboundDays: 30,
+        nearExpiryDays: 30,
+      }),
+    );
+  });
+  it('rejects with CATALOG.SKU_ALREADY_EXISTS when an existing code has different data [UTC-SKU-04]', async () => {
+    const h = harness();
+    h.repository.create.mockResolvedValue({ status: 'DUPLICATE', product });
+
+    await expect(
+      h.service.createProduct(tenantId, create()),
+    ).rejects.toMatchObject({
+      code: 'CATALOG.SKU_ALREADY_EXISTS',
+      category: 'CONFLICT',
+    });
+
+    expect(h.repository.update).not.toHaveBeenCalled();
+    expect(h.repository.syncBatch).not.toHaveBeenCalled();
+  });
+  it('rejects expiry without lot tracking before persistence', async () => {
+    const h = harness();
+    await expect(
+      h.service.createProduct(
+        tenantId,
+        create({ trackLot: false, trackExpiry: true }),
+      ),
+    ).rejects.toMatchObject({ code: 'CATALOG.EXPIRY_REQUIRES_LOT' });
+    expect(h.repository.create).not.toHaveBeenCalled();
+  });
+  it('reports duplicate create without overwriting the existing SKU', async () => {
+    const h = harness();
+    h.repository.create.mockResolvedValue({ status: 'UNCHANGED', product });
+    await expect(
+      h.service.createProduct(tenantId, create()),
+    ).rejects.toMatchObject({ code: 'CATALOG.SKU_ALREADY_EXISTS' });
+  });
+  it('validates import rows independently and retains the spreadsheet row numbers', async () => {
+    const h = harness();
+    h.repository.create.mockResolvedValue({ status: 'CREATED', product });
+    const result = await h.service.importProducts(tenantId, [
+      row,
+      { ...row, sku: 'INVALID', weightG: -1 },
+      { ...row, sku: 'INJECT', tenantId: 'other' },
+      null,
+    ]);
+    expect(result).toMatchObject({
+      created: 1,
+      rejected: 3,
+      unchanged: 0,
+      items: [
+        { row: 2, status: 'CREATED' },
+        { row: 3, status: 'INVALID', fields: ['weightG'] },
+        { row: 4, status: 'INVALID', fields: ['tenantId'] },
+        { row: 5, status: 'INVALID' },
+      ],
+    });
+    expect(h.repository.create).toHaveBeenCalledTimes(1);
+    expect(h.repository.create).toHaveBeenCalledWith(
+      tenantId,
+      expect.objectContaining({
+        trackLot: true,
+        trackExpiry: false,
+        nearExpiryDays: 30,
+      }),
+    );
+  });
+  it('rejects every duplicate SKU within the same workbook, including trimmed codes', async () => {
+    const h = harness();
+    expect(
+      await h.service.importProducts(tenantId, [
+        row,
+        { ...row, sku: ' NEW-SKU ' },
+      ]),
+    ).toMatchObject({
+      rejected: 2,
+      items: [{ status: 'DUPLICATE' }, { status: 'DUPLICATE' }],
+    });
+    expect(h.repository.create).not.toHaveBeenCalled();
+  });
+  it('counts exact retries as unchanged and never calls the update path', async () => {
+    const h = harness();
+    h.repository.create.mockResolvedValue({ status: 'UNCHANGED', product });
+    expect(await h.service.importProducts(tenantId, [row])).toMatchObject({
+      created: 0,
+      unchanged: 1,
+      rejected: 0,
+    });
+    expect(h.repository.update).not.toHaveBeenCalled();
+    expect(h.repository.syncBatch).not.toHaveBeenCalled();
+  });
+  it('returns a rejected import row when an existing SKU conflicts [UTC-IMP-05]', async () => {
+    const h = harness();
+    h.repository.create.mockResolvedValue({ status: 'DUPLICATE', product });
+
+    const result = await h.service.importProducts(tenantId, [row]);
+
+    expect(result).toEqual({
+      created: 0,
+      unchanged: 0,
+      rejected: 1,
+      items: [{ row: 2, sku: row.sku, status: 'DUPLICATE', fields: ['sku'] }],
+    });
+    expect(h.repository.update).not.toHaveBeenCalled();
+    expect(h.repository.syncBatch).not.toHaveBeenCalled();
+  });
+  it('returns updated configuration when the concurrency token matches [UTC-CFG-01]', async () => {
+    const h = harness();
+    h.repository.configure.mockResolvedValue({ status: 'UPDATED', product });
+
+    const result = await h.service.configureProduct(
+      tenantId,
+      product.id,
+      configure(),
+    );
+
+    expect(result).toEqual(product);
+    expect(h.repository.configure).toHaveBeenCalledWith(
+      tenantId,
+      product.id,
+      product.updatedAt,
+      {
+        trackLot: true,
+        trackExpiry: true,
+        shelfLifeDays: 90,
+        minInboundShelfLifePct: 50,
+        minOutboundDays: 7,
+        nearExpiryDays: 30,
+      },
+    );
+    expect(h.repository.update).not.toHaveBeenCalled();
+    expect(h.repository.syncBatch).not.toHaveBeenCalled();
+  });
+  it('rejects with CATALOG.PRODUCT_NOT_FOUND when configuration targets another seller SKU [UTC-CFG-02]', async () => {
+    const h = harness();
+    h.repository.configure.mockResolvedValue({ status: 'NOT_FOUND' });
+
+    await expect(
+      h.service.configureProduct(tenantId, product.id, configure()),
+    ).rejects.toMatchObject({
+      code: 'CATALOG.PRODUCT_NOT_FOUND',
+      category: 'NOT_FOUND',
+      details: { id: product.id },
+    });
+  });
+  it('rejects with CATALOG.EXPIRY_REQUIRES_LOT before changing invalid configuration [UTC-CFG-04]', async () => {
+    const h = harness();
+
+    await expect(
+      h.service.configureProduct(
+        tenantId,
+        product.id,
+        configure({ trackLot: false }),
+      ),
+    ).rejects.toMatchObject({ code: 'CATALOG.EXPIRY_REQUIRES_LOT' });
+
+    expect(h.repository.configure).not.toHaveBeenCalled();
+    expect(h.repository.update).not.toHaveBeenCalled();
+  });
+  it('keeps optimistic concurrency and configuration separate from stock', async () => {
+    const h = harness();
+    h.repository.configure.mockResolvedValue({ status: 'STALE' });
+    const dto = plainToInstance(ConfigureProductDto, {
+      trackLot: true,
+      trackExpiry: true,
+      shelfLifeDays: 90,
+      minInboundShelfLifePct: 50,
+      minOutboundDays: 7,
+      nearExpiryDays: 30,
+      expectedUpdatedAt: product.updatedAt,
+    });
+    await expect(
+      h.service.configureProduct(tenantId, product.id, dto),
+    ).rejects.toMatchObject({ code: 'CATALOG.PRODUCT_MODIFIED_CONCURRENTLY' });
+    expect(h.repository.configure).toHaveBeenCalledWith(
+      tenantId,
+      product.id,
+      product.updatedAt,
+      expect.objectContaining({ minOutboundDays: 7, nearExpiryDays: 30 }),
+    );
   });
 });

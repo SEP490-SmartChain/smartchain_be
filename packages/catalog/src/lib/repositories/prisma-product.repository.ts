@@ -1,12 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 
-import { PrismaService } from '@smartchain/db';
+import { PrismaService, type OrcaDatabaseContext } from '@smartchain/db';
 import { ApplicationError } from '@smartchain/shared';
 
 import { diffProductSync } from '../domain/product-sync';
 import type {
   Product,
+  ProductOutstandingWork,
+  ProductDeactivationResult,
   ProductListFilter,
   ProductPage,
   ProductSyncItem,
@@ -14,7 +16,12 @@ import type {
   ProductSyncSnapshot,
   ProductUpdate,
   ProductUpdateResult,
+  CreateProductInput,
+  ProductCreateResult,
+  ProductLotConfiguration,
 } from '../domain/product.types';
+import type { DeactivateProductDto } from '../dto/deactivate-product.dto';
+import { productModifiedConcurrently } from '../domain/product.errors';
 import { ProductRepository } from './product.repository';
 
 type ProductRecord = Prisma.ProductGetPayload<Record<string, never>>;
@@ -68,6 +75,65 @@ export class PrismaProductRepository extends ProductRepository {
     super();
   }
 
+  override async outstanding(
+    context: OrcaDatabaseContext,
+    id: string,
+  ): Promise<ProductOutstandingWork | null> {
+    return this.db.withOrcaActor(context, async (tx) => {
+      const product = await tx.product.findFirst({
+        where: { id, tenantId: context.tenantId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!product) return null;
+      const [work] = await tx.$queryRaw<
+        ProductOutstandingWork[]
+      >`SELECT * FROM orca_product_outstanding(${id}::uuid)`;
+      return work ?? { stockUnits: 0, openOrders: 0 };
+    });
+  }
+
+  override async deactivate(
+    context: OrcaDatabaseContext,
+    id: string,
+    dto: DeactivateProductDto,
+  ): Promise<ProductDeactivationResult | null> {
+    return this.db.withOrcaActor(context, async (tx) => {
+      await tx.$queryRaw`SELECT id FROM products WHERE id=${id}::uuid AND tenant_id=${context.tenantId}::uuid AND deleted_at IS NULL FOR UPDATE`;
+      const product = await tx.product.findFirst({
+        where: { id, tenantId: context.tenantId, deletedAt: null },
+      });
+      if (!product) return null;
+      const [work] = await tx.$queryRaw<
+        ProductOutstandingWork[]
+      >`SELECT * FROM orca_product_outstanding(${id}::uuid)`;
+      const outstanding = work ?? { stockUnits: 0, openOrders: 0 };
+      if (!product.isActive)
+        return { product: this.toProduct(product), outstanding };
+      if (
+        Math.abs(
+          product.updatedAt.getTime() - dto.expectedUpdatedAt.getTime(),
+        ) >= UPDATED_AT_PRECISION_MS
+      )
+        throw productModifiedConcurrently(id);
+      const [time] = await tx.$queryRaw<
+        { now: Date }[]
+      >`SELECT CURRENT_TIMESTAMP AS now`;
+      if (!time) throw new Error('Transaction timestamp unavailable');
+      const record = await tx.product.update({
+        where: { id },
+        data: {
+          isActive: false,
+          deactivationReason: dto.reason,
+          deactivatedByUserId:
+            context.actorScope === 'TENANT' ? context.sellerUserId : null,
+          deactivatedAt: time.now,
+          version: { increment: 1 },
+        },
+      });
+      return { product: this.toProduct(record), outstanding };
+    });
+  }
+
   override async list(
     tenantId: string,
     filter: ProductListFilter,
@@ -109,11 +175,108 @@ export class PrismaProductRepository extends ProductRepository {
     });
   }
 
+  override async create(
+    tenantId: string,
+    input: CreateProductInput,
+  ): Promise<ProductCreateResult> {
+    return this.db.withTenant(tenantId, async (tx) => {
+      const created = await tx.product.createManyAndReturn({
+        data: [
+          {
+            ...this.toCreateInput(tenantId, input),
+            barcode: input.barcode,
+            declaredCostVnd: input.declaredCostVnd,
+            trackLot: input.trackLot,
+            trackExpiry: input.trackExpiry,
+            shelfLifeDays: input.shelfLifeDays,
+            minInboundShelfLifePct: input.minInboundShelfLifePct,
+            minOutboundDays: input.minOutboundDays,
+            nearExpiryDays: input.nearExpiryDays,
+          },
+        ],
+        skipDuplicates: true,
+      });
+      const inserted = created[0];
+      if (inserted)
+        return { status: 'CREATED', product: this.toProduct(inserted) };
+      const existing = await tx.product.findFirst({
+        where: { tenantId, sku: input.sku, deletedAt: null },
+      });
+      if (!existing) throw syncOutcomeMissing(input.sku);
+      const matches =
+        diffProductSync(this.toSnapshot(existing), input) === null &&
+        existing.name === input.name &&
+        existing.weightG === input.weightG &&
+        existing.lengthCm.equals(input.lengthCm) &&
+        existing.widthCm.equals(input.widthCm) &&
+        existing.heightCm.equals(input.heightCm) &&
+        existing.declaredValue.equals(input.declaredValue) &&
+        existing.isActive === (input.isActive ?? true) &&
+        existing.trackLot === input.trackLot &&
+        existing.trackExpiry === input.trackExpiry &&
+        existing.shelfLifeDays === input.shelfLifeDays &&
+        existing.minInboundShelfLifePct.equals(input.minInboundShelfLifePct) &&
+        existing.minOutboundDays === input.minOutboundDays &&
+        existing.nearExpiryDays === input.nearExpiryDays &&
+        existing.barcode === (input.barcode ?? null) &&
+        (existing.declaredCostVnd?.toString() ?? null) ===
+          (input.declaredCostVnd ?? null);
+      return {
+        status: matches ? 'UNCHANGED' : 'DUPLICATE',
+        product: this.toProduct(existing),
+      };
+    });
+  }
+
+  override async configure(
+    tenantId: string,
+    id: string,
+    expectedUpdatedAt: Date,
+    configuration: ProductLotConfiguration,
+  ): Promise<ProductUpdateResult> {
+    return this.db.withTenant(tenantId, async (tx) => {
+      const time = expectedUpdatedAt.getTime();
+      const { count } = await tx.product.updateMany({
+        where: {
+          id,
+          tenantId,
+          deletedAt: null,
+          updatedAt: {
+            gte: new Date(time),
+            lt: new Date(time + UPDATED_AT_PRECISION_MS),
+          },
+        },
+        data: { ...configuration, version: { increment: 1 } },
+      });
+      const product = await tx.product.findFirst({
+        where: { id, tenantId, deletedAt: null },
+      });
+      if (!product) return { status: 'NOT_FOUND' };
+      return count === 0
+        ? { status: 'STALE' }
+        : { status: 'UPDATED', product: this.toProduct(product) };
+    });
+  }
+
   override async update(
     tenantId: string,
     update: ProductUpdate,
   ): Promise<ProductUpdateResult> {
     return this.db.withTenant(tenantId, async (tx) => {
+      if (!update.changes.isActive) {
+        const current = await tx.product.findFirst({
+          where: { id: update.id, tenantId, deletedAt: null },
+          select: { isActive: true },
+        });
+        if (current?.isActive)
+          throw new ApplicationError({
+            category: 'CONFLICT',
+            code: 'CATALOG.DEACTIVATION_REQUIRED',
+            message:
+              'Review outstanding work and provide a reason through the SKU deactivation action.',
+            messageKey: 'catalog.deactivationRequired',
+          });
+      }
       const expectedAt = update.expectedUpdatedAt.getTime();
       const { count } = await tx.product.updateMany({
         where: {
@@ -241,7 +404,15 @@ export class PrismaProductRepository extends ProductRepository {
       widthCm: record.widthCm.toString(),
       heightCm: record.heightCm.toString(),
       declaredValue: record.declaredValue.toString(),
+      barcode: record.barcode,
+      declaredCostVnd: record.declaredCostVnd?.toString() ?? null,
       isActive: record.isActive,
+      trackLot: record.trackLot,
+      trackExpiry: record.trackExpiry,
+      shelfLifeDays: record.shelfLifeDays,
+      minInboundShelfLifePct: record.minInboundShelfLifePct?.toString(),
+      minOutboundDays: record.minOutboundDays,
+      nearExpiryDays: record.nearExpiryDays,
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
     };

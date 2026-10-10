@@ -1,6 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform } from 'class-transformer';
+import { Type, Transform } from 'class-transformer';
 import {
+  ValidateIf,
+  IsDate,
+  IsIn,
   IsEmail,
   IsEnum,
   IsInt,
@@ -23,6 +26,33 @@ import {
 } from '../domain/warehouse.types';
 
 export class CreateWarehouseDto {
+  @ApiProperty({ enum: ['NORTH', 'CENTRAL', 'SOUTH'] })
+  @IsIn(['NORTH', 'CENTRAL', 'SOUTH'])
+  region!: 'NORTH' | 'CENTRAL' | 'SOUTH';
+
+  @ApiPropertyOptional({ enum: ['Asia/Ho_Chi_Minh'] })
+  @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
+  @IsIn(['Asia/Ho_Chi_Minh'])
+  timeZone?: string;
+  @ApiPropertyOptional({ minimum: 0, maximum: 1439 })
+  @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
+  @IsInt()
+  @Min(0)
+  @Max(1439)
+  cutoffMinute?: number;
+  @ApiPropertyOptional({ minimum: 0, maximum: 1439 })
+  @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
+  @IsInt()
+  @Min(0)
+  @Max(1439)
+  operatingStartMinute?: number;
+  @ApiPropertyOptional({ minimum: 1, maximum: 1440 })
+  @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
+  @IsInt()
+  @Min(1)
+  @Max(1440)
+  operatingEndMinute?: number;
+
   @ApiProperty({ maxLength: 50, pattern: '^[A-Z0-9_-]+$' })
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim().toUpperCase() : value,
@@ -148,6 +178,34 @@ export class CreateWarehouseDto {
 }
 
 export class UpdateWarehouseDto {
+  @ApiProperty({ minimum: 1 })
+  @IsInt()
+  @Min(1)
+  expectedVersion!: number;
+
+  @ApiPropertyOptional({ enum: ['Asia/Ho_Chi_Minh'] })
+  @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
+  @IsIn(['Asia/Ho_Chi_Minh'])
+  timeZone?: string;
+  @ApiPropertyOptional({ minimum: 0, maximum: 1439 })
+  @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
+  @IsInt()
+  @Min(0)
+  @Max(1439)
+  cutoffMinute?: number;
+  @ApiPropertyOptional({ minimum: 0, maximum: 1439 })
+  @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
+  @IsInt()
+  @Min(0)
+  @Max(1439)
+  operatingStartMinute?: number;
+  @ApiPropertyOptional({ minimum: 1, maximum: 1440 })
+  @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
+  @IsInt()
+  @Min(1)
+  @Max(1440)
+  operatingEndMinute?: number;
+
   /** SRS Report 3 p.71: 3–150 ký tự */
   @ApiPropertyOptional({ minLength: 3, maxLength: 150 })
   @IsOptional()
@@ -268,6 +326,17 @@ export class UpdateWarehouseDto {
 }
 
 export class SetWarehouseStatusDto {
+  @ApiProperty({ minimum: 1 })
+  @IsInt()
+  @Min(1)
+  expectedVersion!: number;
+  @ApiProperty({ minLength: 3, maxLength: 500 })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @IsString()
+  @Length(3, 500)
+  reason!: string;
   @ApiProperty({ enum: WAREHOUSE_STATUSES })
   @IsEnum(WAREHOUSE_STATUSES, { message: i18nMessage('validation.enum') })
   status!: WarehouseStatus;
@@ -309,3 +378,28 @@ export class WarehouseListQueryDto extends CursorPaginationQueryDto {
 
 /** Re-export for convenience in MinLength usage */
 export { MinLength };
+
+export class ScheduleWarehouseDowntimeDto {
+  @ApiProperty({ format: 'date-time' })
+  @Type(() => Date)
+  @IsDate()
+  startAt!: Date;
+  @ApiProperty({ format: 'date-time' })
+  @Type(() => Date)
+  @IsDate()
+  endAt!: Date;
+  @ApiProperty({ minLength: 3, maxLength: 500 })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @IsString()
+  @Length(3, 500)
+  reason!: string;
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID('4')
+  operationKey!: string;
+  @ApiProperty({ minimum: 1 })
+  @IsInt()
+  @Min(1)
+  expectedVersion!: number;
+}

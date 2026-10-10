@@ -542,14 +542,13 @@ describeIntegration(
     });
 
     describe('summarize', () => {
-      it('counts active SKUs and sums available units of active SKUs in ACTIVE warehouses only', async () => {
-        // 8 (TEE@HN) + 5 (MUG@HN) + 4 (TEE@HCM); loại MUG@DN (kho INACTIVE),
-        // OLD@HCM (SKU ngừng bán), GONE (SKU xoá) và TEE@OLD (kho xoá).
+      it('counts active SKUs but excludes unmapped historical stock from allocation availability', async () => {
+        // Historical quantities remain visible in list, but have no verified lot/bin provenance.
         await expect(
           repository.summarize(tenantAId, rlsCtx(tenantAId)),
         ).resolves.toEqual({
           totalSkus: 2,
-          availableUnits: 17,
+          availableUnits: 0,
         });
       });
 
@@ -558,7 +557,7 @@ describeIntegration(
           repository.summarize(tenantBId, rlsCtx(tenantBId)),
         ).resolves.toEqual({
           totalSkus: 1,
-          availableUnits: 50,
+          availableUnits: 0,
         });
       });
 
