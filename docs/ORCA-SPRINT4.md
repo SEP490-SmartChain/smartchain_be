@@ -125,10 +125,17 @@ Prisma relations are aligned with the already-existing operation-record migratio
 
 ## Verification and branch handoff
 
+SS-1118 platform projection fix depends on SS-1125 (9d1937b). The controller validates
+query warehouse IDs through `orcaDatabaseContext` using only inventory-granted roles.
+A SELECT-only SKU dependency policy covers stock/ledger in the selected warehouse with
+a live assignment; platform readers do not need a seller ID. Restricted DB tests cover
+Manager and Dispatcher, an unassigned Manager/Admin union, revoked assignment, unstocked
+SKU denial and unchanged metadata write denial. Existing tenant write policies are unchanged.
+
 - Full BE gate: `npm run check:local` (19 projects); FE: typecheck, lint, format, 153 tests and build.
-- Combined inventory unit/integration run: 80 passed, one existing warehouse-downtime case skipped
+- Combined inventory unit/integration run: 81 passed, one existing warehouse-downtime case skipped
   because it requires its separate legacy fixture database (`ORCA_DB_TEST_*_URL`). All new Sprint 4
-  cases ran. Inventory coverage: statements 91.39%, branches 78.71%, functions 99.11%, lines 91.30%;
+  cases ran. Inventory coverage: statements 91.42%, branches 79.34%, functions 99.11%, lines 91.33%;
   facade lines 85.55%, branches 82.37%.
 - Migration fresh/upgrade replay and existing SQL RLS/provenance/concurrency checks run only on
   disposable PostgreSQL 16. Application and worker behavior uses restricted logins; owner is fixture setup.
@@ -140,19 +147,19 @@ Prisma relations are aligned with the already-existing operation-record migratio
 Task branches are stacked, not independent cherry-picks. Use the aggregate story branches after
 including their base ORCA dependencies; main does not yet contain that integrated base.
 
-| Task    | BE branch                                                                | FE branch                           |
-| ------- | ------------------------------------------------------------------------ | ----------------------------------- |
-| SS-1115 | `feat/SS-1115-inventory-facade` (aggregate)                              | SS-1118 below                       |
-| SS-1117 | `feat/SS-1117-inventory-movements`                                       | —                                   |
-| SS-1118 | `feat/SS-1118-inventory-detail-api`, `fix/SS-1118-seed-id-compatibility` | `feat/SS-1118-lot-bin-inventory-ui` |
-| SS-1119 | `feat/SS-1119-inventory-facade-contract`                                 | —                                   |
-| SS-1120 | `fix/SS-1120-movement-evidence-locks`                                    | —                                   |
-| SS-1121 | `feat/SS-1121-fefo-reservations` (aggregate)                             | —                                   |
-| SS-1122 | `feat/SS-1122-atomic-fefo`                                               | —                                   |
-| SS-1123 | `feat/SS-1123-reservation-lifecycle`                                     | —                                   |
-| SS-1124 | `test/SS-1124-contention-demo`                                           | —                                   |
-| SS-1125 | `fix/SS-1125-reservation-acceptance`                                     | —                                   |
-| SS-1306 | `feat/SS-1306-inventory-eligibility`                                     | —                                   |
+| Task    | BE branch                                                                                                             | FE branch                           |
+| ------- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| SS-1115 | `feat/SS-1115-inventory-facade` (aggregate)                                                                           | SS-1118 below                       |
+| SS-1117 | `feat/SS-1117-inventory-movements`                                                                                    | —                                   |
+| SS-1118 | `feat/SS-1118-inventory-detail-api`, `fix/SS-1118-seed-id-compatibility`, `fix/SS-1118-platform-inventory-projection` | `feat/SS-1118-lot-bin-inventory-ui` |
+| SS-1119 | `feat/SS-1119-inventory-facade-contract`                                                                              | —                                   |
+| SS-1120 | `fix/SS-1120-movement-evidence-locks`                                                                                 | —                                   |
+| SS-1121 | `feat/SS-1121-fefo-reservations` (aggregate)                                                                          | —                                   |
+| SS-1122 | `feat/SS-1122-atomic-fefo`                                                                                            | —                                   |
+| SS-1123 | `feat/SS-1123-reservation-lifecycle`                                                                                  | —                                   |
+| SS-1124 | `test/SS-1124-contention-demo`                                                                                        | —                                   |
+| SS-1125 | `fix/SS-1125-reservation-acceptance`                                                                                  | —                                   |
+| SS-1306 | `feat/SS-1306-inventory-eligibility`                                                                                  | —                                   |
 
 SS-1116 is excluded. Peer review by another owner remains required before accepting Jira Done.
 P2 owns receipt/QC/putaway orchestration; P4 SS-1179 owns routing/allocation orchestration and the

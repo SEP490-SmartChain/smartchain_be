@@ -9,7 +9,7 @@ import {
 import {
   CurrentUser,
   RequireOrcaAction,
-  buildOrcaContext,
+  orcaDatabaseContext,
   type AuthPrincipal,
 } from '@smartchain/iam';
 import {
@@ -105,7 +105,7 @@ export class InventoryDetailController {
     ]);
     return this.inventory.positions(
       query,
-      buildOrcaContext(actor, 'inventory.read', {
+      orcaDatabaseContext(actor, 'inventory.read', {
         warehouseId: query.warehouseId,
       }),
     );
@@ -133,7 +133,7 @@ export class InventoryDetailController {
     ]);
     return this.inventory.ledger(
       query,
-      buildOrcaContext(actor, 'inventory.read', {
+      orcaDatabaseContext(actor, 'inventory.read', {
         warehouseId: query.warehouseId,
       }),
     );

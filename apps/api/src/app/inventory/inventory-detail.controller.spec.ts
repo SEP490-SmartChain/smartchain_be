@@ -131,6 +131,27 @@ describe('InventoryDetailController HTTP authorization and filters', () => {
       }),
     );
   });
+  it('validates the query warehouse using inventory-granted roles even for a manager/admin union', async () => {
+    iam.authenticate.mockResolvedValue({
+      ...principal,
+      actorScope: 'PLATFORM',
+      tenantId: null,
+      roles: ['WAREHOUSE_MANAGER', 'ORCA_ADMIN'],
+      warehouseIds: [id],
+    });
+    const foreign = '00000000-0000-4000-8000-000000000002';
+    expect((await get(`/positions?warehouseId=${foreign}`)).status).toBe(403);
+    expect((await get(`/ledger?warehouseId=${foreign}`)).status).toBe(403);
+    expect(inventory.positions).not.toHaveBeenCalled();
+    expect(inventory.ledger).not.toHaveBeenCalled();
+    expect((await get(`/positions?warehouseId=${id}`)).status).toBe(200);
+    expect(inventory.positions).toHaveBeenCalledWith(expect.anything(), {
+      actorScope: 'PLATFORM',
+      platformUserId: id,
+      warehouseId: id,
+      action: 'inventory.read',
+    });
+  });
   it.each([
     'tenantId=' + id,
     'limit=101',

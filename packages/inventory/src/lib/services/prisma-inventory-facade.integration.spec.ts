@@ -1436,11 +1436,109 @@ integration(
       expect(
         (
           await detail.positions(query, {
-            ...context,
+            actorScope: 'PLATFORM',
+            platformUserId: managerId,
+            warehouseId,
             action: 'inventory.read',
           })
         ).items,
       ).toHaveLength(2);
+    });
+    it('reads platform lot/ledger without seller context and bounds SKU dependencies to live warehouse assignments', async () => {
+      const f = await fixture();
+      await facade.move(
+        {
+          tenantId,
+          warehouseId,
+          stockId: f.stock.id,
+          toBinId: f.second.id,
+          qty: 1,
+          operationKey: randomUUID(),
+        },
+        context,
+      );
+      const unrelated = await owner.product.create({
+        data: {
+          tenantId,
+          sku: randomUUID(),
+          name: 'Unstocked catalog metadata',
+          weightG: 1,
+          lengthCm: 1,
+          widthCm: 1,
+          heightCm: 1,
+          declaredValue: '1',
+        },
+      });
+      const detail = new InventoryDetailService(app);
+      const query = { limit: 50, warehouseId, search: f.product.sku };
+      const reader: OrcaRlsContext = {
+        actorScope: 'PLATFORM',
+        platformUserId: managerId,
+        warehouseId,
+        action: 'inventory.read',
+      };
+      expect((await detail.positions(query, reader)).items).toEqual([
+        expect.objectContaining({ lotCode: f.lot.lotCode }),
+        expect.objectContaining({ lotCode: f.lot.lotCode }),
+      ]);
+      expect((await detail.ledger(query, reader)).items).toEqual([
+        expect.objectContaining({ lotCode: f.lot.lotCode }),
+        expect.objectContaining({ lotCode: f.lot.lotCode }),
+      ]);
+      expect(
+        await app.withOrcaContext(reader, (tx) =>
+          tx.product.findMany({
+            where: { id: { in: [f.product.id, unrelated.id] } },
+            select: { id: true },
+          }),
+        ),
+      ).toEqual([{ id: f.product.id }]);
+      expect(
+        await app.withOrcaContext(reader, (tx) =>
+          tx.product.updateMany({
+            where: { id: f.product.id },
+            data: { name: 'Forbidden metadata edit' },
+          }),
+        ),
+      ).toEqual({ count: 0 });
+      expect(
+        await app.withOrcaContext(reader, (tx) =>
+          tx.product.deleteMany({ where: { id: f.product.id } }),
+        ),
+      ).toEqual({ count: 0 });
+      const ops = await principals.platformUser('OPS_DISPATCHER');
+      await principals.assignWarehouse(ops, warehouseId);
+      expect(
+        (await detail.ledger(query, { ...reader, platformUserId: ops })).items,
+      ).toHaveLength(2);
+      const union = await principals.platformUser('WAREHOUSE_MANAGER');
+      const adminRole = await owner.role.findUniqueOrThrow({
+        where: { code: 'ORCA_ADMIN' },
+      });
+      await owner.platformUserRole.create({
+        data: { platformUserId: union, roleId: adminRole.id },
+      });
+      // Even a global admin role cannot widen this inventory-specific dependency policy.
+      expect(
+        (await detail.positions(query, { ...reader, platformUserId: union }))
+          .items,
+      ).toEqual([]);
+      await principals.assignWarehouse(union, warehouseId);
+      expect(
+        (await detail.positions(query, { ...reader, platformUserId: union }))
+          .items,
+      ).toHaveLength(2);
+      await owner.platformUserWarehouse.updateMany({
+        where: { platformUserId: union, warehouseId },
+        data: { revokedAt: new Date() },
+      });
+      expect(
+        (await detail.ledger(query, { ...reader, platformUserId: union }))
+          .items,
+      ).toEqual([]);
+      await expect(
+        detail.positions({ ...query, warehouseId: randomUUID() }, reader),
+      ).rejects.toMatchObject({ code: 'INVENTORY.FORBIDDEN' });
     });
   },
 );

@@ -33,6 +33,11 @@ export class InventoryDetailService {
         'WAREHOUSE_REQUIRED',
         'Select an assigned warehouse.',
       );
+    if (
+      context.actorScope === 'PLATFORM' &&
+      context.warehouseId !== query.warehouseId
+    )
+      throw inventoryError('FORBIDDEN', 'Warehouse scope does not match.');
     return context.actorScope === 'TENANT'
       ? Prisma.sql`AND s.tenant_id=${context.tenantId}::uuid`
       : Prisma.empty;
