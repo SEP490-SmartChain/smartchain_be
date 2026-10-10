@@ -7,6 +7,7 @@ import { PrismaService, type OrcaRlsContext } from '@smartchain/db';
 import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
 import { PrismaInventoryFacade } from './prisma-inventory-facade';
 import { InventoryDetailService } from './inventory-detail.service';
+import { InventoryClock } from '../adapters/inventory-clock';
 
 const ownerUrl = process.env['INVENTORY_TEST_OWNER_URL'];
 const appUrl = process.env['INVENTORY_TEST_APP_URL'];
@@ -76,7 +77,7 @@ integration(
         tenantId,
         action: 'inventory.update',
       };
-      facade = new PrismaInventoryFacade(app);
+      facade = new PrismaInventoryFacade(app, new InventoryClock());
     });
 
     afterAll(async () => {
@@ -154,6 +155,123 @@ integration(
       });
       return { product, lot, stock, first, second };
     }
+
+    async function allocation(productId: string, qty: number) {
+      const order = await owner.order.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          externalOrderCode: randomUUID(),
+          sourceChannel: 'SYNTHETIC',
+          recipientName: 'Synthetic',
+          recipientPhone: '0000000000',
+          recipientAddress: 'Synthetic',
+          toProvinceCode: '01',
+          toWardCode: '00001',
+          declaredValue: 0,
+          codAmount: 0,
+          totalAmount: 0,
+          shippingFeePayer: 'SENDER',
+          customerShippingFee: 0,
+          status: 'VALIDATED',
+        },
+      });
+      const original = await owner.orderItem.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          orderId: order.id,
+          productId,
+          qty,
+          unitPrice: 0,
+        },
+      });
+      const parcel = await owner.fulfillmentOrder.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          parentOrderId: order.id,
+          warehouseId,
+          sequenceNo: 1,
+          codAmount: 0,
+          chargeableWeightG: 100,
+          status: 'CREATED',
+        },
+      });
+      const item = await owner.fulfillmentOrderItem.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          fulfillmentOrderId: parcel.id,
+          productId,
+          qty,
+          warehouseId,
+          parentOrderItemId: original.id,
+        },
+      });
+      return {
+        tenantId,
+        warehouseId,
+        operationKey: randomUUID(),
+        fulfillmentOrderId: parcel.id,
+        fulfillmentItemId: item.id,
+        productId,
+        qty,
+      };
+    }
+
+    it('reserves mapped FIFO positions atomically with source references and durable replay', async () => {
+      const f = await fixture(2);
+      const command = await allocation(f.product.id, 2);
+      const result = await facade.reserveFefo(command, context);
+      expect(result).toHaveLength(1);
+      expect(result[0]).toMatchObject({
+        stockId: f.stock.id,
+        lotId: f.lot.id,
+        binId: f.first.id,
+        qty: 2,
+        reservedQty: 2,
+      });
+      expect(await facade.reserveFefo(command, context)).toEqual(result);
+      expect(
+        await owner.inventoryReservation.count({
+          where: { fulfillmentOrderId: command.fulfillmentOrderId },
+        }),
+      ).toBe(1);
+      await expect(
+        facade.reserveFefo({ ...command, operationKey: randomUUID() }, context),
+      ).rejects.toMatchObject({ code: 'INVENTORY.ALREADY_RESERVED' });
+    });
+
+    it('rolls back every line in a caller-owned transaction if another line is short', async () => {
+      const first = await fixture(2);
+      const second = await fixture(1);
+      const a = await allocation(first.product.id, 2);
+      const b = await allocation(second.product.id, 2);
+      await expect(
+        facade.transaction(context, async (tx) => {
+          await facade.reserveFefo(a, context, tx);
+          await facade.reserveFefo(b, context, tx);
+        }),
+      ).rejects.toMatchObject({ code: 'INVENTORY.INSUFFICIENT_STOCK' });
+      expect(
+        (
+          await owner.inventoryStock.findUniqueOrThrow({
+            where: { id: first.stock.id },
+          })
+        ).reservedQty,
+      ).toBe(0);
+      expect(
+        await owner.inventoryReservation.count({
+          where: { fulfillmentOrderId: a.fulfillmentOrderId },
+        }),
+      ).toBe(0);
+      expect(
+        await owner.inventoryOperationRecord.count({
+          where: { tenantId, operationKey: a.operationKey },
+        }),
+      ).toBe(0);
+    });
 
     it('moves once under concurrent retries, preserves quantities and writes two source-linked ledger rows', async () => {
       const f = await fixture();

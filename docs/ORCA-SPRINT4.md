@@ -50,3 +50,16 @@ Platform readers must select an assigned warehouse; sellers derive scope from au
 identity. Both read models allowlist operational fields and support cursor pagination and filters.
 The frontend branch `feat/SS-1118-lot-bin-inventory-ui` (a177ecb) consumes these endpoints.
 Tests cover HTTP roles/validation/envelopes/Swagger and restricted PostgreSQL cross-seller isolation.
+
+## SS-1122 atomic allocation
+
+Dependency: SS-1118 BE (4737fb1). Allocation holds mapped SELLABLE positions only; SKU,
+warehouse, bin and storage zone must be active, and blocked/expired/short shelf-life lots
+are excluded. Outbound eligibility uses the warehouse local date and SKU minimum (default 30 days).
+FEFO ties use first receipt, lot UUID, stock UUID; non-expiry SKUs use FIFO.
+Bins lock in UUID order before ordered stock locks; SKU/lot metadata share locks protect
+eligibility against concurrent changes. The metadata lock policy denies actual metadata writes.
+Lock timeout is 3 seconds. The full line is planned before any counter change, and a caller-owned
+transaction rolls back all lines on shortage. Source allocation, 30-minute reservation, immutable
+RESERVE ledger, durable replay and outbox are atomic. This primitive does not implement P4 routing
+or change order status; P4 must supply validated mapped parcel lines and authorization.

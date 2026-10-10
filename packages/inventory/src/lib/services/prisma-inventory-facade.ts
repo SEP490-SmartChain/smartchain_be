@@ -23,6 +23,8 @@ import {
   StockEffect,
 } from '../domain/inventory-facade.types';
 import { inventoryError } from '../domain/inventory-operation.errors';
+import { planFefo, type FefoCandidate } from '../domain/fefo-plan';
+import { InventoryClock } from '../adapters/inventory-clock';
 import { UnavailableInventoryFacade } from './unavailable-inventory-facade';
 
 function effect(stock: InventoryStock): StockEffect {
@@ -36,16 +38,202 @@ function effect(stock: InventoryStock): StockEffect {
 /** SS-1117 physical effects. Caller owns receipt/QC/putaway/count workflows and authorization. */
 @Injectable()
 export class PrismaInventoryFacade extends InventoryFacade {
-  constructor(protected readonly db: PrismaService) {
+  constructor(
+    protected readonly db: PrismaService,
+    private readonly clock: InventoryClock,
+  ) {
     super();
   }
 
   override async reserveFefo(
-    _command: ReserveFefoCommand,
-    _context: OrcaRlsContext,
-    _tx?: Prisma.TransactionClient,
+    command: ReserveFefoCommand,
+    context: OrcaRlsContext,
+    tx?: Prisma.TransactionClient,
   ): Promise<readonly ReservedLot[]> {
-    return new UnavailableInventoryFacade().reserveFefo();
+    return this.operation(
+      'reserve',
+      command,
+      context,
+      tx,
+      async (client) => {
+        this.quantity(command.qty);
+        // Serialize concurrent attempts for one parcel line, including different operation keys.
+        await client.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${command.tenantId + ':allocation:' + command.fulfillmentItemId}, 0))`;
+        const item = await client.fulfillmentOrderItem.findFirst({
+          where: {
+            id: command.fulfillmentItemId,
+            tenantId: command.tenantId,
+            fulfillmentOrderId: command.fulfillmentOrderId,
+            warehouseId: command.warehouseId,
+            productId: command.productId,
+          },
+          select: {
+            qty: true,
+            parentOrderItemId: true,
+            fulfillmentOrder: { select: { status: true } },
+          },
+        });
+        if (
+          !item?.parentOrderItemId ||
+          item.qty !== command.qty ||
+          item.fulfillmentOrder.status !== 'CREATED'
+        )
+          throw inventoryError(
+            'INVALID_ALLOCATION',
+            'A mapped, unallocated fulfillment line with matching quantity is required.',
+          );
+        const held = await client.inventoryReservation.count({
+          where: {
+            tenantId: command.tenantId,
+            fulfillmentOrderId: command.fulfillmentOrderId,
+            productId: command.productId,
+            status: { in: ['ACTIVE', 'PICK_ASSIGNED', 'CONSUMED'] },
+          },
+        });
+        if (held)
+          throw inventoryError(
+            'ALREADY_RESERVED',
+            'This fulfillment line already has a hold.',
+          );
+        const product = await client.product.findFirst({
+          where: {
+            id: command.productId,
+            tenantId: command.tenantId,
+            isActive: true,
+            deletedAt: null,
+          },
+          select: { trackExpiry: true },
+        });
+        if (!product)
+          throw inventoryError(
+            'INVALID_PRODUCT',
+            'Active seller SKU is required.',
+          );
+        const positions = await client.inventoryStock.findMany({
+          where: {
+            tenantId: command.tenantId,
+            warehouseId: command.warehouseId,
+            productId: command.productId,
+            positionKind: 'LOT_BIN',
+            binId: { not: null },
+          },
+          select: { binId: true },
+        });
+        const ids = positions.flatMap((row) => (row.binId ? [row.binId] : []));
+        if (!ids.length)
+          throw inventoryError(
+            'INSUFFICIENT_STOCK',
+            'No mapped eligible stock.',
+          );
+        // Occupancy triggers also lock bins: all effects use bin -> stock order.
+        const bins = await this.lockBins(client, command.warehouseId, ids);
+        if (!bins.length)
+          throw inventoryError(
+            'INSUFFICIENT_STOCK',
+            'No active storage positions.',
+          );
+        const now = this.clock.now();
+        const candidates = await client.$queryRaw<
+          (FefoCandidate & { trackExpiry: boolean })[]
+        >(Prisma.sql`
+        SELECT s.id,s.lot_id AS "lotId",s.bin_id AS "binId",s.available_qty AS "availableQty",
+          l.expires_on::text AS "expiresOn",l.first_received_at AS "firstReceivedAt",p.track_expiry AS "trackExpiry"
+        FROM inventory_stocks s JOIN product_lots l ON l.id=s.lot_id AND l.tenant_id=s.tenant_id
+        JOIN products p ON p.id=s.product_id AND p.tenant_id=s.tenant_id
+        JOIN warehouses w ON w.id=s.warehouse_id JOIN bin_locations b ON b.id=s.bin_id
+        JOIN warehouse_zones z ON z.id=b.zone_id
+        WHERE s.tenant_id=${command.tenantId}::uuid AND s.warehouse_id=${command.warehouseId}::uuid
+          AND s.product_id=${command.productId}::uuid AND s.bin_id IN (${Prisma.join(bins.map((b) => Prisma.sql`${b.id}::uuid`))})
+          AND s.position_kind='LOT_BIN' AND s.stock_state='SELLABLE' AND s.available_qty>0
+          AND l.status IN ('SELLABLE','NEAR_EXPIRY') AND p.is_active AND p.deleted_at IS NULL
+          AND w.status='ACTIVE' AND w.deleted_at IS NULL AND b.is_active AND z.is_active AND z.zone_type='STORAGE'
+          AND (NOT p.track_expiry OR (l.expires_on IS NOT NULL AND l.expires_on>=(${now}::timestamptz AT TIME ZONE w.time_zone)::date+p.min_outbound_days))
+        ORDER BY CASE WHEN p.track_expiry THEN l.expires_on END ASC NULLS LAST,l.first_received_at,l.id,s.id
+        FOR UPDATE OF s FOR SHARE OF l,p
+      `);
+        const plan = planFefo(
+          candidates,
+          command.qty,
+          candidates[0]?.trackExpiry ?? false,
+        );
+        const expiresAt = new Date(now.getTime() + 30 * 60 * 1000);
+        const result: ReservedLot[] = [];
+        for (const row of plan) {
+          const changed = await client.inventoryStock.updateMany({
+            where: {
+              id: row.id,
+              availableQty: { gte: row.qty },
+              stockState: 'SELLABLE',
+            },
+            data: {
+              reservedQty: { increment: row.qty },
+              version: { increment: 1 },
+            },
+          });
+          if (changed.count !== 1)
+            throw inventoryError(
+              'INSUFFICIENT_STOCK',
+              'Stock changed before the hold.',
+            );
+          const stock = await client.inventoryStock.findUniqueOrThrow({
+            where: { id: row.id },
+          });
+          const allocated = await client.fulfillmentItemLot.create({
+            data: {
+              id: randomUUID(),
+              tenantId: command.tenantId,
+              warehouseId: command.warehouseId,
+              productId: command.productId,
+              fulfillmentItemId: command.fulfillmentItemId,
+              stockId: row.id,
+              lotId: row.lotId,
+              binId: row.binId,
+              allocatedQty: row.qty,
+              pickedQty: 0,
+              returnedQty: 0,
+            },
+          });
+          const reservation = await client.inventoryReservation.create({
+            data: {
+              id: randomUUID(),
+              tenantId: command.tenantId,
+              warehouseId: command.warehouseId,
+              fulfillmentOrderId: command.fulfillmentOrderId,
+              productId: command.productId,
+              stockId: row.id,
+              fulfillmentItemLotId: allocated.id,
+              qty: row.qty,
+              status: 'ACTIVE',
+              expiresAt,
+              operationKey: `${command.operationKey}:${row.id}`,
+            },
+          });
+          await this.ledger(
+            client,
+            command,
+            context,
+            stock,
+            'RESERVE',
+            0,
+            row.qty,
+            'inventory_reservation',
+            reservation.id,
+            row.id,
+          );
+          result.push({
+            ...effect(stock),
+            reservationId: reservation.id,
+            fulfillmentItemLotId: allocated.id,
+            lotId: row.lotId,
+            binId: row.binId,
+            qty: row.qty,
+            expiresAt,
+          });
+        }
+        return result;
+      },
+      this.decodeReserved,
+    );
   }
   override async consume(
     _command: ConsumeStockCommand,
@@ -515,13 +703,14 @@ export class PrismaInventoryFacade extends InventoryFacade {
     });
   }
 
-  protected async operation(
+  protected async operation<T extends StockEffect = StockEffect>(
     kind: string,
     command: InventoryOperation,
     context: OrcaRlsContext,
     tx: Prisma.TransactionClient | undefined,
-    work: (client: Prisma.TransactionClient) => Promise<readonly StockEffect[]>,
-  ): Promise<readonly StockEffect[]> {
+    work: (client: Prisma.TransactionClient) => Promise<readonly T[]>,
+    decode?: (value: Prisma.JsonValue) => T[],
+  ): Promise<readonly T[]> {
     if (
       context.actorScope === 'TENANT' ||
       context.action !== 'inventory.update' ||
@@ -583,7 +772,9 @@ export class PrismaInventoryFacade extends InventoryFacade {
             'IDEMPOTENCY_CONFLICT',
             'Operation key was used with a different payload.',
           );
-        return this.decodeEffects(prior.result);
+        return decode
+          ? decode(prior.result)
+          : (this.decodeEffects(prior.result) as T[]);
       }
       const result = await work(client);
       await client.inventoryOperationRecord.create({
@@ -592,7 +783,7 @@ export class PrismaInventoryFacade extends InventoryFacade {
           warehouseId: command.warehouseId,
           operationKey: command.operationKey,
           requestHash,
-          result: result.map((row) => ({ ...row })),
+          result: JSON.parse(JSON.stringify(result)) as Prisma.InputJsonValue,
         },
       });
       await client.outboxEvent.createMany({
@@ -644,6 +835,40 @@ export class PrismaInventoryFacade extends InventoryFacade {
       };
     });
   }
+
+  private readonly decodeReserved = (
+    value: Prisma.JsonValue,
+  ): ReservedLot[] => {
+    const effects = this.decodeEffects(value);
+    if (!Array.isArray(value))
+      throw inventoryError('INVALID_REPLAY', 'Stored hold is invalid.');
+    return value.map((row, index) => {
+      const base = effects[index];
+      if (
+        !base ||
+        !row ||
+        typeof row !== 'object' ||
+        Array.isArray(row) ||
+        typeof row['reservationId'] !== 'string' ||
+        typeof row['fulfillmentItemLotId'] !== 'string' ||
+        typeof row['lotId'] !== 'string' ||
+        typeof row['binId'] !== 'string' ||
+        typeof row['qty'] !== 'number' ||
+        typeof row['expiresAt'] !== 'string' ||
+        !Number.isFinite(Date.parse(row['expiresAt']))
+      )
+        throw inventoryError('INVALID_REPLAY', 'Stored hold is invalid.');
+      return {
+        ...base,
+        reservationId: row['reservationId'],
+        fulfillmentItemLotId: row['fulfillmentItemLotId'],
+        lotId: row['lotId'],
+        binId: row['binId'],
+        qty: row['qty'],
+        expiresAt: new Date(row['expiresAt']),
+      };
+    });
+  };
 
   protected quantity(qty: number): void {
     if (!Number.isSafeInteger(qty) || qty <= 0)
