@@ -6,6 +6,7 @@ import { PrismaService, type OrcaRlsContext } from '@smartchain/db';
 
 import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
 import { PrismaInventoryFacade } from './prisma-inventory-facade';
+import { InventoryDetailService } from './inventory-detail.service';
 
 const ownerUrl = process.env['INVENTORY_TEST_OWNER_URL'];
 const appUrl = process.env['INVENTORY_TEST_APP_URL'];
@@ -284,6 +285,7 @@ integration(
           isActive: true,
         },
       });
+
       const bin = await owner.binLocation.create({
         data: {
           id: randomUUID(),
@@ -354,6 +356,73 @@ integration(
       await expect(
         facade.receive({ ...command, operationKey: randomUUID() }, context),
       ).rejects.toMatchObject({ code: 'INVENTORY.ALREADY_RECEIVED' });
+    });
+    it('projects lot/bin and ledger without financial/contact data and hides foreign seller balances', async () => {
+      const f = await fixture();
+      const detail = new InventoryDetailService(app);
+      const command = {
+        tenantId,
+        warehouseId,
+        operationKey: randomUUID(),
+        stockId: f.stock.id,
+        toBinId: f.second.id,
+        qty: 1,
+      };
+      await facade.move(command, context);
+      const query = { limit: 50, warehouseId, search: f.product.sku };
+      const seller: OrcaRlsContext = {
+        actorScope: 'TENANT',
+        tenantId,
+        sellerUserId: sellerId,
+        action: 'inventory.read',
+      };
+      const page = await detail.positions(query, seller);
+      expect(page.items).toHaveLength(2);
+      expect(
+        page.items.every(
+          (row) =>
+            row.lotCode === f.lot.lotCode &&
+            row.eligibilityReason === 'ELIGIBLE',
+        ),
+      ).toBe(true);
+      const ledger = await detail.ledger(query, seller);
+      expect(ledger.items).toHaveLength(2);
+      expect(
+        ledger.items.every(
+          (row) => row.refId === f.stock.id && row.actorReference === managerId,
+        ),
+      ).toBe(true);
+      for (const field of ['codAmount', 'email', 'declaredCostVnd'])
+        expect(ledger.items[0]).not.toHaveProperty(field);
+      const other = await owner.tenant.create({
+        data: {
+          id: randomUUID(),
+          name: 'Foreign fixture seller',
+          slug: randomUUID(),
+        },
+      });
+      const foreignActor = await principals.sellerUser(
+        other.id,
+        'SELLER_OWNER',
+      );
+      expect(
+        (
+          await detail.positions(query, {
+            actorScope: 'TENANT',
+            tenantId: other.id,
+            sellerUserId: foreignActor,
+            action: 'inventory.read',
+          })
+        ).items,
+      ).toEqual([]);
+      expect(
+        (
+          await detail.positions(query, {
+            ...context,
+            action: 'inventory.read',
+          })
+        ).items,
+      ).toHaveLength(2);
     });
   },
 );

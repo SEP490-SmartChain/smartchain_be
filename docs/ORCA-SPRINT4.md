@@ -1,6 +1,7 @@
 # Sprint 4 — P3 inventory
 
-Scope: taitvde180532, SS-1115 (SS-1116–1120), SS-1121 (SS-1122–1125), SS-1306.
+Scope: taitvde180532, SS-1115 (SS-1117–1120), SS-1121 (SS-1122–1125), SS-1306.
+SS-1116 Figma is excluded by explicit user request.
 Source: Jira read 08/10/2026; current Report3, UC-45–50, BR-05–11/17–19,
 NFR-07/08. SRS approval status has not been independently verified.
 
@@ -39,3 +40,13 @@ Each operation stores a request hash and immutable replay result. Same key/diffe
 a conflict; balance, source-linked ledger, operation result and outbox commit or roll back together.
 Callers must use `inventory.update`; a supplied transaction is checked against the actor/action.
 Tests run against a disposable PostgreSQL 16 database through restricted `app_user`, not owner.
+
+## SS-1118 lot/bin and immutable ledger
+
+Dependency: SS-1117 (34d378e). GET `/api/v1/inventory/positions` implements UC-46 for
+Seller Owner, Seller Staff and assigned Warehouse Manager. GET `/api/v1/inventory/ledger`
+implements UC-47 for Seller Owner, assigned Ops Dispatcher and Warehouse Manager.
+Platform readers must select an assigned warehouse; sellers derive scope from authenticated
+identity. Both read models allowlist operational fields and support cursor pagination and filters.
+The frontend branch `feat/SS-1118-lot-bin-inventory-ui` (a177ecb) consumes these endpoints.
+Tests cover HTTP roles/validation/envelopes/Swagger and restricted PostgreSQL cross-seller isolation.

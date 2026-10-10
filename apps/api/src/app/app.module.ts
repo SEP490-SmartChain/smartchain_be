@@ -33,6 +33,7 @@ import { StaffAccountsController } from './iam/staff-accounts.controller';
 import { WorkspaceSettingsController } from './iam/workspace-settings.controller';
 import { InventoryReservationsController } from './inventory/inventory-reservations.controller';
 import { InventoryStocksController } from './inventory/inventory-stocks.controller';
+import { InventoryDetailController } from './inventory/inventory-detail.controller';
 import { WarehouseController } from './warehouse/warehouse.controller';
 import { WarehouseLayoutController } from './warehouse/warehouse-layout.controller';
 import { WebhookEndpointController } from './webhooks/webhook-endpoint.controller';
@@ -106,6 +107,7 @@ import { createLoggerParams } from './config/logger.config';
     ProductsController,
     InventoryReservationsController,
     InventoryStocksController,
+    InventoryDetailController,
     ProductSyncController,
     UploadsController,
   ],

@@ -11,6 +11,7 @@ import { PrismaInventoryReservationRepository } from './repositories/prisma-inve
 import { PrismaInventoryStockRepository } from './repositories/prisma-inventory-stock.repository';
 import { InventoryReservationService } from './services/inventory-reservation.service';
 import { InventoryService } from './services/inventory.service';
+import { InventoryDetailService } from './services/inventory-detail.service';
 
 /**
  * InventoryModule — public API của package `@smartchain/inventory`.
@@ -22,6 +23,7 @@ import { InventoryService } from './services/inventory.service';
   imports: [DbModule],
   controllers: [],
   providers: [
+    InventoryDetailService,
     { provide: InventoryFacade, useClass: PrismaInventoryFacade },
     InventoryService,
     InventoryReservationService,
@@ -35,6 +37,11 @@ import { InventoryService } from './services/inventory.service';
       useClass: PrismaInventoryReservationRepository,
     },
   ],
-  exports: [InventoryService, InventoryReservationService, InventoryFacade],
+  exports: [
+    InventoryService,
+    InventoryReservationService,
+    InventoryFacade,
+    InventoryDetailService,
+  ],
 })
 export class InventoryModule {}
