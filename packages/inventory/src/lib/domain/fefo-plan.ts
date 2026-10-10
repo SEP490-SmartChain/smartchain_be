@@ -47,9 +47,21 @@ export function meetsInboundShelfLife(input: {
       'MISSING_EXPIRY',
       'Expiry-controlled receipt needs an expiry date.',
     );
-  const total = input.manufacturedOn
-    ? input.expiresOn.getTime() - input.manufacturedOn.getTime()
-    : (input.shelfLifeDays ?? 0) * 86_400_000;
+  if (
+    input.manufacturedOn &&
+    (input.manufacturedOn.getTime() > Date.parse(input.localDate) ||
+      input.expiresOn <= input.manufacturedOn)
+  )
+    throw inventoryError(
+      'MISSING_EXPIRY',
+      'Manufacturing and expiry dates must be consistent with receiving.',
+    );
+  const total =
+    input.shelfLifeDays !== null
+      ? input.shelfLifeDays * 86_400_000
+      : input.manufacturedOn
+        ? input.expiresOn.getTime() - input.manufacturedOn.getTime()
+        : 0;
   if (total <= 0)
     throw inventoryError(
       'MISSING_EXPIRY',

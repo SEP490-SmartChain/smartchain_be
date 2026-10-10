@@ -99,3 +99,15 @@ boundaries across warehouse midnight, receipt-time ties, near-expiry, quarantine
 The deterministic property case compares the actual production selector against an independent
 individual-unit oracle for 10,000 random orders (SRS NFR-08) and more than 10,000 generated lots
 (Jira SS-1306). Separate real DB tests prove atomicity and the 100-request last-unit invariant.
+
+## SS-1120 movement acceptance and evidence locking
+
+Dependency: SS-1306 and SS-1118 seed-ID compatibility (cfae8cb). Restricted PostgreSQL cases
+cover mixed actual receipt, quarantine below the default 50% inbound boundary, entered expiry,
+missing expiry recheck, physical putaway, approved count, duplicate evidence, stale snapshot and
+count below held quantity. Putaway uses the schema's INBOUND receiving-record provenance plus
+the RECEIVE ledger/source bin, rather than the RELOCATION-only `sourceStockId` field.
+Receipt/task/count evidence permits dependency row locks under inventory action, with triggers
+denying edits through that action; count also share-locks its parent approval. The receipt SQL
+guard accepts directly entered expiry with a configured duration (BR-05) while still rejecting
+accepted quantities below shelf-life eligibility: QC must classify those units as quarantine.

@@ -158,6 +158,304 @@ integration(
       return { product, lot, stock, first, second };
     }
 
+    async function actualReceipt(
+      f: Awaited<ReturnType<typeof fixture>>,
+      acceptedQty = 8,
+      quarantinedQty = 0,
+    ) {
+      const bins = [];
+      for (const zoneType of ['RECEIVING', 'QUARANTINE'] as const) {
+        const zone = await owner.warehouseZone.create({
+          data: {
+            id: randomUUID(),
+            warehouseId,
+            code: randomUUID(),
+            zoneType,
+            isActive: true,
+          },
+        });
+        bins.push(
+          await owner.binLocation.create({
+            data: {
+              id: randomUUID(),
+              warehouseId,
+              zoneId: zone.id,
+              code: randomUUID(),
+              barcode: randomUUID(),
+              maxWeightG: 1000000n,
+              maxVolumeM3: '10',
+              isActive: true,
+            },
+          }),
+        );
+      }
+      const bin = bins[0],
+        quarantine = bins[1];
+      if (!bin || !quarantine) throw new Error('Missing receipt fixture bins');
+      const asn = await owner.inboundShipment.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          warehouseId,
+          asnCode: randomUUID(),
+          status: 'RECEIVING',
+          cartonLabelRefs: [],
+          createdByUserId: sellerId,
+        },
+      });
+      const line = await owner.inboundLine.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          warehouseId,
+          inboundShipmentId: asn.id,
+          productId: f.product.id,
+          declaredQty: 100,
+          lineNo: 1,
+        },
+      });
+      const record = await owner.receivingRecord.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          warehouseId,
+          inboundLineId: line.id,
+          lotId: f.lot.id,
+          receivedQty: acceptedQty + quarantinedQty,
+          acceptedQty,
+          quarantinedQty,
+          rejectedQty: 0,
+          qcState: 'APPROVED',
+          approvedByPlatformUserId: managerId,
+          receivedByPlatformUserId: managerId,
+          receivedAt: new Date('2026-10-10T00:00:00Z'),
+          operationKey: randomUUID(),
+          evidenceKey: 'synthetic-receipt-evidence',
+        },
+      });
+      return { bin, quarantine, record };
+    }
+
+    async function approvedCount(
+      stockId: string,
+      expectedQty: number,
+      observedQty: number,
+      snapshotAt = new Date(),
+    ) {
+      const count = await owner.cycleCount.create({
+        data: {
+          id: randomUUID(),
+          warehouseId,
+          status: 'APPROVED',
+          snapshotAt,
+          movementCutoffRef: 'synthetic-snapshot',
+          assignedToPlatformUserId: managerId,
+          approvedByPlatformUserId: managerId,
+        },
+      });
+      return owner.cycleCountLine.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          warehouseId,
+          cycleCountId: count.id,
+          stockId,
+          expectedQty,
+          observedQty,
+          varianceQty: observedQty - expectedQty,
+          reviewStatus: 'APPROVED',
+          evidenceKey: 'synthetic-count-evidence',
+        },
+      });
+    }
+
+    it('SS-1120 splits actual receipt quarantine and permits sellable stock only after matching physical putaway', async () => {
+      const f = await fixture(1);
+      const receipt = await actualReceipt(f, 6, 2);
+      const received = await facade.receive(
+        {
+          tenantId,
+          warehouseId,
+          operationKey: randomUUID(),
+          receivingRecordId: receipt.record.id,
+          binId: receipt.bin.id,
+          quarantineBinId: receipt.quarantine.id,
+        },
+        context,
+      );
+      expect(received.map((row) => row.onHandQty)).toEqual([6, 2]);
+      const stockId = received[0]?.stockId;
+      if (!stockId) throw new Error('Missing received stock');
+      const move = {
+        tenantId,
+        warehouseId,
+        operationKey: randomUUID(),
+        stockId,
+        toBinId: f.second.id,
+        qty: 6,
+      };
+      await expect(facade.move(move, context)).rejects.toMatchObject({
+        code: 'INVENTORY.PUTAWAY_REQUIRED',
+      });
+      const task = await owner.putawayTask.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          warehouseId,
+          taskKind: 'INBOUND',
+          sourceRefType: 'receiving_record',
+          sourceRefId: receipt.record.id,
+          receivingRecordId: receipt.record.id,
+          lotId: f.lot.id,
+          fromBinId: receipt.bin.id,
+          toBinId: f.second.id,
+          qty: 6,
+          confirmedQty: 6,
+          status: 'COMPLETED',
+          assignedToPlatformUserId: managerId,
+          operationKey: randomUUID(),
+        },
+      });
+      const posted = await facade.move(
+        { ...move, putawayTaskId: task.id },
+        context,
+      );
+      expect(posted.map((row) => row.onHandQty)).toEqual([0, 6]);
+      expect(
+        (
+          await owner.inventoryStock.findFirstOrThrow({
+            where: { binId: f.second.id, lotId: f.lot.id },
+          })
+        ).stockState,
+      ).toBe('SELLABLE');
+      await expect(
+        facade.move(
+          { ...move, putawayTaskId: task.id, operationKey: randomUUID() },
+          context,
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.ALREADY_PUTAWAY' });
+      const ledger = await owner.inventoryTransaction.findMany({
+        where: { refId: task.id },
+      });
+      expect(
+        ledger.map((row) => row.onHandDelta).sort((a, b) => a - b),
+      ).toEqual([-6, 6]);
+    });
+
+    it('SS-1120 quarantines below 50% entered expiry and rejects missing expiry evidence', async () => {
+      const f = await fixture(1);
+      await owner.product.update({
+        where: { id: f.product.id },
+        data: { trackExpiry: true, shelfLifeDays: 100 },
+      });
+      await owner.productLot.update({
+        where: { id: f.lot.id },
+        data: { manufacturedOn: null, expiresOn: new Date('2026-11-28') },
+      });
+      await expect(actualReceipt(f)).rejects.toThrow(
+        /Short shelf-life stock must be quarantined/,
+      );
+      const r = await actualReceipt(f, 0, 8);
+      const command = {
+        tenantId,
+        warehouseId,
+        operationKey: randomUUID(),
+        receivingRecordId: r.record.id,
+        binId: r.quarantine.id,
+      };
+      const result = await facade.receive(command, context);
+      expect(result[0]?.onHandQty).toBe(8);
+      expect(
+        (
+          await owner.inventoryStock.findUniqueOrThrow({
+            where: { id: result[0]?.stockId },
+          })
+        ).stockState,
+      ).toBe('QUARANTINE');
+      const missing = await fixture(1);
+      await owner.product.update({
+        where: { id: missing.product.id },
+        data: { trackExpiry: true, shelfLifeDays: 100 },
+      });
+      await owner.productLot.update({
+        where: { id: missing.lot.id },
+        data: { expiresOn: new Date('2027-01-18') },
+      });
+      const receipt = await actualReceipt(missing);
+      // Defensive recheck after QC if source metadata loses its expiry before recognition.
+      await owner.productLot.update({
+        where: { id: missing.lot.id },
+        data: { expiresOn: null },
+      });
+      await expect(
+        facade.receive(
+          {
+            ...command,
+            operationKey: randomUUID(),
+            receivingRecordId: receipt.record.id,
+            binId: receipt.bin.id,
+          },
+          context,
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.MISSING_EXPIRY' });
+    });
+
+    it('SS-1120 posts approved count once and rejects stale snapshots or balances below holds', async () => {
+      const f = await fixture(10);
+      const line = await approvedCount(f.stock.id, 10, 8);
+      const command = {
+        tenantId,
+        warehouseId,
+        operationKey: randomUUID(),
+        stockId: f.stock.id,
+        cycleCountLineId: line.id,
+      };
+      const result = await facade.adjust(command, context);
+      expect(result[0]).toMatchObject({ onHandQty: 8, reservedQty: 0 });
+      expect(await facade.adjust(command, context)).toEqual(result);
+      await expect(
+        facade.adjust({ ...command, operationKey: randomUUID() }, context),
+      ).rejects.toMatchObject({ code: 'INVENTORY.ALREADY_ADJUSTED' });
+      const held = await fixture(3);
+      await facade.reserveFefo(await allocation(held.product.id, 2), context);
+      const invalid = await approvedCount(held.stock.id, 3, 1);
+      await expect(
+        facade.adjust(
+          {
+            ...command,
+            operationKey: randomUUID(),
+            stockId: held.stock.id,
+            cycleCountLineId: invalid.id,
+          },
+          context,
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.STALE_COUNT' });
+      const stale = await fixture(10);
+      const old = await approvedCount(stale.stock.id, 10, 8, new Date(0));
+      await facade.move(
+        {
+          tenantId,
+          warehouseId,
+          operationKey: randomUUID(),
+          stockId: stale.stock.id,
+          toBinId: stale.second.id,
+          qty: 1,
+        },
+        context,
+      );
+      await expect(
+        facade.adjust(
+          {
+            ...command,
+            operationKey: randomUUID(),
+            stockId: stale.stock.id,
+            cycleCountLineId: old.id,
+          },
+          context,
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.STALE_COUNT' });
+    });
+
     async function allocation(productId: string, qty: number) {
       const order = await owner.order.create({
         data: {

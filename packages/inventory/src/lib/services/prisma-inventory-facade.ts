@@ -748,13 +748,30 @@ export class PrismaInventoryFacade extends InventoryFacade {
             tenantId: command.tenantId,
             warehouseId: command.warehouseId,
             lotId: source.lotId,
+            fromBinId: source.binId,
             toBinId: command.toBinId,
             taskKind: 'INBOUND',
             status: 'COMPLETED',
-            sourceStockId: source.id,
+            sourceStockId: null,
+            receivingRecordId: { not: null },
           },
         });
-        if (!task || task.confirmedQty !== command.qty)
+        if (
+          !task ||
+          task.confirmedQty !== command.qty ||
+          task.sourceRefType !== 'receiving_record' ||
+          task.sourceRefId !== task.receivingRecordId ||
+          !(await client.inventoryTransaction.findFirst({
+            where: {
+              tenantId: command.tenantId,
+              stockId: source.id,
+              type: 'RECEIVE',
+              refType: 'receiving_record',
+              refId: task.receivingRecordId,
+            },
+            select: { id: true },
+          }))
+        )
           throw inventoryError(
             'PUTAWAY_REQUIRED',
             'Confirmed putaway quantity must match this movement.',
@@ -858,7 +875,7 @@ export class PrismaInventoryFacade extends InventoryFacade {
     tx?: Prisma.TransactionClient,
   ): Promise<readonly StockEffect[]> {
     return this.operation('adjust', command, context, tx, async (client) => {
-      await client.$queryRaw`SELECT id FROM cycle_count_lines WHERE id=${command.cycleCountLineId}::uuid AND tenant_id=${command.tenantId}::uuid FOR UPDATE`;
+      await client.$queryRaw`SELECT l.id FROM cycle_count_lines l JOIN cycle_counts c ON c.id=l.cycle_count_id AND c.warehouse_id=l.warehouse_id WHERE l.id=${command.cycleCountLineId}::uuid AND l.tenant_id=${command.tenantId}::uuid FOR SHARE OF c FOR UPDATE OF l`;
       const line = await client.cycleCountLine.findFirst({
         where: {
           id: command.cycleCountLineId,
