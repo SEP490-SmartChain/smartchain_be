@@ -111,3 +111,50 @@ Receipt/task/count evidence permits dependency row locks under inventory action,
 denying edits through that action; count also share-locks its parent approval. The receipt SQL
 guard accepts directly entered expiry with a configured duration (BR-05) while still rejecting
 accepted quantities below shelf-life eligibility: QC must classify those units as quarantine.
+
+## SS-1125 reservation acceptance
+
+Dependency: SS-1120 (718a9e4). Tests exercise the real BullMQ scheduler and processor against
+disposable loopback Redis (`INVENTORY_TEST_REDIS_PORT=16379`) and restricted worker PostgreSQL,
+including rejection of unknown jobs without retry. Assignment/TTL races preserve either the assigned
+hold or one expiry effect; no-op TTL attempts do not persist a replay record that could block a later
+expiry. A held bin proves the 3-second lock timeout returns retryable `INVENTORY.CONTENTION`, rolls
+back every effect, and can retry with the original key. Cancellation, pick evidence and caller-owned
+transaction context have explicit negative cases. Receive and putaway share-lock SKU/lot metadata.
+Prisma relations are aligned with the already-existing operation-record migration foreign keys.
+
+## Verification and branch handoff
+
+- Full BE gate: `npm run check:local` (19 projects); FE: typecheck, lint, format, 153 tests and build.
+- Combined inventory unit/integration run: 80 passed, one existing warehouse-downtime case skipped
+  because it requires its separate legacy fixture database (`ORCA_DB_TEST_*_URL`). All new Sprint 4
+  cases ran. Inventory coverage: statements 91.39%, branches 78.71%, functions 99.11%, lines 91.30%;
+  facade lines 85.55%, branches 82.37%.
+- Migration fresh/upgrade replay and existing SQL RLS/provenance/concurrency checks run only on
+  disposable PostgreSQL 16. Application and worker behavior uses restricted logins; owner is fixture setup.
+- Chrome fpt.edu.vn visual QA uses a loopback-only synthetic authentication harness with the actual
+  controllers, read services, validation, serialization and PostgreSQL RLS. Owner lot/quarantine filtering,
+  Ledger and platform warehouse selection are checked. HTTP tests separately cover all seven real role
+  contracts. This is not production authentication/deployment evidence.
+
+Task branches are stacked, not independent cherry-picks. Use the aggregate story branches after
+including their base ORCA dependencies; main does not yet contain that integrated base.
+
+| Task    | BE branch                                                                | FE branch                           |
+| ------- | ------------------------------------------------------------------------ | ----------------------------------- |
+| SS-1115 | `feat/SS-1115-inventory-facade` (aggregate)                              | SS-1118 below                       |
+| SS-1117 | `feat/SS-1117-inventory-movements`                                       | —                                   |
+| SS-1118 | `feat/SS-1118-inventory-detail-api`, `fix/SS-1118-seed-id-compatibility` | `feat/SS-1118-lot-bin-inventory-ui` |
+| SS-1119 | `feat/SS-1119-inventory-facade-contract`                                 | —                                   |
+| SS-1120 | `fix/SS-1120-movement-evidence-locks`                                    | —                                   |
+| SS-1121 | `feat/SS-1121-fefo-reservations` (aggregate)                             | —                                   |
+| SS-1122 | `feat/SS-1122-atomic-fefo`                                               | —                                   |
+| SS-1123 | `feat/SS-1123-reservation-lifecycle`                                     | —                                   |
+| SS-1124 | `test/SS-1124-contention-demo`                                           | —                                   |
+| SS-1125 | `fix/SS-1125-reservation-acceptance`                                     | —                                   |
+| SS-1306 | `feat/SS-1306-inventory-eligibility`                                     | —                                   |
+
+SS-1116 is excluded. Peer review by another owner remains required before accepting Jira Done.
+P2 owns receipt/QC/putaway orchestration; P4 SS-1179 owns routing/allocation orchestration and the
+later pick/cancel workflows. These branches provide the P3 port/effects and standalone acceptance
+evidence; they do not assert that those external consumers or the full ASN-to-pick flow are complete.

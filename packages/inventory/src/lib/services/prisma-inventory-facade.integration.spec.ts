@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 
 import { PrismaClient } from '@prisma/client';
+import { BullModule, getQueueToken } from '@nestjs/bullmq';
+import { Test, type TestingModule } from '@nestjs/testing';
+import { Queue, QueueEvents } from 'bullmq';
 
 import { PrismaService, type OrcaRlsContext } from '@smartchain/db';
 
@@ -9,6 +12,8 @@ import { PrismaInventoryFacade } from './prisma-inventory-facade';
 import { InventoryDetailService } from './inventory-detail.service';
 import { InventoryClock } from '../adapters/inventory-clock';
 import { ReservationSweepService } from './reservation-sweep.service';
+import { RESERVATION_SWEEP_QUEUE } from './reservation-sweep.service';
+import { InventoryWorkerModule } from '../inventory-worker.module';
 
 const ownerUrl = process.env['INVENTORY_TEST_OWNER_URL'];
 const appUrl = process.env['INVENTORY_TEST_APP_URL'];
@@ -710,6 +715,277 @@ integration(
       } finally {
         await worker.$disconnect();
       }
+    });
+
+    it('SS-1125 runs the actual scheduled BullMQ TTL processor against restricted worker PostgreSQL', async () => {
+      const port = Number(process.env['INVENTORY_TEST_REDIS_PORT']);
+      if (!workerUrl || !Number.isInteger(port) || port !== 16379)
+        throw new Error(
+          'Dedicated INVENTORY_TEST_WORKER_URL and disposable Redis port 16379 are required.',
+        );
+      const f = await fixture(1);
+      const [hold] = await facade.reserveFefo(
+        await allocation(f.product.id, 1),
+        context,
+      );
+      if (!hold) throw new Error('Missing queue fixture');
+      await owner.inventoryReservation.update({
+        where: { id: hold.reservationId },
+        data: { expiresAt: new Date(0) },
+      });
+      const worker = new PrismaService({
+        datasources: { db: { url: workerUrl } },
+      });
+      const connection = { host: '127.0.0.1', port };
+      const prefix = `sprint4-${randomUUID()}`;
+      const events = new QueueEvents(RESERVATION_SWEEP_QUEUE, {
+        connection,
+        prefix,
+      });
+      let module: TestingModule | undefined;
+      try {
+        await events.waitUntilReady();
+        module = await Test.createTestingModule({
+          imports: [
+            BullModule.forRoot({ connection, prefix }),
+            InventoryWorkerModule,
+          ],
+        })
+          .overrideProvider(PrismaService)
+          .useValue(worker)
+          .compile();
+        await module.init();
+        const queue = module.get<Queue>(getQueueToken(RESERVATION_SWEEP_QUEUE));
+        expect(await queue.getJobSchedulers()).toEqual(
+          expect.arrayContaining([expect.objectContaining({ every: 60000 })]),
+        );
+        const job = await queue.add(
+          'sweep',
+          {},
+          { jobId: `acceptance-${randomUUID()}` },
+        );
+        expect(typeof (await job.waitUntilFinished(events, 10000))).toBe(
+          'number',
+        );
+        expect(
+          (
+            await owner.inventoryReservation.findUniqueOrThrow({
+              where: { id: hold.reservationId },
+            })
+          ).status,
+        ).toBe('EXPIRED');
+        expect(
+          (
+            await owner.inventoryStock.findUniqueOrThrow({
+              where: { id: f.stock.id },
+            })
+          ).reservedQty,
+        ).toBe(0);
+        expect(
+          await owner.inventoryTransaction.count({
+            where: { refId: hold.reservationId, type: 'RELEASE' },
+          }),
+        ).toBe(1);
+        const invalid = await queue.add('unknown', {}, { attempts: 3 });
+        await expect(invalid.waitUntilFinished(events, 10000)).rejects.toThrow(
+          'Unknown reservation sweep job',
+        );
+        expect((await queue.getJob(invalid.id ?? ''))?.attemptsMade).toBe(1);
+      } finally {
+        await module?.close();
+        await events.close();
+        const cleanup = new Queue(RESERVATION_SWEEP_QUEUE, {
+          connection,
+          prefix,
+        });
+        await cleanup.obliterate({ force: true });
+        await cleanup.close();
+        await worker.$disconnect();
+      }
+    });
+
+    it('SS-1125 keeps assignment/expiry races consistent and retries a deferred TTL key', async () => {
+      if (!workerUrl) throw new Error('INVENTORY_TEST_WORKER_URL is required.');
+      const worker = new PrismaService({
+        datasources: { db: { url: workerUrl } },
+      });
+      try {
+        const workerFacade = new PrismaInventoryFacade(
+          worker,
+          new InventoryClock(),
+        );
+        for (let index = 0; index < 3; index++) {
+          const f = await fixture(1);
+          const [hold] = await facade.reserveFefo(
+            await allocation(f.product.id, 1),
+            context,
+          );
+          if (!hold) throw new Error('Missing race fixture');
+          const release = {
+            tenantId,
+            warehouseId,
+            reservationId: hold.reservationId,
+            reason: 'EXPIRED' as const,
+            operationKey: `ttl:${hold.reservationId}`,
+          };
+          const scoped = {
+            actorScope: 'SYSTEM' as const,
+            systemJob: 'reservation_sweep',
+            jobId: hold.reservationId,
+            tenantId,
+            action: 'inventory.update' as const,
+          };
+          expect(await workerFacade.release(release, scoped)).toEqual([]);
+          expect(
+            await owner.inventoryOperationRecord.count({
+              where: { tenantId, operationKey: release.operationKey },
+            }),
+          ).toBe(0);
+          await owner.inventoryReservation.update({
+            where: { id: hold.reservationId },
+            data: { expiresAt: new Date(0) },
+          });
+          const [assigned, expired] = await Promise.all([
+            app.withOrcaContext(context, async (tx) => {
+              // P4 must follow the facade's bin -> reservation lock order when assigning a wave.
+              await tx.$queryRaw`SELECT id FROM bin_locations WHERE id=${f.first.id}::uuid FOR UPDATE`;
+              return tx.inventoryReservation.updateMany({
+                where: { id: hold.reservationId, status: 'ACTIVE' },
+                data: {
+                  status: 'PICK_ASSIGNED',
+                  assignedAt: new Date(),
+                  version: { increment: 1 },
+                },
+              });
+            }),
+            workerFacade.release(release, scoped),
+          ]);
+          const current = await owner.inventoryReservation.findUniqueOrThrow({
+            where: { id: hold.reservationId },
+          });
+          const stock = await owner.inventoryStock.findUniqueOrThrow({
+            where: { id: f.stock.id },
+          });
+          if (assigned.count === 1) {
+            expect(current.status).toBe('PICK_ASSIGNED');
+            expect(stock.reservedQty).toBe(1);
+            expect(expired).toEqual([]);
+          } else {
+            expect(current.status).toBe('EXPIRED');
+            expect(stock.reservedQty).toBe(0);
+            expect(expired).toHaveLength(1);
+          }
+          expect(
+            await owner.inventoryTransaction.count({
+              where: { refId: hold.reservationId, type: 'RELEASE' },
+            }),
+          ).toBe(assigned.count === 1 ? 0 : 1);
+        }
+      } finally {
+        await worker.$disconnect();
+      }
+    });
+
+    it('SS-1125 returns a retryable 3-second contention error with zero partial effects', async () => {
+      const f = await fixture(1);
+      const command = await allocation(f.product.id, 1);
+      let unlock: () => void = () => undefined;
+      let ready: () => void = () => undefined;
+      const locked = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      const release = new Promise<void>((resolve) => {
+        unlock = resolve;
+      });
+      const blocker = owner.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT id FROM bin_locations WHERE id=${f.first.id}::uuid FOR UPDATE`;
+          ready();
+          await release;
+        },
+        { timeout: 10000 },
+      );
+      await locked;
+      try {
+        await expect(
+          facade.reserveFefo(command, context),
+        ).rejects.toMatchObject({
+          code: 'INVENTORY.CONTENTION',
+          retryable: true,
+        });
+      } finally {
+        unlock();
+        await blocker;
+      }
+      expect(
+        (
+          await owner.inventoryStock.findUniqueOrThrow({
+            where: { id: f.stock.id },
+          })
+        ).reservedQty,
+      ).toBe(0);
+      expect(
+        await owner.inventoryOperationRecord.count({
+          where: { tenantId, operationKey: command.operationKey },
+        }),
+      ).toBe(0);
+      expect(await facade.reserveFefo(command, context)).toHaveLength(1);
+    });
+
+    it('SS-1125 rejects unconfirmed cancellation, mismatched pick evidence and caller transaction scope', async () => {
+      const f = await fixture(1);
+      const [hold] = await facade.reserveFefo(
+        await allocation(f.product.id, 1),
+        context,
+      );
+      if (!hold) throw new Error('Missing acceptance fixture');
+      await expect(
+        facade.release(
+          {
+            tenantId,
+            warehouseId,
+            reservationId: hold.reservationId,
+            reason: 'CANCEL',
+            operationKey: randomUUID(),
+          },
+          context,
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.CANCELLATION_REQUIRED' });
+      await expect(
+        facade.consume(
+          {
+            tenantId,
+            warehouseId,
+            reservationId: hold.reservationId,
+            pickConfirmationId: randomUUID(),
+            operationKey: randomUUID(),
+          },
+          context,
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.PICK_ASSIGNMENT_REQUIRED' });
+      await expect(
+        facade.transaction(context, (tx) =>
+          facade.move(
+            {
+              tenantId,
+              warehouseId,
+              operationKey: randomUUID(),
+              stockId: f.stock.id,
+              toBinId: f.second.id,
+              qty: 1,
+            },
+            { ...context, tenantId: undefined },
+            tx,
+          ),
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.FORBIDDEN' });
+      expect(
+        (
+          await owner.inventoryStock.findUniqueOrThrow({
+            where: { id: f.stock.id },
+          })
+        ).reservedQty,
+      ).toBe(1);
     });
 
     it('SS-1306 reserves only eligible lots with warehouse-calendar shelf life and received-time ties', async () => {

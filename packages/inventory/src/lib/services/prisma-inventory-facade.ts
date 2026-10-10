@@ -542,12 +542,16 @@ export class PrismaInventoryFacade extends InventoryFacade {
           'ALREADY_RECEIVED',
           'This actual receipt has already been recognized.',
         );
-      const lot = receipt.orcaLot;
-      const product = lot.orcaProduct;
       const bin = await this.lockBins(client, command.warehouseId, [
         command.binId,
         ...(command.quarantineBinId ? [command.quarantineBinId] : []),
       ]);
+      await this.lockLotMetadata(client, command.tenantId, receipt.lotId);
+      const lot = await client.productLot.findUniqueOrThrow({
+        where: { id: receipt.lotId },
+        include: { orcaProduct: true },
+      });
+      const product = lot.orcaProduct;
       const destination = bin.find((row) => row.id === command.binId);
       if (
         !destination ||
@@ -776,6 +780,7 @@ export class PrismaInventoryFacade extends InventoryFacade {
             'PUTAWAY_REQUIRED',
             'Confirmed putaway quantity must match this movement.',
           );
+        await this.lockLotMetadata(client, command.tenantId, source.lotId);
         const lot = await client.productLot.findFirst({
           where: {
             id: source.lotId,
@@ -1057,6 +1062,9 @@ export class PrismaInventoryFacade extends InventoryFacade {
           : (this.decodeEffects(prior.result) as T[]);
       }
       const result = await work(client);
+      // A raced assignment/not-yet-due/terminal hold has no physical effect to journal.
+      // Do not freeze a no-op under the TTL key: it may become due later.
+      if (!result.length) return result;
       await client.inventoryOperationRecord.create({
         data: {
           tenantId: command.tenantId,
@@ -1086,7 +1094,22 @@ export class PrismaInventoryFacade extends InventoryFacade {
       });
       return result;
     };
-    return tx ? run(tx) : this.transaction(context, run);
+    try {
+      return await (tx ? run(tx) : this.transaction(context, run));
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        (error.code === 'P2034' ||
+          error.code === 'P2028' ||
+          (error.code === 'P2010' &&
+            ['55P03', '40P01', '40001'].includes(String(error.meta?.['code']))))
+      )
+        throw inventoryError(
+          'CONTENTION',
+          'Inventory is busy; retry with the same operation key.',
+        );
+      throw error;
+    }
   }
 
   protected decodeEffects(value: Prisma.JsonValue): StockEffect[] {
@@ -1156,6 +1179,14 @@ export class PrismaInventoryFacade extends InventoryFacade {
         'INVALID_QUANTITY',
         'Quantity must be a positive integer.',
       );
+  }
+
+  private async lockLotMetadata(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    lotId: string,
+  ): Promise<void> {
+    await tx.$queryRaw`SELECT l.id FROM product_lots l JOIN products p ON p.id=l.product_id AND p.tenant_id=l.tenant_id WHERE l.id=${lotId}::uuid AND l.tenant_id=${tenantId}::uuid FOR SHARE OF l,p`;
   }
 
   protected async lockBins(

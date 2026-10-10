@@ -6,14 +6,17 @@ export function inventoryError(
 ): ApplicationError {
   return new ApplicationError({
     category:
-      reason === 'WAREHOUSE_REQUIRED'
-        ? 'VALIDATION'
-        : reason === 'FORBIDDEN'
-          ? 'AUTHORIZATION'
-          : reason === 'NOT_FOUND'
-            ? 'NOT_FOUND'
-            : 'CONFLICT',
+      reason === 'CONTENTION'
+        ? 'DEPENDENCY_TIMEOUT'
+        : reason === 'WAREHOUSE_REQUIRED'
+          ? 'VALIDATION'
+          : reason === 'FORBIDDEN'
+            ? 'AUTHORIZATION'
+            : reason === 'NOT_FOUND'
+              ? 'NOT_FOUND'
+              : 'CONFLICT',
     code: `INVENTORY.${reason}`,
     message,
+    retryable: reason === 'CONTENTION',
   });
 }
