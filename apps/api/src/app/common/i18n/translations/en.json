@@ -164,5 +164,12 @@
   "platformStaff": {
     "notFound": "Active platform staff account was not found.",
     "invalidWarehouse": "Choose only active platform warehouses."
+  },
+  "inbound": {
+    "asnNotFound": "ASN was not found.",
+    "asnInvalidState": "The ASN cannot perform this action in its current state or workspace.",
+    "asnVersionConflict": "This ASN changed since you opened it. Reload before trying again.",
+    "asnInvalidLine": "Check the active warehouse, active seller SKUs, quantities and carton count.",
+    "asnDuplicate": "This creation request was already used with different ASN data."
   }
 }
