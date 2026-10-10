@@ -15,12 +15,22 @@ interface DatabaseActionGrant {
   readonly requiresWarehouse?: boolean;
 }
 
-/** UC-18–29,45–46,103,148–150; SQL resource policy remains the final row gate. */
+/** UC-18–29,45–47,103,148–150; SQL resource policy remains the final row gate. */
 const DATABASE_ACTION_GRANTS: Readonly<
   Partial<Record<OrcaDatabaseAction, DatabaseActionGrant>>
 > = {
   'catalog.read': { roles: ['SELLER_OWNER'] },
   'catalog.update': { roles: ['SELLER_OWNER'] },
+  // UC-46 and UC-47 further narrow this union at their respective endpoints.
+  // Query warehouse IDs are validated by the inventory service and SQL policy.
+  'inventory.read': {
+    roles: [
+      'SELLER_OWNER',
+      'SELLER_STAFF',
+      'OPS_DISPATCHER',
+      'WAREHOUSE_MANAGER',
+    ],
+  },
   'warehouse.read': {
     roles: [
       'SELLER_OWNER',
