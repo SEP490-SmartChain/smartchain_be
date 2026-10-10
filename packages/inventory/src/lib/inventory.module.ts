@@ -4,7 +4,7 @@ import { DbModule } from '@smartchain/db';
 
 import { InventoryClock } from './adapters/inventory-clock';
 import { InventoryFacade } from './domain/inventory-facade.types';
-import { UnavailableInventoryFacade } from './services/unavailable-inventory-facade';
+import { PrismaInventoryFacade } from './services/prisma-inventory-facade';
 import { InventoryReservationRepository } from './repositories/inventory-reservation.repository';
 import { InventoryStockRepository } from './repositories/inventory-stock.repository';
 import { PrismaInventoryReservationRepository } from './repositories/prisma-inventory-reservation.repository';
@@ -22,7 +22,7 @@ import { InventoryService } from './services/inventory.service';
   imports: [DbModule],
   controllers: [],
   providers: [
-    { provide: InventoryFacade, useClass: UnavailableInventoryFacade },
+    { provide: InventoryFacade, useClass: PrismaInventoryFacade },
     InventoryService,
     InventoryReservationService,
     InventoryClock,

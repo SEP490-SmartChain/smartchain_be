@@ -1,0 +1,359 @@
+import { randomUUID } from 'node:crypto';
+
+import { PrismaClient } from '@prisma/client';
+
+import { PrismaService, type OrcaRlsContext } from '@smartchain/db';
+
+import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
+import { PrismaInventoryFacade } from './prisma-inventory-facade';
+
+const ownerUrl = process.env['INVENTORY_TEST_OWNER_URL'];
+const appUrl = process.env['INVENTORY_TEST_APP_URL'];
+const integration = ownerUrl && appUrl ? describe : describe.skip;
+
+integration(
+  'InventoryFacade physical effects with restricted PostgreSQL RLS',
+  () => {
+    let owner: PrismaClient;
+    let app: PrismaService;
+    let facade: PrismaInventoryFacade;
+    let principals: IntegrationPrincipals;
+    let tenantId: string;
+    let warehouseId: string;
+    let managerId: string;
+    let sellerId: string;
+    let context: Extract<OrcaRlsContext, { actorScope: 'PLATFORM' }>;
+
+    beforeAll(async () => {
+      for (const value of [ownerUrl, appUrl]) {
+        const url = new URL(value ?? '');
+        if (
+          !url.pathname.endsWith('_test') ||
+          !['127.0.0.1', 'localhost'].includes(url.hostname)
+        )
+          throw new Error(
+            'Only loopback disposable *_test databases are allowed.',
+          );
+      }
+      owner = new PrismaClient({ datasources: { db: { url: ownerUrl } } });
+      app = new PrismaService({ datasources: { db: { url: appUrl } } });
+      const [role] = await app.$queryRaw<
+        { rolsuper: boolean; rolbypassrls: boolean }[]
+      >`SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user`;
+      if (!role || role.rolsuper || role.rolbypassrls)
+        throw new Error('App connection must enforce RLS.');
+      principals = new IntegrationPrincipals(owner);
+      const tenant = await owner.tenant.create({
+        data: {
+          id: randomUUID(),
+          name: 'Synthetic Sprint4',
+          slug: `s4-${randomUUID()}`,
+        },
+      });
+      tenantId = tenant.id;
+      const warehouse = await owner.warehouse.create({
+        data: {
+          id: randomUUID(),
+          code: `S4-${randomUUID()}`,
+          name: 'Synthetic warehouse',
+          address: 'Synthetic address',
+          provinceCode: '01',
+          wardCode: '00001',
+          latitude: 21,
+          longitude: 105,
+          dailyCapacity: 100,
+        },
+      });
+      warehouseId = warehouse.id;
+      managerId = await principals.platformUser('WAREHOUSE_MANAGER');
+      await principals.assignWarehouse(managerId, warehouseId);
+      sellerId = await principals.sellerUser(tenantId, 'SELLER_OWNER');
+      context = {
+        actorScope: 'PLATFORM',
+        platformUserId: managerId,
+        warehouseId,
+        tenantId,
+        action: 'inventory.update',
+      };
+      facade = new PrismaInventoryFacade(app);
+    });
+
+    afterAll(async () => {
+      // Fixtures deliberately remain only in the disposable database, removed with its container.
+      await app?.$disconnect();
+      await owner?.$disconnect();
+    });
+
+    async function fixture(qty = 10) {
+      const product = await owner.product.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          sku: `S4-${randomUUID()}`,
+          name: 'Synthetic product',
+          weightG: 100,
+          lengthCm: 10,
+          widthCm: 10,
+          heightCm: 10,
+          declaredValue: '1000',
+          trackExpiry: false,
+        },
+      });
+      const lot = await owner.productLot.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          productId: product.id,
+          lotCode: `LOT-${randomUUID()}`,
+          status: 'SELLABLE',
+          firstReceivedAt: new Date(),
+        },
+      });
+      const zone = await owner.warehouseZone.create({
+        data: {
+          id: randomUUID(),
+          warehouseId,
+          code: `ZONE-${randomUUID()}`,
+          zoneType: 'STORAGE',
+          isActive: true,
+        },
+      });
+      const bins = [];
+      for (let index = 0; index < 2; index++)
+        bins.push(
+          await owner.binLocation.create({
+            data: {
+              id: randomUUID(),
+              warehouseId,
+              zoneId: zone.id,
+              code: `BIN-${randomUUID()}`,
+              barcode: randomUUID(),
+              maxWeightG: 1000000n,
+              maxVolumeM3: '10',
+              isActive: true,
+            },
+          }),
+        );
+      const first = bins[0];
+      const second = bins[1];
+      if (!first || !second) throw new Error('Missing fixture bins');
+      const stock = await owner.inventoryStock.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          warehouseId,
+          productId: product.id,
+          lotId: lot.id,
+          binId: first.id,
+          stockState: 'SELLABLE',
+          unitWeightG: 100,
+          unitVolumeM3: '0.001',
+          onHandQty: qty,
+        },
+      });
+      return { product, lot, stock, first, second };
+    }
+
+    it('moves once under concurrent retries, preserves quantities and writes two source-linked ledger rows', async () => {
+      const f = await fixture();
+      const command = {
+        tenantId,
+        warehouseId,
+        operationKey: randomUUID(),
+        stockId: f.stock.id,
+        toBinId: f.second.id,
+        qty: 3,
+      };
+      const [first, retry] = await Promise.all([
+        facade.move(command, context),
+        facade.move(command, context),
+      ]);
+      expect(retry).toEqual(first);
+      const stocks = await owner.inventoryStock.findMany({
+        where: { tenantId, productId: f.product.id },
+        orderBy: { onHandQty: 'asc' },
+      });
+      expect(stocks.map((row) => row.onHandQty)).toEqual([3, 7]);
+      const ledger = await owner.inventoryTransaction.findMany({
+        where: { tenantId, productId: f.product.id },
+      });
+      expect(
+        ledger.map((row) => row.onHandDelta).sort((a, b) => a - b),
+      ).toEqual([-3, 3]);
+      expect(
+        ledger.every(
+          (row) =>
+            row.actorPlatformUserId === managerId && row.lotId === f.lot.id,
+        ),
+      ).toBe(true);
+      expect(
+        await owner.inventoryOperationRecord.count({
+          where: { tenantId, operationKey: command.operationKey },
+        }),
+      ).toBe(1);
+      await expect(
+        facade.move({ ...command, qty: 4 }, context),
+      ).rejects.toMatchObject({ code: 'INVENTORY.IDEMPOTENCY_CONFLICT' });
+    });
+
+    it('rolls back destination, ledger and replay record when the source is short', async () => {
+      const f = await fixture(1);
+      const command = {
+        tenantId,
+        warehouseId,
+        operationKey: randomUUID(),
+        stockId: f.stock.id,
+        toBinId: f.second.id,
+        qty: 2,
+      };
+      await expect(facade.move(command, context)).rejects.toMatchObject({
+        code: 'INVENTORY.INSUFFICIENT_STOCK',
+      });
+      expect(
+        await owner.inventoryStock.count({
+          where: { tenantId, productId: f.product.id },
+        }),
+      ).toBe(1);
+      expect(
+        (
+          await owner.inventoryStock.findUniqueOrThrow({
+            where: { id: f.stock.id },
+          })
+        ).onHandQty,
+      ).toBe(1);
+      expect(
+        await owner.inventoryTransaction.count({
+          where: { tenantId, productId: f.product.id },
+        }),
+      ).toBe(0);
+      expect(
+        await owner.inventoryOperationRecord.count({
+          where: { tenantId, operationKey: command.operationKey },
+        }),
+      ).toBe(0);
+    });
+
+    it('denies seller physical mutation and a revoked warehouse assignment', async () => {
+      const f = await fixture();
+      const command = {
+        tenantId,
+        warehouseId,
+        operationKey: randomUUID(),
+        stockId: f.stock.id,
+        toBinId: f.second.id,
+        qty: 1,
+      };
+      await expect(
+        facade.move(command, {
+          actorScope: 'TENANT',
+          sellerUserId: sellerId,
+          tenantId,
+          action: 'inventory.update',
+        }),
+      ).rejects.toMatchObject({ code: 'INVENTORY.FORBIDDEN' });
+      const revoked = await principals.platformUser('WAREHOUSE_MANAGER');
+      await principals.assignWarehouse(revoked, warehouseId);
+      await owner.platformUserWarehouse.updateMany({
+        where: { platformUserId: revoked, warehouseId },
+        data: { revokedAt: new Date() },
+      });
+      await expect(
+        facade.move(command, {
+          ...context,
+          actorScope: 'PLATFORM',
+          platformUserId: revoked,
+        }),
+      ).rejects.toBeDefined();
+      expect(
+        (
+          await owner.inventoryStock.findUniqueOrThrow({
+            where: { id: f.stock.id },
+          })
+        ).onHandQty,
+      ).toBe(10);
+    });
+
+    it('recognizes reviewed actual receipt once, without making receiving stock sellable', async () => {
+      const f = await fixture();
+      const zone = await owner.warehouseZone.create({
+        data: {
+          id: randomUUID(),
+          warehouseId,
+          code: `RECEIVING-${randomUUID()}`,
+          zoneType: 'RECEIVING',
+          isActive: true,
+        },
+      });
+      const bin = await owner.binLocation.create({
+        data: {
+          id: randomUUID(),
+          warehouseId,
+          zoneId: zone.id,
+          code: randomUUID(),
+          barcode: randomUUID(),
+          maxWeightG: 1000000n,
+          maxVolumeM3: '10',
+          isActive: true,
+        },
+      });
+      const asn = await owner.inboundShipment.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          warehouseId,
+          asnCode: randomUUID(),
+          status: 'RECEIVING',
+          cartonLabelRefs: [],
+          createdByUserId: sellerId,
+        },
+      });
+      const line = await owner.inboundLine.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          warehouseId,
+          inboundShipmentId: asn.id,
+          productId: f.product.id,
+          declaredQty: 100,
+          lineNo: 1,
+        },
+      });
+      const record = await owner.receivingRecord.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          warehouseId,
+          inboundLineId: line.id,
+          lotId: f.lot.id,
+          receivedQty: 8,
+          acceptedQty: 8,
+          quarantinedQty: 0,
+          rejectedQty: 0,
+          qcState: 'APPROVED',
+          approvedByPlatformUserId: managerId,
+          receivedByPlatformUserId: managerId,
+          receivedAt: new Date(),
+          operationKey: randomUUID(),
+          evidenceKey: 'synthetic-receipt-evidence',
+        },
+      });
+      const command = {
+        tenantId,
+        warehouseId,
+        operationKey: randomUUID(),
+        receivingRecordId: record.id,
+        binId: bin.id,
+      };
+      const first = await facade.receive(command, context);
+      expect(first[0]?.onHandQty).toBe(8);
+      expect(await facade.receive(command, context)).toEqual(first);
+      const received = await owner.inventoryStock.findFirstOrThrow({
+        where: { tenantId, binId: bin.id, productId: f.product.id },
+      });
+      expect(received.stockState).toBe('RECEIVING');
+      await expect(
+        facade.receive({ ...command, operationKey: randomUUID() }, context),
+      ).rejects.toMatchObject({ code: 'INVENTORY.ALREADY_RECEIVED' });
+    });
+  },
+);

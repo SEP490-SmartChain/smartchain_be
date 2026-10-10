@@ -11,6 +11,7 @@ export interface InventoryOperation {
 export interface ReceiveStockCommand extends InventoryOperation {
   readonly receivingRecordId: string;
   readonly binId: string;
+  readonly quarantineBinId?: string;
 }
 export interface MoveStockCommand extends InventoryOperation {
   readonly stockId: string;

@@ -25,3 +25,17 @@ so all previous holds roll back. Context on a supplied transaction must match it
 Branches are stacked on the integrated ORCA code, because main still lacks required
 schema/auth dependencies. Each task branch records its dependency; do not merge a child
 without its parent. Production migrations are outside this local implementation request.
+
+## SS-1117 movement implementation
+
+Dependency: `feat/SS-1119-inventory-facade-contract` (fdff18b), integrated ORCA base 0311892.
+`receive` uses reviewed actual quantities, keeps receiving stock non-sellable, and requires a
+separate quarantine bin for mixed receipts. Inbound shelf life uses the warehouse local date.
+`move` only transfers unreserved units within one warehouse; sellable putaway requires a completed
+physical task and cannot post that evidence twice. `adjust` requires approved count evidence,
+the unchanged snapshot and an observed balance at least as large as existing holds.
+
+Each operation stores a request hash and immutable replay result. Same key/different payload is
+a conflict; balance, source-linked ledger, operation result and outbox commit or roll back together.
+Callers must use `inventory.update`; a supplied transaction is checked against the actor/action.
+Tests run against a disposable PostgreSQL 16 database through restricted `app_user`, not owner.
