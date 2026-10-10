@@ -3,8 +3,10 @@
 Nx tags: `type:feature`, `scope:inventory`
 
 Tồn kho theo baseline ORCA: vị trí tồn đích là seller × SKU × lot × bin, trong kho do platform sở hữu.
-Package hiện mới có **read model** tồn theo SKU × kho cho seller và đường nhả reservation legacy (đang
-đóng). Chưa có ASN/QC/putaway, FEFO/FIFO, allocation, pick/pack hay sổ cái khi pick; các mô tả cũ của
+Sprint 4 bổ sung `InventoryFacade` nhận actual receipt/QC, putaway/move và count evidence, giữ FEFO/FIFO,
+consume khi xác nhận pick, nhả phần chưa pick và job TTL `q.reservation.sweep`. API lot/bin và ledger
+đã nối với FE SS-1118. Facade không sở hữu ASN/QC/putaway/pick workflow hoặc routing/cancel của P2/P4;
+consumer phải cung cấp evidence và authorization hợp lệ. Các mô tả cũ của
 SmartChain về đồng bộ tồn từ ERP, giữ chỗ pessimistic lock và cập nhật sổ cái khi giao thành công
 **không còn là baseline** (ORCA trừ tồn khi pick được xác nhận, không đợi giao hàng — BR-19/32). Đọc
 `docs/ORCA-DB-IMPLEMENTATION-HANDOFF.md` §4–§5 trước khi sửa persistence/authorization.
@@ -38,8 +40,8 @@ gốc repo (`@nx/enforce-module-boundaries`). Import sai chiều sẽ làm ESLin
 D8 v3 chưa có action được phê duyệt cho xem/nhả reservation, và nhả hàng là thay đổi tồn kho vật lý mà
 RLS không cho seller ghi. Giữ route ở trạng thái fail closed; không mở role chỉ để route chạy, và mô tả
 PR/UI không được coi đây là chức năng đã hoàn tất. UC-50 (huỷ đơn: kiểm trạng thái, đơn con,
-carrier uncertainty, putback vật lý) và UC-49 (job hết hạn 30 phút) chưa được triển khai và không
-đồng nghĩa với endpoint nhả tự do này.
+carrier uncertainty, putback vật lý) thuộc P4. UC-49 được thực hiện qua facade và worker Sprint 4,
+không đồng nghĩa với endpoint nhả tự do này.
 
 Hành vi của repository (đã kiểm thử với PostgreSQL thật):
 

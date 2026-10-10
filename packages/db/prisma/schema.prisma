@@ -542,6 +542,7 @@ enum AISuggestionStatus {
 }
 
 model Tenant {
+  inventoryOperationRecords InventoryOperationRecord[] @relation("InventoryOperationTenant")
   orcaInboundReceipts      InboundReceipt[]              @relation("OrcaInboundReceiptTenant")
   orcaInboundDiscrepancies InboundDiscrepancy[]          @relation("OrcaInboundDiscrepancyTenant")
   id                       String                        @id @default(uuid()) @db.Uuid
@@ -1073,6 +1074,7 @@ model IntegrationConnection {
 }
 
 model Warehouse {
+  inventoryOperationRecords InventoryOperationRecord[] @relation("InventoryOperationWarehouse")
   region String @default("SOUTH")
   operatingStartMinute Int @default(480) @map("operating_start_minute")
   operatingEndMinute Int @default(1080) @map("operating_end_minute")
@@ -1466,6 +1468,22 @@ model InventoryStock {
   @@unique([tenantId, productId, lotId, binId])
   @@index([tenantId, productId, availableQty])
   @@map("inventory_stocks")
+}
+
+/// SS-1117: durable, immutable replay result for a physical inventory operation.
+model InventoryOperationRecord {
+  tenant Tenant @relation("InventoryOperationTenant", fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  warehouse Warehouse @relation("InventoryOperationWarehouse", fields: [warehouseId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  warehouseId String @map("warehouse_id") @db.Uuid
+  operationKey String @map("operation_key")
+  requestHash String @map("request_hash")
+  result Json @db.JsonB
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  @@unique([tenantId, operationKey])
+  @@index([warehouseId, createdAt])
+  @@map("inventory_operation_records")
 }
 
 model InventoryReservation {

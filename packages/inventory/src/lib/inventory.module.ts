@@ -3,12 +3,15 @@ import { Module } from '@nestjs/common';
 import { DbModule } from '@smartchain/db';
 
 import { InventoryClock } from './adapters/inventory-clock';
+import { InventoryFacade } from './domain/inventory-facade.types';
+import { PrismaInventoryFacade } from './services/prisma-inventory-facade';
 import { InventoryReservationRepository } from './repositories/inventory-reservation.repository';
 import { InventoryStockRepository } from './repositories/inventory-stock.repository';
 import { PrismaInventoryReservationRepository } from './repositories/prisma-inventory-reservation.repository';
 import { PrismaInventoryStockRepository } from './repositories/prisma-inventory-stock.repository';
 import { InventoryReservationService } from './services/inventory-reservation.service';
 import { InventoryService } from './services/inventory.service';
+import { InventoryDetailService } from './services/inventory-detail.service';
 
 /**
  * InventoryModule — public API của package `@smartchain/inventory`.
@@ -20,6 +23,8 @@ import { InventoryService } from './services/inventory.service';
   imports: [DbModule],
   controllers: [],
   providers: [
+    InventoryDetailService,
+    { provide: InventoryFacade, useClass: PrismaInventoryFacade },
     InventoryService,
     InventoryReservationService,
     InventoryClock,
@@ -32,6 +37,11 @@ import { InventoryService } from './services/inventory.service';
       useClass: PrismaInventoryReservationRepository,
     },
   ],
-  exports: [InventoryService, InventoryReservationService],
+  exports: [
+    InventoryService,
+    InventoryReservationService,
+    InventoryFacade,
+    InventoryDetailService,
+  ],
 })
 export class InventoryModule {}
