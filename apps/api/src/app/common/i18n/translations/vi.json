@@ -160,5 +160,9 @@
   "inventory": {
     "reservationNotFound": "Không tìm thấy reservation nào của đơn con này trong workspace.",
     "reservationNotActive": "Reservation đã hết hạn hoặc đã được chuyển đổi."
+  },
+  "platformStaff": {
+    "notFound": "Không tìm thấy tài khoản nhân viên ORCA đang hoạt động.",
+    "invalidWarehouse": "Chỉ chọn kho ORCA đang hoạt động."
   }
 }

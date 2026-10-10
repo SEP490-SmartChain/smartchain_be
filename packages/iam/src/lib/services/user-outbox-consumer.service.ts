@@ -21,7 +21,7 @@ export interface OutboxProcessingSummary {
 
 interface ClaimedOutboxEvent {
   readonly id: string;
-  readonly tenantId: string;
+  readonly tenantId: string | null;
   readonly aggregateType: string;
   readonly aggregateId: string;
   readonly type: string;
@@ -110,7 +110,7 @@ export class UserOutboxConsumerService
         const claimed = await tx.$queryRaw<
           Array<{
             id: string;
-            tenant_id: string;
+            tenant_id: string | null;
             aggregate_type: string;
             aggregate_id: string;
             type: string;
@@ -121,8 +121,7 @@ export class UserOutboxConsumerService
         WITH pending_candidates AS (
           SELECT id
           FROM outbox_events
-          WHERE aggregate_type = 'user'
-            AND type IN ('user.staff_invited', 'user.account_locked', 'user.account_unlocked', 'user.profile_updated')
+          WHERE ((aggregate_type = 'user' AND type IN ('user.staff_invited', 'user.account_locked', 'user.account_unlocked', 'user.profile_updated')) OR (aggregate_type = 'platform_user' AND type = 'platform_user.warehouses_assigned' AND owner_scope = 'PLATFORM' AND tenant_id IS NULL))
             AND status = 'PENDING'
             AND available_at <= NOW()
           ORDER BY created_at ASC
@@ -160,7 +159,54 @@ export class UserOutboxConsumerService
       try {
         const payload = (event.payload ?? {}) as Record<string, unknown>;
 
-        if (event.type === 'user.staff_invited') {
+        if (event.type === 'platform_user.warehouses_assigned') {
+          const before = payload['before'] as
+            | Record<string, unknown>
+            | undefined;
+          const after = payload['after'] as Record<string, unknown> | undefined;
+          const ids = (value: unknown): value is string[] =>
+            Array.isArray(value) &&
+            value.length <= 100 &&
+            value.every(
+              (id) =>
+                typeof id === 'string' &&
+                /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+                  id,
+                ),
+            );
+          if (
+            event.tenantId !== null ||
+            event.aggregateType !== 'platform_user' ||
+            payload['version'] !== 1 ||
+            typeof payload['actorUserId'] !== 'string' ||
+            payload['targetUserId'] !== event.aggregateId ||
+            !ids(before?.['warehouseIds']) ||
+            !ids(after?.['warehouseIds']) ||
+            typeof payload['updatedAt'] !== 'string' ||
+            !Number.isFinite(Date.parse(payload['updatedAt']))
+          )
+            throw new InvalidUserOutboxEventError(
+              'Invalid platform warehouse assignment event',
+            );
+          await this.auditLog.record({
+            tenantId: null,
+            ownerScope: 'PLATFORM',
+            userId: payload['actorUserId'],
+            entityType: 'platform_user',
+            entityId: event.aggregateId,
+            action: 'IAM_STAFF_WAREHOUSES_ASSIGNED',
+            before: { warehouseIds: before['warehouseIds'] },
+            after: {
+              warehouseIds: after['warehouseIds'],
+              updatedAt: payload['updatedAt'],
+            },
+            outboxEventId: event.id,
+          });
+        } else if (event.tenantId === null) {
+          throw new InvalidUserOutboxEventError(
+            'Tenant event requires a seller owner',
+          );
+        } else if (event.type === 'user.staff_invited') {
           // Enqueue email job — payload contains IDs only, no secrets (see convention §4.2)
           await this.invitationQueue.enqueue({
             version: 1,
@@ -250,7 +296,10 @@ export class UserOutboxConsumerService
               },
             });
           },
-          { tenantId: event.tenantId, jobId: event.id },
+          {
+            ...(event.tenantId ? { tenantId: event.tenantId } : {}),
+            jobId: event.id,
+          },
         );
         succeeded++;
       } catch (err) {
@@ -294,7 +343,10 @@ export class UserOutboxConsumerService
               },
             });
           },
-          { tenantId: event.tenantId, jobId: event.id },
+          {
+            ...(event.tenantId ? { tenantId: event.tenantId } : {}),
+            jobId: event.id,
+          },
         );
       }
     }

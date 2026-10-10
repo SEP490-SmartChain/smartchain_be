@@ -34,7 +34,17 @@ describe('UserOutboxConsumerService profile updates', () => {
     attempts: 0,
   };
 
-  function harness(row = claimedRow) {
+  function harness(
+    row: {
+      id: string;
+      tenant_id: string | null;
+      aggregate_type: string;
+      aggregate_id: string;
+      type: string;
+      payload: unknown;
+      attempts: number;
+    } = claimedRow,
+  ) {
     const tx = {
       $queryRaw: jest.fn(async (strings: TemplateStringsArray) =>
         strings[0]?.includes('pending_candidates') ? [row] : [],
@@ -173,5 +183,40 @@ describe('UserOutboxConsumerService profile updates', () => {
         availableAt: expect.any(Date),
       },
     });
+  });
+  it('records platform assignment audit without a fake seller', async () => {
+    const warehouseId = '00000000-0000-4000-8000-000000000001';
+    const h = harness({
+      ...claimedRow,
+      tenant_id: null,
+      aggregate_type: 'platform_user',
+      aggregate_id: 'platform-1',
+      type: 'platform_user.warehouses_assigned',
+      payload: {
+        version: 1,
+        actorUserId: 'admin-1',
+        targetUserId: 'platform-1',
+        before: { warehouseIds: [] },
+        after: { warehouseIds: [warehouseId] },
+        updatedAt: payload.updatedAt,
+      },
+    });
+    await expect(h.service.processPendingEvents()).resolves.toEqual({
+      processed: 1,
+      succeeded: 1,
+      failed: 0,
+    });
+    expect(h.auditLog.record).toHaveBeenCalledWith({
+      tenantId: null,
+      ownerScope: 'PLATFORM',
+      userId: 'admin-1',
+      entityType: 'platform_user',
+      entityId: 'platform-1',
+      action: 'IAM_STAFF_WAREHOUSES_ASSIGNED',
+      before: { warehouseIds: [] },
+      after: { warehouseIds: [warehouseId], updatedAt: payload.updatedAt },
+      outboxEventId: claimedRow.id,
+    });
+    expect(h.invitationQueue.enqueue).not.toHaveBeenCalled();
   });
 });

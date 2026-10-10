@@ -1,3 +1,5 @@
+import { PlatformStaffRepository } from './repositories/platform-staff.repository';
+import { PlatformStaffService } from './services/platform-staff.service';
 import { EmailService } from './services/email.service';
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
@@ -69,6 +71,8 @@ import { WorkspaceSettingsService } from './services/workspace-settings.service'
     EmailService,
     SmtpEmailTransport,
     IamService,
+    PlatformStaffService,
+    PlatformStaffRepository,
     StaffAccountService,
     WorkspaceSettingsService,
     RegistrationService,
@@ -130,6 +134,7 @@ import { WorkspaceSettingsService } from './services/workspace-settings.service'
     TenantManagementService,
   ],
   exports: [
+    PlatformStaffService,
     EmailService,
     SmtpEmailTransport,
     IamService,

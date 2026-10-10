@@ -139,6 +139,13 @@ export const ALL_WAREHOUSE_ROLES: readonly AuthRole[] = [
   'ORCA_ACCOUNTANT',
 ];
 
+/** Operational platform roles that require explicit warehouse assignment to scope resources. */
+export const WAREHOUSE_ASSIGNABLE_ROLES: readonly AuthRole[] = [
+  'OPS_DISPATCHER',
+  'WAREHOUSE_MANAGER',
+  'WAREHOUSE_STAFF',
+];
+
 /**
  * Defense in depth: warehouse staff must never satisfy a financial, COD,
  * invoice or API-key action even if a route forgets to annotate it.

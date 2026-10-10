@@ -57,3 +57,6 @@ export * from './lib/dto/tenant-response.dto';
 export * from './lib/domain/tenant-management.errors';
 export * from './lib/domain/orca-database-access';
 export * from './lib/guards/orca-action.guard';
+
+export * from './lib/dto/platform-staff.dto';
+export * from './lib/services/platform-staff.service';

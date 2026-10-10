@@ -8,12 +8,7 @@ import {
   Res,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import {
-  ApiBearerAuth,
-  ApiProperty,
-  ApiPropertyOptional,
-  ApiTags,
-} from '@nestjs/swagger';
+import { ApiBearerAuth, ApiProperty, ApiTags } from '@nestjs/swagger';
 import type { CookieOptions, Request, Response } from 'express';
 
 import {
@@ -57,11 +52,11 @@ class AuthUserDto implements AuthProfile {
   avatarUrl!: string | null;
   @ApiProperty({ type: [String] }) roles!: AuthProfile['roles'];
   @ApiProperty({ type: [String] }) permissions!: readonly string[];
-  @ApiPropertyOptional({
+  @ApiProperty({
     type: [String],
-    description: 'Active warehouse assignments read on this request.',
+    description: 'Current warehouse assignments; never used as JWT authority.',
   })
-  warehouseIds?: readonly string[];
+  warehouseIds!: readonly string[];
 }
 class AuthDataDto {
   @ApiProperty() accessToken!: string;
@@ -70,7 +65,7 @@ class AuthDataDto {
 }
 
 /** Response allowlist: never forward unknown fields (e.g. passwordHash) to the client. */
-function toAuthUser(user: AuthProfile): AuthProfile {
+function toAuthUser(user: AuthProfile): AuthUserDto {
   return {
     userId: user.userId,
     tenantId: user.tenantId,
@@ -81,9 +76,7 @@ function toAuthUser(user: AuthProfile): AuthProfile {
     avatarUrl: user.avatarUrl,
     roles: user.roles,
     permissions: user.permissions,
-    ...(user.warehouseIds === undefined
-      ? {}
-      : { warehouseIds: user.warehouseIds }),
+    warehouseIds: user.warehouseIds ?? [],
   };
 }
 

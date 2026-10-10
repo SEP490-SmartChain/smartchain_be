@@ -103,6 +103,34 @@ describe('PrismaAuthRepository', () => {
   });
 
   describe('platform owner', () => {
+    it('reloads current assignments on every session authentication', async () => {
+      const account = platformUserFixture([
+        { role: { code: 'WAREHOUSE_MANAGER', permissions: [] } },
+      ]);
+      tx.refreshToken.findFirst.mockResolvedValue(session);
+      tx.platformUser.findFirst
+        .mockResolvedValueOnce({
+          ...account,
+          warehouseAssignments: [{ warehouseId: 'warehouse-1' }],
+        })
+        .mockResolvedValueOnce(account);
+      await expect(
+        repo.findSession(platformOwner, session.id, now),
+      ).resolves.toMatchObject({ user: { warehouseIds: ['warehouse-1'] } });
+      await expect(
+        repo.findSession(platformOwner, session.id, now),
+      ).resolves.toMatchObject({ user: { warehouseIds: [] } });
+      expect(tx.platformUser.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include: expect.objectContaining({
+            warehouseAssignments: {
+              where: { revokedAt: null },
+              select: { warehouseId: true },
+            },
+          }),
+        }),
+      );
+    });
     it('grants exactly the active ORCA roles and their permissions and persists the session', async () => {
       tx.platformUser.findFirst.mockResolvedValue(
         platformUserFixture([

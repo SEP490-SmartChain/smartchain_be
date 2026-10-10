@@ -73,4 +73,18 @@ describe('MongoDB schemas', () => {
       name: 'ValidationError',
     });
   });
+  it('allows platform audit with null seller and rejects platform audit with a seller', async () => {
+    const AuditModel = model('AuditLogSchemaTest', AuditLogSchema);
+    const data = {
+      owner_scope: 'PLATFORM',
+      tenant_id: null,
+      action: 'IAM_STAFF_WAREHOUSES_ASSIGNED',
+      entity_type: 'platform_user',
+      entity_id: ENTITY_ID,
+    };
+    await expect(new AuditModel(data).validate()).resolves.toBeUndefined();
+    await expect(
+      new AuditModel({ ...data, tenant_id: TENANT_ID }).validate(),
+    ).rejects.toMatchObject({ name: 'ValidationError' });
+  });
 });
