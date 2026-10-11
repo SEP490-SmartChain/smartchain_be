@@ -17,6 +17,10 @@ read-only. Directory metadata remains visible to eligible seller/platform roles.
 See [warehouse operations contract](../../docs/SS-1057-WAREHOUSE-OPERATIONS.md) for endpoints,
 version/reason/idempotency rules, aggregate read-model authorization and disposable-DB evidence.
 
+SS-1305 adds a versioned business calendar and evaluated cutoff/downtime/capacity
+read model. See [calendar contract](../../docs/SS-1305-WAREHOUSE-CALENDAR.md) for
+Manager ownership, ASN validation and the P4/P5 consumer boundary.
+
 ## Trạng thái legacy
 
 - `v1/carrier-credentials` vẫn khai báo role SmartChain cũ (`TENANT_ADMIN`, `DISPATCHER`,
