@@ -4,7 +4,8 @@ import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { AuthGuard, IamService, type AuthPrincipal } from '@smartchain/iam';
-import { AsnService } from '@smartchain/inventory';
+import { AsnArrivalService, AsnService } from '@smartchain/inventory';
+import { ApplicationError } from '@smartchain/shared';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
 import { I18nMessageService } from '../common/i18n/i18n-message.service';
@@ -37,6 +38,7 @@ const body = {
 describe('ASN HTTP authorization and input contract', () => {
   let app: INestApplication, url: string;
   const iam = { authenticate: jest.fn() };
+  const arrivals = { checkIn: jest.fn() };
   const asns = {
     create: jest.fn(),
     update: jest.fn(),
@@ -52,6 +54,7 @@ describe('ASN HTTP authorization and input contract', () => {
       providers: [
         { provide: IamService, useValue: iam },
         { provide: AsnService, useValue: asns },
+        { provide: AsnArrivalService, useValue: arrivals },
         I18nMessageService,
         { provide: APP_GUARD, useClass: AuthGuard },
         { provide: APP_FILTER, useClass: HttpExceptionFilter },
@@ -98,6 +101,113 @@ describe('ASN HTTP authorization and input contract', () => {
       headers,
       body: JSON.stringify(payload),
     });
+  const arrivalPath = `/warehouses/${warehouseId}/asns/${id}/arrival`;
+  function warehouseStaff() {
+    iam.authenticate.mockResolvedValue({
+      ...seller,
+      tenantId: null,
+      actorScope: 'PLATFORM',
+      roles: ['WAREHOUSE_STAFF'],
+      warehouseIds: [warehouseId],
+    });
+  }
+  it('returns the check-in envelope and derives warehouse/actor scope from identity', async () => {
+    warehouseStaff();
+    arrivals.checkIn.mockResolvedValue({
+      asnId: id,
+      asnCode: 'ASN-TEST',
+      receiptId: id,
+      warehouseId,
+      arrivedAt: new Date('2026-10-11T08:00:00Z'),
+      version: 2,
+    });
+
+    const response = await post(arrivalPath, { version: 1 });
+    const result = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(result).toMatchObject({
+      success: true,
+      data: { asnId: id, arrivedAt: '2026-10-11T08:00:00.000Z', version: 2 },
+    });
+    expect(arrivals.checkIn).toHaveBeenCalledWith(id, 1, {
+      actorScope: 'PLATFORM',
+      platformUserId: id,
+      action: 'asn_arrival.create',
+      warehouseId,
+    });
+  });
+  it.each([
+    'SELLER_OWNER',
+    'SELLER_STAFF',
+    'ORCA_ADMIN',
+    'OPS_DISPATCHER',
+    'WAREHOUSE_MANAGER',
+    'ORCA_ACCOUNTANT',
+  ])('denies check-in for %s', async (role) => {
+    iam.authenticate.mockResolvedValue({
+      ...seller,
+      tenantId: null,
+      actorScope: 'PLATFORM',
+      roles: [role],
+      warehouseIds: [warehouseId],
+    });
+
+    expect((await post(arrivalPath, { version: 1 })).status).toBe(403);
+    expect(arrivals.checkIn).not.toHaveBeenCalled();
+  });
+  it.each([
+    { version: 0 },
+    { version: 1.5 },
+    { version: 2147483648 },
+    { version: 1, tenantId: id },
+    { version: 1, arrivedAt: '2026-10-11T08:00:00Z' },
+    { version: 1, warehouseId: id },
+  ])('rejects invalid check-in payload %j', async (input) => {
+    warehouseStaff();
+
+    expect((await post(arrivalPath, input)).status).toBe(400);
+    expect(arrivals.checkIn).not.toHaveBeenCalled();
+  });
+  it('denies a Staff check-in outside assigned warehouses', async () => {
+    warehouseStaff();
+
+    expect(
+      (await post(`/warehouses/${id}/asns/${id}/arrival`, { version: 1 }))
+        .status,
+    ).toBe(403);
+    expect(arrivals.checkIn).not.toHaveBeenCalled();
+  });
+  it('requires authentication for check-in', async () => {
+    expect(
+      (
+        await fetch(`${url}${arrivalPath}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ version: 1 }),
+        })
+      ).status,
+    ).toBe(401);
+    expect(arrivals.checkIn).not.toHaveBeenCalled();
+  });
+  it('maps stale check-in into a recoverable conflict envelope', async () => {
+    warehouseStaff();
+    arrivals.checkIn.mockRejectedValue(
+      new ApplicationError({
+        category: 'CONFLICT',
+        code: 'INBOUND.ASN_VERSION_CONFLICT',
+        message: 'Reload the ASN.',
+      }),
+    );
+
+    const response = await post(arrivalPath, { version: 1 });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      success: false,
+      error: { code: 'INBOUND.ASN_VERSION_CONFLICT', statusCode: 409 },
+    });
+  });
   it.each(['SELLER_OWNER', 'SELLER_STAFF'] as const)(
     '%s creates a draft using authenticated tenant only',
     async (role) => {

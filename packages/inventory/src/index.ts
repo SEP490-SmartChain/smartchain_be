@@ -13,6 +13,7 @@ export * from './lib/dto/create-asn.dto';
 export * from './lib/dto/update-asn.dto';
 export * from './lib/dto/asn-command.dto';
 export * from './lib/services/asn.service';
+export * from './lib/services/asn-arrival.service';
 export * from './lib/domain/inventory-facade.types';
 export * from './lib/domain/inventory-detail.types';
 export * from './lib/dto/inventory-detail-query.dto';
