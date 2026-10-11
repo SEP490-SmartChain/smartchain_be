@@ -1,7 +1,7 @@
 # SS-1084 — Routing configuration and immutable versions
 
 This task adds the configuration API and a scoped server loader to SS-1085's pure evaluator.
-It covers RP3 FU-35 (UC-96–98), FU-41 (UC-76), BR-25, BR-42 and BR-43.
+It covers configuration for RP3 FU-35 (UC-96–97), FU-41 (UC-76), BR-25, BR-42 and BR-43.
 ORCA Admin and Ops Dispatcher may configure rules; Ops warehouse scope is rechecked by
 PostgreSQL against current assignments. Sellers, warehouse staff, legacy and mixed identities
 cannot configure policy. This does not grant a SYSTEM worker a new permission.
