@@ -98,6 +98,9 @@ describeDatabase(
           latitude: 21,
           longitude: 105,
           dailyCapacity: 100,
+          // Calendar boundaries have their own suite; lot/bin assertions must run after 18:00 too.
+          operatingStartMinute: 0,
+          operatingEndMinute: 1440,
         },
       });
       await principals.assignWarehouse(managerId, warehouseId);

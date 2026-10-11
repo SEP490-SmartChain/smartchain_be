@@ -659,6 +659,17 @@ integration(
           rolsuper: false,
           rolbypassrls: false,
         });
+        const [privileges] = await worker.$queryRaw<
+          { canReadAsn: boolean; canReadReceipt: boolean }[]
+        >`SELECT has_table_privilege(current_user,'public.inbound_shipments','SELECT') AS "canReadAsn",
+          has_table_privilege(current_user,'public.inbound_receipts','SELECT') AS "canReadReceipt"`;
+        expect(privileges).toEqual({
+          canReadAsn: false,
+          canReadReceipt: false,
+        });
+        await expect(worker.inboundShipment.findMany()).rejects.toThrow(
+          'permission denied for table inbound_shipments',
+        );
         const f = await fixture(1);
         const command = await allocation(f.product.id, 1);
         const [hold] = await facade.reserveFefo(command, context);
@@ -708,6 +719,20 @@ integration(
             where: { refId: hold.reservationId, type: 'RELEASE' },
           }),
         ).toBe(1);
+        const releaseEvents = await owner.outboxEvent.findMany({
+          where: {
+            tenantId,
+            warehouseId,
+            type: 'inventory.release_committed',
+            payload: { path: ['operationKey'], equals: release.operationKey },
+          },
+        });
+        expect(releaseEvents).toHaveLength(1);
+        expect(releaseEvents[0]).toMatchObject({
+          tenantId,
+          warehouseId,
+          type: 'inventory.release_committed',
+        });
         expect(
           await worker.withSystemJobContext(
             'reservation_sweep',

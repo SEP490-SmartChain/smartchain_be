@@ -82,6 +82,8 @@ const DATABASE_ACTION_GRANTS: Readonly<
   'asn.create': { roles: ['SELLER_OWNER', 'SELLER_STAFF'] },
   'asn.update': { roles: ['SELLER_OWNER', 'SELLER_STAFF'] },
   'asn.delete': { roles: ['SELLER_OWNER', 'SELLER_STAFF'] },
+  // UC-37 is a Staff operation; Manager discrepancy approval remains separate.
+  'asn_arrival.create': { roles: ['WAREHOUSE_STAFF'], requiresWarehouse: true },
 };
 
 export function decideOrcaDatabaseAction(
