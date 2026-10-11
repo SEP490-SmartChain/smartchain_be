@@ -47,6 +47,7 @@ const warehouse: Warehouse = {
 
 function harness() {
   const repository: jest.Mocked<WarehouseRepository> = {
+    calendar: jest.fn(),
     outstanding: jest.fn(),
     downtime: jest.fn(),
     schedule: jest.fn(),

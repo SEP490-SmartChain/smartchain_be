@@ -15,6 +15,7 @@ import type {
   Warehouse,
   WarehouseListFilter,
   WarehousePage,
+  WarehouseCalendar,
 } from '../domain/warehouse.types';
 import { WarehouseRepository } from './warehouse.repository';
 
@@ -26,6 +27,15 @@ type WarehouseRecord = Prisma.WarehouseGetPayload<
 export class PrismaWarehouseRepository extends WarehouseRepository {
   constructor(private readonly db: PrismaService) {
     super();
+  }
+
+  override calendar(context: OrcaDatabaseContext, id: string, at: Date) {
+    return this.db.withOrcaActor(context, async (tx) => {
+      const rows = await tx.$queryRaw<{ calendar: WarehouseCalendar | null }[]>`
+        SELECT public.orca_warehouse_calendar(${id}::uuid, ${at}::timestamptz) AS calendar`;
+      if (!rows[0]?.calendar) throw warehouseConflict('NOT_FOUND');
+      return rows[0].calendar;
+    });
   }
 
   override async create(
@@ -164,6 +174,28 @@ export class PrismaWarehouseRepository extends WarehouseRepository {
       });
       if (!existing) return null;
       this.checkVersion(existing.version, command.expectedVersion);
+      if (
+        command.workingDays !== undefined ||
+        command.closedDates !== undefined
+      ) {
+        const days = command.workingDays ?? existing.workingDays;
+        const dates = command.closedDates ?? existing.closedDates;
+        if (
+          days.length < 1 ||
+          days.length > 7 ||
+          new Set(days).size !== days.length ||
+          days.some((day) => !Number.isInteger(day) || day < 1 || day > 7) ||
+          dates.length > 366 ||
+          new Set(dates).size !== dates.length ||
+          dates.some(
+            (date) =>
+              !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(date) ||
+              !Number.isFinite(Date.parse(date)) ||
+              new Date(date).toISOString().slice(0, 10) !== date,
+          )
+        )
+          throw warehouseConflict('INVALID_CALENDAR');
+      }
       this.checkHours(
         command.operatingStartMinute ?? existing.operatingStartMinute,
         command.operatingEndMinute ?? existing.operatingEndMinute,
@@ -174,6 +206,8 @@ export class PrismaWarehouseRepository extends WarehouseRepository {
         where: { id: command.id },
         data: {
           version: { increment: 1 },
+          workingDays: command.workingDays,
+          closedDates: command.closedDates,
           timeZone: command.timeZone,
           cutoffMinute: command.cutoffMinute,
           operatingStartMinute: command.operatingStartMinute,

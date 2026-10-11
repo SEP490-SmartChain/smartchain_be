@@ -147,6 +147,7 @@
     "operationSTALE": "Warehouse changed. Refresh before editing.",
     "operationIN_USE": "Stock or open work prevents closure.",
     "operationINVALID_HOURS": "Cut-off must fall within valid opening hours.",
+    "operationINVALID_CALENDAR": "Choose valid working weekdays and unique closed calendar dates.",
     "operationINVALID_INTERVAL": "Downtime end must follow start.",
     "operationRETRY_CONFLICT": "Retry key already belongs to different downtime data.",
     "operationINACTIVE": "Downtime requires an active warehouse.",
@@ -168,5 +169,13 @@
   "platformStaff": {
     "notFound": "Active platform staff account was not found.",
     "invalidWarehouse": "Choose only active platform warehouses."
+  },
+  "inbound": {
+    "asnNotFound": "ASN was not found.",
+    "asnInvalidState": "The ASN cannot perform this action in its current state or workspace.",
+    "asnWarehouseUnavailable": "The warehouse is unavailable on the selected arrival date or time. Check its calendar and downtime.",
+    "asnVersionConflict": "This ASN changed since you opened it. Reload before trying again.",
+    "asnInvalidLine": "Check the active warehouse, active seller SKUs, quantities and carton count.",
+    "asnDuplicate": "This creation request was already used with different ASN data."
   }
 }

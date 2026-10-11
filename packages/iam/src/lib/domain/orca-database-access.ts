@@ -67,6 +67,21 @@ const DATABASE_ACTION_GRANTS: Readonly<
     roles: ['WAREHOUSE_MANAGER'],
     requiresWarehouse: true,
   },
+  // UC-31–36: sellers own the ASN lifecycle; assigned warehouse roles may read it.
+  'asn.read': {
+    roles: [
+      'SELLER_OWNER',
+      'SELLER_STAFF',
+      'ORCA_ADMIN',
+      'OPS_DISPATCHER',
+      'WAREHOUSE_MANAGER',
+      'WAREHOUSE_STAFF',
+    ],
+    requiresWarehouse: true,
+  },
+  'asn.create': { roles: ['SELLER_OWNER', 'SELLER_STAFF'] },
+  'asn.update': { roles: ['SELLER_OWNER', 'SELLER_STAFF'] },
+  'asn.delete': { roles: ['SELLER_OWNER', 'SELLER_STAFF'] },
 };
 
 export function decideOrcaDatabaseAction(

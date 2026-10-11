@@ -11,7 +11,7 @@ ROLLBACK;
 
 BEGIN;
 DO $$ DECLARE helper text; app_role text; BEGIN
- FOREACH helper IN ARRAY ARRAY['orca_manager_assignment(uuid)','orca_stock_storage_eligible(uuid)','orca_warehouse_outstanding(uuid)','orca_product_outstanding(uuid)'] LOOP
+ FOREACH helper IN ARRAY ARRAY['orca_manager_assignment(uuid)','orca_stock_storage_eligible(uuid)','orca_warehouse_outstanding(uuid)','orca_product_outstanding(uuid)','orca_warehouse_calendar(uuid,timestamp with time zone)','orca_asn_intake_available(uuid,timestamp with time zone)'] LOOP
   FOREACH app_role IN ARRAY ARRAY['app_user','smartchain_app'] LOOP
    PERFORM orca_test_assert(has_function_privilege(app_role,helper,'EXECUTE'),app_role||' can execute scoped helper '||helper);
   END LOOP;
@@ -20,10 +20,18 @@ DO $$ DECLARE helper text; app_role text; BEGIN
     WHERE p.oid=helper::regprocedure AND acl.grantee=0 AND acl.privilege_type='EXECUTE'),
     'PUBLIC cannot execute scoped helper '||helper);
  END LOOP;
+ FOREACH app_role IN ARRAY ARRAY['app_user','smartchain_app'] LOOP
+  PERFORM orca_test_assert(NOT has_function_privilege(app_role,'orca_warehouse_calendar_facts(uuid,timestamp with time zone)','EXECUTE'),
+   app_role||' cannot execute private calendar aggregate');
+ END LOOP;
 END $$;
 INSERT INTO warehouses(id,code,name,address,province_code,ward_code,daily_capacity,latitude,longitude,updated_at)
 VALUES('00000400-0000-4000-8000-000000000097','WAREHOUSE-CI-SMOKE','Synthetic warehouse','Synthetic address','TEST','TEST',10,0,0,now());
 SET LOCAL ROLE smartchain_app;
+SELECT orca_test_assert(orca_warehouse_calendar('00000400-0000-4000-8000-000000000097',now()) IS NULL,
+  'Unscoped application role cannot read calendar facts');
+SELECT orca_test_assert(NOT orca_asn_intake_available('00000400-0000-4000-8000-000000000097',now()),
+  'Unscoped application role cannot claim ASN calendar eligibility');
 SELECT orca_test_assert((SELECT count(*) FROM warehouses)=0,'Unscoped application role cannot see warehouses');
 DELETE FROM warehouses WHERE id='00000400-0000-4000-8000-000000000097';
 SELECT orca_test_assert(NOT coalesce(orca_manager_assignment('00000400-0000-4000-8000-000000000097'),false),

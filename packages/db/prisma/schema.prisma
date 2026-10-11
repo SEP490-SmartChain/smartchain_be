@@ -1074,6 +1074,8 @@ model IntegrationConnection {
 }
 
 model Warehouse {
+  workingDays Int[] @default([1, 2, 3, 4, 5, 6, 7]) @map("working_days")
+  closedDates String[] @default([]) @map("closed_dates")
   inventoryOperationRecords InventoryOperationRecord[] @relation("InventoryOperationWarehouse")
   region String @default("SOUTH")
   operatingStartMinute Int @default(480) @map("operating_start_minute")
@@ -2587,6 +2589,12 @@ model InboundShipment {
   arrivedAt                        DateTime?             @map("arrived_at") @db.Timestamptz(6)
   submittedAt                      DateTime?             @map("submitted_at") @db.Timestamptz(6)
   cartonLabelRefs                  Json                  @map("carton_label_refs") @db.JsonB
+  creationOperationKey             String?               @map("creation_operation_key") @db.Uuid
+  creationPayloadHash              String?               @map("creation_payload_hash")
+  cartonCount                      Int                   @default(1) @map("carton_count")
+  submittedVersion                 Int?                  @map("submitted_version")
+  cancellationReason               String?               @map("cancellation_reason")
+  cancelledAt                      DateTime?             @map("cancelled_at") @db.Timestamptz(6)
   createdByUserId                  String                @map("created_by_user_id") @db.Uuid
   version                          Int                   @default(1)
   orcaTenant                       Tenant                @relation("OrcaInboundShipmentTenantId", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -2600,6 +2608,7 @@ model InboundShipment {
   @@unique([tenantId, id, warehouseId])
   @@unique([tenantId, id])
   @@unique([tenantId, asnCode])
+  @@unique([tenantId, creationOperationKey])
   @@index([tenantId, createdAt])
   @@map("inbound_shipments")
 }

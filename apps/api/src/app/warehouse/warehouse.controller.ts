@@ -36,6 +36,10 @@ import {
   type Warehouse,
   type WarehousePage,
   type WarehouseStatus,
+  type WarehouseCalendar,
+  WarehouseCalendarQueryDto,
+  WarehouseCalendarResponseDto,
+  UpdateWarehouseCalendarDto,
 } from '@smartchain/catalog';
 
 import {
@@ -95,6 +99,44 @@ class WarehouseDowntimeResponseDto {
 @Controller('v1/warehouses')
 export class WarehouseController {
   constructor(private readonly warehouseService: WarehouseService) {}
+
+  @Get(':warehouseId/calendar')
+  @ApiOkEnvelope(WarehouseCalendarResponseDto)
+  @RequireOrcaAction('warehouse.read')
+  @ApiOperation({
+    summary:
+      'Evaluate business calendar, downtime, capacity and cutoff at an instant (SS-1305)',
+  })
+  calendar(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Query() query: WarehouseCalendarQueryDto,
+  ): Promise<WarehouseCalendar> {
+    return this.warehouseService.calendar(
+      orcaDatabaseContext(actor, 'warehouse.read', { warehouseId: id }),
+      id,
+      query.at,
+    );
+  }
+
+  @Patch(':warehouseId/calendar')
+  @ApiOkEnvelope(WarehouseCalendarResponseDto)
+  @RequireOrcaAction('warehouse.update')
+  @ApiOperation({
+    summary:
+      'Assigned Manager updates working weekdays and closed local dates (SS-1305)',
+  })
+  updateCalendar(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: UpdateWarehouseCalendarDto,
+  ): Promise<WarehouseCalendar> {
+    return this.warehouseService.updateCalendar(
+      orcaDatabaseContext(actor, 'warehouse.update', { warehouseId: id }),
+      id,
+      dto,
+    );
+  }
 
   @Post()
   @RequireOrcaAction('warehouse.create')

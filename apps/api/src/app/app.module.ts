@@ -44,6 +44,8 @@ import { PlatformCarriersController } from './platform/platform-carriers.control
 import { PlatformDashboardController } from './platform/platform-dashboard.controller';
 import { PlatformTenantsController } from './platform/platform-tenants.controller';
 import { UploadsController } from './uploads/uploads.controller';
+import { WarehouseAsnsController } from './inbound/warehouse-asns.controller';
+import { AsnController } from './inbound/asn.controller';
 import { HttpExceptionFilter } from './common/http/http-exception.filter';
 import { TransformInterceptor } from './common/http/transform.interceptor';
 import { I18nModule } from './common/i18n/i18n.module';
@@ -112,6 +114,8 @@ import { createLoggerParams } from './config/logger.config';
     InventoryDetailController,
     ProductSyncController,
     UploadsController,
+    AsnController,
+    WarehouseAsnsController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },

@@ -79,7 +79,12 @@ integration(
           wardCode: '00001',
           latitude: 21,
           longitude: 105,
-          dailyCapacity: 100,
+          // Allow the 100-request inventory race plus the suite's earlier child fixtures.
+          dailyCapacity: 1000,
+          // These inventory effects are exercised independently of the wall-clock hour.
+          // Calendar opening/closing boundaries have their own SS-1305 integration suite.
+          operatingStartMinute: 0,
+          operatingEndMinute: 1440,
         },
       });
       warehouseId = warehouse.id;

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { UpdateWarehouseCalendarDto } from '../dto/warehouse-calendar.dto';
 import type { OrcaDatabaseContext } from '@smartchain/db';
 import type {
   Warehouse,
@@ -16,6 +17,18 @@ import type {
 
 @Injectable()
 export class WarehouseService {
+  calendar(context: OrcaDatabaseContext, id: string, at = new Date()) {
+    return this.repository.calendar(context, id, at);
+  }
+  async updateCalendar(
+    context: OrcaDatabaseContext,
+    id: string,
+    dto: UpdateWarehouseCalendarDto,
+  ) {
+    const updated = await this.repository.update(context, { id, ...dto });
+    if (!updated) throw warehouseNotFound();
+    return this.repository.calendar(context, id, new Date());
+  }
   outstanding(context: OrcaDatabaseContext, id: string) {
     return this.repository.outstanding(context, id);
   }
