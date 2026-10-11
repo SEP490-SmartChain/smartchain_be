@@ -42,13 +42,20 @@ Bốn migration theo thứ tự:
 Kho/rule/batch legacy giữ ownership cũ; tồn chưa map giữ quantity nhưng không được coi sellable.
 Không sinh lot/hạn dùng hoặc actor giả. Migration mới chưa chạy lên DB thật.
 
-`scripts/sql/00-rls-bootstrap.sql` vẫn tạo application role và bootstrap cho các bảng hiện có;
-ORCA migration bổ sung permissive và restrictive guards. Test đã rerun bootstrap sau migration
-để kiểm blanket tenant/admin policy không vượt guard mới. Runtime connection không dùng owner
-hoặc BYPASSRLS. Helper `withTenant/withPlatformAdmin/withPlatformUser` hiện chưa đặt đủ settings mới;
-nhóm phải bổ sung actor/action context và worker principal trước cutover. SYSTEM hiện deny.
+`scripts/sql/00-rls-bootstrap.sql` tạo application role và giữ các policy auth/legacy cần thiết.
+SS-985 không tái tạo policy tenant/admin/worker kiểu cũ trên resource đã có ORCA guards;
+resource/action/seller/warehouse policy thuộc migration. Runtime connection không dùng owner
+hoặc BYPASSRLS. Dùng `withOrcaContext/withOrcaActor`; helper legacy không đáp ứng ORCA.
+SYSTEM chỉ dùng worker role và job allowlist hiện hành, không phải quyền toàn hệ thống.
+Chi tiết và giới hạn: [SS-985](../../docs/SS-985-TWO-SCOPE-RLS.md).
 
 ## Kiểm thử DB dùng một lần
+
+Target SS-985 chạy PostgreSQL 15, không mạng/không publish port, không đọc DB URL hiện có:
+
+```sh
+npm exec nx -- run db:rls
+```
 
 ```sh
 docker run --rm --network none -e ORCA_DISPOSABLE_DB=1 \

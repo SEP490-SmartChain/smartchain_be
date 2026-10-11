@@ -62,7 +62,7 @@ Build và test hiện có qua chưa chứng minh endpoint hoặc state machine �
 
 ## 4. Contract transaction cho RLS
 
-`PrismaService.withTenant/withPlatformAdmin/withPlatformUser` hiện chưa đặt đủ context ORCA. **Không apply migration rồi chạy ứng dụng cũ như một bản tương thích hoàn chỉnh:** truy vấn các bảng ORCA thiếu context sẽ bị từ chối hoặc không thấy row. Nhóm phụ trách DB adapter/auth cần bổ sung helper dùng transaction-local settings từ principal đã xác thực.
+`PrismaService.withOrcaContext/withOrcaActor` hiện đặt transaction-local context ORCA và kiểm metadata trước khi mở transaction. Helper legacy `withTenant/withPlatformAdmin/withPlatformUser` không đáp ứng contract này. **Không apply migration rồi chạy ứng dụng cũ như một bản tương thích hoàn chỉnh:** truy vấn các bảng ORCA thiếu context sẽ bị từ chối hoặc không thấy row. SS-985 giữ migration-owned policies khi rerun bootstrap và kiểm thử scope/transaction reuse trong CI; xem [bàn giao SS-985](SS-985-TWO-SCOPE-RLS.md).
 
 | Setting              | TENANT                               | PLATFORM                                                     |
 | -------------------- | ------------------------------------ | ------------------------------------------------------------ |
