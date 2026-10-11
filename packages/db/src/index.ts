@@ -6,3 +6,4 @@ export type {
   OrcaDatabaseAction,
   OrcaDatabaseContext,
 } from './lib/prisma/orca-database-context';
+export * from './lib/outbox';

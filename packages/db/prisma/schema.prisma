@@ -1024,6 +1024,7 @@ model WebhookDelivery {
   event         OutboxEvent           @relation(fields: [tenantId, eventId], references: [tenantId, id])
 
   @@unique([tenantId, id])
+  @@unique([tenantId, endpointId, eventId], map: "webhook_deliveries_tenant_endpoint_event_key")
   @@index([tenantId, status, nextAttemptAt])
   @@index([endpointId])
   @@index([eventId])
