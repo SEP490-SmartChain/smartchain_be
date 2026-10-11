@@ -25,7 +25,7 @@ import { AuthController } from './auth/auth.controller';
 import { EmailVerificationController } from './auth/email-verification.controller';
 import { PasswordResetController } from './auth/password-reset.controller';
 import { RegistrationController } from './auth/registration.controller';
-import { CarrierCredentialController } from './carrier-credentials/carrier-credential.controller';
+import { PlatformCarrierAccountsController } from './platform/platform-carrier-accounts.controller';
 import { ProductSyncController } from './catalog/product-sync.controller';
 import { ProductsController } from './catalog/products.controller';
 import { ApiKeysController } from './iam/api-keys.controller';
@@ -92,6 +92,7 @@ import { createLoggerParams } from './config/logger.config';
     HealthController,
     PlatformTenantsController,
     PlatformCarriersController,
+    PlatformCarrierAccountsController,
     PlatformDashboardController,
     AuthController,
     RegistrationController,
@@ -104,7 +105,6 @@ import { createLoggerParams } from './config/logger.config';
     WarehouseController,
     WarehouseLayoutController,
     PasswordResetController,
-    CarrierCredentialController,
     WebhookEndpointController,
     ProductsController,
     InventoryReservationsController,

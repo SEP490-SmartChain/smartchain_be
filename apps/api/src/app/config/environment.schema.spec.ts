@@ -1,6 +1,19 @@
 import { environmentSchema } from './environment.schema';
 
 describe('environmentSchema', () => {
+  it('requires encryption key and key version in production', () => {
+    const { error } = environmentSchema.validate(
+      { NODE_ENV: 'production' },
+      { abortEarly: false },
+    );
+
+    expect(error?.details.map((item) => item.path[0])).toEqual(
+      expect.arrayContaining([
+        'CREDENTIAL_ENCRYPTION_KEY',
+        'CREDENTIAL_ENCRYPTION_KEY_VERSION',
+      ]),
+    );
+  });
   it('collects all missing production secrets in one validation result', () => {
     const result = environmentSchema.validate(
       { NODE_ENV: 'production', PORT: 3000 },

@@ -1,4 +1,10 @@
 export * from './lib/fanout.module';
+export * from './lib/fanout-worker.module';
+export * from './lib/config/webhook-delivery.config';
+export * from './lib/repositories/webhook-delivery.repository';
+export * from './lib/repositories/prisma-webhook-delivery.repository';
+export * from './lib/services/webhook-delivery.processor';
+export * from './lib/adapters/webhook-delivery.transport';
 export * from './lib/services/fanout.service';
 
 // Webhook Endpoint Configuration public contracts
