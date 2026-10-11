@@ -1,4 +1,8 @@
 {
+  "rules": {
+    "invalidSnapshot": "Phiên bản quy tắc không hợp lệ. Hãy kiểm tra điều kiện và hành động trước khi đánh giá.",
+    "invalidFacts": "Dữ liệu đánh giá quy tắc cần người bán đã xác minh và giá trị hợp lệ với đơn vị rõ ràng."
+  },
   "orders": {
     "INVALID_IDEMPOTENCY_KEY": "Gửi X-Idempotency-Key gồm 1–128 ký tự ASCII có thể in.",
     "IDEMPOTENCY_CONFLICT": "Idempotency key này đã được dùng với nội dung khác.",

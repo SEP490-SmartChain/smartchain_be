@@ -1,4 +1,8 @@
 {
+  "rules": {
+    "invalidSnapshot": "The rule snapshot is invalid. Review its conditions and action before evaluation.",
+    "invalidFacts": "Rule facts require a verified seller and valid values with explicit units."
+  },
   "orders": {
     "INVALID_IDEMPOTENCY_KEY": "Provide X-Idempotency-Key using 1–128 printable ASCII characters.",
     "IDEMPOTENCY_CONFLICT": "This idempotency key was used with another payload.",
