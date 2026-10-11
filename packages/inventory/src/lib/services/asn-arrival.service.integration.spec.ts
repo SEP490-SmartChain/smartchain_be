@@ -191,6 +191,71 @@ const enabled = Boolean(
         await owner.outboxEvent.count({ where: { aggregateId: asn.id } }),
       ).toBe(1);
     });
+    it.each([
+      ['another aggregate type', { aggregateType: 'inventory' }],
+      ['another event type', { type: 'asn.received' }],
+      [
+        'platform ownership',
+        { ownerScope: 'PLATFORM' as const, tenantId: null },
+      ],
+      ['another seller', { tenantId: randomUUID() }],
+      ['another warehouse', { warehouseId: otherWarehouse }],
+      ['an unknown ASN', { aggregateId: randomUUID() }],
+    ])('rejects an arrival outbox event with %s', async (_name, override) => {
+      const asn = await submitted();
+      await service.checkIn(asn.id, asn.version, context());
+      const eventId = randomUUID();
+
+      await expect(
+        app.withOrcaContext(context(), (tx) =>
+          tx.outboxEvent.createMany({
+            data: [
+              {
+                id: eventId,
+                tenantId,
+                warehouseId,
+                ownerScope: 'TENANT',
+                aggregateType: 'asn',
+                aggregateId: asn.id,
+                type: 'asn.arrived',
+                payload: { version: 1 },
+                ...override,
+              },
+            ],
+          }),
+        ),
+      ).rejects.toThrow('row-level security policy');
+
+      expect(await owner.outboxEvent.count({ where: { id: eventId } })).toBe(0);
+    });
+    it('rejects arrival audit evidence before the ASN has arrived', async () => {
+      const asn = await submitted();
+      const eventId = randomUUID();
+
+      await expect(
+        app.withOrcaContext(context(), (tx) =>
+          tx.outboxEvent.createMany({
+            data: [
+              {
+                id: eventId,
+                tenantId,
+                warehouseId,
+                ownerScope: 'TENANT',
+                aggregateType: 'asn',
+                aggregateId: asn.id,
+                type: 'asn.arrived',
+                payload: { version: 1 },
+              },
+            ],
+          }),
+        ),
+      ).rejects.toThrow('row-level security policy');
+
+      expect(await owner.outboxEvent.count({ where: { id: eventId } })).toBe(0);
+      expect(
+        await owner.inboundShipment.findUnique({ where: { id: asn.id } }),
+      ).toMatchObject({ status: 'SUBMITTED', version: 1 });
+    });
     it('serializes concurrent scans into one arrival, receipt and event', async () => {
       const asn = await submitted();
 

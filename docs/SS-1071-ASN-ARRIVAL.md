@@ -42,6 +42,11 @@ and the matching receipt. Arrival scope cannot alter seller declarations or
 complete a receipt. Outbox seller/warehouse ownership comes from the locked ASN.
 
 Apply `20261011153000_asn_arrival` through the normal reviewed migration workflow.
+Follow it with `20261011170000_asn_arrival_outbox_isolation`. The latter moves
+the ASN ownership lookup into a procedural invoker-rights predicate, so unrelated
+outbox producers do not require SELECT on inbound tables. It preserves current
+RLS, the restricted reservation-sweep branch and warehouse audit checks without
+granting worker access to ASN or receipt tables. Previous migrations stay unchanged.
 Migration validation uses disposable databases only.
 
 ## Verification
@@ -52,6 +57,10 @@ Migration validation uses disposable databases only.
   stale versions, cancelled/draft ASNs, wrong warehouse, current role/assignment
   revocation, seller declaration and receipt-completion guards, and a concurrent
   seller cancellation versus Staff arrival.
+- Arrival outbox rejects foreign seller/warehouse/aggregate, wrong topic/owner
+  scope and an ASN that has not arrived. Real restricted-worker integration
+  verifies that TTL release still emits one durable event and retries safely,
+  while inbound table SELECT remains denied, including the actual BullMQ processor.
 - Migration replay covers fresh/legacy databases plus existing RLS/invariant and
   concurrent reservation/bin ownership regressions.
 
