@@ -84,3 +84,8 @@ Frontend tests verify parsing, date forms, identity-free requests, stale edits
 and production build; browser checks exercise the Manager form against the real
 local API. Inventory regression fixtures explicitly use a full-day warehouse
 so their physical-effects assertions are independent of the wall-clock hour.
+
+CI explicitly sets `ORCA_DISPOSABLE_DB=1` for its job-owned PostgreSQL service,
+preserving the ASN suite's safety gate. Release-reservation fixtures retain legacy
+stock positions but arrange their new fulfillment children in full-day platform
+warehouses; their isolation, ledger, outbox and race assertions remain unchanged.
