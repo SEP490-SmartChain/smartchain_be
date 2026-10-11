@@ -33,10 +33,14 @@ for db in orca_fresh orca_upgrade; do
 done
 psql -X -v ON_ERROR_STOP=1 -q -d orca_upgrade -f "$repo/packages/db/prisma/tests/legacy-preservation.sql"
 psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/scripts/sql/00-rls-bootstrap.sql" >/tmp/orca-bootstrap.log 2>&1 || { cat /tmp/orca-bootstrap.log; exit 1; }
+# SS-985: bootstrap is idempotent and must preserve restrictive ORCA policies.
+psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/scripts/sql/00-rls-bootstrap.sql" >/tmp/orca-bootstrap.log 2>&1 || { cat /tmp/orca-bootstrap.log; exit 1; }
 psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -c "ALTER ROLE orca_worker_app WITH LOGIN PASSWORD 'change_me_local_only';"
 if [ -f "$repo/packages/db/prisma/tests/orca-invariants.sql" ]; then
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/orca-invariants.sql" >/tmp/orca-invariants.log 2>&1 || { cat /tmp/orca-invariants.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-invariants.log
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/two-scope-rls.sql" >/tmp/orca-two-scope.log 2>&1 || { cat /tmp/orca-two-scope.log; exit 1; }
+  sed -n '/NOTICE:  PASS:/p' /tmp/orca-two-scope.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/shipping-and-provenance.sql" >/tmp/orca-shipping.log 2>&1 || { cat /tmp/orca-shipping.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-shipping.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/platform-staff-assignment.sql" >/tmp/orca-staff.log 2>&1 || { cat /tmp/orca-staff.log; exit 1; }
