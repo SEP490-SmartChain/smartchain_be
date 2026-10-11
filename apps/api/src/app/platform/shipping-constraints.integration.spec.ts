@@ -94,6 +94,9 @@ integration('Shipping constraints / PACKED fixture', () => {
         latitude: 0,
         longitude: 0,
         dailyCapacity: 100,
+        // This suite tests shipping evidence; calendar boundaries are tested separately.
+        operatingStartMinute: 0,
+        operatingEndMinute: 1440,
       })),
     });
     await owner.platformUserWarehouse.create({
