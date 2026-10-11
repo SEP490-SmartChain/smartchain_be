@@ -47,7 +47,7 @@ describe('CarrierManagementRepository (Unit)', () => {
       );
     });
 
-    it('queries distinct connected tenants using withPlatformAdmin', async () => {
+    it('retires the BYOA metric without querying seller credentials', async () => {
       const carrier1 = {
         id: 'carrier-1',
         code: 'GHN',
@@ -78,19 +78,11 @@ describe('CarrierManagementRepository (Unit)', () => {
 
       const result = await repository.findPaginatedCarriers({ limit: 10 });
 
-      expect(mockPrisma.withPlatformAdmin).toHaveBeenCalled();
-      expect(mockPrisma.tenantCarrierCredential.groupBy).toHaveBeenCalledWith({
-        by: ['carrierId', 'tenantId'],
-        where: {
-          carrierId: { in: ['carrier-1', 'carrier-2'] },
-          status: 'CONNECTED',
-          deletedAt: null,
-        },
-      });
+      expect(mockPrisma.tenantCarrierCredential.groupBy).not.toHaveBeenCalled();
 
       expect(result.items).toHaveLength(2);
-      expect(result.items[0]?.connectedTenantsCount).toBe(2);
-      expect(result.items[1]?.connectedTenantsCount).toBe(1);
+      expect(result.items[0]?.connectedTenantsCount).toBeNull();
+      expect(result.items[1]?.connectedTenantsCount).toBeNull();
       expect(result.items[0]?.healthStatus).toBe('UNKNOWN');
       expect(result.items[0]?.lastHealthCheckAt).toBeNull();
       expect(result.items[0]?.latencyMs).toBeNull();
@@ -98,7 +90,7 @@ describe('CarrierManagementRepository (Unit)', () => {
   });
 
   describe('findCarrierById', () => {
-    it('queries connected tenants count via withPlatformAdmin and returns details', async () => {
+    it('returns carrier details with a retired seller account metric', async () => {
       const carrier = {
         id: 'carrier-1',
         code: 'GHN',
@@ -121,9 +113,9 @@ describe('CarrierManagementRepository (Unit)', () => {
       const result = await repository.findCarrierById('carrier-1');
 
       expect(result).not.toBeNull();
-      expect(result?.connectedTenantsCount).toBe(2);
+      expect(result?.connectedTenantsCount).toBeNull();
       expect(result?.healthStatus).toBe('UNKNOWN');
-      expect(mockPrisma.withPlatformAdmin).toHaveBeenCalled();
+      expect(mockPrisma.tenantCarrierCredential.groupBy).not.toHaveBeenCalled();
     });
 
     it('returns null when carrier does not exist', async () => {

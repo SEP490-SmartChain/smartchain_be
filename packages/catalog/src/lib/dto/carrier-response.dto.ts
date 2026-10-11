@@ -194,7 +194,7 @@ export class CarrierSummaryResponseDto {
     description: 'Number of tenants currently connected with credentials',
     example: 15,
   })
-  connectedTenantsCount!: number;
+  connectedTenantsCount!: number | null;
 
   @ApiProperty({
     description: 'Current operational health status from Redis probe cache',

@@ -23,12 +23,30 @@ Manager ownership, ASN validation and the P4/P5 consumer boundary.
 
 ## Trạng thái legacy
 
-- `v1/carrier-credentials` vẫn khai báo role SmartChain cũ (`TENANT_ADMIN`, `DISPATCHER`,
-  `ACCOUNTANT`) mà không principal ORCA nào giữ, nên `AuthGuard` từ chối mọi request. Credential BYOA
-  không được mở lại cho booking mới; tài khoản hãng của ORCA và quản trị danh mục hãng (UC-91) chưa
-  được triển khai ở đây.
+- API `v1/carrier-credentials` và service ghi credential seller đã bị gỡ (404).
+  Bảng `TenantCarrierCredential` giữ nguyên để tra lịch sử; không sao chép key sang account ORCA.
+  Metric connected tenants dựa trên BYOA trả `null`, không suy diễn số seller dùng kho.
 - Mã `FE-*`/`SS-*` trong README này là nhãn SmartChain cũ, **không** phải số UC ORCA; ánh xạ UC xem
   `docs/ORCA-SRS-TRACEABILITY.md`.
+
+## Tài khoản hãng theo kho (platform scope)
+
+`/api/v1/platform/carrier-accounts` chỉ dành cho `ORCA_ADMIN`: GET list, GET warehouses,
+POST create, PATCH `{id}`, POST `{id}/test`, POST `{id}/revoke`. List dùng cursor UUID,
+giới hạn 1–50, filter warehouse/carrier/environment và HTTP envelope chung.
+
+- Kho và tài khoản hãng thuộc ORCA. Create/update credential phải ping thành công trước khi
+  mã hóa và lưu; ping thất bại trả 422, active account trùng trả 409.
+- PATCH không đổi warehouse/carrier/environment; chỉ sửa pickup mapping không yêu cầu ping lại.
+  Revoke giữ account để bảo toàn FK/lịch sử; sau revoke có thể tạo account mới.
+- GHN: token 4–500, shopId 1–50 ký tự chữ/số/underscore/hyphen; pickupMapping.shop_id phải khớp.
+  GHTK cần pick_name, pick_tel, pick_address, pick_province, pick_district, pick_ward.
+- URL theo registry/resolver SANDBOX/PRODUCTION. Encryption key không có fallback;
+  API production bắt buộc CREDENTIAL_ENCRYPTION_KEY và CREDENTIAL_ENCRYPTION_KEY_VERSION.
+- Response chỉ trả projection an toàn/maskedPreview. Create/update/test/revoke ghi structured
+  audit log; không ghi token, ciphertext hay pickup mapping. Không bổ sung MongoDB audit sink mới.
+
+Fixture PACKED và cách chạy integration: [hướng dẫn fixture](../../scripts/README-packed-order-fixture.md).
 
 ## SKU
 
