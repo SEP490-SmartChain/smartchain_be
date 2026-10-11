@@ -1,12 +1,16 @@
 export * from './lib/catalog.module';
+export * from './lib/services/carrier-account.service';
+export * from './lib/dto/carrier-account.dto';
+export { CatalogClock } from './lib/adapters/catalog-clock';
+export { CredentialCrypto } from './lib/adapters/credential-crypto';
+export { CarrierEndpointResolver } from './lib/adapters/carrier-endpoint.resolver';
+export { PrismaCarrierAccountRepository } from './lib/repositories/prisma-carrier-account.repository';
 export * from './lib/domain/catalog.errors';
 export * from './lib/dto/carrier-query.dto';
 export * from './lib/dto/carrier-response.dto';
 export * from './lib/services/carrier-management.service';
 export * from './lib/services/catalog.service';
-export * from './lib/services/carrier-credential.service';
 export * from './lib/services/carrier-ping.service';
-export * from './lib/dto/carrier-credential.dto';
 export {
   carrierAlreadyConfigured,
   carrierApiTokenRequired,
@@ -18,7 +22,6 @@ export {
   credentialDecryptFailed,
   credentialEncryptionKeyInvalid,
 } from './lib/domain/carrier-credential.errors';
-export * from './lib/ports/carrier-credential.repository';
 export * from './lib/ports/carrier-ping-http.client';
 export * from './lib/utils/credential-crypto.util';
 export * from './lib/services/warehouse.service';

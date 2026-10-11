@@ -80,17 +80,15 @@ export class CarrierPingService {
         default:
           throw carrierNotFound();
       }
-    } catch (error: unknown) {
+    } catch {
       const latencyMs = Math.max(1, this.clock.now().getTime() - startedAt);
-      const errorMessage =
-        error instanceof Error ? error.message : 'Unknown connection error.';
       this.logger.warn(
-        `Ping failed for carrier ${carrierCode} (${environment}): ${errorMessage}`,
+        `CARRIER_PING.CONNECTION_FAILED (${normalizedCode}, ${environment})`,
       );
       return {
         status: CarrierCredentialStatus.FAILED,
         latencyMs,
-        message: `Connection error: ${errorMessage}`,
+        message: 'Carrier connection failed.',
       };
     }
   }
@@ -132,10 +130,7 @@ export class CarrierPingService {
       };
     }
 
-    const failureReason =
-      typeof body?.['message'] === 'string'
-        ? body['message']
-        : `GHN returned HTTP ${response.status}`;
+    const failureReason = `Carrier returned HTTP ${response.status}`;
 
     return {
       status: CarrierCredentialStatus.FAILED,
@@ -178,10 +173,7 @@ export class CarrierPingService {
       };
     }
 
-    const failureReason =
-      typeof body?.['message'] === 'string'
-        ? body['message']
-        : `GHTK returned HTTP ${response.status}`;
+    const failureReason = `Carrier returned HTTP ${response.status}`;
 
     return {
       status: CarrierCredentialStatus.FAILED,
@@ -217,10 +209,7 @@ export class CarrierPingService {
       };
     }
 
-    const failureReason =
-      typeof body?.['message'] === 'string'
-        ? body['message']
-        : `Viettel Post returned HTTP ${response.status}`;
+    const failureReason = `Carrier returned HTTP ${response.status}`;
 
     return {
       status: CarrierCredentialStatus.FAILED,
@@ -263,13 +252,7 @@ export class CarrierPingService {
       };
     }
 
-    const failureReason =
-      typeof body?.['msg'] === 'string'
-        ? body['msg']
-        : typeof body?.['message'] === 'string'
-          ? body['message']
-          : `J&T Express returned HTTP ${response.status}${rawCode !== undefined ? ` (code: ${rawCode})` : ''}`;
-
+    const failureReason = `Carrier returned HTTP ${response.status}`;
     return {
       status: CarrierCredentialStatus.FAILED,
       latencyMs,

@@ -83,6 +83,6 @@ export function generateMaskedPreview(
   token: string,
 ): string {
   const cleanToken = token.trim();
-  const last4 = cleanToken.length >= 4 ? cleanToken.slice(-4) : cleanToken;
+  const last4 = cleanToken.length > 4 ? cleanToken.slice(-4) : '';
   return `${carrierCode.toLowerCase()}_****${last4}`;
 }

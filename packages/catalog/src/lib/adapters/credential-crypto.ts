@@ -38,15 +38,7 @@ export class CredentialCrypto {
   }
 
   private readKey(): Buffer {
-    let hexKey = this.config.get<string>('CREDENTIAL_ENCRYPTION_KEY')?.trim();
-    if (!hexKey) {
-      const nodeEnv = this.config.get<string>('NODE_ENV');
-      if (nodeEnv === 'test') {
-        // Fallback only for automated test environments
-        hexKey =
-          '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
-      }
-    }
+    const hexKey = this.config.get<string>('CREDENTIAL_ENCRYPTION_KEY')?.trim();
     try {
       return parseCredentialEncryptionKey(hexKey ?? '');
     } catch {
