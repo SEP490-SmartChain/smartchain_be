@@ -19,6 +19,14 @@
       "options": {
         "passWithNoTests": false
       }
+    },
+    "benchmark": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "cache": false,
+      "options": {
+        "command": "node packages/rules/benchmarks/rule-engine.mjs"
+      }
     }
   }
 }

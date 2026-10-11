@@ -8,3 +8,7 @@ Sprint 3 provides the persistence and public interfaces for later receiving and 
 - `PrismaService.withOrcaActor` validates human actor context and delegates to the existing worker-aware transaction helper. It does not grant SYSTEM access to the application database role.
 
 Tests: `npm exec nx -- run-many -t test -p db,rules`; disposable PostgreSQL/RLS tests: `sh packages/db/prisma/tests/run-context-postgres.sh`. The latter creates its own local container with synthetic fixtures and removes it afterwards. Do not run migrations against a project database for this verification.
+
+The evaluator stub above describes the Sprint 3 delivery. [SS-1085](SS-1085-RULE-EVALUATOR.md)
+subsequently implements condition evaluation and BR-25 ordering with the same two-argument
+public method. Configuration loading/activation and the simulator remain separate work.
