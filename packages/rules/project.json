@@ -27,6 +27,17 @@
       "options": {
         "command": "node packages/rules/benchmarks/rule-engine.mjs"
       }
+    },
+    "integration": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "packages/rules",
+        "command": "jest --config jest.integration.config.cts --runInBand",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        }
+      }
     }
   }
 }
