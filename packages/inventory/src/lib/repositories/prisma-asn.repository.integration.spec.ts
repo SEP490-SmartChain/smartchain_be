@@ -351,6 +351,81 @@ const enabled = Boolean(
         );
       },
     );
+    it('calendar blocks holiday/out-of-hours arrivals and checks submission again', async () => {
+      const expectedArrivalAt = new Date('2026-10-20T03:00:00Z');
+      const draft = await repo.create(
+        { ...input(), expectedArrivalAt },
+        ctx('asn.create'),
+      );
+      try {
+        await owner.warehouse.update({
+          where: { id: warehouseId },
+          data: { closedDates: ['2026-10-20'] },
+        });
+        await expect(
+          repo.create({ ...input(), expectedArrivalAt }, ctx('asn.create')),
+        ).rejects.toMatchObject({ code: 'INBOUND.ASN_WAREHOUSE_UNAVAILABLE' });
+        await expect(
+          repo.submit(draft.id, 1, ctx('asn.update')),
+        ).rejects.toMatchObject({ code: 'INBOUND.ASN_WAREHOUSE_UNAVAILABLE' });
+        expect((await repo.get(draft.id, ctx('asn.read')))?.status).toBe(
+          'DRAFT',
+        );
+      } finally {
+        await owner.warehouse.update({
+          where: { id: warehouseId },
+          data: { closedDates: [] },
+        });
+      }
+      await expect(
+        repo.create(
+          { ...input(), expectedArrivalAt: new Date('2026-10-20T00:00:00Z') },
+          ctx('asn.create'),
+        ),
+      ).rejects.toMatchObject({ code: 'INBOUND.ASN_WAREHOUSE_UNAVAILABLE' });
+      await expect(
+        repo.update(
+          draft.id,
+          { version: 1, expectedArrivalAt: new Date('2026-10-20T00:00:00Z') },
+          ctx('asn.update'),
+        ),
+      ).rejects.toMatchObject({ code: 'INBOUND.ASN_WAREHOUSE_UNAVAILABLE' });
+    });
+    it('downtime blocks new ASN but preserves committed retry and allows cancellation', async () => {
+      const payload = input();
+      const draft = await repo.create(payload, ctx('asn.create'));
+      const downtime = await owner.warehouseBlackout.create({
+        data: {
+          warehouseId,
+          startAt: new Date(Date.now() - 60000),
+          endAt: new Date(Date.now() + 3600000),
+          reason: 'ASN calendar test',
+          operationKey: randomUUID(),
+        },
+      });
+      try {
+        await expect(
+          repo.create(input(), ctx('asn.create')),
+        ).rejects.toMatchObject({ code: 'INBOUND.ASN_WAREHOUSE_UNAVAILABLE' });
+        expect((await repo.create(payload, ctx('asn.create'))).id).toBe(
+          draft.id,
+        );
+        await expect(
+          repo.submit(draft.id, 1, ctx('asn.update')),
+        ).rejects.toMatchObject({ code: 'INBOUND.ASN_WAREHOUSE_UNAVAILABLE' });
+        expect(
+          (
+            await repo.cancel(
+              draft.id,
+              { version: 1, reason: 'Reschedule after downtime' },
+              ctx('asn.update'),
+            )
+          ).status,
+        ).toBe('CANCELLED');
+      } finally {
+        await owner.warehouseBlackout.delete({ where: { id: downtime.id } });
+      }
+    });
     it('rejects an inactive warehouse', async () => {
       await expect(
         repo.create(
@@ -391,7 +466,7 @@ const enabled = Boolean(
         {
           version: 1,
           cartonCount: 2,
-          expectedArrivalAt: new Date('2026-10-20T00:00:00Z'),
+          expectedArrivalAt: new Date('2026-10-20T03:00:00Z'),
           lines: [
             {
               productId,
@@ -418,7 +493,7 @@ const enabled = Boolean(
       expect((await repo.get(draft.id, ctx('asn.read')))?.version).toBe(2);
     });
     it('preserves an omitted arrival date and clears it only for explicit null', async () => {
-      const expectedArrivalAt = new Date('2026-10-20T00:00:00Z');
+      const expectedArrivalAt = new Date('2026-10-20T03:00:00Z');
       const draft = await repo.create(
         { ...input(), expectedArrivalAt },
         ctx('asn.create'),

@@ -1074,6 +1074,8 @@ model IntegrationConnection {
 }
 
 model Warehouse {
+  workingDays Int[] @default([1, 2, 3, 4, 5, 6, 7]) @map("working_days")
+  closedDates String[] @default([]) @map("closed_dates")
   inventoryOperationRecords InventoryOperationRecord[] @relation("InventoryOperationWarehouse")
   region String @default("SOUTH")
   operatingStartMinute Int @default(480) @map("operating_start_minute")

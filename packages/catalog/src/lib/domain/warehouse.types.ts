@@ -60,6 +60,8 @@ export interface CreateWarehouseCommand {
 }
 
 export interface UpdateWarehouseCommand {
+  readonly workingDays?: number[];
+  readonly closedDates?: string[];
   readonly expectedVersion: number;
   readonly timeZone?: string;
   readonly cutoffMinute?: number;
@@ -115,4 +117,25 @@ export interface ScheduleDowntimeCommand {
   readonly reason: string;
   readonly operationKey: string;
   readonly expectedVersion: number;
+}
+
+export interface WarehouseCalendar {
+  readonly warehouseId: string;
+  readonly version: number;
+  readonly workingDays: number[];
+  readonly closedDates: string[];
+  readonly timeZone: string;
+  readonly operatingStartMinute: number;
+  readonly operatingEndMinute: number;
+  readonly cutoffMinute: number;
+  readonly dailyCapacity: number;
+  readonly checkedAt: string;
+  readonly localDate: string;
+  readonly localMinute: number;
+  readonly intakeEligible: boolean;
+  readonly allocationEligible: boolean;
+  readonly sameDayHandoverEligible: boolean;
+  readonly capacityUsed: number;
+  readonly capacityRemaining: number;
+  readonly reasons: string[];
 }

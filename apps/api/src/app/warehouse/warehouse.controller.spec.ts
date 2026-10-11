@@ -89,6 +89,8 @@ describe('WarehouseController HTTP contract', () => {
   let baseUrl: string;
   const iam = { authenticate: jest.fn() };
   const warehouseService = {
+    calendar: jest.fn(),
+    updateCalendar: jest.fn(),
     outstanding: jest.fn(),
     downtime: jest.fn(),
     schedule: jest.fn(),
@@ -137,6 +139,127 @@ describe('WarehouseController HTTP contract', () => {
     warehouseService.create.mockResolvedValue(sampleWarehouse);
     warehouseService.update.mockResolvedValue(sampleWarehouse);
     warehouseService.setStatus.mockResolvedValue(sampleWarehouse);
+  });
+
+  describe('SS-1305 warehouse calendar', () => {
+    const changes = {
+      workingDays: [1, 2, 3, 4, 5],
+      closedDates: ['2026-12-25'],
+      expectedVersion: 1,
+    };
+    const manager = {
+      ...orcaAdmin,
+      roles: ['WAREHOUSE_MANAGER'],
+      warehouseIds: [warehouseId],
+    };
+    it('passes the selected instant and warehouse with the authenticated read scope', async () => {
+      warehouseService.calendar.mockResolvedValue({
+        warehouseId,
+        intakeEligible: true,
+      });
+      const res = await fetch(
+        `${baseUrl}/v1/warehouses/${warehouseId}/calendar?at=2026-10-20T03:00:00Z`,
+        { headers: authorization },
+      );
+      expect(res.status).toBe(200);
+      expect(warehouseService.calendar).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantId,
+          action: 'warehouse.read',
+          warehouseId,
+        }),
+        warehouseId,
+        new Date('2026-10-20T03:00:00Z'),
+      );
+    });
+    it('allows the assigned Manager to update calendar with the reviewed version', async () => {
+      iam.authenticate.mockResolvedValue(manager);
+      warehouseService.updateCalendar.mockResolvedValue({
+        warehouseId,
+        version: 2,
+      });
+      const res = await fetch(
+        `${baseUrl}/v1/warehouses/${warehouseId}/calendar`,
+        {
+          method: 'PATCH',
+          headers: { ...authorization, 'content-type': 'application/json' },
+          body: JSON.stringify(changes),
+        },
+      );
+      expect(res.status).toBe(200);
+      expect(warehouseService.updateCalendar).toHaveBeenCalledWith(
+        expect.objectContaining({
+          platformUserId: manager.userId,
+          action: 'warehouse.update',
+          warehouseId,
+        }),
+        warehouseId,
+        changes,
+      );
+    });
+    it.each([
+      { workingDays: [] },
+      { workingDays: [0] },
+      { workingDays: [8] },
+      { workingDays: [1, 1] },
+      { workingDays: null },
+      { workingDays: [1.5] },
+      { closedDates: ['2026-02-30'] },
+      { closedDates: ['0000-01-01'] },
+      { closedDates: ['2026-12-25', '2026-12-25'] },
+      { closedDates: ['2026-12-25T00:00:00Z'] },
+      { closedDates: null },
+      { expectedVersion: 0 },
+      { tenantId },
+    ])(
+      'rejects invalid calendar or injected fields before calling persistence',
+      async (invalid) => {
+        iam.authenticate.mockResolvedValue(manager);
+        const res = await fetch(
+          `${baseUrl}/v1/warehouses/${warehouseId}/calendar`,
+          {
+            method: 'PATCH',
+            headers: { ...authorization, 'content-type': 'application/json' },
+            body: JSON.stringify({ ...changes, ...invalid }),
+          },
+        );
+        expect(res.status).toBe(400);
+        expect(warehouseService.updateCalendar).not.toHaveBeenCalled();
+      },
+    );
+    it.each([
+      { ...sellerOwner, roles: ['SELLER_OWNER'] },
+      { ...sellerOwner, roles: ['SELLER_STAFF'] },
+      orcaAdmin,
+      { ...orcaAdmin, roles: ['OPS_DISPATCHER'] },
+      { ...orcaAdmin, roles: ['WAREHOUSE_STAFF'], warehouseIds: [warehouseId] },
+      { ...manager, warehouseIds: [] },
+    ])(
+      'denies calendar mutation outside the assigned Manager role',
+      async (actor) => {
+        iam.authenticate.mockResolvedValue(actor);
+        const res = await fetch(
+          `${baseUrl}/v1/warehouses/${warehouseId}/calendar`,
+          {
+            method: 'PATCH',
+            headers: { ...authorization, 'content-type': 'application/json' },
+            body: JSON.stringify(changes),
+          },
+        );
+        expect(res.status).toBe(403);
+        expect(warehouseService.updateCalendar).not.toHaveBeenCalled();
+      },
+    );
+    it('rejects an invalid instant and unauthorized fields on read', async () => {
+      for (const query of ['at=invalid', `tenantId=${tenantId}`]) {
+        const res = await fetch(
+          `${baseUrl}/v1/warehouses/${warehouseId}/calendar?${query}`,
+          { headers: authorization },
+        );
+        expect(res.status).toBe(400);
+      }
+      expect(warehouseService.calendar).not.toHaveBeenCalled();
+    });
   });
 
   describe('GET /v1/warehouses', () => {

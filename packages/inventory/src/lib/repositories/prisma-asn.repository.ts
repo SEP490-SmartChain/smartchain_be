@@ -234,7 +234,12 @@ export class PrismaAsnRepository extends AsnRepository {
           );
         return mapAsn(replay);
       }
-      await this.assertIntake(tx, tenantId, input.warehouseId);
+      await this.assertIntake(
+        tx,
+        tenantId,
+        input.warehouseId,
+        input.expectedArrivalAt,
+      );
       await this.assertProducts(tx, tenantId, lines);
       const row = await tx.inboundShipment.create({
         data: {
@@ -272,6 +277,13 @@ export class PrismaAsnRepository extends AsnRepository {
       if (current.status !== editable)
         throw asnError('INVALID_STATE', 'Only a draft ASN can be edited.');
       this.version(current, input.version);
+      if (input.expectedArrivalAt !== undefined)
+        await this.assertIntake(
+          tx,
+          tenantId,
+          current.warehouseId,
+          input.expectedArrivalAt,
+        );
       if (lines) await this.assertProducts(tx, tenantId, lines);
       const row = await tx.inboundShipment.update({
         where: { id },
@@ -312,7 +324,12 @@ export class PrismaAsnRepository extends AsnRepository {
       if (current.status !== editable)
         throw asnError('INVALID_STATE', 'Only a draft ASN can be submitted.');
       this.version(current, version);
-      await this.assertIntake(tx, tenantId, current.warehouseId);
+      await this.assertIntake(
+        tx,
+        tenantId,
+        current.warehouseId,
+        current.expectedArrivalAt,
+      );
       const lines = current.orcaInboundLineInboundShipmentId;
       if (!lines.length)
         throw asnError(
@@ -434,6 +451,7 @@ export class PrismaAsnRepository extends AsnRepository {
     tx: Prisma.TransactionClient,
     tenantId: string,
     warehouseId: string,
+    expectedArrivalAt?: Date | null,
   ) {
     const seller = await tx.tenant.findUnique({
       where: { id: tenantId },
@@ -455,6 +473,13 @@ export class PrismaAsnRepository extends AsnRepository {
     });
     if (!warehouse)
       throw asnError('INVALID_LINE', 'Select an active ORCA warehouse.');
+    const [calendar] = await tx.$queryRaw<{ available: boolean }[]>`
+      SELECT public.orca_asn_intake_available(${warehouseId}::uuid, ${expectedArrivalAt ?? null}::timestamptz) AS available`;
+    if (!calendar?.available)
+      throw asnError(
+        'WAREHOUSE_UNAVAILABLE',
+        'Choose an available warehouse arrival date and time.',
+      );
   }
   private async assertProducts(
     tx: Prisma.TransactionClient,

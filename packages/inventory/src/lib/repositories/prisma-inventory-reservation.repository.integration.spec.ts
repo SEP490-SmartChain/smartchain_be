@@ -112,6 +112,7 @@ describeIntegration(
     let unassignedManagerId: string;
     const sellerOwnerByTenant = new Map<string, string>();
     const sellerStaffByTenant = new Map<string, string>();
+    const warehouseIds: string[] = [];
 
     async function arrange(
       tenantId: string,
@@ -120,6 +121,7 @@ describeIntegration(
     ): Promise<ArrangedFulfillmentOrder> {
       const suffix = randomUUID().slice(0, 8);
       const warehouseId = randomUUID();
+      warehouseIds.push(warehouseId);
       const warehouseCode = `WH-${suffix}`;
       const orderId = randomUUID();
       const orderCode = `DH-${suffix}`;
@@ -130,8 +132,8 @@ describeIntegration(
         await tx.warehouse.create({
           data: {
             id: warehouseId,
-            tenantId,
-            ownershipScope: 'LEGACY_TENANT',
+            tenantId: null,
+            ownershipScope: 'PLATFORM',
             code: warehouseCode,
             name: `${warehouseCode} Warehouse`,
             address: '1 Test Street',
@@ -141,6 +143,10 @@ describeIntegration(
             latitude: 21.0,
             longitude: 105.8,
             dailyCapacity: 100,
+            // Release tests retain legacy stock positions, but newly arranged fulfillments
+            // need a valid platform warehouse independent of the runner's local hour.
+            operatingStartMinute: 0,
+            operatingEndMinute: 1440,
           },
         });
         await tx.order.create({
@@ -347,7 +353,9 @@ describeIntegration(
         await ownerDb.inventoryStock.deleteMany({ where });
         await ownerDb.product.deleteMany({ where });
         await principals?.cleanup();
-        await ownerDb.warehouse.deleteMany({ where });
+        await ownerDb.warehouse.deleteMany({
+          where: { id: { in: warehouseIds } },
+        });
         await ownerDb.tenant.deleteMany({ where: { id: { in: tenantIds } } });
         await ownerDb.$disconnect();
       }
