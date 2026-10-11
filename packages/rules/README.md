@@ -8,9 +8,14 @@ dữ liệu, IF/THEN, seller exception, priority và ID ổn định theo BR-25.
 action bất biến, rule ID và version; không có rule khớp thì trả `null`.
 
 `facts.rules` là snapshot phiên bản có hiệu lực do server tải, `facts.tenantId` là
-seller đã xác thực. Không bind rule hoặc tenant từ HTTP input của seller. Loader,
-CRUD/version activation, Redis cache, simulator và UI là các task riêng; evaluator
+seller đã xác thực. Không bind rule hoặc tenant từ HTTP input của seller. SS-1084 bổ sung `RulesService`
+quản lý draft, publish/disable/rollback, reorder và immutable Redis AST cache; mọi request
+đọc pointer và scope mới nhất từ PostgreSQL. Simulator và UI là các task riêng; evaluator
 không thực hiện reservation, rating hay booking.
+
+API composition root dùng `RulesModule.register({imports: [CatalogModule]})` để cung cấp
+metadata kho/service cho publication validation. Worker không tự nhận quyền SYSTEM từ module.
+Contract, lifecycle draft/published và kiểm thử PostgreSQL/RLS: [SS-1084](../../docs/SS-1084-RULE-CONFIGURATION.md).
 
 Kiểm thử: `npm exec nx -- run rules:test --runInBand --coverage`.
 Benchmark compiled code với 50 active rules: `npm exec nx -- run rules:benchmark`.

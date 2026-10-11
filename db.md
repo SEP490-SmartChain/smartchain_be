@@ -1073,6 +1073,12 @@ Danh sách đủ 65 model trước ORCA và mức ảnh hưởng ở `docs/DB-CU
 | idempotency_keys                  | payload hash, PROCESSING/COMPLETED/FAILED semantics và permanent business-effect key ngoài response-cache TTL.                                                                            |
 | user_tokens/roles                 | giữ dual-owner security; owner-specific role grants; fixed Seller Staff, no custom permission escalation. Legacy migration không ngầm cấp platform.                                       |
 
+SS-1084 thêm `routing_rules.published_version` nullable, trỏ composite `(rule_id, version)`
+của lịch sử PLATFORM bất biến. Draft head độc lập với phiên bản có hiệu lực; publish/rollback
+append version mới và cập nhật pointer, disable/delete bỏ pointer. Legacy chưa được duyệt giữ
+pointer null, không tự kích hoạt. Version/audit outbox cùng transaction và lịch sử kế thừa
+warehouse scope của parent; chi tiết ở [SS-1084](docs/SS-1084-RULE-CONFIGURATION.md).
+
 ## 10. MongoDB Redis và object storage
 
 PostgreSQL là nguồn stock, finance, provenance và idempotency effects. MongoDB chỉ giữ masked append-only audit/API/tracking/scan/inference evidence; không giữ số dư tiền hoặc stock authoritative. Target có thể mở từ ba lên năm collections (scan_events và ai_inference_logs); inference optional. AISuggestion approval state vẫn relational nếu gắn human approval/business operation; log inference không thay approval record.

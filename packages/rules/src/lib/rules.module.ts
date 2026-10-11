@@ -1,7 +1,17 @@
-import { Module } from '@nestjs/common';
+import {
+  Module,
+  type DynamicModule,
+  type ModuleMetadata,
+} from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { DbModule } from '@smartchain/db';
 
 import { RulesService } from './services/rules.service';
 import { RuleEngine } from './services/rule-engine.service';
+import { RuleConfigurationRepository } from './ports/rule-configuration.repository';
+import { RuleSnapshotCache } from './ports/rule-snapshot-cache';
+import { PrismaRuleConfigurationRepository } from './repositories/prisma-rule-configuration.repository';
+import { RedisRuleSnapshotCache } from './adapters/redis-rule-snapshot-cache';
 
 /**
  * RulesModule — public API của package `@smartchain/rules`.
@@ -10,9 +20,23 @@ import { RuleEngine } from './services/rule-engine.service';
  * package khác nhìn thấy. Mọi thứ còn lại là nội bộ của package.
  */
 @Module({
-  imports: [],
+  imports: [DbModule, ConfigModule],
   controllers: [],
-  providers: [RulesService, RuleEngine],
+  providers: [
+    RulesService,
+    RuleEngine,
+    {
+      provide: RuleConfigurationRepository,
+      useClass: PrismaRuleConfigurationRepository,
+    },
+    { provide: RuleSnapshotCache, useClass: RedisRuleSnapshotCache },
+  ],
   exports: [RulesService, RuleEngine],
 })
-export class RulesModule {}
+export class RulesModule {
+  static register(options: {
+    imports: NonNullable<ModuleMetadata['imports']>;
+  }): DynamicModule {
+    return { module: RulesModule, imports: options.imports };
+  }
+}
