@@ -70,7 +70,7 @@ jobs:
       INVENTORY_TEST_APP_URL: postgresql://smartchain_app:smartchain_app@localhost:5432/smartchain_test
       INVENTORY_TEST_WORKER_URL: postgresql://orca_worker_app:orca_worker_ci_test_only@localhost:5432/smartchain_test
       INVENTORY_TEST_REDIS_PORT: '16379'
-      # Database services belong to this isolated CI job. Rule tests refuse non-disposable databases.
+      # The PostgreSQL service is created and removed for this job only; rule tests require a disposable database.
       ORCA_DISPOSABLE_DB: '1'
       CI: 'true'
       NODE_OPTIONS: --max-old-space-size=2560

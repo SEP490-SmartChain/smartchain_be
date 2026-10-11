@@ -27,7 +27,7 @@ import { AuthController } from './auth/auth.controller';
 import { EmailVerificationController } from './auth/email-verification.controller';
 import { PasswordResetController } from './auth/password-reset.controller';
 import { RegistrationController } from './auth/registration.controller';
-import { CarrierCredentialController } from './carrier-credentials/carrier-credential.controller';
+import { PlatformCarrierAccountsController } from './platform/platform-carrier-accounts.controller';
 import { ProductSyncController } from './catalog/product-sync.controller';
 import { ProductsController } from './catalog/products.controller';
 import { ApiKeysController } from './iam/api-keys.controller';
@@ -46,6 +46,8 @@ import { PlatformCarriersController } from './platform/platform-carriers.control
 import { PlatformDashboardController } from './platform/platform-dashboard.controller';
 import { PlatformTenantsController } from './platform/platform-tenants.controller';
 import { UploadsController } from './uploads/uploads.controller';
+import { WarehouseAsnsController } from './inbound/warehouse-asns.controller';
+import { AsnController } from './inbound/asn.controller';
 import { HttpExceptionFilter } from './common/http/http-exception.filter';
 import { TransformInterceptor } from './common/http/transform.interceptor';
 import { I18nModule } from './common/i18n/i18n.module';
@@ -95,6 +97,7 @@ import { createLoggerParams } from './config/logger.config';
     HealthController,
     PlatformTenantsController,
     PlatformCarriersController,
+    PlatformCarrierAccountsController,
     PlatformDashboardController,
     AuthController,
     RegistrationController,
@@ -107,7 +110,6 @@ import { createLoggerParams } from './config/logger.config';
     WarehouseController,
     WarehouseLayoutController,
     PasswordResetController,
-    CarrierCredentialController,
     WebhookEndpointController,
     ProductsController,
     InventoryReservationsController,
@@ -115,6 +117,8 @@ import { createLoggerParams } from './config/logger.config';
     InventoryDetailController,
     ProductSyncController,
     UploadsController,
+    AsnController,
+    WarehouseAsnsController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },

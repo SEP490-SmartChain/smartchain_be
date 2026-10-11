@@ -4,7 +4,6 @@ import { DbModule } from '@smartchain/db';
 import { StructuredAuditLogger } from './audit/structured-audit.logger';
 import { PrismaWebhookEndpointRepository } from './repositories/prisma-webhook-endpoint.repository';
 import { WebhookEndpointRepository } from './repositories/webhook-endpoint.repository';
-import { FanoutService } from './services/fanout.service';
 import { WebhookEndpointService } from './services/webhook-endpoint.service';
 
 /**
@@ -17,7 +16,6 @@ import { WebhookEndpointService } from './services/webhook-endpoint.service';
   imports: [DbModule],
   controllers: [],
   providers: [
-    FanoutService,
     WebhookEndpointService,
     StructuredAuditLogger,
     PrismaWebhookEndpointRepository,
@@ -26,6 +24,6 @@ import { WebhookEndpointService } from './services/webhook-endpoint.service';
       useClass: PrismaWebhookEndpointRepository,
     },
   ],
-  exports: [FanoutService, WebhookEndpointService, WebhookEndpointRepository],
+  exports: [WebhookEndpointService, WebhookEndpointRepository],
 })
 export class FanoutModule {}

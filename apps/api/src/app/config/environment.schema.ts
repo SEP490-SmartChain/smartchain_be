@@ -43,6 +43,9 @@ export const environmentSchema = Joi.object({
     then: Joi.string().hex().length(64).required(),
     otherwise: Joi.string().hex().length(64).allow('').optional(),
   }),
+  CREDENTIAL_ENCRYPTION_KEY_VERSION: Joi.string()
+    .pattern(/^[A-Za-z0-9_.-]{1,50}$/)
+    .when('NODE_ENV', { is: 'production', then: Joi.required() }),
   PASSWORD_RESET_SECRET: Joi.when('NODE_ENV', {
     is: Joi.valid('production', 'staging'),
     then: Joi.string().hex().length(64).required(),

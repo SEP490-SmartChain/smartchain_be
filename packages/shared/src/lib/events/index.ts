@@ -11,3 +11,5 @@ export interface DomainEvent<TPayload = unknown> {
   readonly occurredAt: string;
   readonly payload: TPayload;
 }
+
+export * from './shipment-events';

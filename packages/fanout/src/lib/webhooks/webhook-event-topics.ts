@@ -1,5 +1,5 @@
 /**
- * Closed set of outbound webhook topics from Report 3 (SRS §1806 / lines 1785–1790).
+ * Report 3 topics plus SS-1233 shipment contracts (spec DEC-08 change request).
  */
 export const WEBHOOK_EVENT_TOPICS = [
   'order.ingested',
@@ -8,6 +8,8 @@ export const WEBHOOK_EVENT_TOPICS = [
   'recon.completed',
   'carrier.status_update',
   'inventory.low_stock',
+  'shipment.status_changed',
+  'shipment.returned',
 ] as const;
 
 export type WebhookEventTopic = (typeof WEBHOOK_EVENT_TOPICS)[number];

@@ -1,5 +1,10 @@
 # Worker Principal & System Scope cho ORCA
 
+> **Sprint 3 (08/10/2026):** migration `20261007010000_fanout_webhook_delivery` bổ sung job
+> `fanout_webhook` bên cạnh `iam_outbox_audit`. Phần grant baseline dưới đây được mở rộng bằng
+> quyền ở mục 2A; các tác vụ SYSTEM khác vẫn deny. Đã test PostgreSQL/Redis/HTTPS disposable,
+> chưa apply DB dự án. Chi tiết bàn giao: `../packages/fanout/README.md`.
+
 > **Trạng thái:** đã triển khai một phần (migration `20261005010000` và `20261006000000`). Tài liệu
 > này mô tả contract đang có trong code và những gì **chưa** được xác minh; không còn là đề xuất chờ duyệt.
 > **Tham chiếu:** `ORCA-DB-IMPLEMENTATION-HANDOFF.md` §4, `CODE-CONVENTIONS.md` §8 và §10.
@@ -15,7 +20,7 @@
 | Grant bảng/cột tối thiểu cho worker, bỏ blanket + default privileges                   | Đã có (`20261006000000`); trước đó role có quyền ghi mọi bảng không có RLS ORCA, ví dụ `platform_users`                                                                                                                                                                                                           |
 | `PrismaService.withSystemJobContext` + tách `WORKER_DATABASE_URL`                      | Đã có; worker bắt buộc `WORKER_DATABASE_URL`, API không nạp biến này                                                                                                                                                                                                                                              |
 | Consumer `tenant-outbox-consumer` / `user-outbox-consumer` dùng job `iam_outbox_audit` | Đã có                                                                                                                                                                                                                                                                                                             |
-| Allowlist job                                                                          | **Chỉ `iam_outbox_audit`** (`outbox` read/update). Job khác (expiry, fee posting, tracking, scheduler) vẫn **deny** cho tới khi được thêm từng job kèm scope, grant, idempotency và negative test                                                                                                                 |
+| Allowlist job                                                                          | `iam_outbox_audit` và `fanout_webhook` (mục 2A). Job khác (expiry, fee posting, tracking, scheduler) vẫn **deny** cho tới khi được thêm từng job kèm scope, grant, idempotency và negative test                                                                                                                   |
 | Kiểm thử                                                                               | SQL disposable (`orca-invariants.sql` Part 4–5) và integration trên PostgreSQL thật (`tenant-management`, `worker-privileges`) — xem §4                                                                                                                                                                           |
 | **Chưa xác minh**                                                                      | Chưa apply lên DB dự án; chưa chạy worker process đầy đủ (BullMQ + Redis + SMTP) dưới role này; `users`/`tenants` vẫn đọc được toàn bảng (kể cả `users.password_hash`) vì processor mời nhân viên đọc cả dòng `users`; `carriers`/`carrier_endpoints` không có RLS ORCA nên chỉ được giới hạn bằng GRANT `SELECT` |
 
@@ -59,6 +64,19 @@ transaction `SYSTEM`/`iam_outbox_audit`/`outbox.update` hợp lệ vẫn `UPDATE
 (không cần superuser hay BYPASSRLS).
 
 ### Biến môi trường
+
+### 2A. Quyền bổ sung cho fanout shipment
+
+- `outbox_events`: dùng grant SELECT/UPDATE cột đã có; restrictive policy chỉ hai topic
+  `shipment.status_changed`/`shipment.returned`, TENANT, seller khớp context khi được chọn.
+- `webhook_endpoints`: SELECT, UPDATE(status); không UPDATE secret/URL/subscription.
+- `webhook_deliveries`: SELECT, INSERT, UPDATE(status, attempts, response_code, last_error,
+  next_attempt_at, updated_at); không sửa event_id/tenant_id/endpoint_id.
+- SYSTEM fanout bắt buộc worker role, actor ID rỗng, tenant/action đúng policy.
+  Không cấp quyền mutation shipment, credential hoặc bảng nghiệp vụ khác.
+- Queue `q.webhook.delivery`; payload chỉ ba ID/correlation; không có secret.
+
+### Biến môi trường worker
 
 `.env.example`:
 

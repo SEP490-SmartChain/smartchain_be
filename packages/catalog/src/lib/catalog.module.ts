@@ -9,14 +9,13 @@ import { CarrierEndpointResolver } from './adapters/carrier-endpoint.resolver';
 import { CatalogClock } from './adapters/catalog-clock';
 import { CredentialCrypto } from './adapters/credential-crypto';
 import { RedisProductSyncRateLimiter } from './adapters/redis-product-sync-rate-limiter';
-import { CarrierCredentialRepository } from './ports/carrier-credential.repository';
 import { CarrierPingHttpClient } from './ports/carrier-ping-http.client';
 import { ProductSyncRateLimiter } from './ports/product-sync-rate-limiter.port';
 import { CarrierManagementRepository } from './repositories/carrier-management.repository';
-import { PrismaCarrierCredentialRepository } from './repositories/prisma-carrier-credential.repository';
+import { PrismaCarrierAccountRepository } from './repositories/prisma-carrier-account.repository';
 import { PrismaProductRepository } from './repositories/prisma-product.repository';
 import { ProductRepository } from './repositories/product.repository';
-import { CarrierCredentialService } from './services/carrier-credential.service';
+import { CarrierAccountService } from './services/carrier-account.service';
 import { CarrierManagementService } from './services/carrier-management.service';
 import { CarrierPingService } from './services/carrier-ping.service';
 import { CatalogService } from './services/catalog.service';
@@ -25,10 +24,8 @@ import { WarehouseModule } from './warehouse.module';
 /**
  * CatalogModule — public API của package `@smartchain/catalog`.
  *
- * Quản lý danh mục kho logic, SKU, hãng vận chuyển (`carriers`) và
- * cấu hình API Key hãng vận chuyển của khách thuê (`tenant_carrier_credentials`).
- * Bao gồm: Warehouse management (SS-449, SS-443, SS-455, SS-461).
- * Tham khảo Package Diagram: Report 4, trang 11.
+ * Quản lý SKU, danh mục hãng và tài khoản hãng thuộc platform theo kho.
+ * WarehouseModule cung cấp quản trị kho platform và metadata được phân quyền.
  */
 @Module({
   imports: [ConfigModule, DbModule, WarehouseModule],
@@ -46,14 +43,11 @@ import { WarehouseModule } from './warehouse.module';
     CredentialCrypto,
     CarrierEndpointResolver,
     CarrierPingService,
-    CarrierCredentialService,
+    CarrierAccountService,
+    PrismaCarrierAccountRepository,
     {
       provide: CarrierPingHttpClient,
       useClass: AxiosCarrierPingClient,
-    },
-    {
-      provide: CarrierCredentialRepository,
-      useClass: PrismaCarrierCredentialRepository,
     },
     { provide: ProductRepository, useClass: PrismaProductRepository },
     RedisProductSyncRateLimiter,
@@ -66,10 +60,9 @@ import { WarehouseModule } from './warehouse.module';
     RoutingTargetDirectory,
     CatalogService,
     CarrierManagementService,
-    CarrierCredentialService,
+    CarrierAccountService,
     CarrierPingService,
     CarrierEndpointResolver,
-    CarrierCredentialRepository,
     CarrierPingHttpClient,
     CredentialCrypto,
     WarehouseModule,

@@ -5,7 +5,7 @@ import { ConfigModule } from '@nestjs/config';
 import { AllocationModule } from '@smartchain/allocation';
 import { DbModule } from '@smartchain/db';
 import { DispatchModule } from '@smartchain/dispatch';
-import { FanoutModule } from '@smartchain/fanout';
+import { FanoutWorkerModule } from '@smartchain/fanout';
 import { IamWorkerModule } from '@smartchain/iam';
 import { InventoryWorkerModule } from '@smartchain/inventory';
 import { OrdersWorkerModule } from '@smartchain/orders';
@@ -16,6 +16,7 @@ import { TrackingModule } from '@smartchain/tracking';
 
 import { CarrierHealthProbeService } from './carrier-health-probe.service';
 import { WorkerHeartbeatService } from './worker-heartbeat.service';
+import { workerEnvironmentSchema } from './environment.schema';
 
 /**
  * Worker chỉ *lắp ghép* các feature library — không chứa nghiệp vụ.
@@ -23,7 +24,11 @@ import { WorkerHeartbeatService } from './worker-heartbeat.service';
  */
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true }),
+    ConfigModule.forRoot({
+      isGlobal: true,
+      validationSchema: workerEnvironmentSchema,
+      validationOptions: { abortEarly: false, allowUnknown: true },
+    }),
     BullModule.forRootAsync(createBullAsyncOptions()),
     DbModule,
     IamWorkerModule,
@@ -34,7 +39,7 @@ import { WorkerHeartbeatService } from './worker-heartbeat.service';
     DispatchModule,
     TrackingModule,
     ReconciliationModule,
-    FanoutModule,
+    FanoutWorkerModule,
   ],
   providers: [WorkerHeartbeatService, CarrierHealthProbeService],
 })

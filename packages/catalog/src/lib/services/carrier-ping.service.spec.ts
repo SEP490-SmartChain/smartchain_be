@@ -83,7 +83,8 @@ describe('CarrierPingService', () => {
     );
 
     expect(result.status).toBe(CarrierCredentialStatus.FAILED);
-    expect(result.message).toContain('Token is invalid');
+    expect(result.message).toContain('HTTP 401');
+    expect(result.message).not.toContain('Token is invalid');
   });
 
   it('uses staging URL for GHTK when environment is SANDBOX', async () => {
@@ -188,7 +189,7 @@ describe('CarrierPingService', () => {
     );
 
     expect(result.status).toBe(CarrierCredentialStatus.FAILED);
-    expect(result.message).toContain('Connection timed out');
+    expect(result.message).toBe('Carrier connection failed.');
   });
 
   it('returns FAILED when carrier is not supported', async () => {
@@ -199,9 +200,7 @@ describe('CarrierPingService', () => {
     );
 
     expect(result.status).toBe(CarrierCredentialStatus.FAILED);
-    expect(result.message).toContain(
-      'Connection error: The carrier does not exist or is inactive.',
-    );
+    expect(result.message).toBe('Carrier connection failed.');
   });
 
   // ── Regression: strict body schema validation ────────────────────────────
@@ -264,6 +263,7 @@ describe('CarrierPingService', () => {
     );
 
     expect(result.status).toBe(CarrierCredentialStatus.FAILED);
-    expect(result.message).toContain('The signature is incorrect');
+    expect(result.message).not.toContain('The signature is incorrect');
+    expect(result.message).toContain('HTTP 200');
   });
 });

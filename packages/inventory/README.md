@@ -14,6 +14,12 @@ SmartChain về đồng bộ tồn từ ERP, giữ chỗ pessimistic lock và c�
 Ranh giới phụ thuộc của package này được khai báo trong `eslint.config.mjs` ở
 gốc repo (`@nx/enforce-module-boundaries`). Import sai chiều sẽ làm ESLint fail.
 
+## Seller ASN (SS-1063)
+
+`AsnService` owns seller draft/create/edit/submit/cancel and the read projection of
+actual receiving results. See [ASN contract and dependencies](../../docs/SS-1063-ASN.md).
+These commands never post stock or invoke receiving/QC/putaway effects.
+
 ## API đọc tồn kho (SS-442, SRS §3.10.1)
 
 - `GET /api/v1/inventory/stocks` — `SELLER_OWNER`/`SELLER_STAFF`, action RLS `inventory.read`: tồn
