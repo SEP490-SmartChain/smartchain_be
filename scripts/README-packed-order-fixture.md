@@ -34,10 +34,10 @@ nếu đã có shipment lịch sử thì dừng với lỗi, không xóa lịch 
 
 ## Dựng acceptance riêng
 
-PostgreSQL 16 và Redis 7; bind loopback cổng 15436/16379. Mount repo read-only vào `/repo`.
-Đặt POSTGRES_DB=orca_sprint3_test và chạy `/repo/scripts/test-sprint3-bootstrap.sh` một lần trên DB trống.
-Script áp dụng migration và bootstrap RLS, tạo app_user/orca_worker_app LOGIN bằng password test.
-Không chạy bootstrap này trên database có dữ liệu dự án.
+PostgreSQL 16 và Redis 7; bind loopback cổng 15436/16379, DB trống tên `orca_sprint3_test`.
+Trên DB đó: `npx prisma migrate deploy --schema=packages/db/prisma/schema.prisma`, chạy
+`scripts/sql/00-rls-bootstrap.sql` bằng psql, rồi `ALTER ROLE app_user` và `orca_worker_app`
+`WITH LOGIN PASSWORD 'change_me_local_only'`. Không làm các bước này trên database có dữ liệu dự án.
 
 ```powershell
 $env:AUTH_TEST_OWNER_URL='postgresql://postgres:orca_test_only@127.0.0.1:15436/orca_sprint3_test'

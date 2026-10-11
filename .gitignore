@@ -42,8 +42,12 @@ testem.log
 .DS_Store
 Thumbs.db
 
-.nx/
+.nx/cache
+.nx/workspace-data
+.nx/migrate-runs
 .claude/worktrees
 .claude/settings.local.json
+
+.nx/polygraph
 # thư mục tạm chứa code mẫu đã thay thế — xoá sau khi kiểm tra
 _to_delete/
