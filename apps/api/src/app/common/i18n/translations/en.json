@@ -1,7 +1,13 @@
 {
   "rules": {
     "invalidSnapshot": "The rule snapshot is invalid. Review its conditions and action before evaluation.",
-    "invalidFacts": "Rule facts require a verified seller and valid values with explicit units."
+    "invalidFacts": "Rule facts require a verified seller and valid values with explicit units.",
+    "invalid_configuration": "Review the policy name, scope, priority and change reason.",
+    "not_found": "The routing policy or version was not found.",
+    "stale_version": "The policy has changed. Reload it before saving.",
+    "invalid_dependency": "A referenced warehouse, seller or carrier service is missing or incompatible.",
+    "dependency_unavailable": "The policy dependency checker is unavailable.",
+    "idempotency_conflict": "This creation key belongs to a different request. Start a new operation."
   },
   "orders": {
     "INVALID_IDEMPOTENCY_KEY": "Provide X-Idempotency-Key using 1–128 printable ASCII characters.",

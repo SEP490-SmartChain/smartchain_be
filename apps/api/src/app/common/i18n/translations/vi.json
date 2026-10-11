@@ -1,7 +1,13 @@
 {
   "rules": {
     "invalidSnapshot": "Phiên bản quy tắc không hợp lệ. Hãy kiểm tra điều kiện và hành động trước khi đánh giá.",
-    "invalidFacts": "Dữ liệu đánh giá quy tắc cần người bán đã xác minh và giá trị hợp lệ với đơn vị rõ ràng."
+    "invalidFacts": "Dữ liệu đánh giá quy tắc cần người bán đã xác minh và giá trị hợp lệ với đơn vị rõ ràng.",
+    "invalid_configuration": "Kiểm tra tên, phạm vi, độ ưu tiên và lý do thay đổi policy.",
+    "not_found": "Không tìm thấy policy hoặc phiên bản.",
+    "stale_version": "Policy đã thay đổi. Tải lại trước khi lưu.",
+    "invalid_dependency": "Kho, người bán hoặc dịch vụ vận chuyển không tồn tại hoặc không phù hợp.",
+    "dependency_unavailable": "Chưa có bộ kiểm tra phụ thuộc policy.",
+    "idempotency_conflict": "Mã tạo policy đã dùng cho yêu cầu khác. Hãy bắt đầu thao tác mới."
   },
   "orders": {
     "INVALID_IDEMPOTENCY_KEY": "Gửi X-Idempotency-Key gồm 1–128 ký tự ASCII có thể in.",

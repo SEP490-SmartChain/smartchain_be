@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { DbModule } from '@smartchain/db';
+import { RoutingTargetDirectory } from '@smartchain/shared';
+import { CatalogRoutingTargetDirectory } from './services/routing-target-directory';
 
 import { AxiosCarrierPingClient } from './adapters/axios-carrier-ping.client';
 import { CarrierEndpointResolver } from './adapters/carrier-endpoint.resolver';
@@ -33,6 +35,11 @@ import { WarehouseModule } from './warehouse.module';
   controllers: [],
   providers: [
     CatalogService,
+    CatalogRoutingTargetDirectory,
+    {
+      provide: RoutingTargetDirectory,
+      useExisting: CatalogRoutingTargetDirectory,
+    },
     CarrierManagementRepository,
     CarrierManagementService,
     CatalogClock,
@@ -56,6 +63,7 @@ import { WarehouseModule } from './warehouse.module';
     },
   ],
   exports: [
+    RoutingTargetDirectory,
     CatalogService,
     CarrierManagementService,
     CarrierCredentialService,

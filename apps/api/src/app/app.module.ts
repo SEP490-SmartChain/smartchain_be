@@ -21,6 +21,8 @@ import { createBullAsyncOptions } from '@smartchain/shared';
 import { TrackingModule } from '@smartchain/tracking';
 import { UploadModule } from '@smartchain/uploads';
 
+import { RulesController } from './rules/rules.controller';
+
 import { AuthController } from './auth/auth.controller';
 import { EmailVerificationController } from './auth/email-verification.controller';
 import { PasswordResetController } from './auth/password-reset.controller';
@@ -77,7 +79,7 @@ import { createLoggerParams } from './config/logger.config';
     IamModule,
     CatalogModule,
     InventoryModule,
-    RulesModule,
+    RulesModule.register({ imports: [CatalogModule] }),
     RatingModule,
     OrdersModule,
     AllocationModule,
@@ -89,6 +91,7 @@ import { createLoggerParams } from './config/logger.config';
     PlatformModule,
   ],
   controllers: [
+    RulesController,
     HealthController,
     PlatformTenantsController,
     PlatformCarriersController,
