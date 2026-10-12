@@ -5,6 +5,7 @@ import { ApplicationError, type CursorPaginatedData } from '@smartchain/shared';
 
 import type { AuthPrincipal } from '../domain/auth.types';
 import { WAREHOUSE_ASSIGNABLE_ROLES } from '../domain/authz';
+import { orcaDatabaseContext } from '../domain/orca-database-access';
 import { buildOrcaContext } from '../domain/orca-context';
 import type {
   PlatformStaffQueryDto,
@@ -55,6 +56,27 @@ function page<T>(
 @Injectable()
 export class PlatformStaffRepository {
   constructor(private readonly db: PrismaService) {}
+
+  async putawayOptions(actor: AuthPrincipal, warehouseId: string) {
+    return this.db.withOrcaContext(
+      orcaDatabaseContext(actor, 'putaway.read', { warehouseId }),
+      async (tx) => {
+        const [role] = await tx.$queryRaw<
+          { allowed: boolean }[]
+        >`SELECT public.orca_putaway_allowed(${warehouseId}::uuid) AND public.orca_has_platform_role(ARRAY['WAREHOUSE_MANAGER']) AS allowed`;
+        if (!role?.allowed)
+          throw new ApplicationError({
+            category: 'AUTHORIZATION',
+            code: 'IAM.FORBIDDEN',
+            message: 'Live assigned Manager is required.',
+            messageKey: 'common.forbidden',
+          });
+        return tx.$queryRaw<
+          { id: string; fullName: string }[]
+        >`SELECT id,full_name AS "fullName" FROM platform_users WHERE public.orca_putaway_staff(id,${warehouseId}::uuid) ORDER BY full_name,id LIMIT 500`;
+      },
+    );
+  }
 
   async list(
     actor: AuthPrincipal,

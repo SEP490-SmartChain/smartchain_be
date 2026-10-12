@@ -741,6 +741,8 @@ model User {
 }
 
 model PlatformUser {
+  putawayActions PutawayAction[] @relation("PutawayActionActor")
+  assignedPutawayActions PutawayAction[] @relation("PutawayActionAssignee")
   receiptReviews                   ReceiptReview[]      @relation("ReceiptReviewer")
   reportedDiscrepancies            InboundDiscrepancy[] @relation("DiscrepancyReporter")
   receiptInspections               ReceiptInspection[]  @relation("ReceiptInspector")
@@ -2730,6 +2732,8 @@ model QCResult {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model PutawayTask {
+  version                    Int               @default(1)
+  actions                    PutawayAction[]
   id                         String            @id @default(uuid()) @db.Uuid
   tenantId                   String            @map("tenant_id") @db.Uuid
   warehouseId                String            @map("warehouse_id") @db.Uuid
@@ -3771,4 +3775,32 @@ model ReceiptReview {
   @@unique([receiptId, receiptVersion])
   @@index([warehouseId, reviewedAt])
   @@map("receipt_reviews")
+}
+
+/// Immutable SS-1078 assignment / physical scan evidence. SQL guards bind it to task and ledger.
+model PutawayAction {
+  id               String   @id @default(uuid()) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  warehouseId      String   @map("warehouse_id") @db.Uuid
+  taskId           String   @map("task_id") @db.Uuid
+  kind             String
+  actorId          String   @map("actor_id") @db.Uuid
+  assigneeId       String   @map("assignee_id") @db.Uuid
+  expectedVersion  Int      @map("expected_version")
+  operationKey     String   @map("operation_key")
+  requestHash      String   @map("request_hash")
+  fromBinScan      String?  @map("from_bin_scan")
+  toBinScan        String?  @map("to_bin_scan")
+  skuScan          String?  @map("sku_scan")
+  lotScan          String?  @map("lot_scan")
+  qty              Int?
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  actor            PlatformUser @relation("PutawayActionActor",fields:[actorId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  assignee         PlatformUser @relation("PutawayActionAssignee",fields:[assigneeId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  task             PutawayTask @relation(fields: [tenantId, taskId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, operationKey])
+  @@unique([taskId, expectedVersion])
+  @@index([warehouseId, taskId])
+  @@map("putaway_actions")
 }

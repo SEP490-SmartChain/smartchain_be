@@ -1,0 +1,130 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  CurrentUser,
+  PlatformStaffService,
+  RequireOrcaAction,
+  RequireRoles,
+  orcaDatabaseContext,
+  type AuthPrincipal,
+} from '@smartchain/iam';
+import {
+  PutawayAssignmentDto,
+  PutawayConfirmationDto,
+  PutawayQueryDto,
+  PutawayConfirmationService,
+} from '@smartchain/inventory';
+import {
+  ApiErrorEnvelope,
+  ApiOkEnvelope,
+} from '../common/openapi/api-envelope.decorator';
+import {
+  PutawayListDto,
+  PutawayResultDto,
+  PutawayStaffDto,
+} from './putaway-response.dto';
+@ApiTags('inbound')
+@ApiBearerAuth()
+@ApiErrorEnvelope(403, 'Current assigned warehouse role is required')
+@ApiErrorEnvelope(404, 'Task is outside this assigned warehouse')
+@Controller('v1/warehouses/:warehouseId/putaway')
+export class PutawayController {
+  constructor(
+    private readonly putaway: PutawayConfirmationService,
+    private readonly staff: PlatformStaffService,
+  ) {}
+  @Get()
+  @RequireRoles('WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF')
+  @RequireOrcaAction('putaway.read')
+  @ApiOperation({
+    summary:
+      'UC-42/43: Read open and assigned inbound putaway tasks; minimal SKU/bin/lot projection',
+  })
+  @ApiOkEnvelope(PutawayListDto)
+  list(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouse: string,
+    @Query() query: PutawayQueryDto,
+  ) {
+    return this.putaway.list(
+      orcaDatabaseContext(actor, 'putaway.read', { warehouseId: warehouse }),
+      query.cursor,
+    );
+  }
+  @Get('staff')
+  @RequireRoles('WAREHOUSE_MANAGER')
+  @RequireOrcaAction('putaway.read')
+  @ApiOperation({
+    summary:
+      'UC-42: Manager selects live Staff assigned to this warehouse; no email/credentials',
+  })
+  @ApiOkEnvelope(PutawayStaffDto, { isArray: true })
+  staffOptions(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouse: string,
+  ) {
+    return this.staff.putawayOptions(actor, warehouse);
+  }
+  @Post(':taskId/assignment')
+  @HttpCode(200)
+  @RequireRoles('WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF')
+  @RequireOrcaAction('putaway.update')
+  @ApiOperation({
+    summary:
+      'UC-42: Manager assigns live Staff; Staff self-claims an OPEN task with versioned immutable evidence',
+  })
+  @ApiOkEnvelope(PutawayResultDto)
+  @ApiErrorEnvelope(409, 'Stale, previously assigned or ineligible source')
+  assign(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouse: string,
+    @Param('taskId', new ParseUUIDPipe({ version: '4' })) task: string,
+    @Body() input: PutawayAssignmentDto,
+  ) {
+    return this.putaway.assign(
+      task,
+      input,
+      orcaDatabaseContext(actor, 'putaway.update', { warehouseId: warehouse }),
+    );
+  }
+  @Post(':taskId/confirmation')
+  @HttpCode(200)
+  @RequireRoles('WAREHOUSE_STAFF')
+  @RequireOrcaAction('inventory.update')
+  @ApiOperation({
+    summary:
+      'UC-43: Assigned Staff scans both bins, SKU, lot and exact quantity; atomic InventoryFacade.move to SELLABLE, durable replay',
+  })
+  @ApiOkEnvelope(PutawayResultDto)
+  @ApiErrorEnvelope(
+    409,
+    'Stale task, mismatched scans, blocked lot or changed ownership/capacity',
+  )
+  confirm(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouse: string,
+    @Param('taskId', new ParseUUIDPipe({ version: '4' })) task: string,
+    @Body() input: PutawayConfirmationDto,
+  ) {
+    return this.putaway.confirm(
+      task,
+      input,
+      orcaDatabaseContext(actor, 'inventory.update', {
+        warehouseId: warehouse,
+      }),
+    );
+  }
+}
