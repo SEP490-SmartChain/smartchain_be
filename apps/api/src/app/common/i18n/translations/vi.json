@@ -186,6 +186,8 @@
     "asnVersionConflict": "ASN đã thay đổi kể từ khi bạn mở. Hãy tải lại trước khi thử lại.",
     "asnInvalidLine": "Hãy kiểm tra kho hoạt động, SKU của seller, số lượng và số thùng.",
     "asnDuplicate": "Yêu cầu tạo này đã được dùng với dữ liệu ASN khác.",
-    "evidenceConflict": "Không thể dùng ảnh cho phiếu nhận hiện tại. Tải lại và kiểm tra phiếu còn mở, ảnh đã xác nhận và chưa đạt giới hạn ảnh."
+    "evidenceConflict": "Không thể dùng ảnh cho phiếu nhận hiện tại. Tải lại và kiểm tra phiếu còn mở, ảnh đã xác nhận và chưa đạt giới hạn ảnh.",
+    "qcInvalid": "Phân loại đủ số thực nhận, giải thích ngoại lệ và chọn ảnh đã xác nhận cho hàng hư hỏng.",
+    "qcConflict": "Phiếu nhận hoặc bằng chứng QC đã thay đổi. Tải lại hoặc thử đúng yêu cầu kiểm tra cũ khi chưa rõ kết quả."
   }
 }

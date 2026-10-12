@@ -186,6 +186,8 @@
     "asnVersionConflict": "This ASN changed since you opened it. Reload before trying again.",
     "asnInvalidLine": "Check the active warehouse, active seller SKUs, quantities and carton count.",
     "asnDuplicate": "This creation request was already used with different ASN data.",
-    "evidenceConflict": "This photo cannot be used for the current receipt. Reload and check that receiving is open, the image is confirmed, and the photo limit has not been reached."
+    "evidenceConflict": "This photo cannot be used for the current receipt. Reload and check that receiving is open, the image is confirmed, and the photo limit has not been reached.",
+    "qcInvalid": "Classify the complete observed quantity, explain exceptions and select confirmed photos for damage.",
+    "qcConflict": "This receipt or its QC evidence changed. Reload, or retry the same inspection after an uncertain response."
   }
 }
