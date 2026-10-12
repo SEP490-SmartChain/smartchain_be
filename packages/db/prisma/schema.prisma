@@ -741,6 +741,7 @@ model User {
 }
 
 model PlatformUser {
+  receiptInspections               ReceiptInspection[]  @relation("ReceiptInspector")
   uploadedReceiptEvidence          ReceiptEvidence[]    @relation("ReceiptEvidenceUploader")
   orcaInboundReceipts              InboundReceipt[]     @relation("OrcaInboundReceiptReceiver")
   orcaReceiptCounts                ReceiptCount[]       @relation("OrcaReceiptCountOperator")
@@ -2653,6 +2654,7 @@ model ReceivingRecord {
   orcaCount                        ReceiptCount?        @relation("OrcaReceiptCountRecord", fields: [tenantId, countId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
   receiptId                        String?              @map("receipt_id") @db.Uuid
   orcaReceipt                      InboundReceipt?      @relation("OrcaInboundReceiptLine", fields: [tenantId, receiptId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
+  inspections                      ReceiptInspection[]
   evidencePhotos                   ReceiptEvidence[]    @relation("ReceiptEvidenceRecord")
   orcaDiscrepancies                InboundDiscrepancy[] @relation("OrcaInboundDiscrepancyLine")
   id                               String               @id @default(uuid()) @db.Uuid
@@ -2691,25 +2693,27 @@ model ReceivingRecord {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model QCResult {
-  id                          String          @id @default(uuid()) @db.Uuid
-  receivingRecordId           String          @map("receiving_record_id") @db.Uuid
-  tenantId                    String          @map("tenant_id") @db.Uuid
-  inspectionVersion           Int             @map("inspection_version")
-  conditionCode               String          @map("condition_code")
+  receiptInspectionId         String?            @map("receipt_inspection_id") @db.Uuid
+  receiptInspection           ReceiptInspection? @relation(fields: [tenantId, receiptInspectionId, receivingRecordId, warehouseId], references: [tenantId, id, receivingRecordId, warehouseId], onDelete: Restrict, onUpdate: Restrict, map: "qc_results_inspection_fkey")
+  id                          String             @id @default(uuid()) @db.Uuid
+  receivingRecordId           String             @map("receiving_record_id") @db.Uuid
+  tenantId                    String             @map("tenant_id") @db.Uuid
+  inspectionVersion           Int                @map("inspection_version")
+  conditionCode               String             @map("condition_code")
   qty                         Int
   reason                      String
-  evidenceKey                 String?         @map("evidence_key")
-  inspectedByPlatformUserId   String          @map("inspected_by_platform_user_id") @db.Uuid
-  reviewedByPlatformUserId    String?         @map("reviewed_by_platform_user_id") @db.Uuid
+  evidenceKey                 String?            @map("evidence_key")
+  inspectedByPlatformUserId   String             @map("inspected_by_platform_user_id") @db.Uuid
+  reviewedByPlatformUserId    String?            @map("reviewed_by_platform_user_id") @db.Uuid
   status                      QCResultStatus
-  warehouseId                 String          @map("warehouse_id") @db.Uuid
-  orcaTenant                  Tenant          @relation("OrcaQCResultTenantId", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  orcaWarehouse               Warehouse       @relation("OrcaQCResultWarehouseId", fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  orcaReceivingRecord         ReceivingRecord @relation("OrcaQCResultReceivingRecordId", fields: [tenantId, receivingRecordId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
-  orcaInspectedByPlatformUser PlatformUser    @relation("OrcaQCResultInspectedByPlatformUserId", fields: [inspectedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  orcaReviewedByPlatformUser  PlatformUser?   @relation("OrcaQCResultReviewedByPlatformUserId", fields: [reviewedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  createdAt                   DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt                   DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+  warehouseId                 String             @map("warehouse_id") @db.Uuid
+  orcaTenant                  Tenant             @relation("OrcaQCResultTenantId", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  orcaWarehouse               Warehouse          @relation("OrcaQCResultWarehouseId", fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  orcaReceivingRecord         ReceivingRecord    @relation("OrcaQCResultReceivingRecordId", fields: [tenantId, receivingRecordId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
+  orcaInspectedByPlatformUser PlatformUser       @relation("OrcaQCResultInspectedByPlatformUserId", fields: [inspectedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  orcaReviewedByPlatformUser  PlatformUser?      @relation("OrcaQCResultReviewedByPlatformUserId", fields: [reviewedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt                   DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                   DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@unique([id, warehouseId])
   @@unique([tenantId, id, warehouseId])
@@ -3696,4 +3700,34 @@ model ReceiptEvidence {
   @@unique([tenantId, operationKey])
   @@index([receivingRecordId, createdAt], map: "receipt_evidence_record_created_idx")
   @@map("receipt_evidence")
+}
+
+/// UC-39 durable, immutable Staff proposal; Manager disposition is a separate command.
+model ReceiptInspection {
+  id                        String          @id @default(uuid()) @db.Uuid
+  tenantId                  String          @map("tenant_id") @db.Uuid
+  warehouseId               String          @map("warehouse_id") @db.Uuid
+  receivingRecordId         String          @map("receiving_record_id") @db.Uuid
+  operationKey              String          @map("operation_key") @db.Uuid
+  payloadHash               String          @map("payload_hash") @db.VarChar(64)
+  inspectionVersion         Int             @map("inspection_version")
+  receiptVersion            Int             @map("receipt_version")
+  acceptedQty               Int             @map("accepted_qty")
+  quarantinedQty            Int             @map("quarantined_qty")
+  rejectedQty               Int             @map("rejected_qty")
+  reasonCode                String          @map("reason_code")
+  reason                    String
+  photoIds                  String[]        @map("photo_ids") @db.Uuid
+  inspectedByPlatformUserId String          @map("inspected_by_platform_user_id") @db.Uuid
+  inspectedAt               DateTime        @map("inspected_at") @db.Timestamptz(6)
+  status                    QCResultStatus  @default(PROPOSED)
+  record                    ReceivingRecord @relation(fields: [tenantId, receivingRecordId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict, map: "receipt_inspections_record_fkey")
+  inspector                 PlatformUser    @relation("ReceiptInspector", fields: [inspectedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  findings                  QCResult[]
+
+  @@unique([tenantId, id, receivingRecordId, warehouseId], map: "receipt_inspections_record_identity_key")
+  @@unique([tenantId, operationKey])
+  @@unique([receivingRecordId, inspectionVersion])
+  @@index([warehouseId, status, inspectedAt])
+  @@map("receipt_inspections")
 }

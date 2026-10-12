@@ -16,6 +16,7 @@ import { AsnRepository } from './domain/asn.types';
 import { PrismaAsnRepository } from './repositories/prisma-asn.repository';
 import { AsnService } from './services/asn.service';
 import { AsnArrivalService } from './services/asn-arrival.service';
+import { ReceiptInspectionService } from './services/receipt-inspection.service';
 import { ReceiptCountService } from './services/receipt-count.service';
 import { ReceiptEvidenceService } from './services/receipt-evidence.service';
 
@@ -33,6 +34,7 @@ import { ReceiptEvidenceService } from './services/receipt-evidence.service';
     AsnService,
     AsnArrivalService,
     ReceiptCountService,
+    ReceiptInspectionService,
     { provide: AsnRepository, useClass: PrismaAsnRepository },
     { provide: InventoryFacade, useClass: PrismaInventoryFacade },
     InventoryService,
@@ -55,6 +57,7 @@ import { ReceiptEvidenceService } from './services/receipt-evidence.service';
     AsnService,
     AsnArrivalService,
     ReceiptCountService,
+    ReceiptInspectionService,
   ],
 })
 export class InventoryModule {
