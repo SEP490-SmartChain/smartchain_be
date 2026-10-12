@@ -190,6 +190,8 @@
     "qcInvalid": "Classify the complete observed quantity, explain exceptions and select confirmed photos for damage.",
     "qcConflict": "This receipt or its QC evidence changed. Reload, or retry the same inspection after an uncertain response.",
     "discrepancyInvalid": "Select a completed count/QC discrepancy and explain it.",
-    "discrepancyConflict": "The receipt or discrepancy changed. Reload or retry the same report."
+    "discrepancyConflict": "The receipt or discrepancy changed. Reload or retry the same report.",
+    "reviewInvalid": "Select the complete receipt evidence and explain the Manager decision.",
+    "reviewConflict": "Receipt evidence changed or cannot be approved. Reload and check count, QC and discrepancies."
   }
 }

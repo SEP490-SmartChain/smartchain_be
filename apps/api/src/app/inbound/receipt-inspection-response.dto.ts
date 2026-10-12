@@ -20,6 +20,8 @@ export class ReceiptInspectionStateDto {
   @ApiProperty() receiptVersion!: number;
   @ApiProperty({ enum: ['PENDING', 'REVIEW_REQUIRED', 'APPROVED'] })
   qcState!: string;
+  @ApiProperty({ enum: ['APPROVE', 'RETURN'], nullable: true })
+  lastDecision!: string | null;
   @ApiProperty({ type: [ReceiptInspectionResponseDto] })
   items!: ReceiptInspectionResponseDto[];
 }

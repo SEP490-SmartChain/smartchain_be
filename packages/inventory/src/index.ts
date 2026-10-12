@@ -29,3 +29,5 @@ export { ReceiptInspectionDto } from './lib/dto/receipt-inspection.dto';
 
 export { ReceiptDiscrepancyService } from './lib/services/receipt-discrepancy.service';
 export { ReceiptDiscrepancyDto } from './lib/dto/receipt-discrepancy.dto';
+export { ReceiptReviewService } from './lib/services/receipt-review.service';
+export { ReceiptReviewDto } from './lib/dto/receipt-review.dto';

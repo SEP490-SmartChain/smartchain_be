@@ -2,8 +2,9 @@
 
 UC-40 records actual quantity/quality variance after independent physical counting and QC.
 Assigned Warehouse Staff submits an immutable OPEN report; assigned Warehouse Managers can
-read it. UC-41 review, inventory posting and inbound billing/webhook delivery remain separate
-unfinished commands. Creating a report does not approve the receipt or create stock.
+read it. Manager decisions are separate immutable records in [RECEIPT-REVIEW.md](RECEIPT-REVIEW.md).
+Inventory posting and inbound billing/webhook delivery remain separate unfinished commands.
+Creating a report does not approve the receipt or create stock.
 
 ## Transport and authorization
 
@@ -46,8 +47,9 @@ still has the old receipt version. Reusing an operation for different data or a 
 conflicts. A unique receipt/source key prevents duplicate reports under new operation UUIDs.
 Counts, receiving quantities, QC proposals, photos, approval and all inventory tables remain
 unchanged. Submitted reports cannot be updated/deleted, even through an owner fixture connection.
-A future UC-41 decision contract must explicitly extend these review guards; it must preserve
-the original report provenance.
+The UC-41 decision contract extends these review guards and preserves original report
+provenance. Report status remains its original OPEN submission state; the receipt decision
+history is authoritative for disposition.
 
 ## Read model and migrations
 
