@@ -741,6 +741,7 @@ model User {
 }
 
 model PlatformUser {
+  receiptReviews                   ReceiptReview[]      @relation("ReceiptReviewer")
   reportedDiscrepancies            InboundDiscrepancy[] @relation("DiscrepancyReporter")
   receiptInspections               ReceiptInspection[]  @relation("ReceiptInspector")
   uploadedReceiptEvidence          ReceiptEvidence[]    @relation("ReceiptEvidenceUploader")
@@ -1179,8 +1180,8 @@ model WarehouseBlackout {
   @@unique([id, warehouseId])
   @@unique([tenantId, id, warehouseId])
   @@unique([tenantId, id])
-  @@index([tenantId, warehouseId, startAt, endAt])
   @@unique([warehouseId, operationKey])
+  @@index([tenantId, warehouseId, startAt, endAt])
   @@map("warehouse_blackouts")
 }
 
@@ -1490,6 +1491,7 @@ model InventoryOperationRecord {
   requestHash  String    @map("request_hash")
   result       Json      @db.JsonB
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
   @@unique([tenantId, operationKey])
   @@index([warehouseId, createdAt])
   @@map("inventory_operation_records")
@@ -2322,6 +2324,7 @@ model NotificationLog {
 }
 
 model OutboxEvent {
+  receiptReview ReceiptReview?
   id            String            @id @default(uuid()) @db.Uuid
   tenantId      String?           @map("tenant_id") @db.Uuid
   aggregateType String            @map("aggregate_type")
@@ -3600,6 +3603,7 @@ model Forecast {
 
 /// SS-1048: receipt header; ReceivingRecord is the receipt line and QC evidence.
 model InboundReceipt {
+  reviews                  ReceiptReview[]
   id                       String               @id @default(uuid()) @db.Uuid
   tenantId                 String               @map("tenant_id") @db.Uuid
   warehouseId              String               @map("warehouse_id") @db.Uuid
@@ -3741,4 +3745,30 @@ model ReceiptInspection {
   @@unique([receivingRecordId, inspectionVersion])
   @@index([warehouseId, status, inspectedAt])
   @@map("receipt_inspections")
+}
+
+/// UC-41: immutable Manager decision over the complete physical receipt evidence.
+model ReceiptReview {
+  id                       String         @id @default(uuid()) @db.Uuid
+  tenantId                 String         @map("tenant_id") @db.Uuid
+  warehouseId              String         @map("warehouse_id") @db.Uuid
+  receiptId                String         @map("receipt_id") @db.Uuid
+  operationKey             String         @map("operation_key") @db.Uuid
+  payloadHash              String         @map("payload_hash") @db.VarChar(64)
+  decision                 String
+  reason                   String
+  inspectionIds            String[]       @map("inspection_ids") @db.Uuid
+  discrepancyIds           String[]       @map("discrepancy_ids") @db.Uuid
+  receiptVersion           Int            @map("receipt_version")
+  reviewedByPlatformUserId String         @map("reviewed_by_platform_user_id") @db.Uuid
+  reviewedAt               DateTime       @map("reviewed_at") @db.Timestamptz(6)
+  notificationEventId      String         @unique @map("notification_event_id") @db.Uuid
+  receipt                  InboundReceipt @relation(fields: [tenantId, receiptId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict, map: "receipt_reviews_receipt_fkey")
+  reviewer                 PlatformUser   @relation("ReceiptReviewer", fields: [reviewedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  notificationEvent        OutboxEvent    @relation(fields: [notificationEventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, operationKey])
+  @@unique([receiptId, receiptVersion])
+  @@index([warehouseId, reviewedAt])
+  @@map("receipt_reviews")
 }

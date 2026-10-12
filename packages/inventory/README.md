@@ -87,3 +87,6 @@ Hành vi của repository (đã kiểm thử với PostgreSQL thật):
 - Demo Sprint 3: `npm run demo:reset`; xem [handoff](../../docs/ORCA-SPRINT3.md). Seed legacy 13 chỉ phục vụ regression, không là dữ liệu ORCA mới.
 
 UC-40 discrepancy reporting is documented in [RECEIPT-DISCREPANCY.md](RECEIPT-DISCREPANCY.md).
+
+UC-41 Manager disposition and its pending Seller notification intent are documented in
+[RECEIPT-REVIEW.md](RECEIPT-REVIEW.md). Stock posting is a separate receiving command.

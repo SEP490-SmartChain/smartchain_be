@@ -42,11 +42,23 @@ export class ReceiptInspectionService {
         where: { receivingRecordId: record.id },
         orderBy: { inspectionVersion: 'asc' },
       });
+      const lastInspection = items.at(-1);
+      const review = lastInspection
+        ? await tx.receiptReview.findFirst({
+            where: {
+              receiptId: record.orcaReceipt.id,
+              inspectionIds: { has: lastInspection.id },
+            },
+            orderBy: { receiptVersion: 'desc' },
+            select: { decision: true },
+          })
+        : null;
       return {
         receivingRecordId: record.id,
         receivedQty: record.receivedQty,
         receiptVersion: record.orcaReceipt.version,
         qcState: record.qcState,
+        lastDecision: review?.decision ?? null,
         items: items.map(project),
       };
     });

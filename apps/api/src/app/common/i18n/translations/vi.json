@@ -190,6 +190,8 @@
     "qcInvalid": "Phân loại đủ số thực nhận, giải thích ngoại lệ và chọn ảnh đã xác nhận cho hàng hư hỏng.",
     "qcConflict": "Phiếu nhận hoặc bằng chứng QC đã thay đổi. Tải lại hoặc thử đúng yêu cầu kiểm tra cũ khi chưa rõ kết quả.",
     "discrepancyInvalid": "Chọn chênh lệch từ số thực đếm và QC hoàn tất, rồi nhập lý do.",
-    "discrepancyConflict": "Phiếu nhận hàng hoặc chênh lệch đã thay đổi. Tải lại hoặc gửi lại cùng báo cáo."
+    "discrepancyConflict": "Phiếu nhận hàng hoặc chênh lệch đã thay đổi. Tải lại hoặc gửi lại cùng báo cáo.",
+    "reviewInvalid": "Chọn đầy đủ bằng chứng nhận hàng và nhập lý do quyết định của Manager.",
+    "reviewConflict": "Bằng chứng đã thay đổi hoặc chưa đủ điều kiện duyệt. Tải lại và kiểm tra số đếm, QC và chênh lệch."
   }
 }
