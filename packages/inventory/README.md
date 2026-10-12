@@ -28,6 +28,11 @@ durable replay, live warehouse Staff scope and BR-05/06 quarantine eligibility.
 It does not approve QC or post stock. See [arrival](../../docs/SS-1071-ASN-ARRIVAL.md)
 and [physical count contract](../../docs/SS-1071-RECEIVING-COUNTS.md).
 
+`ReceiptEvidenceService` adds private UC-39 receipt photos on counted lot records.
+Storage and rate limiting use shared ports wired at the application composition
+root; inventory does not depend on uploads. See
+[receipt photo contract](../../docs/SS-1071-RECEIPT-PHOTOS.md).
+
 ## API đọc tồn kho (SS-442, SRS §3.10.1)
 
 - `GET /api/v1/inventory/stocks` — `SELLER_OWNER`/`SELLER_STAFF`, action RLS `inventory.read`: tồn

@@ -13,6 +13,7 @@ const ORCA_RESOURCES = [
   'asn',
   'asn_arrival',
   'asn_count',
+  'asn_evidence',
   'execution',
   'execution_internal',
   'count_internal',

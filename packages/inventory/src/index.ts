@@ -15,6 +15,8 @@ export * from './lib/dto/asn-command.dto';
 export * from './lib/services/asn.service';
 export * from './lib/services/asn-arrival.service';
 export * from './lib/services/receipt-count.service';
+export * from './lib/services/receipt-evidence.service';
+export * from './lib/dto/receipt-evidence.dto';
 export * from './lib/dto/receipt-count.dto';
 export * from './lib/domain/inventory-facade.types';
 export * from './lib/domain/inventory-detail.types';
