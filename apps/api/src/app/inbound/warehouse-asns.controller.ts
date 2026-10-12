@@ -19,6 +19,8 @@ import {
   AsnListQueryDto,
   AsnService,
   AsnVersionDto,
+  ReceiptCountDto,
+  ReceiptCountService,
 } from '@smartchain/inventory';
 import {
   CurrentUser,
@@ -32,6 +34,10 @@ import {
   ApiErrorEnvelope,
 } from '../common/openapi/api-envelope.decorator';
 import { AsnResponseDto } from './asn.controller';
+import {
+  ReceiptCountResponseDto,
+  ReceivingStateResponseDto,
+} from './receiving-response.dto';
 
 class AsnArrivalResponseDto {
   @ApiProperty({ format: 'uuid' }) asnId!: string;
@@ -50,7 +56,56 @@ export class WarehouseAsnsController {
   constructor(
     private readonly asns: AsnService,
     private readonly arrivals: AsnArrivalService,
+    private readonly counts: ReceiptCountService,
   ) {}
+
+  @Get(':id/receiving')
+  @RequireOrcaAction('asn.read')
+  @ApiOperation({
+    summary:
+      'UC-38: Read the receipt revision and observed lot counts in an assigned warehouse',
+  })
+  @ApiOkEnvelope(ReceivingStateResponseDto)
+  @ApiErrorEnvelope(404, 'No arrived receipt in the selected warehouse')
+  receiving(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouseId: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+  ) {
+    return this.counts.get(
+      id,
+      orcaDatabaseContext(actor, 'asn.read', { warehouseId }),
+    );
+  }
+
+  @Post(':id/receiving/counts')
+  @HttpCode(200)
+  @RequireOrcaAction('asn_count.create')
+  @ApiOperation({
+    summary:
+      'UC-38: Assigned Staff records one initial physical line count; replaying the same operation returns its committed evidence',
+  })
+  @ApiOkEnvelope(ReceiptCountResponseDto)
+  @ApiErrorEnvelope(400, 'Invalid quantities, lot breakdown or calendar dates')
+  @ApiErrorEnvelope(404, 'ASN or line is not visible in the selected warehouse')
+  @ApiErrorEnvelope(
+    409,
+    'Stale receipt, incompatible state, duplicate count or lot provenance conflict',
+  )
+  recordCount(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouseId: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() input: ReceiptCountDto,
+  ) {
+    return this.counts.record(
+      id,
+      input,
+      orcaDatabaseContext(actor, 'asn_count.create', { warehouseId }),
+    );
+  }
 
   @Post(':id/arrival')
   @HttpCode(200)

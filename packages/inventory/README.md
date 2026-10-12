@@ -20,6 +20,14 @@ gốc repo (`@nx/enforce-module-boundaries`). Import sai chiều sẽ làm ESLin
 actual receiving results. See [ASN contract and dependencies](../../docs/SS-1063-ASN.md).
 These commands never post stock or invoke receiving/QC/putaway effects.
 
+## Physical receiving (SS-1071)
+
+`AsnArrivalService` opens the UC-37 receipt. `ReceiptCountService` implements
+UC-38 actual quantities and physical lot dates, including explicit zero counts,
+durable replay, live warehouse Staff scope and BR-05/06 quarantine eligibility.
+It does not approve QC or post stock. See [arrival](../../docs/SS-1071-ASN-ARRIVAL.md)
+and [physical count contract](../../docs/SS-1071-RECEIVING-COUNTS.md).
+
 ## API đọc tồn kho (SS-442, SRS §3.10.1)
 
 - `GET /api/v1/inventory/stocks` — `SELLER_OWNER`/`SELLER_STAFF`, action RLS `inventory.read`: tồn

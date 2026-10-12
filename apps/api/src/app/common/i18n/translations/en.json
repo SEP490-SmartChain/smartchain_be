@@ -177,6 +177,8 @@
     "invalidWarehouse": "Choose only active platform warehouses."
   },
   "inbound": {
+    "countInvalid": "Check the observed quantities, lot codes and calendar dates.",
+    "countConflict": "The receipt or lot evidence changed. Reload and check the saved count before retrying.",
     "asnNotFound": "ASN was not found.",
     "asnInvalidState": "The ASN cannot perform this action in its current state or workspace.",
     "asnWarehouseUnavailable": "The warehouse is unavailable on the selected arrival date or time. Check its calendar and downtime.",

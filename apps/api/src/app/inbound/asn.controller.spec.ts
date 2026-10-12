@@ -4,7 +4,11 @@ import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { AuthGuard, IamService, type AuthPrincipal } from '@smartchain/iam';
-import { AsnArrivalService, AsnService } from '@smartchain/inventory';
+import {
+  AsnArrivalService,
+  AsnService,
+  ReceiptCountService,
+} from '@smartchain/inventory';
 import { ApplicationError } from '@smartchain/shared';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
@@ -39,6 +43,7 @@ describe('ASN HTTP authorization and input contract', () => {
   let app: INestApplication, url: string;
   const iam = { authenticate: jest.fn() };
   const arrivals = { checkIn: jest.fn() };
+  const counts = { get: jest.fn(), record: jest.fn() };
   const asns = {
     create: jest.fn(),
     update: jest.fn(),
@@ -55,6 +60,7 @@ describe('ASN HTTP authorization and input contract', () => {
         { provide: IamService, useValue: iam },
         { provide: AsnService, useValue: asns },
         { provide: AsnArrivalService, useValue: arrivals },
+        { provide: ReceiptCountService, useValue: counts },
         I18nMessageService,
         { provide: APP_GUARD, useClass: AuthGuard },
         { provide: APP_FILTER, useClass: HttpExceptionFilter },
@@ -102,6 +108,14 @@ describe('ASN HTTP authorization and input contract', () => {
       body: JSON.stringify(payload),
     });
   const arrivalPath = `/warehouses/${warehouseId}/asns/${id}/arrival`;
+  const countPath = `/warehouses/${warehouseId}/asns/${id}/receiving/counts`;
+  const countInput = {
+    operationKey: id,
+    expectedVersion: 1,
+    inboundLineId: id,
+    receivedQty: 5,
+    lots: [{ lotCode: 'PHYSICAL', receivedQty: 5 }],
+  };
   function warehouseStaff() {
     iam.authenticate.mockResolvedValue({
       ...seller,
@@ -111,6 +125,101 @@ describe('ASN HTTP authorization and input contract', () => {
       warehouseIds: [warehouseId],
     });
   }
+  it('routes actual count with the authenticated Staff and selected warehouse only', async () => {
+    warehouseStaff();
+    counts.record.mockResolvedValue({ id, receivedQty: 5 });
+    const response = await post(countPath, countInput);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      success: true,
+      data: { id, receivedQty: 5 },
+    });
+    expect(counts.record).toHaveBeenCalledWith(id, countInput, {
+      actorScope: 'PLATFORM',
+      platformUserId: id,
+      warehouseId,
+      action: 'asn_count.create',
+    });
+  });
+  it.each([
+    { receivedQty: -1 },
+    { receivedQty: 1.5 },
+    { receivedQty: 1000001 },
+    { expectedVersion: 0 },
+    { operationKey: 'invalid' },
+    { inboundLineId: 'invalid' },
+    { lots: [{ lotCode: '', receivedQty: 5 }] },
+    { lots: [{ lotCode: 'L', receivedQty: 0 }] },
+    { lots: [{ lotCode: 'L', receivedQty: 5, expiresOn: '2026-02-30' }] },
+    {
+      lots: [
+        { lotCode: 'L', receivedQty: 5, expiresOn: '2026-12-01T00:00:00Z' },
+      ],
+    },
+    { tenantId: id },
+    { acceptedQty: 5 },
+    { approvedByPlatformUserId: id },
+  ])('rejects invalid or authority-bearing count input %j', async (patch) => {
+    warehouseStaff();
+    const response = await post(countPath, { ...countInput, ...patch });
+    expect(response.status).toBe(400);
+    expect(counts.record).not.toHaveBeenCalled();
+  });
+  it.each([
+    'ORCA_ADMIN',
+    'OPS_DISPATCHER',
+    'WAREHOUSE_MANAGER',
+    'ORCA_ACCOUNTANT',
+    'SELLER_OWNER',
+    'SELLER_STAFF',
+  ] as const)('denies count write for %s', async (role) => {
+    iam.authenticate.mockResolvedValue({
+      ...seller,
+      roles: [role],
+      actorScope: role.startsWith('SELLER') ? 'TENANT' : 'PLATFORM',
+      tenantId: role.startsWith('SELLER') ? id : null,
+      warehouseIds: [warehouseId],
+    });
+    expect((await post(countPath, countInput)).status).toBe(403);
+    expect(counts.record).not.toHaveBeenCalled();
+  });
+  it('allows Manager to read actual counts without receiving financial fields', async () => {
+    iam.authenticate.mockResolvedValue({
+      ...seller,
+      roles: ['WAREHOUSE_MANAGER'],
+      actorScope: 'PLATFORM',
+      tenantId: null,
+      warehouseIds: [warehouseId],
+    });
+    counts.get.mockResolvedValue({ receiptId: id, version: 1, lines: [] });
+    const response = await fetch(
+      `${url}/warehouses/${warehouseId}/asns/${id}/receiving`,
+      { headers },
+    );
+    expect(response.status).toBe(200);
+    expect(counts.get).toHaveBeenCalledWith(id, {
+      actorScope: 'PLATFORM',
+      platformUserId: id,
+      warehouseId,
+      action: 'asn.read',
+    });
+  });
+  it('maps a count conflict into a stable public error without Prisma internals', async () => {
+    warehouseStaff();
+    counts.record.mockRejectedValue(
+      new ApplicationError({
+        category: 'CONFLICT',
+        code: 'INBOUND.COUNT_STALE',
+        message: 'Reload',
+        messageKey: 'inbound.countConflict',
+      }),
+    );
+    const response = await post(countPath, countInput);
+    expect(response.status).toBe(409);
+    const result = await response.json();
+    expect(result).toMatchObject({ error: { code: 'INBOUND.COUNT_STALE' } });
+    expect(result).not.toHaveProperty('error.cause');
+  });
   it('returns the check-in envelope and derives warehouse/actor scope from identity', async () => {
     warehouseStaff();
     arrivals.checkIn.mockResolvedValue({

@@ -177,6 +177,8 @@
     "invalidWarehouse": "Chỉ chọn kho ORCA đang hoạt động."
   },
   "inbound": {
+    "countInvalid": "Kiểm tra số lượng thực nhận, mã lô và ngày sản xuất/hạn dùng.",
+    "countConflict": "Chứng từ nhận hàng hoặc thông tin lô đã thay đổi. Tải lại và kiểm tra count đã lưu trước khi thử lại.",
     "asnNotFound": "Không tìm thấy ASN.",
     "asnInvalidState": "Không thể thực hiện thao tác với trạng thái ASN hoặc workspace hiện tại.",
     "asnWarehouseUnavailable": "Kho không hoạt động tại ngày hoặc giờ dự kiến đến. Hãy kiểm tra lịch làm việc và lịch tạm ngừng.",
