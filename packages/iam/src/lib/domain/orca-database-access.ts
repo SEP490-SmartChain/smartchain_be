@@ -84,7 +84,42 @@ const DATABASE_ACTION_GRANTS: Readonly<
   'asn.delete': { roles: ['SELLER_OWNER', 'SELLER_STAFF'] },
   // UC-37 is a Staff operation; Manager discrepancy approval remains separate.
   'asn_arrival.create': { roles: ['WAREHOUSE_STAFF'], requiresWarehouse: true },
+  // SS-1072 / FU-21: the receiving route permits only reviewed physical receipt posting.
+  'inventory.update': { roles: ['WAREHOUSE_STAFF'], requiresWarehouse: true },
+  'asn_review.read': {
+    roles: ['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'],
+    requiresWarehouse: true,
+  },
+  'asn_review.create': {
+    roles: ['WAREHOUSE_MANAGER'],
+    requiresWarehouse: true,
+  },
+  'asn_discrepancy.read': {
+    roles: ['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'],
+    requiresWarehouse: true,
+  },
+  'asn_discrepancy.create': {
+    roles: ['WAREHOUSE_STAFF'],
+    requiresWarehouse: true,
+  },
+  'asn_qc.read': {
+    roles: ['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'],
+    requiresWarehouse: true,
+  },
+  'asn_qc.create': { roles: ['WAREHOUSE_STAFF'], requiresWarehouse: true },
   'asn_count.create': { roles: ['WAREHOUSE_STAFF'], requiresWarehouse: true },
+  'asn_evidence.read': {
+    roles: ['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'],
+    requiresWarehouse: true,
+  },
+  'asn_evidence.create': {
+    roles: ['WAREHOUSE_STAFF'],
+    requiresWarehouse: true,
+  },
+  'asn_evidence.update': {
+    roles: ['WAREHOUSE_STAFF'],
+    requiresWarehouse: true,
+  },
 };
 
 export function decideOrcaDatabaseAction(

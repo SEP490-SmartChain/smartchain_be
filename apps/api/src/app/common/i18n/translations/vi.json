@@ -140,7 +140,8 @@
     "storageUnavailable": "Kho lưu trữ tạm thời không khả dụng. Vui lòng thử lại.",
     "presignRateLimited": "Bạn đã yêu cầu quá nhiều URL tải lên. Vui lòng thử lại sau.",
     "rateLimiterUnavailable": "Tạm thời chưa thể cấp URL tải lên. Vui lòng thử lại.",
-    "objectForbidden": "Đối tượng được yêu cầu không thuộc workspace này."
+    "objectForbidden": "Đối tượng được yêu cầu không thuộc workspace này.",
+    "evidenceInvalid": "Dùng ảnh JPEG, PNG hoặc WebP không bị thay đổi, tối đa 5 MB."
   },
   "warehouse": {
     "notFound": "Không tìm thấy kho hàng trong workspace này.",
@@ -184,6 +185,15 @@
     "asnWarehouseUnavailable": "Kho không hoạt động tại ngày hoặc giờ dự kiến đến. Hãy kiểm tra lịch làm việc và lịch tạm ngừng.",
     "asnVersionConflict": "ASN đã thay đổi kể từ khi bạn mở. Hãy tải lại trước khi thử lại.",
     "asnInvalidLine": "Hãy kiểm tra kho hoạt động, SKU của seller, số lượng và số thùng.",
-    "asnDuplicate": "Yêu cầu tạo này đã được dùng với dữ liệu ASN khác."
+    "asnDuplicate": "Yêu cầu tạo này đã được dùng với dữ liệu ASN khác.",
+    "evidenceConflict": "Không thể dùng ảnh cho phiếu nhận hiện tại. Tải lại và kiểm tra phiếu còn mở, ảnh đã xác nhận và chưa đạt giới hạn ảnh.",
+    "qcInvalid": "Phân loại đủ số thực nhận, giải thích ngoại lệ và chọn ảnh đã xác nhận cho hàng hư hỏng.",
+    "qcConflict": "Phiếu nhận hoặc bằng chứng QC đã thay đổi. Tải lại hoặc thử đúng yêu cầu kiểm tra cũ khi chưa rõ kết quả.",
+    "discrepancyInvalid": "Chọn chênh lệch từ số thực đếm và QC hoàn tất, rồi nhập lý do.",
+    "discrepancyConflict": "Phiếu nhận hàng hoặc chênh lệch đã thay đổi. Tải lại hoặc gửi lại cùng báo cáo.",
+    "reviewInvalid": "Chọn đầy đủ bằng chứng nhận hàng và nhập lý do quyết định của Manager.",
+    "reviewConflict": "Bằng chứng đã thay đổi hoặc chưa đủ điều kiện duyệt. Tải lại và kiểm tra số đếm, QC và chênh lệch.",
+    "stockInvalid": "Chọn kệ nhận hàng/cách ly hợp lệ, khác nhau và phiên bản phiếu hiện tại.",
+    "stockConflict": "Tải lại phiếu đã duyệt và kiểm tra loại kệ, sức chứa, quyền sở hữu. Giữ nguyên thao tác khi thử lại kết quả chưa xác định."
   }
 }

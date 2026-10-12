@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, type DynamicModule, type Type } from '@nestjs/common';
 
 import { DbModule } from '@smartchain/db';
 
@@ -16,7 +16,12 @@ import { AsnRepository } from './domain/asn.types';
 import { PrismaAsnRepository } from './repositories/prisma-asn.repository';
 import { AsnService } from './services/asn.service';
 import { AsnArrivalService } from './services/asn-arrival.service';
+import { ReceiptDiscrepancyService } from './services/receipt-discrepancy.service';
+import { ReceiptReviewService } from './services/receipt-review.service';
+import { ReceiptStockService } from './services/receipt-stock.service';
+import { ReceiptInspectionService } from './services/receipt-inspection.service';
 import { ReceiptCountService } from './services/receipt-count.service';
+import { ReceiptEvidenceService } from './services/receipt-evidence.service';
 
 /**
  * InventoryModule — public API của package `@smartchain/inventory`.
@@ -32,6 +37,10 @@ import { ReceiptCountService } from './services/receipt-count.service';
     AsnService,
     AsnArrivalService,
     ReceiptCountService,
+    ReceiptInspectionService,
+    ReceiptDiscrepancyService,
+    ReceiptReviewService,
+    ReceiptStockService,
     { provide: AsnRepository, useClass: PrismaAsnRepository },
     { provide: InventoryFacade, useClass: PrismaInventoryFacade },
     InventoryService,
@@ -54,6 +63,20 @@ import { ReceiptCountService } from './services/receipt-count.service';
     AsnService,
     AsnArrivalService,
     ReceiptCountService,
+    ReceiptInspectionService,
+    ReceiptDiscrepancyService,
+    ReceiptReviewService,
+    ReceiptStockService,
   ],
 })
-export class InventoryModule {}
+export class InventoryModule {
+  /** Composition root supplies generic storage ports without a domain-to-uploads dependency. */
+  static withEvidenceStorage(storageModule: Type<unknown>): DynamicModule {
+    return {
+      module: InventoryModule,
+      imports: [storageModule],
+      providers: [ReceiptEvidenceService],
+      exports: [ReceiptEvidenceService],
+    };
+  }
+}

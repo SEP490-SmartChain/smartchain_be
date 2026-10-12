@@ -1,0 +1,682 @@
+import 'reflect-metadata';
+import { randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import { PrismaService, type OrcaRlsContext } from '@smartchain/db';
+import {
+  type EvidenceStorage,
+  type UploadRateLimiter,
+} from '@smartchain/shared';
+import { InventoryClock } from '../adapters/inventory-clock';
+import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
+import { AsnArrivalService } from './asn-arrival.service';
+import { ReceiptCountService } from './receipt-count.service';
+import { ReceiptEvidenceService } from './receipt-evidence.service';
+import { ReceiptInspectionService } from './receipt-inspection.service';
+import { ReceiptDiscrepancyService } from './receipt-discrepancy.service';
+import { ReceiptReviewService } from './receipt-review.service';
+import type { ReceiptReviewInput } from '../domain/receipt-review';
+import type { ReceiptInspectionInput } from '../domain/receipt-inspection';
+
+function testUrl(name: string) {
+  const value = process.env[name];
+  if (!value || process.env['ORCA_DISPOSABLE_DB'] !== '1')
+    throw new Error('Explicit disposable database required');
+  const url = new URL(value);
+  if (
+    !url.pathname.endsWith('_test') ||
+    !['localhost', '127.0.0.1'].includes(url.hostname)
+  )
+    throw new Error('Only loopback *_test databases');
+  return value;
+}
+const enabled = Boolean(
+  process.env['INVENTORY_TEST_OWNER_URL'] &&
+    process.env['INVENTORY_TEST_APP_URL'],
+);
+(enabled ? describe : describe.skip)(
+  'UC-41 Manager review with real restricted PostgreSQL',
+  () => {
+    let owner: PrismaClient,
+      app: PrismaService,
+      counts: ReceiptCountService,
+      arrival: AsnArrivalService,
+      evidence: ReceiptEvidenceService,
+      inspections: ReceiptInspectionService,
+      discrepancies: ReceiptDiscrepancyService,
+      reviews: ReceiptReviewService,
+      principals: IntegrationPrincipals;
+    let staff: string, manager: string, seller: string, otherStaff: string;
+    const tenantId = randomUUID(),
+      warehouseId = randomUUID(),
+      otherWarehouse = randomUUID(),
+      productId = randomUUID(),
+      expiryProduct = randomUUID();
+    const now = new Date('2026-10-11T08:00:00Z');
+    const clock: InventoryClock = { now: () => now };
+    const storage: EvidenceStorage = {
+      signUpload: jest.fn(),
+      verify: jest.fn(),
+      signDownload: jest.fn(),
+    };
+    const limiter: UploadRateLimiter = { consume: jest.fn() };
+    const context = (
+      actor = staff,
+      warehouse = warehouseId,
+      action: OrcaRlsContext['action'] = 'asn_evidence.create',
+    ): OrcaRlsContext => ({
+      actorScope: 'PLATFORM',
+      platformUserId: actor,
+      warehouseId: warehouse,
+      action,
+    });
+    const input = (): ReceiptInspectionInput => ({
+      operationKey: randomUUID(),
+      expectedVersion: 2,
+      acceptedQty: 7,
+      quarantinedQty: 0,
+      rejectedQty: 0,
+      reasonCode: 'NONE',
+      reason: '',
+      photoIds: [],
+    });
+    async function fixture(
+      shortLife = false,
+      receivedQty = 7,
+      lotQuantities = [receivedQty],
+    ) {
+      const asn = await owner.inboundShipment.create({
+        data: {
+          tenantId,
+          warehouseId,
+          asnCode: `PHOTO-${randomUUID()}`,
+          status: 'SUBMITTED',
+          submittedAt: now,
+          cartonLabelRefs: [],
+          createdByUserId: seller,
+        },
+      });
+      const line = await owner.inboundLine.create({
+        data: {
+          tenantId,
+          warehouseId,
+          inboundShipmentId: asn.id,
+          productId: shortLife ? expiryProduct : productId,
+          lineNo: 1,
+          declaredQty: 10,
+        },
+      });
+      const checked = await arrival.checkIn(
+        asn.id,
+        1,
+        context(staff, warehouseId, 'asn_arrival.create'),
+      );
+      const counted = await counts.record(
+        asn.id,
+        {
+          operationKey: randomUUID(),
+          expectedVersion: 1,
+          inboundLineId: line.id,
+          receivedQty,
+          lots:
+            receivedQty > 0
+              ? lotQuantities.map((qty) => ({
+                  lotCode: `QC-${randomUUID()}`,
+                  receivedQty: qty,
+                  ...(shortLife
+                    ? {
+                        manufacturedOn: '2026-07-08',
+                        expiresOn: '2026-10-16',
+                      }
+                    : {}),
+                }))
+              : [],
+        },
+        context(staff, warehouseId, 'asn_count.create'),
+      );
+      const lot = counted.lots[0];
+      return {
+        asnId: asn.id,
+        recordId: lot?.recordId,
+        lots: counted.lots,
+        lineId: line.id,
+        receiptId: checked.receiptId,
+      };
+    }
+    beforeEach(() => {
+      jest.resetAllMocks();
+      jest.mocked(storage.signUpload).mockResolvedValue({
+        method: 'PUT',
+        uploadUrl: 'https://storage.example.test/image',
+        expiresInSeconds: 900,
+        headers: { 'Content-Type': 'image/png' },
+      });
+      jest.mocked(storage.verify).mockResolvedValue(undefined);
+      jest.mocked(storage.signDownload).mockResolvedValue({
+        downloadUrl: 'https://storage.example.test/private',
+        expiresInSeconds: 300,
+      });
+      jest
+        .mocked(limiter.consume)
+        .mockResolvedValue({ isAllowed: true, retryAfterSeconds: 0 });
+    });
+    beforeAll(async () => {
+      owner = new PrismaClient({
+        datasources: { db: { url: testUrl('INVENTORY_TEST_OWNER_URL') } },
+      });
+      app = new PrismaService({
+        datasources: { db: { url: testUrl('INVENTORY_TEST_APP_URL') } },
+      });
+      const [role] = await app.$queryRaw<
+        { rolsuper: boolean; rolbypassrls: boolean }[]
+      >`SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user`;
+      expect(role).toEqual({ rolsuper: false, rolbypassrls: false });
+      principals = new IntegrationPrincipals(owner);
+      await owner.tenant.create({
+        data: {
+          id: tenantId,
+          name: 'Physical count fixture',
+          slug: `count-${tenantId}`,
+        },
+      });
+      seller = await principals.sellerUser(tenantId, 'SELLER_OWNER');
+      staff = await principals.platformUser('WAREHOUSE_STAFF');
+      otherStaff = await principals.platformUser('WAREHOUSE_STAFF');
+      manager = await principals.platformUser('WAREHOUSE_MANAGER');
+      await owner.warehouse.createMany({
+        data: [warehouseId, otherWarehouse].map((id) => ({
+          id,
+          code: `COUNT-${id}`,
+          name: 'Physical count warehouse',
+          address: 'Test street',
+          provinceCode: '01',
+          wardCode: '001',
+          latitude: 21,
+          longitude: 105,
+          ownershipScope: 'PLATFORM',
+          status: 'ACTIVE',
+          dailyCapacity: 1000,
+        })),
+      });
+      await principals.assignWarehouse(staff, warehouseId);
+      await principals.assignWarehouse(manager, warehouseId);
+      await principals.assignWarehouse(otherStaff, warehouseId);
+      for (const id of [productId, expiryProduct])
+        await owner.product.create({
+          data: {
+            id,
+            tenantId,
+            sku: `COUNT-${id}`,
+            name: 'Count SKU',
+            weightG: 100,
+            lengthCm: '10',
+            widthCm: '10',
+            heightCm: '10',
+            declaredValue: '10000',
+            trackExpiry: id === expiryProduct,
+            shelfLifeDays: id === expiryProduct ? 100 : null,
+            minInboundShelfLifePct: 50,
+          },
+        });
+      counts = new ReceiptCountService(app, clock);
+      evidence = new ReceiptEvidenceService(app, storage, limiter, clock);
+      arrival = new AsnArrivalService(app, clock);
+      inspections = new ReceiptInspectionService(app, clock);
+      discrepancies = new ReceiptDiscrepancyService(app, clock);
+      reviews = new ReceiptReviewService(app, clock);
+    });
+
+    // Immutable proposals are retained in this explicit disposable database. Dispose the
+    // whole test database after the suite; do not disable audit triggers for cleanup.
+    afterAll(async () => {
+      await app?.$disconnect();
+      await owner?.$disconnect();
+    });
+    type Fixture = Awaited<ReturnType<typeof fixture>>;
+    const read = (actor = manager, warehouse = warehouseId) =>
+      context(actor, warehouse, 'asn_review.read');
+    const write = (actor = manager, warehouse = warehouseId) =>
+      context(actor, warehouse, 'asn_review.create');
+    async function ready(receivedQty = 7) {
+      const f = await fixture(false, receivedQty);
+      if (f.recordId)
+        await inspections.propose(
+          f.asnId,
+          f.recordId,
+          { ...input(), acceptedQty: receivedQty },
+          context(staff, warehouseId, 'asn_qc.create'),
+        );
+      if (receivedQty !== 10)
+        await discrepancies.report(
+          f.asnId,
+          {
+            operationKey: randomUUID(),
+            expectedVersion: f.recordId ? 3 : 2,
+            inboundLineId: f.lineId,
+            discrepancyType: receivedQty < 10 ? 'SHORT' : 'OVER',
+            reason: 'Physical count confirmed',
+          },
+          context(staff, warehouseId, 'asn_discrepancy.create'),
+        );
+      return f;
+    }
+    async function command(
+      f: Fixture,
+      decision: ReceiptReviewInput['decision'] = 'APPROVE',
+    ): Promise<ReceiptReviewInput> {
+      const state = await reviews.get(f.asnId, read());
+      return {
+        operationKey: randomUUID(),
+        expectedVersion: state.receiptVersion,
+        decision,
+        reason: 'Reviewed the physical count and current QC evidence',
+        inspectionIds: state.inspectionIds,
+        discrepancyIds: state.discrepancyIds,
+      };
+    }
+    it('approves actual QC once, preserves evidence and commits a pending notification intent without stock', async () => {
+      const f = await ready(),
+        c = await command(f);
+      const physical = await owner.receivingRecord.findUniqueOrThrow({
+        where: { id: f.recordId },
+      });
+      const proposal = await owner.receiptInspection.findMany({
+        where: { receivingRecordId: f.recordId },
+      });
+      const result = await reviews.decide(f.asnId, c, write());
+      expect(result).toMatchObject({
+        decision: 'APPROVE',
+        receiptVersion: 5,
+        notificationState: 'PENDING',
+      });
+      const after = await owner.receivingRecord.findUniqueOrThrow({
+        where: { id: f.recordId },
+      });
+      expect(after).toMatchObject({
+        receivedQty: 7,
+        acceptedQty: 7,
+        quarantinedQty: 0,
+        rejectedQty: 0,
+        qcState: 'APPROVED',
+        approvedByPlatformUserId: manager,
+        evidenceKey: `receipt-review:${result.id}:${f.recordId}`,
+      });
+      expect(after.lotId).toBe(physical.lotId);
+      expect(after.receivedAt).toEqual(physical.receivedAt);
+      expect(
+        await owner.receiptInspection.findMany({
+          where: { receivingRecordId: f.recordId },
+        }),
+      ).toEqual(proposal);
+      expect(
+        await owner.inboundShipment.findUniqueOrThrow({
+          where: { id: f.asnId },
+        }),
+      ).toMatchObject({ status: 'READY_FOR_PUTAWAY' });
+      expect(
+        await owner.outboxEvent.findFirstOrThrow({
+          where: { aggregateId: result.id },
+        }),
+      ).toMatchObject({
+        type: 'receipt.reviewed',
+        status: 'PENDING',
+        tenantId,
+        warehouseId,
+        payload: {
+          reviewId: result.id,
+          receiptId: f.receiptId,
+          decision: 'APPROVE',
+        },
+      });
+      expect(await owner.inventoryStock.count({ where: { tenantId } })).toBe(0);
+      expect(
+        await owner.inventoryTransaction.count({ where: { tenantId } }),
+      ).toBe(0);
+      expect((await reviews.get(f.asnId, read(staff))).items).toEqual([result]);
+      expect(Object.keys(result).sort()).toEqual(
+        [
+          'id',
+          'receiptId',
+          'decision',
+          'reason',
+          'inspectionIds',
+          'discrepancyIds',
+          'receiptVersion',
+          'reviewedAt',
+          'notificationState',
+        ].sort(),
+      );
+    });
+    it('returns evidence to receiving and allows another immutable Staff proposal before approval', async () => {
+      const f = await ready(),
+        c = await command(f, 'RETURN');
+      const returned = await reviews.decide(f.asnId, c, write());
+      expect(
+        await owner.receivingRecord.findUniqueOrThrow({
+          where: { id: f.recordId },
+        }),
+      ).toMatchObject({
+        qcState: 'PENDING',
+        acceptedQty: 0,
+        approvedByPlatformUserId: null,
+        evidenceKey: null,
+      });
+      expect(
+        await owner.inboundShipment.findUniqueOrThrow({
+          where: { id: f.asnId },
+        }),
+      ).toMatchObject({ status: 'RECEIVING' });
+      expect(
+        await inspections.get(
+          f.asnId,
+          f.recordId!,
+          context(staff, warehouseId, 'asn_qc.read'),
+        ),
+      ).toMatchObject({
+        qcState: 'PENDING',
+        lastDecision: 'RETURN',
+        items: [expect.objectContaining({ inspectionVersion: 1 })],
+      });
+      const next = await inspections.propose(
+        f.asnId,
+        f.recordId!,
+        { ...input(), expectedVersion: returned.receiptVersion },
+        context(staff, warehouseId, 'asn_qc.create'),
+      );
+      expect(next.inspectionVersion).toBe(2);
+      expect(
+        await reviews.decide(f.asnId, await command(f), write()),
+      ).toMatchObject({ decision: 'APPROVE', receiptVersion: 7 });
+      expect(
+        await owner.receiptReview.count({ where: { receiptId: f.receiptId } }),
+      ).toBe(2);
+      expect(
+        await owner.receiptInspection.count({
+          where: { receivingRecordId: f.recordId },
+        }),
+      ).toBe(2);
+    });
+    it('replays the exact actor and evidence after a lost response, rejects changed intent or actor', async () => {
+      const f = await ready(),
+        c = await command(f),
+        first = await reviews.decide(f.asnId, c, write());
+      expect(
+        await reviews.decide(f.asnId, { ...c, expectedVersion: 99 }, write()),
+      ).toEqual(first);
+      await expect(
+        reviews.decide(f.asnId, { ...c, reason: 'Changed decision' }, write()),
+      ).rejects.toMatchObject({ code: 'INBOUND.REVIEW_CONFLICT' });
+      const secondManager = await principals.platformUser('WAREHOUSE_MANAGER');
+      await principals.assignWarehouse(secondManager, warehouseId);
+      await expect(
+        reviews.decide(f.asnId, c, write(secondManager)),
+      ).rejects.toMatchObject({ code: 'INBOUND.REVIEW_CONFLICT' });
+      expect(
+        await owner.receiptReview.count({ where: { receiptId: f.receiptId } }),
+      ).toBe(1);
+      expect(
+        await owner.outboxEvent.count({
+          where: { type: 'receipt.reviewed', aggregateId: first.id },
+        }),
+      ).toBe(1);
+    });
+    it('serializes duplicate and competing decisions with one approval effect', async () => {
+      const f = await ready(),
+        c = await command(f);
+      const same = await Promise.all([
+        reviews.decide(f.asnId, c, write()),
+        reviews.decide(f.asnId, c, write()),
+      ]);
+      expect(same[0]).toEqual(same[1]);
+      const next = await ready(),
+        a = await command(next),
+        b = { ...a, operationKey: randomUUID(), decision: 'RETURN' as const };
+      const race = await Promise.allSettled([
+        reviews.decide(next.asnId, a, write()),
+        reviews.decide(next.asnId, b, write()),
+      ]);
+      expect(race.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(
+        await owner.receiptReview.count({
+          where: { receiptId: next.receiptId },
+        }),
+      ).toBe(1);
+    });
+    it('requires current complete evidence and all variance reports before approval', async () => {
+      const f = await fixture();
+      const c = await command(f);
+      await expect(reviews.decide(f.asnId, c, write())).rejects.toMatchObject({
+        code: 'INBOUND.REVIEW_CONFLICT',
+      });
+      await inspections.propose(
+        f.asnId,
+        f.recordId!,
+        input(),
+        context(staff, warehouseId, 'asn_qc.create'),
+      );
+      expect((await reviews.get(f.asnId, read())).canApprove).toBe(false);
+      await expect(
+        reviews.decide(f.asnId, await command(f), write()),
+      ).rejects.toMatchObject({ code: 'INBOUND.REVIEW_CONFLICT' });
+      const full = await ready(),
+        current = await command(full);
+      for (const invalid of [
+        { expectedVersion: current.expectedVersion - 1 },
+        { inspectionIds: [] },
+        { discrepancyIds: [] },
+        { inspectionIds: [randomUUID()] },
+      ])
+        await expect(
+          reviews.decide(full.asnId, { ...current, ...invalid }, write()),
+        ).rejects.toMatchObject({ code: 'INBOUND.REVIEW_CONFLICT' });
+      expect(
+        await owner.receiptReview.count({
+          where: { receiptId: full.receiptId },
+        }),
+      ).toBe(0);
+    });
+    it('supports explicit zero count and exact count without inventing lot evidence', async () => {
+      for (const qty of [0, 10]) {
+        const f = await ready(qty),
+          result = await reviews.decide(f.asnId, await command(f), write());
+        expect(result.decision).toBe('APPROVE');
+        expect(
+          await owner.receivingRecord.count({
+            where: { receiptId: f.receiptId },
+          }),
+        ).toBe(qty === 0 ? 0 : 1);
+      }
+    });
+    it('denies Staff and unrelated roles, mixed identity, foreign warehouse and live assignment revocation', async () => {
+      const f = await ready(),
+        c = await command(f);
+      for (const actor of [
+        staff,
+        await principals.platformUser('ORCA_ADMIN'),
+        await principals.platformUser('OPS_DISPATCHER'),
+      ])
+        await expect(
+          reviews.decide(f.asnId, c, write(actor)),
+        ).rejects.toThrow();
+      await expect(
+        reviews.get(f.asnId, read(manager, otherWarehouse)),
+      ).rejects.toThrow();
+      await expect(
+        reviews.decide(f.asnId, c, { ...write(), tenantId }),
+      ).rejects.toMatchObject({ code: 'INBOUND.REVIEW_FORBIDDEN' });
+      await owner.platformUserWarehouse.deleteMany({
+        where: { platformUserId: manager, warehouseId },
+      });
+      try {
+        await expect(reviews.decide(f.asnId, c, write())).rejects.toThrow();
+      } finally {
+        await principals.assignWarehouse(manager, warehouseId);
+      }
+      expect(
+        await owner.receiptReview.count({ where: { receiptId: f.receiptId } }),
+      ).toBe(0);
+    });
+    it('keeps Manager decisions immutable even through owner maintenance connections', async () => {
+      const f = await ready(),
+        result = await reviews.decide(f.asnId, await command(f), write());
+      await expect(
+        owner.receiptReview.update({
+          where: { id: result.id },
+          data: { reason: 'Rewrite' },
+        }),
+      ).rejects.toThrow();
+      await expect(
+        owner.receiptReview.delete({ where: { id: result.id } }),
+      ).rejects.toThrow();
+      await expect(
+        owner.receivingRecord.update({
+          where: { id: f.recordId },
+          data: { acceptedQty: 1, quarantinedQty: 6 },
+        }),
+      ).rejects.toThrow();
+    });
+    it('approves the verified mixed damage disposition without changing count, photos or QC proposals', async () => {
+      const f = await fixture();
+      const photo = await evidence.presign(
+        f.asnId,
+        f.recordId!,
+        {
+          operationKey: randomUUID(),
+          contentType: 'image/png',
+          fileSizeBytes: 68,
+          sha256: 'a'.repeat(64),
+        },
+        context(),
+      );
+      await evidence.confirm(
+        f.asnId,
+        f.recordId!,
+        photo.evidence.id,
+        context(staff, warehouseId, 'asn_evidence.update'),
+      );
+      await inspections.propose(
+        f.asnId,
+        f.recordId!,
+        {
+          ...input(),
+          acceptedQty: 3,
+          quarantinedQty: 2,
+          rejectedQty: 2,
+          reasonCode: 'DAMAGED',
+          reason: 'Crushed cartons',
+          photoIds: [photo.evidence.id],
+        },
+        context(staff, warehouseId, 'asn_qc.create'),
+      );
+      for (const [discrepancyType, expectedVersion] of [
+        ['SHORT', 3],
+        ['DAMAGED', 4],
+      ] as const)
+        await discrepancies.report(
+          f.asnId,
+          {
+            operationKey: randomUUID(),
+            expectedVersion,
+            inboundLineId: f.lineId,
+            discrepancyType,
+            reason: 'Verified receiving exception',
+            ...(discrepancyType === 'DAMAGED'
+              ? { receivingRecordId: f.recordId }
+              : {}),
+          },
+          context(staff, warehouseId, 'asn_discrepancy.create'),
+        );
+      const originalPhoto = await owner.receiptEvidence.findUniqueOrThrow({
+        where: { id: photo.evidence.id },
+      });
+      const result = await reviews.decide(f.asnId, await command(f), write());
+      expect(result.discrepancyIds).toHaveLength(2);
+      expect(
+        await owner.receivingRecord.findUniqueOrThrow({
+          where: { id: f.recordId },
+        }),
+      ).toMatchObject({
+        receivedQty: 7,
+        acceptedQty: 3,
+        quarantinedQty: 2,
+        rejectedQty: 2,
+        qcState: 'APPROVED',
+      });
+      expect(
+        await owner.receiptEvidence.findUniqueOrThrow({
+          where: { id: photo.evidence.id },
+        }),
+      ).toEqual(originalPhoto);
+      expect(
+        await owner.qCResult.findMany({
+          where: { receivingRecordId: f.recordId },
+        }),
+      ).toHaveLength(3);
+    });
+    it('rejects acceptance after the lot becomes blocked and allows returning the evidence', async () => {
+      const f = await ready();
+      const record = await owner.receivingRecord.findUniqueOrThrow({
+        where: { id: f.recordId },
+      });
+      await owner.productLot.update({
+        where: { id: record.lotId },
+        data: { status: 'QUARANTINE' },
+      });
+      await expect(
+        reviews.decide(f.asnId, await command(f), write()),
+      ).rejects.toMatchObject({ code: 'INBOUND.REVIEW_CONFLICT' });
+      expect(
+        await reviews.decide(f.asnId, await command(f, 'RETURN'), write()),
+      ).toMatchObject({ decision: 'RETURN' });
+    });
+    it('rolls back a raw decision without dispositions, parent revisions or its notification intent', async () => {
+      const f = await ready(),
+        c = await command(f);
+      await expect(
+        app.withOrcaContext(write(), async (tx) => {
+          await tx.receiptReview.create({
+            data: {
+              id: randomUUID(),
+              tenantId,
+              warehouseId,
+              receiptId: f.receiptId,
+              operationKey: c.operationKey,
+              payloadHash: 'a'.repeat(64),
+              decision: 'APPROVE',
+              reason: c.reason,
+              inspectionIds: [...c.inspectionIds],
+              discrepancyIds: [...c.discrepancyIds],
+              receiptVersion: c.expectedVersion + 1,
+              reviewedByPlatformUserId: manager,
+              reviewedAt: now,
+              notificationEventId: randomUUID(),
+            },
+          });
+        }),
+      ).rejects.toThrow();
+      expect(
+        await owner.receiptReview.count({ where: { receiptId: f.receiptId } }),
+      ).toBe(0);
+      expect(
+        await owner.receivingRecord.findUniqueOrThrow({
+          where: { id: f.recordId },
+        }),
+      ).toMatchObject({
+        qcState: 'REVIEW_REQUIRED',
+        approvedByPlatformUserId: null,
+      });
+      await expect(
+        app.withOrcaContext(write(), (tx) =>
+          tx.receivingRecord.update({
+            where: { id: f.recordId },
+            data: {
+              acceptedQty: 7,
+              qcState: 'APPROVED',
+              approvedByPlatformUserId: manager,
+              evidenceKey: 'fabricated',
+            },
+          }),
+        ),
+      ).rejects.toThrow();
+    });
+  },
+);
