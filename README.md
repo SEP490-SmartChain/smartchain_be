@@ -1,6 +1,6 @@
-# SmartChain Backend
+# ORCA Backend
 
-SmartChain là nền tảng SaaS đa tenant điều phối kho vận, tự động chọn kho và hãng vận chuyển,
+ORCA là nền tảng SaaS đa tenant điều phối kho vận, tự động chọn kho và hãng vận chuyển,
 theo dõi giao nhận, đối soát cước và tích hợp ERP/WMS/3PL. Backend được tổ chức dưới dạng Nx
 monorepo theo kiến trúc Modular Monolith: một codebase, các package nghiệp vụ có ranh giới phụ
 thuộc được kiểm tra tự động, với hai tiến trình NestJS production là `api` và `worker`.
