@@ -84,6 +84,8 @@ const DATABASE_ACTION_GRANTS: Readonly<
   'asn.delete': { roles: ['SELLER_OWNER', 'SELLER_STAFF'] },
   // UC-37 is a Staff operation; Manager discrepancy approval remains separate.
   'asn_arrival.create': { roles: ['WAREHOUSE_STAFF'], requiresWarehouse: true },
+  // SS-1072 / FU-21: the receiving route permits only reviewed physical receipt posting.
+  'inventory.update': { roles: ['WAREHOUSE_STAFF'], requiresWarehouse: true },
   'asn_review.read': {
     roles: ['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'],
     requiresWarehouse: true,

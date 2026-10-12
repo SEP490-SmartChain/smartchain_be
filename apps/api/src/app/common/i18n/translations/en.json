@@ -192,6 +192,8 @@
     "discrepancyInvalid": "Select a completed count/QC discrepancy and explain it.",
     "discrepancyConflict": "The receipt or discrepancy changed. Reload or retry the same report.",
     "reviewInvalid": "Select the complete receipt evidence and explain the Manager decision.",
-    "reviewConflict": "Receipt evidence changed or cannot be approved. Reload and check count, QC and discrepancies."
+    "reviewConflict": "Receipt evidence changed or cannot be approved. Reload and check count, QC and discrepancies.",
+    "stockInvalid": "Select valid distinct receiving and quarantine bins and the current receipt revision.",
+    "stockConflict": "Reload the reviewed receipt and check bin type, capacity and ownership. Preserve the operation when retrying an uncertain result."
   }
 }
