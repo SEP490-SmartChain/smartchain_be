@@ -154,6 +154,7 @@ smartchain_be/
 - `apps/*` chỉ là composition root: bootstrap, transport, module wiring và runtime config.
 - Nghiệp vụ nằm trong `packages/*`; app không được import app khác.
 - Mỗi package chỉ public API qua `src/index.ts`; import chéo bằng `@smartchain/<scope>`.
+  Không dùng đường dẫn tương đối để né ranh giới package.
 - `shared` là đáy DAG; không phụ thuộc ngược vào feature package.
 - `db` sở hữu persistence primitive nhưng không chứa quyết định nghiệp vụ.
 - Module giao tiếp qua public service/port hoặc domain event, không deep-import vào `src/lib` của
