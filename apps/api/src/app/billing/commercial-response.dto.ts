@@ -1,0 +1,159 @@
+import { ApiProperty } from '@nestjs/swagger';
+
+import { ContractViewDto } from '@smartchain/billing';
+
+export class CommercialIdDto {
+  @ApiProperty() id!: string;
+}
+export class CommercialVersionDto {
+  @ApiProperty() version!: number;
+}
+export class ServiceStateDto {
+  @ApiProperty() serviceStatus!: string;
+  @ApiProperty() serviceVersion!: number;
+}
+export class ClosureStateDto {
+  @ApiProperty() contractId!: string;
+  @ApiProperty() status!: string;
+}
+export class PlanChangeStateDto extends CommercialIdDto {
+  @ApiProperty() status!: string;
+  @ApiProperty({ format: 'date' }) effectiveOn!: string;
+}
+export class InquiryStateDto {
+  @ApiProperty() operationKey!: string;
+  @ApiProperty({ format: 'date-time' }) submittedAt!: string;
+}
+export class InquiryViewDto extends InquiryStateDto {
+  @ApiProperty() message!: string;
+}
+export class InquiryListDto {
+  @ApiProperty({ type: [InquiryViewDto] }) inquiries!: InquiryViewDto[];
+}
+export class ReconciliationQueuedDto {
+  @ApiProperty() queued!: boolean;
+}
+export class BankEvidenceResponseDto {
+  @ApiProperty() evidenceKey!: string;
+  @ApiProperty() sha256!: string;
+}
+export class BankReceiptResponseDto {
+  @ApiProperty() receiptId!: string;
+  @ApiProperty({
+    description: 'Exact VND decimal string; never converted to floating point.',
+  })
+  unallocatedVnd!: string;
+  @ApiProperty() serviceActivated!: boolean;
+}
+export class SellerResourceDto extends CommercialIdDto {
+  @ApiProperty() name!: string;
+}
+export class SellerResourcesDto {
+  @ApiProperty({ type: [SellerResourceDto] }) sellers!: SellerResourceDto[];
+}
+export class EffectivePlanDto extends SellerResourceDto {
+  @ApiProperty() code!: string;
+  @ApiProperty() versionNo!: number;
+  @ApiProperty() monthlyFeeVnd!: string;
+  @ApiProperty() salesOrderAllowance!: number;
+  @ApiProperty() warehouseAllowance!: number;
+  @ApiProperty() storageAllowanceM3!: string;
+}
+export class PlanViewDto extends EffectivePlanDto {
+  @ApiProperty() planId!: string;
+  @ApiProperty({ nullable: true }) agreementId!: string | null;
+  @ApiProperty({ nullable: true }) agreementVersionRef!: string | null;
+}
+export class PlanCatalogDto {
+  @ApiProperty({ type: [PlanViewDto] }) plans!: PlanViewDto[];
+  @ApiProperty() signingConfigured!: boolean;
+}
+export class SigningStateDto extends CommercialIdDto {
+  @ApiProperty() contractId!: string;
+  @ApiProperty({
+    enum: [
+      'PREPARING',
+      'IN_PROGRESS',
+      'COMPLETED',
+      'DECLINED',
+      'EXPIRED',
+      'CANCELLED',
+      'UNKNOWN',
+      'FAILED',
+    ],
+  })
+  status!: string;
+  @ApiProperty({ nullable: true }) errorCode!: string | null;
+  @ApiProperty({ nullable: true, format: 'date-time' }) completedAt!:
+    | string
+    | null;
+  @ApiProperty() hasEvidence!: boolean;
+}
+export class ContractsResponseDto extends ServiceStateDto {
+  @ApiProperty({ nullable: true }) currentContractId!: string | null;
+  @ApiProperty({ type: [ContractViewDto] }) contracts!: ContractViewDto[];
+  @ApiProperty({ type: [SigningStateDto] }) signingRequests!: SigningStateDto[];
+}
+export class InvoiceObligationDto extends CommercialIdDto {
+  @ApiProperty() purpose!: string;
+  @ApiProperty() amountDueVnd!: string;
+  @ApiProperty() paidVnd!: string;
+  @ApiProperty() status!: string;
+}
+export class InvoiceViewDto extends CommercialIdDto {
+  @ApiProperty() contractId!: string;
+  @ApiProperty() invoiceNo!: string;
+  @ApiProperty() documentType!: string;
+  @ApiProperty() documentStatus!: string;
+  @ApiProperty({ enum: ['UNPAID', 'PARTIAL', 'PAID', 'EXPIRED'] })
+  paymentStatus!: string;
+  @ApiProperty() totalVnd!: string;
+  @ApiProperty() paidVnd!: string;
+  @ApiProperty({ format: 'date' }) dueOn!: string;
+  @ApiProperty({ type: [InvoiceObligationDto] })
+  obligations!: InvoiceObligationDto[];
+}
+export class InvoicesResponseDto {
+  @ApiProperty({ type: [InvoiceViewDto] }) invoices!: InvoiceViewDto[];
+}
+export class TariffChoiceDto extends CommercialIdDto {
+  @ApiProperty() code!: string;
+  @ApiProperty() versionNo!: number;
+  @ApiProperty({ format: 'date-time' }) effectiveFrom!: string;
+  @ApiProperty({ nullable: true, format: 'date-time' }) effectiveTo!:
+    | string
+    | null;
+}
+export class PlanChoiceDto extends SellerResourceDto {
+  @ApiProperty() code!: string;
+  @ApiProperty() versionNo!: number;
+  @ApiProperty() monthlyFeeVnd!: string;
+}
+export class PublishedTermsDto {
+  @ApiProperty({ type: [PlanChoiceDto] }) plans!: PlanChoiceDto[];
+  @ApiProperty({ type: [TariffChoiceDto] }) serviceTariffs!: TariffChoiceDto[];
+  @ApiProperty({ type: [TariffChoiceDto] }) freightTariffs!: TariffChoiceDto[];
+}
+export class QuotaUsageDto {
+  @ApiProperty({ format: 'date' }) periodFrom!: string;
+  @ApiProperty({ format: 'date' }) periodToExclusive!: string;
+  @ApiProperty({
+    description: 'Observed created SALES count; not a billing effect.',
+  })
+  salesOrdersCreated!: number;
+  @ApiProperty() occupiedWarehouses!: number;
+  @ApiProperty() knownStockVolumeM3!: string;
+  @ApiProperty() storageUsageComplete!: boolean;
+}
+export class QuotaChangeDto extends PlanChangeStateDto {
+  @ApiProperty() planVersionId!: string;
+}
+export class QuotasResponseDto {
+  @ApiProperty() tenantId!: string;
+  @ApiProperty() serviceStatus!: string;
+  @ApiProperty({ type: EffectivePlanDto, nullable: true })
+  plan!: EffectivePlanDto | null;
+  @ApiProperty({ type: QuotaUsageDto, nullable: true })
+  usage!: QuotaUsageDto | null;
+  @ApiProperty({ type: [QuotaChangeDto] }) changes!: QuotaChangeDto[];
+}

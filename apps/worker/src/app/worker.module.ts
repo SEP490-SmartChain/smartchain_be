@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 
 import { AllocationModule } from '@smartchain/allocation';
+import { BillingWorkerModule } from '@smartchain/billing';
 import { DbModule } from '@smartchain/db';
 import { DispatchModule } from '@smartchain/dispatch';
 import { FanoutWorkerModule } from '@smartchain/fanout';
@@ -31,6 +32,7 @@ import { workerEnvironmentSchema } from './environment.schema';
     }),
     BullModule.forRootAsync(createBullAsyncOptions()),
     DbModule,
+    BillingWorkerModule,
     IamWorkerModule,
     OrdersWorkerModule,
     InventoryWorkerModule,

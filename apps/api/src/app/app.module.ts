@@ -6,6 +6,7 @@ import { LoggerModule } from 'nestjs-pino';
 
 import { BullModule } from '@nestjs/bullmq';
 import { AllocationModule } from '@smartchain/allocation';
+import { BillingModule } from '@smartchain/billing';
 import { CatalogModule } from '@smartchain/catalog';
 import { DbModule } from '@smartchain/db';
 import { DispatchModule } from '@smartchain/dispatch';
@@ -22,6 +23,9 @@ import { TrackingModule } from '@smartchain/tracking';
 import { UploadModule } from '@smartchain/uploads';
 
 import { RulesController } from './rules/rules.controller';
+import { CommercialController } from './billing/commercial.controller';
+import { CommercialAdminController } from './billing/commercial-admin.controller';
+import { SignNowWebhookController } from './billing/signnow-webhook.controller';
 
 import { AuthController } from './auth/auth.controller';
 import { EmailVerificationController } from './auth/email-verification.controller';
@@ -79,6 +83,7 @@ import { createLoggerParams } from './config/logger.config';
     I18nModule,
     DbModule,
     IamModule,
+    BillingModule,
     CatalogModule,
     InventoryModule,
     RulesModule.register({ imports: [CatalogModule] }),
@@ -93,6 +98,9 @@ import { createLoggerParams } from './config/logger.config';
     PlatformModule,
   ],
   controllers: [
+    CommercialController,
+    CommercialAdminController,
+    SignNowWebhookController,
     RulesController,
     HealthController,
     PlatformTenantsController,
