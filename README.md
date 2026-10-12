@@ -169,23 +169,23 @@ lân cận. Không làm yếu TypeScript, ESLint, test hoặc CI để vượt q
 
 ### Tra cứu nhanh
 
-| Khu vực           | Quy tắc cốt lõi                                                                 |
-| ----------------- | ------------------------------------------------------------------------------- |
-| File/thư mục      | `kebab-case`                                                                    |
-| Class/type/enum   | `PascalCase`                                                                    |
-| Biến/hàm/property | `camelCase`                                                                     |
-| Hằng số bất biến  | `UPPER_SNAKE_CASE`                                                              |
-| Boolean           | Bắt đầu bằng `is`, `has`, `can`, `should` hoặc `contains`                       |
-| Đơn vị            | Ghi trong tên: `weightG`, `durationMs`, `amountMinor`, `expiresAt`              |
-| TypeScript        | Strict; production không dùng `any`, `@ts-ignore` hoặc floating Promise         |
-| NestJS            | Controller mỏng; service/use case sở hữu orchestration; dependency qua DI       |
-| API               | DTO ở boundary; controller trả payload thuần, không tự bọc response envelope    |
-| Error             | Typed error với code ổn định dạng `<DOMAIN>.<REASON>`                           |
-| Multi-tenancy     | Tenant lấy từ identity; query, cache key, job và event luôn mang tenant context |
-| Database          | Không `db push` ở production; migration theo expand/contract                    |
-| Queue/webhook     | At-least-once nên consumer/mutation phải idempotent                             |
-| Security          | Không commit secret; không log token, credential hoặc PII chưa mask             |
-| Test              | Bao phủ happy path, boundary, expected error và side effect quan trọng          |
+| Khu vực           | Quy tắc cốt lõi                                                                        |
+| ----------------- | -------------------------------------------------------------------------------------- |
+| File/thư mục      | `kebab-case`                                                                           |
+| Class/type/enum   | `PascalCase`                                                                           |
+| Biến/hàm/property | `camelCase`                                                                            |
+| Hằng số bất biến  | `UPPER_SNAKE_CASE`                                                                     |
+| Boolean           | Bắt đầu bằng `is`, `has`, `can`, `should` hoặc `contains`                              |
+| Đơn vị            | Ghi trong tên: `weightG`, `durationMs`, `amountMinor`, `expiresAt`                     |
+| TypeScript        | Strict; production không dùng `any`, `@ts-ignore` hoặc floating Promise                |
+| NestJS            | Controller mỏng; service/use case sở hữu orchestration; dependency qua DI              |
+| API               | DTO ở boundary; controller trả payload thuần, không tự bọc response envelope           |
+| Error             | Typed error với code ổn định dạng `<DOMAIN>.<REASON>`                                  |
+| Multi-tenancy     | Tenant lấy từ identity đã xác thực; query, cache key, job và event mang tenant context |
+| Database          | Không `db push` ở production; migration theo expand/contract                           |
+| Queue/webhook     | At-least-once nên consumer/mutation phải idempotent                                    |
+| Security          | Không commit secret; không log token, credential hoặc PII chưa mask                    |
+| Test              | Bao phủ happy path, boundary, expected error và side effect quan trọng                 |
 
 ### Hợp đồng phản hồi API
 
