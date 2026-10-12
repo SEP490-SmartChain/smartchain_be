@@ -16,6 +16,7 @@ import { AsnRepository } from './domain/asn.types';
 import { PrismaAsnRepository } from './repositories/prisma-asn.repository';
 import { AsnService } from './services/asn.service';
 import { AsnArrivalService } from './services/asn-arrival.service';
+import { ReceiptCountService } from './services/receipt-count.service';
 
 /**
  * InventoryModule — public API của package `@smartchain/inventory`.
@@ -30,6 +31,7 @@ import { AsnArrivalService } from './services/asn-arrival.service';
     InventoryDetailService,
     AsnService,
     AsnArrivalService,
+    ReceiptCountService,
     { provide: AsnRepository, useClass: PrismaAsnRepository },
     { provide: InventoryFacade, useClass: PrismaInventoryFacade },
     InventoryService,
@@ -51,6 +53,7 @@ import { AsnArrivalService } from './services/asn-arrival.service';
     InventoryDetailService,
     AsnService,
     AsnArrivalService,
+    ReceiptCountService,
   ],
 })
 export class InventoryModule {}

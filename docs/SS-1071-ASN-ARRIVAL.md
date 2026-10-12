@@ -79,7 +79,8 @@ integration tests are not evidence of successful database verification.
 This is the UC-37 slice of SS-1071, not completion of SS-1071 or SS-1070. It does
 not record actual quantities, create lots, approve QC/discrepancies, call
 InventoryFacade.receive(), post stock or fees, or send a seller notification.
-UC-38–41 require actual count/evidence and Manager review. SS-1072 connects the
+UC-38 is now implemented by the separate [physical count command](SS-1071-RECEIVING-COUNTS.md).
+UC-39–41 still require QC/evidence, discrepancy reporting and Manager review. SS-1072 connects the
 existing P3 inventory facade. SS-1073 still depends on P1 BillingFacade.record()
 and P5's `asn.received` topic/fanout contract. `asn.arrived` is an audit event; its
 presence does not prove a receiving notification was delivered.
