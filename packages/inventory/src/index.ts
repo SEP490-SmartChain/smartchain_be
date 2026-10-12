@@ -31,3 +31,8 @@ export { ReceiptDiscrepancyService } from './lib/services/receipt-discrepancy.se
 export { ReceiptDiscrepancyDto } from './lib/dto/receipt-discrepancy.dto';
 export { ReceiptReviewService } from './lib/services/receipt-review.service';
 export { ReceiptReviewDto } from './lib/dto/receipt-review.dto';
+export {
+  ReceiptStockDto,
+  ReceiptStockQueryDto,
+} from './lib/dto/receipt-stock.dto';
+export { ReceiptStockService } from './lib/services/receipt-stock.service';

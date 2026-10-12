@@ -90,3 +90,6 @@ UC-40 discrepancy reporting is documented in [RECEIPT-DISCREPANCY.md](RECEIPT-DI
 
 UC-41 Manager disposition and its pending Seller notification intent are documented in
 [RECEIPT-REVIEW.md](RECEIPT-REVIEW.md). Stock posting is a separate receiving command.
+
+SS-1072 reviewed actual-stock recognition through the P3 facade is documented in
+[RECEIPT-STOCK.md](RECEIPT-STOCK.md). Received positions remain non-sellable until putaway.
