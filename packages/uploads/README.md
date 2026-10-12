@@ -25,3 +25,31 @@ inside the authenticated tenant's `tenants/<tenantId>/workspace/logo/` namespace
 signed `GET` URL for display. The service only signs keys under the authenticated tenant's
 `tenants/<tenantId>/users/<userId>/avatars/` namespace; malformed or cross-tenant keys return
 `403`, while object-storage failures return `503`.
+
+## Private receipt photos (SS-1071 / UC-39)
+
+`EvidenceStorage` implements the shared storage port for the receipt workflow;
+the generic upload-purpose endpoints above do not authorize receipt photos.
+The caller derives a receipt/record key under live warehouse authorization.
+See [receipt photo contract](../../docs/SS-1071-RECEIPT-PHOTOS.md).
+
+Photo PUT signatures bind JPEG/PNG/WebP content type, size and SHA-256 checksum.
+Confirmation uses HEAD then GET through `S3_ENDPOINT` to verify metadata, exact
+bytes/hash and image signature. Browser signatures use `S3_PRESIGN_ENDPOINT`
+(fallback: `S3_ENDPOINT`); deployments with an internal MinIO hostname must set
+both endpoints appropriately. The API must be able to reach the internal endpoint.
+This is signature validation, not a complete image decoder or malware scanner.
+Storage failures remain retryable and never mark a photo verified.
+
+Keep the bucket private and allow frontend-origin PUT/GET CORS with
+`Content-Type` and `x-amz-checksum-sha256`. Photo uploads expire within 900 seconds;
+private downloads within 300 seconds, or earlier if configured. Reusing a signed
+PUT can only replay bytes under the original signed content type and checksum.
+
+`npm exec nx -- run uploads:integration` performs six real S3-compatible checks
+against a disposable loopback MinIO fixture. It requires
+`ORCA_DISPOSABLE_STORAGE=1` and
+`EVIDENCE_TEST_ENDPOINT=http://127.0.0.1:59100`, with the synthetic credentials
+and private `orca-evidence-test` bucket defined in the integration fixture.
+Never point this target at project or production storage. Normal unit tests
+exclude this dedicated target; an ordinary unit pass does not prove object I/O.
