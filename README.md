@@ -249,6 +249,7 @@ npm run db:generate
 nằm tại `packages/db/prisma/schema.prisma`, còn Prisma Client được sinh cục bộ theo hệ điều hành
 và không được commit vào Git. Nếu bỏ qua bước này, TypeScript có thể báo lỗi như
 `Parameter 'transaction' implicitly has an 'any' type` khi build package `db`.
+Sau mỗi thay đổi schema, chạy lại `npm run db:generate` để client khớp schema trước khi build.
 
 Nếu bản clone Windows được tạo trước khi repository có quy tắc LF, lưu hoặc commit thay đổi đang
 làm rồi chạy một lần:
