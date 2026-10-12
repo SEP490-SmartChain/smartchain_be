@@ -544,6 +544,7 @@ enum AISuggestionStatus {
 model Tenant {
   inventoryOperationRecords InventoryOperationRecord[] @relation("InventoryOperationTenant")
   orcaInboundReceipts      InboundReceipt[]              @relation("OrcaInboundReceiptTenant")
+  orcaReceiptCounts         ReceiptCount[]                @relation("OrcaReceiptCountTenant")
   orcaInboundDiscrepancies InboundDiscrepancy[]          @relation("OrcaInboundDiscrepancyTenant")
   id                       String                        @id @default(uuid()) @db.Uuid
   name                     String
@@ -741,6 +742,7 @@ model User {
 
 model PlatformUser {
   orcaInboundReceipts              InboundReceipt[]     @relation("OrcaInboundReceiptReceiver")
+  orcaReceiptCounts                ReceiptCount[]       @relation("OrcaReceiptCountOperator")
   orcaApprovedInboundDiscrepancies InboundDiscrepancy[] @relation("OrcaInboundDiscrepancyApprover")
   id                               String               @id @default(uuid()) @db.Uuid
   email                            String               @unique
@@ -1024,6 +1026,7 @@ model WebhookDelivery {
   event         OutboxEvent           @relation(fields: [tenantId, eventId], references: [tenantId, id])
 
   @@unique([tenantId, id])
+  @@unique([tenantId, endpointId, eventId], map: "webhook_deliveries_tenant_endpoint_event_key")
   @@index([tenantId, status, nextAttemptAt])
   @@index([endpointId])
   @@index([eventId])
@@ -1074,6 +1077,8 @@ model IntegrationConnection {
 }
 
 model Warehouse {
+  workingDays Int[] @default([1, 2, 3, 4, 5, 6, 7]) @map("working_days")
+  closedDates String[] @default([]) @map("closed_dates")
   inventoryOperationRecords InventoryOperationRecord[] @relation("InventoryOperationWarehouse")
   region String @default("SOUTH")
   operatingStartMinute Int @default(480) @map("operating_start_minute")
@@ -1081,6 +1086,7 @@ model Warehouse {
   version Int @default(1)
   statusReason String? @map("status_reason")
   orcaInboundReceipts      InboundReceipt[]             @relation("OrcaInboundReceiptWarehouse")
+  orcaReceiptCounts         ReceiptCount[]               @relation("OrcaReceiptCountWarehouse")
   orcaInboundDiscrepancies InboundDiscrepancy[]         @relation("OrcaInboundDiscrepancyWarehouse")
   id                       String                       @id @default(uuid()) @db.Uuid
   tenantId                 String?                      @map("tenant_id") @db.Uuid
@@ -1569,6 +1575,7 @@ model RoutingRule {
   priority          Int
   stopOnMatch       Boolean              @default(true) @map("stop_on_match")
   currentVersion    Int                  @default(1) @map("current_version")
+  publishedVersion  Int?                 @map("published_version")
   isActive          Boolean              @default(true) @map("is_active")
   createdAt         DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -2587,6 +2594,12 @@ model InboundShipment {
   arrivedAt                        DateTime?             @map("arrived_at") @db.Timestamptz(6)
   submittedAt                      DateTime?             @map("submitted_at") @db.Timestamptz(6)
   cartonLabelRefs                  Json                  @map("carton_label_refs") @db.JsonB
+  creationOperationKey             String?               @map("creation_operation_key") @db.Uuid
+  creationPayloadHash              String?               @map("creation_payload_hash")
+  cartonCount                      Int                   @default(1) @map("carton_count")
+  submittedVersion                 Int?                  @map("submitted_version")
+  cancellationReason               String?               @map("cancellation_reason")
+  cancelledAt                      DateTime?             @map("cancelled_at") @db.Timestamptz(6)
   createdByUserId                  String                @map("created_by_user_id") @db.Uuid
   version                          Int                   @default(1)
   orcaTenant                       Tenant                @relation("OrcaInboundShipmentTenantId", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -2600,6 +2613,7 @@ model InboundShipment {
   @@unique([tenantId, id, warehouseId])
   @@unique([tenantId, id])
   @@unique([tenantId, asnCode])
+  @@unique([tenantId, creationOperationKey])
   @@index([tenantId, createdAt])
   @@map("inbound_shipments")
 }
@@ -2620,6 +2634,7 @@ model InboundLine {
   orcaProduct                      Product           @relation("OrcaInboundLineProductId", fields: [tenantId, productId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   orcaInboundShipment              InboundShipment   @relation("OrcaInboundLineInboundShipmentId", fields: [tenantId, inboundShipmentId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
   orcaReceivingRecordInboundLineId ReceivingRecord[] @relation("OrcaReceivingRecordInboundLineId")
+  orcaReceiptCounts                ReceiptCount[]    @relation("OrcaReceiptCountLine")
   createdAt                        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -2633,6 +2648,8 @@ model InboundLine {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model ReceivingRecord {
+  countId                          String?              @map("count_id") @db.Uuid
+  orcaCount                        ReceiptCount?        @relation("OrcaReceiptCountRecord", fields: [tenantId, countId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
   receiptId                        String?              @map("receipt_id") @db.Uuid
   orcaReceipt                      InboundReceipt?      @relation("OrcaInboundReceiptLine", fields: [tenantId, receiptId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
   orcaDiscrepancies                InboundDiscrepancy[] @relation("OrcaInboundDiscrepancyLine")
@@ -3592,12 +3609,40 @@ model InboundReceipt {
   asn                      InboundShipment      @relation("OrcaInboundReceiptAsn", fields: [tenantId, inboundShipmentId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
   receiver                 PlatformUser         @relation("OrcaInboundReceiptReceiver", fields: [receivedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   lines                    ReceivingRecord[]    @relation("OrcaInboundReceiptLine")
+  counts                   ReceiptCount[]       @relation("OrcaReceiptCountReceipt")
   discrepancies            InboundDiscrepancy[] @relation("OrcaInboundDiscrepancyReceipt")
 
   @@unique([tenantId, id, warehouseId])
   @@unique([tenantId, operationKey])
   @@index([warehouseId, status, startedAt])
   @@map("inbound_receipts")
+}
+
+/// UC-38: observed line count, including zero without fabricating lot provenance.
+model ReceiptCount {
+  id                      String            @id @default(uuid()) @db.Uuid
+  tenantId                String            @map("tenant_id") @db.Uuid
+  warehouseId             String            @map("warehouse_id") @db.Uuid
+  receiptId               String            @map("receipt_id") @db.Uuid
+  inboundLineId           String            @map("inbound_line_id") @db.Uuid
+  receivedQty             Int               @map("received_qty")
+  operationKey            String            @map("operation_key") @db.Uuid
+  payloadHash             String            @map("payload_hash") @db.VarChar(64)
+  countedByPlatformUserId String            @map("counted_by_platform_user_id") @db.Uuid
+  countedAt               DateTime          @map("counted_at") @db.Timestamptz(6)
+  receiptVersion          Int               @map("receipt_version")
+  tenant                  Tenant            @relation("OrcaReceiptCountTenant", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  warehouse               Warehouse         @relation("OrcaReceiptCountWarehouse", fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  receipt                 InboundReceipt    @relation("OrcaReceiptCountReceipt", fields: [tenantId, receiptId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
+  inboundLine             InboundLine       @relation("OrcaReceiptCountLine", fields: [tenantId, inboundLineId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
+  operator                PlatformUser      @relation("OrcaReceiptCountOperator", fields: [countedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  records                 ReceivingRecord[] @relation("OrcaReceiptCountRecord")
+
+  @@unique([tenantId, id, warehouseId])
+  @@unique([tenantId, operationKey])
+  @@unique([receiptId, inboundLineId])
+  @@index([warehouseId, countedAt])
+  @@map("receipt_counts")
 }
 
 /// SS-1048: quantity discrepancies are separate from per-condition QC findings.

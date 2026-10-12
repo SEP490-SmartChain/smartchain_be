@@ -11,6 +11,8 @@ const ORCA_RESOURCES = [
   'inventory',
   'lot',
   'asn',
+  'asn_arrival',
+  'asn_count',
   'execution',
   'execution_internal',
   'count_internal',

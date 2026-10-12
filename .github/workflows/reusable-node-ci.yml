@@ -70,6 +70,8 @@ jobs:
       INVENTORY_TEST_APP_URL: postgresql://smartchain_app:smartchain_app@localhost:5432/smartchain_test
       INVENTORY_TEST_WORKER_URL: postgresql://orca_worker_app:orca_worker_ci_test_only@localhost:5432/smartchain_test
       INVENTORY_TEST_REDIS_PORT: '16379'
+      # The PostgreSQL service is created and removed for this job only; rule tests require a disposable database.
+      ORCA_DISPOSABLE_DB: '1'
       CI: 'true'
       NODE_OPTIONS: --max-old-space-size=2560
       NX_DAEMON: 'false'
@@ -228,7 +230,7 @@ jobs:
       # timeout 5 giây khi runner tải cao).
       - name: RLS integration tests (real PostgreSQL)
         run: |
-          npx nx run-many -t integration --projects=catalog,inventory --parallel=1
+          npx nx run-many -t integration --projects=catalog,inventory,rules --parallel=1
           npx nx run iam:integration --testPathPatterns=prisma-api-key --testPathPatterns=tenant-management --testPathPatterns=prisma-staff-account --testPathPatterns=worker-privileges
 
       # Always run SS-985's seven-role/seller/warehouse matrix, including bootstrap

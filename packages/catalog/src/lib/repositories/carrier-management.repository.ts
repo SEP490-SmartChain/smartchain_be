@@ -210,31 +210,6 @@ export class CarrierManagementRepository implements OnModuleDestroy {
     const nextCursor = hasMore && lastItem ? lastItem.id : null;
 
     const carrierIds = items.map((c) => c.id);
-    const connectedMap = new Map<string, number>();
-
-    if (carrierIds.length > 0) {
-      try {
-        const credentials = await this.prisma.withPlatformAdmin(async (tx) => {
-          return tx.tenantCarrierCredential.groupBy({
-            by: ['carrierId', 'tenantId'],
-            where: {
-              carrierId: { in: carrierIds },
-              status: 'CONNECTED',
-              deletedAt: null,
-            },
-          });
-        });
-
-        for (const row of credentials) {
-          connectedMap.set(
-            row.carrierId,
-            (connectedMap.get(row.carrierId) ?? 0) + 1,
-          );
-        }
-      } catch {
-        // Fallback to 0 if query fails under edge condition
-      }
-    }
 
     const healthMap = await this.batchGetCarrierHealth(carrierIds);
 
@@ -249,7 +224,7 @@ export class CarrierManagementRepository implements OnModuleDestroy {
           isActive: c.isActive,
           endpointsCount: c._count.endpoints,
           servicesCount: c._count.services,
-          connectedTenantsCount: connectedMap.get(c.id) ?? 0,
+          connectedTenantsCount: null,
           healthStatus: health.healthStatus,
           lastHealthCheckAt: health.lastHealthCheckAt,
           latencyMs: health.latencyMs,
@@ -290,23 +265,6 @@ export class CarrierManagementRepository implements OnModuleDestroy {
       return null;
     }
 
-    let connectedTenantsCount = 0;
-    try {
-      const groups = await this.prisma.withPlatformAdmin(async (tx) => {
-        return tx.tenantCarrierCredential.groupBy({
-          by: ['tenantId'],
-          where: {
-            carrierId: carrier.id,
-            status: 'CONNECTED',
-            deletedAt: null,
-          },
-        });
-      });
-      connectedTenantsCount = groups.length;
-    } catch {
-      connectedTenantsCount = 0;
-    }
-
     const health = await this.getCarrierHealth(carrier.id);
 
     return {
@@ -317,7 +275,7 @@ export class CarrierManagementRepository implements OnModuleDestroy {
       isActive: carrier.isActive,
       endpointsCount: carrier._count.endpoints,
       servicesCount: carrier._count.services,
-      connectedTenantsCount,
+      connectedTenantsCount: null,
       healthStatus: health.healthStatus,
       lastHealthCheckAt: health.lastHealthCheckAt,
       latencyMs: health.latencyMs,

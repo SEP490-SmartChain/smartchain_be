@@ -1,4 +1,14 @@
 {
+  "rules": {
+    "invalidSnapshot": "Phiên bản quy tắc không hợp lệ. Hãy kiểm tra điều kiện và hành động trước khi đánh giá.",
+    "invalidFacts": "Dữ liệu đánh giá quy tắc cần người bán đã xác minh và giá trị hợp lệ với đơn vị rõ ràng.",
+    "invalid_configuration": "Kiểm tra tên, phạm vi, độ ưu tiên và lý do thay đổi policy.",
+    "not_found": "Không tìm thấy policy hoặc phiên bản.",
+    "stale_version": "Policy đã thay đổi. Tải lại trước khi lưu.",
+    "invalid_dependency": "Kho, người bán hoặc dịch vụ vận chuyển không tồn tại hoặc không phù hợp.",
+    "dependency_unavailable": "Chưa có bộ kiểm tra phụ thuộc policy.",
+    "idempotency_conflict": "Mã tạo policy đã dùng cho yêu cầu khác. Hãy bắt đầu thao tác mới."
+  },
   "orders": {
     "INVALID_IDEMPOTENCY_KEY": "Gửi X-Idempotency-Key gồm 1–128 ký tự ASCII có thể in.",
     "IDEMPOTENCY_CONFLICT": "Idempotency key này đã được dùng với nội dung khác.",
@@ -143,6 +153,7 @@
     "operationSTALE": "Kho đã thay đổi. Tải lại trước khi chỉnh sửa.",
     "operationIN_USE": "Kho còn tồn hoặc công việc mở nên chưa thể ngừng.",
     "operationINVALID_HOURS": "Cut-off phải nằm trong giờ hoạt động hợp lệ.",
+    "operationINVALID_CALENDAR": "Hãy chọn ngày làm việc hợp lệ và các ngày nghỉ không trùng nhau.",
     "operationINVALID_INTERVAL": "Kết thúc phải sau bắt đầu tạm ngừng.",
     "operationRETRY_CONFLICT": "Mã thao tác đã được dùng cho lịch tạm ngừng khác.",
     "operationINACTIVE": "Chỉ đặt downtime cho kho đang hoạt động.",
@@ -164,5 +175,15 @@
   "platformStaff": {
     "notFound": "Không tìm thấy tài khoản nhân viên ORCA đang hoạt động.",
     "invalidWarehouse": "Chỉ chọn kho ORCA đang hoạt động."
+  },
+  "inbound": {
+    "countInvalid": "Kiểm tra số lượng thực nhận, mã lô và ngày sản xuất/hạn dùng.",
+    "countConflict": "Chứng từ nhận hàng hoặc thông tin lô đã thay đổi. Tải lại và kiểm tra count đã lưu trước khi thử lại.",
+    "asnNotFound": "Không tìm thấy ASN.",
+    "asnInvalidState": "Không thể thực hiện thao tác với trạng thái ASN hoặc workspace hiện tại.",
+    "asnWarehouseUnavailable": "Kho không hoạt động tại ngày hoặc giờ dự kiến đến. Hãy kiểm tra lịch làm việc và lịch tạm ngừng.",
+    "asnVersionConflict": "ASN đã thay đổi kể từ khi bạn mở. Hãy tải lại trước khi thử lại.",
+    "asnInvalidLine": "Hãy kiểm tra kho hoạt động, SKU của seller, số lượng và số thùng.",
+    "asnDuplicate": "Yêu cầu tạo này đã được dùng với dữ liệu ASN khác."
   }
 }

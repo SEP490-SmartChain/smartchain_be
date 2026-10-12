@@ -10,9 +10,15 @@ import type {
   Warehouse,
   WarehouseListFilter,
   WarehousePage,
+  WarehouseCalendar,
 } from '../domain/warehouse.types';
 
 export abstract class WarehouseRepository {
+  abstract calendar(
+    context: OrcaDatabaseContext,
+    id: string,
+    at: Date,
+  ): Promise<WarehouseCalendar>;
   abstract outstanding(
     context: OrcaDatabaseContext,
     id: string,

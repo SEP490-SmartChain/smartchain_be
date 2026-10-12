@@ -21,6 +21,9 @@ export class AxiosCarrierPingClient extends CarrierPingHttpClient {
         headers: input.headers,
         params: input.params,
         timeout: input.timeoutMs,
+        maxRedirects: 0,
+        maxContentLength: 65536,
+        maxBodyLength: 65536,
         validateStatus: () => true,
       });
       return { status: response.status, data: response.data };
