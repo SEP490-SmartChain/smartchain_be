@@ -188,6 +188,8 @@
     "asnDuplicate": "This creation request was already used with different ASN data.",
     "evidenceConflict": "This photo cannot be used for the current receipt. Reload and check that receiving is open, the image is confirmed, and the photo limit has not been reached.",
     "qcInvalid": "Classify the complete observed quantity, explain exceptions and select confirmed photos for damage.",
-    "qcConflict": "This receipt or its QC evidence changed. Reload, or retry the same inspection after an uncertain response."
+    "qcConflict": "This receipt or its QC evidence changed. Reload, or retry the same inspection after an uncertain response.",
+    "discrepancyInvalid": "Select a completed count/QC discrepancy and explain it.",
+    "discrepancyConflict": "The receipt or discrepancy changed. Reload or retry the same report."
   }
 }

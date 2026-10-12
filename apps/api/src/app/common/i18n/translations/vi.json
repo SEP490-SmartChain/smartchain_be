@@ -188,6 +188,8 @@
     "asnDuplicate": "Yêu cầu tạo này đã được dùng với dữ liệu ASN khác.",
     "evidenceConflict": "Không thể dùng ảnh cho phiếu nhận hiện tại. Tải lại và kiểm tra phiếu còn mở, ảnh đã xác nhận và chưa đạt giới hạn ảnh.",
     "qcInvalid": "Phân loại đủ số thực nhận, giải thích ngoại lệ và chọn ảnh đã xác nhận cho hàng hư hỏng.",
-    "qcConflict": "Phiếu nhận hoặc bằng chứng QC đã thay đổi. Tải lại hoặc thử đúng yêu cầu kiểm tra cũ khi chưa rõ kết quả."
+    "qcConflict": "Phiếu nhận hoặc bằng chứng QC đã thay đổi. Tải lại hoặc thử đúng yêu cầu kiểm tra cũ khi chưa rõ kết quả.",
+    "discrepancyInvalid": "Chọn chênh lệch từ số thực đếm và QC hoàn tất, rồi nhập lý do.",
+    "discrepancyConflict": "Phiếu nhận hàng hoặc chênh lệch đã thay đổi. Tải lại hoặc gửi lại cùng báo cáo."
   }
 }

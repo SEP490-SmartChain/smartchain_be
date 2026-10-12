@@ -84,6 +84,14 @@ const DATABASE_ACTION_GRANTS: Readonly<
   'asn.delete': { roles: ['SELLER_OWNER', 'SELLER_STAFF'] },
   // UC-37 is a Staff operation; Manager discrepancy approval remains separate.
   'asn_arrival.create': { roles: ['WAREHOUSE_STAFF'], requiresWarehouse: true },
+  'asn_discrepancy.read': {
+    roles: ['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'],
+    requiresWarehouse: true,
+  },
+  'asn_discrepancy.create': {
+    roles: ['WAREHOUSE_STAFF'],
+    requiresWarehouse: true,
+  },
   'asn_qc.read': {
     roles: ['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'],
     requiresWarehouse: true,

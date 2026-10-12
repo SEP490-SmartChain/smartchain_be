@@ -741,6 +741,7 @@ model User {
 }
 
 model PlatformUser {
+  reportedDiscrepancies            InboundDiscrepancy[] @relation("DiscrepancyReporter")
   receiptInspections               ReceiptInspection[]  @relation("ReceiptInspector")
   uploadedReceiptEvidence          ReceiptEvidence[]    @relation("ReceiptEvidenceUploader")
   orcaInboundReceipts              InboundReceipt[]     @relation("OrcaInboundReceiptReceiver")
@@ -2622,23 +2623,24 @@ model InboundShipment {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model InboundLine {
-  id                               String            @id @default(uuid()) @db.Uuid
-  tenantId                         String            @map("tenant_id") @db.Uuid
-  inboundShipmentId                String            @map("inbound_shipment_id") @db.Uuid
-  productId                        String            @map("product_id") @db.Uuid
-  declaredQty                      Int               @map("declared_qty")
-  declaredLotCode                  String?           @map("declared_lot_code")
-  declaredExpiryOn                 DateTime?         @map("declared_expiry_on") @db.Date
-  lineNo                           Int               @map("line_no")
-  warehouseId                      String            @map("warehouse_id") @db.Uuid
-  orcaTenant                       Tenant            @relation("OrcaInboundLineTenantId", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  orcaWarehouse                    Warehouse         @relation("OrcaInboundLineWarehouseId", fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  orcaProduct                      Product           @relation("OrcaInboundLineProductId", fields: [tenantId, productId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
-  orcaInboundShipment              InboundShipment   @relation("OrcaInboundLineInboundShipmentId", fields: [tenantId, inboundShipmentId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
-  orcaReceivingRecordInboundLineId ReceivingRecord[] @relation("OrcaReceivingRecordInboundLineId")
-  orcaReceiptCounts                ReceiptCount[]    @relation("OrcaReceiptCountLine")
-  createdAt                        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt                        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  reportedDiscrepancies            InboundDiscrepancy[] @relation("DiscrepancyAsnLine")
+  id                               String               @id @default(uuid()) @db.Uuid
+  tenantId                         String               @map("tenant_id") @db.Uuid
+  inboundShipmentId                String               @map("inbound_shipment_id") @db.Uuid
+  productId                        String               @map("product_id") @db.Uuid
+  declaredQty                      Int                  @map("declared_qty")
+  declaredLotCode                  String?              @map("declared_lot_code")
+  declaredExpiryOn                 DateTime?            @map("declared_expiry_on") @db.Date
+  lineNo                           Int                  @map("line_no")
+  warehouseId                      String               @map("warehouse_id") @db.Uuid
+  orcaTenant                       Tenant               @relation("OrcaInboundLineTenantId", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  orcaWarehouse                    Warehouse            @relation("OrcaInboundLineWarehouseId", fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  orcaProduct                      Product              @relation("OrcaInboundLineProductId", fields: [tenantId, productId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  orcaInboundShipment              InboundShipment      @relation("OrcaInboundLineInboundShipmentId", fields: [tenantId, inboundShipmentId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
+  orcaReceivingRecordInboundLineId ReceivingRecord[]    @relation("OrcaReceivingRecordInboundLineId")
+  orcaReceiptCounts                ReceiptCount[]       @relation("OrcaReceiptCountLine")
+  createdAt                        DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                        DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@unique([id, warehouseId])
   @@unique([tenantId, id, warehouseId])
@@ -3653,6 +3655,14 @@ model ReceiptCount {
 
 /// SS-1048: quantity discrepancies are separate from per-condition QC findings.
 model InboundDiscrepancy {
+  inboundLineId            String?          @map("inbound_line_id") @db.Uuid
+  sourceRef                String?          @map("source_ref")
+  payloadHash              String?          @map("payload_hash") @db.VarChar(64)
+  receiptVersion           Int?             @map("receipt_version")
+  reportedByPlatformUserId String?          @map("reported_by_platform_user_id") @db.Uuid
+  photoIds                 String[]         @default([]) @map("photo_ids") @db.Uuid
+  inboundLine              InboundLine?     @relation("DiscrepancyAsnLine", fields: [tenantId, inboundLineId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict, map: "inbound_discrepancy_asn_line_fkey")
+  reporter                 PlatformUser?    @relation("DiscrepancyReporter", fields: [reportedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   id                       String           @id @default(uuid()) @db.Uuid
   tenantId                 String           @map("tenant_id") @db.Uuid
   warehouseId              String           @map("warehouse_id") @db.Uuid
@@ -3676,6 +3686,7 @@ model InboundDiscrepancy {
 
   @@unique([tenantId, id, warehouseId])
   @@unique([tenantId, operationKey])
+  @@unique([receiptId, sourceRef], map: "inbound_discrepancy_source_key")
   @@index([warehouseId, status, createdAt])
   @@map("inbound_discrepancies")
 }
