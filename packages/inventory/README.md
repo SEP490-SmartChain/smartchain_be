@@ -85,3 +85,5 @@ Hành vi của repository (đã kiểm thử với PostgreSQL thật):
 - Event chưa có consumer.
 - Mapped reservation nhả đúng `stockId`; source legacy chỉ chọn `LEGACY_UNMAPPED`. Ledger lưu stock/lot/bin, actor và operation key. ACTIVE đã assign hoặc consume không đi qua primitive này.
 - Demo Sprint 3: `npm run demo:reset`; xem [handoff](../../docs/ORCA-SPRINT3.md). Seed legacy 13 chỉ phục vụ regression, không là dữ liệu ORCA mới.
+
+UC-40 discrepancy reporting is documented in [RECEIPT-DISCREPANCY.md](RECEIPT-DISCREPANCY.md).

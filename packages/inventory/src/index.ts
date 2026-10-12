@@ -26,3 +26,6 @@ export * from './lib/inventory-worker.module';
 
 export { ReceiptInspectionService } from './lib/services/receipt-inspection.service';
 export { ReceiptInspectionDto } from './lib/dto/receipt-inspection.dto';
+
+export { ReceiptDiscrepancyService } from './lib/services/receipt-discrepancy.service';
+export { ReceiptDiscrepancyDto } from './lib/dto/receipt-discrepancy.dto';

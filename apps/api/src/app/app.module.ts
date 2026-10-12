@@ -47,6 +47,7 @@ import { PlatformDashboardController } from './platform/platform-dashboard.contr
 import { PlatformTenantsController } from './platform/platform-tenants.controller';
 import { UploadsController } from './uploads/uploads.controller';
 import { WarehouseAsnsController } from './inbound/warehouse-asns.controller';
+import { ReceiptDiscrepancyController } from './inbound/receipt-discrepancy.controller';
 import { ReceiptInspectionController } from './inbound/receipt-inspection.controller';
 import { ReceiptEvidenceController } from './inbound/receipt-evidence.controller';
 import { AsnController } from './inbound/asn.controller';
@@ -123,6 +124,7 @@ import { createLoggerParams } from './config/logger.config';
     WarehouseAsnsController,
     ReceiptEvidenceController,
     ReceiptInspectionController,
+    ReceiptDiscrepancyController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },

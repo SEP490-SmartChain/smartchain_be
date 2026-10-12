@@ -15,6 +15,7 @@ const ORCA_RESOURCES = [
   'asn_count',
   'asn_evidence',
   'asn_qc',
+  'asn_discrepancy',
   'execution',
   'execution_internal',
   'count_internal',
