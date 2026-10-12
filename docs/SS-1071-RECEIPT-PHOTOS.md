@@ -44,9 +44,9 @@ record or uploader conflicts. A verified replay returns `upload: null`, so an
 unknown confirmation response can be recovered without another upload or photo.
 Unverified replay still requires the receipt to remain open and live assignment.
 
-PUT requires the returned content type and SHA-256 checksum headers. The browser
-sends neither app credentials nor bearer tokens to storage, and rejects redirects
-and unsafe URL schemes. Confirmation verifies stored length, MIME, exact bytes,
+PUT requires the content type and SHA-256 checksum headers returned by presign.
+The browser must not send application credentials or bearer tokens to storage,
+and must reject redirects and unsafe URL schemes. Confirmation verifies stored length, MIME, exact bytes,
 SHA-256 and image signature through the internal storage endpoint. It then
 rechecks live actor/assignment and receipt state before setting `verifiedAt`.
 Storage I/O is outside SQL transactions. A missing/invalid object remains unverified;
