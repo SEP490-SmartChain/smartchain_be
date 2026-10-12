@@ -204,7 +204,8 @@ dụ đầy đủ tại [Code Conventions §7](docs/CODE-CONVENTIONS.md#7-api-co
 
 API dịch `error.message` theo thứ tự ưu tiên `?lang` → header `x-lang` → cookie `lang` →
 `Accept-Language`; mặc định là tiếng Việt. Hiện hỗ trợ `vi` và `en`. `error.code` không được dịch
-và vẫn là contract ổn định để client phân nhánh.
+và vẫn là contract ổn định để client phân nhánh. Client xử lý lỗi theo `error.code`;
+`error.message` chỉ phục vụ hiển thị theo ngôn ngữ request.
 
 ```bash
 curl -H "x-lang: en" http://localhost:3000/api/not-found
