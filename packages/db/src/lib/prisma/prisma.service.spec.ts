@@ -15,6 +15,26 @@ const WAREHOUSE_ID = '0198f495-a93e-7807-bb8c-4747e7025917';
 
 describe('OrcaRlsContext & PrismaService', () => {
   describe('validateOrcaRlsContext', () => {
+    it.each([
+      { sellerUserId: 42 },
+      { sellerUserId: 'not-a-uuid' },
+      { tenantId: 'not-a-uuid' },
+      { warehouseId: '' },
+      { warehouseId: 42 },
+      { platformUserId: '' },
+      { systemJob: 'iam_outbox_audit' },
+      { jobId: 'stale-worker-job' },
+    ])('fails closed for malformed or mixed metadata %j', (patch) => {
+      expect(() =>
+        validateOrcaRlsContext({
+          actorScope: 'TENANT',
+          sellerUserId: SELLER_USER_ID,
+          tenantId: TENANT_ID,
+          action: 'inventory.read',
+          ...patch,
+        } as unknown as OrcaRlsContext),
+      ).toThrow(expect.objectContaining({ code: 'AUTH.INVALID_RLS_CONTEXT' }));
+    });
     it('throws when context is missing', () => {
       expect(() =>
         validateOrcaRlsContext(null as unknown as OrcaRlsContext),
@@ -266,6 +286,21 @@ describe('OrcaRlsContext & PrismaService', () => {
       expect(result).toBe('tenant-result');
       expect(prismaService.$transaction).toHaveBeenCalledTimes(1);
       expect(mockTx.$queryRaw).toHaveBeenCalledTimes(1);
+      const [sql, ...values] = mockTx.$queryRaw.mock.calls[0];
+      expect(sql.join('?')).toContain("set_config('app.actor_scope', ?, true)");
+      expect(sql.join('?')).toContain(
+        "set_config('app.is_platform_admin', 'false', true)",
+      );
+      expect(values).toEqual([
+        'TENANT',
+        SELLER_USER_ID,
+        '',
+        '',
+        '',
+        TENANT_ID,
+        WAREHOUSE_ID,
+        'inventory.read',
+      ]);
     });
 
     it('sets transaction-local parameters for PLATFORM scope and executes callback', async () => {
@@ -281,6 +316,16 @@ describe('OrcaRlsContext & PrismaService', () => {
       expect(result).toBe('platform-result');
       expect(prismaService.$transaction).toHaveBeenCalledTimes(1);
       expect(mockTx.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(mockTx.$queryRaw.mock.calls[0].slice(1)).toEqual([
+        'PLATFORM',
+        '',
+        PLATFORM_USER_ID,
+        '',
+        '',
+        '',
+        '',
+        'warehouse.read',
+      ]);
     });
 
     it('sets transaction-local parameters for SYSTEM scope via withSystemJobContext', async () => {
@@ -294,6 +339,16 @@ describe('OrcaRlsContext & PrismaService', () => {
       expect(result).toBe('system-result');
       expect(prismaService.$transaction).toHaveBeenCalledTimes(1);
       expect(mockTx.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(mockTx.$queryRaw.mock.calls[0].slice(1)).toEqual([
+        'SYSTEM',
+        '',
+        '',
+        'iam_outbox_audit',
+        'job-123',
+        TENANT_ID,
+        '',
+        'outbox.update',
+      ]);
     });
   });
 });
