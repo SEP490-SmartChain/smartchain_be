@@ -49,11 +49,12 @@ export const AUTHZ_ACTIONS = {
   // §2 #12–#16 — commercial contract, audit and routing rules.
   'contract.approve': {
     scope: 'PLATFORM',
-    grants: { ORCA_ADMIN: 'A', ORCA_ACCOUNTANT: 'A' },
+    // UC-08: accountants verify receipts; only Admin confirms custom contracts.
+    grants: { ORCA_ADMIN: 'A' },
   },
   'contract.read': {
     scope: 'TENANT',
-    grants: { SELLER_OWNER: 'read', SELLER_STAFF: 'read' },
+    grants: { SELLER_OWNER: 'read' },
   },
   'audit.read': {
     scope: 'PLATFORM',

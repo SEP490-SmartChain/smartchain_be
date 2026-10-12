@@ -1,0 +1,478 @@
+import { randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
+
+import { Injectable } from '@nestjs/common';
+import type { SellerContract } from '@prisma/client';
+
+import { PrismaService } from '@smartchain/db';
+import { orcaDatabaseContext, type AuthPrincipal } from '@smartchain/iam';
+import { PrivateArtifactStorage } from '@smartchain/uploads';
+
+import { commercialError } from '../domain/commercial.errors';
+import { canonicalJson, sha256 } from '../domain/commercial.rules';
+import type { SigningView } from '../domain/commercial.types';
+import { ContractViewDto, type StartSigningDto } from '../dto/commercial.dto';
+import { SignNowPort } from '../ports/signnow.port';
+
+export function contractView(row: SellerContract): ContractViewDto {
+  return {
+    id: row.id,
+    tenantId: row.tenantId,
+    contractKind: row.contractKind,
+    status: row.status,
+    agreementVersionRef: row.agreementVersionRef,
+    planVersionId: row.planVersionId,
+    depositRequiredVnd: row.depositRequiredVnd.toFixed(0),
+    creditLimitVnd: row.creditLimitVnd.toFixed(0),
+    effectiveFrom: row.effectiveFrom.toISOString().slice(0, 10),
+    version: row.version,
+    acceptedAt: row.acceptedAt?.toISOString() ?? null,
+    confirmedAt: row.confirmedAt?.toISOString() ?? null,
+  };
+}
+
+function ownSeller(actor: AuthPrincipal): string {
+  if (
+    actor.actorScope !== 'TENANT' ||
+    actor.tenantId === null ||
+    !actor.roles.includes('SELLER_OWNER')
+  ) {
+    throw commercialError(
+      'SELLER_OWNER_REQUIRED',
+      'Only the current Seller Owner can start this agreement.',
+      'AUTHORIZATION',
+    );
+  }
+  return actor.tenantId;
+}
+
+@Injectable()
+export class SellerContractService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly signNow: SignNowPort,
+    private readonly artifacts: PrivateArtifactStorage,
+  ) {}
+
+  async startSigning(
+    actor: AuthPrincipal,
+    input: StartSigningDto,
+    requestIp: string | undefined,
+  ): Promise<SigningView> {
+    const tenantId = ownSeller(actor);
+    const context = orcaDatabaseContext(actor, 'contract.create', { tenantId });
+    if (!this.signNow.isConfigured())
+      throw commercialError(
+        'SIGNNOW_NOT_CONFIGURED',
+        'signNow API access is required for this agreement.',
+        'DEPENDENCY_UNAVAILABLE',
+      );
+    return this.prisma.withOrcaActor(context, async (tx) => {
+      await tx.$queryRaw`SELECT id FROM tenants WHERE id=${tenantId}::uuid FOR UPDATE`;
+      const replay = await tx.contractSigningRequest.findUnique({
+        where: {
+          tenantId_operationKey: { tenantId, operationKey: input.operationKey },
+        },
+        include: { contract: true },
+      });
+      if (replay) {
+        if (
+          replay.contract.agreementId !== input.agreementId ||
+          replay.contract.agreementVersionRef !== input.agreementVersionRef ||
+          replay.createdByUserId !== actor.userId
+        )
+          throw commercialError(
+            'IDEMPOTENCY_CONFLICT',
+            'This operation reference belongs to different agreement terms.',
+          );
+        return this.signingView(replay);
+      }
+      const owner = await tx.user.findFirst({
+        where: {
+          id: actor.userId,
+          tenantId,
+          status: 'ACTIVE',
+          deletedAt: null,
+        },
+        select: { email: true, emailVerifiedAt: true },
+      });
+      const tenant = await tx.tenant.findUnique({
+        where: { id: tenantId },
+        select: {
+          name: true,
+          status: true,
+          serviceStatus: true,
+          currentContractId: true,
+          deletedAt: true,
+        },
+      });
+      if (
+        !tenant ||
+        tenant.deletedAt ||
+        !owner?.emailVerifiedAt ||
+        tenant.status !== 'ACTIVE'
+      )
+        throw commercialError(
+          'SELLER_NOT_READY',
+          'Verify your email and resolve account restrictions before signing.',
+          'BUSINESS_RULE',
+        );
+      if (
+        tenant.currentContractId ||
+        tenant.serviceStatus !== 'PENDING_ACTIVATION'
+      )
+        throw commercialError(
+          'CURRENT_CONTRACT_EXISTS',
+          'Review the existing contract or request a plan change.',
+        );
+      await PrismaService.applyOrcaContext(
+        tx,
+        orcaDatabaseContext(actor, 'tariff.read'),
+      );
+      const agreement = await tx.commercialAgreement.findFirst({
+        where: {
+          id: input.agreementId,
+          versionRef: input.agreementVersionRef,
+          retiredAt: null,
+        },
+        include: {
+          plan: { include: { orcaPlan: true } },
+          serviceTariff: true,
+          freightTariff: true,
+        },
+      });
+      const now = new Date();
+      const currentPlan = agreement
+        ? await tx.servicePlanVersion.findFirst({
+            where: {
+              planId: agreement.plan.planId,
+              effectiveFrom: { lte: now },
+              OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }],
+            },
+            orderBy: { versionNo: 'desc' },
+            select: { id: true },
+          })
+        : null;
+      if (
+        !agreement ||
+        currentPlan?.id !== agreement.planVersionId ||
+        agreement.plan.effectiveFrom > now ||
+        (agreement.plan.effectiveTo && agreement.plan.effectiveTo <= now) ||
+        agreement.serviceTariff.status !== 'PUBLISHED' ||
+        agreement.freightTariff.status !== 'PUBLISHED' ||
+        agreement.serviceTariff.effectiveFrom > now ||
+        (agreement.serviceTariff.effectiveTo &&
+          agreement.serviceTariff.effectiveTo <= now) ||
+        agreement.freightTariff.effectiveFrom > now ||
+        (agreement.freightTariff.effectiveTo &&
+          agreement.freightTariff.effectiveTo <= now) ||
+        agreement.plan.orcaPlan.code === 'ENTERPRISE'
+      )
+        throw commercialError(
+          'AGREEMENT_STALE',
+          'These standard terms are no longer available. Reload the plan catalog.',
+        );
+      if (
+        owner.email.toLowerCase() === agreement.providerOwnerEmail.toLowerCase()
+      )
+        throw commercialError(
+          'SIGNNOW_SIGNER_IS_SENDER',
+          'The Seller Owner must use a different identity from the signNow document sender.',
+          'BUSINESS_RULE',
+        );
+      const contractId = randomUUID();
+      const values = {
+        seller_name: tenant.name,
+        agreement_version: agreement.versionRef,
+        plan_name: agreement.plan.orcaPlan.name,
+        monthly_fee_vnd: agreement.plan.monthlyFeeVnd.toFixed(0),
+        deposit_required_vnd: agreement.depositRequiredVnd.toFixed(0),
+        credit_limit_vnd: agreement.creditLimitVnd.toFixed(0),
+        warehouse_allowance: String(agreement.plan.warehouseAllowance),
+        sales_order_allowance: String(agreement.plan.salesOrderAllowance),
+        contract_id: contractId,
+        claim_cap_vnd: agreement.claimCapVnd.toFixed(0),
+        storage_allowance_m3: agreement.plan.storageAllowanceM3.toString(),
+      };
+      const snapshot = {
+        agreementId: agreement.id,
+        versionRef: agreement.versionRef,
+        planVersionId: agreement.planVersionId,
+        serviceTariffVersionId: agreement.serviceTariffVersionId,
+        freightTariffVersionId: agreement.freightTariffVersionId,
+        templateHash: agreement.templateHash,
+        providerOwnerEmail: agreement.providerOwnerEmail,
+        compositionMode: agreement.compositionMode,
+        values,
+      };
+      await PrismaService.applyOrcaContext(tx, context);
+      await tx.sellerContract.create({
+        data: {
+          id: contractId,
+          tenantId,
+          contractKind: 'STANDARD',
+          agreementId: agreement.id,
+          agreementVersionRef: agreement.versionRef,
+          planVersionId: agreement.planVersionId,
+          serviceTariffVersionId: agreement.serviceTariffVersionId,
+          freightTariffVersionId: agreement.freightTariffVersionId,
+          status: 'DRAFT',
+          effectiveFrom: now,
+          depositRequiredVnd: agreement.depositRequiredVnd,
+          creditLimitVnd: agreement.creditLimitVnd,
+          claimCapVnd: agreement.claimCapVnd,
+        },
+      });
+      const request = await tx.contractSigningRequest.create({
+        data: {
+          tenantId,
+          contractId,
+          createdByUserId: actor.userId,
+          operationKey: input.operationKey,
+          snapshot,
+          snapshotHash: sha256(canonicalJson(snapshot)),
+          signerEmail: owner.email,
+          signerRole: agreement.signerRole,
+          providerEnvironment: this.signNow.environment(),
+          templateId: agreement.templateId,
+          acceptanceIp: requestIp && isIP(requestIp) ? requestIp : null,
+        },
+      });
+      await tx.tenant.update({
+        where: { id: tenantId },
+        data: {
+          currentContractId: contractId,
+          serviceVersion: { increment: 1 },
+        },
+      });
+      await tx.outboxEvent.createMany({
+        data: [
+          {
+            id: randomUUID(),
+            tenantId,
+            ownerScope: 'TENANT',
+            aggregateType: 'contract',
+            aggregateId: contractId,
+            type: 'commercial.signing_requested',
+            payload: {
+              version: '1.0',
+              requestId: request.id,
+              contractId,
+              tenantId,
+            },
+          },
+        ],
+      });
+      return this.signingView(request);
+    });
+  }
+
+  async signingStatus(actor: AuthPrincipal, id: string): Promise<SigningView> {
+    const row = await this.prisma.withOrcaActor(
+      orcaDatabaseContext(actor, 'contract.read'),
+      (tx) =>
+        tx.contractSigningRequest.findFirst({
+          where: {
+            id,
+            ...(actor.tenantId ? { tenantId: actor.tenantId } : {}),
+          },
+        }),
+    );
+    if (!row)
+      throw commercialError(
+        'SIGNING_REQUEST_NOT_FOUND',
+        'Signing request not found in the permitted seller scope.',
+        'NOT_FOUND',
+      );
+    return this.signingView(row);
+  }
+
+  async signingSession(
+    actor: AuthPrincipal,
+    id: string,
+  ): Promise<{ signingUrl: string; expiresInSeconds: number }> {
+    const tenantId = ownSeller(actor);
+    const context = orcaDatabaseContext(actor, 'contract.read', { tenantId });
+    const row = await this.prisma.withOrcaActor(context, (tx) =>
+      tx.contractSigningRequest.findFirst({
+        where: {
+          id,
+          tenantId,
+          createdByUserId: actor.userId,
+          status: 'IN_PROGRESS',
+        },
+      }),
+    );
+    if (
+      !row ||
+      !row.documentId ||
+      !row.inviteId ||
+      row.signerEmail !== actor.email ||
+      row.providerEnvironment !== this.signNow.environment()
+    )
+      throw commercialError(
+        'SIGNING_SESSION_UNAVAILABLE',
+        'This signing session is not ready or belongs to a different current signer.',
+      );
+    const signingUrl = await this.signNow.signingLink(
+      row.documentId,
+      row.inviteId,
+    );
+    const stillAllowed = await this.prisma.withOrcaActor(context, (tx) =>
+      tx.contractSigningRequest.findFirst({
+        where: {
+          id,
+          tenantId,
+          createdByUserId: actor.userId,
+          status: 'IN_PROGRESS',
+        },
+        select: { id: true },
+      }),
+    );
+    if (!stillAllowed)
+      throw commercialError(
+        'SIGNING_SESSION_UNAVAILABLE',
+        'The signing scope changed. Refresh this agreement.',
+      );
+    return { signingUrl, expiresInSeconds: 900 };
+  }
+
+  async evidence(
+    actor: AuthPrincipal,
+    id: string,
+    kind: 'signed' | 'history' | 'original',
+  ): Promise<{ downloadUrl: string; expiresInSeconds: number }> {
+    const row = await this.prisma.withOrcaActor(
+      orcaDatabaseContext(actor, 'contract.read'),
+      (tx) =>
+        tx.contractSigningRequest.findFirst({
+          where: {
+            id,
+            ...(kind === 'original' ? {} : { status: 'COMPLETED' }),
+            ...(actor.tenantId ? { tenantId: actor.tenantId } : {}),
+          },
+          select: {
+            signedPdfKey: true,
+            historyKey: true,
+            originalPdfKey: true,
+          },
+        }),
+    );
+    const key =
+      kind === 'original'
+        ? row?.originalPdfKey
+        : kind === 'signed'
+          ? row?.signedPdfKey
+          : row?.historyKey;
+    if (!key)
+      throw commercialError(
+        'SIGNING_EVIDENCE_NOT_FOUND',
+        'Verified signing evidence is not available in this scope.',
+        'NOT_FOUND',
+      );
+    return this.artifacts.download(key);
+  }
+
+  async contractEvidence(
+    actor: AuthPrincipal,
+    id: string,
+    targetTenantId?: string,
+  ): Promise<{ downloadUrl: string; expiresInSeconds: number }> {
+    const tenantId = actor.tenantId ?? targetTenantId;
+    if (!tenantId)
+      throw commercialError(
+        'SELLER_TARGET_REQUIRED',
+        'Choose an authorized seller.',
+        'VALIDATION',
+      );
+    const row = await this.prisma.withOrcaActor(
+      orcaDatabaseContext(actor, 'contract.read', { tenantId }),
+      (tx) =>
+        tx.sellerContract.findFirst({
+          where: { id, tenantId, status: { not: 'DRAFT' } },
+          select: { signedEvidenceKey: true },
+        }),
+    );
+    if (!row?.signedEvidenceKey)
+      throw commercialError(
+        'SIGNING_EVIDENCE_NOT_FOUND',
+        'The confirmed signed PDF is unavailable.',
+        'NOT_FOUND',
+      );
+    return this.artifacts.download(row.signedEvidenceKey);
+  }
+
+  async contracts(
+    actor: AuthPrincipal,
+    targetTenantId?: string,
+  ): Promise<{
+    contracts: ContractViewDto[];
+    signingRequests: SigningView[];
+    serviceStatus: string;
+    serviceVersion: number;
+    currentContractId: string | null;
+  }> {
+    const tenantId = actor.tenantId ?? targetTenantId;
+    if (!tenantId)
+      throw commercialError(
+        'SELLER_TARGET_REQUIRED',
+        'Choose an authorized seller resource.',
+        'VALIDATION',
+      );
+    return this.prisma.withOrcaActor(
+      orcaDatabaseContext(actor, 'contract.read', { tenantId }),
+      async (tx) => {
+        const tenant = await tx.tenant.findUnique({
+          where: { id: tenantId },
+          select: {
+            serviceStatus: true,
+            serviceVersion: true,
+            currentContractId: true,
+          },
+        });
+        if (!tenant)
+          throw commercialError(
+            'SELLER_NOT_FOUND',
+            'Seller not found.',
+            'NOT_FOUND',
+          );
+        const contracts = await tx.sellerContract.findMany({
+          where: { tenantId },
+          orderBy: { createdAt: 'desc' },
+          take: 50,
+        });
+        const signingRequests = await tx.contractSigningRequest.findMany({
+          where: { tenantId },
+          orderBy: { createdAt: 'desc' },
+          take: 50,
+        });
+        return {
+          contracts: contracts.map(contractView),
+          signingRequests: signingRequests.map((row) => this.signingView(row)),
+          serviceStatus: tenant.serviceStatus,
+          serviceVersion: tenant.serviceVersion,
+          currentContractId: tenant.currentContractId,
+        };
+      },
+    );
+  }
+
+  private signingView(row: {
+    id: string;
+    contractId: string;
+    status: string;
+    errorCode: string | null;
+    completedAt: Date | null;
+    signedPdfKey: string | null;
+    historyKey: string | null;
+  }): SigningView {
+    return {
+      id: row.id,
+      contractId: row.contractId,
+      status: row.status,
+      errorCode: row.errorCode,
+      completedAt: row.completedAt?.toISOString() ?? null,
+      hasEvidence: Boolean(row.signedPdfKey && row.historyKey),
+    };
+  }
+}

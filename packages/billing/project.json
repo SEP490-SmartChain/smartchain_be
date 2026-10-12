@@ -1,0 +1,23 @@
+{
+  "name": "billing",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/billing/src",
+  "projectType": "library",
+  "targets": {
+    "test": {
+      "parallelism": false,
+      "options": { "passWithNoTests": false }
+    },
+    "build": {
+      "executor": "@nx/js:tsc",
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "dist/packages/billing",
+        "main": "packages/billing/src/index.ts",
+        "tsConfig": "packages/billing/tsconfig.lib.json",
+        "assets": ["packages/billing/*.md"]
+      }
+    }
+  },
+  "tags": ["type:feature", "scope:billing"]
+}

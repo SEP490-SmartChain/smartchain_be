@@ -30,8 +30,8 @@ export class OrcaActionGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<AuthRequest>();
     const user = request.user;
     if (!user) throw unauthenticated();
-    const tenantId = request.params?.tenantId;
-    const warehouseId = request.params?.warehouseId;
+    const tenantId = request.params?.['tenantId'];
+    const warehouseId = request.params?.['warehouseId'];
     const resource = {
       ...(tenantId === undefined ? {} : { tenantId }),
       ...(warehouseId === undefined ? {} : { warehouseId }),

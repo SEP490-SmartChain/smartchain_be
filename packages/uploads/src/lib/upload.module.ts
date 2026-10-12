@@ -13,10 +13,29 @@ import {
 import { UploadRateLimiter } from './ports/upload-rate-limiter.port';
 import { UploadSigner } from './ports/upload-signer.port';
 import { UploadService } from './services/upload.service';
+import {
+  PRIVATE_ARTIFACT_S3,
+  PrivateArtifactStorage,
+} from './services/private-artifact-storage';
 
 @Module({
   imports: [ConfigModule],
   providers: [
+    PrivateArtifactStorage,
+    {
+      provide: PRIVATE_ARTIFACT_S3,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService): S3Client =>
+        new S3Client({
+          endpoint: config.getOrThrow<string>('S3_ENDPOINT'),
+          region: config.getOrThrow<string>('S3_REGION'),
+          forcePathStyle: config.get<boolean>('S3_FORCE_PATH_STYLE', true),
+          credentials: {
+            accessKeyId: config.getOrThrow<string>('S3_ACCESS_KEY'),
+            secretAccessKey: config.getOrThrow<string>('S3_SECRET_KEY'),
+          },
+        }),
+    },
     UploadService,
     {
       provide: S3_UPLOAD_CONFIG,
@@ -47,6 +66,6 @@ import { UploadService } from './services/upload.service';
     { provide: UploadSigner, useExisting: S3UploadSigner },
     { provide: UploadRateLimiter, useExisting: RedisUploadRateLimiter },
   ],
-  exports: [UploadService],
+  exports: [UploadService, PrivateArtifactStorage],
 })
 export class UploadModule {}
