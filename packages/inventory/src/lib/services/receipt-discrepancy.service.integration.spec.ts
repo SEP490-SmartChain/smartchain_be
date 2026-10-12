@@ -306,9 +306,14 @@ const enabled = Boolean(
     });
     it('waits for QC of every physical lot and preserves lot identity in the comparison', async () => {
       const f = await fixture(false, 7, [3, 4]);
+      // Count responses use stable record IDs, not the submitted lot order.
+      const acceptedLot = f.lots.find((lot) => lot.receivedQty === 3);
+      const quarantinedLot = f.lots.find((lot) => lot.receivedQty === 4);
+      if (!acceptedLot || !quarantinedLot)
+        throw new Error('The fixture must contain both physical lots');
       await inspections.propose(
         f.asnId,
-        f.lots[0]!.recordId,
+        acceptedLot.recordId,
         { ...input(), acceptedQty: 3 },
         context(staff, warehouseId, 'asn_qc.create'),
       );
@@ -324,7 +329,7 @@ const enabled = Boolean(
       ).rejects.toThrow();
       await inspections.propose(
         f.asnId,
-        f.lots[1]!.recordId,
+        quarantinedLot.recordId,
         {
           ...input(),
           expectedVersion: 3,
@@ -338,8 +343,8 @@ const enabled = Boolean(
       const complete = await discrepancies.get(f.asnId, read());
       expect(complete.ready).toBe(true);
       expect(complete.lines[0]?.exceptions[0]).toMatchObject({
-        receivingRecordId: f.lots[1]!.recordId,
-        lotCode: f.lots[1]!.lotCode,
+        receivingRecordId: quarantinedLot.recordId,
+        lotCode: quarantinedLot.lotCode,
         qty: 4,
         discrepancyType: 'OTHER',
         photoIds: [],
