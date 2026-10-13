@@ -41,6 +41,8 @@ if [ -f "$repo/packages/db/prisma/tests/orca-invariants.sql" ]; then
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-invariants.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/two-scope-rls.sql" >/tmp/orca-two-scope.log 2>&1 || { cat /tmp/orca-two-scope.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-two-scope.log
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/commercial-signing.sql" >/tmp/orca-commercial.log 2>&1 || { cat /tmp/orca-commercial.log; exit 1; }
+  sed -n '/NOTICE:  PASS:/p' /tmp/orca-commercial.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/shipping-and-provenance.sql" >/tmp/orca-shipping.log 2>&1 || { cat /tmp/orca-shipping.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-shipping.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/platform-staff-assignment.sql" >/tmp/orca-staff.log 2>&1 || { cat /tmp/orca-staff.log; exit 1; }

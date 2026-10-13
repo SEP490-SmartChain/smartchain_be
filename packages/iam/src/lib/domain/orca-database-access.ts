@@ -19,6 +19,16 @@ interface DatabaseActionGrant {
 const DATABASE_ACTION_GRANTS: Readonly<
   Partial<Record<OrcaDatabaseAction, DatabaseActionGrant>>
 > = {
+  // SS-990 / UC-08, UC-122/124/127. State-specific actions are narrowed by use cases.
+  'contract.read': { roles: ['SELLER_OWNER', 'ORCA_ADMIN', 'ORCA_ACCOUNTANT'] },
+  'contract.create': { roles: ['SELLER_OWNER', 'ORCA_ADMIN'] },
+  'contract.update': { roles: ['SELLER_OWNER', 'ORCA_ADMIN'] },
+  'tariff.read': { roles: ['SELLER_OWNER', 'ORCA_ADMIN', 'ORCA_ACCOUNTANT'] },
+  'tariff.create': { roles: ['ORCA_ADMIN'] },
+  'tariff.update': { roles: ['ORCA_ADMIN'] },
+  'finance.read': { roles: ['SELLER_OWNER', 'ORCA_ADMIN', 'ORCA_ACCOUNTANT'] },
+  'finance.create': { roles: ['ORCA_ACCOUNTANT'] },
+  'finance.update': { roles: ['ORCA_ACCOUNTANT'] },
   'catalog.read': { roles: ['SELLER_OWNER'] },
   'catalog.update': { roles: ['SELLER_OWNER'] },
   // UC-46 and UC-47 further narrow this union at their respective endpoints.

@@ -1,0 +1,89 @@
+# ORCA commercial onboarding (SS-990)
+
+`@smartchain/billing` owns immutable plans/agreements, contracts, signNow verification, initial invoices, verified bank receipts and lifecycle. Import only through `src/index.ts`. API/worker are composition roots; dependencies are shared, db, iam and uploads. Business baseline: UC-08–UC-13 and BR-59. See [implementation handoff](../../docs/SS-990-IMPLEMENTATION-STATUS.md).
+
+## Authorization
+
+| Operation                                                                                                   | Actor                                                         |
+| ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| Standard intent/session, custom inquiry, change/closure request                                             | Current TENANT Seller Owner                                   |
+| Plan/agreement publication, custom/evidence/confirmation, service control, closeout, UNKNOWN reconciliation | PLATFORM Admin                                                |
+| Contract/invoice read                                                                                       | Owner own seller; authorized Admin/Accountant seller resource |
+| Verified bank evidence/receipt                                                                              | PLATFORM Accountant                                           |
+| Verification/invoice/plan application                                                                       | SYSTEM exact seller/contract job                              |
+| Callback admission                                                                                          | SIGNNOW_WEBHOOK HMAC, private durable hint only               |
+
+Staff and warehouse roles do not receive financial fields. Identity determines tenant context. Platform path IDs are authorized resource filters. RLS plus response allowlists apply. Transaction-local DB context is closed before provider/storage calls. CAS leases prevent stale workers.
+
+## API
+
+Prefix `/api/v1/commercial`, standard JSON envelopes; explicit DTOs in Swagger.
+
+- `GET plans`, `GET published-terms`, `POST plan-versions`, `POST agreements`.
+- `GET agreements/:id/preview`, `GET contracts`, `GET tenants/:tenantId/contracts`.
+- `POST signing-requests`: stable operation UUID, agreement ID/version.
+- `GET signing-requests/:id`, `POST signing-requests/:id/session`.
+- `GET signing-requests/:id/original-pdf`, `signed-pdf`, `history`.
+- `POST tenants/:tenantId/signing-requests/:requestId/reconcile`: UNKNOWN only.
+- `POST custom-inquiries`, `GET tenants/:tenantId/custom-inquiries`.
+- `POST tenants/:tenantId/custom-contracts`, `POST tenants/:tenantId/contracts/:id/signed-evidence`, `confirm`.
+- `GET invoices`, `GET financial-sellers`, `GET tenants/:tenantId/invoices`.
+- `POST tenants/:tenantId/invoices/:id/bank-evidence`, `bank-receipts`.
+- `GET quotas`, `GET tenants/:tenantId/quotas`, `POST plan-changes`, `POST tenants/:tenantId/plan-changes/:id/schedule`.
+- `POST closure-requests`, `POST tenants/:tenantId/service-status`, `POST tenants/:tenantId/finalize-closure`.
+- `POST signnow/events`: Base64 HMAC-SHA256 `X-SignNow-Signature` over raw bytes.
+
+PDF multipart uploads ≤20 MB. Mutable commands use version/reason as defined. Private links are short-lived/no-store; never log/persist signing URLs.
+
+## Configuration / migration
+
+API and worker need the same provider and private storage. No signNow secret in VITE config.
+
+- `SIGNNOW_API_BASE_URL`: approved eval/production origin.
+- `SIGNNOW_ACCESS_TOKEN`: server credential; empty disables signing.
+- `SIGNNOW_TEMPLATE_ID`: one-signer normal document template member.
+- `SIGNNOW_TIMEOUT_MS`: bounded timeout, default 15 seconds.
+- `SIGNNOW_WEBHOOK_SECRET`: separate callback shared secret.
+- `AUTH_WEB_ORIGIN`: ORCA signing return origin.
+- `S3_ENDPOINT`, `S3_PRESIGN_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, credentials, `S3_FORCE_PATH_STYLE`: private artifacts/browser downloads.
+- `BANK_MERCHANT_REF`: configured verified-bank merchant reference.
+- API normal app role; worker `WORKER_DATABASE_URL` scoped worker role. No superuser/BYPASSRLS request path.
+
+Use `.env.example`, never commit real credentials. The additive SS-990 migration was tested only on disposable PostgreSQL. Apply to project environments through reviewed deployment/cutover; do not fabricate accepted legacy contracts.
+
+## Uncertainty and money
+
+Persist COPY/INVITE attempts before network calls. Lost responses become UNKNOWN, not blind duplicate creates. Admin candidate reconciliation requires worker proof of origin/name/owner, frozen terms and exact signer/role. Only fulfilled provider invitation, matching signer history, private PDF/audit and fresh Owner authority accept a standard contract. Original PDF bytes identify templates; prepared/audited downloads have separate evidence hashes.
+
+Verified bank references have cross-provider replay protection. Receipt/allocations/ledger/activation are atomic. Fee and deposit allocate independently; excess is recorded for future settlement. Payment never clears Admin suspension. Callback/ReturnUrl/unverified input cannot post money. No unrestricted wallet or automatic refund.
+
+## Low-memory tests
+
+```powershell
+$env:NX_DAEMON='false'
+$env:NX_ISOLATE_PLUGINS='false'
+$env:NODE_OPTIONS='--max-old-space-size=768'
+$env:ORCA_LOW_MEMORY='1'
+npm.cmd exec -- nx run billing:test
+npm.cmd exec -- nx run billing:build
+```
+
+API tests may need 1024 MB. Set `CHECK_LOCAL_PARALLEL=1` for serial `npm.cmd run check:local`; all normal checks remain required. Windows needs Git Bash on PATH. Follow `packages/db/README.md` for disposable SQL tests; never use a project/production DB.
+
+## Reviewed templates and standard-plan publication
+
+Only BASIC and STANDARD may publish standard signNow agreements. ENTERPRISE follows the negotiated custom-contract workflow with separately signed PDF evidence and Admin confirmation.
+
+The user confirmed Basic at 7,000,000 VND/month for the demo on 2026-10-13. New Basic versions use that fee with 1 warehouse / 500 orders; existing versions and contracts retain their original amounts. Standard remains 12,000,000 VND / 3 warehouses / 1,500 orders. Monthly fees, deposits and service debt limits are different quantities.
+
+`BUSINESS_PROFILE_V1` adds ten named fields to the eleven commercial fields: declared address, registration number, representative name/title, authority basis, phone, authenticated Owner email, preparation date and both tariff version references. The nested business profile is required only for this explicit template version. Validate it, freeze its allowlisted values in the hashed snapshot and reject changed-profile retries with the same operation UUID. It never supplies tenant, authenticated email, price, role or bank authority. Existing template modes and intents retain their original mapping.
+
+Every new Owner reads the same published catalog; a personal contract is created only when that Owner chooses and confirms preparation. The portal hides plan choices as soon as the account has a current contract. Contract summaries read the fee from that contract's immutable plan version rather than the latest catalog. The rev3 completed demo template has 28 native Word pages plus two electronic confirmation pages, 21 locked text fields and one required Owner signature. No bracket blanks, unchecked options or repeated paper signature boxes remain in its common terms. The sample PDF is read-only; party information is entered in ORCA before preparing the signable copy. The provider/company identity, operational SLA targets and payments remain explicitly simulated, with no real transfers or mail invitations.
+
+New templates default to `EXISTING_FIELDS`. Review all pages and configure one Seller Owner role, at least one required signature, and exactly the eleven `COMMERCIAL_TEMPLATE_FIELDS` text fields. Each field needs a unique provider ID/name, the reviewed role, a valid integer page and finite positive size. All text values are overwritten from the immutable server snapshot and locked before inviting the Owner. Extra text, missing signatures, foreign roles and mismatched signing-history field IDs fail verification.
+
+The rev2 draft reviewed on 2026-10-13 has 30 signNow pages: the 29-page master plus a commercial snapshot page. It is marked DRAFT TEST ONLY while provider identity, complete legal/commercial choices and annexes remain unfilled. Do not publish this draft to real customers. Publish a completed, reviewed template as a new agreement version with an explicit template ID; preserve previously published originals, accepted contracts and evidence. `ORCA_REFERENCE_16_V1` remains available only for its pinned original hash and geometry.
+
+Expanded billing suites can need 2048 MB for TypeScript/Jest in a serial worker. An OOM is not a passing test and does not justify reducing assertions or skipping suites.
+
+New signing intents pin `pdfTextSnapshot: true` inside the hashed snapshot. The adapter writes the same frozen values as sender text elements so collapsed pre-sign downloads contain the commercial data; verification requires those rendered values to match the locked recipient fields before invitation, reconciliation and acceptance. Legacy intents without the flag retain their previous verification contract. A successful PUT replay returns without appending duplicate elements; conflicting or partial rendered data stops for reconciliation. Never turn a draft into a real agreement by merely removing its test label.

@@ -50,6 +50,20 @@ function principalFor(
 }
 
 describe('authz catalog', () => {
+  it('denies financial contract read to Seller Staff and custom approval to Accountant under UC-08', () => {
+    expect(decide(principalFor('SELLER_STAFF'), 'contract.read').allowed).toBe(
+      false,
+    );
+    expect(
+      decide(principalFor('ORCA_ACCOUNTANT'), 'contract.approve').allowed,
+    ).toBe(false);
+    expect(decide(principalFor('SELLER_OWNER'), 'contract.read').allowed).toBe(
+      true,
+    );
+    expect(decide(principalFor('ORCA_ADMIN'), 'contract.approve').allowed).toBe(
+      true,
+    );
+  });
   it('partitions AUTH_ROLES into disjoint PLATFORM and TENANT role sets', () => {
     expect([...PLATFORM_ROLES, ...TENANT_ROLES].sort()).toEqual(
       [...AUTH_ROLES].sort(),

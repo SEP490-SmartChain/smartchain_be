@@ -28,6 +28,16 @@ export default [
           enforceBuildableLibDependency: true,
           allow: ['^.*/eslint(\\.base)?\\.config\\.[cm]?[jt]s$'],
           depConstraints: [
+            // SS-990 commercial contracts and onboarding finance.
+            {
+              sourceTag: 'scope:billing',
+              onlyDependOnLibsWithTags: [
+                'scope:shared',
+                'scope:db',
+                'scope:iam',
+                'scope:uploads',
+              ],
+            },
             // --- Tầng ứng dụng: được ghép mọi lib, nhưng app không import app ---
             {
               sourceTag: 'type:app',

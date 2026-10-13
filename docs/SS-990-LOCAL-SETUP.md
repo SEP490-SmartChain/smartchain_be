@@ -1,0 +1,111 @@
+# Chạy SS-990 trên máy của thành viên trong team
+
+Cả BE và FE dùng nhánh `SS-990-plans-contract-signnow`. Node.js 22, dependencies của từng repo và Git Bash cho hook BE phải có trên máy. Cấu hình mẫu không chứa token thật; người chạy cần lấy credential được cấp quyền qua kênh riêng của team.
+
+## 1. Lấy code và tạo cấu hình local
+
+Trong **từng repo**, giữ lại thay đổi đang làm rồi chạy:
+
+```powershell
+git fetch origin
+git switch SS-990-plans-contract-signnow
+git pull --ff-only origin SS-990-plans-contract-signnow
+npm.cmd ci
+Copy-Item .env.example .env
+```
+
+Chỉ copy khi chưa có `.env`; nếu đã có, bổ sung các biến cần thiết thay vì ghi đè cấu hình của thành viên đó.
+
+BE mặc định `PORT=3000`, `AUTH_WEB_ORIGIN=http://localhost:2324`. FE mặc định `VITE_PORT=2324`, `VITE_API_TARGET=http://localhost:3000`, `VITE_API_URL=/api`. Dùng `localhost` nhất quán khi đăng nhập và ký để cookie giữ cùng host.
+
+Các biến BE cần điền/đối chiếu:
+
+| Biến                                                                                                                    | Cách điền                                                                                                   |
+| ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                                                                                          | Database **local/test** của thành viên, role ứng dụng có RLS; không dùng superuser cho API                  |
+| `WORKER_DATABASE_URL`                                                                                                   | Cùng database, role `orca_worker_app` có LOGIN và mật khẩu local; không BYPASSRLS                           |
+| `DIRECT_DATABASE_URL`                                                                                                   | Role owner dùng cho bước thiết lập database local/test, không dùng trong request                            |
+| `REDIS_URL`, `MONGO_URL`                                                                                                | Dịch vụ local/test đang chạy                                                                                |
+| `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `PASSWORD_RESET_SECRET`                                                      | Secret riêng theo hướng dẫn trong `.env.example`                                                            |
+| `SIGNNOW_API_BASE_URL`                                                                                                  | `https://api.signnow.com` cho mẫu demo hiện tại; eval phải dùng endpoint và template thuộc eval             |
+| `SIGNNOW_ACCESS_TOKEN`                                                                                                  | Token được phép truy cập template; điền **chỉ trong `.env` BE**                                             |
+| `SIGNNOW_TEMPLATE_ID`                                                                                                   | Mẫu rev3 demo trong file ví dụ, hoặc ID mẫu đã review mà tài khoản được phép truy cập                       |
+| `SIGNNOW_TIMEOUT_MS`                                                                                                    | `15000`                                                                                                     |
+| `SIGNNOW_WEBHOOK_SECRET`                                                                                                | Secret của event subscription nếu cấu hình callback; localhost vẫn có worker polling                        |
+| `S3_ENDPOINT`, `S3_PRESIGN_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_FORCE_PATH_STYLE` | Cùng private storage cho API/worker; endpoint presign phải truy cập được từ trình duyệt, CORS cho origin FE |
+| `BANK_MERCHANT_REF`                                                                                                     | Reference tài khoản nhận tiền của môi trường test, cần khi kiểm tra ghi nhận thanh toán                     |
+
+API và worker dùng cùng provider origin, private storage và môi trường database. FE không có biến token signNow. Token/API key được gửi trong ví dụ C# không đưa vào Git.
+
+## 2. Database và dữ liệu ban đầu
+
+Pull code và copy env **không** tự tạo tài khoản hay gói đã công bố. Dùng database local/test có migration và bootstrap RLS đúng với nhánh; xem [hướng dẫn DB](../packages/db/README.md) và [bàn giao DB](ORCA-DB-IMPLEMENTATION-HANDOFF.md). Không chạy migration lên database dự án/production để thử chức năng này.
+
+Sau khi database local/test đã được chuẩn bị:
+
+```powershell
+npm.cmd run db:generate
+```
+
+Khi chuyển từ nhánh khác sang SS-990, generate lại Prisma Client rồi khởi động lại API/worker. Client còn theo schema nhánh cũ có thể làm API báo lỗi thiếu model hoặc relation dù database test đã đúng; không chạy thêm migration để chữa lỗi client này.
+
+Để Seller thấy gói chọn được, môi trường phải có:
+
+1. Admin, Seller Owner đã xác minh email, cùng role/grant đúng scope. Seller Owner test cần chưa có hợp đồng hiện hành.
+2. Plan version Basic và Standard, service tariff và freight tariff ở trạng thái PUBLISHED. Basic demo hiện tại 7 triệu/tháng, 1 kho, 500 đơn; Standard 12 triệu/tháng, 3 kho, 1.500 đơn. Hợp đồng cũ giữ phí đã chốt.
+3. Admin công bố agreement cho từng plan qua màn hình Plans hoặc Swagger `/docs`: chọn đúng hai tariff version, template ID, role `Role 1` và mode `BUSINESS_PROFILE_V1` cho mẫu rev3. Deposit, credit limit và claim cap cần theo điều khoản đã chốt; không dùng ID bản ghi từ máy khác.
+
+Mẫu rev3 demo có 30 trang, 21 trường text và một chữ ký Seller Owner. Mẫu thuộc tài khoản provider; quyền truy cập mẫu phải khớp token. Đổi template ID trong env chỉ đổi giá trị fallback khi **công bố agreement mới**; không ghi đè template của hợp đồng đã chuẩn bị/ký.
+
+## 3. Chạy nhẹ RAM
+
+Trong BE, build tuần tự một lần:
+
+```powershell
+$env:NX_DAEMON='false'
+$env:NX_ISOLATE_PLUGINS='false'
+$env:NX_TUI='false'
+$env:CI='true'
+$env:NODE_OPTIONS='--max-old-space-size=1536'
+npm.cmd exec -- nx run api:build
+npm.cmd exec -- nx run worker:build
+```
+
+Mở hai terminal BE, mỗi terminal chạy một tiến trình:
+
+```powershell
+node --max-old-space-size=512 --env-file=.env dist/apps/api/main.cjs
+```
+
+```powershell
+node --max-old-space-size=512 --env-file=.env dist/apps/worker/main.cjs
+```
+
+Trong FE:
+
+```powershell
+$env:NODE_OPTIONS='--max-old-space-size=384'
+npm.cmd run dev
+```
+
+FE mặc định [http://localhost:2324](http://localhost:2324), API mặc định [http://localhost:3000/api](http://localhost:3000/api). Build lại BE sau khi sửa source; các lệnh chạy bundle phía trên không bật watcher.
+
+Instance trên máy đang demo dùng FE **2326**, API **3006** và database `ss990_test` trên **5435**. Các port này không bắt buộc cho máy khác. Nếu đổi port, đổi `AUTH_WEB_ORIGIN`, FE API target và storage CORS cùng nhau. Proxy PDF test ở 9002 trên máy demo không phải dịch vụ được pull từ Git; máy khác dùng endpoint storage của mình với CORS phù hợp.
+
+## 4. Kiểm tra ký
+
+Đăng nhập Seller Owner → Cài đặt → Hợp đồng điện tử → chọn gói → điền thông tin bên ký → xem mẫu → xác nhận chuẩn bị → mở signNow và tự hoàn tất chữ ký.
+
+Giữ API và worker chạy. ORCA xác minh kết quả provider, lưu evidence rồi tạo hóa đơn onboarding một lần. Refresh sau khi worker xử lý; polling dự phòng cho lời mời pending khoảng hai phút. Ký thành công chưa tự kích hoạt dịch vụ: cần ghi nhận đủ phí tháng đầu và cọc qua luồng Accountant với evidence test hợp lệ. Không chỉnh trực tiếp trạng thái SIGNED/PAID/ACTIVE để giả kết quả.
+
+Trên HTTP/localhost/IP, dùng nút mở cửa sổ ký riêng rồi quay về ORCA. Browser có thể chặn signNow chuyển từ trang public về localhost trong iframe; không tắt bảo vệ trình duyệt để khắc phục. Worker vẫn là nguồn xác nhận kết quả, trang redirect không ghi acceptance hay tiền.
+
+| Dấu hiệu                                        | Kiểm tra                                                                                                   |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Không có gói chọn được                          | Plan/tariff/agreement đã publish chưa; tài khoản có hợp đồng hiện hành không                               |
+| signNow chưa cấu hình / không truy cập được mẫu | Token BE, provider origin, quyền vào template, template ID và mode                                         |
+| PDF không tải hoặc CORS                         | S3 endpoint presign, bucket private và origin FE được phép                                                 |
+| Ký xong vẫn pending                             | Worker còn chạy, `WORKER_DATABASE_URL` đúng role/database, chờ lượt polling; không tạo intent mới tùy tiện |
+| Hóa đơn chưa có                                 | Chờ acceptance/evidence được worker xác minh; xem error code an toàn                                       |
+
+Giới hạn và bằng chứng hiện có ở [SS-990 implementation](SS-990-IMPLEMENTATION-STATUS.md) và [rev3 verification](ORCA-CONTRACT-REV2-VERIFICATION.md). File mẫu demo không thay thế hợp đồng được phê duyệt để dùng với khách hàng thật.

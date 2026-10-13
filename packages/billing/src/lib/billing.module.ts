@@ -1,0 +1,50 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+
+import { DbModule } from '@smartchain/db';
+import { IamModule } from '@smartchain/iam';
+import { UploadModule } from '@smartchain/uploads';
+
+import { SignNowAdapter } from './adapters/signnow.adapter';
+import { SignNowHttpClient } from './adapters/signnow-http.client';
+import { SignNowPort } from './ports/signnow.port';
+import { OnboardingInvoiceService } from './services/onboarding-invoice.service';
+import { PlanCatalogService } from './services/plan-catalog.service';
+import { SellerContractService } from './services/seller-contract.service';
+import { BankReceiptService } from './services/bank-receipt.service';
+import { CustomContractService } from './services/custom-contract.service';
+import { CommercialLifecycleService } from './services/commercial-lifecycle.service';
+import { CommercialUsageService } from './services/commercial-usage.service';
+import { SigningReconciliationService } from './services/signing-reconciliation.service';
+import { SignNowWebhookService } from './services/signnow-webhook.service';
+
+@Module({
+  imports: [ConfigModule, DbModule, IamModule, UploadModule],
+  providers: [
+    SignNowHttpClient,
+    SignNowAdapter,
+    { provide: SignNowPort, useExisting: SignNowAdapter },
+    PlanCatalogService,
+    SellerContractService,
+    OnboardingInvoiceService,
+    BankReceiptService,
+    CustomContractService,
+    CommercialLifecycleService,
+    CommercialUsageService,
+    SignNowWebhookService,
+    SigningReconciliationService,
+  ],
+  exports: [
+    PlanCatalogService,
+    SellerContractService,
+    OnboardingInvoiceService,
+    SignNowPort,
+    BankReceiptService,
+    CustomContractService,
+    CommercialLifecycleService,
+    CommercialUsageService,
+    SignNowWebhookService,
+    SigningReconciliationService,
+  ],
+})
+export class BillingModule {}
