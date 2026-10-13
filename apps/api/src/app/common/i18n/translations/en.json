@@ -194,6 +194,8 @@
     "reviewInvalid": "Select the complete receipt evidence and explain the Manager decision.",
     "reviewConflict": "Receipt evidence changed or cannot be approved. Reload and check count, QC and discrepancies.",
     "stockInvalid": "Select valid distinct receiving and quarantine bins and the current receipt revision.",
-    "stockConflict": "Reload the reviewed receipt and check bin type, capacity and ownership. Preserve the operation when retrying an uncertain result."
+    "stockConflict": "Reload the reviewed receipt and check bin type, capacity and ownership. Preserve the operation when retrying an uncertain result.",
+    "relocationConflict": "Relocation data or physical stock changed. Reload; preserve the same operation if its result is uncertain.",
+    "putawayConflict": "The putaway task, scans or physical goods changed. Reload; preserve an uncertain operation."
   }
 }

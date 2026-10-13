@@ -44,3 +44,9 @@ export {
   PutawayConfirmationDto,
   PutawayQueryDto,
 } from './lib/dto/putaway-confirmation.dto';
+
+export { BinRelocationService } from './lib/services/bin-relocation.service';
+export {
+  BinRelocationDto,
+  RelocationBinQueryDto,
+} from './lib/dto/bin-relocation.dto';

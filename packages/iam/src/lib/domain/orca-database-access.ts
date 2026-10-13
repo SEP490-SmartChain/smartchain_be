@@ -89,6 +89,10 @@ const DATABASE_ACTION_GRANTS: Readonly<
     roles: ['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'],
     requiresWarehouse: true,
   },
+  'putaway.create': {
+    roles: ['WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'],
+    requiresWarehouse: true,
+  },
   'putaway.update': {
     roles: ['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'],
     requiresWarehouse: true,

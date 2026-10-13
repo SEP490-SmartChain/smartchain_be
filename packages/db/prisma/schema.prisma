@@ -741,6 +741,7 @@ model User {
 }
 
 model PlatformUser {
+  relocations RelocationProof[] @relation("RelocationActor")
   putawayActions PutawayAction[] @relation("PutawayActionActor")
   assignedPutawayActions PutawayAction[] @relation("PutawayActionAssignee")
   receiptReviews                   ReceiptReview[]      @relation("ReceiptReviewer")
@@ -1444,6 +1445,7 @@ model WarehouseCarrierCredential {
 }
 
 model InventoryStock {
+  relocations RelocationProof[] @relation("RelocationSource")
   id           String    @id @default(uuid()) @db.Uuid
   tenantId     String    @map("tenant_id") @db.Uuid
   warehouseId  String    @map("warehouse_id") @db.Uuid
@@ -2515,6 +2517,7 @@ model WarehouseZone {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model BinLocation {
+  relocations RelocationProof[] @relation("RelocationDestination")
   id                            String                 @id @default(uuid()) @db.Uuid
   warehouseId                   String                 @map("warehouse_id") @db.Uuid
   zoneId                        String                 @map("zone_id") @db.Uuid
@@ -3803,4 +3806,32 @@ model PutawayAction {
   @@unique([taskId, expectedVersion])
   @@index([warehouseId, taskId])
   @@map("putaway_actions")
+}
+
+/// UC-44 immutable physical relocation scan proof, linked to paired P3 ledger by SQL constraint.
+model RelocationProof {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  warehouseId     String   @map("warehouse_id") @db.Uuid
+  sourceStockId   String   @map("source_stock_id") @db.Uuid
+  toBinId         String   @map("to_bin_id") @db.Uuid
+  actorId         String   @map("actor_id") @db.Uuid
+  expectedVersion Int      @map("expected_version")
+  operationKey    String   @map("operation_key")
+  requestHash     String   @map("request_hash")
+  fromBinScan     String   @map("from_bin_scan")
+  toBinScan       String   @map("to_bin_scan")
+  skuScan         String   @map("sku_scan")
+  lotScan         String   @map("lot_scan")
+  qty             Int
+  reason          String
+  stockState      StockState @map("stock_state")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  source          InventoryStock @relation("RelocationSource",fields:[tenantId,sourceStockId,warehouseId],references:[tenantId,id,warehouseId],onDelete:Restrict,onUpdate:Restrict)
+  destination     BinLocation @relation("RelocationDestination",fields:[toBinId,warehouseId],references:[id,warehouseId],onDelete:Restrict,onUpdate:Restrict)
+  actor           PlatformUser @relation("RelocationActor",fields:[actorId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@unique([tenantId,operationKey])
+  @@unique([sourceStockId,expectedVersion])
+  @@index([warehouseId,sourceStockId])
+  @@map("relocation_proofs")
 }

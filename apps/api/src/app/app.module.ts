@@ -49,6 +49,7 @@ import { UploadsController } from './uploads/uploads.controller';
 import { WarehouseAsnsController } from './inbound/warehouse-asns.controller';
 import { ReceiptDiscrepancyController } from './inbound/receipt-discrepancy.controller';
 import { ReceiptReviewController } from './inbound/receipt-review.controller';
+import { BinRelocationController } from './inbound/bin-relocation.controller';
 import { PutawayController } from './inbound/putaway.controller';
 import { ReceiptStockController } from './inbound/receipt-stock.controller';
 import { ReceiptInspectionController } from './inbound/receipt-inspection.controller';
@@ -131,6 +132,7 @@ import { createLoggerParams } from './config/logger.config';
     ReceiptReviewController,
     ReceiptStockController,
     PutawayController,
+    BinRelocationController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },

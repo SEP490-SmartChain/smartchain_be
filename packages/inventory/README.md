@@ -100,3 +100,6 @@ Staff confirmation remains a separate physical command.
 
 Assigned inbound task confirmation and its RLS/scan/ledger contract are documented
 in [PUTAWAY-CONFIRMATION.md](PUTAWAY-CONFIRMATION.md) (SS-1078 / FU-22 / UC-42/43).
+
+Same-warehouse scanned relocation of unreserved SELLABLE or QUARANTINE stock is
+documented in [BIN-RELOCATION.md](BIN-RELOCATION.md) (SS-1078 / FU-22 / UC-44).

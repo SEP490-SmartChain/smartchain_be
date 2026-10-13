@@ -8,9 +8,12 @@ import { AsnArrivalService } from './asn-arrival.service';
 import { ReceiptCountService } from './receipt-count.service';
 import { ReceiptInspectionService } from './receipt-inspection.service';
 import { ReceiptReviewService } from './receipt-review.service';
+import { ReceiptDiscrepancyService } from './receipt-discrepancy.service';
 import { ReceiptStockService } from './receipt-stock.service';
 import { PrismaInventoryFacade } from './prisma-inventory-facade';
 import { PutawayPlanningService } from './putaway-planning.service';
+import { BinRelocationService } from './bin-relocation.service';
+import { relocationCommand } from '../domain/bin-relocation';
 import { PutawayConfirmationService } from './putaway-confirmation.service';
 import { putawayCommand } from '../domain/putaway-confirmation';
 
@@ -69,6 +72,10 @@ const enabled = Boolean(
           ownershipScope: 'PLATFORM',
           status: 'ACTIVE',
           dailyCapacity: 1000,
+          // Reservation fixtures use the database clock, independent of the
+          // injected receipt clock and the time this suite is executed.
+          operatingStartMinute: 0,
+          operatingEndMinute: 1440,
         },
       });
       await principals.assignWarehouse(staff, id);
@@ -103,6 +110,7 @@ const enabled = Boolean(
       qty = 7,
       ready = true,
       sellerId?: string,
+      quarantineQty = 0,
     ) {
       const tenantId = sellerId ?? randomUUID();
       if (!sellerId)
@@ -181,15 +189,28 @@ const enabled = Boolean(
         {
           operationKey: randomUUID(),
           expectedVersion: 2,
-          acceptedQty: qty,
-          quarantinedQty: 0,
+          acceptedQty: qty - quarantineQty,
+          quarantinedQty: quarantineQty,
           rejectedQty: 0,
-          reasonCode: 'NONE',
-          reason: '',
+          reasonCode: quarantineQty ? 'OTHER' : 'NONE',
+          reason: quarantineQty ? 'Quality exception requiring quarantine' : '',
           photoIds: [],
         },
         context(w.id, 'asn_qc.create'),
       );
+      if (quarantineQty)
+        await new ReceiptDiscrepancyService(app, clock).report(
+          asn.id,
+          {
+            operationKey: randomUUID(),
+            expectedVersion: 3,
+            inboundLineId: line.id,
+            receivingRecordId: recordId,
+            discrepancyType: 'OTHER',
+            reason: 'Physical quality exception verified',
+          },
+          context(w.id, 'asn_discrepancy.create'),
+        );
       const review = new ReceiptReviewService(app, clock),
         state = await review.get(
           asn.id,
@@ -226,6 +247,29 @@ const enabled = Boolean(
           isActive: true,
         },
       });
+      let quarantineBinId: string | undefined;
+      if (quarantineQty) {
+        const zone = await owner.warehouseZone.create({
+          data: {
+            warehouseId: w.id,
+            code: randomUUID(),
+            zoneType: 'QUARANTINE',
+            isActive: true,
+          },
+        });
+        const q = await owner.binLocation.create({
+          data: {
+            warehouseId: w.id,
+            zoneId: zone.id,
+            code: randomUUID(),
+            barcode: randomUUID(),
+            maxWeightG: 1000000n,
+            maxVolumeM3: '10',
+            isActive: true,
+          },
+        });
+        quarantineBinId = q.id;
+      }
       const stock = new ReceiptStockService(
           app,
           new PrismaInventoryFacade(app, clock),
@@ -237,7 +281,10 @@ const enabled = Boolean(
         {
           operationKey: randomUUID(),
           expectedVersion: current.receiptVersion,
-          binId: bin.id,
+          binId: quarantineQty === qty ? (quarantineBinId ?? bin.id) : bin.id,
+          ...(quarantineBinId && quarantineQty < qty
+            ? { quarantineBinId }
+            : {}),
         },
         context(w.id, 'inventory.update'),
       );
@@ -780,6 +827,488 @@ const enabled = Boolean(
           where: { warehouseId: f.w.id, type: 'PUTAWAY' },
         }),
       ).toBe(4);
+    });
+
+    const relocation = () =>
+      new BinRelocationService(app, new PrismaInventoryFacade(app, clock));
+    async function relocationFixture() {
+      const f = await taskFixture([1000, 1000]);
+      await claim(f);
+      await service().confirm(
+        f.task.id,
+        f.input,
+        context(f.w.id, 'inventory.update'),
+      );
+      const source = await owner.inventoryStock.findFirstOrThrow({
+          where: { warehouseId: f.w.id, stockState: 'SELLABLE' },
+        }),
+        target = f.w.bins.find((b) => b.id !== source.binId);
+      if (!target) throw new Error('Different storage target required');
+      const input = {
+        ...f.input,
+        operationKey: randomUUID(),
+        expectedVersion: source.version,
+        fromBinScan: f.input.toBinScan,
+        toBinId: target.id,
+        toBinScan: target.code,
+        qty: 3,
+        reason: 'Move goods to another storage position',
+      };
+      return { f, source, target, input };
+    }
+    it.each(['staff', 'manager'])(
+      'UC-44 %s relocates the same Seller/lot/state with paired movements',
+      async (role) => {
+        const f = await relocationFixture(),
+          actor = role === 'staff' ? staff : manager;
+        const result = await relocation().relocate(
+          f.source.id,
+          f.input,
+          context(f.f.w.id, 'putaway.create', actor),
+        );
+        expect(result).toMatchObject({
+          sourceStockId: f.source.id,
+          toBinId: f.target.id,
+          qty: 3,
+          stockState: 'SELLABLE',
+          sourceVersion: f.source.version + 1,
+        });
+        const rows = await owner.inventoryTransaction.findMany({
+          where: { refId: f.source.id, type: 'RELOCATE' },
+          orderBy: { onHandDelta: 'asc' },
+        });
+        expect(rows.map((x) => x.onHandDelta)).toEqual([-3, 3]);
+        expect(
+          rows.every(
+            (x) =>
+              x.actorPlatformUserId === actor &&
+              x.tenantId === f.source.tenantId &&
+              x.lotId === f.source.lotId,
+          ),
+        ).toBe(true);
+        const positions = await relocation().positions(
+          context(f.f.w.id, 'putaway.read', actor),
+        );
+        expect(positions.items.map((x) => x.availableQty).sort()).toEqual([
+          3, 4,
+        ]);
+        expect(
+          positions.items.every(
+            (x) =>
+              !('tenantId' in x) &&
+              !('declaredValue' in x) &&
+              !('reservedQty' in x),
+          ),
+        ).toBe(true);
+      },
+    );
+    it('UC-44 exact lost committed result replays; changed intent or new stale operation does not move twice', async () => {
+      const f = await relocationFixture(),
+        ctx = context(f.f.w.id, 'putaway.create');
+      const result = await relocation().relocate(f.source.id, f.input, ctx);
+      expect(await relocation().relocate(f.source.id, f.input, ctx)).toEqual(
+        result,
+      );
+      for (const changes of [
+        { qty: 2 },
+        { reason: 'Changed reason' },
+        { operationKey: randomUUID() },
+      ])
+        await expect(
+          relocation().relocate(f.source.id, { ...f.input, ...changes }, ctx),
+        ).rejects.toMatchObject({ code: 'INBOUND.RELOCATION_CONFLICT' });
+      expect(
+        await owner.relocationProof.count({
+          where: { sourceStockId: f.source.id },
+        }),
+      ).toBe(1);
+      expect(
+        await owner.inventoryTransaction.count({
+          where: { refId: f.source.id, type: 'RELOCATE' },
+        }),
+      ).toBe(2);
+    });
+    it.each(['fromBinScan', 'toBinScan', 'skuScan', 'lotScan'] as const)(
+      'UC-44 incorrect %s rolls back proof/stock/ledger',
+      async (field) => {
+        const f = await relocationFixture();
+        await expect(
+          relocation().relocate(
+            f.source.id,
+            { ...f.input, [field]: 'WRONG' },
+            context(f.f.w.id, 'putaway.create'),
+          ),
+        ).rejects.toMatchObject({ code: 'INBOUND.RELOCATION_CONFLICT' });
+        expect(
+          await owner.relocationProof.count({
+            where: { sourceStockId: f.source.id },
+          }),
+        ).toBe(0);
+        expect(
+          (
+            await owner.inventoryStock.findUniqueOrThrow({
+              where: { id: f.source.id },
+            })
+          ).onHandQty,
+        ).toBe(7);
+      },
+    );
+    it('UC-44 excessive/reserved source quantity is refused', async () => {
+      const f = await relocationFixture();
+      await expect(
+        relocation().relocate(
+          f.source.id,
+          { ...f.input, qty: 8 },
+          context(f.f.w.id, 'putaway.create'),
+        ),
+      ).rejects.toMatchObject({ code: 'INBOUND.RELOCATION_CONFLICT' });
+      await owner.inventoryStock.update({
+        where: { id: f.source.id },
+        data: { reservedQty: 5 },
+      });
+      await expect(
+        relocation().relocate(
+          f.source.id,
+          f.input,
+          context(f.f.w.id, 'putaway.create'),
+        ),
+      ).rejects.toMatchObject({ code: 'INBOUND.RELOCATION_CONFLICT' });
+      expect(
+        await owner.inventoryTransaction.count({
+          where: { refId: f.source.id, type: 'RELOCATE' },
+        }),
+      ).toBe(0);
+    });
+    it('UC-44 rejects same-bin and inter-warehouse targets', async () => {
+      const f = await relocationFixture(),
+        other = await warehouse();
+      for (const toBinId of [f.source.binId ?? '', other.bins[0]?.id ?? ''])
+        await expect(
+          relocation().relocate(
+            f.source.id,
+            { ...f.input, toBinId },
+            context(f.f.w.id, 'putaway.create'),
+          ),
+        ).rejects.toMatchObject({ code: 'INBOUND.RELOCATION_CONFLICT' });
+    });
+    it('UC-44 changed capacity rolls back both physical movements and scan proof', async () => {
+      const f = await relocationFixture();
+      await owner.binLocation.update({
+        where: { id: f.target.id },
+        data: { maxWeightG: 200n },
+      });
+      await expect(
+        relocation().relocate(
+          f.source.id,
+          f.input,
+          context(f.f.w.id, 'putaway.create'),
+        ),
+      ).rejects.toMatchObject({ code: 'INBOUND.RELOCATION_CONFLICT' });
+      expect(
+        (
+          await owner.inventoryStock.findUniqueOrThrow({
+            where: { id: f.source.id },
+          })
+        ).onHandQty,
+      ).toBe(7);
+      expect(
+        await owner.relocationProof.count({
+          where: { sourceStockId: f.source.id },
+        }),
+      ).toBe(0);
+    });
+    it('UC-44 two concurrent intents cannot spend the same stock revision', async () => {
+      const f = await relocationFixture(),
+        results = await Promise.allSettled(
+          [f.input, { ...f.input, operationKey: randomUUID() }].map((input) =>
+            relocation().relocate(
+              f.source.id,
+              input,
+              context(f.f.w.id, 'putaway.create'),
+            ),
+          ),
+        );
+      expect(results.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
+      expect(
+        (
+          await owner.inventoryStock.findUniqueOrThrow({
+            where: { id: f.source.id },
+          })
+        ).onHandQty,
+      ).toBe(4);
+    });
+    it('UC-44 proof without P3 effects cannot commit and existing proof cannot change', async () => {
+      const f = await relocationFixture(),
+        c = relocationCommand(f.source.id, staff, f.input);
+      await expect(
+        app.withOrcaContext(context(f.f.w.id, 'inventory.update'), (tx) =>
+          tx.relocationProof.create({
+            data: {
+              tenantId: f.source.tenantId,
+              warehouseId: f.f.w.id,
+              sourceStockId: f.source.id,
+              toBinId: f.target.id,
+              actorId: staff,
+              expectedVersion: f.source.version,
+              operationKey: c.key,
+              requestHash: c.hash,
+              fromBinScan: f.input.fromBinScan,
+              toBinScan: f.input.toBinScan,
+              skuScan: f.input.skuScan,
+              lotScan: f.input.lotScan,
+              qty: 3,
+              reason: f.input.reason,
+              stockState: 'SELLABLE',
+            },
+          }),
+        ),
+      ).rejects.toBeDefined();
+      const result = await relocation().relocate(
+        f.source.id,
+        f.input,
+        context(f.f.w.id, 'putaway.create'),
+      );
+      await expect(
+        owner.relocationProof.update({
+          where: { id: result.id },
+          data: { qty: 1 },
+        }),
+      ).rejects.toBeDefined();
+      await expect(
+        owner.relocationProof.delete({ where: { id: result.id } }),
+      ).rejects.toBeDefined();
+    });
+    it('UC-44 proof cannot commit when P3 physically moves to a different destination', async () => {
+      const f = await relocationFixture(),
+        command = relocationCommand(f.source.id, staff, f.input),
+        otherBin = await owner.binLocation.create({
+          data: {
+            warehouseId: f.f.w.id,
+            zoneId: f.target.zoneId,
+            code: 'WRONG-PHYSICAL-DESTINATION',
+            barcode: randomUUID(),
+            isActive: true,
+            maxWeightG: 1000n,
+            maxVolumeM3: '10',
+          },
+        }),
+        ctx = context(f.f.w.id, 'inventory.update');
+      const facade = new PrismaInventoryFacade(app, clock);
+      await expect(
+        facade.transaction(ctx, async (tx) => {
+          await tx.relocationProof.create({
+            data: {
+              tenantId: f.source.tenantId,
+              warehouseId: f.f.w.id,
+              sourceStockId: f.source.id,
+              toBinId: f.target.id,
+              actorId: staff,
+              expectedVersion: f.source.version,
+              operationKey: command.key,
+              requestHash: command.hash,
+              fromBinScan: f.input.fromBinScan,
+              toBinScan: f.input.toBinScan,
+              skuScan: f.input.skuScan,
+              lotScan: f.input.lotScan,
+              qty: f.input.qty,
+              reason: f.input.reason,
+              stockState: 'SELLABLE',
+            },
+          });
+          await facade.move(
+            {
+              tenantId: f.source.tenantId,
+              warehouseId: f.f.w.id,
+              stockId: f.source.id,
+              toBinId: otherBin.id,
+              qty: f.input.qty,
+              operationKey: command.key,
+            },
+            ctx,
+            tx,
+          );
+        }),
+      ).rejects.toBeDefined();
+      expect(
+        await owner.relocationProof.count({
+          where: { operationKey: command.key },
+        }),
+      ).toBe(0);
+      expect(
+        await owner.inventoryTransaction.count({
+          where: { operationKey: { startsWith: command.key } },
+        }),
+      ).toBe(0);
+      expect(
+        (
+          await owner.inventoryStock.findUniqueOrThrow({
+            where: { id: f.source.id },
+          })
+        ).onHandQty,
+      ).toBe(7);
+    });
+    it('UC-44 rejects other roles, mixed tenant scope, revoked assignment and wrong action', async () => {
+      const f = await relocationFixture(),
+        ops = await principals.platformUser('OPS_DISPATCHER');
+      await principals.assignWarehouse(ops, f.f.w.id);
+      await expect(
+        relocation().relocate(
+          f.source.id,
+          f.input,
+          context(f.f.w.id, 'putaway.create', ops),
+        ),
+      ).rejects.toMatchObject({ code: 'INBOUND.RELOCATION_FORBIDDEN' });
+      await expect(
+        relocation().relocate(f.source.id, f.input, {
+          ...context(f.f.w.id, 'putaway.create'),
+          tenantId: f.source.tenantId,
+        }),
+      ).rejects.toMatchObject({ code: 'INBOUND.RELOCATION_FORBIDDEN' });
+      await expect(
+        relocation().relocate(
+          f.source.id,
+          f.input,
+          context(f.f.w.id, 'inventory.update'),
+        ),
+      ).rejects.toMatchObject({ code: 'INBOUND.RELOCATION_FORBIDDEN' });
+      await owner.platformUserWarehouse.updateMany({
+        where: {
+          warehouseId: f.f.w.id,
+          platformUserId: staff,
+          revokedAt: null,
+        },
+        data: { revokedAt: clock.now() },
+      });
+      await expect(
+        relocation().relocate(
+          f.source.id,
+          f.input,
+          context(f.f.w.id, 'putaway.create'),
+        ),
+      ).rejects.toMatchObject({ code: 'INBOUND.RELOCATION_FORBIDDEN' });
+    });
+
+    it('UC-44 excludes another Seller bin claimed by a genuine pending inbound task', async () => {
+      const f = await relocationFixture(),
+        other = await received(f.f.w);
+      const planned = await planner.generate(other.record.id, other.tenantId);
+      const task = await owner.putawayTask.findUniqueOrThrow({
+        where: { id: planned.taskIds[0] },
+      });
+      expect(task.toBinId).toBe(f.target.id);
+      expect(
+        (
+          await relocation().destinations(
+            f.source.id,
+            context(f.f.w.id, 'putaway.read'),
+          )
+        ).bins.some((b) => b.id === f.target.id),
+      ).toBe(false);
+      await expect(
+        relocation().relocate(
+          f.source.id,
+          f.input,
+          context(f.f.w.id, 'putaway.create'),
+        ),
+      ).rejects.toMatchObject({ code: 'INBOUND.RELOCATION_CONFLICT' });
+    });
+    it('UC-44 reserves incoming putaway capacity even while the destination has no physical stock', async () => {
+      const f = await relocationFixture(),
+        next = await received(f.f.w, 7, true, f.source.tenantId),
+        planned = await planner.generate(next.record.id, next.tenantId);
+      const task = await owner.putawayTask.findUniqueOrThrow({
+        where: { id: planned.taskIds[0] },
+      });
+      expect(task.toBinId).toBe(f.target.id);
+      expect(task.qty).toBe(7);
+      expect(
+        await owner.inventoryStock.count({
+          where: { binId: f.target.id, onHandQty: { gt: 0 } },
+        }),
+      ).toBe(0);
+      await expect(
+        relocation().relocate(
+          f.source.id,
+          { ...f.input, qty: 4 },
+          context(f.f.w.id, 'putaway.create'),
+        ),
+      ).rejects.toMatchObject({ code: 'INBOUND.RELOCATION_CONFLICT' });
+      expect(
+        await owner.relocationProof.count({
+          where: { sourceStockId: f.source.id },
+        }),
+      ).toBe(0);
+    });
+
+    it('UC-44 physically quarantined goods can move only between quarantine bins and never become SELLABLE', async () => {
+      const w = await warehouse(),
+        f = await received(w, 7, true, undefined, 7),
+        source = await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: f.stockId },
+        }),
+        from = await owner.binLocation.findUniqueOrThrow({
+          where: { id: source.binId ?? '' },
+        }),
+        lot = await owner.productLot.findUniqueOrThrow({
+          where: { id: source.lotId ?? '' },
+        });
+      expect(source.stockState).toBe('QUARANTINE');
+      const zone = await owner.warehouseZone.create({
+          data: {
+            warehouseId: w.id,
+            code: randomUUID(),
+            zoneType: 'QUARANTINE',
+            isActive: true,
+          },
+        }),
+        target = await owner.binLocation.create({
+          data: {
+            warehouseId: w.id,
+            zoneId: zone.id,
+            code: 'QUAR-TARGET',
+            barcode: randomUUID(),
+            isActive: true,
+            maxWeightG: 1000n,
+            maxVolumeM3: '10',
+          },
+        });
+      const input = {
+        operationKey: randomUUID(),
+        expectedVersion: source.version,
+        fromBinScan: from.code,
+        toBinId: target.id,
+        toBinScan: target.code,
+        skuScan: f.product.sku,
+        lotScan: lot.lotCode,
+        qty: 3,
+        reason: 'Move quarantine goods within quarantine area',
+      };
+      await expect(
+        relocation().relocate(
+          source.id,
+          {
+            ...input,
+            toBinId: w.bins[0]?.id ?? '',
+            toBinScan: w.bins[0]?.code ?? '',
+          },
+          context(w.id, 'putaway.create'),
+        ),
+      ).rejects.toMatchObject({ code: 'INBOUND.RELOCATION_CONFLICT' });
+      expect(
+        await relocation().relocate(
+          source.id,
+          input,
+          context(w.id, 'putaway.create'),
+        ),
+      ).toMatchObject({ qty: 3, stockState: 'QUARANTINE' });
+      const rows = await owner.inventoryStock.findMany({
+        where: { warehouseId: w.id },
+      });
+      expect(rows.map((x) => x.stockState)).toEqual([
+        'QUARANTINE',
+        'QUARANTINE',
+      ]);
+      expect(rows.reduce((a, b) => a + b.onHandQty, 0)).toBe(7);
     });
   },
 );
