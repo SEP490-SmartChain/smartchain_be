@@ -19,6 +19,11 @@ export class PlatformStaffService {
     private readonly clock: AuthClock,
   ) {}
 
+  putawayOptions(actor: AuthPrincipal, warehouseId: string) {
+    if (!decideRoles(actor, ['WAREHOUSE_MANAGER']).allowed) throw forbidden();
+    return this.repository.putawayOptions(actor, warehouseId);
+  }
+
   list(
     actor: AuthPrincipal,
     query: PlatformStaffQueryDto,
