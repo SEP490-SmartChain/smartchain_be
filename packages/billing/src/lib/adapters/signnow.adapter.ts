@@ -108,7 +108,10 @@ export class SignNowAdapter extends SignNowPort {
           field['role_id'] === roleId &&
           fieldAttributes(field)['required'] === true,
       )
-      .map((field) => providerId(field['id']));
+      // Filled fields expose a separate field_id referenced by historyfull events.
+      // Keep the template id fallback only when the provider has not assigned one.
+      .map((field) => providerId(field['field_id'] ?? field['id']));
+    if (new Set(signatureIds).size !== signatureIds.length) invalid();
     const invites = array(document['field_invites'] ?? []).map((value) => {
       const invite = record(value);
       return {

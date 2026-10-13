@@ -98,6 +98,62 @@ describe('signNow protocol and evidence allowlist', () => {
       adapter.getDocument(documentId, 'Role 1'),
     ).rejects.toMatchObject({ code: 'COMMERCIAL.SIGNNOW_TEMPLATE_INVALID' });
   });
+  it('maps the fulfilled signature field_id used by history rather than the template field id', async () => {
+    const auditFieldId = 'f'.repeat(40);
+    const doc = fixture();
+    http.json.mockResolvedValue({
+      ...doc,
+      fields: doc.fields.map((field) =>
+        field.type === 'signature'
+          ? { ...field, field_id: auditFieldId, field_request_id: auditFieldId }
+          : field,
+      ),
+    });
+    expect(
+      (await adapter.getDocument(documentId, 'Role 1'))
+        .requiredSignatureFieldIds,
+    ).toEqual([auditFieldId]);
+  });
+  it('rejects a malformed signature audit field id', async () => {
+    const doc = fixture();
+    http.json.mockResolvedValue({
+      ...doc,
+      fields: doc.fields.map((field) =>
+        field.type === 'signature' ? { ...field, field_id: 'invalid' } : field,
+      ),
+    });
+    await expect(
+      adapter.getDocument(documentId, 'Role 1'),
+    ).rejects.toMatchObject({
+      code: 'COMMERCIAL.SIGNNOW_INVALID_RESPONSE',
+    });
+  });
+  it('rejects required signatures sharing the same audit field id', async () => {
+    const doc = fixture();
+    const signature = doc.fields[0];
+    if (!signature) throw new Error('Synthetic signature is required');
+    http.json.mockResolvedValue({
+      ...doc,
+      fields: [
+        { ...signature, field_id: 'f'.repeat(40) },
+        {
+          ...signature,
+          id: '0'.repeat(40),
+          field_id: 'f'.repeat(40),
+          json_attributes: {
+            ...signature.json_attributes,
+            name: 'signature_two',
+          },
+        },
+        ...doc.fields.slice(1),
+      ],
+    });
+    await expect(
+      adapter.getDocument(documentId, 'Role 1'),
+    ).rejects.toMatchObject({
+      code: 'COMMERCIAL.SIGNNOW_INVALID_RESPONSE',
+    });
+  });
   it('maps the embedded invite application label to the exact signer email', async () => {
     http.json.mockResolvedValue({
       ...fixture(),

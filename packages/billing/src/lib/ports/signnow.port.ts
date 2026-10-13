@@ -9,6 +9,7 @@ export interface SigningDocument {
   >;
   readonly roleId: string;
   readonly roleName: string;
+  /** Provider audit field_ids for the required signature fields, not template IDs. */
   readonly requiredSignatureFieldIds: readonly string[];
   readonly fieldNames: readonly string[];
   readonly invites: readonly {
