@@ -69,3 +69,21 @@ npm.cmd exec -- nx run billing:build
 ```
 
 API tests may need 1024 MB. Set `CHECK_LOCAL_PARALLEL=1` for serial `npm.cmd run check:local`; all normal checks remain required. Windows needs Git Bash on PATH. Follow `packages/db/README.md` for disposable SQL tests; never use a project/production DB.
+
+## Reviewed templates and standard-plan publication
+
+Only BASIC and STANDARD may publish standard signNow agreements. ENTERPRISE follows the negotiated custom-contract workflow with separately signed PDF evidence and Admin confirmation.
+
+The user confirmed Basic at 7,000,000 VND/month for the demo on 2026-10-13. New Basic versions use that fee with 1 warehouse / 500 orders; existing versions and contracts retain their original amounts. Standard remains 12,000,000 VND / 3 warehouses / 1,500 orders. Monthly fees, deposits and service debt limits are different quantities.
+
+`BUSINESS_PROFILE_V1` adds ten named fields to the eleven commercial fields: declared address, registration number, representative name/title, authority basis, phone, authenticated Owner email, preparation date and both tariff version references. The nested business profile is required only for this explicit template version. Validate it, freeze its allowlisted values in the hashed snapshot and reject changed-profile retries with the same operation UUID. It never supplies tenant, authenticated email, price, role or bank authority. Existing template modes and intents retain their original mapping.
+
+Every new Owner reads the same published catalog; a personal contract is created only when that Owner chooses and confirms preparation. The portal hides plan choices as soon as the account has a current contract. Contract summaries read the fee from that contract's immutable plan version rather than the latest catalog. The rev3 completed demo template has 28 native Word pages plus two electronic confirmation pages, 21 locked text fields and one required Owner signature. No bracket blanks, unchecked options or repeated paper signature boxes remain in its common terms. The sample PDF is read-only; party information is entered in ORCA before preparing the signable copy. The provider/company identity, operational SLA targets and payments remain explicitly simulated, with no real transfers or mail invitations.
+
+New templates default to `EXISTING_FIELDS`. Review all pages and configure one Seller Owner role, at least one required signature, and exactly the eleven `COMMERCIAL_TEMPLATE_FIELDS` text fields. Each field needs a unique provider ID/name, the reviewed role, a valid integer page and finite positive size. All text values are overwritten from the immutable server snapshot and locked before inviting the Owner. Extra text, missing signatures, foreign roles and mismatched signing-history field IDs fail verification.
+
+The rev2 draft reviewed on 2026-10-13 has 30 signNow pages: the 29-page master plus a commercial snapshot page. It is marked DRAFT TEST ONLY while provider identity, complete legal/commercial choices and annexes remain unfilled. Do not publish this draft to real customers. Publish a completed, reviewed template as a new agreement version with an explicit template ID; preserve previously published originals, accepted contracts and evidence. `ORCA_REFERENCE_16_V1` remains available only for its pinned original hash and geometry.
+
+Expanded billing suites can need 2048 MB for TypeScript/Jest in a serial worker. An OOM is not a passing test and does not justify reducing assertions or skipping suites.
+
+New signing intents pin `pdfTextSnapshot: true` inside the hashed snapshot. The adapter writes the same frozen values as sender text elements so collapsed pre-sign downloads contain the commercial data; verification requires those rendered values to match the locked recipient fields before invitation, reconciliation and acceptance. Legacy intents without the flag retain their previous verification contract. A successful PUT replay returns without appending duplicate elements; conflicting or partial rendered data stops for reconciliation. Never turn a draft into a real agreement by merely removing its test label.
