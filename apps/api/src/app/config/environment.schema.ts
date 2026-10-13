@@ -36,6 +36,20 @@ export const environmentSchema = Joi.object({
   AUTH_WEB_ORIGIN: Joi.string()
     .uri({ scheme: ['http', 'https'] })
     .default('http://localhost:2324'),
+  SIGNNOW_API_BASE_URL: Joi.string()
+    .valid('https://api.signnow.com', 'https://api-eval.signnow.com')
+    .default('https://api-eval.signnow.com'),
+  SIGNNOW_ACCESS_TOKEN: Joi.string().allow('').optional(),
+  SIGNNOW_TEMPLATE_ID: Joi.string()
+    .pattern(/^[a-f0-9]{40}$/i)
+    .allow('')
+    .optional(),
+  SIGNNOW_TIMEOUT_MS: Joi.number()
+    .integer()
+    .min(1000)
+    .max(30000)
+    .default(15000),
+  SIGNNOW_WEBHOOK_SECRET: Joi.string().min(32).allow('').optional(),
   JWT_ACCESS_SECRET: secretRequiredInProduction,
   JWT_REFRESH_SECRET: secretRequiredInProduction,
   CREDENTIAL_ENCRYPTION_KEY: Joi.when('NODE_ENV', {

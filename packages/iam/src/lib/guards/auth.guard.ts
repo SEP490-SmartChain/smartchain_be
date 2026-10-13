@@ -65,8 +65,8 @@ function toAuthzPrincipal(principal: AuthPrincipal): AuthzPrincipal {
   };
 }
 function authzResourceOf(request: AuthRequest): AuthzResource {
-  const tenantId = request.params?.tenantId;
-  const warehouseId = request.params?.warehouseId;
+  const tenantId = request.params?.['tenantId'];
+  const warehouseId = request.params?.['warehouseId'];
   return {
     ...(tenantId === undefined ? {} : { tenantId }),
     ...(warehouseId === undefined ? {} : { warehouseId }),

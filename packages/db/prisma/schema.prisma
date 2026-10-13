@@ -8,6 +8,130 @@ datasource db {
   directUrl = env("DIRECT_DATABASE_URL")
 }
 
+/// Published commercial terms are immutable. Provider identifiers are server-only.
+model CommercialAgreement {
+  id String @id @default(uuid()) @db.Uuid
+  versionRef String @unique @map("version_ref")
+  planVersionId String @map("plan_version_id") @db.Uuid
+  serviceTariffVersionId String @map("service_tariff_version_id") @db.Uuid
+  freightTariffVersionId String @map("freight_tariff_version_id") @db.Uuid
+  templateId String @map("template_id")
+  signerRole String @map("signer_role")
+  providerOwnerEmail String @map("provider_owner_email")
+  compositionMode String @default("EXISTING_FIELDS") @map("composition_mode")
+  templateHash String @map("template_hash")
+  originalPdfKey String @map("original_pdf_key")
+  depositRequiredVnd Decimal @map("deposit_required_vnd") @db.Decimal(20, 0)
+  creditLimitVnd Decimal @map("credit_limit_vnd") @db.Decimal(20, 0)
+  claimCapVnd Decimal @map("claim_cap_vnd") @db.Decimal(20, 0)
+  publishedAt DateTime @map("published_at") @db.Timestamptz(6)
+  retiredAt DateTime? @map("retired_at") @db.Timestamptz(6)
+  publishedByPlatformUserId String @map("published_by_platform_user_id") @db.Uuid
+  plan ServicePlanVersion @relation(fields: [planVersionId], references: [id], onDelete: Restrict)
+  serviceTariff ServiceTariffVersion @relation(fields: [serviceTariffVersionId], references: [id], onDelete: Restrict)
+  freightTariff SellerFreightTariffVersion @relation(fields: [freightTariffVersionId], references: [id], onDelete: Restrict)
+  contracts SellerContract[]
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  @@index([planVersionId, retiredAt])
+  @@map("commercial_agreements")
+}
+
+/// One durable external operation per seller agreement/contract. Never store signing links or tokens.
+model ContractSigningRequest {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  contractId String @map("contract_id") @db.Uuid
+  createdByUserId String @map("created_by_user_id") @db.Uuid
+  operationKey String @map("operation_key")
+  snapshot Json @db.JsonB
+  snapshotHash String @map("snapshot_hash")
+  signerEmail String @map("signer_email")
+  signerRole String @map("signer_role")
+  providerEnvironment String @map("provider_environment")
+  templateId String @map("template_id")
+  documentId String? @unique @map("document_id")
+  inviteId String? @unique @map("invite_id")
+  stage String @default("COPY")
+  status String @default("PREPARING")
+  attemptStartedAt DateTime? @map("attempt_started_at") @db.Timestamptz(6)
+  leaseUntil DateTime? @map("lease_until") @db.Timestamptz(6)
+  nextAttemptAt DateTime @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  errorCode String? @map("error_code")
+  originalPdfKey String? @map("original_pdf_key")
+  originalPdfHash String? @map("original_pdf_hash")
+  signedPdfKey String? @map("signed_pdf_key")
+  signedPdfHash String? @map("signed_pdf_hash")
+  historyKey String? @map("history_key")
+  historyHash String? @map("history_hash")
+  acceptanceIp String? @map("acceptance_ip")
+  completedAt DateTime? @map("completed_at") @db.Timestamptz(6)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  contract SellerContract @relation(fields: [tenantId, contractId], references: [tenantId, id], onDelete: Restrict)
+  acceptance ContractAcceptance?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  @@unique([tenantId, id])
+  @@unique([tenantId, operationKey])
+  @@unique([tenantId, contractId])
+  @@index([status, nextAttemptAt])
+  @@map("contract_signing_requests")
+}
+
+model SignNowEventReceipt {
+  id String @id @default(uuid()) @db.Uuid
+  providerEnvironment String @map("provider_environment")
+  externalEventRef String @map("external_event_ref")
+  documentId String @map("document_id")
+  eventType String @map("event_type")
+  payloadHash String @map("payload_hash")
+  status String @default("RECEIVED")
+  attempts Int @default(0)
+  availableAt DateTime @default(now()) @map("available_at") @db.Timestamptz(6)
+  lastError String? @map("last_error")
+  receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz(6)
+  processedAt DateTime? @map("processed_at") @db.Timestamptz(6)
+  @@unique([providerEnvironment,externalEventRef], map: "signnow_event_unique")
+  @@index([status,availableAt])
+  @@map("signnow_event_receipts")
+}
+
+model ContractAcceptance {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  contractId String @map("contract_id") @db.Uuid
+  signingRequestId String @unique @map("signing_request_id") @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  agreementVersionRef String @map("agreement_version_ref")
+  snapshotHash String @map("snapshot_hash")
+  signedPdfHash String @map("signed_pdf_hash")
+  historyHash String @map("history_hash")
+  ip String?
+  acceptedAt DateTime @map("accepted_at") @db.Timestamptz(6)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  contract SellerContract @relation(fields: [tenantId, contractId], references: [tenantId, id], onDelete: Restrict)
+  signingRequest ContractSigningRequest @relation(fields: [signingRequestId], references: [id], onDelete: Restrict)
+  @@unique([tenantId, contractId])
+  @@map("contract_acceptances")
+}
+
+model SellerPlanChange {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  contractId String @map("contract_id") @db.Uuid
+  planVersionId String @map("plan_version_id") @db.Uuid
+  requestedByUserId String @map("requested_by_user_id") @db.Uuid
+  effectiveOn DateTime @map("effective_on") @db.Date
+  status String @default("REQUESTED")
+  operationKey String @map("operation_key")
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  contract SellerContract @relation(fields: [tenantId, contractId], references: [tenantId, id], onDelete: Restrict)
+  plan ServicePlanVersion @relation(fields: [planVersionId], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  @@unique([tenantId, operationKey])
+  @@index([tenantId, status, effectiveOn])
+  @@map("seller_plan_changes")
+}
+
 enum TenantStatus {
   ACTIVE
   SUSPENDED
@@ -542,8 +666,11 @@ enum AISuggestionStatus {
 }
 
 model Tenant {
-  inventoryOperationRecords InventoryOperationRecord[]    @relation("InventoryOperationTenant")
-  orcaInboundReceipts       InboundReceipt[]              @relation("OrcaInboundReceiptTenant")
+  commercialSigningRequests ContractSigningRequest[]
+  commercialAcceptances ContractAcceptance[]
+  commercialPlanChanges SellerPlanChange[]
+  inventoryOperationRecords InventoryOperationRecord[] @relation("InventoryOperationTenant")
+  orcaInboundReceipts      InboundReceipt[]              @relation("OrcaInboundReceiptTenant")
   orcaReceiptCounts         ReceiptCount[]                @relation("OrcaReceiptCountTenant")
   orcaInboundDiscrepancies  InboundDiscrepancy[]          @relation("OrcaInboundDiscrepancyTenant")
   id                        String                        @id @default(uuid()) @db.Uuid
@@ -2356,6 +2483,12 @@ model OutboxEvent {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model SellerContract {
+  version                         Int                        @default(1)
+  agreementId                     String?                    @map("agreement_id") @db.Uuid
+  agreement                       CommercialAgreement?       @relation(fields: [agreementId], references: [id], onDelete: Restrict)
+  signingRequests                 ContractSigningRequest[]
+  acceptances                     ContractAcceptance[]
+  planChanges                     SellerPlanChange[]
   id                              String                     @id @default(uuid()) @db.Uuid
   tenantId                        String                     @map("tenant_id") @db.Uuid
   contractKind                    ContractKind               @map("contract_kind")
@@ -2394,6 +2527,8 @@ model SellerContract {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model ServicePlanVersion {
+  agreements                      CommercialAgreement[]
+  requestedPlanChanges            SellerPlanChange[]
   id                              String           @id @default(uuid()) @db.Uuid
   planId                          String           @map("plan_id") @db.Uuid
   versionNo                       Int              @map("version_no")
@@ -2417,6 +2552,7 @@ model ServicePlanVersion {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model ServiceTariffVersion {
+  commercialAgreements                     CommercialAgreement[]
   id                                       String              @id @default(uuid()) @db.Uuid
   code                                     String
   versionNo                                Int                 @map("version_no")
@@ -2456,6 +2592,7 @@ model ServiceTariffLine {
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 /// GiST exclusion seller_freight_effective_no_overlap is maintained in SQL, not Prisma.
 model SellerFreightTariffVersion {
+  commercialAgreements CommercialAgreement[]
   id                                       String                    @id @default(uuid()) @db.Uuid
   code                                     String
   versionNo                                Int                       @map("version_no")

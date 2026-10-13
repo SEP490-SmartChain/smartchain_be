@@ -20,7 +20,10 @@ import { setupSwagger } from './app/common/openapi/swagger';
 import { configureTrustedProxy } from './app/config/trusted-proxy';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  const app = await NestFactory.create(AppModule, {
+    bufferLogs: true,
+    rawBody: true,
+  });
   app.useLogger(app.get(PinoLogger));
   app.enableShutdownHooks();
   app.useGlobalPipes(

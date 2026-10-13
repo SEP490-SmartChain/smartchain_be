@@ -3,11 +3,15 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 
 import { AllocationModule } from '@smartchain/allocation';
+import { BillingWorkerModule } from '@smartchain/billing';
 import { DbModule } from '@smartchain/db';
 import { DispatchModule } from '@smartchain/dispatch';
 import { FanoutWorkerModule } from '@smartchain/fanout';
 import { IamWorkerModule } from '@smartchain/iam';
-import { InventoryWorkerModule } from '@smartchain/inventory';
+import {
+  InboundPutawayWorkerModule,
+  InventoryWorkerModule,
+} from '@smartchain/inventory';
 import { OrdersWorkerModule } from '@smartchain/orders';
 import { RatingModule } from '@smartchain/rating';
 import { ReconciliationModule } from '@smartchain/reconciliation';
@@ -31,9 +35,11 @@ import { workerEnvironmentSchema } from './environment.schema';
     }),
     BullModule.forRootAsync(createBullAsyncOptions()),
     DbModule,
+    BillingWorkerModule,
     IamWorkerModule,
     OrdersWorkerModule,
     InventoryWorkerModule,
+    InboundPutawayWorkerModule,
     AllocationModule,
     RatingModule,
     DispatchModule,

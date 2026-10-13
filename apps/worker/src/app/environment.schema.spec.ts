@@ -1,9 +1,17 @@
 import { workerEnvironmentSchema } from './environment.schema';
 
+const storageConfig = {
+  S3_ACCESS_KEY: 'synthetic-key',
+  S3_SECRET_KEY: 'synthetic-secret',
+};
+
 describe('workerEnvironmentSchema', () => {
   it('rejects a missing encryption key in production', () => {
     expect(
-      workerEnvironmentSchema.validate({ NODE_ENV: 'production' }).error,
+      workerEnvironmentSchema.validate({
+        NODE_ENV: 'production',
+        ...storageConfig,
+      }).error,
     ).toBeDefined();
   });
 
@@ -25,12 +33,28 @@ describe('workerEnvironmentSchema', () => {
     ).toBeUndefined();
   });
 
-  it('accepts an explicit valid key in production', () => {
+  it('accepts an explicit encryption key and private storage credentials in production', () => {
     expect(
       workerEnvironmentSchema.validate({
         NODE_ENV: 'production',
+        ...storageConfig,
         CREDENTIAL_ENCRYPTION_KEY: 'ab'.repeat(32),
       }).error,
     ).toBeUndefined();
   });
+  it.each(['S3_ACCESS_KEY', 'S3_SECRET_KEY'])(
+    'rejects missing private artifact credential %s in production',
+    (field) => {
+      const configured = {
+        NODE_ENV: 'production',
+        ...storageConfig,
+        CREDENTIAL_ENCRYPTION_KEY: 'ab'.repeat(32),
+        [field]: undefined,
+      };
+      const { error } = workerEnvironmentSchema.validate(configured);
+      expect(error?.details.map((detail) => detail.path.join('.'))).toContain(
+        field,
+      );
+    },
+  );
 });
