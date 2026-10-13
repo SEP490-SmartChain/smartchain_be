@@ -1,6 +1,6 @@
-# SmartChain Backend
+# ORCA Backend
 
-SmartChain là nền tảng SaaS đa tenant điều phối kho vận, tự động chọn kho và hãng vận chuyển,
+ORCA là nền tảng SaaS đa tenant điều phối kho vận, tự động chọn kho và hãng vận chuyển,
 theo dõi giao nhận, đối soát cước và tích hợp ERP/WMS/3PL. Backend được tổ chức dưới dạng Nx
 monorepo theo kiến trúc Modular Monolith: một codebase, các package nghiệp vụ có ranh giới phụ
 thuộc được kiểm tra tự động, với hai tiến trình NestJS production là `api` và `worker`.
@@ -154,6 +154,7 @@ smartchain_be/
 - `apps/*` chỉ là composition root: bootstrap, transport, module wiring và runtime config.
 - Nghiệp vụ nằm trong `packages/*`; app không được import app khác.
 - Mỗi package chỉ public API qua `src/index.ts`; import chéo bằng `@smartchain/<scope>`.
+  Không dùng đường dẫn tương đối để né ranh giới package.
 - `shared` là đáy DAG; không phụ thuộc ngược vào feature package.
 - `db` sở hữu persistence primitive nhưng không chứa quyết định nghiệp vụ.
 - Module giao tiếp qua public service/port hoặc domain event, không deep-import vào `src/lib` của
@@ -168,23 +169,23 @@ lân cận. Không làm yếu TypeScript, ESLint, test hoặc CI để vượt q
 
 ### Tra cứu nhanh
 
-| Khu vực           | Quy tắc cốt lõi                                                                 |
-| ----------------- | ------------------------------------------------------------------------------- |
-| File/thư mục      | `kebab-case`                                                                    |
-| Class/type/enum   | `PascalCase`                                                                    |
-| Biến/hàm/property | `camelCase`                                                                     |
-| Hằng số bất biến  | `UPPER_SNAKE_CASE`                                                              |
-| Boolean           | Bắt đầu bằng `is`, `has`, `can`, `should` hoặc `contains`                       |
-| Đơn vị            | Ghi trong tên: `weightG`, `durationMs`, `amountMinor`, `expiresAt`              |
-| TypeScript        | Strict; production không dùng `any`, `@ts-ignore` hoặc floating Promise         |
-| NestJS            | Controller mỏng; service/use case sở hữu orchestration; dependency qua DI       |
-| API               | DTO ở boundary; controller trả payload thuần, không tự bọc response envelope    |
-| Error             | Typed error với code ổn định dạng `<DOMAIN>.<REASON>`                           |
-| Multi-tenancy     | Tenant lấy từ identity; query, cache key, job và event luôn mang tenant context |
-| Database          | Không `db push` ở production; migration theo expand/contract                    |
-| Queue/webhook     | At-least-once nên consumer/mutation phải idempotent                             |
-| Security          | Không commit secret; không log token, credential hoặc PII chưa mask             |
-| Test              | Bao phủ happy path, boundary, expected error và side effect quan trọng          |
+| Khu vực           | Quy tắc cốt lõi                                                                        |
+| ----------------- | -------------------------------------------------------------------------------------- |
+| File/thư mục      | `kebab-case`                                                                           |
+| Class/type/enum   | `PascalCase`                                                                           |
+| Biến/hàm/property | `camelCase`                                                                            |
+| Hằng số bất biến  | `UPPER_SNAKE_CASE`                                                                     |
+| Boolean           | Bắt đầu bằng `is`, `has`, `can`, `should` hoặc `contains`                              |
+| Đơn vị            | Ghi trong tên: `weightG`, `durationMs`, `amountMinor`, `expiresAt`                     |
+| TypeScript        | Strict; production không dùng `any`, `@ts-ignore` hoặc floating Promise                |
+| NestJS            | Controller mỏng; service/use case sở hữu orchestration; dependency qua DI              |
+| API               | DTO ở boundary; controller trả payload thuần, không tự bọc response envelope           |
+| Error             | Typed error với code ổn định dạng `<DOMAIN>.<REASON>`                                  |
+| Multi-tenancy     | Tenant lấy từ identity đã xác thực; query, cache key, job và event mang tenant context |
+| Database          | Không `db push` ở production; migration theo expand/contract                           |
+| Queue/webhook     | At-least-once nên consumer/mutation phải idempotent                                    |
+| Security          | Không commit secret; không log token, credential hoặc PII chưa mask                    |
+| Test              | Bao phủ happy path, boundary, expected error và side effect quan trọng                 |
 
 ### Hợp đồng phản hồi API
 
@@ -203,7 +204,8 @@ dụ đầy đủ tại [Code Conventions §7](docs/CODE-CONVENTIONS.md#7-api-co
 
 API dịch `error.message` theo thứ tự ưu tiên `?lang` → header `x-lang` → cookie `lang` →
 `Accept-Language`; mặc định là tiếng Việt. Hiện hỗ trợ `vi` và `en`. `error.code` không được dịch
-và vẫn là contract ổn định để client phân nhánh.
+và vẫn là contract ổn định để client phân nhánh. Client xử lý lỗi theo `error.code`;
+`error.message` chỉ phục vụ hiển thị theo ngôn ngữ request.
 
 ```bash
 curl -H "x-lang: en" http://localhost:3000/api/not-found
@@ -248,6 +250,7 @@ npm run db:generate
 nằm tại `packages/db/prisma/schema.prisma`, còn Prisma Client được sinh cục bộ theo hệ điều hành
 và không được commit vào Git. Nếu bỏ qua bước này, TypeScript có thể báo lỗi như
 `Parameter 'transaction' implicitly has an 'any' type` khi build package `db`.
+Sau mỗi thay đổi schema, chạy lại `npm run db:generate` để client khớp schema trước khi build.
 
 Nếu bản clone Windows được tạo trước khi repository có quy tắc LF, lưu hoặc commit thay đổi đang
 làm rồi chạy một lần:

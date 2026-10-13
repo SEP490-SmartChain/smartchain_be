@@ -672,68 +672,68 @@ model Tenant {
   inventoryOperationRecords InventoryOperationRecord[] @relation("InventoryOperationTenant")
   orcaInboundReceipts      InboundReceipt[]              @relation("OrcaInboundReceiptTenant")
   orcaReceiptCounts         ReceiptCount[]                @relation("OrcaReceiptCountTenant")
-  orcaInboundDiscrepancies InboundDiscrepancy[]          @relation("OrcaInboundDiscrepancyTenant")
-  id                       String                        @id @default(uuid()) @db.Uuid
-  name                     String
-  slug                     String                        @unique
-  status                   TenantStatus                  @default(ACTIVE)
-  createdAt                DateTime                      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt                DateTime                      @updatedAt @map("updated_at") @db.Timestamptz(6)
-  deletedAt                DateTime?                     @map("deleted_at") @db.Timestamptz(6)
-  suspendedAt              DateTime?                     @map("suspended_at") @db.Timestamptz(6)
-  suspendedBy              String?                       @map("suspended_by")
-  suspensionReason         String?                       @map("suspension_reason")
-  suspensionInternalNote   String?                       @map("suspension_internal_note")
-  unsuspendedAt            DateTime?                     @map("unsuspended_at") @db.Timestamptz(6)
-  unsuspendedBy            String?                       @map("unsuspended_by")
-  restorationReason        String?                       @map("restoration_reason")
-  subscriptions            TenantSubscription[]
-  usageCounters            TenantUsageCounter[]
-  users                    User[]
-  userTokens               UserToken[]
-  userRoles                UserRole[]
-  refreshTokens            RefreshToken[]
-  settings                 TenantSetting[]
-  webhookEndpoints         WebhookEndpoint[]
-  webhookDeliveries        WebhookDelivery[]
-  apiKeys                  TenantApiKey[]
-  integrationConnections   IntegrationConnection[]
-  warehouses               Warehouse[]
-  warehouseBlackouts       WarehouseBlackout[]
-  products                 Product[]
-  carrierBlackoutZones     CarrierBlackoutZone[]
-  carrierCredentials       TenantCarrierCredential[]
-  warehouseCredentials     WarehouseCarrierCredential[]
-  inventoryStocks          InventoryStock[]
-  inventoryReservations    InventoryReservation[]
-  inventoryTransactions    InventoryTransaction[]
-  routingRules             RoutingRule[]
-  routingRuleVersions      RoutingRuleVersion[]
-  ruleSimulationLogs       RuleSimulationLog[]
-  fallbackChains           FallbackChain[]
-  orders                   Order[]
-  orderItems               OrderItem[]
-  fulfillmentOrders        FulfillmentOrder[]
-  fulfillmentOrderItems    FulfillmentOrderItem[]
-  orderStatusHistory       OrderStatusHistory[]
-  idempotencyKeys          IdempotencyKey[]
-  carrierRateCards         CarrierRateCard[]
-  rateQuotes               RateQuote[]
-  dispatchDecisions        DispatchDecision[]
-  dispatchAttempts         DispatchAttempt[]
-  shipments                Shipment[]
-  trackingEvents           TrackingEvent[]
-  reconciliationBatches    ReconciliationBatch[]
-  reconciliationRecords    ReconciliationRecord[]
-  reconciliationOverrides  ReconciliationMatchOverride[]
-  disputeTickets           DisputeTicket[]
-  disputeTicketItems       DisputeTicketItem[]
-  integrationFailures      IntegrationFailure[]
-  jobExecutions            JobExecution[]
-  notificationTemplates    NotificationTemplate[]
-  notificationLogs         NotificationLog[]
-  outboxEvents             OutboxEvent[]
-  UserPermission           UserPermission[]
+  orcaInboundDiscrepancies  InboundDiscrepancy[]          @relation("OrcaInboundDiscrepancyTenant")
+  id                        String                        @id @default(uuid()) @db.Uuid
+  name                      String
+  slug                      String                        @unique
+  status                    TenantStatus                  @default(ACTIVE)
+  createdAt                 DateTime                      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                 DateTime                      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt                 DateTime?                     @map("deleted_at") @db.Timestamptz(6)
+  suspendedAt               DateTime?                     @map("suspended_at") @db.Timestamptz(6)
+  suspendedBy               String?                       @map("suspended_by")
+  suspensionReason          String?                       @map("suspension_reason")
+  suspensionInternalNote    String?                       @map("suspension_internal_note")
+  unsuspendedAt             DateTime?                     @map("unsuspended_at") @db.Timestamptz(6)
+  unsuspendedBy             String?                       @map("unsuspended_by")
+  restorationReason         String?                       @map("restoration_reason")
+  subscriptions             TenantSubscription[]
+  usageCounters             TenantUsageCounter[]
+  users                     User[]
+  userTokens                UserToken[]
+  userRoles                 UserRole[]
+  refreshTokens             RefreshToken[]
+  settings                  TenantSetting[]
+  webhookEndpoints          WebhookEndpoint[]
+  webhookDeliveries         WebhookDelivery[]
+  apiKeys                   TenantApiKey[]
+  integrationConnections    IntegrationConnection[]
+  warehouses                Warehouse[]
+  warehouseBlackouts        WarehouseBlackout[]
+  products                  Product[]
+  carrierBlackoutZones      CarrierBlackoutZone[]
+  carrierCredentials        TenantCarrierCredential[]
+  warehouseCredentials      WarehouseCarrierCredential[]
+  inventoryStocks           InventoryStock[]
+  inventoryReservations     InventoryReservation[]
+  inventoryTransactions     InventoryTransaction[]
+  routingRules              RoutingRule[]
+  routingRuleVersions       RoutingRuleVersion[]
+  ruleSimulationLogs        RuleSimulationLog[]
+  fallbackChains            FallbackChain[]
+  orders                    Order[]
+  orderItems                OrderItem[]
+  fulfillmentOrders         FulfillmentOrder[]
+  fulfillmentOrderItems     FulfillmentOrderItem[]
+  orderStatusHistory        OrderStatusHistory[]
+  idempotencyKeys           IdempotencyKey[]
+  carrierRateCards          CarrierRateCard[]
+  rateQuotes                RateQuote[]
+  dispatchDecisions         DispatchDecision[]
+  dispatchAttempts          DispatchAttempt[]
+  shipments                 Shipment[]
+  trackingEvents            TrackingEvent[]
+  reconciliationBatches     ReconciliationBatch[]
+  reconciliationRecords     ReconciliationRecord[]
+  reconciliationOverrides   ReconciliationMatchOverride[]
+  disputeTickets            DisputeTicket[]
+  disputeTicketItems        DisputeTicketItem[]
+  integrationFailures       IntegrationFailure[]
+  jobExecutions             JobExecution[]
+  notificationTemplates     NotificationTemplate[]
+  notificationLogs          NotificationLog[]
+  outboxEvents              OutboxEvent[]
+  UserPermission            UserPermission[]
 
   serviceStatus                       SellerServiceStatus       @default(PENDING_ACTIVATION) @map("service_status")
   currentContractId                   String?                   @map("current_contract_id") @db.Uuid
@@ -868,6 +868,10 @@ model User {
 }
 
 model PlatformUser {
+  receiptReviews                   ReceiptReview[]      @relation("ReceiptReviewer")
+  reportedDiscrepancies            InboundDiscrepancy[] @relation("DiscrepancyReporter")
+  receiptInspections               ReceiptInspection[]  @relation("ReceiptInspector")
+  uploadedReceiptEvidence          ReceiptEvidence[]    @relation("ReceiptEvidenceUploader")
   orcaInboundReceipts              InboundReceipt[]     @relation("OrcaInboundReceiptReceiver")
   orcaReceiptCounts                ReceiptCount[]       @relation("OrcaReceiptCountOperator")
   orcaApprovedInboundDiscrepancies InboundDiscrepancy[] @relation("OrcaInboundDiscrepancyApprover")
@@ -1204,44 +1208,44 @@ model IntegrationConnection {
 }
 
 model Warehouse {
-  workingDays Int[] @default([1, 2, 3, 4, 5, 6, 7]) @map("working_days")
-  closedDates String[] @default([]) @map("closed_dates")
-  inventoryOperationRecords InventoryOperationRecord[] @relation("InventoryOperationWarehouse")
-  region String @default("SOUTH")
-  operatingStartMinute Int @default(480) @map("operating_start_minute")
-  operatingEndMinute Int @default(1080) @map("operating_end_minute")
-  version Int @default(1)
-  statusReason String? @map("status_reason")
-  orcaInboundReceipts      InboundReceipt[]             @relation("OrcaInboundReceiptWarehouse")
+  workingDays               Int[]                        @default([1, 2, 3, 4, 5, 6, 7]) @map("working_days")
+  closedDates               String[]                     @default([]) @map("closed_dates")
+  inventoryOperationRecords InventoryOperationRecord[]   @relation("InventoryOperationWarehouse")
+  region                    String                       @default("SOUTH")
+  operatingStartMinute      Int                          @default(480) @map("operating_start_minute")
+  operatingEndMinute        Int                          @default(1080) @map("operating_end_minute")
+  version                   Int                          @default(1)
+  statusReason              String?                      @map("status_reason")
+  orcaInboundReceipts       InboundReceipt[]             @relation("OrcaInboundReceiptWarehouse")
   orcaReceiptCounts         ReceiptCount[]               @relation("OrcaReceiptCountWarehouse")
-  orcaInboundDiscrepancies InboundDiscrepancy[]         @relation("OrcaInboundDiscrepancyWarehouse")
-  id                       String                       @id @default(uuid()) @db.Uuid
-  tenantId                 String?                      @map("tenant_id") @db.Uuid
-  code                     String
-  name                     String
-  address                  String
-  provinceCode             String                       @map("province_code")
-  districtCode             String?                      @map("district_code")
-  wardCode                 String                       @map("ward_code")
-  latitude                 Float
-  longitude                Float
-  dailyCapacity            Int                          @map("daily_capacity")
-  priority                 Int                          @default(0)
-  status                   WarehouseStatus              @default(ACTIVE)
-  contactName              String?                      @map("contact_name")
-  contactPhone             String?                      @map("contact_phone")
-  contactEmail             String?                      @map("contact_email")
-  createdAt                DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt                DateTime                     @updatedAt @map("updated_at") @db.Timestamptz(6)
-  deletedAt                DateTime?                    @map("deleted_at") @db.Timestamptz(6)
-  tenant                   Tenant?                      @relation(fields: [tenantId], references: [id])
-  blackouts                WarehouseBlackout[]
-  credentials              WarehouseCarrierCredential[]
-  inventoryStocks          InventoryStock[]
-  inventoryReservations    InventoryReservation[]
-  inventoryTransactions    InventoryTransaction[]
-  fulfillmentOrders        FulfillmentOrder[]
-  platformAssignments      PlatformUserWarehouse[]
+  orcaInboundDiscrepancies  InboundDiscrepancy[]         @relation("OrcaInboundDiscrepancyWarehouse")
+  id                        String                       @id @default(uuid()) @db.Uuid
+  tenantId                  String?                      @map("tenant_id") @db.Uuid
+  code                      String
+  name                      String
+  address                   String
+  provinceCode              String                       @map("province_code")
+  districtCode              String?                      @map("district_code")
+  wardCode                  String                       @map("ward_code")
+  latitude                  Float
+  longitude                 Float
+  dailyCapacity             Int                          @map("daily_capacity")
+  priority                  Int                          @default(0)
+  status                    WarehouseStatus              @default(ACTIVE)
+  contactName               String?                      @map("contact_name")
+  contactPhone              String?                      @map("contact_phone")
+  contactEmail              String?                      @map("contact_email")
+  createdAt                 DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                 DateTime                     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt                 DateTime?                    @map("deleted_at") @db.Timestamptz(6)
+  tenant                    Tenant?                      @relation(fields: [tenantId], references: [id])
+  blackouts                 WarehouseBlackout[]
+  credentials               WarehouseCarrierCredential[]
+  inventoryStocks           InventoryStock[]
+  inventoryReservations     InventoryReservation[]
+  inventoryTransactions     InventoryTransaction[]
+  fulfillmentOrders         FulfillmentOrder[]
+  platformAssignments       PlatformUserWarehouse[]
 
   ownershipScope                         OwnershipScope            @default(PLATFORM) @map("ownership_scope")
   timeZone                               String                    @default("Asia/Ho_Chi_Minh") @map("time_zone")
@@ -1286,25 +1290,25 @@ model Warehouse {
 }
 
 model WarehouseBlackout {
-  operationKey String? @map("operation_key") @db.Uuid
-  id          String    @id @default(uuid()) @db.Uuid
-  tenantId    String?   @map("tenant_id") @db.Uuid
-  warehouseId String    @map("warehouse_id") @db.Uuid
-  startAt     DateTime  @map("start_at") @db.Timestamptz(6)
-  endAt       DateTime  @map("end_at") @db.Timestamptz(6)
-  reason      String
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
-  tenant      Tenant?   @relation(fields: [tenantId], references: [id])
-  warehouse   Warehouse @relation(fields: [warehouseId], references: [id])
+  operationKey String?   @map("operation_key") @db.Uuid
+  id           String    @id @default(uuid()) @db.Uuid
+  tenantId     String?   @map("tenant_id") @db.Uuid
+  warehouseId  String    @map("warehouse_id") @db.Uuid
+  startAt      DateTime  @map("start_at") @db.Timestamptz(6)
+  endAt        DateTime  @map("end_at") @db.Timestamptz(6)
+  reason       String
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant       Tenant?   @relation(fields: [tenantId], references: [id])
+  warehouse    Warehouse @relation(fields: [warehouseId], references: [id])
 
   ownershipScope OwnershipScope @default(PLATFORM) @map("ownership_scope")
 
   @@unique([id, warehouseId])
   @@unique([tenantId, id, warehouseId])
   @@unique([tenantId, id])
-  @@index([tenantId, warehouseId, startAt, endAt])
   @@unique([warehouseId, operationKey])
+  @@index([tenantId, warehouseId, startAt, endAt])
   @@map("warehouse_blackouts")
 }
 
@@ -1605,15 +1609,16 @@ model InventoryStock {
 
 /// SS-1117: durable, immutable replay result for a physical inventory operation.
 model InventoryOperationRecord {
-  tenant Tenant @relation("InventoryOperationTenant", fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  warehouse Warehouse @relation("InventoryOperationWarehouse", fields: [warehouseId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  warehouseId String @map("warehouse_id") @db.Uuid
-  operationKey String @map("operation_key")
-  requestHash String @map("request_hash")
-  result Json @db.JsonB
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant       Tenant    @relation("InventoryOperationTenant", fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  warehouse    Warehouse @relation("InventoryOperationWarehouse", fields: [warehouseId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  id           String    @id @default(uuid()) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  warehouseId  String    @map("warehouse_id") @db.Uuid
+  operationKey String    @map("operation_key")
+  requestHash  String    @map("request_hash")
+  result       Json      @db.JsonB
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
   @@unique([tenantId, operationKey])
   @@index([warehouseId, createdAt])
   @@map("inventory_operation_records")
@@ -2446,6 +2451,7 @@ model NotificationLog {
 }
 
 model OutboxEvent {
+  receiptReview ReceiptReview?
   id            String            @id @default(uuid()) @db.Uuid
   tenantId      String?           @map("tenant_id") @db.Uuid
   aggregateType String            @map("aggregate_type")
@@ -2757,23 +2763,24 @@ model InboundShipment {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model InboundLine {
-  id                               String            @id @default(uuid()) @db.Uuid
-  tenantId                         String            @map("tenant_id") @db.Uuid
-  inboundShipmentId                String            @map("inbound_shipment_id") @db.Uuid
-  productId                        String            @map("product_id") @db.Uuid
-  declaredQty                      Int               @map("declared_qty")
-  declaredLotCode                  String?           @map("declared_lot_code")
-  declaredExpiryOn                 DateTime?         @map("declared_expiry_on") @db.Date
-  lineNo                           Int               @map("line_no")
-  warehouseId                      String            @map("warehouse_id") @db.Uuid
-  orcaTenant                       Tenant            @relation("OrcaInboundLineTenantId", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  orcaWarehouse                    Warehouse         @relation("OrcaInboundLineWarehouseId", fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  orcaProduct                      Product           @relation("OrcaInboundLineProductId", fields: [tenantId, productId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
-  orcaInboundShipment              InboundShipment   @relation("OrcaInboundLineInboundShipmentId", fields: [tenantId, inboundShipmentId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
-  orcaReceivingRecordInboundLineId ReceivingRecord[] @relation("OrcaReceivingRecordInboundLineId")
-  orcaReceiptCounts                ReceiptCount[]    @relation("OrcaReceiptCountLine")
-  createdAt                        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt                        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  reportedDiscrepancies            InboundDiscrepancy[] @relation("DiscrepancyAsnLine")
+  id                               String               @id @default(uuid()) @db.Uuid
+  tenantId                         String               @map("tenant_id") @db.Uuid
+  inboundShipmentId                String               @map("inbound_shipment_id") @db.Uuid
+  productId                        String               @map("product_id") @db.Uuid
+  declaredQty                      Int                  @map("declared_qty")
+  declaredLotCode                  String?              @map("declared_lot_code")
+  declaredExpiryOn                 DateTime?            @map("declared_expiry_on") @db.Date
+  lineNo                           Int                  @map("line_no")
+  warehouseId                      String               @map("warehouse_id") @db.Uuid
+  orcaTenant                       Tenant               @relation("OrcaInboundLineTenantId", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  orcaWarehouse                    Warehouse            @relation("OrcaInboundLineWarehouseId", fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  orcaProduct                      Product              @relation("OrcaInboundLineProductId", fields: [tenantId, productId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  orcaInboundShipment              InboundShipment      @relation("OrcaInboundLineInboundShipmentId", fields: [tenantId, inboundShipmentId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
+  orcaReceivingRecordInboundLineId ReceivingRecord[]    @relation("OrcaReceivingRecordInboundLineId")
+  orcaReceiptCounts                ReceiptCount[]       @relation("OrcaReceiptCountLine")
+  createdAt                        DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                        DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@unique([id, warehouseId])
   @@unique([tenantId, id, warehouseId])
@@ -2789,6 +2796,8 @@ model ReceivingRecord {
   orcaCount                        ReceiptCount?        @relation("OrcaReceiptCountRecord", fields: [tenantId, countId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
   receiptId                        String?              @map("receipt_id") @db.Uuid
   orcaReceipt                      InboundReceipt?      @relation("OrcaInboundReceiptLine", fields: [tenantId, receiptId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
+  inspections                      ReceiptInspection[]
+  evidencePhotos                   ReceiptEvidence[]    @relation("ReceiptEvidenceRecord")
   orcaDiscrepancies                InboundDiscrepancy[] @relation("OrcaInboundDiscrepancyLine")
   id                               String               @id @default(uuid()) @db.Uuid
   tenantId                         String               @map("tenant_id") @db.Uuid
@@ -2826,25 +2835,27 @@ model ReceivingRecord {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model QCResult {
-  id                          String          @id @default(uuid()) @db.Uuid
-  receivingRecordId           String          @map("receiving_record_id") @db.Uuid
-  tenantId                    String          @map("tenant_id") @db.Uuid
-  inspectionVersion           Int             @map("inspection_version")
-  conditionCode               String          @map("condition_code")
+  receiptInspectionId         String?            @map("receipt_inspection_id") @db.Uuid
+  receiptInspection           ReceiptInspection? @relation(fields: [tenantId, receiptInspectionId, receivingRecordId, warehouseId], references: [tenantId, id, receivingRecordId, warehouseId], onDelete: Restrict, onUpdate: Restrict, map: "qc_results_inspection_fkey")
+  id                          String             @id @default(uuid()) @db.Uuid
+  receivingRecordId           String             @map("receiving_record_id") @db.Uuid
+  tenantId                    String             @map("tenant_id") @db.Uuid
+  inspectionVersion           Int                @map("inspection_version")
+  conditionCode               String             @map("condition_code")
   qty                         Int
   reason                      String
-  evidenceKey                 String?         @map("evidence_key")
-  inspectedByPlatformUserId   String          @map("inspected_by_platform_user_id") @db.Uuid
-  reviewedByPlatformUserId    String?         @map("reviewed_by_platform_user_id") @db.Uuid
+  evidenceKey                 String?            @map("evidence_key")
+  inspectedByPlatformUserId   String             @map("inspected_by_platform_user_id") @db.Uuid
+  reviewedByPlatformUserId    String?            @map("reviewed_by_platform_user_id") @db.Uuid
   status                      QCResultStatus
-  warehouseId                 String          @map("warehouse_id") @db.Uuid
-  orcaTenant                  Tenant          @relation("OrcaQCResultTenantId", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  orcaWarehouse               Warehouse       @relation("OrcaQCResultWarehouseId", fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  orcaReceivingRecord         ReceivingRecord @relation("OrcaQCResultReceivingRecordId", fields: [tenantId, receivingRecordId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
-  orcaInspectedByPlatformUser PlatformUser    @relation("OrcaQCResultInspectedByPlatformUserId", fields: [inspectedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  orcaReviewedByPlatformUser  PlatformUser?   @relation("OrcaQCResultReviewedByPlatformUserId", fields: [reviewedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  createdAt                   DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt                   DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+  warehouseId                 String             @map("warehouse_id") @db.Uuid
+  orcaTenant                  Tenant             @relation("OrcaQCResultTenantId", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  orcaWarehouse               Warehouse          @relation("OrcaQCResultWarehouseId", fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  orcaReceivingRecord         ReceivingRecord    @relation("OrcaQCResultReceivingRecordId", fields: [tenantId, receivingRecordId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
+  orcaInspectedByPlatformUser PlatformUser       @relation("OrcaQCResultInspectedByPlatformUserId", fields: [inspectedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  orcaReviewedByPlatformUser  PlatformUser?      @relation("OrcaQCResultReviewedByPlatformUserId", fields: [reviewedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdAt                   DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                   DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@unique([id, warehouseId])
   @@unique([tenantId, id, warehouseId])
@@ -3729,6 +3740,7 @@ model Forecast {
 
 /// SS-1048: receipt header; ReceivingRecord is the receipt line and QC evidence.
 model InboundReceipt {
+  reviews                  ReceiptReview[]
   id                       String               @id @default(uuid()) @db.Uuid
   tenantId                 String               @map("tenant_id") @db.Uuid
   warehouseId              String               @map("warehouse_id") @db.Uuid
@@ -3784,6 +3796,14 @@ model ReceiptCount {
 
 /// SS-1048: quantity discrepancies are separate from per-condition QC findings.
 model InboundDiscrepancy {
+  inboundLineId            String?          @map("inbound_line_id") @db.Uuid
+  sourceRef                String?          @map("source_ref")
+  payloadHash              String?          @map("payload_hash") @db.VarChar(64)
+  receiptVersion           Int?             @map("receipt_version")
+  reportedByPlatformUserId String?          @map("reported_by_platform_user_id") @db.Uuid
+  photoIds                 String[]         @default([]) @map("photo_ids") @db.Uuid
+  inboundLine              InboundLine?     @relation("DiscrepancyAsnLine", fields: [tenantId, inboundLineId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict, map: "inbound_discrepancy_asn_line_fkey")
+  reporter                 PlatformUser?    @relation("DiscrepancyReporter", fields: [reportedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   id                       String           @id @default(uuid()) @db.Uuid
   tenantId                 String           @map("tenant_id") @db.Uuid
   warehouseId              String           @map("warehouse_id") @db.Uuid
@@ -3807,6 +3827,85 @@ model InboundDiscrepancy {
 
   @@unique([tenantId, id, warehouseId])
   @@unique([tenantId, operationKey])
+  @@unique([receiptId, sourceRef], map: "inbound_discrepancy_source_key")
   @@index([warehouseId, status, createdAt])
   @@map("inbound_discrepancies")
+}
+
+/// UC-39: immutable upload intent, bound to actual receiving evidence; storage is verified before use.
+model ReceiptEvidence {
+  id                       String          @id @default(uuid()) @db.Uuid
+  tenantId                 String          @map("tenant_id") @db.Uuid
+  warehouseId              String          @map("warehouse_id") @db.Uuid
+  receivingRecordId        String          @map("receiving_record_id") @db.Uuid
+  uploadedByPlatformUserId String          @map("uploaded_by_platform_user_id") @db.Uuid
+  operationKey             String          @map("operation_key") @db.Uuid
+  objectKey                String          @unique @map("object_key")
+  contentType              String          @map("content_type")
+  fileSizeBytes            Int             @map("file_size_bytes")
+  sha256                   String          @db.VarChar(64)
+  createdAt                DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  verifiedAt               DateTime?       @map("verified_at") @db.Timestamptz(6)
+  uploader                 PlatformUser    @relation("ReceiptEvidenceUploader", fields: [uploadedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  record                   ReceivingRecord @relation("ReceiptEvidenceRecord", fields: [tenantId, receivingRecordId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, operationKey])
+  @@index([receivingRecordId, createdAt], map: "receipt_evidence_record_created_idx")
+  @@map("receipt_evidence")
+}
+
+/// UC-39 durable, immutable Staff proposal; Manager disposition is a separate command.
+model ReceiptInspection {
+  id                        String          @id @default(uuid()) @db.Uuid
+  tenantId                  String          @map("tenant_id") @db.Uuid
+  warehouseId               String          @map("warehouse_id") @db.Uuid
+  receivingRecordId         String          @map("receiving_record_id") @db.Uuid
+  operationKey              String          @map("operation_key") @db.Uuid
+  payloadHash               String          @map("payload_hash") @db.VarChar(64)
+  inspectionVersion         Int             @map("inspection_version")
+  receiptVersion            Int             @map("receipt_version")
+  acceptedQty               Int             @map("accepted_qty")
+  quarantinedQty            Int             @map("quarantined_qty")
+  rejectedQty               Int             @map("rejected_qty")
+  reasonCode                String          @map("reason_code")
+  reason                    String
+  photoIds                  String[]        @map("photo_ids") @db.Uuid
+  inspectedByPlatformUserId String          @map("inspected_by_platform_user_id") @db.Uuid
+  inspectedAt               DateTime        @map("inspected_at") @db.Timestamptz(6)
+  status                    QCResultStatus  @default(PROPOSED)
+  record                    ReceivingRecord @relation(fields: [tenantId, receivingRecordId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict, map: "receipt_inspections_record_fkey")
+  inspector                 PlatformUser    @relation("ReceiptInspector", fields: [inspectedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  findings                  QCResult[]
+
+  @@unique([tenantId, id, receivingRecordId, warehouseId], map: "receipt_inspections_record_identity_key")
+  @@unique([tenantId, operationKey])
+  @@unique([receivingRecordId, inspectionVersion])
+  @@index([warehouseId, status, inspectedAt])
+  @@map("receipt_inspections")
+}
+
+/// UC-41: immutable Manager decision over the complete physical receipt evidence.
+model ReceiptReview {
+  id                       String         @id @default(uuid()) @db.Uuid
+  tenantId                 String         @map("tenant_id") @db.Uuid
+  warehouseId              String         @map("warehouse_id") @db.Uuid
+  receiptId                String         @map("receipt_id") @db.Uuid
+  operationKey             String         @map("operation_key") @db.Uuid
+  payloadHash              String         @map("payload_hash") @db.VarChar(64)
+  decision                 String
+  reason                   String
+  inspectionIds            String[]       @map("inspection_ids") @db.Uuid
+  discrepancyIds           String[]       @map("discrepancy_ids") @db.Uuid
+  receiptVersion           Int            @map("receipt_version")
+  reviewedByPlatformUserId String         @map("reviewed_by_platform_user_id") @db.Uuid
+  reviewedAt               DateTime       @map("reviewed_at") @db.Timestamptz(6)
+  notificationEventId      String         @unique @map("notification_event_id") @db.Uuid
+  receipt                  InboundReceipt @relation(fields: [tenantId, receiptId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict, map: "receipt_reviews_receipt_fkey")
+  reviewer                 PlatformUser   @relation("ReceiptReviewer", fields: [reviewedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  notificationEvent        OutboxEvent    @relation(fields: [notificationEventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, operationKey])
+  @@unique([receiptId, receiptVersion])
+  @@index([warehouseId, reviewedAt])
+  @@map("receipt_reviews")
 }

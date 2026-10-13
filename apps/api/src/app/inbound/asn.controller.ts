@@ -31,6 +31,7 @@ import {
 import {
   CurrentUser,
   RequireOrcaAction,
+  RequireRoles,
   orcaDatabaseContext,
   type AuthPrincipal,
 } from '@smartchain/iam';
@@ -96,6 +97,7 @@ class AsnSkuOptionResponseDto {
 @ApiBearerAuth()
 @ApiErrorEnvelope(401, 'Authentication is required')
 @ApiErrorEnvelope(403, 'ASN access is outside the authenticated scope')
+@RequireRoles('SELLER_OWNER', 'SELLER_STAFF')
 @Controller('v1/asns')
 export class AsnController {
   constructor(private readonly asns: AsnService) {}

@@ -1,0 +1,25 @@
+/** Object storage only; receipt ownership and live assignment stay with inbound. */
+export interface EvidenceObject {
+  readonly objectKey: string;
+  readonly contentType: 'image/jpeg' | 'image/png' | 'image/webp';
+  readonly fileSizeBytes: number;
+  readonly sha256: string;
+}
+
+export interface EvidenceUploadUrl {
+  readonly method: 'PUT';
+  readonly uploadUrl: string;
+  readonly expiresInSeconds: number;
+  readonly headers: Readonly<Record<string, string>>;
+}
+
+export abstract class EvidenceStorage {
+  /** The signature binds the checksum, so a still-valid URL cannot change evidence. */
+  abstract signUpload(input: EvidenceObject): Promise<EvidenceUploadUrl>;
+  /** Verify stored bytes, type and size before the caller records confirmation. */
+  abstract verify(input: EvidenceObject): Promise<void>;
+  abstract signDownload(objectKey: string): Promise<{
+    readonly downloadUrl: string;
+    readonly expiresInSeconds: number;
+  }>;
+}

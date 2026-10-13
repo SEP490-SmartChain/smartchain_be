@@ -5,8 +5,11 @@ import { S3Client } from '@aws-sdk/client-s3';
 
 import { RedisUploadRateLimiter } from './adapters/redis-upload-rate-limiter';
 import { S3UploadSigner } from './adapters/s3-upload-signer';
+import { S3EvidenceStorage } from './adapters/s3-evidence-storage';
+import { EvidenceStorage } from './ports/evidence-storage.port';
 import {
   S3_CLIENT,
+  S3_STORAGE_CLIENT,
   S3_UPLOAD_CONFIG,
   type S3UploadConfig,
 } from './config/s3-upload.config';
@@ -61,11 +64,32 @@ import {
           },
         }),
     },
+    {
+      provide: S3_STORAGE_CLIENT,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService): S3Client =>
+        new S3Client({
+          endpoint: config.getOrThrow<string>('S3_ENDPOINT'),
+          region: config.getOrThrow<string>('S3_REGION'),
+          forcePathStyle: config.get<boolean>('S3_FORCE_PATH_STYLE', true),
+          credentials: {
+            accessKeyId: config.getOrThrow<string>('S3_ACCESS_KEY'),
+            secretAccessKey: config.getOrThrow<string>('S3_SECRET_KEY'),
+          },
+        }),
+    },
     S3UploadSigner,
+    S3EvidenceStorage,
     RedisUploadRateLimiter,
     { provide: UploadSigner, useExisting: S3UploadSigner },
+    { provide: EvidenceStorage, useExisting: S3EvidenceStorage },
     { provide: UploadRateLimiter, useExisting: RedisUploadRateLimiter },
   ],
-  exports: [UploadService, PrivateArtifactStorage],
+  exports: [
+    UploadService,
+    PrivateArtifactStorage,
+    EvidenceStorage,
+    UploadRateLimiter,
+  ],
 })
 export class UploadModule {}

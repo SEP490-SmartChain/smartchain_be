@@ -125,6 +125,103 @@ describe('ASN HTTP authorization and input contract', () => {
       warehouseIds: [warehouseId],
     });
   }
+  it.each(['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'] as const)(
+    'keeps declarations out of warehouse list/detail and blocks seller read bypass for %s',
+    async (role) => {
+      iam.authenticate.mockResolvedValue({
+        ...seller,
+        tenantId: null,
+        actorScope: 'PLATFORM',
+        roles: [role],
+        warehouseIds: [warehouseId],
+      });
+      const row = {
+        id,
+        warehouseId,
+        asnCode: 'ASN-PHYSICAL',
+        receiptIds: [id],
+        status: 'RECEIVING',
+        version: 2,
+        arrivedAt: '2026-10-11T08:00:00.000Z',
+        tenantId: id,
+        createdByUserId: id,
+        cartonCount: 9,
+        cartonLabelRefs: ['ASN-PHYSICAL:C001'],
+        externalReference: 'Private seller reference',
+        lines: [
+          {
+            id,
+            lineNo: 1,
+            sku: 'SKU',
+            productName: 'Product',
+            receivedQty: 7,
+            declaredQty: 10,
+            declaredLotCode: 'DECLARED-LOT',
+            declaredExpiryOn: '2027-01-01',
+            declaredValue: '10000',
+          },
+        ],
+      };
+      asns.get.mockResolvedValue(row);
+      asns.list.mockResolvedValue({
+        items: [row],
+        pagination: { limit: 20, hasNext: false, nextCursor: null },
+      });
+      const expected = {
+        id,
+        warehouseId,
+        asnCode: row.asnCode,
+        status: row.status,
+        receiptIds: [id],
+        version: 2,
+        arrivedAt: row.arrivedAt,
+        lines: [
+          { id, lineNo: 1, sku: 'SKU', productName: 'Product', receivedQty: 7 },
+        ],
+      };
+      const list = await fetch(`${url}/warehouses/${warehouseId}/asns`, {
+        headers,
+      });
+      expect(list.status).toBe(200);
+      expect(((await list.json()) as { data: unknown }).data).toEqual([
+        expected,
+      ]);
+      const detail = await fetch(
+        `${url}/warehouses/${warehouseId}/asns/${id}`,
+        { headers },
+      );
+      expect(detail.status).toBe(200);
+      expect(((await detail.json()) as { data: unknown }).data).toEqual(
+        expected,
+      );
+      expect(
+        (await fetch(`${url}/asns?warehouseId=${warehouseId}`, { headers }))
+          .status,
+      ).toBe(403);
+      expect((await fetch(`${url}/asns/${id}`, { headers })).status).toBe(403);
+    },
+  );
+  it('preserves declared lines for the authenticated Seller directory and detail', async () => {
+    const row = {
+      id,
+      lines: [{ declaredQty: 10, declaredLotCode: 'Seller lot' }],
+    };
+    asns.list.mockResolvedValue({
+      items: [row],
+      pagination: { limit: 20, hasNext: false, nextCursor: null },
+    });
+    asns.get.mockResolvedValue(row);
+    const list = await fetch(`${url}/asns`, { headers });
+    expect(list.status).toBe(200);
+    expect(((await list.json()) as { data: unknown }).data).toEqual([row]);
+    expect(
+      (
+        (await (await fetch(`${url}/asns/${id}`, { headers })).json()) as {
+          data: unknown;
+        }
+      ).data,
+    ).toEqual(row);
+  });
   it('routes actual count with the authenticated Staff and selected warehouse only', async () => {
     warehouseStaff();
     counts.record.mockResolvedValue({ id, receivedQty: 5 });

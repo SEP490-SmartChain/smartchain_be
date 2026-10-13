@@ -219,7 +219,8 @@
     "storageUnavailable": "Upload storage is temporarily unavailable. Please try again.",
     "presignRateLimited": "Too many upload URL requests. Please try again later.",
     "rateLimiterUnavailable": "Upload URL requests are temporarily unavailable. Please try again.",
-    "objectForbidden": "The requested object does not belong to this workspace."
+    "objectForbidden": "The requested object does not belong to this workspace.",
+    "evidenceInvalid": "Use an unchanged JPEG, PNG or WebP image up to 5 MB."
   },
   "warehouse": {
     "notFound": "Warehouse was not found in this workspace.",
@@ -263,6 +264,15 @@
     "asnWarehouseUnavailable": "The warehouse is unavailable on the selected arrival date or time. Check its calendar and downtime.",
     "asnVersionConflict": "This ASN changed since you opened it. Reload before trying again.",
     "asnInvalidLine": "Check the active warehouse, active seller SKUs, quantities and carton count.",
-    "asnDuplicate": "This creation request was already used with different ASN data."
+    "asnDuplicate": "This creation request was already used with different ASN data.",
+    "evidenceConflict": "This photo cannot be used for the current receipt. Reload and check that receiving is open, the image is confirmed, and the photo limit has not been reached.",
+    "qcInvalid": "Classify the complete observed quantity, explain exceptions and select confirmed photos for damage.",
+    "qcConflict": "This receipt or its QC evidence changed. Reload, or retry the same inspection after an uncertain response.",
+    "discrepancyInvalid": "Select a completed count/QC discrepancy and explain it.",
+    "discrepancyConflict": "The receipt or discrepancy changed. Reload or retry the same report.",
+    "reviewInvalid": "Select the complete receipt evidence and explain the Manager decision.",
+    "reviewConflict": "Receipt evidence changed or cannot be approved. Reload and check count, QC and discrepancies.",
+    "stockInvalid": "Select valid distinct receiving and quarantine bins and the current receipt revision.",
+    "stockConflict": "Reload the reviewed receipt and check bin type, capacity and ownership. Preserve the operation when retrying an uncertain result."
   }
 }

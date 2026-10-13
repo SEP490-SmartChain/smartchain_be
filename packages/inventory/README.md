@@ -28,6 +28,11 @@ durable replay, live warehouse Staff scope and BR-05/06 quarantine eligibility.
 It does not approve QC or post stock. See [arrival](../../docs/SS-1071-ASN-ARRIVAL.md)
 and [physical count contract](../../docs/SS-1071-RECEIVING-COUNTS.md).
 
+`ReceiptEvidenceService` adds private UC-39 receipt photos on counted lot records.
+Storage and rate limiting use shared ports wired at the application composition
+root; inventory does not depend on uploads. See
+[receipt photo contract](../../docs/SS-1071-RECEIPT-PHOTOS.md).
+
 ## API đọc tồn kho (SS-442, SRS §3.10.1)
 
 - `GET /api/v1/inventory/stocks` — `SELLER_OWNER`/`SELLER_STAFF`, action RLS `inventory.read`: tồn
@@ -80,3 +85,15 @@ Hành vi của repository (đã kiểm thử với PostgreSQL thật):
 - Event chưa có consumer.
 - Mapped reservation nhả đúng `stockId`; source legacy chỉ chọn `LEGACY_UNMAPPED`. Ledger lưu stock/lot/bin, actor và operation key. ACTIVE đã assign hoặc consume không đi qua primitive này.
 - Demo Sprint 3: `npm run demo:reset`; xem [handoff](../../docs/ORCA-SPRINT3.md). Seed legacy 13 chỉ phục vụ regression, không là dữ liệu ORCA mới.
+
+UC-40 discrepancy reporting is documented in [RECEIPT-DISCREPANCY.md](RECEIPT-DISCREPANCY.md).
+
+UC-41 Manager disposition and its pending Seller notification intent are documented in
+[RECEIPT-REVIEW.md](RECEIPT-REVIEW.md). Stock posting is a separate receiving command.
+
+SS-1072 reviewed actual-stock recognition through the P3 facade is documented in
+[RECEIPT-STOCK.md](RECEIPT-STOCK.md). Received positions remain non-sellable until putaway.
+
+SS-1077 queued inbound task planning and its scoped worker privileges are documented
+in [PUTAWAY-PLANNING.md](PUTAWAY-PLANNING.md). Planning reserves eligible bin capacity;
+Staff confirmation remains a separate physical command.

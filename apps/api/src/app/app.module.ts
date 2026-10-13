@@ -51,6 +51,11 @@ import { PlatformDashboardController } from './platform/platform-dashboard.contr
 import { PlatformTenantsController } from './platform/platform-tenants.controller';
 import { UploadsController } from './uploads/uploads.controller';
 import { WarehouseAsnsController } from './inbound/warehouse-asns.controller';
+import { ReceiptDiscrepancyController } from './inbound/receipt-discrepancy.controller';
+import { ReceiptReviewController } from './inbound/receipt-review.controller';
+import { ReceiptStockController } from './inbound/receipt-stock.controller';
+import { ReceiptInspectionController } from './inbound/receipt-inspection.controller';
+import { ReceiptEvidenceController } from './inbound/receipt-evidence.controller';
 import { AsnController } from './inbound/asn.controller';
 import { HttpExceptionFilter } from './common/http/http-exception.filter';
 import { TransformInterceptor } from './common/http/transform.interceptor';
@@ -85,7 +90,7 @@ import { createLoggerParams } from './config/logger.config';
     IamModule,
     BillingModule,
     CatalogModule,
-    InventoryModule,
+    InventoryModule.withEvidenceStorage(UploadModule),
     RulesModule.register({ imports: [CatalogModule] }),
     RatingModule,
     OrdersModule,
@@ -127,6 +132,11 @@ import { createLoggerParams } from './config/logger.config';
     UploadsController,
     AsnController,
     WarehouseAsnsController,
+    ReceiptEvidenceController,
+    ReceiptInspectionController,
+    ReceiptDiscrepancyController,
+    ReceiptReviewController,
+    ReceiptStockController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },
