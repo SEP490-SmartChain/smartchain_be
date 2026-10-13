@@ -10,11 +10,18 @@ import { PrivateArtifactStorage } from '@smartchain/uploads';
 
 import { commercialError } from '../domain/commercial.errors';
 import { canonicalJson, sha256 } from '../domain/commercial.rules';
+import {
+  normalizedBusinessProfile,
+  wrappedContractText,
+} from '../domain/contract-business-profile';
 import type { SigningView } from '../domain/commercial.types';
 import { ContractViewDto, type StartSigningDto } from '../dto/commercial.dto';
 import { SignNowPort } from '../ports/signnow.port';
 
-export function contractView(row: SellerContract): ContractViewDto {
+export function contractView(
+  row: SellerContract,
+  plan?: { name: string; monthlyFeeVnd: string },
+): ContractViewDto {
   return {
     id: row.id,
     tenantId: row.tenantId,
@@ -22,6 +29,8 @@ export function contractView(row: SellerContract): ContractViewDto {
     status: row.status,
     agreementVersionRef: row.agreementVersionRef,
     planVersionId: row.planVersionId,
+    planName: plan?.name ?? null,
+    monthlyFeeVnd: plan?.monthlyFeeVnd ?? null,
     depositRequiredVnd: row.depositRequiredVnd.toFixed(0),
     creditLimitVnd: row.creditLimitVnd.toFixed(0),
     effectiveFrom: row.effectiveFrom.toISOString().slice(0, 10),
@@ -60,6 +69,9 @@ export class SellerContractService {
     requestIp: string | undefined,
   ): Promise<SigningView> {
     const tenantId = ownSeller(actor);
+    const businessProfile = input.businessProfile
+      ? normalizedBusinessProfile(input.businessProfile)
+      : null;
     const context = orcaDatabaseContext(actor, 'contract.create', { tenantId });
     if (!this.signNow.isConfigured())
       throw commercialError(
@@ -76,10 +88,17 @@ export class SellerContractService {
         include: { contract: true },
       });
       if (replay) {
+        const previousProfile =
+          replay.snapshot &&
+          typeof replay.snapshot === 'object' &&
+          !Array.isArray(replay.snapshot)
+            ? (replay.snapshot['businessProfile'] ?? null)
+            : null;
         if (
           replay.contract.agreementId !== input.agreementId ||
           replay.contract.agreementVersionRef !== input.agreementVersionRef ||
-          replay.createdByUserId !== actor.userId
+          replay.createdByUserId !== actor.userId ||
+          canonicalJson(previousProfile) !== canonicalJson(businessProfile)
         )
           throw commercialError(
             'IDEMPOTENCY_CONFLICT',
@@ -181,8 +200,26 @@ export class SellerContractService {
           'BUSINESS_RULE',
         );
       const contractId = randomUUID();
+      if (
+        agreement.compositionMode === 'BUSINESS_PROFILE_V1' &&
+        !businessProfile
+      )
+        throw commercialError(
+          'BUSINESS_PROFILE_REQUIRED',
+          'Complete the contracting party information before preparing this agreement.',
+          'VALIDATION',
+        );
+      if (
+        agreement.compositionMode !== 'BUSINESS_PROFILE_V1' &&
+        businessProfile
+      )
+        throw commercialError(
+          'BUSINESS_PROFILE_UNSUPPORTED',
+          'Reload the catalog to select an agreement that supports contracting party details.',
+          'VALIDATION',
+        );
       const values = {
-        seller_name: tenant.name,
+        seller_name: businessProfile?.legalName ?? tenant.name,
         agreement_version: agreement.versionRef,
         plan_name: agreement.plan.orcaPlan.name,
         monthly_fee_vnd: agreement.plan.monthlyFeeVnd.toFixed(0),
@@ -193,6 +230,22 @@ export class SellerContractService {
         contract_id: contractId,
         claim_cap_vnd: agreement.claimCapVnd.toFixed(0),
         storage_allowance_m3: agreement.plan.storageAllowanceM3.toString(),
+        ...(businessProfile
+          ? {
+              seller_address: businessProfile.address,
+              seller_registration_number:
+                businessProfile.registrationNumber ??
+                'Không khai báo mã số đăng ký kinh doanh',
+              seller_representative_name: businessProfile.representativeName,
+              seller_representative_title: businessProfile.representativeTitle,
+              seller_authority_basis: businessProfile.authorityBasis,
+              seller_phone: businessProfile.phone,
+              seller_email: owner.email,
+              prepared_on: now.toISOString().slice(0, 10),
+              service_tariff_version: `${agreement.serviceTariff.code} v${agreement.serviceTariff.versionNo}`,
+              freight_tariff_version: `${agreement.freightTariff.code} v${agreement.freightTariff.versionNo}`,
+            }
+          : {}),
       };
       const snapshot = {
         agreementId: agreement.id,
@@ -203,7 +256,21 @@ export class SellerContractService {
         templateHash: agreement.templateHash,
         providerOwnerEmail: agreement.providerOwnerEmail,
         compositionMode: agreement.compositionMode,
-        values,
+        pdfTextSnapshot: true,
+        ...(businessProfile ? { businessProfile: { ...businessProfile } } : {}),
+        values: businessProfile
+          ? Object.fromEntries(
+              Object.entries(values).map(([key, value]) => {
+                if (typeof value !== 'string')
+                  throw commercialError(
+                    'SIGNNOW_SNAPSHOT_INVALID',
+                    'A frozen contract value is missing.',
+                    'VALIDATION',
+                  );
+                return [key, wrappedContractText(value)];
+              }),
+            )
+          : values,
       };
       await PrismaService.applyOrcaContext(tx, context);
       await tx.sellerContract.create({
@@ -446,8 +513,27 @@ export class SellerContractService {
           orderBy: { createdAt: 'desc' },
           take: 50,
         });
+        await PrismaService.applyOrcaContext(
+          tx,
+          orcaDatabaseContext(actor, 'tariff.read'),
+        );
+        const plans = await tx.servicePlanVersion.findMany({
+          where: { id: { in: contracts.map((row) => row.planVersionId) } },
+          include: { orcaPlan: { select: { name: true } } },
+        });
         return {
-          contracts: contracts.map(contractView),
+          contracts: contracts.map((row) => {
+            const plan = plans.find((item) => item.id === row.planVersionId);
+            return contractView(
+              row,
+              plan
+                ? {
+                    name: plan.orcaPlan.name,
+                    monthlyFeeVnd: plan.monthlyFeeVnd.toFixed(0),
+                  }
+                : undefined,
+            );
+          }),
           signingRequests: signingRequests.map((row) => this.signingView(row)),
           serviceStatus: tenant.serviceStatus,
           serviceVersion: tenant.serviceVersion,

@@ -74,7 +74,33 @@ export class SignNowAdapter extends SignNowPort {
       );
     }
     const roleId = providerId(role['unique_id']);
+    const pageCount = Number(document['page_count']);
+    if (!Number.isInteger(pageCount) || pageCount < 1 || pageCount > 100)
+      invalid();
     const fields = documentFields(document);
+    const names = new Set<string>();
+    const ids = new Set<string>();
+    for (const field of fields) {
+      const attributes = fieldAttributes(field);
+      const name = string(attributes['name']);
+      const id = providerId(field['id']);
+      const page = fieldNumber(attributes, 'page_number');
+      if (
+        names.has(name) ||
+        ids.has(id) ||
+        field['role_id'] !== roleId ||
+        field['role'] !== roleName ||
+        !Number.isInteger(page) ||
+        page >= pageCount ||
+        fieldNumber(attributes, 'width') === 0 ||
+        fieldNumber(attributes, 'height') === 0
+      )
+        invalid();
+      fieldNumber(attributes, 'x');
+      fieldNumber(attributes, 'y');
+      names.add(name);
+      ids.add(id);
+    }
     const signatureIds = fields
       .filter(
         (field) =>
@@ -92,9 +118,7 @@ export class SignNowAdapter extends SignNowPort {
         status: string(invite['status']),
       };
     });
-    const pageCount = Number(document['page_count']);
-    if (!Number.isInteger(pageCount) || pageCount < 1 || pageCount > 100)
-      invalid();
+    const renderedElements = array(document['texts'] ?? []).map(record);
     const texts = Object.fromEntries(
       fields
         .filter((field) => field['type'] === 'text')
@@ -108,6 +132,20 @@ export class SignNowAdapter extends SignNowPort {
                   ? attributes['prefilled_text']
                   : '',
               locked: attributes['lock_to_sign_prefill'] === true,
+              ...(() => {
+                const matches = renderedElements.filter(
+                  (element) =>
+                    Number(element['page_number']) ===
+                      attributes['page_number'] &&
+                    Number(element['x']) === attributes['x'] &&
+                    Number(element['y']) === attributes['y'],
+                );
+                if (matches.length === 0) return {};
+                const value = string(matches[0]?.['data']);
+                if (matches.some((element) => element['data'] !== value))
+                  invalid();
+                return { renderedValue: value };
+              })(),
             },
           ];
         }),
@@ -157,9 +195,7 @@ export class SignNowAdapter extends SignNowPort {
         roleName,
         Number(document['page_count']),
       );
-      await this.http.json('PUT', `/document/${documentId}`, {
-        fields: prepared,
-      });
+      await this.putPreparedFields(documentId, prepared, document);
       return;
     }
     const fields = documentFields(document);
@@ -210,12 +246,74 @@ export class SignNowAdapter extends SignNowPort {
         height: fieldNumber(attributes, 'height'),
         ...(prefilledText === undefined
           ? {}
-          : { prefilled_text: prefilledText, lock_to_sign_prefill: true }),
+          : {
+              prefilled_text: prefilledText,
+              lock_to_sign_prefill: true,
+              size: 10,
+              font: 'Arial',
+            }),
       };
     });
-    await this.http.json('PUT', `/document/${documentId}`, {
-      fields: editedFields,
-    });
+    await this.putPreparedFields(documentId, editedFields, document);
+  }
+
+  private async putPreparedFields(
+    documentId: string,
+    fields: Record<string, unknown>[],
+    document: Record<string, unknown>,
+  ): Promise<void> {
+    const texts = fields
+      .filter((field) => field['type'] === 'text')
+      .map((field) => ({
+        page_number: field['page_number'],
+        x: field['x'],
+        y: field['y'],
+        size: 10,
+        font: 'Arial',
+        line_height: 12,
+        data: field['prefilled_text'],
+      }));
+    const existing = array(document['texts'] ?? []).map(record);
+    // A lost successful PUT can be retried without appending duplicate sender elements.
+    const rendered = texts.map((text) =>
+      existing.filter(
+        (element) =>
+          Number(element['page_number']) === text.page_number &&
+          Number(element['x']) === text.x &&
+          Number(element['y']) === text.y,
+      ),
+    );
+    if (rendered.some((matches) => matches.length > 0)) {
+      const prepared = await this.getDocument(
+        documentId,
+        string(fields[0]?.['role']),
+      );
+      if (
+        texts.every(
+          (text, index) =>
+            rendered[index]?.length === 1 &&
+            rendered[index]?.[0]?.['data'] === text.data,
+        ) &&
+        fields
+          .filter((field) => field['type'] === 'text')
+          .every((field) => {
+            const text = prepared.texts[string(field['name'])];
+            return (
+              text?.locked &&
+              text.value === field['prefilled_text'] &&
+              text.renderedValue === field['prefilled_text']
+            );
+          })
+      )
+        return;
+      throw commercialError(
+        'SIGNNOW_SNAPSHOT_MISMATCH',
+        'Existing rendered commercial terms require reconciliation.',
+      );
+    }
+    // signNow collapsed downloads do not include unfulfilled prefilled fields.
+    // Sender text makes the same frozen values visible in the pre-sign PDF.
+    await this.http.json('PUT', `/document/${documentId}`, { fields, texts });
   }
 
   override async createInvite(

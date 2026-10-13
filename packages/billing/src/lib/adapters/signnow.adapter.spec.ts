@@ -156,6 +156,154 @@ describe('signNow protocol and evidence allowlist', () => {
       body.fields.find((field) => field.type === 'signature')?.page_number,
     ).toBe(10);
   });
+  it.each([
+    { page_number: -1 },
+    { page_number: 16 },
+    { page_number: 1.5 },
+    { x: -1 },
+    { y: Number.NaN },
+    { width: 0 },
+    { height: 0 },
+  ])(
+    'rejects an unusable field layout before preparing a signing copy %j',
+    async (changes) => {
+      const doc = fixture();
+      const field = doc.fields[0];
+      if (!field) throw new Error('Synthetic signature field is required');
+      field.json_attributes = {
+        ...field.json_attributes,
+        ...changes,
+      };
+      http.json.mockResolvedValue(doc);
+      await expect(
+        adapter.getDocument(documentId, 'Role 1'),
+      ).rejects.toMatchObject({
+        code: 'COMMERCIAL.SIGNNOW_INVALID_RESPONSE',
+      });
+      expect(http.json).toHaveBeenCalledTimes(1);
+    },
+  );
+  it('rejects duplicate commercial names rather than hiding an editable duplicate', async () => {
+    const doc = fixture();
+    http.json.mockResolvedValue({
+      ...doc,
+      fields: [
+        ...doc.fields,
+        {
+          ...doc.fields[1],
+          id: 'f'.repeat(40),
+          json_attributes: {
+            ...doc.fields[1]?.json_attributes,
+            lock_to_sign_prefill: false,
+          },
+        },
+      ],
+    });
+    await expect(
+      adapter.getDocument(documentId, 'Role 1'),
+    ).rejects.toMatchObject({
+      code: 'COMMERCIAL.SIGNNOW_INVALID_RESPONSE',
+    });
+  });
+  it('rejects a field assigned outside the sole reviewed signer role', async () => {
+    const doc = fixture();
+    http.json.mockResolvedValue({
+      ...doc,
+      fields: doc.fields.map((field) => ({
+        ...field,
+        role_id: 'f'.repeat(40),
+      })),
+    });
+    await expect(
+      adapter.getDocument(documentId, 'Role 1'),
+    ).rejects.toMatchObject({
+      code: 'COMMERCIAL.SIGNNOW_INVALID_RESPONSE',
+    });
+  });
+  it('includes the same frozen data in the PDF rendered before signing', async () => {
+    http.json
+      .mockResolvedValueOnce(fixture())
+      .mockResolvedValueOnce({ id: documentId });
+    await adapter.prefill(
+      documentId,
+      { monthly_fee_vnd: '4000000' },
+      'EXISTING_FIELDS',
+      'Role 1',
+    );
+    expect(http.json).toHaveBeenLastCalledWith(
+      'PUT',
+      `/document/${documentId}`,
+      expect.objectContaining({
+        texts: [
+          expect.objectContaining({
+            data: '4000000',
+            page_number: 10,
+            x: 60,
+            y: 350,
+          }),
+        ],
+      }),
+    );
+  });
+  it('maps rendered sender data without retaining sender identity', async () => {
+    http.json.mockResolvedValue({
+      ...fixture(),
+      texts: [
+        {
+          page_number: '10',
+          x: '60',
+          y: '350',
+          data: '4000000',
+          email: 'sender@example.test',
+        },
+      ],
+    });
+    expect(
+      (await adapter.getDocument(documentId, 'Role 1')).texts['monthly_fee_vnd']
+        ?.renderedValue,
+    ).toBe('4000000');
+  });
+  it('rejects conflicting rendered data at the same frozen field position', async () => {
+    http.json.mockResolvedValue({
+      ...fixture(),
+      texts: [
+        { page_number: 10, x: 60, y: 350, data: '4000000' },
+        { page_number: 10, x: 60, y: 350, data: '12000000' },
+      ],
+    });
+    await expect(
+      adapter.getDocument(documentId, 'Role 1'),
+    ).rejects.toMatchObject({ code: 'COMMERCIAL.SIGNNOW_INVALID_RESPONSE' });
+  });
+  it('reconciles a retry of a successful snapshot PUT without adding duplicate rendered text', async () => {
+    const doc = {
+      ...fixture(),
+      texts: [{ page_number: '10', x: '60', y: '350', data: '4000000' }],
+    };
+    http.json.mockResolvedValue(doc);
+    await adapter.prefill(
+      documentId,
+      { monthly_fee_vnd: '4000000' },
+      'EXISTING_FIELDS',
+      'Role 1',
+    );
+    expect(http.json.mock.calls.every((call) => call[0] === 'GET')).toBe(true);
+  });
+  it('does not append values to a conflicting existing rendered snapshot', async () => {
+    http.json.mockResolvedValue({
+      ...fixture(),
+      texts: [{ page_number: '10', x: '60', y: '350', data: '12000000' }],
+    });
+    await expect(
+      adapter.prefill(
+        documentId,
+        { monthly_fee_vnd: '4000000' },
+        'EXISTING_FIELDS',
+        'Role 1',
+      ),
+    ).rejects.toMatchObject({ code: 'COMMERCIAL.SIGNNOW_SNAPSHOT_MISMATCH' });
+    expect(http.json.mock.calls.every((call) => call[0] === 'GET')).toBe(true);
+  });
   it('uses embedded link delivery and the Owner contract route, without sending email', async () => {
     http.json.mockResolvedValue({
       data: [{ id: inviteId, email: signer, role_id: roleId }],

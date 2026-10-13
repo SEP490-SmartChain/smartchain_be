@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
@@ -6,6 +7,7 @@ import {
   IsIn,
   IsInt,
   IsOptional,
+  IsObject,
   IsString,
   IsUUID,
   Matches,
@@ -13,6 +15,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
 
 export class CreatePlanVersionDto {
@@ -26,7 +29,7 @@ export class CreatePlanVersionDto {
   @IsIn(['BASIC', 'STANDARD', 'ENTERPRISE'])
   code!: 'BASIC' | 'STANDARD' | 'ENTERPRISE';
   @ApiProperty() @IsString() @MaxLength(100) name!: string;
-  @ApiProperty({ example: '4000000' })
+  @ApiProperty({ example: '7000000' })
   @Matches(/^(0|[1-9]\d{0,19})$/)
   monthlyFeeVnd!: string;
   @ApiProperty({ example: 500 })
@@ -56,13 +59,21 @@ export class CreatePlanVersionDto {
 
 export class PublishAgreementDto {
   @ApiPropertyOptional({
-    enum: ['EXISTING_FIELDS', 'ORCA_REFERENCE_16_V1'],
+    enum: ['EXISTING_FIELDS', 'ORCA_REFERENCE_16_V1', 'BUSINESS_PROFILE_V1'],
     default: 'EXISTING_FIELDS',
   })
   @IsOptional()
-  @IsIn(['EXISTING_FIELDS', 'ORCA_REFERENCE_16_V1'])
-  compositionMode?: 'EXISTING_FIELDS' | 'ORCA_REFERENCE_16_V1';
-  @ApiProperty() @IsUUID() planVersionId!: string;
+  @IsIn(['EXISTING_FIELDS', 'ORCA_REFERENCE_16_V1', 'BUSINESS_PROFILE_V1'])
+  compositionMode?:
+    | 'EXISTING_FIELDS'
+    | 'ORCA_REFERENCE_16_V1'
+    | 'BUSINESS_PROFILE_V1';
+  @ApiProperty({
+    description:
+      'Published BASIC or STANDARD version; ENTERPRISE uses a negotiated custom contract.',
+  })
+  @IsUUID()
+  planVersionId!: string;
   @ApiProperty() @IsUUID() serviceTariffVersionId!: string;
   @ApiProperty() @IsUUID() freightTariffVersionId!: string;
   @ApiProperty() @IsString() @MaxLength(100) versionRef!: string;
@@ -88,12 +99,47 @@ export class PublishAgreementDto {
   claimCapVnd!: string;
 }
 
+export class ContractBusinessProfileDto {
+  @ApiProperty() @IsString() @MinLength(2) @MaxLength(150) legalName!: string;
+  @ApiProperty() @IsString() @MinLength(5) @MaxLength(250) address!: string;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Matches(/^[A-Za-z0-9-]{3,30}$/)
+  registrationNumber?: string;
+  @ApiProperty()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(100)
+  representativeName!: string;
+  @ApiProperty()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(80)
+  representativeTitle!: string;
+  @ApiProperty()
+  @IsString()
+  @MinLength(5)
+  @MaxLength(200)
+  authorityBasis!: string;
+  @ApiProperty() @Matches(/^\+?[0-9][0-9 ()-]{6,24}$/) phone!: string;
+}
+
 export class StartSigningDto {
   @ApiProperty() @IsUUID() agreementId!: string;
   @ApiProperty() @IsString() @MaxLength(100) agreementVersionRef!: string;
   @ApiProperty({ description: 'Stable UUID across retry.' })
   @IsUUID()
   operationKey!: string;
+  @ApiPropertyOptional({
+    type: ContractBusinessProfileDto,
+    description:
+      'Required for BUSINESS_PROFILE_V1 agreements. Frozen before signing; not an identity or tenant override.',
+  })
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => ContractBusinessProfileDto)
+  businessProfile?: ContractBusinessProfileDto;
 }
 
 export class BankReceiptDto {
@@ -168,6 +214,8 @@ export class ContractViewDto {
   @ApiProperty() status!: string;
   @ApiProperty() agreementVersionRef!: string;
   @ApiProperty() planVersionId!: string;
+  @ApiPropertyOptional({ nullable: true }) planName!: string | null;
+  @ApiPropertyOptional({ nullable: true }) monthlyFeeVnd!: string | null;
   @ApiProperty() depositRequiredVnd!: string;
   @ApiProperty() creditLimitVnd!: string;
   @ApiProperty() effectiveFrom!: string;

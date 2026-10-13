@@ -16,6 +16,7 @@ interface FrozenSnapshot {
   readonly templateHash: string;
   readonly providerOwnerEmail: string;
   readonly compositionMode: string;
+  readonly pdfTextSnapshot: boolean;
   readonly values: Readonly<Record<string, string>>;
 }
 
@@ -36,6 +37,7 @@ function snapshotOf(request: ContractSigningRequest): FrozenSnapshot {
     templateHash: string(snapshot['templateHash']),
     providerOwnerEmail: string(snapshot['providerOwnerEmail']),
     compositionMode: string(snapshot['compositionMode']),
+    pdfTextSnapshot: snapshot['pdfTextSnapshot'] === true,
     values,
   };
 }
@@ -204,10 +206,13 @@ export class SigningVerificationService {
           !invite ||
           invite.email.toLowerCase() !== row.signerEmail.toLowerCase() ||
           invite.roleId !== candidate.roleId ||
+          Object.keys(candidate.texts).length !== Object.keys(values).length ||
           !Object.entries(values).every(
             ([key, value]) =>
               candidate.texts[key]?.locked &&
-              candidate.texts[key]?.value === value,
+              candidate.texts[key]?.value === value &&
+              (!snapshot.pdfTextSnapshot ||
+                candidate.texts[key]?.renderedValue === value),
           )
         )
           throw commercialError(
@@ -363,10 +368,13 @@ export class SigningVerificationService {
           (snapshot.compositionMode === 'ORCA_REFERENCE_16_V1' &&
             (document.requiredSignatureFieldIds.length !== 1 ||
               !document.fieldNames.includes('seller_owner_signature'))) ||
+          Object.keys(document.texts).length !== Object.keys(expected).length ||
           !Object.entries(expected).every(
             ([name, value]) =>
               document.texts[name]?.locked &&
-              document.texts[name]?.value === value,
+              document.texts[name]?.value === value &&
+              (!snapshot.pdfTextSnapshot ||
+                document.texts[name]?.renderedValue === value),
           )
         ) {
           throw commercialError(
@@ -439,10 +447,14 @@ export class SigningVerificationService {
         snapshot.compositionMode,
       );
       if (
+        document.requiredSignatureFieldIds.length === 0 ||
+        Object.keys(document.texts).length !== Object.keys(expected).length ||
         !Object.entries(expected).every(
           ([name, value]) =>
             document.texts[name]?.locked &&
-            document.texts[name]?.value === value,
+            document.texts[name]?.value === value &&
+            (!snapshot.pdfTextSnapshot ||
+              document.texts[name]?.renderedValue === value),
         )
       )
         throw commercialError(
@@ -452,7 +464,9 @@ export class SigningVerificationService {
       if (invite.status !== 'fulfilled') {
         await this.save(tenantId, contractId, request, {
           leaseUntil: null,
-          nextAttemptAt: new Date(Date.now() + 30000),
+          // Provider callbacks remain immediate; fallback polling stays within the API budget.
+          nextAttemptAt: new Date(Date.now() + 120000),
+          errorCode: null,
           ...(['canceled', 'skipped'].includes(invite.status)
             ? { status: 'CANCELLED' }
             : {}),
@@ -465,9 +479,9 @@ export class SigningVerificationService {
       const signatures = history.filter(
         (event) =>
           event.email?.toLowerCase() === request.signerEmail.toLowerCase() &&
-          (['added_signature', 'signed'].includes(event.event) ||
-            (event.fieldId !== null &&
-              document.requiredSignatureFieldIds.includes(event.fieldId))),
+          ['added_signature', 'signed'].includes(event.event) &&
+          (event.fieldId === null ||
+            document.requiredSignatureFieldIds.includes(event.fieldId)),
       );
       if (signatures.length === 0)
         throw commercialError(

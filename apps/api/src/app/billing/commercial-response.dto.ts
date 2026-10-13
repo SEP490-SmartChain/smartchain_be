@@ -63,6 +63,9 @@ export class PlanViewDto extends EffectivePlanDto {
   @ApiProperty() planId!: string;
   @ApiProperty({ nullable: true }) agreementId!: string | null;
   @ApiProperty({ nullable: true }) agreementVersionRef!: string | null;
+  @ApiProperty() requiresBusinessProfile!: boolean;
+  @ApiProperty({ nullable: true }) depositRequiredVnd!: string | null;
+  @ApiProperty({ nullable: true }) creditLimitVnd!: string | null;
 }
 export class PlanCatalogDto {
   @ApiProperty({ type: [PlanViewDto] }) plans!: PlanViewDto[];

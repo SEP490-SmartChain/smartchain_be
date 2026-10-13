@@ -4,7 +4,9 @@ export interface SigningDocument {
   readonly originDocumentId: string | null;
   readonly ownerEmail: string;
   readonly pageCount: number;
-  readonly texts: Readonly<Record<string, { value: string; locked: boolean }>>;
+  readonly texts: Readonly<
+    Record<string, { value: string; locked: boolean; renderedValue?: string }>
+  >;
   readonly roleId: string;
   readonly roleName: string;
   readonly requiredSignatureFieldIds: readonly string[];

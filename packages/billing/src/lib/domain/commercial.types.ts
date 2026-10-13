@@ -13,6 +13,9 @@ export interface PlanView {
   readonly storageAllowanceM3: string;
   readonly agreementId: string | null;
   readonly agreementVersionRef: string | null;
+  readonly requiresBusinessProfile: boolean;
+  readonly depositRequiredVnd: string | null;
+  readonly creditLimitVnd: string | null;
 }
 export interface SigningView {
   readonly id: string;

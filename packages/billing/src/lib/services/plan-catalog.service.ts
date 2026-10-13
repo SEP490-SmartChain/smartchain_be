@@ -38,6 +38,19 @@ export const COMMERCIAL_TEMPLATE_FIELDS = [
   'storage_allowance_m3',
 ] as const;
 
+export const BUSINESS_PROFILE_TEMPLATE_FIELDS = [
+  'seller_address',
+  'seller_registration_number',
+  'seller_representative_name',
+  'seller_representative_title',
+  'seller_authority_basis',
+  'seller_phone',
+  'seller_email',
+  'prepared_on',
+  'service_tariff_version',
+  'freight_tariff_version',
+] as const;
+
 @Injectable()
 export class PlanCatalogService {
   constructor(
@@ -119,6 +132,12 @@ export class PlanCatalogService {
             storageAllowanceM3: row.storageAllowanceM3.toString(),
             agreementId: row.agreements[0]?.id ?? null,
             agreementVersionRef: row.agreements[0]?.versionRef ?? null,
+            requiresBusinessProfile:
+              row.agreements[0]?.compositionMode === 'BUSINESS_PROFILE_V1',
+            depositRequiredVnd:
+              row.agreements[0]?.depositRequiredVnd.toFixed(0) ?? null,
+            creditLimitVnd:
+              row.agreements[0]?.creditLimitVnd.toFixed(0) ?? null,
           }));
       },
     );
@@ -131,7 +150,7 @@ export class PlanCatalogService {
   ): Promise<{ id: string }> {
     if (
       (input.code === 'BASIC' &&
-        (input.monthlyFeeVnd !== '4000000' ||
+        (input.monthlyFeeVnd !== '7000000' ||
           input.salesOrderAllowance !== 500 ||
           input.warehouseAllowance !== 1)) ||
       (input.code === 'STANDARD' &&
@@ -289,6 +308,7 @@ export class PlanCatalogService {
     const terms = await this.prisma.withOrcaActor(context, async (tx) => {
       const plan = await tx.servicePlanVersion.findUnique({
         where: { id: input.planVersionId },
+        include: { orcaPlan: { select: { code: true } } },
       });
       const service = await tx.serviceTariffVersion.findFirst({
         where: { id: input.serviceTariffVersionId, status: 'PUBLISHED' },
@@ -302,6 +322,12 @@ export class PlanCatalogService {
           'Select published plan and both tariff versions.',
           'BUSINESS_RULE',
         );
+      if (!['BASIC', 'STANDARD'].includes(plan.orcaPlan.code))
+        throw commercialError(
+          'STANDARD_PLAN_REQUIRED',
+          'Publish standard agreements only for Basic or Standard; use negotiated contracts for Enterprise.',
+          'BUSINESS_RULE',
+        );
       return { plan, service, freight };
     });
     const template = await this.signNow.getDocument(
@@ -313,9 +339,12 @@ export class PlanCatalogService {
       template.requiredSignatureFieldIds.length === 0 ||
       (mode === 'ORCA_REFERENCE_16_V1'
         ? template.pageCount !== 16
-        : !COMMERCIAL_TEMPLATE_FIELDS.every((name) =>
-            template.fieldNames.includes(name),
-          ))
+        : ![
+            ...COMMERCIAL_TEMPLATE_FIELDS,
+            ...(mode === 'BUSINESS_PROFILE_V1'
+              ? BUSINESS_PROFILE_TEMPLATE_FIELDS
+              : []),
+          ].every((name) => template.fieldNames.includes(name)))
     ) {
       throw commercialError(
         'SIGNNOW_TEMPLATE_FIELDS_MISSING',

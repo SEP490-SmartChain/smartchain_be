@@ -222,6 +222,50 @@ describe('durable signNow orchestration', () => {
     };
   };
 
+  it.each([undefined, '12000000'])(
+    'requires matching rendered PDF data for new intents (%s)',
+    async (renderedValue) => {
+      row.snapshot = { ...snapshot, pdfTextSnapshot: true };
+      row.snapshotHash = sha256(canonicalJson(row.snapshot));
+      document = {
+        ...document,
+        texts: {
+          monthly_fee_vnd: {
+            value: '4000000',
+            locked: true,
+            ...(renderedValue === undefined ? {} : { renderedValue }),
+          },
+        },
+      };
+      await expect(service.process(tenantId, contractId)).resolves.toBe(
+        'STOPPED',
+      );
+      expect(row).toMatchObject({
+        status: 'FAILED',
+        errorCode: 'COMMERCIAL.SIGNNOW_SNAPSHOT_MISMATCH',
+      });
+      expect(provider.createInvite).not.toHaveBeenCalled();
+      expect(accepted).not.toHaveBeenCalled();
+    },
+  );
+  it('prepares new intents with a matching PDF snapshot while preserving legacy intents', async () => {
+    row.snapshot = { ...snapshot, pdfTextSnapshot: true };
+    row.snapshotHash = sha256(canonicalJson(row.snapshot));
+    document = {
+      ...document,
+      texts: {
+        monthly_fee_vnd: {
+          value: '4000000',
+          locked: true,
+          renderedValue: '4000000',
+        },
+      },
+    };
+    await expect(service.process(tenantId, contractId)).resolves.toBe(
+      'WAITING',
+    );
+    expect(provider.createInvite).toHaveBeenCalledTimes(1);
+  });
   it('persists document and invite mappings before polling; never accepts a pending invite', async () => {
     await expect(service.process(tenantId, contractId)).resolves.toBe(
       'WAITING',
@@ -237,6 +281,47 @@ describe('durable signNow orchestration', () => {
     await service.process(tenantId, contractId);
     expect(provider.copyTemplate).toHaveBeenCalledTimes(1);
     expect(provider.createInvite).toHaveBeenCalledTimes(1);
+  });
+  it('does not mistake a signature deletion event for proof of signing', async () => {
+    ready();
+    provider.history.mockResolvedValue([
+      {
+        id: 'e'.repeat(40),
+        documentId,
+        event: 'deleted_signature',
+        created: 1791800000,
+        email: signerEmail,
+        fieldId: 'd'.repeat(40),
+        ip: '192.0.2.1',
+      },
+    ]);
+    await expect(service.process(tenantId, contractId)).resolves.toBe(
+      'WAITING',
+    );
+    expect(row.errorCode).toBe('COMMERCIAL.SIGNNOW_HISTORY_INCOMPLETE');
+    expect(accepted).not.toHaveBeenCalled();
+    expect(updateContract).not.toHaveBeenCalled();
+  });
+  it('backs off a pending signer and clears a recovered provider error', async () => {
+    ready();
+    row.errorCode = 'COMMERCIAL.SIGNNOW_UNAVAILABLE';
+    document = {
+      ...document,
+      invites: [
+        { id: inviteId, email: signerEmail, roleId, status: 'pending' },
+      ],
+    };
+    const started = Date.now();
+    await expect(service.process(tenantId, contractId)).resolves.toBe(
+      'WAITING',
+    );
+    expect(row.status).toBe('IN_PROGRESS');
+    expect(row.errorCode).toBeNull();
+    expect(row.nextAttemptAt.getTime()).toBeGreaterThanOrEqual(
+      started + 120000,
+    );
+    expect(provider.history).not.toHaveBeenCalled();
+    expect(accepted).not.toHaveBeenCalled();
   });
   it('accepts only after authoritative completion and immutable PDF/history persistence', async () => {
     ready();
@@ -327,6 +412,54 @@ describe('durable signNow orchestration', () => {
     );
     expect(row.errorCode).toBe('COMMERCIAL.SIGNNOW_SNAPSHOT_MISMATCH');
     expect(accepted).not.toHaveBeenCalled();
+  });
+  it('rejects an injected extra text field after commercial prefilling', async () => {
+    ready();
+    document = {
+      ...document,
+      texts: {
+        ...document.texts,
+        unauthorized_terms: {
+          value: 'Change the payable amount',
+          locked: false,
+        },
+      },
+    };
+    await expect(service.process(tenantId, contractId)).resolves.toBe(
+      'STOPPED',
+    );
+    expect(row.errorCode).toBe('COMMERCIAL.SIGNNOW_SNAPSHOT_MISMATCH');
+    expect(accepted).not.toHaveBeenCalled();
+    expect(storage.putImmutable).not.toHaveBeenCalled();
+  });
+  it('rejects a fulfilled invite whose required signature field was removed', async () => {
+    ready();
+    document = { ...document, requiredSignatureFieldIds: [] };
+    await expect(service.process(tenantId, contractId)).resolves.toBe(
+      'STOPPED',
+    );
+    expect(accepted).not.toHaveBeenCalled();
+    expect(updateContract).not.toHaveBeenCalled();
+  });
+  it('rejects signer history tied explicitly to a different signature field', async () => {
+    ready();
+    provider.history.mockResolvedValue([
+      {
+        id: 'e'.repeat(40),
+        documentId,
+        event: 'added_signature',
+        created: 1791800000,
+        email: signerEmail,
+        fieldId: 'f'.repeat(40),
+        ip: '192.0.2.1',
+      },
+    ]);
+    await expect(service.process(tenantId, contractId)).resolves.toBe(
+      'WAITING',
+    );
+    expect(row.errorCode).toBe('COMMERCIAL.SIGNNOW_HISTORY_INCOMPLETE');
+    expect(accepted).not.toHaveBeenCalled();
+    expect(storage.putImmutable).not.toHaveBeenCalled();
   });
   it('revocation or mixed roles prevent any provider operation', async () => {
     roles = ['SELLER_OWNER', 'ORCA_ADMIN'];
