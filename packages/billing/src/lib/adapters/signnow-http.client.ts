@@ -80,7 +80,7 @@ export class SignNowHttpClient {
     }
     if (!response.ok) {
       await response.body?.cancel();
-      if (response.status >= 500)
+      if (response.status === 429 || response.status >= 500)
         throw commercialError(
           method === 'GET' ? 'SIGNNOW_UNAVAILABLE' : 'SIGNNOW_OUTCOME_UNKNOWN',
           'signNow has not confirmed this operation.',
