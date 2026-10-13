@@ -250,10 +250,15 @@ describe('CustomContractService negotiated Enterprise boundaries', () => {
     expect(f.outbox).not.toHaveBeenCalled();
   });
   it.each([
-    new Uint8Array(),
-    Buffer.from('not a PDF'),
-    new Uint8Array(20 * 1024 * 1024 + 1),
-  ])('rejects invalid PDF evidence before storage', async (bytes) => {
+    { name: 'empty', createBytes: () => new Uint8Array() },
+    { name: 'non-PDF', createBytes: () => Buffer.from('not a PDF') },
+    {
+      name: 'over 20 MiB',
+      createBytes: () => new Uint8Array(20 * 1024 * 1024 + 1),
+    },
+  ])('rejects $name PDF evidence before storage', async ({ createBytes }) => {
+    // Jest enumerates object-table keys during registration; keep large byte arrays lazy.
+    const bytes = createBytes();
     const f = fixture();
     await expect(
       f.service.uploadSignedEvidence(
