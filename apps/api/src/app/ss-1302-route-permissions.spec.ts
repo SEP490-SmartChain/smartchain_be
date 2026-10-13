@@ -1,0 +1,456 @@
+import 'reflect-metadata';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import type { Type } from '@nestjs/common';
+import { GUARDS_METADATA, METHOD_METADATA } from '@nestjs/common/constants';
+import { Reflector } from '@nestjs/core';
+import { ExecutionContextHost } from '@nestjs/core/helpers/execution-context-host';
+import { Test } from '@nestjs/testing';
+import * as ts from 'typescript';
+
+import {
+  ApiKeyGuard,
+  AuthGuard,
+  IamService,
+  OrcaActionGuard,
+  type AuthPrincipal,
+  type AuthRequest,
+  type OrcaRole,
+} from '@smartchain/iam';
+
+import { AuthController } from './auth/auth.controller';
+import { EmailVerificationController } from './auth/email-verification.controller';
+import { PasswordResetController } from './auth/password-reset.controller';
+import { RegistrationController } from './auth/registration.controller';
+import { ProductsController } from './catalog/products.controller';
+import { ProductSyncController } from './catalog/product-sync.controller';
+import { HealthController } from './health.controller';
+import { ApiKeysController } from './iam/api-keys.controller';
+import { PlatformStaffController } from './iam/platform-staff.controller';
+import { StaffAccountsController } from './iam/staff-accounts.controller';
+import { WorkspaceSettingsController } from './iam/workspace-settings.controller';
+import { AsnController } from './inbound/asn.controller';
+import { ReceiptDiscrepancyController } from './inbound/receipt-discrepancy.controller';
+import { ReceiptEvidenceController } from './inbound/receipt-evidence.controller';
+import { ReceiptInspectionController } from './inbound/receipt-inspection.controller';
+import { ReceiptReviewController } from './inbound/receipt-review.controller';
+import { ReceiptStockController } from './inbound/receipt-stock.controller';
+import { WarehouseAsnsController } from './inbound/warehouse-asns.controller';
+import { InventoryDetailController } from './inventory/inventory-detail.controller';
+import { InventoryReservationsController } from './inventory/inventory-reservations.controller';
+import { InventoryStocksController } from './inventory/inventory-stocks.controller';
+import { OrderIngestController } from './orders/order-ingest.controller';
+import { PlatformCarrierAccountsController } from './platform/platform-carrier-accounts.controller';
+import { PlatformCarriersController } from './platform/platform-carriers.controller';
+import { PlatformDashboardController } from './platform/platform-dashboard.controller';
+import { PlatformTenantsController } from './platform/platform-tenants.controller';
+import { RulesController } from './rules/rules.controller';
+import { UploadsController } from './uploads/uploads.controller';
+import { WarehouseController } from './warehouse/warehouse.controller';
+import { WarehouseLayoutController } from './warehouse/warehouse-layout.controller';
+import { WebhookEndpointController } from './webhooks/webhook-endpoint.controller';
+
+const ROLES: readonly OrcaRole[] = [
+  'ORCA_ADMIN',
+  'OPS_DISPATCHER',
+  'WAREHOUSE_MANAGER',
+  'WAREHOUSE_STAFF',
+  'ORCA_ACCOUNTANT',
+  'SELLER_OWNER',
+  'SELLER_STAFF',
+];
+const OWNER: readonly OrcaRole[] = ['SELLER_OWNER'];
+const SELLERS: readonly OrcaRole[] = ['SELLER_OWNER', 'SELLER_STAFF'];
+const ADMIN: readonly OrcaRole[] = ['ORCA_ADMIN'];
+const MANAGER: readonly OrcaRole[] = ['WAREHOUSE_MANAGER'];
+const STAFF: readonly OrcaRole[] = ['WAREHOUSE_STAFF'];
+const RECEIVERS: readonly OrcaRole[] = ['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'];
+const DIRECTORY: readonly OrcaRole[] = [
+  'ORCA_ADMIN',
+  'OPS_DISPATCHER',
+  'WAREHOUSE_MANAGER',
+  'WAREHOUSE_STAFF',
+  'SELLER_OWNER',
+  'SELLER_STAFF',
+];
+const warehouseId = '00000000-0000-4000-8000-000000000001';
+const sellerId = '00000000-0000-4000-8000-000000000002';
+
+type Gate = readonly OrcaRole[] | 'public' | 'api-key' | 'authenticated';
+interface ControllerAudit {
+  readonly controller: Type<unknown>;
+  readonly methods: Readonly<Record<string, Gate>>;
+}
+
+// An independent inventory of transport gates, not a copy of decorator metadata.
+// Handler/service restrictions (UC-46/47, self-profile, upload purpose) are
+// additionally exercised by their HTTP suites; this suite never invokes handlers.
+const AUDIT: readonly ControllerAudit[] = [
+  {
+    controller: AuthController,
+    methods: {
+      login: 'public',
+      refresh: 'public',
+      logout: 'public',
+      me: 'authenticated',
+    },
+  },
+  {
+    controller: EmailVerificationController,
+    methods: { sendVerification: 'public', verifyEmail: 'public' },
+  },
+  {
+    controller: PasswordResetController,
+    methods: {
+      requestPasswordReset: 'public',
+      verifyResetToken: 'public',
+      confirmPasswordReset: 'public',
+    },
+  },
+  { controller: RegistrationController, methods: { register: 'public' } },
+  { controller: HealthController, methods: { check: 'public' } },
+  {
+    controller: ProductsController,
+    methods: {
+      outstanding: OWNER,
+      deactivate: OWNER,
+      create: OWNER,
+      import: OWNER,
+      configure: OWNER,
+      list: OWNER,
+      update: OWNER,
+    },
+  },
+  { controller: ProductSyncController, methods: { sync: 'api-key' } },
+  { controller: OrderIngestController, methods: { ingest: 'api-key' } },
+  {
+    controller: ApiKeysController,
+    methods: { issue: OWNER, list: OWNER, revoke: OWNER },
+  },
+  {
+    controller: PlatformStaffController,
+    methods: { list: ADMIN, warehouseOptions: ADMIN, replace: ADMIN },
+  },
+  {
+    controller: StaffAccountsController,
+    methods: {
+      create: OWNER,
+      list: OWNER,
+      changeStatus: OWNER,
+      updateProfile: SELLERS,
+      acceptInvitation: 'public',
+    },
+  },
+  {
+    controller: WorkspaceSettingsController,
+    methods: { get: OWNER, update: OWNER },
+  },
+  {
+    controller: AsnController,
+    methods: {
+      skuOptions: SELLERS,
+      list: SELLERS,
+      create: SELLERS,
+      get: SELLERS,
+      update: SELLERS,
+      submit: SELLERS,
+      cancel: SELLERS,
+    },
+  },
+  {
+    controller: WarehouseAsnsController,
+    methods: {
+      receiving: DIRECTORY,
+      recordCount: STAFF,
+      checkIn: STAFF,
+      list: DIRECTORY,
+      get: DIRECTORY,
+    },
+  },
+  {
+    controller: ReceiptDiscrepancyController,
+    methods: { get: RECEIVERS, report: STAFF },
+  },
+  {
+    controller: ReceiptEvidenceController,
+    methods: {
+      list: RECEIVERS,
+      presign: STAFF,
+      confirm: STAFF,
+      download: RECEIVERS,
+    },
+  },
+  {
+    controller: ReceiptInspectionController,
+    methods: { get: RECEIVERS, propose: STAFF },
+  },
+  {
+    controller: ReceiptReviewController,
+    methods: { get: RECEIVERS, decide: MANAGER },
+  },
+  {
+    controller: ReceiptStockController,
+    methods: { get: RECEIVERS, post: STAFF },
+  },
+  {
+    controller: InventoryDetailController,
+    methods: {
+      positions: [
+        'SELLER_OWNER',
+        'SELLER_STAFF',
+        'OPS_DISPATCHER',
+        'WAREHOUSE_MANAGER',
+      ],
+      ledger: [
+        'SELLER_OWNER',
+        'SELLER_STAFF',
+        'OPS_DISPATCHER',
+        'WAREHOUSE_MANAGER',
+      ],
+    },
+  },
+  {
+    controller: InventoryReservationsController,
+    methods: { list: [], summary: [], release: [] },
+  },
+  {
+    controller: InventoryStocksController,
+    methods: { list: SELLERS, summary: SELLERS },
+  },
+  {
+    controller: PlatformCarrierAccountsController,
+    methods: {
+      list: ADMIN,
+      warehouses: ADMIN,
+      create: ADMIN,
+      update: ADMIN,
+      test: ADMIN,
+      revoke: ADMIN,
+    },
+  },
+  {
+    controller: PlatformCarriersController,
+    methods: { listCarriers: ADMIN, getCarrierById: ADMIN },
+  },
+  {
+    controller: PlatformDashboardController,
+    methods: { getOverview: ADMIN, getDashboard: ADMIN },
+  },
+  {
+    controller: PlatformTenantsController,
+    methods: {
+      listTenants: ADMIN,
+      getTenantDetail: ADMIN,
+      updateTenantStatus: ADMIN,
+    },
+  },
+  {
+    controller: RulesController,
+    methods: {
+      list: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
+      create: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
+      reorder: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
+      targets: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
+      get: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
+      history: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
+      edit: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
+      publish: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
+      disable: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
+      rollback: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
+      remove: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
+    },
+  },
+  {
+    controller: UploadsController,
+    methods: {
+      createUploadUrl: 'authenticated',
+      createWorkspaceLogoDownloadUrl: 'authenticated',
+      createAvatarDownloadUrl: 'authenticated',
+    },
+  },
+  {
+    controller: WarehouseController,
+    methods: {
+      calendar: DIRECTORY,
+      updateCalendar: MANAGER,
+      create: ADMIN,
+      list: DIRECTORY,
+      update: MANAGER,
+      setStatus: ADMIN,
+      outstanding: ['ORCA_ADMIN', 'WAREHOUSE_MANAGER', 'OPS_DISPATCHER'],
+      downtime: ['ORCA_ADMIN', 'WAREHOUSE_MANAGER', 'OPS_DISPATCHER'],
+      schedule: MANAGER,
+    },
+  },
+  {
+    controller: WarehouseLayoutController,
+    methods: {
+      zones: ['ORCA_ADMIN', 'WAREHOUSE_MANAGER'],
+      createZone: MANAGER,
+      updateZone: MANAGER,
+      bins: ['ORCA_ADMIN', 'WAREHOUSE_MANAGER'],
+      createBin: MANAGER,
+      bulk: MANAGER,
+      updateBin: MANAGER,
+    },
+  },
+  {
+    controller: WebhookEndpointController,
+    methods: {
+      create: OWNER,
+      list: OWNER,
+      getById: OWNER,
+      update: OWNER,
+      delete: OWNER,
+      rotateSecret: OWNER,
+      testPing: OWNER,
+    },
+  },
+];
+
+function actor(role: OrcaRole): AuthPrincipal {
+  const isSeller = role === 'SELLER_OWNER' || role === 'SELLER_STAFF';
+  return {
+    userId: sellerId,
+    sessionId: sellerId,
+    tenantId: isSeller ? sellerId : null,
+    actorScope: isSeller ? 'TENANT' : 'PLATFORM',
+    roles: [role],
+    permissions: [],
+    warehouseIds: [warehouseId],
+    email: 'route-audit@example.test',
+    fullName: 'Synthetic audit actor',
+    phone: null,
+    avatarUrl: null,
+  };
+}
+
+function handler(controller: Type<unknown>, method: string) {
+  const value: unknown = Object.getOwnPropertyDescriptor(
+    controller.prototype,
+    method,
+  )?.value;
+  if (typeof value !== 'function')
+    throw new Error(`Missing route ${controller.name}.${method}`);
+  return value;
+}
+
+describe('SS-1302 registered API transport gates', () => {
+  const reflector = new Reflector();
+  const iam = { authenticate: jest.fn() };
+  let guard: AuthGuard;
+  const resourceGuard = new OrcaActionGuard(reflector);
+
+  beforeAll(async () => {
+    const module = await Test.createTestingModule({
+      providers: [AuthGuard, Reflector, { provide: IamService, useValue: iam }],
+    }).compile();
+    guard = module.get(AuthGuard);
+  });
+  beforeEach(() => jest.resetAllMocks());
+
+  it('requires every registered controller to have an audit entry', () => {
+    const source = ts.createSourceFile(
+      'app.module.ts',
+      readFileSync(join(__dirname, 'app.module.ts'), 'utf8'),
+      ts.ScriptTarget.Latest,
+      true,
+    );
+    const registered: string[] = [];
+    function visit(node: ts.Node): void {
+      if (
+        ts.isPropertyAssignment(node) &&
+        node.name.getText(source) === 'controllers' &&
+        ts.isArrayLiteralExpression(node.initializer)
+      ) {
+        registered.push(
+          ...node.initializer.elements.map((item) => item.getText(source)),
+        );
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+    expect(registered.length).toBeGreaterThan(0);
+    expect(registered.sort()).toEqual(
+      AUDIT.map((entry) => entry.controller.name).sort(),
+    );
+  });
+
+  for (const { controller, methods } of AUDIT) {
+    it(`inventories every HTTP handler in ${controller.name}`, () => {
+      const routes = Object.getOwnPropertyNames(controller.prototype).filter(
+        (name) => {
+          const value: unknown = Object.getOwnPropertyDescriptor(
+            controller.prototype,
+            name,
+          )?.value;
+          return (
+            typeof value === 'function' &&
+            Reflect.hasMetadata(METHOD_METADATA, value)
+          );
+        },
+      );
+      expect(routes.sort()).toEqual(Object.keys(methods).sort());
+    });
+
+    for (const [method, expected] of Object.entries(methods)) {
+      it(`enforces seven-role gate ${controller.name}.${method}`, async () => {
+        const routeHandler = handler(controller, method);
+        const targets = [routeHandler, controller];
+        const localGuards =
+          reflector.getAllAndMerge<readonly Type<unknown>[]>(
+            GUARDS_METADATA,
+            targets,
+          ) ?? [];
+        for (const role of ROLES) {
+          const principal = actor(role);
+          iam.authenticate.mockResolvedValue(principal);
+          const request: AuthRequest = {
+            headers: { authorization: 'Bearer synthetic-token' },
+            params: { warehouseId, tenantId: sellerId },
+          };
+          const context = new ExecutionContextHost(
+            [request],
+            controller,
+            routeHandler,
+          );
+          context.setType('http');
+          const activate = async () => {
+            await guard.canActivate(context);
+            if (localGuards.includes(OrcaActionGuard))
+              resourceGuard.canActivate(context);
+          };
+          if (Array.isArray(expected) && !expected.includes(role)) {
+            await expect(activate()).rejects.toMatchObject({
+              code: 'AUTH.FORBIDDEN',
+            });
+          } else {
+            await expect(activate()).resolves.toBeUndefined();
+          }
+        }
+        if (expected === 'public' || expected === 'api-key') {
+          expect(iam.authenticate).not.toHaveBeenCalled();
+          expect(localGuards.includes(ApiKeyGuard)).toBe(
+            expected === 'api-key',
+          );
+        }
+      });
+
+      if (expected !== 'public' && expected !== 'api-key') {
+        it(`rejects anonymous access to ${controller.name}.${method}`, async () => {
+          const context = new ExecutionContextHost(
+            [{ headers: {} }],
+            controller,
+            handler(controller, method),
+          );
+          context.setType('http');
+          await expect(guard.canActivate(context)).rejects.toMatchObject({
+            code: 'AUTH.UNAUTHENTICATED',
+          });
+          expect(iam.authenticate).not.toHaveBeenCalled();
+        });
+      }
+    }
+  }
+});
