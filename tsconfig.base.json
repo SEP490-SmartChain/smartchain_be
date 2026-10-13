@@ -30,6 +30,7 @@
 
     "baseUrl": ".",
     "paths": {
+      "@smartchain/billing": ["packages/billing/src/index.ts"],
       "@smartchain/shared": ["packages/shared/src/index.ts"],
       "@smartchain/db": ["packages/db/src/index.ts"],
       "@smartchain/iam": ["packages/iam/src/index.ts"],
