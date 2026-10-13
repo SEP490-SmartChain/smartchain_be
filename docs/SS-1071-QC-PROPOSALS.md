@@ -19,8 +19,8 @@ advances the receipt revision. PostgreSQL checks photo provenance, Staff actor, 
 partition, pending/open state and permitted parent changes. It does not change ASN status,
 accepted/rejected physical quantities, approval fields, inventory balances or ledger rows.
 
-Same operation, actor and normalized payload returns the original proposal, including after a
-lost response. A changed payload, a new operation while review is pending, or a stale receipt
+A retry with the same operation UUID, actor and normalized payload returns the original
+proposal, including after a lost response. A changed payload, a new operation while review is pending, or a stale receipt
 returns 409. The canonical hash excludes the retry receipt revision. Live warehouse assignment
 is rechecked before reads/replays. The API projects only inspection quantities, reasons,
 verified photo IDs, timestamps, status and receipt revision; no declarations, finance, private

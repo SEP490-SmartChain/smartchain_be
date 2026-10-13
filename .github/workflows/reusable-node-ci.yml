@@ -233,6 +233,11 @@ jobs:
           npx nx run-many -t integration --projects=catalog,inventory,rules --parallel=1
           npx nx run iam:integration --testPathPatterns=prisma-api-key --testPathPatterns=tenant-management --testPathPatterns=prisma-staff-account --testPathPatterns=worker-privileges
 
+      # Always run SS-985's seven-role/seller/warehouse matrix, including bootstrap
+      # replay and pool context isolation. The target never reads project DB URLs.
+      - name: Two-scope RLS acceptance (disposable PostgreSQL)
+        run: npm exec nx -- run db:rls
+
       - name: API E2E (affected)
         if: inputs.affected-only
         run: npx nx affected -t e2e --parallel=1

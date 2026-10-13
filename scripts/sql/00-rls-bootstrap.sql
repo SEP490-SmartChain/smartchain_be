@@ -1,5 +1,5 @@
 -- ============================================================================
--- SmartChain — bootstrap Row-Level Security
+-- ORCA — bootstrap Row-Level Security (SS-985)
 --
 -- Chạy MỘT LẦN bằng role owner, sau khi Prisma migrate xong:
 --   psql "$DIRECT_DATABASE_URL" -f scripts/sql/00-rls-bootstrap.sql
@@ -80,6 +80,15 @@ BEGIN
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t.table_name);
     EXECUTE format('ALTER TABLE public.%I FORCE  ROW LEVEL SECURITY', t.table_name);
     EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON public.%I', t.table_name);
+    -- ORCA migrations own resource/action/seller/warehouse policies. Re-running
+    -- bootstrap must not restore the legacy tenant-only permissive policy.
+    IF EXISTS (
+      SELECT 1 FROM pg_policy p
+      WHERE p.polrelid = format('public.%I', t.table_name)::regclass
+        AND p.polname = 'orca_read_guard' AND NOT p.polpermissive
+    ) THEN
+      CONTINUE;
+    END IF;
     EXECUTE format($f$
       CREATE POLICY tenant_isolation ON public.%I
         USING (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid)
@@ -110,6 +119,14 @@ BEGIN
       EXECUTE format('DROP POLICY IF EXISTS tenant_owned_insert ON public.%I', table_name);
       EXECUTE format('DROP POLICY IF EXISTS tenant_owned_update ON public.%I', table_name);
       EXECUTE format('DROP POLICY IF EXISTS tenant_owned_delete ON public.%I', table_name);
+
+      IF EXISTS (
+        SELECT 1 FROM pg_policy p
+        WHERE p.polrelid = format('public.%I', table_name)::regclass
+          AND p.polname = 'orca_read_guard' AND NOT p.polpermissive
+      ) THEN
+        CONTINUE;
+      END IF;
 
       EXECUTE format($policy$
         CREATE POLICY tenant_or_global_read ON public.%I
@@ -146,6 +163,11 @@ DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'outbox_events') THEN
     EXECUTE 'DROP POLICY IF EXISTS outbox_worker_access ON public.outbox_events';
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_policy
+      WHERE polrelid = 'public.outbox_events'::regclass
+        AND polname = 'orca_read_guard' AND NOT polpermissive
+    ) THEN
     EXECUTE $policy$
       CREATE POLICY outbox_worker_access ON public.outbox_events
         FOR ALL
@@ -156,6 +178,7 @@ BEGIN
           current_setting('app.is_worker', true) = 'true'
         )
     $policy$;
+    END IF;
   END IF;
 
   IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'users') THEN
@@ -171,6 +194,11 @@ BEGIN
 
   IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'tenant_carrier_credentials') THEN
     EXECUTE 'DROP POLICY IF EXISTS platform_admin_credential_read ON public.tenant_carrier_credentials';
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_policy
+      WHERE polrelid = 'public.tenant_carrier_credentials'::regclass
+        AND polname = 'orca_read_guard' AND NOT polpermissive
+    ) THEN
     EXECUTE $policy$
       CREATE POLICY platform_admin_credential_read ON public.tenant_carrier_credentials
         FOR SELECT
@@ -178,6 +206,7 @@ BEGIN
           current_setting('app.is_platform_admin', true) = 'true'
         )
     $policy$;
+    END IF;
   END IF;
 
   IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'job_executions') THEN
@@ -238,10 +267,12 @@ $$;
 -- Cách xác minh RLS thật sự hoạt động — đưa vào integration test:
 --
 --   BEGIN;
---   SELECT set_config('app.current_tenant', '<uuid-cua-tenant-A>', true);
---   SELECT count(*) FROM orders;   -- chỉ thấy đơn của A
---   SELECT set_config('app.current_tenant', '<uuid-cua-tenant-B>', true);
---   SELECT count(*) FROM orders;   -- chỉ thấy đơn của B
+--   SELECT set_config('app.actor_scope', 'TENANT', true),
+--          set_config('app.seller_user', '<authenticated-seller-user-uuid>', true),
+--          set_config('app.platform_user', '', true),
+--          set_config('app.current_tenant', '<authenticated-seller-uuid>', true),
+--          set_config('app.orca_action', 'orders.read', true);
+--   SELECT count(*) FROM orders;   -- chỉ thấy đơn của seller đã xác thực
 --   COMMIT;
 --
 -- Và quan trọng không kém — test trường hợp KHÔNG set context:
@@ -250,6 +281,9 @@ $$;
 -- Tham số thứ ba của set_config là `true` = chỉ có hiệu lực trong transaction.
 -- Nếu để `false`, giá trị sẽ dính vào connection và rò sang request kế tiếp
 -- dùng lại connection đó từ pool. Đây là lỗi bảo mật rất khó phát hiện.
+-- PLATFORM dùng app.platform_user và app.warehouse; policy đọc role/assignment
+-- còn hiệu lực trong DB. warehouse_ids/JWT/client filters không cấp quyền.
+-- PLATFORM_ALL không phải actor scope. Admin/Accountant vẫn qua action policy.
 -- ============================================================================
 
 -- Only the own-seller aggregate read model; PUBLIC EXECUTE is revoked in its migration.

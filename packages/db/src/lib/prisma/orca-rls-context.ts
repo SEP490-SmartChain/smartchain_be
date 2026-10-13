@@ -38,122 +38,64 @@ export type OrcaRlsContext =
   | OrcaSystemRlsContext;
 
 const ACTION_PATTERN = /^[a-z][a-z0-9_]*\.(read|create|update|delete)$/;
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUuid(value: unknown): boolean {
+  return typeof value === 'string' && UUID_PATTERN.test(value);
+}
 
 export function validateOrcaRlsContext(ctx: OrcaRlsContext): void {
-  if (!ctx) {
-    throw new ApplicationError({
-      category: 'AUTHORIZATION',
-      code: 'AUTH.INVALID_RLS_CONTEXT',
-      message: 'ORCA RLS context is required.',
-    });
-  }
-
+  const value: unknown = ctx;
+  if (value === null || typeof value !== 'object') invalidContext();
+  const context = value as Record<string, unknown>;
+  const isTenant =
+    context['actorScope'] === 'TENANT' &&
+    isUuid(context['sellerUserId']) &&
+    isUuid(context['tenantId']) &&
+    context['platformUserId'] === undefined;
+  const isPlatform =
+    context['actorScope'] === 'PLATFORM' &&
+    isUuid(context['platformUserId']) &&
+    context['sellerUserId'] === undefined;
+  const isSystem =
+    context['actorScope'] === 'SYSTEM' &&
+    typeof context['systemJob'] === 'string' &&
+    context['systemJob'].trim().length > 0 &&
+    context['sellerUserId'] === undefined &&
+    context['platformUserId'] === undefined &&
+    context['warehouseId'] === undefined;
+  const hasValidOptionalIds =
+    (context['tenantId'] === undefined || isUuid(context['tenantId'])) &&
+    (context['warehouseId'] === undefined || isUuid(context['warehouseId']));
+  const hasValidJob = isSystem
+    ? context['jobId'] === undefined ||
+      (typeof context['jobId'] === 'string' &&
+        context['jobId'].trim().length > 0)
+    : context['systemJob'] === undefined && context['jobId'] === undefined;
   if (
-    ctx.actorScope !== 'TENANT' &&
-    ctx.actorScope !== 'PLATFORM' &&
-    ctx.actorScope !== 'SYSTEM'
+    !(isTenant || isPlatform || isSystem) ||
+    !hasValidOptionalIds ||
+    !hasValidJob
   ) {
-    throw new ApplicationError({
-      category: 'AUTHORIZATION',
-      code: 'AUTH.INVALID_RLS_CONTEXT',
-      message: `Invalid actor scope "${String((ctx as { actorScope?: unknown }).actorScope)}". Must be TENANT, PLATFORM, or SYSTEM.`,
-    });
+    invalidContext();
   }
-
-  if (ctx.actorScope === 'TENANT') {
-    if (!ctx.sellerUserId || ctx.sellerUserId.trim().length === 0) {
-      throw new ApplicationError({
-        category: 'AUTHORIZATION',
-        code: 'AUTH.INVALID_RLS_CONTEXT',
-        message: 'sellerUserId is required when actorScope is TENANT.',
-      });
-    }
-    if (!ctx.tenantId || ctx.tenantId.trim().length === 0) {
-      throw new ApplicationError({
-        category: 'AUTHORIZATION',
-        code: 'AUTH.INVALID_RLS_CONTEXT',
-        message: 'tenantId is required when actorScope is TENANT.',
-      });
-    }
-    const dirtyPlatform = (ctx as unknown as { platformUserId?: string })
-      .platformUserId;
-    if (dirtyPlatform && dirtyPlatform.trim().length > 0) {
-      throw new ApplicationError({
-        category: 'AUTHORIZATION',
-        code: 'AUTH.INVALID_RLS_CONTEXT',
-        message:
-          'platformUserId must not be present when actorScope is TENANT.',
-      });
-    }
-  }
-
-  if (ctx.actorScope === 'PLATFORM') {
-    if (!ctx.platformUserId || ctx.platformUserId.trim().length === 0) {
-      throw new ApplicationError({
-        category: 'AUTHORIZATION',
-        code: 'AUTH.INVALID_RLS_CONTEXT',
-        message: 'platformUserId is required when actorScope is PLATFORM.',
-      });
-    }
-    const dirtySeller = (ctx as unknown as { sellerUserId?: string })
-      .sellerUserId;
-    if (dirtySeller && dirtySeller.trim().length > 0) {
-      throw new ApplicationError({
-        category: 'AUTHORIZATION',
-        code: 'AUTH.INVALID_RLS_CONTEXT',
-        message:
-          'sellerUserId must not be present when actorScope is PLATFORM.',
-      });
-    }
-  }
-
-  if (ctx.actorScope === 'SYSTEM') {
-    if (!ctx.systemJob || ctx.systemJob.trim().length === 0) {
-      throw new ApplicationError({
-        category: 'AUTHORIZATION',
-        code: 'AUTH.INVALID_RLS_CONTEXT',
-        message: 'systemJob is required when actorScope is SYSTEM.',
-      });
-    }
-    const dirtySeller = (ctx as unknown as { sellerUserId?: string })
-      .sellerUserId;
-    if (dirtySeller && dirtySeller.trim().length > 0) {
-      throw new ApplicationError({
-        category: 'AUTHORIZATION',
-        code: 'AUTH.INVALID_RLS_CONTEXT',
-        message: 'sellerUserId must not be present when actorScope is SYSTEM.',
-      });
-    }
-    const dirtyPlatform = (ctx as unknown as { platformUserId?: string })
-      .platformUserId;
-    if (dirtyPlatform && dirtyPlatform.trim().length > 0) {
-      throw new ApplicationError({
-        category: 'AUTHORIZATION',
-        code: 'AUTH.INVALID_RLS_CONTEXT',
-        message:
-          'platformUserId must not be present when actorScope is SYSTEM.',
-      });
-    }
-    const dirtyWarehouse = (ctx as unknown as { warehouseId?: string })
-      .warehouseId;
-    if (dirtyWarehouse && dirtyWarehouse.trim().length > 0) {
-      throw new ApplicationError({
-        category: 'AUTHORIZATION',
-        code: 'AUTH.INVALID_RLS_CONTEXT',
-        message: 'warehouseId must not be present when actorScope is SYSTEM.',
-      });
-    }
-  }
-
   if (
-    !ctx.action ||
-    typeof ctx.action !== 'string' ||
-    !ACTION_PATTERN.test(ctx.action)
+    typeof context['action'] !== 'string' ||
+    !ACTION_PATTERN.test(context['action'])
   ) {
-    throw new ApplicationError({
-      category: 'AUTHORIZATION',
-      code: 'AUTH.INVALID_RLS_CONTEXT',
-      message: `Invalid action "${String(ctx.action)}". Action must match <resource>.<read|create|update|delete>.`,
-    });
+    invalidContext(
+      'Invalid action. Action must match <resource>.<read|create|update|delete>.',
+    );
   }
+}
+
+function invalidContext(
+  message = 'A valid authenticated ORCA RLS context is required.',
+): never {
+  throw new ApplicationError({
+    category: 'AUTHORIZATION',
+    code: 'AUTH.INVALID_RLS_CONTEXT',
+    message,
+  });
 }
