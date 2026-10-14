@@ -12,6 +12,7 @@ import { IamWorkerModule } from '@smartchain/iam';
 import {
   InboundPutawayWorkerModule,
   InventoryWorkerModule,
+  ExpiryWorkerModule,
 } from '@smartchain/inventory';
 import { OrdersWorkerModule } from '@smartchain/orders';
 import { RatingModule } from '@smartchain/rating';
@@ -40,6 +41,7 @@ import { workerEnvironmentSchema } from './environment.schema';
     IamWorkerModule,
     OrdersWorkerModule,
     InventoryWorkerModule,
+    ExpiryWorkerModule,
     InboundPutawayWorkerModule,
     AllocationModule,
     RatingModule,

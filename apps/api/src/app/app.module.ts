@@ -43,6 +43,10 @@ import { WorkspaceSettingsController } from './iam/workspace-settings.controller
 import { InventoryReservationsController } from './inventory/inventory-reservations.controller';
 import { InventoryStocksController } from './inventory/inventory-stocks.controller';
 import { InventoryDetailController } from './inventory/inventory-detail.controller';
+import { InventoryExpiryController } from './inventory/inventory-expiry.controller';
+import { InventoryNotificationSettingsController } from './inventory/inventory-notification-settings.controller';
+import { WarehouseInventoryNotificationSettingsController } from './inventory/inventory-notification-settings.controller';
+import { InventoryDigestDeliveryController } from './inventory/inventory-digest-delivery.controller';
 import { WarehouseController } from './warehouse/warehouse.controller';
 import { AdminDivisionsController } from './warehouse/admin-divisions.controller';
 import { WarehouseLayoutController } from './warehouse/warehouse-layout.controller';
@@ -138,6 +142,10 @@ import { createLoggerParams } from './config/logger.config';
     InventoryReservationsController,
     InventoryStocksController,
     InventoryDetailController,
+    InventoryExpiryController,
+    InventoryNotificationSettingsController,
+    WarehouseInventoryNotificationSettingsController,
+    InventoryDigestDeliveryController,
     ProductSyncController,
     UploadsController,
     AsnController,

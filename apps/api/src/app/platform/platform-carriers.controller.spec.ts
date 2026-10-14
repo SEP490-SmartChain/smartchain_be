@@ -334,7 +334,10 @@ describe('PlatformCarriersController', () => {
     it('creates a carrier with a normalized code and returns 201', async () => {
       mockCatalogAdmin.createCarrier.mockResolvedValue(sampleDetail);
 
-      const res = await send('POST', '', { code: ' viettel_post ', name: ' Viettel Post ' });
+      const res = await send('POST', '', {
+        code: ' viettel_post ',
+        name: ' Viettel Post ',
+      });
 
       expect(res.status).toBe(201);
       expect(mockCatalogAdmin.createCarrier).toHaveBeenCalledWith(
@@ -350,12 +353,18 @@ describe('PlatformCarriersController', () => {
       const res = await send('POST', '', { code: '1bad code', name: 'Bad' });
 
       expect(res.status).toBe(400);
-      expect((await errorBody(res)).error.code).toBe('VALIDATION.INVALID_REQUEST');
+      expect((await errorBody(res)).error.code).toBe(
+        'VALIDATION.INVALID_REQUEST',
+      );
       expect(mockCatalogAdmin.createCarrier).not.toHaveBeenCalled();
     });
 
     it('rejects an unknown field on create with 400', async () => {
-      const res = await send('POST', '', { code: 'ABC', name: 'Abc', tenantId: 'x' });
+      const res = await send('POST', '', {
+        code: 'ABC',
+        name: 'Abc',
+        tenantId: 'x',
+      });
 
       expect(res.status).toBe(400);
       expect(mockCatalogAdmin.createCarrier).not.toHaveBeenCalled();
@@ -378,7 +387,9 @@ describe('PlatformCarriersController', () => {
     });
 
     it('rejects an update without expectedUpdatedAt with 400', async () => {
-      const res = await send('PATCH', `/${sampleCarrier.id}`, { isActive: false });
+      const res = await send('PATCH', `/${sampleCarrier.id}`, {
+        isActive: false,
+      });
 
       expect(res.status).toBe(400);
       expect(mockCatalogAdmin.updateCarrier).not.toHaveBeenCalled();
@@ -395,7 +406,9 @@ describe('PlatformCarriersController', () => {
       });
 
       expect(res.status).toBe(409);
-      expect((await errorBody(res)).error.code).toBe('CATALOG.CARRIER_STALE_UPDATE');
+      expect((await errorBody(res)).error.code).toBe(
+        'CATALOG.CARRIER_STALE_UPDATE',
+      );
     });
 
     it('rejects an out-of-range volumetric divisor with 400', async () => {
@@ -411,7 +424,9 @@ describe('PlatformCarriersController', () => {
     });
 
     it('creates a service and returns 201', async () => {
-      mockCatalogAdmin.createService.mockResolvedValue(sampleDetail.services[0]);
+      mockCatalogAdmin.createService.mockResolvedValue(
+        sampleDetail.services[0],
+      );
 
       const res = await send('POST', `/${sampleCarrier.id}/services`, {
         code: 'standard',
@@ -470,7 +485,9 @@ describe('PlatformCarriersController', () => {
       });
 
       expect(res.status).toBe(422);
-      expect((await errorBody(res)).error.code).toBe('CATALOG.PROVINCE_NOT_FOUND');
+      expect((await errorBody(res)).error.code).toBe(
+        'CATALOG.PROVINCE_NOT_FOUND',
+      );
       expect(mockCatalogAdmin.createZone).toHaveBeenCalledWith(
         expect.anything(),
         sampleCarrier.id,

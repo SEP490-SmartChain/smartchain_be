@@ -10,7 +10,11 @@ export function carrierNotFound(id: string): ApplicationError {
   });
 }
 
-type CatalogErrorCategory = 'NOT_FOUND' | 'CONFLICT' | 'VALIDATION' | 'BUSINESS_RULE';
+type CatalogErrorCategory =
+  | 'NOT_FOUND'
+  | 'CONFLICT'
+  | 'VALIDATION'
+  | 'BUSINESS_RULE';
 
 function catalogError(
   category: CatalogErrorCategory,

@@ -9,9 +9,10 @@ import {
 /**
  * Central server-side authorization policy.
  *
- * The action catalog is a 1:1 transcription of the approved §2 core-auth table
+ * The action catalog follows the approved §2 core-auth table
  * of `auth-refactor/proposed-permission-matrix.md` v3 (26 actions × 7 ORCA
- * roles). Every cell that is not explicitly granted here is a deny: unknown
+ * roles), narrowed by UC-08 and the fixed Seller Staff financial boundary.
+ * Every cell that is not explicitly granted here is a deny: unknown
  * action, unknown role, missing scope and out-of-scope resource all fail
  * closed. A TENANT principal can never satisfy a PLATFORM action and vice
  * versa, and the all-warehouse roles keep only the grants the table gives
@@ -54,6 +55,7 @@ export const AUTHZ_ACTIONS = {
   },
   'contract.read': {
     scope: 'TENANT',
+    // Financial contract terms are excluded from the fixed Seller Staff role.
     grants: { SELLER_OWNER: 'read' },
   },
   'audit.read': {

@@ -98,6 +98,13 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
           passwordHash,
           fullName: 'Other Staff',
         },
+        {
+          id: ids.admin,
+          tenantId: ids.tenant,
+          email: `owner-${email}`,
+          passwordHash,
+          fullName: 'Synthetic Seller Owner',
+        },
       ],
     });
     await ownerDb.userRole.createMany({
@@ -105,6 +112,18 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
         { userId: ids.user, tenantId: ids.tenant, roleId },
         { userId: ids.otherUser, tenantId: ids.otherTenant, roleId },
       ],
+    });
+    const sellerOwnerRole = await ownerDb.role.upsert({
+      where: { code: 'SELLER_OWNER' },
+      create: { code: 'SELLER_OWNER', name: 'Seller Owner' },
+      update: {},
+    });
+    await ownerDb.userRole.create({
+      data: {
+        userId: ids.admin,
+        tenantId: ids.tenant,
+        roleId: sellerOwnerRole.id,
+      },
     });
     await ownerDb.platformUser.createMany({
       data: [
@@ -159,7 +178,7 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
       where: { tenantId: { in: [ids.tenant, ids.otherTenant] } },
     });
     await ownerDb.user.deleteMany({
-      where: { id: { in: [ids.user, ids.otherUser] } },
+      where: { id: { in: [ids.user, ids.otherUser, ids.admin] } },
     });
     await ownerDb.platformUserRole.deleteMany({
       where: {
@@ -235,7 +254,9 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
     expect(await db.user.findMany()).toEqual([]);
     expect(await db.refreshToken.findMany()).toEqual([]);
     const visible = await db.withTenant(ids.tenant, (tx) => tx.user.findMany());
-    expect(visible.map((user) => user.id)).toEqual([ids.user]);
+    expect(visible.map((user) => user.id).sort()).toEqual(
+      [ids.user, ids.admin].sort(),
+    );
     expect(await db.user.findMany()).toEqual([]);
   });
   it('authenticates a tenant user and rejects forged ownership on its session', async () => {
@@ -328,7 +349,11 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
     expect(
       await ownerDb.user.findUnique({ where: { id: ids.otherUser } }),
     ).toMatchObject({ status: 'ACTIVE' });
-    expect(await ownerDb.outboxEvent.count()).toBe(0);
+    expect(
+      await ownerDb.outboxEvent.count({
+        where: { tenantId: { in: [ids.tenant, ids.otherTenant] } },
+      }),
+    ).toBe(0);
   });
   it('rejects locked accounts, suspended workspaces and deleted accounts before session creation', async () => {
     const before = await ownerDb.refreshToken.count({

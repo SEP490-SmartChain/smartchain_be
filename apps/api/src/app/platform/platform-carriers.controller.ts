@@ -63,7 +63,6 @@ export class PlatformCarriersController {
     return context;
   }
 
-
   @Get()
   @ApiOperation({
     summary:
@@ -107,7 +106,9 @@ export class PlatformCarriersController {
   }
 
   @Patch(':id')
-  @ApiOperation({ summary: 'Rename or enable/disable a carrier (code is immutable)' })
+  @ApiOperation({
+    summary: 'Rename or enable/disable a carrier (code is immutable)',
+  })
   @ApiOkEnvelope(CarrierDetailResponseDto)
   @ApiErrorEnvelope(404, 'Carrier not found')
   @ApiErrorEnvelope(409, 'CATALOG.CARRIER_STALE_UPDATE')
@@ -158,7 +159,8 @@ export class PlatformCarriersController {
 
   @Get(':id/zone-codes')
   @ApiOperation({
-    summary: 'Zone codes configured for the carrier; rate cards select from these',
+    summary:
+      'Zone codes configured for the carrier; rate cards select from these',
   })
   @ApiOkEnvelope(CarrierZoneCodeResponseDto, { isArray: true })
   @ApiErrorEnvelope(404, 'Carrier not found')
@@ -169,7 +171,9 @@ export class PlatformCarriersController {
   }
 
   @Get(':id/zones')
-  @ApiOperation({ summary: 'List province-to-province zone routes of a carrier' })
+  @ApiOperation({
+    summary: 'List province-to-province zone routes of a carrier',
+  })
   @ApiPaginatedEnvelope(CarrierZoneResponseDto)
   @ApiErrorEnvelope(404, 'Carrier not found')
   listZones(

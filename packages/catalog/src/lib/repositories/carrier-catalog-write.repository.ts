@@ -3,7 +3,10 @@ import { Prisma, type TransportMode } from '@prisma/client';
 import { PrismaService, type OrcaPlatformRlsContext } from '@smartchain/db';
 import type { ApplicationError } from '@smartchain/shared';
 
-import { carrierNotFound, carrierCatalogErrors } from '../domain/catalog.errors';
+import {
+  carrierNotFound,
+  carrierCatalogErrors,
+} from '../domain/catalog.errors';
 import type {
   CarrierZoneCodeResponseDto,
   CarrierZoneListQueryDto,
@@ -244,13 +247,21 @@ export class CarrierCatalogWriteRepository {
         throw carrierCatalogErrors.serviceInUse(serviceId);
       const next = {
         maxWeightG:
-          input.maxWeightG === undefined ? current.maxWeightG : input.maxWeightG,
+          input.maxWeightG === undefined
+            ? current.maxWeightG
+            : input.maxWeightG,
         maxLengthCm:
-          input.maxLengthCm === undefined ? current.maxLengthCm : input.maxLengthCm,
+          input.maxLengthCm === undefined
+            ? current.maxLengthCm
+            : input.maxLengthCm,
         maxWidthCm:
-          input.maxWidthCm === undefined ? current.maxWidthCm : input.maxWidthCm,
+          input.maxWidthCm === undefined
+            ? current.maxWidthCm
+            : input.maxWidthCm,
         maxHeightCm:
-          input.maxHeightCm === undefined ? current.maxHeightCm : input.maxHeightCm,
+          input.maxHeightCm === undefined
+            ? current.maxHeightCm
+            : input.maxHeightCm,
         maxDimensionSumCm:
           input.maxDimensionSumCm === undefined
             ? current.maxDimensionSumCm
@@ -294,7 +305,12 @@ export class CarrierCatalogWriteRepository {
       },
       take: query.limit + 1,
       ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
-      orderBy: [{ zone: 'asc' }, { fromProvince: 'asc' }, { toProvince: 'asc' }, { id: 'asc' }],
+      orderBy: [
+        { zone: 'asc' },
+        { fromProvince: 'asc' },
+        { toProvince: 'asc' },
+        { id: 'asc' },
+      ],
     });
     const hasNext = rows.length > query.limit;
     const items = hasNext ? rows.slice(0, query.limit) : rows;
@@ -308,7 +324,9 @@ export class CarrierCatalogWriteRepository {
     };
   }
 
-  async listZoneCodes(carrierId: string): Promise<CarrierZoneCodeResponseDto[]> {
+  async listZoneCodes(
+    carrierId: string,
+  ): Promise<CarrierZoneCodeResponseDto[]> {
     await this.assertCarrierExists(carrierId);
     const groups = await this.prisma.carrierZone.groupBy({
       by: ['zone'],
@@ -327,7 +345,8 @@ export class CarrierCatalogWriteRepository {
     });
     const known = new Set(found.map((p) => p.code));
     const missing = unique.filter((code) => !known.has(code));
-    if (missing.length > 0) throw carrierCatalogErrors.provinceNotFound(missing);
+    if (missing.length > 0)
+      throw carrierCatalogErrors.provinceNotFound(missing);
   }
 
   /** A code stays valid while another route of the carrier still defines it. */
@@ -394,7 +413,12 @@ export class CarrierCatalogWriteRepository {
       if (!isFresh(current.updatedAt, input.expectedUpdatedAt))
         throw carrierCatalogErrors.zoneStaleUpdate(zoneId);
       if (input.zone !== undefined && input.zone !== current.zone)
-        await this.assertZoneCodeReleasable(tx, carrierId, zoneId, current.zone);
+        await this.assertZoneCodeReleasable(
+          tx,
+          carrierId,
+          zoneId,
+          current.zone,
+        );
       const updated = await tx.carrierZone.update({
         where: { id: zoneId },
         data: {

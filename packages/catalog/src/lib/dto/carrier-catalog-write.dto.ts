@@ -30,7 +30,8 @@ const upperTrim = ({ value }: { value: unknown }): unknown =>
   typeof value === 'string' ? value.trim().toUpperCase() : value;
 
 function all(...decorators: PropertyDecorator[]): PropertyDecorator {
-  return (target, key) => decorators.forEach((decorate) => decorate(target, key));
+  return (target, key) =>
+    decorators.forEach((decorate) => decorate(target, key));
 }
 const Name = () =>
   all(

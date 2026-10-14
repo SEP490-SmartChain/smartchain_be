@@ -248,7 +248,9 @@ describe('CarrierCatalogWriteRepository', () => {
       const { repository, tx } = build();
       tx.carrierService.findFirst.mockResolvedValue(serviceRow());
       tx.carrierRateCard.count.mockResolvedValue(2);
-      tx.carrierService.update.mockResolvedValue(serviceRow({ isActive: false }));
+      tx.carrierService.update.mockResolvedValue(
+        serviceRow({ isActive: false }),
+      );
 
       const result = await repository.updateService(
         context,

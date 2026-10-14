@@ -24,6 +24,10 @@ import { ReceiptStockService } from './services/receipt-stock.service';
 import { ReceiptInspectionService } from './services/receipt-inspection.service';
 import { ReceiptCountService } from './services/receipt-count.service';
 import { ReceiptEvidenceService } from './services/receipt-evidence.service';
+import { ExpiryScanService } from './services/expiry-scan.service';
+import { InventoryExpiryService } from './services/inventory-expiry.service';
+import { InventoryNotificationSettingsService } from './services/inventory-notification-settings.service';
+import { InventoryDigestDeliveryService } from './services/inventory-digest-delivery.service';
 
 /**
  * InventoryModule — public API của package `@smartchain/inventory`.
@@ -35,6 +39,10 @@ import { ReceiptEvidenceService } from './services/receipt-evidence.service';
   imports: [DbModule],
   controllers: [],
   providers: [
+    ExpiryScanService,
+    InventoryExpiryService,
+    InventoryNotificationSettingsService,
+    InventoryDigestDeliveryService,
     InventoryDetailService,
     AsnService,
     AsnArrivalService,
@@ -60,6 +68,10 @@ import { ReceiptEvidenceService } from './services/receipt-evidence.service';
     },
   ],
   exports: [
+    InventoryExpiryService,
+    InventoryNotificationSettingsService,
+    InventoryDigestDeliveryService,
+    ExpiryScanService,
     InventoryService,
     InventoryReservationService,
     InventoryFacade,
