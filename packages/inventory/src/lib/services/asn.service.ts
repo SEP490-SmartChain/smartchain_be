@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { OrcaRlsContext } from '@smartchain/db';
+import type { OrcaRlsContext } from '@orca/db';
 
 import { asnError } from '../domain/asn.errors';
 import type {

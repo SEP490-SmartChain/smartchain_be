@@ -1,4 +1,4 @@
-# @smartchain/allocation
+# @orca/allocation
 
 Nx tags: `type:feature`, `scope:allocation`
 

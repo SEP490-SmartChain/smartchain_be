@@ -1,4 +1,4 @@
-import type { CursorPaginatedData } from '@smartchain/shared';
+import type { CursorPaginatedData } from '@orca/shared';
 import { Injectable } from '@nestjs/common';
 import { AuthClock } from '../adapters/auth-clock';
 import { forbidden } from '../domain/auth.errors';

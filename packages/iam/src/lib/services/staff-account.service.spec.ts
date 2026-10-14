@@ -40,7 +40,8 @@ function harness() {
     updateProfile: jest.fn(),
   };
   const config = new ConfigService({
-    FRONTEND_URL: 'https://app.smartchain.test',
+    FRONTEND_URL: 'https://app.orca.test',
+    STAFF_QUOTA_LIMIT: 50,
   });
   const passwordHasher = {
     hash: jest.fn().mockResolvedValue('hashed-password'),
@@ -55,8 +56,14 @@ function harness() {
 }
 
 describe('StaffAccountService', () => {
+  afterEach(() => jest.restoreAllMocks());
+
   describe('create', () => {
-    it('creates staff account', async () => {
+    it('creates staff account with the configured quota regardless of ambient configuration', async () => {
+      jest.replaceProperty(process, 'env', {
+        ...process.env,
+        STAFF_QUOTA_LIMIT: '1',
+      });
       const h = harness();
       h.repository.create.mockResolvedValue(staff);
 

@@ -9,7 +9,7 @@ import {
 
 describe('CreateWebhookEndpointDto', () => {
   const valid = {
-    url: 'https://erp.example.com/api/webhooks/smartchain',
+    url: 'https://erp.example.com/api/webhooks/orca',
     eventTypes: ['order.ingested', 'inventory.low_stock'],
   };
 

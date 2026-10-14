@@ -1,7 +1,7 @@
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 
-import { DbModule } from '@smartchain/db';
+import { DbModule } from '@orca/db';
 
 import { WebhookDeliveryTransport } from './adapters/webhook-delivery.transport';
 import {

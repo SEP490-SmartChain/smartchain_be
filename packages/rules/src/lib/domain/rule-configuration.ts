@@ -1,4 +1,4 @@
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 import { isDataObject, parseRuleSnapshots } from './rule-snapshot';
 import type { RoutingRuleSnapshot, RuleType } from './rule-engine.types';
 

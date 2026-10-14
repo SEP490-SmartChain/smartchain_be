@@ -1,12 +1,12 @@
 import { Injectable, Optional } from '@nestjs/common';
-import { decide, type AuthzPrincipal } from '@smartchain/iam';
+import { decide, type AuthzPrincipal } from '@orca/iam';
 import {
   ApplicationError,
   RoutingTargetDirectory,
   type CursorPaginatedData,
   type RoutingTargetKind,
   type RoutingTargetOption,
-} from '@smartchain/shared';
+} from '@orca/shared';
 
 import {
   MAX_PRIORITY,

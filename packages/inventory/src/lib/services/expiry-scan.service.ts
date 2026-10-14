@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import { InventoryClock } from '../adapters/inventory-clock';
 import { businessDate, expiryLevel } from '../domain/expiry-level';

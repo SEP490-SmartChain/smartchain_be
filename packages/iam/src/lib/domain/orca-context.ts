@@ -1,9 +1,9 @@
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 import {
   type OrcaRlsAction,
   type OrcaRlsContext,
   validateOrcaRlsContext,
-} from '@smartchain/db';
+} from '@orca/db';
 
 import type { AuthPrincipal } from './auth.types';
 

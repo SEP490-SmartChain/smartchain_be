@@ -157,12 +157,12 @@ jobs:
           IMAGE_API: example.invalid/api:ci
           IMAGE_WORKER: example.invalid/worker:ci
           IMAGE_MOCK3PL: example.invalid/mock3pl:ci
-          POSTGRES_USER: smartchain
+          POSTGRES_USER: orca
           POSTGRES_PASSWORD: ci-only
           REDIS_PASSWORD: ci-only
-          MONGO_ROOT_USER: smartchain
+          MONGO_ROOT_USER: orca
           MONGO_ROOT_PASSWORD: ci-only
-          SMARTCHAIN_API_HOST: api.example.com
+          orca_API_HOST: api.example.com
           TRAEFIK_ACME_EMAIL: ops@example.com
           N8N_HOST: n8n.example.com
           N8N_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

@@ -3,7 +3,7 @@
 Phạm vi xác minh trên Jira ngày 06/10/2026, Chrome profile `fpt.edu.vn`: hai story giao cho
 `taitvde180532` trong SS Sprint 3 (28/09–11/10), SS-1103 và SS-1109. Baseline nghiệp vụ là
 Report3 hiện hành trong thư mục Document trên Drive, đặc biệt UC-45, BR-02–04, BR-08–09,
-BR-46/NFR-15. Report4 còn mô tả SmartChain cũ, không thay baseline ORCA.
+BR-46/NFR-15. Report4 còn mô tả orca cũ, không thay baseline ORCA.
 
 ## Mapping subtasks
 

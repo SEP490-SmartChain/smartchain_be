@@ -1,8 +1,8 @@
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 
-import { DbModule } from '@smartchain/db';
-import { CatalogModule } from '@smartchain/catalog';
+import { DbModule } from '@orca/db';
+import { CatalogModule } from '@orca/catalog';
 
 import { ORDER_NORMALIZE_QUEUE } from './domain/order-intake.types';
 import { OrderNormalizeProcessor } from './processors/order-normalize.processor';

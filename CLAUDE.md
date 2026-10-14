@@ -21,7 +21,7 @@ n8n is part of ORCA as an integration edge connector: baseline UC-69, UC-70 and 
 BR-46/NFR-15 requiring core independence during connector outages. `api` and `worker` are the
 two production NestJS processes, not the complete service inventory. n8n has a separate Compose
 stack at `infrastructure/docker/docker-compose.n8n.yml`; absence from Nx projects does not mean
-absence from the system. The old SmartChain D-05 removal decision is historical. Check actual
+absence from the system. The old orca D-05 removal decision is historical. Check actual
 workflow implementation separately from Compose availability; use scoped APIs and signed events,
 without direct writes to business databases or moving core transaction logic into workflows.
 

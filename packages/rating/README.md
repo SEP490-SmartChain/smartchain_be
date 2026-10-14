@@ -1,4 +1,4 @@
-# @smartchain/rating
+# @orca/rating
 
 Nx tags: `type:feature`, `scope:rating`
 

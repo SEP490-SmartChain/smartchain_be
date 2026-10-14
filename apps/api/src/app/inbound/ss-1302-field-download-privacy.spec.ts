@@ -6,20 +6,20 @@ import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { Prisma } from '@prisma/client';
 
-import { PrismaService, type OrcaRlsContext } from '@smartchain/db';
+import { PrismaService, type OrcaRlsContext } from '@orca/db';
 import {
   AuthGuard,
   IamService,
   type AuthPrincipal,
   type OrcaRole,
-} from '@smartchain/iam';
+} from '@orca/iam';
 import {
   AsnArrivalService,
   AsnService,
   ReceiptCountService,
   ReceiptEvidenceService,
-} from '@smartchain/inventory';
-import { EvidenceStorage, UploadRateLimiter } from '@smartchain/shared';
+} from '@orca/inventory';
+import { EvidenceStorage, UploadRateLimiter } from '@orca/shared';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';

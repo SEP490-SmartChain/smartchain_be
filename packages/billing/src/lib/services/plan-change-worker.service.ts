@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 @Injectable()
 export class PlanChangeWorkerService {

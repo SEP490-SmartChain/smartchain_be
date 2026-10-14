@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { Injectable } from '@nestjs/common';
 
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 import { AuthClock } from '../adapters/auth-clock';
 import { AuthTokens } from '../adapters/auth-tokens';

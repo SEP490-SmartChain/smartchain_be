@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { Test, type TestingModule } from '@nestjs/testing';
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 import { CarrierManagementRepository } from '../repositories/carrier-management.repository';
 import { CarrierManagementService } from './carrier-management.service';

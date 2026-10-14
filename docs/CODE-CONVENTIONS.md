@@ -1,6 +1,6 @@
 # ORCA Backend Code Conventions
 
-Tài liệu này là nguồn sự thật duy nhất về quy ước code của ORCA Backend (repository `smartchain_be`). Áp dụng cho mọi
+Tài liệu này là nguồn sự thật duy nhất về quy ước code của ORCA Backend (repository `orca_be`). Áp dụng cho mọi
 thay đổi trong `apps/`, `packages/`, `scripts/`, Prisma, test và cấu hình liên quan đến code.
 
 Baseline nghiệp vụ làm việc từ 02/10/2026: `Report3_Software Requirement Specification.docx`, đối chiếu
@@ -59,11 +59,11 @@ liệu trong cùng thay đổi nếu thuộc phạm vi.
 - `packages/db` sở hữu Prisma client, transaction/outbox primitive và hạ tầng persistence dùng
   chung; không chứa quyết định nghiệp vụ của một module.
 - Mỗi package chỉ public API qua `src/index.ts`. Import package khác bằng alias
-  `@smartchain/<scope>`; không deep-import vào `src/lib` của package khác.
+  `@orca/<scope>`; không deep-import vào `src/lib` của package khác.
 - Đồ thị phụ thuộc phải là DAG và tuân thủ tuyệt đối `@nx/enforce-module-boundaries` trong
   `eslint.config.mjs`. Không import vòng, không dùng dynamic import hoặc đường dẫn tương đối để
   né boundary.
-- Module giao tiếp qua public service/port hoặc domain event trong `@smartchain/shared`. Không
+- Module giao tiếp qua public service/port hoặc domain event trong `@orca/shared`. Không
   đọc bảng thuộc module khác để né API nghiệp vụ, trừ các read model đã được kiến trúc cho phép.
 - App/package mới phải có `project.json`, `sourceRoot`, `projectType` và đủ tag `type:*`,
   `scope:*` trước khi được import.
@@ -651,7 +651,7 @@ toàn bộ wording của `message` trừ khi message chính là public contract 
 ## 16. Format, import và chất lượng code
 
 - Prettier là nguồn sự thật về format; không căn tay trái với output của Prettier.
-- Import theo nhóm: Node/external, dòng trống, alias `@smartchain/*`, dòng trống, relative. Dùng
+- Import theo nhóm: Node/external, dòng trống, alias `@orca/*`, dòng trống, relative. Dùng
   public package alias khi qua boundary.
 - Không để dead code, export không dùng, biến không dùng hoặc code commented-out. Git đã giữ lịch
   sử.
@@ -745,7 +745,7 @@ không scaffold mọi tên module trong SRS như side effect của một task.
   n8n triển khai riêng ở `infrastructure/docker/docker-compose.n8n.yml`, không là Nx application.
 - BR-46/NFR-15: n8n dùng scoped public APIs/signed outbound events; retry notification/sync độc
   lập, không ghi business DB trực tiếp. Core inbound → handover và finance vẫn hoạt động khi
-  n8n ngừng. Không diễn giải yêu cầu độc lập này thành "không có n8n"; D-05 của SmartChain cũ
+  n8n ngừng. Không diễn giải yêu cầu độc lập này thành "không có n8n"; D-05 của orca cũ
   không là baseline hiện hành. Kiểm tra workflow/export, scopes, dedup/replay và outage recovery
   riêng; Compose có sẵn không chứng minh workflow đã hoàn tất.
 - Optional AI trả PENDING suggestion, human acceptance qua normal permission/validation;

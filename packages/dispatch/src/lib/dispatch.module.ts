@@ -4,10 +4,10 @@ import {
   type ModuleMetadata,
 } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { DbModule } from '@smartchain/db';
-import { CatalogModule } from '@smartchain/catalog';
-import { RatingModule } from '@smartchain/rating';
-import { RulesModule } from '@smartchain/rules';
+import { DbModule } from '@orca/db';
+import { CatalogModule } from '@orca/catalog';
+import { RatingModule } from '@orca/rating';
+import { RulesModule } from '@orca/rules';
 import { DispatchRepository } from './repositories/dispatch.repository';
 import { RedisCarrierBreaker } from './adapters/redis-carrier-breaker';
 
@@ -24,7 +24,7 @@ import {
 } from './ports/carrier-booking.client';
 
 /**
- * DispatchModule — public API của package `@smartchain/dispatch`.
+ * DispatchModule — public API của package `@orca/dispatch`.
  *
  * Chỉ những gì export ở đây (và re-export trong `src/index.ts`) mới được
  * package khác nhìn thấy. Mọi thứ còn lại là nội bộ của package.

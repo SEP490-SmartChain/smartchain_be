@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import {
   API_KEY_EVENT_VERSION,

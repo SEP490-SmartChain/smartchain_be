@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
-import { PrismaService, type OrcaDatabaseContext } from '@smartchain/db';
+import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import { PrismaWarehouseRepository } from './prisma-warehouse.repository';
 
 const run = process.env['ORCA_DB_TEST_APP_URL'] ? describe : describe.skip;

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
-import { PrismaService } from '@smartchain/db';
-import { ApplicationError } from '@smartchain/shared';
+import { PrismaService } from '@orca/db';
+import { ApplicationError } from '@orca/shared';
 
 import { PasswordHasher } from '../adapters/password-hasher';
 import { PasswordResetCrypto } from '../adapters/password-reset-crypto';

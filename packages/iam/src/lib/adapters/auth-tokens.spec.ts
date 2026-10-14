@@ -124,11 +124,15 @@ describe('AuthTokens v2 contract', () => {
     );
   });
 
-  it('rejects a token signed with the legacy smartchain issuer and audience', () => {
+  it.each([
+    ['smartchain', 'smartchain:access'],
+    ['smartchain', 'orca:access'],
+    ['orca', 'smartchain:access'],
+  ])('rejects a token with issuer %s and audience %s', (issuer, audience) => {
     const tokens = harness();
     const legacy = signAccess(v2Payload(tenantClaims), {
-      issuer: 'smartchain',
-      audience: 'smartchain:access',
+      issuer,
+      audience,
     });
 
     expect(() => tokens.verify(legacy, 'access')).toThrow(

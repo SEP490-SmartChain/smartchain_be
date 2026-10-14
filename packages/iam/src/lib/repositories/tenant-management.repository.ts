@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Prisma, TenantStatus } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import {
   invalidTenantStatusTransition,

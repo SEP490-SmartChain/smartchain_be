@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 
 import { ConfigService } from '@nestjs/config';
 
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import { SignNowPort } from '../ports/signnow.port';
 import { SignNowWebhookService } from './signnow-webhook.service';

@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { TransportMode } from '@prisma/client';
-import { i18nMessage } from '@smartchain/shared';
+import { i18nMessage } from '@orca/shared';
 import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,

@@ -1,6 +1,6 @@
 import { applyDecorators } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { i18nFieldMessage } from '@smartchain/shared';
+import { i18nFieldMessage } from '@orca/shared';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,

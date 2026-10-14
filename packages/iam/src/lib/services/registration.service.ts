@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import { PasswordHasher } from '../adapters/password-hasher';
 import {

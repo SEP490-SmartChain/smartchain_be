@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, DeploymentEnvironment } from '@prisma/client';
-import type { OrcaPlatformRlsContext } from '@smartchain/db';
+import type { OrcaPlatformRlsContext } from '@orca/db';
 import { CredentialCrypto } from '../adapters/credential-crypto';
 import type {
   CarrierAccountCredentialsDto,

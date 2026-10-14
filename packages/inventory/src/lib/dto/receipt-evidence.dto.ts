@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { IsIn, IsInt, IsUUID, Matches, Max, Min } from 'class-validator';
-import { i18nMessage } from '@smartchain/shared';
+import { i18nMessage } from '@orca/shared';
 
 export class ReceiptEvidenceDto {
   @ApiProperty({ format: 'uuid' })

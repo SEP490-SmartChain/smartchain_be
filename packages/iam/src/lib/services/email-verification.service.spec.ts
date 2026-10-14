@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import { MemoryOtpStore } from '../adapters/memory-otp.store';
 import { OtpStore } from '../ports/otp-store.port';

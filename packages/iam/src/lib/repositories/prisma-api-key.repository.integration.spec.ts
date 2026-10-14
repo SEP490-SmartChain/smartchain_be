@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 
 import { ApiKeyStatus, PrismaClient, TenantStatus } from '@prisma/client';
 
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import type { CreateApiKeyCommand } from '../domain/api-key.types';
 import { PrismaApiKeyRepository } from './prisma-api-key.repository';

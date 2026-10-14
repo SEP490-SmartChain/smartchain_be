@@ -1,8 +1,8 @@
-# Tài liệu SmartChain cũ chỉ để tra lịch sử
+# Tài liệu orca cũ chỉ để tra lịch sử
 
 Bản trước chỉnh sửa ngày 02/10/2026. Có mô tả đã lỗi thời so với schema và ORCA SRS. Không dùng làm convention hoặc thiết kế hiện hành.
 
-# SmartChain — Từ điển dữ liệu (Data Dictionary)
+# orca — Từ điển dữ liệu (Data Dictionary)
 
 Giải thích **từng bảng dùng để làm gì** và **từng cột phục vụ việc gì**.
 62 bảng PostgreSQL + 3 collection MongoDB.
@@ -214,7 +214,7 @@ cũng chính là chỗ **n8n đăng ký như một subscriber bình thường** 
 | ------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `tenant_id`   | UUID    |                                                                                                                                                 |
 | `url`         | text    | Địa chỉ HTTPS nhận sự kiện                                                                                                                      |
-| `secret`      | text    | Khoá ký HMAC-SHA256, mã hoá at-rest. Bên nhận dùng để xác minh gói tin đúng là từ SmartChain                                                    |
+| `secret`      | text    | Khoá ký HMAC-SHA256, mã hoá at-rest. Bên nhận dùng để xác minh gói tin đúng là từ orca                                                          |
 | `event_types` | text[]  | Danh sách loại sự kiện đăng ký, ví dụ `{shipment.created, shipment.delivered}`. Không đăng ký thì không gửi — tránh làm ngập endpoint của khách |
 | `is_active`   | boolean | Tắt tạm thời mà không phải xoá cấu hình                                                                                                         |
 
@@ -237,8 +237,8 @@ của khách hay chết, nên phải theo dõi được đã thử mấy lần v
 ## 16A. `tenant_api_keys`
 
 **Bảng này để làm gì:** xác thực các hệ thống bên ngoài như ERP, website hoặc sàn khi chúng chủ
-động gọi API vào SmartChain. Đây là khoá machine-to-machine, không phải token đăng nhập của
-người dùng và cũng không phải credential để SmartChain gọi sang carrier.
+động gọi API vào orca. Đây là khoá machine-to-machine, không phải token đăng nhập của
+người dùng và cũng không phải credential để orca gọi sang carrier.
 
 | Trường         | Kiểu        | Trường này để làm gì                                                          |
 | -------------- | ----------- | ----------------------------------------------------------------------------- |
@@ -258,9 +258,9 @@ người dùng và cũng không phải credential để SmartChain gọi sang ca
 
 ## 16B. `integration_connections`
 
-**Bảng này để làm gì:** lưu kết nối theo chiều SmartChain chủ động gọi sang ERP, marketplace
+**Bảng này để làm gì:** lưu kết nối theo chiều orca chủ động gọi sang ERP, marketplace
 hoặc sales channel, đặc biệt với các hệ thống dùng OAuth2. Tách khỏi `tenant_api_keys` vì API key
-ở bảng trên dùng cho chiều hệ thống ngoài gọi **vào** SmartChain.
+ở bảng trên dùng cho chiều hệ thống ngoài gọi **vào** orca.
 
 | Trường                    | Kiểu        | Trường này để làm gì                                                                 |
 | ------------------------- | ----------- | ------------------------------------------------------------------------------------ |
@@ -281,7 +281,7 @@ hoặc sales channel, đặc biệt với các hệ thống dùng OAuth2. Tách 
 
 ## 17. `warehouses`
 
-**Bảng này để làm gì:** kho logic của tenant. "Logic" vì SmartChain không phải WMS (LI-3) —
+**Bảng này để làm gì:** kho logic của tenant. "Logic" vì orca không phải WMS (LI-3) —
 không quản lý vị trí kệ hàng, chỉ cần biết kho tồn tại ở đâu để chọn kho xuất và lấy địa chỉ
 lấy hàng.
 
@@ -454,7 +454,7 @@ Rule engine loại hãng khỏi danh sách ứng viên trước cả khi hỏi g
 ## 26. `tenant_carrier_credentials`
 
 **Bảng này để làm gì:** hiện thực mô hình **BYOA** — mỗi tenant dùng tài khoản và hợp đồng riêng
-với hãng, SmartChain chỉ là lớp điều phối. Đây là bảng nhạy cảm nhất về bảo mật.
+với hãng, orca chỉ là lớp điều phối. Đây là bảng nhạy cảm nhất về bảo mật.
 
 | Trường                    | Kiểu                  | Trường này để làm gì                                                                                                                                                       |
 | ------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -878,11 +878,11 @@ thất thoát cước.
 | `expected_fee`                 | decimal           | Lấy từ `shipments.shipping_fee` — cước mình tính trước                                                                                        |
 | `actual_fee`                   | decimal           | Lấy từ file hãng gửi — cước hãng thực thu                                                                                                     |
 | `fee_difference`               | decimal           | `actual_fee − expected_fee`. Dương = bị thu thừa                                                                                              |
-| `expected_cod_amount`          | decimal           | COD SmartChain kỳ vọng carrier phải thu theo đơn/đơn con                                                                                      |
+| `expected_cod_amount`          | decimal           | COD orca kỳ vọng carrier phải thu theo đơn/đơn con                                                                                            |
 | `actual_collected_cod_amount`  | decimal, nullable | COD carrier báo đã thu từ người nhận                                                                                                          |
 | `actual_remitted_cod_amount`   | decimal, nullable | COD carrier thực chuyển lại cho tenant sau kỳ đối soát                                                                                        |
 | `cod_difference`               | decimal, nullable | `expected_cod_amount − actual_remitted_cod_amount`. Dương = tenant còn bị thiếu tiền COD; cần giải thích bằng phí hợp lệ hoặc khiếu nại       |
-| `expected_chargeable_weight_g` | int               | Trọng lượng tính cước SmartChain đã chốt trên shipment                                                                                        |
+| `expected_chargeable_weight_g` | int               | Trọng lượng tính cước orca đã chốt trên shipment                                                                                              |
 | `actual_chargeable_weight_g`   | int, nullable     | Trọng lượng tính cước carrier báo trong file                                                                                                  |
 | `weight_difference_g`          | int, nullable     | `actual_chargeable_weight_g − expected_chargeable_weight_g`                                                                                   |
 | `match_status`                 | enum              | `AUTO_MATCHED` / `NOT_FOUND`; chỉ mô tả kết quả tự động ban đầu. Trạng thái ghép tay hiệu lực được suy ra từ `reconciliation_match_overrides` |

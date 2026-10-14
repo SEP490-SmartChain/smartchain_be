@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 import { AuthClock } from '../adapters/auth-clock';
 import type { AuthPrincipal } from '../domain/auth.types';

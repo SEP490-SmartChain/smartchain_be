@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { Queue } from 'bullmq';
 
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import {
   ORDER_NORMALIZE_JOB,

@@ -17,7 +17,7 @@ import {
   type AuthPrincipal,
   type AuthRequest,
   type OrcaRole,
-} from '@smartchain/iam';
+} from '@orca/iam';
 
 import { AuthController } from './auth/auth.controller';
 import { EmailVerificationController } from './auth/email-verification.controller';

@@ -29,7 +29,7 @@ Use the module or responsibility actually changed. Existing project scopes inclu
 Cross-cutting scopes include `agents`, `docs`, `deps`, `ci`, `deploy`. Use `db` for Prisma,
 migrations and DB integrity; `database` remains a historical scope. These examples are not a
 closed whitelist; follow the actual changed scope and the title validator. ORCA is the product
-baseline, while repository/package names and aliases keep their existing `smartchain` names.
+baseline, while repository/package names and aliases keep their existing `orca` names.
 
 ## Examples
 

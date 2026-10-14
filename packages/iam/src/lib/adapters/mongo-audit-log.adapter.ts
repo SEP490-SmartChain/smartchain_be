@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { AuditLogSchema } from '@smartchain/db';
-import { ApplicationError } from '@smartchain/shared';
+import { AuditLogSchema } from '@orca/db';
+import { ApplicationError } from '@orca/shared';
 import mongoose from 'mongoose';
 
 import { AuditLogEntry, AuditLogPort } from '../ports/audit-log.port';

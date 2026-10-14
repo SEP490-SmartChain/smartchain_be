@@ -1,4 +1,4 @@
-import type { OrcaDatabaseContext } from '@smartchain/db';
+import type { OrcaDatabaseContext } from '@orca/db';
 import type { DeactivateProductDto } from '../dto/deactivate-product.dto';
 import type {
   ProductOutstandingWork,

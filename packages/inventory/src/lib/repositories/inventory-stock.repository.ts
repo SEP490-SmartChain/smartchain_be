@@ -1,4 +1,4 @@
-import type { OrcaRlsContext } from '@smartchain/db';
+import type { OrcaRlsContext } from '@orca/db';
 
 import type {
   InventoryStockListFilter,

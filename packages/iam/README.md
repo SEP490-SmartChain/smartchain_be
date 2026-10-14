@@ -1,4 +1,4 @@
-# @smartchain/iam
+# @orca/iam
 
 Nx tags: `type:feature`, `scope:iam`
 
@@ -33,8 +33,8 @@ before starting API with the restricted application role. Configure `JWT_ACCESS_
 Integration tests use an explicitly configured disposable database whose name ends in `_test`:
 
 ```bash
-AUTH_TEST_OWNER_URL=postgresql://owner:password@localhost:5432/smartchain_auth_test \
-AUTH_TEST_APP_URL=postgresql://app_user:password@localhost:5432/smartchain_auth_test \
+AUTH_TEST_OWNER_URL=postgresql://owner:password@localhost:5432/orca_auth_test \
+AUTH_TEST_APP_URL=postgresql://app_user:password@localhost:5432/orca_auth_test \
 npm exec nx -- run iam:integration
 ```
 
@@ -43,7 +43,7 @@ Unit tests run via `npm exec nx -- test iam`; HTTP contract tests run via `npm e
 
 ## Sales Channel System API keys (SS-473)
 
-External systems (ERP/POS/e-commerce) call SmartChain with an `X-Api-Key` header instead of a JWT.
+External systems (ERP/POS/e-commerce) call orca with an `X-Api-Key` header instead of a JWT.
 Mark such a route with `ApiKeyRoute(...scopes)`: it sets the metadata that makes the global
 `AuthGuard` skip JWT **and** attaches `ApiKeyGuard`, so a route cannot drop JWT without checking a
 key. Read the verified identity with `CurrentApiClient()`; the tenant always comes from the key.

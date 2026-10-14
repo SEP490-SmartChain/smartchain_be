@@ -6,7 +6,7 @@ The old `receipt.reviewed` intent is retained. The new event has a closed v1 env
 
 ## Edge delivery and recovery
 
-Fanout's existing restricted worker, per-seller endpoint subscriptions, immutable delivery identity, Redis retry and replay now allow `asn.received`. Its HTTP body is `{eventId,topic,schemaVersion:1,occurredAt,tenantId,sentAt,data}`. `sentAt` is generated on each POST and included in the raw-body HMAC; it is independent of the historical business timestamp. Shipment/stock alert bodies retain their prior shape. Headers remain X-Orca-Event-Id and X-SmartChain-Signature (`sha256=<hex>`).
+Fanout's existing restricted worker, per-seller endpoint subscriptions, immutable delivery identity, Redis retry and replay now allow `asn.received`. Its HTTP body is `{eventId,topic,schemaVersion:1,occurredAt,tenantId,sentAt,data}`. `sentAt` is generated on each POST and included in the raw-body HMAC; it is independent of the historical business timestamp. Shipment/stock alert bodies retain their prior shape. Headers remain X-Orca-Event-Id and X-orca-Signature (`sha256=<hex>`).
 
 WF-05 captures raw UTF-8 bytes, computes HMAC-SHA256 with a Crypto v2 credential, compares fixed-length digests, then validates the strict projection and signed timestamp (maximum five minutes old or thirty seconds in the future). It reads the authoritative notice through a Seller Owner JWT and matches every payload field before acknowledging the webhook. Acknowledgement means the core notice exists durably, not that email was delivered.
 

@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma, type InboundDiscrepancy } from '@prisma/client';
-import { PrismaService, type OrcaRlsContext } from '@smartchain/db';
+import { PrismaService, type OrcaRlsContext } from '@orca/db';
 import { InventoryClock } from '../adapters/inventory-clock';
 import {
   discrepancyError,

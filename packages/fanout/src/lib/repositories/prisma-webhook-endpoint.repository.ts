@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { WebhookEndpoint, WebhookEndpointStatus } from '@prisma/client';
 
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import { WebhookEndpointRepository } from './webhook-endpoint.repository';
 

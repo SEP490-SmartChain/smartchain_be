@@ -1,6 +1,6 @@
 import type { InboundShipmentStatus } from '@prisma/client';
-import type { OrcaRlsContext } from '@smartchain/db';
-import type { CursorPaginatedData } from '@smartchain/shared';
+import type { OrcaRlsContext } from '@orca/db';
+import type { CursorPaginatedData } from '@orca/shared';
 
 export type AsnStatus = InboundShipmentStatus;
 

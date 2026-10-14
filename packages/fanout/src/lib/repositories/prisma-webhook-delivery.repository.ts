@@ -1,12 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 
-import { PrismaService, type OrcaRlsAction } from '@smartchain/db';
+import { PrismaService, type OrcaRlsAction } from '@orca/db';
 import {
   ApplicationError,
   isShipmentEventV1,
   isOutboundEventV1,
   OUTBOUND_EVENT_TOPICS,
-} from '@smartchain/shared';
+} from '@orca/shared';
 
 import {
   FANOUT_SYSTEM_JOB,

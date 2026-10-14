@@ -3,13 +3,13 @@ import type { AddressInfo } from 'node:net';
 import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
-import { AuthGuard, IamService, type AuthPrincipal } from '@smartchain/iam';
+import { AuthGuard, IamService, type AuthPrincipal } from '@orca/iam';
 import {
   AsnArrivalService,
   AsnService,
   ReceiptCountService,
-} from '@smartchain/inventory';
-import { ApplicationError } from '@smartchain/shared';
+} from '@orca/inventory';
+import { ApplicationError } from '@orca/shared';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
 import { I18nMessageService } from '../common/i18n/i18n-message.service';

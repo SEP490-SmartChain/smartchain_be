@@ -22,7 +22,7 @@ import {
   RequestPasswordResetResponseData,
   VerifyResetTokenQueryDto,
   VerifyResetTokenResponseData,
-} from '@smartchain/iam';
+} from '@orca/iam';
 
 import {
   ApiErrorEnvelope,

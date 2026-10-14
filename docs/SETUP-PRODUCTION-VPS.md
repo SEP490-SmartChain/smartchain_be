@@ -1,16 +1,16 @@
-# Setup SmartChain on a VPS
+# Setup orca on a VPS
 
 This runbook follows the same long-lived-data / replaceable-application split used by EduRPG,
-adapted for SmartChain's PostgreSQL, BullMQ Redis and MongoDB topology.
+adapted for orca's PostgreSQL, BullMQ Redis and MongoDB topology.
 
 ## 1. Runtime layout
 
 ```text
-Internet -> Traefik (smartchain-edge) -> production-api
+Internet -> Traefik (orca-edge) -> production-api
                                       -> n8n:5678 (internal only)
                                       -> no direct database ports
 
-production api + worker -> smartchain-data
+production api + worker -> orca-data
 ```
 
 The production NestJS processes are `api` and `worker`. n8n is an ORCA integration edge service
@@ -27,22 +27,22 @@ Install Docker Engine and the Compose plugin. Create a non-root deployment user 
 Docker. Open only SSH, 80/tcp, 443/tcp and 443/udp; PostgreSQL, Redis and MongoDB have no host
 ports in production Compose.
 
-Run the `Bootstrap SmartChain VPS` workflow once, or synchronize the repository and run:
+Run the `Bootstrap orca VPS` workflow once, or synchronize the repository and run:
 
 ```bash
-sudo DEPLOY_USER=smartchain bash /srv/smartchain/infrastructure/vps/setup-vps.sh
+sudo DEPLOY_USER=orca bash /srv/orca/infrastructure/vps/setup-vps.sh
 ```
 
 The script creates:
 
-- `/srv/smartchain` and `/var/backups/smartchain`;
-- `smartchain-edge` and `smartchain-data` networks;
+- `/srv/orca` and `/var/backups/orca`;
+- `orca-edge` and `orca-data` networks;
 - one protected `.env` file;
 - the protected Traefik dynamic-route directory.
 
 ## 3. Configure environments
 
-Copy `infrastructure/vps/.env.production.example` to `/srv/smartchain/.env` and fill the values
+Copy `infrastructure/vps/.env.production.example` to `/srv/orca/.env` and fill the values
 manually. Keep the real file mode `600`. `CREDENTIAL_ENCRYPTION_KEY` must be 64 hexadecimal
 characters.
 
@@ -64,7 +64,7 @@ ALTER ROLE app_user WITH LOGIN PASSWORD '<STRONG_RANDOM_PASSWORD_API>';
 ALTER ROLE orca_worker_app WITH LOGIN PASSWORD '<STRONG_RANDOM_PASSWORD_WORKER>';
 ```
 
-Store these passwords only in the protected `/srv/smartchain/.env` (or VPS secrets manager), never in the Git repository:
+Store these passwords only in the protected `/srv/orca/.env` (or VPS secrets manager), never in the Git repository:
 
 ```dotenv
 DATABASE_URL=postgresql://app_user:<STRONG_RANDOM_PASSWORD_API>@orcaaxis-postgres:5432/orcaaxis?schema=public
@@ -74,7 +74,7 @@ DIRECT_DATABASE_URL=postgresql://orcaaxis:<OWNER_PASSWORD>@orcaaxis-postgres:543
 
 ### 3.1 Configure Cloudflare R2 uploads
 
-Create the `smartchain-uploads` bucket and an R2 API token scoped to object read/write for
+Create the `orca-uploads` bucket and an R2 API token scoped to object read/write for
 that bucket. Configure both S3 endpoints with the account endpoint shown by Cloudflare, not an R2
 custom public domain:
 
@@ -82,7 +82,7 @@ custom public domain:
 S3_ENDPOINT=https://<ACCOUNT_ID>.r2.cloudflarestorage.com
 S3_PRESIGN_ENDPOINT=https://<ACCOUNT_ID>.r2.cloudflarestorage.com
 S3_REGION=auto
-S3_BUCKET=smartchain-uploads
+S3_BUCKET=orca-uploads
 S3_ACCESS_KEY=<R2_ACCESS_KEY_ID>
 S3_SECRET_KEY=<R2_SECRET_ACCESS_KEY>
 S3_FORCE_PATH_STYLE=false
@@ -122,10 +122,10 @@ browsers receive only short-lived, purpose-scoped and tenant-scoped presigned UR
 ## 4. Start long-lived production data, n8n and Traefik
 
 ```bash
-cd /srv/smartchain
-docker compose -p smartchain-data \
+cd /srv/orca
+docker compose -p orca-data \
   -f infrastructure/docker/docker-compose.data.yml --env-file .env up -d --wait
-docker compose -p smartchain-n8n \
+docker compose -p orca-n8n \
   -f infrastructure/docker/docker-compose.n8n.yml --env-file .env up -d --wait
 bash scripts/switch-domain.sh
 ```
@@ -148,13 +148,13 @@ TablePlus and local database tools then connect to PostgreSQL at `127.0.0.1:1543
 `127.0.0.1:27018`. Prisma `generate` does not need a live database; only database operations such
 as `migrate`, `db pull` and `db seed` require the tunnel. Redis remains internal-only.
 
-Point the `SMARTCHAIN_API_HOST` and `N8N_HOST` DNS records to the VPS, and set
+Point the `orca_API_HOST` and `N8N_HOST` DNS records to the VPS, and set
 `TRAEFIK_ACME_EMAIL` to the address used for ACME registration. Traefik obtains and renews TLS
-automatically. n8n's port `5678` stays on `smartchain-edge` and is not published on the VPS;
+automatically. n8n's port `5678` stays on `orca-edge` and is not published on the VPS;
 clients use HTTPS on port `443`. After a hostname change:
 
 ```bash
-bash /srv/smartchain/scripts/switch-domain.sh
+bash /srv/orca/scripts/switch-domain.sh
 ```
 
 ## 5. GitHub deployment settings
@@ -167,7 +167,7 @@ Production data must already be healthy. Every push to `main` that passes the qu
 1. verifies immutable digest format, Cosign identity and SBOM;
 2. synchronizes `infrastructure/` and `scripts/` to the VPS;
 3. backs up PostgreSQL and MongoDB and validates both archives;
-4. runs the signed migrator once with `prisma migrate deploy` on `smartchain-data`;
+4. runs the signed migrator once with `prisma migrate deploy` on `orca-data`;
 5. deploys containers and waits for Docker health;
 6. lets Traefik discover the healthy API through its watched route configuration;
 7. restores previous application image digests if health fails.
@@ -178,9 +178,9 @@ The deployment does not delete old staging data automatically. After the new pro
 is healthy and backups are verified, stop and remove only containers from the retired projects:
 
 ```bash
-docker ps -aq --filter label=com.docker.compose.project=smartchain-staging \
+docker ps -aq --filter label=com.docker.compose.project=orca-staging \
   | xargs -r docker rm -f
-docker ps -aq --filter label=com.docker.compose.project=smartchain-staging-data \
+docker ps -aq --filter label=com.docker.compose.project=orca-staging-data \
   | xargs -r docker rm -f
 ```
 
@@ -192,10 +192,10 @@ can be archived or deleted manually after that confirmation.
 Manual PostgreSQL + MongoDB backup:
 
 ```bash
-ENV_FILE=/srv/smartchain/.env \
-DATA_NETWORK=smartchain-data \
-BACKUP_DIR=/var/backups/smartchain/production \
-bash /srv/smartchain/scripts/backup-db.sh manual
+ENV_FILE=/srv/orca/.env \
+DATA_NETWORK=orca-data \
+BACKUP_DIR=/var/backups/orca/production \
+bash /srv/orca/scripts/backup-db.sh manual
 ```
 
 Backups on the same VPS do not cover total machine loss. Configure the optional R2 variables or

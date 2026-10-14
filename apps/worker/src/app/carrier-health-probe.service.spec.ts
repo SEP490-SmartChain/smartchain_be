@@ -1,6 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 import Redis from 'ioredis';
 
 import { CarrierHealthProbeService } from './carrier-health-probe.service';

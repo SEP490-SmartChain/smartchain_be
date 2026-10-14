@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { UpdateWarehouseCalendarDto } from '../dto/warehouse-calendar.dto';
-import type { OrcaDatabaseContext } from '@smartchain/db';
+import type { OrcaDatabaseContext } from '@orca/db';
 import type {
   Warehouse,
   WarehousePage,
@@ -9,7 +9,7 @@ import type {
 import { warehouseNotFound } from '../domain/warehouse.errors';
 import { WarehouseRepository } from '../repositories/warehouse.repository';
 import { AdminDivisionService } from './admin-division.service';
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 import type {
   CreateWarehouseDto,
   SetWarehouseStatusDto,

@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 
-import { DbModule } from '@smartchain/db';
+import { DbModule } from '@orca/db';
 
 import { PrismaWarehouseLayoutRepository } from './repositories/prisma-warehouse-layout.repository';
 import { PrismaWarehouseRepository } from './repositories/prisma-warehouse.repository';

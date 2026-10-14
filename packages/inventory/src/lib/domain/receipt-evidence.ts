@@ -1,4 +1,4 @@
-import { ApplicationError, type EvidenceObject } from '@smartchain/shared';
+import { ApplicationError, type EvidenceObject } from '@orca/shared';
 
 export interface ReceiptEvidenceInput {
   readonly operationKey: string;

@@ -1,6 +1,6 @@
 import { applyDecorators } from '@nestjs/common';
 import { ApiProperty } from '@nestjs/swagger';
-import { i18nMessage } from '@smartchain/shared';
+import { i18nMessage } from '@orca/shared';
 import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,

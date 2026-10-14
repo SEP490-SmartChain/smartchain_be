@@ -29,7 +29,7 @@ import {
   RequireRoles,
   orcaDatabaseContext,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 import {
   IngestOrderDto,
   OrderImportService,
@@ -43,7 +43,7 @@ import {
   type SellerOrderDetail,
   type SellerOrderPage,
   type OrderImportResult,
-} from '@smartchain/orders';
+} from '@orca/orders';
 
 import {
   ApiAcceptedEnvelope,

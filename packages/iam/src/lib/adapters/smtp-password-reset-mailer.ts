@@ -25,7 +25,7 @@ export class SmtpPasswordResetMailer implements PasswordResetMailer {
         .trim();
       if (candidate) return candidate;
     }
-    return 'smartchain.local';
+    return 'orca.local';
   }
 
   async send(input: ResetMail): Promise<void> {

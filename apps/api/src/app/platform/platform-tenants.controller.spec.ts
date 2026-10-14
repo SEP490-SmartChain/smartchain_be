@@ -16,8 +16,8 @@ import {
   type AuthPrincipal,
   type TenantDetailResponseDto,
   type TenantSummaryResponseDto,
-} from '@smartchain/iam';
-import type { CursorPaginatedData } from '@smartchain/shared';
+} from '@orca/iam';
+import type { CursorPaginatedData } from '@orca/shared';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
@@ -29,7 +29,7 @@ const superAdmin: AuthPrincipal = {
   tenantId: null,
   sessionId: '00000000-0000-4000-8000-000000000002',
   actorScope: 'PLATFORM',
-  email: 'superadmin@smartchain.vn',
+  email: 'superadmin@orca.vn',
   fullName: 'Super Administrator',
   phone: null,
   avatarUrl: null,
@@ -433,7 +433,7 @@ describe('PlatformTenantsController HTTP Contract', () => {
     it('registers endpoints with status codes 200, 400, 401, 403, 404, 409, 422', () => {
       const document = SwaggerModule.createDocument(
         app,
-        new DocumentBuilder().setTitle('SmartChain').build(),
+        new DocumentBuilder().setTitle('orca').build(),
       );
 
       const listPath = document.paths['/api/v1/platform/tenants']?.get;

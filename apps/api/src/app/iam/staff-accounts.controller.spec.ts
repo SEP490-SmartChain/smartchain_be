@@ -12,8 +12,8 @@ import {
   StaffAccountService,
   type AuthPrincipal,
   type StaffAccount,
-} from '@smartchain/iam';
-import { ApplicationError } from '@smartchain/shared';
+} from '@orca/iam';
+import { ApplicationError } from '@orca/shared';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
@@ -339,7 +339,7 @@ describe('StaffAccountsController HTTP contract', () => {
   it('publishes list, lock, and update contracts in OpenAPI', () => {
     const document = SwaggerModule.createDocument(
       app,
-      new DocumentBuilder().setTitle('SmartChain').build(),
+      new DocumentBuilder().setTitle('orca').build(),
     );
     const list = document.paths['/api/v1/iam/users']?.get;
     const change = document.paths['/api/v1/iam/users/{userId}/status']?.patch;

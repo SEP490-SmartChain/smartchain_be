@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { type OrcaRlsContext, PrismaService } from '@smartchain/db';
+import { type OrcaRlsContext, PrismaService } from '@orca/db';
 
 import type {
   InventoryStockLevel,

@@ -5,13 +5,13 @@ import {
   AdminDivisionQueryDto,
   AdminDivisionService,
   type AdminDivisionPage,
-} from '@smartchain/catalog';
+} from '@orca/catalog';
 import {
   CurrentUser,
   RequireOrcaAction,
   orcaDatabaseContext,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 
 /** Read-only province/ward catalogue for the warehouse form (no mutation over HTTP). */
 @Controller('v1/admin-divisions')

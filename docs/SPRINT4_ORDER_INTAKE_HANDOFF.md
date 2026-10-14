@@ -60,7 +60,7 @@ Không reset DB hoặc backfill các khoản thanh toán/identity không có b�
 ## Tách PR tích hợp
 
 n8n WF-01/WF-02, Google Sheets mapping và website mẫu nằm trên nhánh
-[`feat/SS-1173-order-channel-integrations`](https://github.com/SEP490-SmartChain/smartchain_be/tree/feat/SS-1173-order-channel-integrations).
+[`feat/SS-1173-order-channel-integrations`](https://github.com/SEP490-orca/orca_be/tree/feat/SS-1173-order-channel-integrations).
 PR tích hợp phụ thuộc #120; merge #120 trước rồi đổi base PR tích hợp về develop.
 Tài liệu cấu hình nằm ở `infrastructure/n8n/README.md` và `infrastructure/mockchannel/README.md`
 trên nhánh tích hợp; OAuth/writeback live chưa nghiệm thu.

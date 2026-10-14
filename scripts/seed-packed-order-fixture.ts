@@ -17,9 +17,7 @@ export function validateFixtureTarget(input: PackedFixtureInput): void {
     !['test', 'development'].includes(input.nodeEnv) ||
     input.enabled !== '1' ||
     !['127.0.0.1', 'localhost', '::1', '[::1]'].includes(url.hostname) ||
-    !/^\/(?:orca_[a-z0-9_]+_test|smartchain_test|orca_demo)$/.test(
-      url.pathname,
-    ) ||
+    !/^\/(?:orca_[a-z0-9_]+_test|orca_test|orca_demo)$/.test(url.pathname) ||
     !/^[a-z0-9-]{1,30}$/.test(input.namespace ?? 'p5-packed-v1')
   ) {
     throw new Error('PACKED_FIXTURE.UNSAFE_TARGET');

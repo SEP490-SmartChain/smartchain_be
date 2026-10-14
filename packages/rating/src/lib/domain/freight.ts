@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 export type Lane = 'INTRA_PROVINCE' | 'INTRA_REGION' | 'INTER_REGION';
 export interface Measurements {

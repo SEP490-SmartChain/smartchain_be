@@ -12,12 +12,8 @@ import {
   type ProductSyncItemResult,
   type ProductSyncResult,
   type ProductSyncStatus,
-} from '@smartchain/catalog';
-import {
-  ApiKeyRoute,
-  CurrentApiClient,
-  type ApiKeyPrincipal,
-} from '@smartchain/iam';
+} from '@orca/catalog';
+import { ApiKeyRoute, CurrentApiClient, type ApiKeyPrincipal } from '@orca/iam';
 
 import {
   ApiErrorEnvelope,

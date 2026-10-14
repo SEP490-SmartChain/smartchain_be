@@ -6,15 +6,15 @@ import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { PrismaClient } from '@prisma/client';
-import { PrismaService } from '@smartchain/db';
-import { ApiKeyAuthService, AuthGuard, IamService } from '@smartchain/iam';
+import { PrismaService } from '@orca/db';
+import { ApiKeyAuthService, AuthGuard, IamService } from '@orca/iam';
 import {
   BillingFacade,
   OrdersModule,
   OrdersService,
   ChannelOrderEntryService,
-} from '@smartchain/orders';
-import { ApplicationError } from '@smartchain/shared';
+} from '@orca/orders';
+import { ApplicationError } from '@orca/shared';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
 import { I18nMessageService } from '../common/i18n/i18n-message.service';

@@ -2,7 +2,7 @@
 
 **Trạng thái ngày 03/10/2026: đã hiện thực schema và migration trong repo; chưa apply lên DB của dự án.** Prisma hiện có 111 models/75 enums. Bốn migration ORCA, SQL integrity/RLS và kiểm thử PostgreSQL nằm trong `packages/db/prisma`. Business service/API/UI do nhóm hiện thực tiếp. Cơ chế DB đã có, lỗi tương thích code và invariant còn thuộc use case được tách rõ trong [bàn giao DB](docs/ORCA-DB-IMPLEMENTATION-HANDOFF.md).
 
-Baseline làm việc: `Report3_Software Requirement Specification.docx`, đối chiếu Report 1 và Report 2. Chi tiết thay đổi và xung đột nguồn ở [ORCA-SRS-CHANGE-ANALYSIS.md](docs/ORCA-SRS-CHANGE-ANALYSIS.md). Snapshot đầy đủ từng field **trước ORCA** ở [DB-CURRENT-SCHEMA.md](docs/DB-CURRENT-SCHEMA.md); cấu trúc mới lấy từ [schema.prisma](packages/db/prisma/schema.prisma). Bản dictionary trước chỉnh sửa được giữ tại `docs/legacy/SMARTCHAIN-DB-DICTIONARY.md` và chỉ dùng tra lịch sử.
+Baseline làm việc: `Report3_Software Requirement Specification.docx`, đối chiếu Report 1 và Report 2. Chi tiết thay đổi và xung đột nguồn ở [ORCA-SRS-CHANGE-ANALYSIS.md](docs/ORCA-SRS-CHANGE-ANALYSIS.md). Snapshot đầy đủ từng field **trước ORCA** ở [DB-CURRENT-SCHEMA.md](docs/DB-CURRENT-SCHEMA.md); cấu trúc mới lấy từ [schema.prisma](packages/db/prisma/schema.prisma). Bản dictionary trước chỉnh sửa được giữ tại `docs/legacy/orca-DB-DICTIONARY.md` và chỉ dùng tra lịch sử.
 
 ## 1. Current và target
 

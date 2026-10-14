@@ -43,7 +43,7 @@ function harness(quota = 50) {
     updateProfile: jest.fn(),
   };
   const config = new ConfigService({
-    FRONTEND_URL: 'https://app.smartchain.test',
+    FRONTEND_URL: 'https://app.orca.test',
     STAFF_QUOTA_LIMIT: quota,
   });
   const passwordHasher = {

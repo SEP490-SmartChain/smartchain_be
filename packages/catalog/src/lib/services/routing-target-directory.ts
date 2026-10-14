@@ -1,11 +1,11 @@
 import { Injectable } from '@nestjs/common';
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 import {
   RoutingTargetDirectory,
   type RoutingTargetKind,
   type RoutingTargetOption,
   type CursorPaginatedData,
-} from '@smartchain/shared';
+} from '@orca/shared';
 
 @Injectable()
 export class CatalogRoutingTargetDirectory extends RoutingTargetDirectory {

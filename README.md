@@ -108,7 +108,7 @@ bằng chứng workflow đã triển khai đầy đủ hoặc đang chạy trên
 ## 4. Cấu trúc repository
 
 ```text
-smartchain_be/
+orca_be/
 ├── apps/
 │   ├── api/                  # HTTP composition root
 │   ├── worker/               # Background composition root, không có HTTP server
@@ -153,7 +153,7 @@ smartchain_be/
 
 - `apps/*` chỉ là composition root: bootstrap, transport, module wiring và runtime config.
 - Nghiệp vụ nằm trong `packages/*`; app không được import app khác.
-- Mỗi package chỉ public API qua `src/index.ts`; import chéo bằng `@smartchain/<scope>`.
+- Mỗi package chỉ public API qua `src/index.ts`; import chéo bằng `@orca/<scope>`.
   Không dùng đường dẫn tương đối để né ranh giới package.
 - `shared` là đáy DAG; không phụ thuộc ngược vào feature package.
 - `db` sở hữu persistence primitive nhưng không chứa quyết định nghiệp vụ.
@@ -306,12 +306,12 @@ Khởi tạo bảng và role ứng dụng trước lần chạy API đầu tiên
 
 ```bash
 npm exec prisma -- migrate deploy --schema packages/db/prisma/schema.prisma
-docker compose -f infrastructure/docker/docker-compose.yml cp scripts/sql/00-rls-bootstrap.sql postgres:/tmp/smartchain-rls-bootstrap.sql
-docker compose -f infrastructure/docker/docker-compose.yml exec -T postgres psql -v ON_ERROR_STOP=1 -U smartchain -d smartchain -f /tmp/smartchain-rls-bootstrap.sql
+docker compose -f infrastructure/docker/docker-compose.yml cp scripts/sql/00-rls-bootstrap.sql postgres:/tmp/orca-rls-bootstrap.sql
+docker compose -f infrastructure/docker/docker-compose.yml exec -T postgres psql -v ON_ERROR_STOP=1 -U orca -d orca -f /tmp/orca-rls-bootstrap.sql
 ```
 
 Migration dùng `DIRECT_DATABASE_URL` của database owner; API dùng `DATABASE_URL` của role
-`app_user` để RLS có hiệu lực. Docker chỉ tự tạo owner `smartchain`; role `app_user` và quyền RLS
+`app_user` để RLS có hiệu lực. Docker chỉ tự tạo owner `orca`; role `app_user` và quyền RLS
 được tạo bởi bước bootstrap ở trên. Thiếu bước này sẽ gây `P1000` dù PostgreSQL đã healthy.
 Script bootstrap dùng tài khoản/mật khẩu local mẫu, không dùng nguyên trạng cho production.
 Nếu `app_user` đã tồn tại, script giữ nguyên mật khẩu; cần đảm bảo `DATABASE_URL` khớp với role
@@ -321,27 +321,27 @@ Role `orca_worker_app` do migration tạo ở dạng `NOLOGIN` và bootstrap kh�
 Tiến trình worker bắt buộc có `WORKER_DATABASE_URL`; với local dev, đặt mật khẩu khớp `.env.example`:
 
 ```bash
-docker compose -f infrastructure/docker/docker-compose.yml exec -T postgres psql -v ON_ERROR_STOP=1 -U smartchain -d smartchain -c "ALTER ROLE orca_worker_app WITH LOGIN PASSWORD 'change_me_local_only';"
+docker compose -f infrastructure/docker/docker-compose.yml exec -T postgres psql -v ON_ERROR_STOP=1 -U orca -d orca -c "ALTER ROLE orca_worker_app WITH LOGIN PASSWORD 'change_me_local_only';"
 ```
 
 Khởi tạo 7 tài khoản test theo 7 role ORCA (idempotent, mật khẩu chung `Demo@123456`):
 
 ```bash
 docker compose -f infrastructure/docker/docker-compose.yml cp scripts/sql/14-orca-role-accounts.sql postgres:/tmp/14-orca-role-accounts.sql
-docker compose -f infrastructure/docker/docker-compose.yml exec -T postgres psql -v ON_ERROR_STOP=1 -U smartchain -d smartchain -f /tmp/14-orca-role-accounts.sql
+docker compose -f infrastructure/docker/docker-compose.yml exec -T postgres psql -v ON_ERROR_STOP=1 -U orca -d orca -f /tmp/14-orca-role-accounts.sql
 ```
 
 Bảng tài khoản mẫu phục vụ dev & test local:
 
-| Email                  | Password      | Scope    | Role                | Ghi chú                                                      |
-| :--------------------- | :------------ | :------- | :------------------ | :----------------------------------------------------------- |
-| `owner@orca.test`      | `Demo@123456` | TENANT   | `SELLER_OWNER`      | Chủ workspace `smartchain-demo`, toàn quyền seller           |
-| `staff@orca.test`      | `Demo@123456` | TENANT   | `SELLER_STAFF`      | Nhân viên workspace `smartchain-demo` (đọc tồn kho/đơn, ASN) |
-| `admin@orca.test`      | `Demo@123456` | PLATFORM | `ORCA_ADMIN`        | Quản trị viên nền tảng ORCA                                  |
-| `ops@orca.test`        | `Demo@123456` | PLATFORM | `OPS_DISPATCHER`    | Điều phối vận hành (gán kho DEMO-RSV-HN)                     |
-| `manager@orca.test`    | `Demo@123456` | PLATFORM | `WAREHOUSE_MANAGER` | Quản lý kho (gán kho DEMO-RSV-HN)                            |
-| `whstaff@orca.test`    | `Demo@123456` | PLATFORM | `WAREHOUSE_STAFF`   | Nhân viên kho (gán kho DEMO-RSV-HN)                          |
-| `accountant@orca.test` | `Demo@123456` | PLATFORM | `ORCA_ACCOUNTANT`   | Kế toán nền tảng ORCA                                        |
+| Email                  | Password      | Scope    | Role                | Ghi chú                                                |
+| :--------------------- | :------------ | :------- | :------------------ | :----------------------------------------------------- |
+| `owner@orca.test`      | `Demo@123456` | TENANT   | `SELLER_OWNER`      | Chủ workspace `orca-demo`, toàn quyền seller           |
+| `staff@orca.test`      | `Demo@123456` | TENANT   | `SELLER_STAFF`      | Nhân viên workspace `orca-demo` (đọc tồn kho/đơn, ASN) |
+| `admin@orca.test`      | `Demo@123456` | PLATFORM | `ORCA_ADMIN`        | Quản trị viên nền tảng ORCA                            |
+| `ops@orca.test`        | `Demo@123456` | PLATFORM | `OPS_DISPATCHER`    | Điều phối vận hành (gán kho DEMO-RSV-HN)               |
+| `manager@orca.test`    | `Demo@123456` | PLATFORM | `WAREHOUSE_MANAGER` | Quản lý kho (gán kho DEMO-RSV-HN)                      |
+| `whstaff@orca.test`    | `Demo@123456` | PLATFORM | `WAREHOUSE_STAFF`   | Nhân viên kho (gán kho DEMO-RSV-HN)                    |
+| `accountant@orca.test` | `Demo@123456` | PLATFORM | `ORCA_ACCOUNTANT`   | Kế toán nền tảng ORCA                                  |
 
 Chạy API ở chế độ watch:
 
@@ -459,7 +459,7 @@ feature/fix branch -> pull request -> main -> production
 | `reusable-docker.yml`     | Build `api`/`worker`/`migrator` bị ảnh hưởng, reuse digest và ký        |
 | `cd.yml`                  | Full quality gate, chuẩn bị immutable artifact và deploy production     |
 | `reusable-vps-deploy.yml` | Verify image, đồng bộ infra, backup, deploy và rollback                 |
-| `bootstrap-vps.yml`       | Bootstrap `/srv/smartchain` và Docker networks                          |
+| `bootstrap-vps.yml`       | Bootstrap `/srv/orca` và Docker networks                                |
 
 Production có các đặc điểm bắt buộc:
 

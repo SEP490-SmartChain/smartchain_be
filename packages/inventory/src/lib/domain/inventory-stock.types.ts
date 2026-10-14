@@ -1,4 +1,4 @@
-import type { CursorPaginatedData } from '@smartchain/shared';
+import type { CursorPaginatedData } from '@orca/shared';
 
 /** Một dòng tồn kho SKU × kho của màn "View Global Inventory" (SRS §3.10.1). */
 export interface InventoryStockLevel {

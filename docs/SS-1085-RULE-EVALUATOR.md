@@ -14,7 +14,7 @@ P5 owns service lookup, tariff computation and carrier booking. In particular,
 ## Public contract
 
 Import `RuleEngine`, `RuleFacts`, `RoutingRuleSnapshot` and `RuleEvaluation` through
-`@smartchain/rules`. `RulesModule` continues to export the injectable engine.
+`@orca/rules`. `RulesModule` continues to export the injectable engine.
 `evaluate('ALLOCATION' | 'CARRIER', facts)` remains synchronous and takes two arguments.
 Its result is `{ ruleId, ruleVersion, action }`, or `null` when nothing applicable
 matches. `ruleVersion` is additive to the previous result type. The result and action

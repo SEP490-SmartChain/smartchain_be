@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import type { Queue } from 'bullmq';
-import type { PrismaService } from '@smartchain/db';
+import type { PrismaService } from '@orca/db';
 import type { NormalizeOrderJob } from '../domain/order-intake.types';
 import { OrderOutboxRelayService } from './order-outbox-relay.service';
 

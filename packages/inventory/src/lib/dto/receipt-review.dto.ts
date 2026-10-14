@@ -12,7 +12,7 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
-import { i18nMessage } from '@smartchain/shared';
+import { i18nMessage } from '@orca/shared';
 import {
   RECEIPT_REVIEW_DECISIONS,
   type ReceiptReviewInput,

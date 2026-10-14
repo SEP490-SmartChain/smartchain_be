@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { Prisma, type RoutingRule } from '@prisma/client';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
-import { PrismaService } from '@smartchain/db';
-import type { CursorPaginatedData } from '@smartchain/shared';
+import { PrismaService } from '@orca/db';
+import type { CursorPaginatedData } from '@orca/shared';
 
 import {
   parseRuleDefinition,

@@ -2,7 +2,7 @@ import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 
-import { parseRedisConnection } from '@smartchain/shared';
+import { parseRedisConnection } from '@orca/shared';
 
 import { productSyncRateLimiterUnavailable } from '../domain/product.errors';
 import {

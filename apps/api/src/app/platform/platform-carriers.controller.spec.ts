@@ -14,9 +14,9 @@ import {
   carrierNotFound,
   type CarrierDetailResponseDto,
   type CarrierSummaryResponseDto,
-} from '@smartchain/catalog';
-import { AuthGuard, IamService, type AuthPrincipal } from '@smartchain/iam';
-import type { CursorPaginatedData } from '@smartchain/shared';
+} from '@orca/catalog';
+import { AuthGuard, IamService, type AuthPrincipal } from '@orca/iam';
+import type { CursorPaginatedData } from '@orca/shared';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
@@ -28,7 +28,7 @@ const superAdmin: AuthPrincipal = {
   tenantId: null,
   sessionId: '00000000-0000-4000-8000-000000000002',
   actorScope: 'PLATFORM',
-  email: 'superadmin@smartchain.vn',
+  email: 'superadmin@orca.vn',
   fullName: 'Super Administrator',
   phone: null,
   avatarUrl: null,
@@ -53,7 +53,7 @@ const sampleCarrier: CarrierSummaryResponseDto = {
   id: '00000000-0000-4000-8000-000000000010',
   code: 'GHN',
   name: 'Giao Hàng Nhanh',
-  logoUrl: 'https://smartchain.vn/assets/carriers/ghn.png',
+  logoUrl: 'https://orca.vn/assets/carriers/ghn.png',
   isActive: true,
   endpointsCount: 2,
   servicesCount: 2,

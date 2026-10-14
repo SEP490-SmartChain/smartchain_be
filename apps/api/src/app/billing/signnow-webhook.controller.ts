@@ -8,8 +8,8 @@ import {
 import { ApiOperation, ApiProperty, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 
-import { SignNowWebhookService } from '@smartchain/billing';
-import { PublicRoute } from '@smartchain/iam';
+import { SignNowWebhookService } from '@orca/billing';
+import { PublicRoute } from '@orca/iam';
 
 import { ApiOkEnvelope } from '../common/openapi/api-envelope.decorator';
 

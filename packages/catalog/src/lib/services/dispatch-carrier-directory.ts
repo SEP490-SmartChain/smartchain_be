@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DeploymentEnvironment } from '@prisma/client';
-import { PrismaService, type OrcaSystemRlsContext } from '@smartchain/db';
-import { ApplicationError } from '@smartchain/shared';
+import { PrismaService, type OrcaSystemRlsContext } from '@orca/db';
+import { ApplicationError } from '@orca/shared';
 import { CredentialCrypto } from '../adapters/credential-crypto';
 import { CarrierEndpointResolver } from '../adapters/carrier-endpoint.resolver';
 

@@ -11,8 +11,8 @@ import {
   IamService,
   RegistrationService,
   type RegisterBusinessResponseData,
-} from '@smartchain/iam';
-import { ApplicationError } from '@smartchain/shared';
+} from '@orca/iam';
+import { ApplicationError } from '@orca/shared';
 
 import { TransformInterceptor } from '../common/http/transform.interceptor';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
@@ -29,7 +29,7 @@ const mockRegistration = {
 const successResponse: RegisterBusinessResponseData = {
   tenantId: '550e8400-e29b-41d4-a716-446655440000',
   userId: '123e4567-e89b-12d3-a456-426614174000',
-  tenantSlug: 'cong-ty-co-phan-smartchain',
+  tenantSlug: 'cong-ty-co-phan-orca',
 };
 
 describe('RegistrationController HTTP contract', () => {
@@ -89,7 +89,7 @@ describe('RegistrationController HTTP contract', () => {
     fullName: 'Nguyễn Văn A',
     email: 'admin@techcorp.vn',
     phone: '0901234567',
-    companyName: 'Công ty Cổ phần SmartChain',
+    companyName: 'Công ty Cổ phần orca',
     password: 'StrongP@ss123!',
   };
 

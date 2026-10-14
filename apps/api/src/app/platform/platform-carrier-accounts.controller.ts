@@ -21,14 +21,14 @@ import {
   type CarrierAccountView,
   type CarrierAccountPage,
   type CarrierAccountWarehousePage,
-} from '@smartchain/catalog';
+} from '@orca/catalog';
 import {
   CurrentUser,
   RequireRoles,
   buildOrcaContext,
   type AuthPrincipal,
-} from '@smartchain/iam';
-import type { OrcaPlatformRlsContext } from '@smartchain/db';
+} from '@orca/iam';
+import type { OrcaPlatformRlsContext } from '@orca/db';
 import { ForbiddenException } from '@nestjs/common';
 import {
   ApiOkEnvelope,

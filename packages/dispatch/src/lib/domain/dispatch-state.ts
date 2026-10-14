@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ApplicationError, SHIPMENT_LABEL_QUEUE } from '@smartchain/shared';
+import { ApplicationError, SHIPMENT_LABEL_QUEUE } from '@orca/shared';
 
 export const DISPATCH_QUEUE = SHIPMENT_LABEL_QUEUE;
 export const DISPATCH_JOB = 'dispatch_booking';

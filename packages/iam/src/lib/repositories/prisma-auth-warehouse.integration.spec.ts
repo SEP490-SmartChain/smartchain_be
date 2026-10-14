@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 import { PrismaAuthRepository } from './prisma-auth.repository';
 const run = process.env['ORCA_DB_TEST_APP_URL'] ? describe : describe.skip;
 run('Live warehouse assignment in authenticated platform sessions', () => {

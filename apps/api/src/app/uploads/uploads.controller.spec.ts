@@ -11,9 +11,9 @@ import {
   IamService,
   type AuthPrincipal,
   type AuthRole,
-} from '@smartchain/iam';
-import { ApplicationError } from '@smartchain/shared';
-import { UploadService } from '@smartchain/uploads';
+} from '@orca/iam';
+import { ApplicationError } from '@orca/shared';
+import { UploadService } from '@orca/uploads';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
@@ -264,7 +264,7 @@ describe('UploadsController HTTP contract', () => {
   it('publishes the avatar read URL responses in OpenAPI', () => {
     const document = SwaggerModule.createDocument(
       app,
-      new DocumentBuilder().setTitle('SmartChain').build(),
+      new DocumentBuilder().setTitle('orca').build(),
     );
     const operation = document.paths['/api/v1/uploads/avatar-url']?.post;
 

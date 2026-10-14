@@ -11,14 +11,14 @@ import {
   RequireRoles,
   type AuthPrincipal,
   buildOrcaContext,
-} from '@smartchain/iam';
+} from '@orca/iam';
 import {
   InventoryService,
   InventoryStockListQueryDto,
   type InventoryStockLevel,
   type InventoryStockPage,
   type InventoryStockSummary,
-} from '@smartchain/inventory';
+} from '@orca/inventory';
 
 import { requireTenantId } from '../common/http/require-tenant-id';
 import {

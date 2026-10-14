@@ -2,7 +2,7 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
 
-import { CursorPaginationQueryDto, i18nMessage } from '@smartchain/shared';
+import { CursorPaginationQueryDto, i18nMessage } from '@orca/shared';
 
 export class InventoryReservationListQueryDto extends CursorPaginationQueryDto {
   @ApiPropertyOptional({

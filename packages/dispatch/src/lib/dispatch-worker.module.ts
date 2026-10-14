@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { Queue, type Job } from 'bullmq';
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 import { DispatchModule } from './dispatch.module';
 import { DispatchService } from './services/dispatch.service';
 import {

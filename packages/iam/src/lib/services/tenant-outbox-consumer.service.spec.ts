@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import type { PrismaService } from '@smartchain/db';
+import type { PrismaService } from '@orca/db';
 
 import type {
   ApiKeyIssuedEventV1,

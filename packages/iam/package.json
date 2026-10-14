@@ -1,5 +1,5 @@
 {
-  "name": "@smartchain/iam",
+  "name": "@orca/iam",
   "version": "0.0.1",
   "private": true,
   "type": "commonjs",

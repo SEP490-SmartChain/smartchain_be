@@ -1,6 +1,6 @@
 -- LOCAL DEVELOPMENT ONLY. Synthetic, zero-fee fixtures for Sprint 3 browser tests.
 -- Not a real contract, signature, payment, or platform login account.
--- Run against local smartchain with the database owner, after migrations and seed 14.
+-- Run against local orca with the database owner, after migrations and seed 14.
 -- Keeps activation constraints enabled; never replaces an existing contract.
 BEGIN;
 DO $fixture$
@@ -15,12 +15,12 @@ DECLARE
   existing_contract_id uuid;
   seller_status text;
 BEGIN
-  IF current_database() <> 'smartchain' THEN
-    RAISE EXCEPTION 'Expected local smartchain database';
+  IF current_database() <> 'orca' THEN
+    RAISE EXCEPTION 'Expected local orca database';
   END IF;
   SELECT id, current_contract_id, service_status::text
     INTO seller_id, existing_contract_id, seller_status
-    FROM tenants WHERE slug = 'smartchain-demo' AND deleted_at IS NULL FOR UPDATE;
+    FROM tenants WHERE slug = 'orca-demo' AND deleted_at IS NULL FOR UPDATE;
   IF seller_id IS NULL THEN RAISE EXCEPTION 'Seed demo workspace first'; END IF;
   IF seller_status = 'ACTIVE' THEN RETURN; END IF;
   IF seller_status <> 'PENDING_ACTIVATION' OR existing_contract_id IS NOT NULL THEN
@@ -71,5 +71,5 @@ BEGIN
   UPDATE tenants SET current_contract_id=contract_id,service_status='ACTIVE',
     service_activated_at=now(),updated_at=now() WHERE id=seller_id;
 END $fixture$;
-SELECT slug,service_status FROM tenants WHERE slug='smartchain-demo';
+SELECT slug,service_status FROM tenants WHERE slug='orca-demo';
 COMMIT;

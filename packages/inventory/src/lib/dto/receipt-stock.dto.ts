@@ -8,7 +8,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import { i18nMessage } from '@smartchain/shared';
+import { i18nMessage } from '@orca/shared';
 import type { ReceiptStockInput } from '../domain/receipt-stock';
 export class ReceiptStockDto implements ReceiptStockInput {
   @ApiProperty({ format: 'uuid' })

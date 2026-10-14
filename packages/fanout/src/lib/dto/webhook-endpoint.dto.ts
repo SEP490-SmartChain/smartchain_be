@@ -14,7 +14,7 @@ import {
   Matches,
 } from 'class-validator';
 
-import { i18nMessage } from '@smartchain/shared';
+import { i18nMessage } from '@orca/shared';
 
 import { WEBHOOK_EVENT_TOPICS } from '../webhooks/webhook-event-topics';
 
@@ -50,7 +50,7 @@ export class ListWebhookEndpointsQueryDto {
 export class CreateWebhookEndpointDto {
   @ApiProperty({
     description: 'HTTPS endpoint URL to receive webhook events',
-    example: 'https://erp.example.com/api/webhooks/smartchain',
+    example: 'https://erp.example.com/api/webhooks/orca',
     maxLength: 500,
   })
   @IsNotEmpty({ message: i18nMessage('validation.notEmpty') })
@@ -119,7 +119,7 @@ export class CreateWebhookEndpointDto {
 export class UpdateWebhookEndpointDto {
   @ApiPropertyOptional({
     description: 'HTTPS endpoint URL to receive webhook events',
-    example: 'https://erp.example.com/api/webhooks/smartchain',
+    example: 'https://erp.example.com/api/webhooks/orca',
     maxLength: 500,
   })
   @IsOptional()
@@ -196,7 +196,7 @@ export class WebhookEndpointResponseDto {
 
   @ApiProperty({
     description: 'HTTPS endpoint URL',
-    example: 'https://erp.example.com/api/webhooks/smartchain',
+    example: 'https://erp.example.com/api/webhooks/orca',
   })
   url!: string;
 

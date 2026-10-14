@@ -1,4 +1,4 @@
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 export function productNotFound(id: string): ApplicationError {
   return new ApplicationError({

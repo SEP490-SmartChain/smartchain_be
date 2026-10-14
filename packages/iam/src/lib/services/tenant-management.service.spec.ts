@@ -152,7 +152,7 @@ describe('TenantManagementService', () => {
         status: TenantStatus.SUSPENDED,
         suspension: {
           suspendedAt: '2026-02-01T00:00:00.000Z',
-          suspendedBy: 'superadmin@smartchain.vn',
+          suspendedBy: 'superadmin@orca.vn',
           reason: SuspensionReasonEnum.PAYMENT_DEFAULT,
           internalNote: 'Escalated note',
         },
@@ -194,7 +194,7 @@ describe('TenantManagementService', () => {
   describe('updateTenantStatus', () => {
     const context = {
       actorId: 'admin-1',
-      actorEmail: 'admin@smartchain.vn',
+      actorEmail: 'admin@orca.vn',
       requestId: 'req-123',
       ip: '127.0.0.1',
     };
@@ -235,7 +235,7 @@ describe('TenantManagementService', () => {
         adminEmail: 'admin@acme.com',
         suspension: {
           suspendedAt: '2026-03-01T00:00:00.000Z',
-          suspendedBy: 'admin@smartchain.vn',
+          suspendedBy: 'admin@orca.vn',
           reason: SuspensionReasonEnum.PAYMENT_DEFAULT,
           internalNote: 'Case #4902',
         },
@@ -261,7 +261,7 @@ describe('TenantManagementService', () => {
         internalNote: 'Case #4902',
         actor: {
           id: 'admin-1',
-          email: 'admin@smartchain.vn',
+          email: 'admin@orca.vn',
         },
         context: {
           requestId: 'req-123',
@@ -285,7 +285,7 @@ describe('TenantManagementService', () => {
         adminEmail: 'admin@acme.com',
         restoration: {
           unsuspendedAt: '2026-03-02T00:00:00.000Z',
-          unsuspendedBy: 'admin@smartchain.vn',
+          unsuspendedBy: 'admin@orca.vn',
           reason: 'Account reinstated after verification of payment receipt',
         },
       });

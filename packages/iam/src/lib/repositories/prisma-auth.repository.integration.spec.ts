@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { PrismaClient } from '@prisma/client';
 
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import { AuthClock } from '../adapters/auth-clock';
 import { AuthTokens } from '../adapters/auth-tokens';

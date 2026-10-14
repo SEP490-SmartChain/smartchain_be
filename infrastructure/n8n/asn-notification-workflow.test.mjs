@@ -39,7 +39,7 @@ function signed(value) {
     digest,
     headers: {
       'x-orca-event-id': value.eventId,
-      'x-smartchain-signature': `sha256=${digest}`,
+      'x-orca-signature': `sha256=${digest}`,
     },
   };
 }
@@ -72,7 +72,7 @@ test('rejects missing/tampered signatures before parsing without exposing secret
     assert.throws(
       () =>
         validateAsnWebhook(
-          { ...s.headers, 'x-smartchain-signature': signature },
+          { ...s.headers, 'x-orca-signature': signature },
           s.raw,
           s.digest,
           now,

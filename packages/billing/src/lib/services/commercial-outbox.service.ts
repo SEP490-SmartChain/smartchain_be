@@ -5,8 +5,8 @@ import {
   type OnApplicationShutdown,
 } from '@nestjs/common';
 
-import { PrismaService } from '@smartchain/db';
-import { ApplicationError } from '@smartchain/shared';
+import { PrismaService } from '@orca/db';
+import { ApplicationError } from '@orca/shared';
 
 import { OnboardingInvoiceService } from './onboarding-invoice.service';
 import { SigningVerificationService } from './signing-verification.service';

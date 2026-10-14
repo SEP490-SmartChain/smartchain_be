@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 
 import { PrismaClient, TenantStatus } from '@prisma/client';
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import type { AuditLogPort } from '../ports/audit-log.port';
 import type { TenantAccessCachePort } from '../ports/tenant-access-cache.port';
@@ -246,7 +246,7 @@ describeIntegration(
     it('handles race conditions safely via row locks and conditional updateMany', async () => {
       const actor = {
         id: platformAdminId,
-        email: 'admin@smartchain.vn',
+        email: 'admin@orca.vn',
       };
 
       // Two concurrent suspend requests on Tenant B
@@ -279,7 +279,7 @@ describeIntegration(
     it('clears stale suspension data upon unsuspend', async () => {
       const actor = {
         id: platformAdminId,
-        email: 'admin@smartchain.vn',
+        email: 'admin@orca.vn',
       };
 
       // Suspend Tenant A

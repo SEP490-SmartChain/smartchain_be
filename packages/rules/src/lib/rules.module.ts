@@ -4,7 +4,7 @@ import {
   type ModuleMetadata,
 } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { DbModule } from '@smartchain/db';
+import { DbModule } from '@orca/db';
 
 import { RulesService } from './services/rules.service';
 import { RuleEngine } from './services/rule-engine.service';
@@ -15,7 +15,7 @@ import { PrismaRuleConfigurationRepository } from './repositories/prisma-rule-co
 import { RedisRuleSnapshotCache } from './adapters/redis-rule-snapshot-cache';
 
 /**
- * RulesModule — public API của package `@smartchain/rules`.
+ * RulesModule — public API của package `@orca/rules`.
  *
  * Chỉ những gì export ở đây (và re-export trong `src/index.ts`) mới được
  * package khác nhìn thấy. Mọi thứ còn lại là nội bộ của package.

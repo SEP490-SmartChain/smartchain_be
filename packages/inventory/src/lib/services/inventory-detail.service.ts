@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { PrismaService, type OrcaRlsContext } from '@smartchain/db';
-import type { CursorPaginatedData } from '@smartchain/shared';
+import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import type { CursorPaginatedData } from '@orca/shared';
 
 import type {
   InventoryDetailQuery,

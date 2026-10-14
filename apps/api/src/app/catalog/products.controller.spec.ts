@@ -11,13 +11,13 @@ import {
   OrcaActionGuard,
   IamService,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 import {
   CatalogService,
   productModifiedConcurrently,
   productNotFound,
   type Product,
-} from '@smartchain/catalog';
+} from '@orca/catalog';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
@@ -442,7 +442,7 @@ describe('ProductsController HTTP contract', () => {
   it('publishes the list contract in OpenAPI', () => {
     const document = SwaggerModule.createDocument(
       app,
-      new DocumentBuilder().setTitle('SmartChain').build(),
+      new DocumentBuilder().setTitle('orca').build(),
     );
     const list = document.paths['/api/v1/catalog/products']?.get;
 
@@ -624,7 +624,7 @@ describe('ProductsController HTTP contract', () => {
     it('publishes the update contract in OpenAPI', () => {
       const document = SwaggerModule.createDocument(
         app,
-        new DocumentBuilder().setTitle('SmartChain').build(),
+        new DocumentBuilder().setTitle('orca').build(),
       );
       const operation = document.paths['/api/v1/catalog/products/{id}']?.patch;
 

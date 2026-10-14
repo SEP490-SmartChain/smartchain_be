@@ -9,9 +9,9 @@
 // client thật thì commit đúng.
 import { PrismaClient } from '@prisma/client';
 
-const DATABASE_NAME = 'smartchain_test';
-const APP_ROLE = 'smartchain_app';
-const APP_ROLE_PASSWORD = 'smartchain_app';
+const DATABASE_NAME = 'orca_test';
+const APP_ROLE = 'orca_app';
+const APP_ROLE_PASSWORD = 'orca_app';
 
 // This script enables a worker login only in the disposable CI database.
 const databaseUrl = new URL(process.env['DATABASE_URL'] ?? '');
@@ -20,7 +20,7 @@ if (
   databaseUrl.pathname !== `/${DATABASE_NAME}`
 )
   throw new Error(
-    'RLS test provisioning requires a loopback smartchain_test database.',
+    'RLS test provisioning requires a loopback orca_test database.',
   );
 
 const statements = [

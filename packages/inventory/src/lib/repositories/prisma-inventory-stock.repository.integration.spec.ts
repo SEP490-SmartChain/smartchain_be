@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 
 import { PrismaClient, TenantStatus, WarehouseStatus } from '@prisma/client';
 
-import { type OrcaRlsContext, PrismaService } from '@smartchain/db';
+import { type OrcaRlsContext, PrismaService } from '@orca/db';
 
 import { IntegrationPrincipals } from './integration-principals.fixture';
 import { PrismaInventoryStockRepository } from './prisma-inventory-stock.repository';

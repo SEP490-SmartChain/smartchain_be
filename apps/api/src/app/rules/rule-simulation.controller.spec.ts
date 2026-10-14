@@ -4,12 +4,8 @@ import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import { AuthGuard, IamService, type AuthPrincipal } from '@smartchain/iam';
-import {
-  RuleEngine,
-  RulesService,
-  parseRuleDefinition,
-} from '@smartchain/rules';
+import { AuthGuard, IamService, type AuthPrincipal } from '@orca/iam';
+import { RuleEngine, RulesService, parseRuleDefinition } from '@orca/rules';
 
 import { RulesController } from './rules.controller';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';

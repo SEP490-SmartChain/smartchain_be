@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 import {
   type OrcaRlsContext,

@@ -11,7 +11,7 @@ import {
   IamService,
   WorkspaceSettingsService,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
@@ -144,7 +144,7 @@ describe('WorkspaceSettingsController HTTP contract', () => {
   it('publishes read and update contracts in OpenAPI', () => {
     const document = SwaggerModule.createDocument(
       app,
-      new DocumentBuilder().setTitle('SmartChain').build(),
+      new DocumentBuilder().setTitle('orca').build(),
     );
     const path = document.paths['/api/v1/iam/workspace'];
 

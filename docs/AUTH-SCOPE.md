@@ -1,7 +1,7 @@
 # Authentication scope — SS-338
 
 Sources: Report 1 §6.1 IAM, Report 2 Sprint 1, Report 3 §3.2.1 and §3.1.4;
-SmartChain_Task_List.xlsx Task List rows 73–75 and SmartChain_Task_List_VN_TheoMa.xlsx
+orca_Task_List.xlsx Task List rows 73–75 and orca_Task_List_VN_TheoMa.xlsx
 Danh Sach Cong Viec row 12 (story 1-3). Jira ticket mapping comes from the supplied screenshot.
 
 SS-338 implements email/password login for platform and workspace users, HS256 access JWTs
@@ -34,7 +34,7 @@ Platform accounts use a separate session owner and never enter a tenant context.
 ## Sales Channel System API Key Scope — SS-473
 
 Machine-to-machine authentication for external systems (ERP/POS/e-commerce) that push data into
-SmartChain, first used by FE-23 Sync SKU Catalog (`POST /api/v1/ingest/products`). Tenant Admins
+orca, first used by FE-23 Sync SKU Catalog (`POST /api/v1/ingest/products`). Tenant Admins
 issue, list and revoke keys through `/api/v1/iam/api-keys` (Settings → API Keys in the SPA).
 
 Acceptance scenarios:

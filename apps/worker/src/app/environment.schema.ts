@@ -28,16 +28,16 @@ export const workerEnvironmentSchema = Joi.object({
     .uri({ scheme: ['http', 'https'] })
     .default('http://localhost:9000'),
   S3_REGION: Joi.string().default('us-east-1'),
-  S3_BUCKET: Joi.string().default('smartchain-uploads'),
+  S3_BUCKET: Joi.string().default('orca-uploads'),
   S3_ACCESS_KEY: Joi.string().when('NODE_ENV', {
     is: 'production',
     then: Joi.required(),
-    otherwise: Joi.string().default('smartchain'),
+    otherwise: Joi.string().default('orca'),
   }),
   S3_SECRET_KEY: Joi.string().when('NODE_ENV', {
     is: 'production',
     then: Joi.required(),
-    otherwise: Joi.string().default('smartchain123'),
+    otherwise: Joi.string().default('orca123'),
   }),
   S3_FORCE_PATH_STYLE: Joi.boolean()
     .truthy('true')

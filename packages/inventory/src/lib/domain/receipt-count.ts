@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 import { meetsInboundShelfLife } from './fefo-plan';
 

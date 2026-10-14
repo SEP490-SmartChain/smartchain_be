@@ -6,11 +6,8 @@ import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 
-import { AuthGuard, IamService, type AuthPrincipal } from '@smartchain/iam';
-import {
-  InventoryService,
-  type InventoryStockLevel,
-} from '@smartchain/inventory';
+import { AuthGuard, IamService, type AuthPrincipal } from '@orca/iam';
+import { InventoryService, type InventoryStockLevel } from '@orca/inventory';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
@@ -272,7 +269,7 @@ describe('InventoryStocksController HTTP contract', () => {
   it('publishes both contracts in OpenAPI', () => {
     const document = SwaggerModule.createDocument(
       app,
-      new DocumentBuilder().setTitle('SmartChain').build(),
+      new DocumentBuilder().setTitle('orca').build(),
     );
     const list = document.paths['/api/v1/inventory/stocks']?.get;
     const summary = document.paths['/api/v1/inventory/stocks/summary']?.get;

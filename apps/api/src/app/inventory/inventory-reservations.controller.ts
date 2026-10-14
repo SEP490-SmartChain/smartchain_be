@@ -15,11 +15,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 
-import {
-  CurrentUser,
-  type AuthPrincipal,
-  buildOrcaContext,
-} from '@smartchain/iam';
+import { CurrentUser, type AuthPrincipal, buildOrcaContext } from '@orca/iam';
 import {
   InventoryReservationListQueryDto,
   InventoryReservationService,
@@ -28,7 +24,7 @@ import {
   type ReleaseReservationsResult,
   type ReleasedReservation,
   type ReservationSummary,
-} from '@smartchain/inventory';
+} from '@orca/inventory';
 
 import { requireTenantId } from '../common/http/require-tenant-id';
 import {

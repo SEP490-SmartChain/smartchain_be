@@ -4,7 +4,7 @@ import { SmtpPasswordResetMailer } from './smtp-password-reset-mailer';
 describe('SmtpPasswordResetMailer', () => {
   const mockTransport = {
     config: {
-      from: 'SmartChain Support <noreply@smartchain.local>',
+      from: 'orca Support <noreply@orca.local>',
     },
     sendMail: jest.fn(),
   } as unknown as jest.Mocked<SmtpEmailTransport>;
@@ -34,7 +34,7 @@ describe('SmtpPasswordResetMailer', () => {
     const callArg = firstCall[0];
 
     expect(callArg.to).toBe(sampleMail.toEmail);
-    expect(callArg.subject).toBe('[SmartChain] Đặt lại mật khẩu');
+    expect(callArg.subject).toBe('[orca] Đặt lại mật khẩu');
     expect(callArg.html).toContain('sample-token-abc');
     expect(callArg.text).toContain(sampleMail.resetUrl);
     expect(callArg.headers).toEqual({
@@ -42,9 +42,9 @@ describe('SmtpPasswordResetMailer', () => {
       'X-Delivery-ID': sampleMail.deliveryId,
     });
 
-    // messageId must use sender domain (smartchain.local), NOT recipient domain (external-domain.org)
+    // messageId must use sender domain (orca.local), NOT recipient domain (external-domain.org)
     expect(callArg.messageId).toBe(
-      `<password-reset.${sampleMail.deliveryId}@smartchain.local>`,
+      `<password-reset.${sampleMail.deliveryId}@orca.local>`,
     );
     expect(callArg.messageId).not.toContain('external-domain.org');
   });

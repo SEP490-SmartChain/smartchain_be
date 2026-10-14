@@ -2,9 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { isIP } from 'node:net';
 import type { ContractSigningRequest, Prisma } from '@prisma/client';
 
-import { PrismaService } from '@smartchain/db';
-import { ApplicationError } from '@smartchain/shared';
-import { PrivateArtifactStorage } from '@smartchain/uploads';
+import { PrismaService } from '@orca/db';
+import { ApplicationError } from '@orca/shared';
+import { PrivateArtifactStorage } from '@orca/uploads';
 
 import { expectedSnapshotTexts } from '../adapters/orca-template-layout';
 import { record, string } from '../adapters/signnow-validation';

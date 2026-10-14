@@ -14,7 +14,7 @@ import {
   TENANT_WORKSPACE_ADMIN_ROLES,
   type AuthPrincipal,
   type AuthRole,
-} from '@smartchain/iam';
+} from '@orca/iam';
 import {
   type AvatarDownloadResult,
   CreateUploadDto,
@@ -23,8 +23,8 @@ import {
   type UploadPurpose,
   type UploadResult,
   type WorkspaceLogoDownloadResult,
-} from '@smartchain/uploads';
-import { i18nMessage } from '@smartchain/shared';
+} from '@orca/uploads';
+import { i18nMessage } from '@orca/shared';
 
 import {
   ApiErrorEnvelope,

@@ -27,7 +27,7 @@ export class PasswordResetCrypto {
   emailDigest(email: string): string {
     const normalized = email.trim().toLowerCase();
     const context = JSON.stringify([
-      'smartchain.password-reset.email.v1',
+      'orca.password-reset.email.v1',
       normalized,
     ]);
     return createHmac('sha256', this.secretBuffer)
@@ -37,10 +37,7 @@ export class PasswordResetCrypto {
 
   ipDigest(ip: string): string {
     const normalized = ip.trim().toLowerCase();
-    const context = JSON.stringify([
-      'smartchain.password-reset.ip.v1',
-      normalized,
-    ]);
+    const context = JSON.stringify(['orca.password-reset.ip.v1', normalized]);
     return createHmac('sha256', this.secretBuffer)
       .update(context)
       .digest('hex');
@@ -48,7 +45,7 @@ export class PasswordResetCrypto {
 
   issue(command: ResetCommand & { readonly target: ResetOwner }): string {
     const context = JSON.stringify([
-      'smartchain.password-reset.v1',
+      'orca.password-reset.v1',
       command.deliveryId,
       command.target.tenantId,
       command.target.userId,

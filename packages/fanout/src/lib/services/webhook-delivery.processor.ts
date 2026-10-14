@@ -6,7 +6,7 @@ import {
   isEventUuid,
   isOutboundEventV1,
   ASN_RECEIVED_TOPIC,
-} from '@smartchain/shared';
+} from '@orca/shared';
 
 import { WebhookDeliveryTransport } from '../adapters/webhook-delivery.transport';
 import {

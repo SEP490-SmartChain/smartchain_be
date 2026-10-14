@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:https';
 import { PrismaClient } from '@prisma/client';
-import { PrismaService, publishOutboxEvent } from '@smartchain/db';
+import { PrismaService, publishOutboxEvent } from '@orca/db';
 import { Queue, Worker } from 'bullmq';
 import { PrismaWebhookDeliveryRepository } from './prisma-webhook-delivery.repository';
 import {
@@ -459,7 +459,7 @@ integration('Fanout with real PostgreSQL / Redis', () => {
           request.on('end', () => {
             const body = Buffer.concat(chunks).toString('utf8');
             if (
-              request.headers['x-smartchain-signature'] !==
+              request.headers['x-orca-signature'] !==
               signWebhookBody(body, 'test-only-secret')
             ) {
               response.writeHead(401).end();
@@ -550,7 +550,7 @@ integration('Fanout with real PostgreSQL / Redis', () => {
           method: 'POST',
           body: original.body + ' ',
           headers: {
-            'X-SmartChain-Signature': signWebhookBody(
+            'X-orca-Signature': signWebhookBody(
               original.body,
               'test-only-secret',
             ),

@@ -1,4 +1,4 @@
-import type { OrcaDatabaseAction, OrcaDatabaseContext } from '@smartchain/db';
+import type { OrcaDatabaseAction, OrcaDatabaseContext } from '@orca/db';
 
 import { accountSuspended, forbidden } from './auth.errors';
 import {

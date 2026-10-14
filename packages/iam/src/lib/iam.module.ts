@@ -5,7 +5,7 @@ import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 
-import { DbModule } from '@smartchain/db';
+import { DbModule } from '@orca/db';
 
 import { AuthClock } from './adapters/auth-clock';
 import { AuthTokens } from './adapters/auth-tokens';

@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { Logger } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
-import { PrismaService, type OrcaPlatformRlsContext } from '@smartchain/db';
+import { PrismaService, type OrcaPlatformRlsContext } from '@orca/db';
 import { CredentialCrypto } from '../adapters/credential-crypto';
 import { CatalogClock } from '../adapters/catalog-clock';
 import { CarrierEndpointResolver } from '../adapters/carrier-endpoint.resolver';

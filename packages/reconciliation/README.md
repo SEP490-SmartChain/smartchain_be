@@ -1,4 +1,4 @@
-# @smartchain/reconciliation
+# @orca/reconciliation
 
 Nx tags: `type:feature`, `scope:reconciliation`
 

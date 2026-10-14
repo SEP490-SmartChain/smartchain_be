@@ -3,7 +3,7 @@ import { createHmac } from 'node:crypto';
 
 import type { WebhookEndpoint } from '@prisma/client';
 
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 import { StructuredAuditLogger } from '../audit/structured-audit.logger';
 import { WebhookEndpointRepository } from '../repositories/webhook-endpoint.repository';
@@ -152,7 +152,7 @@ describe('WebhookEndpointService', () => {
     );
   });
 
-  it('signs the raw body with X-SmartChain-Signature and decrypts the stored secret', async () => {
+  it('signs the raw body with X-orca-Signature and decrypts the stored secret', async () => {
     const { encryptSecret } = await import('../webhooks/webhook-secret-crypto');
     const stored = encryptSecret(PLAIN_SECRET);
     repository.findById.mockResolvedValue(makeEntity({ secret: stored }));

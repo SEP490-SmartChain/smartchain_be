@@ -1,4 +1,4 @@
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 export function tenantNotFound(idOrSlug: string): ApplicationError {
   return new ApplicationError({

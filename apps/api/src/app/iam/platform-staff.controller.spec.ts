@@ -8,8 +8,8 @@ import {
   IamService,
   PlatformStaffService,
   type AuthPrincipal,
-} from '@smartchain/iam';
-import { ApplicationError } from '@smartchain/shared';
+} from '@orca/iam';
+import { ApplicationError } from '@orca/shared';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
 import { I18nMessageService } from '../common/i18n/i18n-message.service';

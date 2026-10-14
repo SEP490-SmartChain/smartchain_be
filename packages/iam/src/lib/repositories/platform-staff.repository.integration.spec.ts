@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import * as argon2 from 'argon2';
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 import type { AuthPrincipal } from '../domain/auth.types';
 import { PlatformStaffRepository } from './platform-staff.repository';
 import { PrismaAuthRepository } from './prisma-auth.repository';

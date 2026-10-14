@@ -8,7 +8,7 @@ import {
   IsUUID,
   MaxLength,
 } from 'class-validator';
-import { CursorPaginationQueryDto, i18nMessage } from '@smartchain/shared';
+import { CursorPaginationQueryDto, i18nMessage } from '@orca/shared';
 
 export class PlatformStaffQueryDto extends CursorPaginationQueryDto {
   @ApiPropertyOptional({ format: 'uuid' })

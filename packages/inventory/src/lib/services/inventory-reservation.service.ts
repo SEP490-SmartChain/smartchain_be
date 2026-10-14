@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { OrcaRlsContext } from '@smartchain/db';
+import type { OrcaRlsContext } from '@orca/db';
 
 import { InventoryClock } from '../adapters/inventory-clock';
 import {

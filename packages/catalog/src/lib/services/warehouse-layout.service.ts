@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 
-import type { OrcaDatabaseContext } from '@smartchain/db';
+import type { OrcaDatabaseContext } from '@orca/db';
 
 import type {
   LayoutPage,

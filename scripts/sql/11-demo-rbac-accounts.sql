@@ -1,12 +1,12 @@
--- SmartChain RBAC demo accounts (development/test only).
+-- orca RBAC demo accounts (development/test only).
 -- Password for every account: Demo@123456
 --
--- Workspace accounts in smartchain-demo:
---   demo@smartchain.test       TENANT_ADMIN (created by 10-demo-account.sql)
---   dispatcher@smartchain.test DISPATCHER
---   accountant@smartchain.test ACCOUNTANT
+-- Workspace accounts in orca-demo:
+--   demo@orca.test       TENANT_ADMIN (created by 10-demo-account.sql)
+--   dispatcher@orca.test DISPATCHER
+--   accountant@orca.test ACCOUNTANT
 -- Platform account:
---   superadmin@smartchain.test SUPER_ADMIN
+--   superadmin@orca.test SUPER_ADMIN
 --
 -- Run after Prisma migrations and 10-demo-account.sql using the database owner:
 --   psql "$DIRECT_DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/sql/11-demo-rbac-accounts.sql
@@ -27,10 +27,10 @@ DECLARE
 BEGIN
   SELECT id INTO demo_tenant_id
   FROM public.tenants
-  WHERE slug = 'smartchain-demo' AND deleted_at IS NULL;
+  WHERE slug = 'orca-demo' AND deleted_at IS NULL;
 
   IF demo_tenant_id IS NULL THEN
-    RAISE EXCEPTION 'Workspace smartchain-demo does not exist; run 10-demo-account.sql first.';
+    RAISE EXCEPTION 'Workspace orca-demo does not exist; run 10-demo-account.sql first.';
   END IF;
 
   -- Required for users/user_roles writes when FORCE ROW LEVEL SECURITY is enabled.
@@ -74,25 +74,25 @@ BEGIN
   )
   VALUES
     (
-      gen_random_uuid(), demo_tenant_id, 'dispatcher@smartchain.test',
-      demo_password_hash, 'SmartChain Demo Dispatcher', 'ACTIVE', now(), now(), now()
+      gen_random_uuid(), demo_tenant_id, 'dispatcher@orca.test',
+      demo_password_hash, 'orca Demo Dispatcher', 'ACTIVE', now(), now(), now()
     ),
     (
-      gen_random_uuid(), demo_tenant_id, 'accountant@smartchain.test',
-      demo_password_hash, 'SmartChain Demo Accountant', 'ACTIVE', now(), now(), now()
+      gen_random_uuid(), demo_tenant_id, 'accountant@orca.test',
+      demo_password_hash, 'orca Demo Accountant', 'ACTIVE', now(), now(), now()
     )
   ON CONFLICT (tenant_id, email) DO NOTHING;
 
   SELECT id INTO dispatcher_user_id
   FROM public.users
   WHERE tenant_id = demo_tenant_id
-    AND email = 'dispatcher@smartchain.test'
+    AND email = 'dispatcher@orca.test'
     AND deleted_at IS NULL;
 
   SELECT id INTO accountant_user_id
   FROM public.users
   WHERE tenant_id = demo_tenant_id
-    AND email = 'accountant@smartchain.test'
+    AND email = 'accountant@orca.test'
     AND deleted_at IS NULL;
 
   IF dispatcher_user_id IS NULL OR accountant_user_id IS NULL THEN
@@ -109,8 +109,8 @@ BEGIN
     id, email, password_hash, full_name, status, created_at, updated_at
   )
   VALUES (
-    gen_random_uuid(), 'superadmin@smartchain.test', demo_password_hash,
-    'SmartChain Demo Super Admin', 'ACTIVE', now(), now()
+    gen_random_uuid(), 'superadmin@orca.test', demo_password_hash,
+    'orca Demo Super Admin', 'ACTIVE', now(), now()
   )
   ON CONFLICT (email) DO NOTHING;
 END
@@ -122,16 +122,16 @@ FROM public.users u
 JOIN public.tenants t ON t.id = u.tenant_id
 JOIN public.user_roles ur ON ur.user_id = u.id AND ur.tenant_id = t.id
 JOIN public.roles r ON r.id = ur.role_id
-WHERE t.slug = 'smartchain-demo'
+WHERE t.slug = 'orca-demo'
   AND u.email IN (
-    'demo@smartchain.test',
-    'dispatcher@smartchain.test',
-    'accountant@smartchain.test'
+    'demo@orca.test',
+    'dispatcher@orca.test',
+    'accountant@orca.test'
   )
 UNION ALL
 SELECT NULL, email, full_name, 'SUPER_ADMIN'
 FROM public.platform_users
-WHERE email = 'superadmin@smartchain.test'
+WHERE email = 'superadmin@orca.test'
 ORDER BY role;
 
 COMMIT;

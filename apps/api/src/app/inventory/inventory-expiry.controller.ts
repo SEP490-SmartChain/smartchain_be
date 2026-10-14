@@ -10,13 +10,13 @@ import {
   RequireOrcaAction,
   orcaDatabaseContext,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 import {
   ExpiryQueryDto,
   InventoryExpiryService,
   type NearExpiryPosition,
-} from '@smartchain/inventory';
-import { ApplicationError } from '@smartchain/shared';
+} from '@orca/inventory';
+import { ApplicationError } from '@orca/shared';
 import {
   ApiPaginatedEnvelope,
   ApiErrorEnvelope,

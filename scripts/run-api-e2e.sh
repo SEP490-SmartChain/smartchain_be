@@ -22,9 +22,9 @@ fi
 
 export S3_ENDPOINT="${S3_ENDPOINT:-http://127.0.0.1:9000}"
 export S3_REGION="${S3_REGION:-us-east-1}"
-export S3_BUCKET="${S3_BUCKET:-smartchain-uploads}"
-export S3_ACCESS_KEY="${S3_ACCESS_KEY:-smartchain}"
-export S3_SECRET_KEY="${S3_SECRET_KEY:-smartchain123}"
+export S3_BUCKET="${S3_BUCKET:-orca-uploads}"
+export S3_ACCESS_KEY="${S3_ACCESS_KEY:-orca}"
+export S3_SECRET_KEY="${S3_SECRET_KEY:-orca123}"
 
 NODE_ENV=development node dist/apps/api/main.cjs &
 SERVER_PID=$!

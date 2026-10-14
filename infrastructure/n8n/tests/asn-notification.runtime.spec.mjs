@@ -60,7 +60,7 @@ const api = http.createServer(async (req, res) => {
         raw,
         headers: {
           'x-orca-event-id': n.id,
-          'x-smartchain-signature': `sha256=${state.options.tamper ? '0'.repeat(64) : signature}`,
+          'x-orca-signature': `sha256=${state.options.tamper ? '0'.repeat(64) : signature}`,
         },
       }),
     );

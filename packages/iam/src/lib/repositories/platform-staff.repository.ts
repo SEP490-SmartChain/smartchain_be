@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
-import { PrismaService } from '@smartchain/db';
-import { ApplicationError, type CursorPaginatedData } from '@smartchain/shared';
+import { PrismaService } from '@orca/db';
+import { ApplicationError, type CursorPaginatedData } from '@orca/shared';
 
 import type { AuthPrincipal } from '../domain/auth.types';
 import { WAREHOUSE_ASSIGNABLE_ROLES } from '../domain/authz';

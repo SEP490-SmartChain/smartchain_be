@@ -15,12 +15,12 @@ import {
   RequireRoles,
   orcaDatabaseContext,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 import {
   ReceiptStockDto,
   ReceiptStockQueryDto,
   ReceiptStockService,
-} from '@smartchain/inventory';
+} from '@orca/inventory';
 import {
   ApiErrorEnvelope,
   ApiOkEnvelope,

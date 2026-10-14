@@ -7,8 +7,8 @@ import {
   PrismaService,
   type OrcaPlatformRlsContext,
   type OrcaSystemRlsContext,
-} from '@smartchain/db';
-import { RatingCatalogueService } from '@smartchain/catalog';
+} from '@orca/db';
+import { RatingCatalogueService } from '@orca/catalog';
 
 import {
   money,

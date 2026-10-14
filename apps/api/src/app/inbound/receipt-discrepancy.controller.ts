@@ -13,11 +13,11 @@ import {
   RequireOrcaAction,
   orcaDatabaseContext,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 import {
   ReceiptDiscrepancyDto,
   ReceiptDiscrepancyService,
-} from '@smartchain/inventory';
+} from '@orca/inventory';
 import {
   ApiErrorEnvelope,
   ApiOkEnvelope,

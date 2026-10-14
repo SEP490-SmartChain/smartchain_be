@@ -1,11 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import type { ReceiptNotification } from '@prisma/client';
-import { PrismaService, type OrcaRlsContext } from '@smartchain/db';
+import { PrismaService, type OrcaRlsContext } from '@orca/db';
 import {
   ApplicationError,
   isAsnReceivedPayloadV1,
   type AsnReceivedPayloadV1,
-} from '@smartchain/shared';
+} from '@orca/shared';
 import { InventoryClock } from '../adapters/inventory-clock';
 import type {
   ReceiptNotificationClaimDto,

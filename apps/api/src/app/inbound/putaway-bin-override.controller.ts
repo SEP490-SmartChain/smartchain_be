@@ -21,12 +21,12 @@ import {
   RequireRoles,
   orcaDatabaseContext,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 import {
   PutawayBinOverrideService,
   PutawayBinOverrideDto,
   PutawayBinOptionsQueryDto,
-} from '@smartchain/inventory';
+} from '@orca/inventory';
 
 import {
   ApiErrorEnvelope,

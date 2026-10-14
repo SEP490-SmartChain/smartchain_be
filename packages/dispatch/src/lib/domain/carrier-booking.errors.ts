@@ -1,7 +1,4 @@
-import {
-  ApplicationError,
-  type ApplicationErrorCategory,
-} from '@smartchain/shared';
+import { ApplicationError, type ApplicationErrorCategory } from '@orca/shared';
 
 export function bookingError(
   reason: string,

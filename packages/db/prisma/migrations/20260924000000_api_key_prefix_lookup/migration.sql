@@ -2,7 +2,7 @@
 -- Migration: 20260924000000_api_key_prefix_lookup
 --
 -- Pre-authentication API key discovery for Sales Channel System integrations
--- (ERP/POS/website calling SmartChain with an X-Api-Key header), mirroring the
+-- (ERP/POS/website calling orca with an X-Api-Key header), mirroring the
 -- auth_email_lookup and password_reset_token_lookup policies. The tenant is not
 -- known until the key is found, so app_user may SELECT tenant_api_keys only by
 -- exact key_prefix while the transaction-local app.api_key_prefix setting is

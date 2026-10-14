@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 
-import type { AuthPrincipal } from '@smartchain/iam';
+import type { AuthPrincipal } from '@orca/iam';
 
 import { requireTenantId } from './require-tenant-id';
 

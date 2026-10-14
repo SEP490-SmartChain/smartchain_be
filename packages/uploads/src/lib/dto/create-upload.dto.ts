@@ -10,7 +10,7 @@ import {
   Min,
 } from 'class-validator';
 
-import { i18nMessage } from '@smartchain/shared';
+import { i18nMessage } from '@orca/shared';
 
 import {
   UPLOAD_CONTENT_TYPES,

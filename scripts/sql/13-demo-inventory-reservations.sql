@@ -1,5 +1,5 @@
--- SmartChain demo active stock reservations (development/test only).
--- Requires the smartchain-demo workspace created by 10-demo-account.sql.
+-- orca demo active stock reservations (development/test only).
+-- Requires the orca-demo workspace created by 10-demo-account.sql.
 --
 -- Run the entire file after Prisma migrations using the database owner:
 --   psql "$DIRECT_DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/sql/13-demo-inventory-reservations.sql
@@ -40,10 +40,10 @@ DECLARE
 BEGIN
   SELECT t.id INTO demo_tenant_id
   FROM public.tenants t
-  WHERE t.slug = 'smartchain-demo' AND t.deleted_at IS NULL;
+  WHERE t.slug = 'orca-demo' AND t.deleted_at IS NULL;
 
   IF demo_tenant_id IS NULL THEN
-    RAISE EXCEPTION 'Workspace smartchain-demo not found; run 10-demo-account.sql first.';
+    RAISE EXCEPTION 'Workspace orca-demo not found; run 10-demo-account.sql first.';
   END IF;
 
   -- Required for tenant-table writes when FORCE ROW LEVEL SECURITY is enabled.
@@ -166,7 +166,7 @@ JOIN public.fulfillment_orders fo ON fo.id = r.fulfillment_order_id
 JOIN public.orders o ON o.id = fo.parent_order_id
 JOIN public.products p ON p.id = r.product_id
 JOIN public.tenants t ON t.id = r.tenant_id
-WHERE t.slug = 'smartchain-demo'
+WHERE t.slug = 'orca-demo'
   AND o.external_order_code IN ('DEMO-RSV-1001', 'DEMO-RSV-1002')
 ORDER BY r.expires_at;
 

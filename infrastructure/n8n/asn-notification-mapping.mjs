@@ -29,7 +29,7 @@ export function validateAsnWebhook(
     typeof computedHmac !== 'string'
   )
     fail();
-  const signature = headers['x-smartchain-signature'];
+  const signature = headers['x-orca-signature'];
   if (
     typeof signature !== 'string' ||
     !/^sha256=[0-9a-f]{64}$/.test(signature) ||

@@ -8,7 +8,7 @@ import {
   PrismaClient,
   TenantStatus,
 } from '@prisma/client';
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import { CarrierManagementRepository } from './carrier-management.repository';
 

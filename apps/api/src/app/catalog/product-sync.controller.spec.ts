@@ -6,14 +6,14 @@ import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 
-import { CatalogService, type ProductSyncResult } from '@smartchain/catalog';
+import { CatalogService, type ProductSyncResult } from '@orca/catalog';
 import {
   ApiKeyAuthService,
   AuthGuard,
   IamService,
   type ApiKeyPrincipal,
-} from '@smartchain/iam';
-import { ApplicationError } from '@smartchain/shared';
+} from '@orca/iam';
+import { ApplicationError } from '@orca/shared';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
@@ -330,7 +330,7 @@ describe('ProductSyncController HTTP contract', () => {
   it('publishes the API-key secured sync contract in OpenAPI', () => {
     const document = SwaggerModule.createDocument(
       app,
-      new DocumentBuilder().setTitle('SmartChain').build(),
+      new DocumentBuilder().setTitle('orca').build(),
     );
     const operation = document.paths['/api/v1/ingest/products']?.post;
 

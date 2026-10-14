@@ -13,7 +13,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
-import { i18nMessage } from '@smartchain/shared';
+import { i18nMessage } from '@orca/shared';
 import { IngestOrderDto } from './ingest-order.dto';
 
 export class FriendlyChannelItemDto {

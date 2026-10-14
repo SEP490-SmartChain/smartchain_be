@@ -18,12 +18,12 @@ import {
   RequireOrcaAction,
   orcaDatabaseContext,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 import {
   ReceiptNotificationService,
   ReceiptNotificationClaimDto,
   ReceiptNotificationOutcomeDto,
-} from '@smartchain/inventory';
+} from '@orca/inventory';
 import {
   ApiErrorEnvelope,
   ApiOkEnvelope,

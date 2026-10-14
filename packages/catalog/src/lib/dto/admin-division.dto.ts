@@ -1,7 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 
-import type { CursorPaginatedData } from '@smartchain/shared';
+import type { CursorPaginatedData } from '@orca/shared';
 import {
   IsInt,
   IsOptional,

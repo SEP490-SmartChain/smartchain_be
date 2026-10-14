@@ -21,13 +21,13 @@ import {
   AsnVersionDto,
   ReceiptCountDto,
   ReceiptCountService,
-} from '@smartchain/inventory';
+} from '@orca/inventory';
 import {
   CurrentUser,
   RequireOrcaAction,
   orcaDatabaseContext,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 import {
   ApiOkEnvelope,
   ApiPaginatedEnvelope,

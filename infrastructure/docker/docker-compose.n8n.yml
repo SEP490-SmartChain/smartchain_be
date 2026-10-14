@@ -1,9 +1,9 @@
-name: smartchain-n8n
+name: orca-n8n
 
 services:
   n8n:
     image: docker.n8n.io/n8nio/n8n:2.38.7
-    container_name: smartchain-n8n
+    container_name: orca-n8n
     restart: unless-stopped
     environment:
       NODE_ENV: production
@@ -31,7 +31,7 @@ services:
       - n8n_data:/home/node/.n8n
     networks:
       edge:
-        aliases: [smartchain-n8n]
+        aliases: [orca-n8n]
       runners: {}
     healthcheck:
       test:
@@ -52,7 +52,7 @@ services:
 
   runners:
     image: n8nio/runners:2.38.7
-    container_name: smartchain-n8n-runners
+    container_name: orca-n8n-runners
     restart: unless-stopped
     environment:
       N8N_RUNNERS_TASK_BROKER_URI: http://n8n:5679
@@ -72,11 +72,11 @@ services:
 networks:
   edge:
     external: true
-    name: smartchain-edge
+    name: orca-edge
   runners:
-    name: smartchain-n8n-runners
+    name: orca-n8n-runners
     internal: true
 
 volumes:
   n8n_data:
-    name: smartchain-n8n-data
+    name: orca-n8n-data

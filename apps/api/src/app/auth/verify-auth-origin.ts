@@ -1,6 +1,6 @@
 import type { Request } from 'express';
 
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 export function verifyAuthOrigin(
   request: Request,

@@ -1,5 +1,5 @@
 {
-  "name": "@smartchain/mock3pl",
+  "name": "@orca/mock3pl",
   "version": "0.0.1",
   "private": true,
   "main": "main.cjs",

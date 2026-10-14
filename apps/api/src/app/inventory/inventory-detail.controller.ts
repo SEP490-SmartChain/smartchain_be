@@ -11,14 +11,14 @@ import {
   RequireOrcaAction,
   orcaDatabaseContext,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 import {
   InventoryDetailQueryDto,
   InventoryDetailService,
   type InventoryMovement,
   type InventoryPosition,
-} from '@smartchain/inventory';
-import { ApplicationError, type CursorPaginatedData } from '@smartchain/shared';
+} from '@orca/inventory';
+import { ApplicationError, type CursorPaginatedData } from '@orca/shared';
 
 import {
   ApiErrorEnvelope,

@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { Prisma, type ReceiptReview } from '@prisma/client';
-import { PrismaService, type OrcaRlsContext } from '@smartchain/db';
+import { PrismaService, type OrcaRlsContext } from '@orca/db';
 import {
   ASN_RECEIVED_TOPIC,
   isAsnReceivedEventV1,
   type AsnReceivedEventV1,
-} from '@smartchain/shared';
+} from '@orca/shared';
 import { InventoryClock } from '../adapters/inventory-clock';
 import { countLotDates } from '../domain/receipt-count';
 import {

@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 import { parseRuleDefinition } from '../domain/rule-configuration';
 import type { RuleContext } from '../ports/rule-configuration.repository';
 import { PrismaRuleConfigurationRepository } from './prisma-rule-configuration.repository';

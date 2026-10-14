@@ -1,8 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 
-import { DbModule } from '@smartchain/db';
-import { UploadModule } from '@smartchain/uploads';
+import { DbModule } from '@orca/db';
+import { UploadModule } from '@orca/uploads';
 
 import { SignNowAdapter } from './adapters/signnow.adapter';
 import { SignNowHttpClient } from './adapters/signnow-http.client';

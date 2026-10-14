@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { PrismaService, type OrcaPlatformRlsContext } from '@smartchain/db';
-import { ApplicationError } from '@smartchain/shared';
+import { PrismaService, type OrcaPlatformRlsContext } from '@orca/db';
+import { ApplicationError } from '@orca/shared';
 import type { CarrierAccountListQueryDto } from '../dto/carrier-account.dto';
 
 export const carrierAccountProjection = {

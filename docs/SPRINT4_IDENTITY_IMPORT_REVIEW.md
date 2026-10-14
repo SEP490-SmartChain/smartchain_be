@@ -12,7 +12,7 @@
 
 ## Migration và kiểm thử
 
-Migration `20261011010000_order_item_identity_snapshot` đã áp dụng vào **DB local localhost/smartchain** bằng Prisma migrate deploy. Chưa áp dụng vào production. Khi triển khai môi trường khác: migrate trước, generate Prisma client và build/restart API/worker sau. Cột nullable cho phép chuyển phiên bản từng bước; chỉ các đơn do phiên bản mới tạo mới được bảo đảm có snapshot.
+Migration `20261011010000_order_item_identity_snapshot` đã áp dụng vào **DB local localhost/orca** bằng Prisma migrate deploy. Chưa áp dụng vào production. Khi triển khai môi trường khác: migrate trước, generate Prisma client và build/restart API/worker sau. Cột nullable cho phép chuyển phiên bản từng bước; chỉ các đơn do phiên bản mới tạo mới được bảo đảm có snapshot.
 
 Kiểm thử PostgreSQL riêng `orca_snapshot_test` (port local 15439), migrations và bootstrap RLS đầy đủ, application/worker role không phải owner:
 

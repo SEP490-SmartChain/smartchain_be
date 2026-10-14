@@ -5,8 +5,8 @@ import {
   type OnModuleDestroy,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { PrismaService } from '@smartchain/db';
-import { WORKER_HEARTBEAT_KEY_PREFIX } from '@smartchain/shared';
+import { PrismaService } from '@orca/db';
+import { WORKER_HEARTBEAT_KEY_PREFIX } from '@orca/shared';
 import Redis from 'ioredis';
 
 import type {

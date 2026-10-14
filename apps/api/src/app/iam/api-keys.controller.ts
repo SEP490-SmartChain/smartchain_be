@@ -31,7 +31,7 @@ import {
   type ApiKeySummary,
   type AuthPrincipal,
   type IssuedApiKeyResult,
-} from '@smartchain/iam';
+} from '@orca/iam';
 
 import {
   ApiCreatedEnvelope,

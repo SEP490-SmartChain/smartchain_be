@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import { InventoryClock } from '../adapters/inventory-clock';
 import { InventoryFacade } from '../domain/inventory-facade.types';

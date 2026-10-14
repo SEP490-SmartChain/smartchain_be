@@ -1,6 +1,6 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { TenantStatus } from '@prisma/client';
-import { ApplicationError, type CursorPaginatedData } from '@smartchain/shared';
+import { ApplicationError, type CursorPaginatedData } from '@orca/shared';
 
 import {
   invalidDateRange,

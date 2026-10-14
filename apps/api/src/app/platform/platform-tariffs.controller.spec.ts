@@ -4,9 +4,9 @@ import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { APP_GUARD, APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 
-import { RatingCatalogueService } from '@smartchain/catalog';
-import { AuthGuard, IamService, type AuthPrincipal } from '@smartchain/iam';
-import { RatingService, TariffRepository } from '@smartchain/rating';
+import { RatingCatalogueService } from '@orca/catalog';
+import { AuthGuard, IamService, type AuthPrincipal } from '@orca/iam';
+import { RatingService, TariffRepository } from '@orca/rating';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';

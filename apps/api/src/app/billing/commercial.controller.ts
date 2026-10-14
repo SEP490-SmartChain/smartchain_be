@@ -29,12 +29,8 @@ import {
   CommercialVersionCommandDto,
   CommercialUsageService,
   ServiceStatusCommandDto,
-} from '@smartchain/billing';
-import {
-  CurrentUser,
-  RequireOrcaAction,
-  type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/billing';
+import { CurrentUser, RequireOrcaAction, type AuthPrincipal } from '@orca/iam';
 
 import {
   ApiErrorEnvelope,

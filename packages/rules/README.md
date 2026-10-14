@@ -1,4 +1,4 @@
-# @smartchain/rules
+# @orca/rules
 
 Nx tags: `type:feature`, `scope:rules`
 

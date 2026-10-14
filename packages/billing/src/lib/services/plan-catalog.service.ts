@@ -4,9 +4,9 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 
-import { PrismaService } from '@smartchain/db';
-import { orcaDatabaseContext, type AuthPrincipal } from '@smartchain/iam';
-import { PrivateArtifactStorage } from '@smartchain/uploads';
+import { PrismaService } from '@orca/db';
+import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
+import { PrivateArtifactStorage } from '@orca/uploads';
 
 import { commercialError } from '../domain/commercial.errors';
 import {

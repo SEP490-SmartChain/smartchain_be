@@ -1,5 +1,5 @@
-import { OrderAddressDirectory } from '@smartchain/catalog';
-import { PrismaService } from '@smartchain/db';
+import { OrderAddressDirectory } from '@orca/catalog';
+import { PrismaService } from '@orca/db';
 import { OrderNormalizerService } from './order-normalizer.service';
 
 describe('OrderNormalizerService external address validation', () => {

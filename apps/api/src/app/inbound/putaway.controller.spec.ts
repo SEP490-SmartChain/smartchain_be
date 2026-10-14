@@ -8,8 +8,8 @@ import {
   IamService,
   PlatformStaffService,
   type AuthPrincipal,
-} from '@smartchain/iam';
-import { PutawayConfirmationService } from '@smartchain/inventory';
+} from '@orca/iam';
+import { PutawayConfirmationService } from '@orca/inventory';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
 import { I18nMessageService } from '../common/i18n/i18n-message.service';
