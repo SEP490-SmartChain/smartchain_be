@@ -131,9 +131,10 @@ describe('PlatformStaffRepository integration with application RLS', () => {
   });
   it('reloads assignments using the same active session after revoke', async () => {
     const auth = new PrismaAuthRepository(db);
+    const sessionId = randomUUID();
     const session = {
-      id: randomUUID(),
-      tokenHash: 'synthetic-session-hash',
+      id: sessionId,
+      tokenHash: `synthetic-session-${sessionId}`,
       expiresAt: new Date('2030-01-01'),
       rememberSession: false,
     };
@@ -284,7 +285,7 @@ describe('PlatformStaffRepository integration with application RLS', () => {
       ].sort(),
     );
     const sellers = await owner.user.findMany({
-      where: { email: { in: ['owner@orca.test', 'staff@orca.test'] } },
+      where: { email: { in: ['owner1@orca.test', 'staff1@orca.test'] } },
       include: { roles: { include: { role: true } } },
     });
     expect(sellers).toHaveLength(2);
