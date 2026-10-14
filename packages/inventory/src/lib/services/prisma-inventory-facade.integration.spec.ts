@@ -636,6 +636,56 @@ integration(
       ).toBe(2);
     });
 
+    it('rechecks live expiry eligibility at physical pick time', async () => {
+      const f = await fixture(2);
+      await owner.product.update({
+        where: { id: f.product.id },
+        data: { trackExpiry: true, minOutboundDays: 0 },
+      });
+      await owner.productLot.update({
+        where: { id: f.lot.id },
+        data: { expiresOn: new Date(Date.now() + 3 * 86_400_000) },
+      });
+      const allocationCommand = await allocation(f.product.id, 2);
+      const [hold] = await facade.reserveFefo(allocationCommand, context);
+      if (!hold) throw new Error('Missing fixture hold');
+      await owner.inventoryReservation.update({
+        where: { id: hold.reservationId },
+        data: { status: 'PICK_ASSIGNED', assignedAt: new Date() },
+      });
+      await owner.productLot.update({
+        where: { id: f.lot.id },
+        data: { expiresOn: new Date(Date.now() - 86_400_000) },
+      });
+      const proof = await owner.pickConfirmation.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          warehouseId,
+          fulfillmentItemLotId: hold.fulfillmentItemLotId,
+          qty: 1,
+          pickedByPlatformUserId: managerId,
+          pickedAt: new Date(),
+          operationKey: randomUUID(),
+        },
+      });
+      await expect(
+        facade.consume(
+          {
+            tenantId,
+            warehouseId,
+            reservationId: hold.reservationId,
+            pickConfirmationId: proof.id,
+            operationKey: randomUUID(),
+          },
+          context,
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.LIVE_EXPIRY_BLOCK' });
+      await expect(
+        owner.inventoryStock.findUniqueOrThrow({ where: { id: f.stock.id } }),
+      ).resolves.toMatchObject({ onHandQty: 2, reservedQty: 2 });
+    });
+
     it('sweeps only due unassigned holds with restricted worker scope and idempotent retry', async () => {
       if (!workerUrl)
         throw new Error(

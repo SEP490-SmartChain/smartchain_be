@@ -37,3 +37,5 @@ export {
   ReceiptStockQueryDto,
 } from './lib/dto/receipt-stock.dto';
 export { ReceiptStockService } from './lib/services/receipt-stock.service';
+export * from './lib/expiry-worker.module';
+export * from './lib/services/expiry-scan.service';
