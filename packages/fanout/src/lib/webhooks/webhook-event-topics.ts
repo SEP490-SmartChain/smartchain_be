@@ -2,6 +2,7 @@
  * Report 3 topics plus SS-1233 shipment contracts (spec DEC-08 change request).
  */
 export const WEBHOOK_EVENT_TOPICS = [
+  'asn.received',
   'order.ingested',
   'order.routed',
   'order.sla_breach',

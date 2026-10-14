@@ -29,6 +29,7 @@ import { ExpiryScanService } from './services/expiry-scan.service';
 import { InventoryExpiryService } from './services/inventory-expiry.service';
 import { InventoryNotificationSettingsService } from './services/inventory-notification-settings.service';
 import { InventoryDigestDeliveryService } from './services/inventory-digest-delivery.service';
+import { ReceiptNotificationService } from './services/receipt-notification.service';
 
 /**
  * InventoryModule — public API của package `@smartchain/inventory`.
@@ -44,6 +45,7 @@ import { InventoryDigestDeliveryService } from './services/inventory-digest-deli
     InventoryExpiryService,
     InventoryNotificationSettingsService,
     InventoryDigestDeliveryService,
+    ReceiptNotificationService,
     InventoryDetailService,
     AsnService,
     AsnArrivalService,
@@ -73,6 +75,7 @@ import { InventoryDigestDeliveryService } from './services/inventory-digest-deli
     InventoryExpiryService,
     InventoryNotificationSettingsService,
     InventoryDigestDeliveryService,
+    ReceiptNotificationService,
     ExpiryScanService,
     InventoryService,
     InventoryReservationService,

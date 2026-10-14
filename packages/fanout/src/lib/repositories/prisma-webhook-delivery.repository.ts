@@ -91,7 +91,7 @@ export class PrismaWebhookDeliveryRepository extends WebhookDeliveryRepository {
           throw new ApplicationError({
             category: 'VALIDATION',
             code: 'FANOUT.INVALID_EVENT',
-            message: 'Shipment event requires a valid versioned payload.',
+            message: 'Outbound event requires a valid versioned payload.',
           });
         if (isShipmentEventV1(source.payload)) {
           const statuses = await tx.standardShipmentStatus.findMany({
