@@ -95,6 +95,18 @@ const DATABASE_ACTION_GRANTS: Readonly<
   // UC-37 is a Staff operation; Manager discrepancy approval remains separate.
   'asn_arrival.create': { roles: ['WAREHOUSE_STAFF'], requiresWarehouse: true },
   // SS-1072 / FU-21: the receiving route permits only reviewed physical receipt posting.
+  'putaway.read': {
+    roles: ['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'],
+    requiresWarehouse: true,
+  },
+  'putaway.create': {
+    roles: ['WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'],
+    requiresWarehouse: true,
+  },
+  'putaway.update': {
+    roles: ['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'],
+    requiresWarehouse: true,
+  },
   'inventory.update': { roles: ['WAREHOUSE_STAFF'], requiresWarehouse: true },
   'asn_review.read': {
     roles: ['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'],

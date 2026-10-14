@@ -37,3 +37,16 @@ export {
   ReceiptStockQueryDto,
 } from './lib/dto/receipt-stock.dto';
 export { ReceiptStockService } from './lib/services/receipt-stock.service';
+
+export { PutawayConfirmationService } from './lib/services/putaway-confirmation.service';
+export {
+  PutawayAssignmentDto,
+  PutawayConfirmationDto,
+  PutawayQueryDto,
+} from './lib/dto/putaway-confirmation.dto';
+
+export { BinRelocationService } from './lib/services/bin-relocation.service';
+export {
+  BinRelocationDto,
+  RelocationBinQueryDto,
+} from './lib/dto/bin-relocation.dto';
