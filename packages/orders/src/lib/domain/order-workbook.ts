@@ -204,23 +204,3 @@ export async function readOrderWorkbook(
     );
   return rows;
 }
-
-export async function orderWorkbookTemplate(): Promise<{
-  fileName: string;
-  contentBase64: string;
-}> {
-  const workbook = new Workbook();
-  const sheet = workbook.addWorksheet('Orders');
-  sheet.addRow([...ORDER_IMPORT_COLUMNS]);
-  sheet.getCell('M1').note =
-    'Nhập mã SKU trong danh mục của bạn, không cần UUID. Ví dụ items: [{"sku":"AO-001","qty":1,"unitPrice":"100000"}]. Giữ đúng chữ hoa/thường của mã SKU.';
-  sheet.columns.forEach((column) => {
-    column.width = 24;
-    column.numFmt = '@';
-  });
-  const bytes = await workbook.xlsx.writeBuffer();
-  return {
-    fileName: 'orca-orders.xlsx',
-    contentBase64: Buffer.from(bytes).toString('base64'),
-  };
-}

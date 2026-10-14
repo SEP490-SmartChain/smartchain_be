@@ -42,3 +42,5 @@ export * from './lib/warehouse.module';
 export * from './lib/domain/warehouse-layout.types';
 export * from './lib/dto/warehouse-layout.dto';
 export * from './lib/services/warehouse-layout.service';
+
+export { OrderAddressDirectory } from './lib/services/order-address-directory';

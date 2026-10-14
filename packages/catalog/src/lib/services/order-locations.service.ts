@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService, type OrcaDatabaseContext } from '@smartchain/db';
 import { ApplicationError } from '@smartchain/shared';
+import { OrderAddressDirectory } from './order-address-directory';
 
 export interface OrderLocation {
   code: string;
@@ -45,14 +46,17 @@ export function matchOrderLocations<T extends { name: string }>(
 /** Public address reference data, queried only after verifying the live seller owner. */
 @Injectable()
 export class OrderLocationsService {
-  constructor(private readonly db: PrismaService) {}
+  constructor(
+    private readonly db: PrismaService,
+    private readonly directory: OrderAddressDirectory,
+  ) {}
 
   /** Basic own-seller entry metadata for an already authenticated orders:write integration. No prices or credentials. */
-  channelOptions(
+  async channelOptions(
     client: { tenantId: string; apiKeyId: string },
     skus?: readonly string[],
   ) {
-    return this.db.$transaction(async (tx) => {
+    const products = await this.db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT set_config('app.actor_scope','CHANNEL',true),set_config('app.current_tenant',${client.tenantId},true),set_config('app.api_key_id',${client.apiKeyId},true),set_config('app.seller_user','',true),set_config('app.platform_user','',true),set_config('app.orca_action','orders.create',true),set_config('app.warehouse','',true),set_config('app.system_job','',true)`;
       const [actor] = await tx.$queryRaw<
         { allowed: boolean }[]
@@ -73,17 +77,14 @@ export class OrderLocationsService {
         select: { id: true, sku: true, name: true },
         take: 5000,
       });
-      const locations = await tx.adminDivision.findMany({
-        where: { type: { in: ['PROVINCE', 'WARD'] } },
-        select: { code: true, name: true, type: true, parentCode: true },
-        take: 20000,
-      });
-      return { products, locations };
+      return products;
     });
+    // Do not hold a database transaction while calling the external directory.
+    return { products, locations: await this.directory.get() };
   }
 
-  list(context: OrcaDatabaseContext): Promise<OrderLocation[]> {
-    return this.db.withOrcaActor(
+  async list(context: OrcaDatabaseContext): Promise<OrderLocation[]> {
+    await this.db.withOrcaActor(
       { ...context, action: 'catalog.read' },
       async (tx) => {
         const [actor] = await tx.$queryRaw<
@@ -96,21 +97,8 @@ export class OrderLocationsService {
             message: 'Seller owner access is required.',
             messageKey: 'common.forbidden',
           });
-        const records = await tx.adminDivision.findMany({
-          where: { type: { in: ['PROVINCE', 'WARD'] } },
-          select: { code: true, name: true, type: true, parentCode: true },
-          orderBy: [{ name: 'asc' }, { code: 'asc' }],
-          take: 20001,
-        });
-        if (records.length > 20000)
-          throw new ApplicationError({
-            code: 'ORDERS.INVALID_WORKBOOK',
-            category: 'VALIDATION',
-            message: 'The address directory exceeds the workbook limit.',
-            messageKey: 'orders.INVALID_WORKBOOK',
-          });
-        return records as OrderLocation[];
       },
     );
+    return this.directory.get();
   }
 }

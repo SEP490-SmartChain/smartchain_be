@@ -31,6 +31,7 @@ for db in orca_fresh orca_upgrade; do
   done
   echo "PASS: migration replay $db"
 done
+sh "$repo/packages/db/prisma/tests/run-order-intake-upgrade.sh"
 psql -X -v ON_ERROR_STOP=1 -q -d orca_upgrade -f "$repo/packages/db/prisma/tests/legacy-preservation.sql"
 psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/scripts/sql/00-rls-bootstrap.sql" >/tmp/orca-bootstrap.log 2>&1 || { cat /tmp/orca-bootstrap.log; exit 1; }
 # SS-985: bootstrap is idempotent and must preserve restrictive ORCA policies.

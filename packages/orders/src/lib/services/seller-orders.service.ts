@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 
 import { PrismaService, type OrcaDatabaseContext } from '@smartchain/db';
+import { OrderAddressDirectory } from '@smartchain/catalog';
+import { ApplicationError } from '@smartchain/shared';
 
 import { orderIntakeError } from '../domain/order-intake.errors';
 import type {
@@ -78,7 +80,10 @@ function summary(
 
 @Injectable()
 export class SellerOrdersService {
-  constructor(private readonly db: PrismaService) {}
+  constructor(
+    private readonly db: PrismaService,
+    private readonly directory: OrderAddressDirectory,
+  ) {}
 
   async list(
     context: OrcaDatabaseContext,
@@ -147,6 +152,10 @@ export class SellerOrdersService {
     id: string,
     includeMoney: boolean,
   ): Promise<SellerOrderDetail> {
+    // Viewing an existing order remains available during a provider outage.
+    const addressNames = includeMoney
+      ? await this.addressNames()
+      : new Map<string, string>();
     return this.db.withOrcaActor(context, async (tx) => {
       const order = await tx.order.findFirst({
         where: { id, tenantId: context.tenantId },
@@ -270,6 +279,7 @@ export class SellerOrdersService {
       const locationNames = new Map(
         locations.map((location) => [location.code, location.name]),
       );
+      for (const [code, name] of addressNames) locationNames.set(code, name);
       await PrismaService.applyOrcaContext(tx, {
         ...context,
         action: 'warehouse.read',
@@ -332,5 +342,19 @@ export class SellerOrdersService {
         })),
       };
     });
+  }
+  private async addressNames(): Promise<Map<string, string>> {
+    try {
+      return new Map(
+        (await this.directory.get()).map((row) => [row.code, row.name]),
+      );
+    } catch (error: unknown) {
+      if (
+        !(error instanceof ApplicationError) ||
+        error.code !== 'CATALOG.ADDRESS_DIRECTORY_UNAVAILABLE'
+      )
+        throw error;
+      return new Map();
+    }
   }
 }

@@ -20,6 +20,8 @@ import { CarrierManagementService } from './services/carrier-management.service'
 import { CarrierPingService } from './services/carrier-ping.service';
 import { CatalogService } from './services/catalog.service';
 import { WarehouseModule } from './warehouse.module';
+import { OrderAddressDirectory } from './services/order-address-directory';
+import { OrderAddressApiClient } from './adapters/order-address-api.client';
 import { OrderLocationsService } from './services/order-locations.service';
 
 /**
@@ -39,9 +41,11 @@ import { OrderLocationsService } from './services/order-locations.service';
       useExisting: CatalogRoutingTargetDirectory,
     },
     OrderLocationsService,
+    OrderAddressDirectory,
     CarrierManagementRepository,
     CarrierManagementService,
     CatalogClock,
+    OrderAddressApiClient,
     CredentialCrypto,
     CarrierEndpointResolver,
     CarrierPingService,
@@ -62,6 +66,7 @@ import { OrderLocationsService } from './services/order-locations.service';
     RoutingTargetDirectory,
     CatalogService,
     OrderLocationsService,
+    OrderAddressDirectory,
     CarrierManagementService,
     CarrierAccountService,
     CarrierPingService,

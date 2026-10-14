@@ -6,6 +6,7 @@ import {
   CatalogModule,
   CatalogService,
   OrderLocationsService,
+  OrderAddressDirectory,
 } from '@smartchain/catalog';
 import { Global, Module } from '@nestjs/common';
 import { Test, type TestingModule } from '@nestjs/testing';
@@ -68,6 +69,18 @@ function url(name: string): string {
     const principal = { tenantId, apiKeyId };
     const province = `p-${randomUUID().slice(0, 8)}`;
     const ward = `w-${randomUUID().slice(0, 8)}`;
+    // Keep real PostgreSQL/RLS assertions independent of public network availability.
+    const directory = {
+      get: jest.fn(async () => [
+        {
+          code: province,
+          type: 'PROVINCE',
+          name: 'Test province',
+          parentCode: null,
+        },
+        { code: ward, type: 'WARD', name: 'Test ward', parentCode: province },
+      ]),
+    } as unknown as OrderAddressDirectory;
     const input = (): OrderIntakeInput => ({
       externalOrderCode: randomUUID(),
       sourceChannel: 'ERP',
@@ -94,7 +107,7 @@ function url(name: string): string {
         datasources: { db: { url: url('ORDERS_TEST_WORKER_URL') } },
       });
       repository = new PrismaOrderIntakeRepository(app);
-      normalizer = new OrderNormalizerService(worker);
+      normalizer = new OrderNormalizerService(worker, directory);
       // Fixture setup only: activation belongs to the contract/payment module.
       // All application assertions below run with triggers and FORCE RLS enabled.
       await owner.$transaction(async (tx) => {
@@ -177,6 +190,8 @@ function url(name: string): string {
       })
         .overrideProvider(PrismaService)
         .useValue(app)
+        .overrideProvider(OrderAddressDirectory)
+        .useValue(directory)
         .compile();
       catalog = catalogModule.get(CatalogService);
     });
@@ -215,7 +230,7 @@ function url(name: string): string {
 
     it('freezes product identity and rejects snapshot mutation after catalog edits', async () => {
       const accepted = await repository.accept(seller, randomUUID(), input());
-      const reader = new SellerOrdersService(app);
+      const reader = new SellerOrdersService(app, directory);
       await owner.product.update({
         where: { id: productId },
         data: { sku: 'RENAMED-SKU', name: 'Renamed product' },
@@ -264,7 +279,7 @@ function url(name: string): string {
       ]);
       expect(results[0]?.orderId).toBe(results[1]?.orderId);
       expect(results.filter((result) => result.replayed)).toHaveLength(1);
-      const reader = new SellerOrdersService(app);
+      const reader = new SellerOrdersService(app, directory);
       const id = results[0]?.orderId;
       if (!id) throw new Error('Expected acceptance reference');
       const own = await reader.detail(
@@ -355,7 +370,7 @@ function url(name: string): string {
         accepted: 50,
         rejected: 0,
       });
-      const reader = new SellerOrdersService(app);
+      const reader = new SellerOrdersService(app, directory);
       const page = await reader.list(
         { ...seller, action: 'orders.read' },
         { limit: 50, channel: 'EXCEL-50', status: 'RECEIVED' },
@@ -429,7 +444,7 @@ function url(name: string): string {
         ...result,
         items: result.items.map((row) => ({ ...row, existing: true })),
       });
-      const reader = new SellerOrdersService(app);
+      const reader = new SellerOrdersService(app, directory);
       const detail = await reader.detail(
         { ...seller, action: 'orders.read' },
         result.items[0]!.orderId!,
@@ -741,7 +756,7 @@ function url(name: string): string {
         randomUUID(),
         input(),
       );
-      await new OrderNormalizerService(app).normalize({
+      await new OrderNormalizerService(app, directory).normalize({
         tenantId,
         orderId: accepted.orderId,
         eventId: randomUUID(),
@@ -775,7 +790,7 @@ function url(name: string): string {
         ...accepted,
         replayed: true,
       });
-      const reader = new SellerOrdersService(app);
+      const reader = new SellerOrdersService(app, directory);
       expect(
         await reader.detail(
           { ...seller, action: 'orders.read' },
