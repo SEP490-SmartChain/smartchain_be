@@ -20,6 +20,7 @@ import { ReceiptDiscrepancyService } from './services/receipt-discrepancy.servic
 import { ReceiptReviewService } from './services/receipt-review.service';
 import { BinRelocationService } from './services/bin-relocation.service';
 import { PutawayConfirmationService } from './services/putaway-confirmation.service';
+import { PutawayBinOverrideService } from './services/putaway-bin-override.service';
 import { ReceiptStockService } from './services/receipt-stock.service';
 import { ReceiptInspectionService } from './services/receipt-inspection.service';
 import { ReceiptCountService } from './services/receipt-count.service';
@@ -52,6 +53,7 @@ import { InventoryDigestDeliveryService } from './services/inventory-digest-deli
     ReceiptReviewService,
     ReceiptStockService,
     PutawayConfirmationService,
+    PutawayBinOverrideService,
     BinRelocationService,
     { provide: AsnRepository, useClass: PrismaAsnRepository },
     { provide: InventoryFacade, useClass: PrismaInventoryFacade },
@@ -84,6 +86,7 @@ import { InventoryDigestDeliveryService } from './services/inventory-digest-deli
     ReceiptReviewService,
     ReceiptStockService,
     PutawayConfirmationService,
+    PutawayBinOverrideService,
     BinRelocationService,
   ],
 })

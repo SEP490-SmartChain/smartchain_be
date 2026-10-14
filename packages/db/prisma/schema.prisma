@@ -872,6 +872,7 @@ model User {
 }
 
 model PlatformUser {
+  putawayBinOverrides PutawayBinOverride[]
   relocations RelocationProof[] @relation("RelocationActor")
   putawayActions PutawayAction[] @relation("PutawayActionActor")
   assignedPutawayActions PutawayAction[] @relation("PutawayActionAssignee")
@@ -2691,6 +2692,8 @@ model WarehouseZone {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model BinLocation {
+  putawayOverrideFrom PutawayBinOverride[] @relation("PutawayOverrideFrom")
+  putawayOverrideTo PutawayBinOverride[] @relation("PutawayOverrideTo")
   relocations RelocationProof[] @relation("RelocationDestination")
   id                            String                 @id @default(uuid()) @db.Uuid
   warehouseId                   String                 @map("warehouse_id") @db.Uuid
@@ -2910,6 +2913,7 @@ model QCResult {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model PutawayTask {
+  binOverrides PutawayBinOverride[]
   version                    Int               @default(1)
   actions                    PutawayAction[]
   id                         String            @id @default(uuid()) @db.Uuid
@@ -4046,6 +4050,32 @@ model PutawayAction {
   @@unique([taskId, expectedVersion])
   @@index([warehouseId, taskId])
   @@map("putaway_actions")
+}
+
+/// SS-1304 append-only Manager destination decisions; SQL binds each proof to one task revision.
+model PutawayBinOverride {
+  id              String @id @default(uuid()) @db.Uuid
+  tenantId        String @map("tenant_id") @db.Uuid
+  warehouseId     String @map("warehouse_id") @db.Uuid
+  taskId          String @map("task_id") @db.Uuid
+  actorId         String @map("actor_id") @db.Uuid
+  fromBinId       String @map("from_bin_id") @db.Uuid
+  toBinId         String @map("to_bin_id") @db.Uuid
+  fromBinCode     String @map("from_bin_code")
+  toBinCode       String @map("to_bin_code")
+  expectedVersion Int @map("expected_version")
+  operationKey    String @map("operation_key")
+  requestHash     String @map("request_hash")
+  reason          String
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  actor PlatformUser @relation(fields:[actorId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  task PutawayTask @relation(fields:[tenantId,taskId,warehouseId],references:[tenantId,id,warehouseId],onDelete:Restrict,onUpdate:Restrict)
+  fromBin BinLocation @relation("PutawayOverrideFrom",fields:[fromBinId,warehouseId],references:[id,warehouseId],onDelete:Restrict,onUpdate:Restrict)
+  toBin BinLocation @relation("PutawayOverrideTo",fields:[toBinId,warehouseId],references:[id,warehouseId],onDelete:Restrict,onUpdate:Restrict)
+  @@unique([tenantId,operationKey])
+  @@unique([taskId,expectedVersion])
+  @@index([warehouseId,taskId])
+  @@map("putaway_bin_overrides")
 }
 
 /// UC-44 immutable physical relocation scan proof, linked to paired P3 ledger by SQL constraint.
