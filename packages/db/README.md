@@ -51,6 +51,15 @@ Chi tiết và giới hạn: [SS-985](../../docs/SS-985-TWO-SCOPE-RLS.md).
 
 ## Kiểm thử DB dùng một lần
 
+`packages/db/prisma/tests/run-context-postgres.sh` creates its own loopback-only
+`smartchain_test` database, provisions restricted roles and runs Prisma/authorization
+integration suites sequentially. It sets `ORCA_DISPOSABLE_DB=1` only after creating
+that test database; current inbound suites require this explicit safety marker.
+The PostgreSQL container is capped at 768 MiB with no additional swap. Worker TTL
+acceptance uses its scoped worker URL and a separate 128 MiB Redis on loopback
+port 16379; an occupied port fails rather than reusing another instance. Both
+containers are removed on exit. No `.env` or existing database URL is used.
+
 Target SS-985 chạy PostgreSQL 15, không mạng/không publish port, không đọc DB URL hiện có:
 
 ```sh
