@@ -15,6 +15,13 @@ import type {
 } from '../domain/product.types';
 
 export abstract class ProductRepository {
+  abstract orderOptions(
+    context: OrcaDatabaseContext,
+  ): Promise<readonly { sku: string; name: string }[]>;
+  abstract resolveSkus(
+    context: OrcaDatabaseContext,
+    skus: readonly string[],
+  ): Promise<readonly { id: string; sku: string }[]>;
   abstract outstanding(
     context: OrcaDatabaseContext,
     id: string,

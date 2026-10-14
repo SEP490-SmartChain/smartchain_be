@@ -1827,6 +1827,11 @@ model FallbackChainItem {
 }
 
 model Order {
+  /// Explicit seller declaration at intake; null means legacy breakdown unknown.
+  discountAmount       Decimal? @map("discount_amount") @db.Decimal(20, 0)
+  goodsPaidAmount      Decimal? @map("goods_paid_amount") @db.Decimal(20, 0)
+  shippingChargeAmount Decimal? @map("shipping_charge_amount") @db.Decimal(20, 0)
+  shippingPaidAmount   Decimal? @map("shipping_paid_amount") @db.Decimal(20, 0)
   id                  String               @id @default(uuid()) @db.Uuid
   tenantId            String               @map("tenant_id") @db.Uuid
   externalOrderCode   String               @map("external_order_code")
@@ -1875,6 +1880,8 @@ model OrderItem {
   tenantId  String   @map("tenant_id") @db.Uuid
   orderId   String   @map("order_id") @db.Uuid
   productId String   @map("product_id") @db.Uuid
+  skuSnapshot String? @map("sku_snapshot")
+  productNameSnapshot String? @map("product_name_snapshot")
   qty       Int
   unitPrice Decimal  @map("unit_price") @db.Decimal(14, 2)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)

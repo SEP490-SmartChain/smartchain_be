@@ -75,6 +75,54 @@ export class PrismaProductRepository extends ProductRepository {
     super();
   }
 
+  override orderOptions(
+    context: OrcaDatabaseContext,
+  ): Promise<readonly { sku: string; name: string }[]> {
+    return this.db.withOrcaActor(context, async (tx) => {
+      const [actor] = await tx.$queryRaw<
+        { allowed: boolean }[]
+      >`SELECT public.orca_has_seller_role(ARRAY['SELLER_OWNER']::text[]) AS allowed`;
+      if (context.actorScope !== 'TENANT' || !actor?.allowed)
+        throw new ApplicationError({
+          category: 'AUTHORIZATION',
+          code: 'AUTH.FORBIDDEN',
+          message: 'Seller owner access is required.',
+          messageKey: 'common.forbidden',
+        });
+      return tx.product.findMany({
+        where: { tenantId: context.tenantId, deletedAt: null, isActive: true },
+        select: { sku: true, name: true },
+        orderBy: { sku: 'asc' },
+        take: 5000,
+      });
+    });
+  }
+
+  override resolveSkus(
+    context: OrcaDatabaseContext,
+    skus: readonly string[],
+  ): Promise<readonly { id: string; sku: string }[]> {
+    return this.db.withOrcaActor(context, async (tx) => {
+      const [actor] = await tx.$queryRaw<{ allowed: boolean }[]>`
+        SELECT public.orca_has_seller_role(ARRAY['SELLER_OWNER']::text[]) AS allowed`;
+      if (context.actorScope !== 'TENANT' || !actor?.allowed) {
+        throw new ApplicationError({
+          category: 'AUTHORIZATION',
+          code: 'AUTH.RESOURCE_NOT_FOUND',
+          message: 'The catalog is unavailable in this seller scope.',
+        });
+      }
+      return tx.product.findMany({
+        where: {
+          tenantId: context.tenantId,
+          sku: { in: [...skus] },
+          deletedAt: null,
+        },
+        select: { id: true, sku: true },
+      });
+    });
+  }
+
   override async outstanding(
     context: OrcaDatabaseContext,
     id: string,

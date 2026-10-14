@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -7,6 +7,7 @@ import {
   IsArray,
   IsIn,
   IsInt,
+  IsObject,
   IsString,
   IsUUID,
   Length,
@@ -14,6 +15,7 @@ import {
   Max,
   Min,
   ValidateNested,
+  ValidateIf,
 } from 'class-validator';
 
 import { i18nMessage } from '@smartchain/shared';
@@ -46,6 +48,12 @@ function Text(min: number, max: number): PropertyDecorator {
     Matches(/\S/, { message: i18nMessage('validation.pattern') })(target, key);
   };
 }
+export class OrderPaymentBreakdownDto {
+  @Vnd() discountAmount!: string;
+  @Vnd() goodsPaidAmount!: string;
+  @Vnd() shippingChargeAmount!: string;
+  @Vnd() shippingPaidAmount!: string;
+}
 export class IngestOrderItemDto {
   @ApiProperty({ format: 'uuid' })
   @IsUUID('4', { message: i18nMessage('validation.uuid') })
@@ -60,6 +68,16 @@ export class IngestOrderItemDto {
   @Vnd() unitPrice!: string;
 }
 export class IngestOrderDto implements OrderIntakeInput {
+  @ApiPropertyOptional({
+    type: OrderPaymentBreakdownDto,
+    description:
+      'Explicit seller-declared payment breakdown. COD and customerShippingFee must equal the calculated outstanding amounts. Omit only for legacy integrations.',
+  })
+  @ValidateIf((_object, value: unknown) => value !== undefined)
+  @IsObject({ message: i18nMessage('validation.object') })
+  @ValidateNested()
+  @Type(() => OrderPaymentBreakdownDto)
+  paymentBreakdown?: OrderPaymentBreakdownDto;
   @Text(1, 100) externalOrderCode!: string;
   @Text(1, 100) sourceChannel!: string;
   @Text(1, 150) recipientName!: string;

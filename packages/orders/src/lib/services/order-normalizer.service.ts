@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 
 import { PrismaService } from '@smartchain/db';
+import { OrderAddressDirectory } from '@smartchain/catalog';
 
 import {
   ORDER_NORMALIZE_JOB,
@@ -11,9 +12,15 @@ import {
 
 @Injectable()
 export class OrderNormalizerService {
-  constructor(private readonly db: PrismaService) {}
+  constructor(
+    private readonly db: PrismaService,
+    private readonly directory: OrderAddressDirectory,
+  ) {}
 
   async normalize(job: NormalizeOrderJob): Promise<void> {
+    // Dependency failures must retry the job, never mark a valid address FAILED.
+    // Fetch before acquiring the transaction/order lock.
+    const divisions = await this.directory.get();
     await this.db.withSystemJobContext(
       ORDER_NORMALIZE_JOB,
       'orders.update',
@@ -30,10 +37,6 @@ export class OrderNormalizerService {
           },
         });
         if (!order || order.status !== 'RECEIVED') return;
-        const divisions = await tx.adminDivision.findMany({
-          where: { code: { in: [order.toProvinceCode, order.toWardCode] } },
-          select: { code: true, parentCode: true, type: true },
-        });
         const province = divisions.find(
           (division) =>
             division.code === order.toProvinceCode &&

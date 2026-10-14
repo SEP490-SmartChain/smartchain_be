@@ -20,7 +20,7 @@ describe('OrdersService intake policy', () => {
     shippingFeePayer: 'SENDER',
     items: [{ productId: 'sku', qty: 1, unitPrice: '0' }],
   };
-  const orders = { accept: jest.fn() };
+  const orders = { accept: jest.fn(), findReplay: jest.fn() };
   const billing = { canAcceptOrder: jest.fn() };
   const service = new OrdersService(orders, billing);
   beforeEach(() => {
@@ -49,6 +49,32 @@ describe('OrdersService intake policy', () => {
     await expect(
       new BillingFacade().canAcceptOrder(principal.tenantId),
     ).resolves.toBe(true);
+  });
+  it('rejects excessive merchandise plus customer freight before persistence', async () => {
+    await expect(
+      service.ingest(principal, 'cod-limit', {
+        ...input,
+        codAmount: '999999999999',
+        customerShippingFee: '1',
+        shippingFeePayer: 'RECIPIENT',
+      }),
+    ).rejects.toMatchObject({ code: 'ORDERS.AMOUNT_OUT_OF_RANGE' });
+    expect(orders.accept).not.toHaveBeenCalled();
+    expect(billing.canAcceptOrder).not.toHaveBeenCalled();
+  });
+  it('accepts prepaid merchandise with customer freight without adding it to merchandise', async () => {
+    const prepaid = {
+      ...input,
+      codAmount: '0',
+      customerShippingFee: '30000',
+      shippingFeePayer: 'RECIPIENT' as const,
+    };
+    await service.ingest(principal, 'prepaid-freight', prepaid);
+    expect(orders.accept).toHaveBeenCalledWith(
+      principal,
+      'prepaid-freight',
+      prepaid,
+    );
   });
   it('hashes the semantic payload independently of object property order', () => {
     const reversed = Object.fromEntries(

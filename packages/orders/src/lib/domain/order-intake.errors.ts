@@ -2,7 +2,12 @@ import { ApplicationError } from '@smartchain/shared';
 
 export function orderIntakeError(
   code: string,
-  category: 'VALIDATION' | 'CONFLICT' | 'AUTHORIZATION' | 'BUSINESS_RULE',
+  category:
+    | 'VALIDATION'
+    | 'CONFLICT'
+    | 'AUTHORIZATION'
+    | 'BUSINESS_RULE'
+    | 'NOT_FOUND',
   message: string,
   details?: Readonly<Record<string, string>>,
 ): ApplicationError {
