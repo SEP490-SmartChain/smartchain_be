@@ -250,19 +250,6 @@ const AUDIT: readonly ControllerAudit[] = [
     methods: { get: RECEIVERS, propose: STAFF },
   },
   {
-    controller: BinRelocationController,
-    methods: { positions: RECEIVERS, bins: RECEIVERS, relocate: RECEIVERS },
-  },
-  {
-    controller: PutawayController,
-    methods: {
-      list: RECEIVERS,
-      staffOptions: MANAGER,
-      assign: RECEIVERS,
-      confirm: STAFF,
-    },
-  },
-  {
     controller: ReceiptReviewController,
     methods: { get: RECEIVERS, decide: MANAGER },
   },
