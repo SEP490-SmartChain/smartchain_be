@@ -55,6 +55,27 @@ describe('RedisProductSyncRateLimiter', () => {
     );
   });
 
+  it('converts positive integer environment values before calling Redis', async () => {
+    jest.mocked(redis.eval).mockResolvedValue([1, 10]);
+    const limiter = new RedisProductSyncRateLimiter(
+      new ConfigService({
+        CATALOG_SYNC_RATE_LIMIT_MAX: '30',
+        CATALOG_SYNC_RATE_LIMIT_WINDOW_SECONDS: '10',
+      }),
+      redis,
+    );
+
+    await limiter.consume('tenant-1');
+
+    expect(redis.eval).toHaveBeenCalledWith(
+      expect.any(String),
+      1,
+      'ratelimit:tenant-1:catalog-sync',
+      10,
+      30,
+    );
+  });
+
   it('returns the remaining window when the quota is exhausted', async () => {
     jest.mocked(redis.eval).mockResolvedValue([0, 17]);
     const limiter = new RedisProductSyncRateLimiter(

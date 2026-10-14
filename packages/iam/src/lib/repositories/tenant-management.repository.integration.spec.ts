@@ -398,9 +398,18 @@ describeIntegration(
       });
       const audit = { record: jest.fn().mockResolvedValue(undefined) };
 
-      await expect(
-        new TenantOutboxConsumerService(appDb, audit).processPendingEvents(10),
-      ).rejects.toThrow(/SYSTEM scope/);
+      // RLS hides the candidate rows on SELECT; PostgreSQL may return an empty
+      // UPDATE or evaluate the write guard and reject it. Neither may claim or audit.
+      const result = await new TenantOutboxConsumerService(appDb, audit)
+        .processPendingEvents(10)
+        .catch((error: unknown) => {
+          expect(error).toBeInstanceOf(Error);
+          if (error instanceof Error)
+            expect(error.message).toMatch(/SYSTEM scope/);
+          return null;
+        });
+      if (result !== null)
+        expect(result).toEqual({ processed: 0, succeeded: 0, failed: 0 });
 
       expect(audit.record).not.toHaveBeenCalled();
       await expect(

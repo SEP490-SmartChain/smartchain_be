@@ -308,6 +308,25 @@ export class PrismaInventoryFacade extends InventoryFacade {
           'INVALID_SOURCE',
           'Mapped reservation is required.',
         );
+      const [eligibility] = await client.$queryRaw<{ eligible: boolean }[]>(
+        Prisma.sql`SELECT (p.is_active AND p.deleted_at IS NULL AND w.status='ACTIVE' AND w.deleted_at IS NULL
+          AND b.is_active AND z.is_active AND z.zone_type='STORAGE' AND s.position_kind='LOT_BIN'
+          AND s.stock_state='SELLABLE' AND l.status IN ('SELLABLE','NEAR_EXPIRY')
+          AND (NOT p.track_expiry OR (l.expires_on IS NOT NULL
+            AND l.expires_on>((${this.clock.now()}::timestamptz AT TIME ZONE w.time_zone)::date)
+            AND l.expires_on>=(${this.clock.now()}::timestamptz AT TIME ZONE w.time_zone)::date+p.min_outbound_days))) AS eligible
+        FROM inventory_stocks s JOIN product_lots l ON l.id=s.lot_id AND l.tenant_id=s.tenant_id
+        JOIN products p ON p.id=s.product_id AND p.tenant_id=s.tenant_id
+        JOIN warehouses w ON w.id=s.warehouse_id JOIN bin_locations b ON b.id=s.bin_id
+        JOIN warehouse_zones z ON z.id=b.zone_id
+        WHERE s.id=${stockId}::uuid AND s.tenant_id=${command.tenantId}::uuid AND s.warehouse_id=${command.warehouseId}::uuid
+        FOR SHARE OF l,p`,
+      );
+      if (!eligibility?.eligible || reservation.reallocationRequiredAt)
+        throw inventoryError(
+          'LIVE_EXPIRY_BLOCK',
+          'The reserved lot is no longer eligible for outbound picking.',
+        );
       const changed = await client.inventoryStock.updateMany({
         where: {
           id: stockId,
@@ -484,6 +503,7 @@ export class PrismaInventoryFacade extends InventoryFacade {
     ]);
     if (!bins.length)
       throw inventoryError('INVALID_BIN', 'Source bin is unavailable.');
+    await client.$queryRaw`SELECT id FROM inventory_stocks WHERE id=${prior.stockId}::uuid AND tenant_id=${command.tenantId}::uuid AND warehouse_id=${command.warehouseId}::uuid FOR UPDATE`;
     await client.$queryRaw`SELECT id FROM inventory_reservations WHERE id=${command.reservationId}::uuid AND tenant_id=${command.tenantId}::uuid FOR UPDATE`;
     return client.inventoryReservation.findFirstOrThrow({
       where: {

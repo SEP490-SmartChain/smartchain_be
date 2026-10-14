@@ -29,6 +29,7 @@ export function isAllocatable(row: AllocationCandidate): boolean {
     row.availableQty > 0 &&
     (!row.trackExpiry ||
       (row.expiresOn !== null &&
+        Date.parse(row.expiresOn) > Date.parse(row.localDate) &&
         Date.parse(row.expiresOn) >=
           Date.parse(row.localDate) + row.minOutboundDays * 86_400_000))
   );
