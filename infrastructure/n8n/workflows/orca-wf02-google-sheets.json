@@ -1,0 +1,266 @@
+{
+  "id": "orcaWf02Sheets",
+  "name": "ORCA WF-02 Google Sheets order push",
+  "active": false,
+  "nodes": [
+    {
+      "id": "trigger",
+      "name": "New order row",
+      "type": "n8n-nodes-base.googleSheetsTrigger",
+      "typeVersion": 1,
+      "position": [0, 0],
+      "parameters": {
+        "pollTimes": { "item": [{ "mode": "everyMinute" }] },
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_TEST_SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": { "__rl": true, "value": "Orders", "mode": "name" },
+        "event": "rowAdded",
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsTriggerOAuth2Api": {
+          "id": "orca-order-sheets-trigger",
+          "name": "ORCA Order Sheets Trigger"
+        }
+      }
+    },
+    {
+      "id": "map",
+      "name": "Map eligible order rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [250, 0],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function mapOrderRow(row, storefront = false) {\n  const uuid =\n    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;\n  const ref = /^[A-Za-z0-9._-]{1,128}$/;\n  const money = /^(0|[1-9]\\d{0,11})$/;\n  if (\n    !row ||\n    typeof row !== 'object' ||\n    typeof row.rowId !== 'string' ||\n    !ref.test(row.rowId)\n  ) {\n    return {\n      valid: false,\n      writeback: false,\n      code: 'INVALID_ROW_REFERENCE',\n      rowId: '',\n    };\n  }\n  if (!storefront && (row.ready !== 'YES' || row.orcaOrderId)) return null;\n  const source = storefront ? row.order : row;\n  if (!source || typeof source !== 'object' || Array.isArray(source))\n    return {\n      valid: false,\n      writeback: true,\n      code: 'INVALID_MAPPING',\n      rowId: row.rowId,\n    };\n  const friendly = storefront && Object.hasOwn(source, 'provinceName');\n  const productKey = friendly ? 'sku' : 'productId';\n  const lengths = {\n    externalOrderCode: 100,\n    sourceChannel: 100,\n    recipientName: 150,\n    recipientPhone: 10,\n    recipientAddress: 500,\n    ...(friendly\n      ? { provinceName: 150, wardName: 150 }\n      : { toProvinceCode: 20, toWardCode: 20 }),\n    codAmount: 12,\n    declaredValue: 12,\n    customerShippingFee: 12,\n    shippingFeePayer: 9,\n  };\n  const payload = {};\n  let valid = true;\n  for (const [field, max] of Object.entries(lengths)) {\n    const value = source[field];\n    if (typeof value !== 'string' || !value.trim() || value.length > max)\n      valid = false;\n    else payload[field] = value;\n  }\n  let items;\n  try {\n    items = storefront ? source.items : JSON.parse(source.items);\n  } catch {\n    valid = false;\n  }\n  if (!Array.isArray(items) || items.length < 1 || items.length > 100)\n    valid = false;\n  else {\n    const ids = new Set();\n    items = items.map((item) => {\n      if (\n        !item ||\n        typeof item !== 'object' ||\n        Object.keys(item).some(\n          (key) => ![productKey, 'qty', 'unitPrice'].includes(key),\n        ) ||\n        typeof item[productKey] !== 'string' ||\n        (friendly\n          ? !item.sku.trim() || item.sku.length > 100\n          : !uuid.test(item.productId)) ||\n        ids.has(item[productKey]) ||\n        !Number.isInteger(item.qty) ||\n        item.qty < 1 ||\n        item.qty > 1000000 ||\n        typeof item.unitPrice !== 'string' ||\n        !money.test(item.unitPrice)\n      )\n        valid = false;\n      ids.add(item?.[productKey]);\n      return {\n        [productKey]: item?.[productKey],\n        qty: item?.qty,\n        unitPrice: item?.unitPrice,\n      };\n    });\n  }\n  if (\n    !/^0\\d{9}$/.test(payload.recipientPhone ?? '') ||\n    !['SENDER', 'RECIPIENT'].includes(payload.shippingFeePayer) ||\n    ['codAmount', 'declaredValue', 'customerShippingFee'].some(\n      (field) => !money.test(payload[field] ?? ''),\n    )\n  )\n    valid = false;\n  if (Object.hasOwn(source, 'paymentBreakdown')) {\n    let payment = source.paymentBreakdown;\n    if (!storefront && typeof payment === 'string') {\n      try {\n        payment = JSON.parse(payment);\n      } catch {\n        valid = false;\n      }\n    }\n    const fields = [\n      'discountAmount',\n      'goodsPaidAmount',\n      'shippingChargeAmount',\n      'shippingPaidAmount',\n    ];\n    if (\n      !payment ||\n      typeof payment !== 'object' ||\n      Array.isArray(payment) ||\n      Object.keys(payment).length !== 4 ||\n      fields.some(\n        (k) => typeof payment[k] !== 'string' || !money.test(payment[k]),\n      )\n    )\n      valid = false;\n    else\n      payload.paymentBreakdown = Object.fromEntries(\n        fields.map((k) => [k, payment[k]]),\n      );\n  }\n  const extras = Object.keys(source).filter(\n    (key) =>\n      !Object.hasOwn(lengths, key) &&\n      key !== 'items' &&\n      key !== 'paymentBreakdown',\n  );\n  if (storefront && extras.length) valid = false;\n  return valid\n    ? {\n        valid: true,\n        writeback: true,\n        rowId: row.rowId,\n        payload: { ...payload, items },\n        ...(friendly ? { entry: true } : {}),\n      }\n    : {\n        valid: false,\n        writeback: true,\n        rowId: row.rowId,\n        code: 'INVALID_MAPPING',\n      };\n}\nreturn $input.all().flatMap((item,index) => {const mapped=mapOrderRow(item.json); return mapped?.writeback ? [{json:mapped,pairedItem:{item:index}}] : [];});"
+      }
+    },
+    {
+      "id": "valid",
+      "name": "Valid mapping?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [500, 0],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "valid-condition",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "ingest",
+      "name": "Durably accept in ORCA",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [750, -100],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.orcaaxis.tech/api/v1/ingest/orders",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "X-Idempotency-Key", "value": "={{ $json.rowId }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "timeout": 5000,
+          "redirect": { "redirect": { "followRedirects": false } },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json",
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "orca-seller-order-key",
+          "name": "ORCA Seller Order API Key"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "result",
+      "name": "Record durable API result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1000, 0],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function sheetOrderResult(mapped, response) {\n  const body = response?.body ?? response;\n  const accepted =\n    body?.success === true &&\n    body.data?.status === 'RECEIVED' &&\n    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(\n      body.data?.orderId ?? '',\n    );\n  return {\n    rowId: mapped.rowId,\n    orcaOrderId: accepted ? body.data.orderId : '',\n    orcaStatus: accepted\n      ? 'RECEIVED'\n      : mapped.valid\n        ? 'RETRY_REQUIRED'\n        : 'REJECTED',\n    orcaError: accepted ? '' : (mapped.code ?? 'INGEST_NOT_CONFIRMED'),\n  };\n}\nreturn $input.all().map((item,index)=>({json:sheetOrderResult($('Map eligible order rows').itemMatching(index).json,item.json),pairedItem:{item:index}}));"
+      }
+    },
+    {
+      "id": "reject",
+      "name": "Record mapping rejection",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [750, 0],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function sheetOrderResult(mapped, response) {\n  const body = response?.body ?? response;\n  const accepted =\n    body?.success === true &&\n    body.data?.status === 'RECEIVED' &&\n    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(\n      body.data?.orderId ?? '',\n    );\n  return {\n    rowId: mapped.rowId,\n    orcaOrderId: accepted ? body.data.orderId : '',\n    orcaStatus: accepted\n      ? 'RECEIVED'\n      : mapped.valid\n        ? 'RETRY_REQUIRED'\n        : 'REJECTED',\n    orcaError: accepted ? '' : (mapped.code ?? 'INGEST_NOT_CONFIRMED'),\n  };\n}\nreturn $input.all().map((item,index)=>({json:sheetOrderResult(item.json,null),pairedItem:{item:index}}));"
+      }
+    },
+    {
+      "id": "writeback",
+      "name": "Write processing reference by rowId",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [1250, 0],
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_TEST_SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": { "__rl": true, "value": "Orders", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "rowId": "={{ $json.rowId }}",
+            "orcaOrderId": "={{ $json.orcaOrderId }}",
+            "orcaStatus": "={{ $json.orcaStatus }}",
+            "orcaError": "={{ $json.orcaError }}"
+          },
+          "matchingColumns": ["rowId"],
+          "schema": [
+            {
+              "id": "rowId",
+              "displayName": "rowId",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "orcaOrderId",
+              "displayName": "orcaOrderId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "orcaStatus",
+              "displayName": "orcaStatus",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "orcaError",
+              "displayName": "orcaError",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": { "cellFormat": "RAW" }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "orca-order-sheets",
+          "name": "ORCA Order Sheets"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    }
+  ],
+  "connections": {
+    "New order row": {
+      "main": [
+        [{ "node": "Map eligible order rows", "type": "main", "index": 0 }]
+      ]
+    },
+    "Map eligible order rows": {
+      "main": [[{ "node": "Valid mapping?", "type": "main", "index": 0 }]]
+    },
+    "Valid mapping?": {
+      "main": [
+        [{ "node": "Durably accept in ORCA", "type": "main", "index": 0 }],
+        [{ "node": "Record mapping rejection", "type": "main", "index": 0 }]
+      ]
+    },
+    "Durably accept in ORCA": {
+      "main": [
+        [{ "node": "Record durable API result", "type": "main", "index": 0 }]
+      ]
+    },
+    "Record durable API result": {
+      "main": [
+        [
+          {
+            "node": "Write processing reference by rowId",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record mapping rejection": {
+      "main": [
+        [
+          {
+            "node": "Write processing reference by rowId",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "executionTimeout": 120
+  },
+  "pinData": {},
+  "tags": []
+}
