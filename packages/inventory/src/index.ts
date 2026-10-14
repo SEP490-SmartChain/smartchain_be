@@ -37,6 +37,14 @@ export {
   ReceiptStockQueryDto,
 } from './lib/dto/receipt-stock.dto';
 export { ReceiptStockService } from './lib/services/receipt-stock.service';
+export * from './lib/expiry-worker.module';
+export * from './lib/services/expiry-scan.service';
+export * from './lib/dto/expiry-query.dto';
+export * from './lib/services/inventory-expiry.service';
+export * from './lib/dto/inventory-notification-setting.dto';
+export * from './lib/services/inventory-notification-settings.service';
+export * from './lib/dto/inventory-digest-delivery.dto';
+export * from './lib/services/inventory-digest-delivery.service';
 
 export { PutawayConfirmationService } from './lib/services/putaway-confirmation.service';
 export {

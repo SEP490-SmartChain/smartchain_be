@@ -47,6 +47,16 @@ describe('SS-1306 eligibility and FEFO/FIFO', () => {
     ).toBe(true);
   });
 
+  it('never allocates a lot expiring today when the configured minimum is zero', () => {
+    expect(
+      isAllocatable({
+        ...base,
+        expiresOn: base.localDate,
+        minOutboundDays: 0,
+      }),
+    ).toBe(false);
+  });
+
   it('accepts exactly 50% inbound shelf life, quarantines below it, and supports entered expiry', () => {
     const input = {
       expiresOn: new Date(date(50)),

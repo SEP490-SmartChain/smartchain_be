@@ -42,7 +42,13 @@ import { ReceiptInspectionController } from './inbound/receipt-inspection.contro
 import { ReceiptReviewController } from './inbound/receipt-review.controller';
 import { ReceiptStockController } from './inbound/receipt-stock.controller';
 import { WarehouseAsnsController } from './inbound/warehouse-asns.controller';
+import { InventoryDigestDeliveryController } from './inventory/inventory-digest-delivery.controller';
 import { InventoryDetailController } from './inventory/inventory-detail.controller';
+import { InventoryExpiryController } from './inventory/inventory-expiry.controller';
+import {
+  InventoryNotificationSettingsController,
+  WarehouseInventoryNotificationSettingsController,
+} from './inventory/inventory-notification-settings.controller';
 import { InventoryReservationsController } from './inventory/inventory-reservations.controller';
 import { InventoryStocksController } from './inventory/inventory-stocks.controller';
 import { OrderIngestController } from './orders/order-ingest.controller';
@@ -77,6 +83,10 @@ const FINANCIAL: readonly OrcaRole[] = [
 ];
 const CONTRACT_WRITERS: readonly OrcaRole[] = ['SELLER_OWNER', 'ORCA_ADMIN'];
 const RECEIVERS: readonly OrcaRole[] = ['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'];
+const STOCK_NOTIFICATION_MANAGERS: readonly OrcaRole[] = [
+  'SELLER_OWNER',
+  'OPS_DISPATCHER',
+];
 const DIRECTORY: readonly OrcaRole[] = [
   'ORCA_ADMIN',
   'OPS_DISPATCHER',
@@ -261,6 +271,23 @@ const AUDIT: readonly ControllerAudit[] = [
     methods: { get: RECEIVERS, post: STAFF },
   },
   {
+    controller: PutawayController,
+    methods: {
+      list: RECEIVERS,
+      staffOptions: MANAGER,
+      assign: RECEIVERS,
+      confirm: STAFF,
+    },
+  },
+  {
+    controller: BinRelocationController,
+    methods: {
+      positions: RECEIVERS,
+      bins: RECEIVERS,
+      relocate: RECEIVERS,
+    },
+  },
+  {
     controller: InventoryDetailController,
     methods: {
       positions: [
@@ -284,6 +311,41 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: InventoryStocksController,
     methods: { list: SELLERS, summary: SELLERS },
+  },
+  {
+    controller: InventoryExpiryController,
+    methods: {
+      list: [
+        'SELLER_OWNER',
+        'SELLER_STAFF',
+        'OPS_DISPATCHER',
+        'WAREHOUSE_MANAGER',
+      ],
+    },
+  },
+  {
+    controller: InventoryNotificationSettingsController,
+    methods: {
+      get: STOCK_NOTIFICATION_MANAGERS,
+      create: STOCK_NOTIFICATION_MANAGERS,
+      update: STOCK_NOTIFICATION_MANAGERS,
+    },
+  },
+  {
+    controller: WarehouseInventoryNotificationSettingsController,
+    methods: {
+      get: STOCK_NOTIFICATION_MANAGERS,
+      create: STOCK_NOTIFICATION_MANAGERS,
+      update: STOCK_NOTIFICATION_MANAGERS,
+    },
+  },
+  {
+    controller: InventoryDigestDeliveryController,
+    methods: {
+      pending: STOCK_NOTIFICATION_MANAGERS,
+      claim: STOCK_NOTIFICATION_MANAGERS,
+      outcome: STOCK_NOTIFICATION_MANAGERS,
+    },
   },
   {
     controller: PlatformCarrierAccountsController,

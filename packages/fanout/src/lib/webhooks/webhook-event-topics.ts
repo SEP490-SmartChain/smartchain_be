@@ -8,6 +8,8 @@ export const WEBHOOK_EVENT_TOPICS = [
   'recon.completed',
   'carrier.status_update',
   'inventory.low_stock',
+  'stock.low',
+  'lot.near_expiry',
   'shipment.status_changed',
   'shipment.returned',
 ] as const;
