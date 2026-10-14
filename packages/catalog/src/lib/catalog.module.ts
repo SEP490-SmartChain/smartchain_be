@@ -20,6 +20,7 @@ import { CarrierManagementService } from './services/carrier-management.service'
 import { CarrierPingService } from './services/carrier-ping.service';
 import { CatalogService } from './services/catalog.service';
 import { WarehouseModule } from './warehouse.module';
+import { OrderLocationsService } from './services/order-locations.service';
 
 /**
  * CatalogModule — public API của package `@smartchain/catalog`.
@@ -37,6 +38,7 @@ import { WarehouseModule } from './warehouse.module';
       provide: RoutingTargetDirectory,
       useExisting: CatalogRoutingTargetDirectory,
     },
+    OrderLocationsService,
     CarrierManagementRepository,
     CarrierManagementService,
     CatalogClock,
@@ -59,6 +61,7 @@ import { WarehouseModule } from './warehouse.module';
   exports: [
     RoutingTargetDirectory,
     CatalogService,
+    OrderLocationsService,
     CarrierManagementService,
     CarrierAccountService,
     CarrierPingService,

@@ -89,13 +89,21 @@
     "idempotency_conflict": "Mã tạo policy đã dùng cho yêu cầu khác. Hãy bắt đầu thao tác mới."
   },
   "orders": {
+    "INVALID_WORKBOOK": "Dùng file mẫu Orders hợp lệ, tối đa 100 dòng và 1 MiB.",
+    "INVALID_CELL": "Dùng ô văn bản; không hỗ trợ công thức, ô số hoặc liên kết.",
+    "EMPTY_WORKBOOK": "File chưa có dòng đơn hàng.",
+    "INVALID_DATE_RANGE": "Ngày bắt đầu phải trước ngày kết thúc.",
+    "INVALID_CURSOR": "Tải lại danh sách đơn trước khi tiếp tục.",
+    "NOT_FOUND": "Không tìm thấy đơn trong tài khoản seller của bạn.",
     "INVALID_IDEMPOTENCY_KEY": "Gửi X-Idempotency-Key gồm 1–128 ký tự ASCII có thể in.",
     "IDEMPOTENCY_CONFLICT": "Idempotency key này đã được dùng với nội dung khác.",
     "DUPLICATE_EXTERNAL_CODE": "Mã đơn hàng bên ngoài này đã tồn tại.",
     "INVALID_PRODUCT": "Một hoặc nhiều sản phẩm không khả dụng trong danh mục của bạn.",
     "AMOUNT_OUT_OF_RANGE": "Tổng tiền đơn hàng vượt giới hạn VND được hỗ trợ.",
     "SELLER_NOT_ACTIVE": "Kích hoạt dịch vụ seller trước khi gửi đơn hàng.",
-    "PAYMENT_REQUIRED": "Cần thanh toán trước khi tiếp nhận đơn hàng mới."
+    "PAYMENT_REQUIRED": "Cần thanh toán trước khi tiếp nhận đơn hàng mới.",
+    "INVALID_ADDRESS": "Chọn đúng tỉnh/thành phố và phường/xã thuộc tỉnh đó.",
+    "INVALID_PAYMENT_BREAKDOWN": "Kiểm tra các khoản tiền: giảm giá không vượt tổng tiền hàng; tiền đã trả không vượt tiền hàng sau giảm hoặc phí giao hàng; tổng tiền phải nằm trong giới hạn hỗ trợ."
   },
   "common": {
     "payloadTooLarge": "Dữ liệu gửi lên vượt quá kích thước cho phép.",

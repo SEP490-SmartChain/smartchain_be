@@ -10,6 +10,7 @@ export * from './lib/dto/carrier-query.dto';
 export * from './lib/dto/carrier-response.dto';
 export * from './lib/services/carrier-management.service';
 export * from './lib/services/catalog.service';
+export * from './lib/services/order-locations.service';
 export * from './lib/services/carrier-ping.service';
 export {
   carrierAlreadyConfigured,
@@ -31,6 +32,7 @@ export * from './lib/dto/warehouse.dto';
 export * from './lib/dto/warehouse-calendar.dto';
 export * from './lib/dto/product-list-query.dto';
 export * from './lib/domain/product.types';
+export { PRODUCT_SKU_MAX_LENGTH } from './lib/domain/product-limits';
 export * from './lib/domain/product.errors';
 export * from './lib/dto/update-product.dto';
 export * from './lib/dto/sync-products.dto';

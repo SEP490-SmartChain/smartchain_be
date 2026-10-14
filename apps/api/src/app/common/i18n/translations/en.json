@@ -89,13 +89,21 @@
     "idempotency_conflict": "This creation key belongs to a different request. Start a new operation."
   },
   "orders": {
+    "INVALID_WORKBOOK": "Upload a valid Orders template with at most 100 rows and 1 MiB.",
+    "INVALID_CELL": "Use text cells; formulas, numbers and links are not supported.",
+    "EMPTY_WORKBOOK": "The workbook contains no order rows.",
+    "INVALID_DATE_RANGE": "The start date must precede the end date.",
+    "INVALID_CURSOR": "Reload the order list before continuing.",
+    "NOT_FOUND": "The order was not found in your seller account.",
     "INVALID_IDEMPOTENCY_KEY": "Provide X-Idempotency-Key using 1–128 printable ASCII characters.",
     "IDEMPOTENCY_CONFLICT": "This idempotency key was used with another payload.",
     "DUPLICATE_EXTERNAL_CODE": "This external order code already exists.",
     "INVALID_PRODUCT": "One or more products are unavailable in your catalog.",
     "AMOUNT_OUT_OF_RANGE": "The order total exceeds the supported VND range.",
     "SELLER_NOT_ACTIVE": "Activate your seller service before submitting orders.",
-    "PAYMENT_REQUIRED": "Payment is required before accepting new orders."
+    "PAYMENT_REQUIRED": "Payment is required before accepting new orders.",
+    "INVALID_ADDRESS": "Choose the correct province and a ward within it.",
+    "INVALID_PAYMENT_BREAKDOWN": "Check amounts: discount cannot exceed merchandise; payments cannot exceed net merchandise or shipping; totals must stay within the supported range."
   },
   "common": {
     "payloadTooLarge": "The request body exceeds the allowed size.",

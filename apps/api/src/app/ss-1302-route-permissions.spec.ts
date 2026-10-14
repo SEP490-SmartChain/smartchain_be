@@ -34,6 +34,8 @@ import { PlatformStaffController } from './iam/platform-staff.controller';
 import { StaffAccountsController } from './iam/staff-accounts.controller';
 import { WorkspaceSettingsController } from './iam/workspace-settings.controller';
 import { AsnController } from './inbound/asn.controller';
+import { BinRelocationController } from './inbound/bin-relocation.controller';
+import { PutawayController } from './inbound/putaway.controller';
 import { ReceiptDiscrepancyController } from './inbound/receipt-discrepancy.controller';
 import { ReceiptEvidenceController } from './inbound/receipt-evidence.controller';
 import { ReceiptInspectionController } from './inbound/receipt-inspection.controller';
@@ -44,6 +46,7 @@ import { InventoryDetailController } from './inventory/inventory-detail.controll
 import { InventoryReservationsController } from './inventory/inventory-reservations.controller';
 import { InventoryStocksController } from './inventory/inventory-stocks.controller';
 import { OrderIngestController } from './orders/order-ingest.controller';
+import { SellerOrdersController } from './orders/seller-orders.controller';
 import { PlatformCarrierAccountsController } from './platform/platform-carrier-accounts.controller';
 import { PlatformCarriersController } from './platform/platform-carriers.controller';
 import { PlatformDashboardController } from './platform/platform-dashboard.controller';
@@ -175,7 +178,23 @@ const AUDIT: readonly ControllerAudit[] = [
     },
   },
   { controller: ProductSyncController, methods: { sync: 'api-key' } },
-  { controller: OrderIngestController, methods: { ingest: 'api-key' } },
+  {
+    controller: OrderIngestController,
+    methods: { ingest: 'api-key', entryOrder: 'api-key', options: 'api-key' },
+  },
+  {
+    controller: SellerOrdersController,
+    methods: {
+      list: SELLERS,
+      detail: SELLERS,
+      create: OWNER,
+      template: OWNER,
+      sheetTemplate: OWNER,
+      locations: OWNER,
+      preview: OWNER,
+      import: OWNER,
+    },
+  },
   {
     controller: ApiKeysController,
     methods: { issue: OWNER, list: OWNER, revoke: OWNER },
@@ -244,6 +263,21 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: ReceiptStockController,
     methods: { get: RECEIVERS, post: STAFF },
+  },
+  {
+    // UC-42/43: assigned Manager plans/assigns; assigned Staff confirms scans.
+    controller: PutawayController,
+    methods: {
+      list: RECEIVERS,
+      staffOptions: MANAGER,
+      assign: RECEIVERS,
+      confirm: STAFF,
+    },
+  },
+  {
+    // UC-44: relocation stays within the live assigned warehouse scope.
+    controller: BinRelocationController,
+    methods: { positions: RECEIVERS, bins: RECEIVERS, relocate: RECEIVERS },
   },
   {
     controller: InventoryDetailController,

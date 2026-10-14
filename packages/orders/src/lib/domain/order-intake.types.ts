@@ -8,7 +8,25 @@ export interface OrderChannelPrincipal {
   readonly apiKeyId: string;
 }
 
+export interface OrderSellerPrincipal {
+  readonly actorScope: 'TENANT';
+  readonly tenantId: string;
+  readonly sellerUserId: string;
+  readonly action: 'orders.create';
+}
+
+export type OrderIntakePrincipal = OrderChannelPrincipal | OrderSellerPrincipal;
+
+/** Seller-declared payment snapshot at intake, not a verified bank receipt. */
+export interface OrderPaymentBreakdown {
+  readonly discountAmount: string;
+  readonly goodsPaidAmount: string;
+  readonly shippingChargeAmount: string;
+  readonly shippingPaidAmount: string;
+}
+
 export interface OrderIntakeInput {
+  readonly paymentBreakdown?: OrderPaymentBreakdown;
   readonly externalOrderCode: string;
   readonly sourceChannel: string;
   readonly recipientName: string;
@@ -28,6 +46,7 @@ export interface OrderIntakeInput {
 }
 
 export interface OrderAccepted {
+  readonly replayed?: boolean;
   readonly orderId: string;
   readonly status: 'RECEIVED';
 }

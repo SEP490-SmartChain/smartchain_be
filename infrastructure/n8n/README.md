@@ -1,4 +1,4 @@
-# ORCA n8n Sprint 3 setup
+# ORCA n8n setup
 
 n8n là integration edge: chỉ gọi public APIs hoặc nhận signed outbound events qua contract của P5.
 Container không nhận DATABASE_URL, WORKER_DATABASE_URL hoặc credential PostgreSQL của ORCA;
@@ -30,10 +30,51 @@ URL mặc định `https://api.orcaaxis.tech` theo môi trường n8n đã deplo
 sau import, chạy bằng nút Execute workflow; không có webhook public chưa xác thực hoặc lịch tự chạy.
 Nếu JWT hết hạn, login lại và cập nhật credential. Smoke read có thể retry vì không thay đổi nghiệp vụ.
 
-Sprint 3 chưa bật Sheets intake/channel sync/weekly report; triển khai theo endpoint/event/schema
+Sprint 3 chưa bật Sheets intake/channel sync/weekly report; Sprint 4 bổ sung order intake bên dưới. Các integration khác triển khai theo endpoint/event/schema
 được owner P4/P5/P1 chốt. Khi nhận event phải verify chữ ký và replay window theo contract thực tế,
 dedup bằng event id, chỉ ACK sau khi đã nhận bền vững; retry edge không được đổi stock/finance.
 Không thêm workflow nhận event unsigned để giả lập đã có integration hoàn chỉnh.
+
+## Sprint 4 WF-01 / WF-02
+
+### Luồng mặc định cho seller (UX 09/10/2026)
+
+Import orca-wf01-storefront.json và orca-wf02-seller-sheet.json. WF-01 tự chọn /entry khi input dùng SKU/tên địa chỉ. Seller Sheet gọi /entry bằng cùng API key orders:write; không có kết nối privileged DB.
+
+Tải mẫu Google Sheets mới trong màn hình Nhập Excel của ORCA. Mở workbook bằng Google Sheets, giữ tab Orders, mã đơn đã tạo sẵn và số điện thoại ở Plain text. Mỗi dòng tối đa 3 sản phẩm; dùng cột Sản phẩm, Số lượng, Đơn giá (VND), rồi các nhóm 2/3. Điền Người nhận, Địa chỉ, Tỉnh/Thành phố, Phường/Xã, Tiền hàng còn phải thu (VND), Phí ship còn phải thu khách (VND), Người trả phí. Tiền hàng trống tự cộng sản phẩm; nhập 0 nếu đã thanh toán tiền hàng. Chuyển Gửi đơn từ Không sang Có khi đầy đủ. API tự giải mã SKU/tên địa chỉ trong phạm vi seller.
+
+Bind Google Sheets Trigger OAuth2 vào trigger và Google Sheets OAuth2 vào update; thay spreadsheet ID ở cả hai, cùng seller key với nguồn dữ liệu. Update chỉ match Mã đơn duy nhất và ghi Tham chiếu ORCA, Trạng thái ORCA, Thông báo với RAW. Ẩn cột Tham chiếu ORCA; không sửa mã hoặc cột kết quả. Trigger anyUpdate chỉ theo dõi Gửi đơn, output new. Sửa hoặc retry bằng Không → Có, giữ nguyên mã đơn. Bảng đã nhận tham chiếu được bỏ qua.
+
+Các dòng dưới đây mô tả workflow kỹ thuật cũ orca-wf02-google-sheets.json để tương thích với tích hợp trước; không dùng mẫu JSON đó làm hướng dẫn nhập liệu cho seller mới.
+
+Exports mới, inactive và không chứa credential thật:
+
+- `orca-wf01-storefront.json`: authenticated webhook → validate/map order → public ingest → trả kết quả API thực tế. Path `orca/mockchannel/orders`. Storefront dùng `/webhook/orca/mockchannel/orders` sau activate; khi editor đang listen test event dùng `/webhook-test/...`.
+- `orca-wf02-google-sheets.json`: poll mỗi phút cho row mới → validate/map → ingest → update processing reference theo `rowId`.
+
+Tạo và bind trên instance n8n của môi trường demo:
+
+1. **HTTP Header Auth**, tên `ORCA Seller Order API Key`, header `X-Api-Key`, value là key `orders:write` của seller đang ACTIVE. Cả hai HTTP ingest nodes dùng credential này. Local Compose API URL: `http://api:3000/api/v1/ingest/orders`; host Windows API: `http://host.docker.internal:3000/api/v1/ingest/orders`.
+2. **HTTP Header Auth**, tên `ORCA Mockchannel Header`, header `X-Mockchannel-Token`, value random 16+ ký tự, trùng server mockchannel. Bind vào webhook WF-01.
+3. Google Sheets **Trigger OAuth2** và **Google Sheets OAuth2** credentials, có quyền trên cùng spreadsheet thử nghiệm. Bind trigger và update node WF-02. Thay `REPLACE_WITH_TEST_SPREADSHEET_ID` ở cả hai nodes; tab tên `Orders`.
+4. Headers gồm 13 cột XLSX trong `docs/SPRINT4_ORDER_INTAKE_HANDOFF.md`, cộng `ready`, `orcaOrderId`, `orcaStatus`, `orcaError`. Định dạng input là Plain text trước khi nhập, đặc biệt điện thoại/mã vùng/tiền. `items` là text JSON, qty bên trong JSON là số nguyên. `ready` đúng `YES`, `orcaOrderId` trống. `rowId` duy nhất và không đổi qua retries.
+5. Refresh column schema nếu editor yêu cầu; Update Row chỉ map `rowId`, `orcaOrderId`, `orcaStatus`, `orcaError`, match `rowId`, format RAW. Không append/ghi đè input.
+6. Execute trên dữ liệu synthetic thuộc seller thử nghiệm rồi activate. Row Added xử lý row mới; rows phải đầy đủ và ready ngay khi thêm. Row edit không kích hoạt lại trigger này.
+
+Chỉ API 202 với `RECEIVED` và UUID thật mới ghi `orcaOrderId`. Mapping lỗi ghi `REJECTED`; timeout/5xx/response bất thường ghi `RETRY_REQUIRED`, không giả reference. Transport retry tối đa 3 lần với cùng key; 4xx/5xx được map thành lỗi.
+
+Nếu Sheets update thất bại sau core acceptance, retry failed execution với nguyên input/rowId; core trả reference cũ. Rows bị reject hoặc `RETRY_REQUIRED` phải execute lại mapping/ingest với input đã sửa bằng editor hoặc retry execution thích hợp. Row Added không tự bắt row edit. Không đổi reference khi kết quả nhận đơn chưa rõ; một order mới dùng rowId mới.
+
+Workflow settings không lưu success/error/manual execution payload. Credential ở credential store n8n; Code nodes không log PII. Import exports không chứng minh Google OAuth/writeback đã chạy.
+
+Regenerate và kiểm tra:
+
+```bash
+node infrastructure/n8n/build-order-workflows.mjs
+node --test infrastructure/n8n/order-workflows.test.mjs
+```
+
+Generator dùng mapping functions chung với tests và Prettier cho output ổn định. Workflows chỉ gọi public APIs, không nhận DB credential; core không phụ thuộc n8n. Storefront setup ở `../mockchannel/README.md`.
 
 ## Import validation và outage
 
@@ -59,3 +100,13 @@ acceptance toàn bộ NFR-15.
 Nguồn runtime: [n8n import/export](https://docs.n8n.io/workflows/export-import/),
 [HTTP credentials](https://docs.n8n.io/integrations/builtin/credentials/httprequest/),
 [Docker setup](https://docs.n8n.io/hosting/installation/docker/).
+
+### Payment update — 09/10/2026
+
+Current ORCA intake contract separates outstanding goods COD from outstanding buyer shipping. The recipient collection total is their sum when the buyer pays shipping; seller-paid shipping must have zero customer fee. This is not the carrier tariff charged to the seller. New seller templates auto-total goods when the COD cell is blank (Google may omit blank cells altogether); explicit 0 means goods already paid. Old named COD headers are accepted; for older Google sheets, enter 0 explicitly for prepaid orders because omitted empty cells do not identify a template version. The legacy technical workflow mapping remains unchanged.
+
+The storefront offers COD, prepaid goods and partial payment; buyer shipping is conditional. Full allocation/carrier booking/reconciliation is not implemented by the intake feature. Re-import regenerated workflow exports before running updated mappings; importing JSON alone does not verify live OAuth or writeback.
+
+## Payment breakdown — mẫu seller v2
+
+Mẫu mới có bốn cột Giảm giá đơn, Tiền hàng khách đã trả, Phí giao hàng thu khách, Phí giao hàng khách đã trả (VND), cùng marker ẩn `_orca_payment_version=2`. Bỏ trống khoản tiền = 0; ORCA tự tính số còn thu. Khoản đã trả là khai báo seller, chưa phải chứng từ ngân hàng. Workflow nhận object `paymentBreakdown` với đủ bốn decimal string, không loại bỏ snapshot ở mapper storefront. Mẫu seller mới phải đi cùng workflow mới; chạy `node infrastructure/n8n/build-order-workflows.mjs` và import lại JSON khi triển khai. Dòng legacy không có marker vẫn dùng nghĩa COD/phí còn thu cũ; không được tự suy ra đặt cọc. [Quy tắc và kiểm thử](../../docs/SPRINT4_PAYMENT_BREAKDOWN_REVIEW.md).
