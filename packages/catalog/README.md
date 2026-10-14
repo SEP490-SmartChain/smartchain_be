@@ -40,7 +40,8 @@ giới hạn 1–50, filter warehouse/carrier/environment và HTTP envelope chun
 - PATCH không đổi warehouse/carrier/environment; chỉ sửa pickup mapping không yêu cầu ping lại.
   Revoke giữ account để bảo toàn FK/lịch sử; sau revoke có thể tạo account mới.
 - GHN: token 4–500, shopId 1–50 ký tự chữ/số/underscore/hyphen; pickupMapping.shop_id phải khớp.
-  GHTK cần pick_name, pick_tel, pick_address, pick_province, pick_district, pick_ward.
+  GHTK mới dùng pickupMapping.pick_address_id; kiểm tra ID trong danh sách điểm lấy hàng của token trước khi lưu.
+  Mapping địa chỉ cũ vẫn được hỗ trợ. Booking dùng ID đã lưu, không bắt nhập lại địa chỉ.
 - URL theo registry/resolver SANDBOX/PRODUCTION. Encryption key không có fallback;
   API production bắt buộc CREDENTIAL_ENCRYPTION_KEY và CREDENTIAL_ENCRYPTION_KEY_VERSION.
 - Response chỉ trả projection an toàn/maskedPreview. Create/update/test/revoke ghi structured
