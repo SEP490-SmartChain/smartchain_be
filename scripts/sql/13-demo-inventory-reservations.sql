@@ -68,7 +68,7 @@ BEGIN
   )
   VALUES (
     demo_warehouse_id, demo_tenant_id, 'DEMO-RSV-HN', 'Demo Reservation Hub',
-    '1 Demo Street, Ha Noi', '01', '001', '00001', 21.0285, 105.8542, 500, now(), now()
+    '1 Demo Street, Ha Noi', '01', NULL, '00004', 21.0285, 105.8542, 500, now(), now()
   );
 
   INSERT INTO public.products (
@@ -96,10 +96,10 @@ BEGIN
   )
   VALUES
     (order_1001_id, demo_tenant_id, 'DEMO-RSV-1001', 'API', 'Nguyen Van A', '0900000001',
-     '2 Demo Street, Ha Noi', '01', '001', '00001', 750000, 0, 750000,
+     '2 Demo Street, Ha Noi', '01', NULL, '00004', 750000, 0, 750000,
      'SENDER'::"ShippingFeePayer", 0, 'ALLOCATED'::"OrderStatus", now(), now()),
     (order_1002_id, demo_tenant_id, 'DEMO-RSV-1002', 'API', 'Tran Thi B', '0900000002',
-     '3 Demo Street, Ha Noi', '01', '001', '00001', 150000, 0, 150000,
+     '3 Demo Street, Ha Noi', '01', NULL, '00004', 150000, 0, 150000,
      'SENDER'::"ShippingFeePayer", 0, 'ALLOCATED'::"OrderStatus", now(), now());
 
   INSERT INTO public.fulfillment_orders (

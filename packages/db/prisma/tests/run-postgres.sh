@@ -48,4 +48,8 @@ if [ -f "$repo/packages/db/prisma/tests/orca-invariants.sql" ]; then
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/platform-staff-assignment.sql" >/tmp/orca-staff.log 2>&1 || { cat /tmp/orca-staff.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-staff.log
   sh "$repo/packages/db/prisma/tests/concurrency.sh"
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/sprint4-tariffs.sql" >/tmp/orca-sprint4.log 2>&1 || { cat /tmp/orca-sprint4.log; exit 1; }
+  sed -n '/NOTICE:  PASS:/p' /tmp/orca-sprint4.log
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/sprint5-dispatch.sql" >/tmp/orca-sprint5.log 2>&1 || { cat /tmp/orca-sprint5.log; exit 1; }
+  sed -n '/NOTICE:  PASS:/p' /tmp/orca-sprint5.log
 fi
