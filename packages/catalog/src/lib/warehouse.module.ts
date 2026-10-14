@@ -8,6 +8,7 @@ import { WarehouseLayoutRepository } from './repositories/warehouse-layout.repos
 import { WarehouseRepository } from './repositories/warehouse.repository';
 import { WarehouseLayoutService } from './services/warehouse-layout.service';
 import { WarehouseService } from './services/warehouse.service';
+import { AdminDivisionService } from './services/admin-division.service';
 
 /** SS-1059: platform warehouse ownership has a dedicated Nest module. */
 @Module({
@@ -15,12 +16,13 @@ import { WarehouseService } from './services/warehouse.service';
   providers: [
     WarehouseService,
     WarehouseLayoutService,
+    AdminDivisionService,
     { provide: WarehouseRepository, useClass: PrismaWarehouseRepository },
     {
       provide: WarehouseLayoutRepository,
       useClass: PrismaWarehouseLayoutRepository,
     },
   ],
-  exports: [WarehouseService, WarehouseLayoutService],
+  exports: [WarehouseService, WarehouseLayoutService, AdminDivisionService],
 })
 export class WarehouseModule {}

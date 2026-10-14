@@ -13,5 +13,14 @@ export default defineConfig({
   tsconfig: join(here, 'tsconfig.app.json'),
   sourcemap: true,
   clean: true,
+  deps: {
+    neverBundle: [
+      '@nestjs/swagger',
+      'class-validator',
+      'class-transformer',
+      'axios',
+      'ioredis',
+    ],
+  },
   dts: false,
 });

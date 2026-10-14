@@ -162,7 +162,6 @@ integration('Shipping constraints / PACKED fixture', () => {
     const account = await accounts.create(context, {
       warehouseId,
       carrierId,
-      environment: 'SANDBOX',
       credentials,
       pickupMapping: { shop_id: '12345' },
     });
@@ -170,7 +169,6 @@ integration('Shipping constraints / PACKED fixture', () => {
       await accounts.create(context, {
         warehouseId: otherWarehouseId,
         carrierId,
-        environment: 'SANDBOX',
         credentials,
         pickupMapping: { shop_id: '12345' },
       })

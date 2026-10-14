@@ -6,5 +6,9 @@
     "noEmit": true,
     "ignoreDeprecations": "6.0"
   },
-  "include": ["seed-packed-order-fixture.ts", "replay-pending-webhooks.ts"]
+  "include": [
+    "seed-packed-order-fixture.ts",
+    "replay-pending-webhooks.ts",
+    "seed-admin-divisions.ts"
+  ]
 }

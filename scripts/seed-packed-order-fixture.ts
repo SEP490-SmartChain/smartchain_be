@@ -188,7 +188,7 @@ export async function seedPackedFixture(
               recipientPhone: '0000000000',
               recipientAddress: 'Synthetic Address',
               toProvinceCode: '01',
-              toWardCode: '001',
+              toWardCode: '00004',
               declaredValue: count * 10001,
               codAmount: 101,
               totalAmount: count * 10001,

@@ -26,6 +26,11 @@ BEGIN
 END
 $$;
 GRANT USAGE ON SCHEMA public TO app_user;
+DO $$ BEGIN
+ IF to_regprocedure('public.orca_dispatch_health_directory()') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION orca_dispatch_health_directory() TO app_user;
+ END IF;
+END $$;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_user;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_user;
 

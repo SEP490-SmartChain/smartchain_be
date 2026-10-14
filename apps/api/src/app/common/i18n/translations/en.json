@@ -199,6 +199,19 @@
     "invalidStatusTransition": "Cannot transition tenant to the requested status.",
     "carrierNotFound": "Carrier was not found."
   },
+  "carrierCatalog": {
+    "carrierCodeDuplicate": "A carrier with this code already exists.",
+    "staleUpdate": "The record was changed by someone else. Reload and try again.",
+    "serviceNotFound": "Carrier service was not found.",
+    "serviceCodeDuplicate": "This carrier already has a service with this code.",
+    "serviceInUse": "The volumetric divisor cannot change while rate cards use this service.",
+    "serviceInvalidLimits": "The dimension sum limit must not be smaller than any single dimension limit.",
+    "emptyUpdate": "Provide at least one field to update.",
+    "provinceNotFound": "The province code is not in the administrative catalogue.",
+    "zoneNotFound": "Carrier zone route was not found.",
+    "zoneRouteDuplicate": "This carrier already has a zone for this route.",
+    "zoneInUse": "Rate cards still use this zone code; it cannot be removed or renamed."
+  },
   "iam": {
     "apiKeyNotFound": "API key was not found in this workspace.",
     "apiKeyAlreadyRevoked": "This API key has already been revoked.",
@@ -237,7 +250,8 @@
     "operationINVALID_INTERVAL": "Downtime end must follow start.",
     "operationRETRY_CONFLICT": "Retry key already belongs to different downtime data.",
     "operationINACTIVE": "Downtime requires an active warehouse.",
-    "operationNOT_FOUND": "Warehouse not found in your scope."
+    "operationNOT_FOUND": "Warehouse not found in your scope.",
+    "invalidAddressDivision": "Province or ward is not in the administrative catalogue."
   },
   "catalog": {
     "productNotFound": "SKU was not found in this workspace.",

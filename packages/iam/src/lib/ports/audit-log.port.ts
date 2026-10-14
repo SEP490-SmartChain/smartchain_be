@@ -2,7 +2,12 @@ export interface AuditLogEntry {
   readonly tenantId: string | null;
   readonly ownerScope?: 'TENANT' | 'PLATFORM';
   readonly userId: string;
-  readonly entityType: 'tenant' | 'user' | 'api_key' | 'platform_user';
+  readonly entityType:
+    | 'tenant'
+    | 'user'
+    | 'api_key'
+    | 'platform_user'
+    | 'tariff';
   readonly entityId: string;
   readonly action:
     | 'TENANT_SUSPENDED'
@@ -14,7 +19,8 @@ export interface AuditLogEntry {
     | 'IAM_STAFF_PROFILE_UPDATED'
     | 'IAM_STAFF_WAREHOUSES_ASSIGNED'
     | 'IAM_API_KEY_ISSUED'
-    | 'IAM_API_KEY_REVOKED';
+    | 'IAM_API_KEY_REVOKED'
+    | 'TARIFF_CHANGED';
   readonly before: Record<string, unknown>;
   readonly after: Record<string, unknown>;
   readonly ip?: string;
