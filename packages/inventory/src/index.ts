@@ -45,3 +45,16 @@ export * from './lib/dto/inventory-notification-setting.dto';
 export * from './lib/services/inventory-notification-settings.service';
 export * from './lib/dto/inventory-digest-delivery.dto';
 export * from './lib/services/inventory-digest-delivery.service';
+
+export { PutawayConfirmationService } from './lib/services/putaway-confirmation.service';
+export {
+  PutawayAssignmentDto,
+  PutawayConfirmationDto,
+  PutawayQueryDto,
+} from './lib/dto/putaway-confirmation.dto';
+
+export { BinRelocationService } from './lib/services/bin-relocation.service';
+export {
+  BinRelocationDto,
+  RelocationBinQueryDto,
+} from './lib/dto/bin-relocation.dto';

@@ -97,3 +97,9 @@ SS-1072 reviewed actual-stock recognition through the P3 facade is documented in
 SS-1077 queued inbound task planning and its scoped worker privileges are documented
 in [PUTAWAY-PLANNING.md](PUTAWAY-PLANNING.md). Planning reserves eligible bin capacity;
 Staff confirmation remains a separate physical command.
+
+Assigned inbound task confirmation and its RLS/scan/ledger contract are documented
+in [PUTAWAY-CONFIRMATION.md](PUTAWAY-CONFIRMATION.md) (SS-1078 / FU-22 / UC-42/43).
+
+Same-warehouse scanned relocation of unreserved SELLABLE or QUARANTINE stock is
+documented in [BIN-RELOCATION.md](BIN-RELOCATION.md) (SS-1078 / FU-22 / UC-44).

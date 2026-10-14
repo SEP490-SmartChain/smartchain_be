@@ -273,6 +273,8 @@
     "reviewInvalid": "Chọn đầy đủ bằng chứng nhận hàng và nhập lý do quyết định của Manager.",
     "reviewConflict": "Bằng chứng đã thay đổi hoặc chưa đủ điều kiện duyệt. Tải lại và kiểm tra số đếm, QC và chênh lệch.",
     "stockInvalid": "Chọn kệ nhận hàng/cách ly hợp lệ, khác nhau và phiên bản phiếu hiện tại.",
-    "stockConflict": "Tải lại phiếu đã duyệt và kiểm tra loại kệ, sức chứa, quyền sở hữu. Giữ nguyên thao tác khi thử lại kết quả chưa xác định."
+    "stockConflict": "Tải lại phiếu đã duyệt và kiểm tra loại kệ, sức chứa, quyền sở hữu. Giữ nguyên thao tác khi thử lại kết quả chưa xác định.",
+    "relocationConflict": "Dữ liệu chuyển bin hoặc tồn kho đã thay đổi. Tải lại; giữ nguyên thao tác nếu chưa rõ kết quả.",
+    "putawayConflict": "Task cất hàng, mã quét hoặc hàng thực tế đã thay đổi. Tải lại; giữ nguyên thao tác nếu chưa rõ kết quả."
   }
 }
