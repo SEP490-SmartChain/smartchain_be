@@ -81,7 +81,11 @@ export function parseSimulationInput(value: unknown): SimulationInput {
       typeof item !== 'boolean'
     )
       throw invalidRuleFacts();
-    sample[field] = item;
+    sample[field] =
+      typeof item === 'string' &&
+      (field === 'sellerId' || field === 'warehouseId')
+        ? item.toLowerCase()
+        : item;
   }
   const sellerId = sample['sellerId'];
   if (typeof sellerId !== 'string' || !sellerId) throw invalidRuleFacts();
@@ -99,7 +103,10 @@ export function parseSimulationInput(value: unknown): SimulationInput {
       input.version > 2147483646
     )
       throw invalidRuleFacts();
-    candidate = { ruleId: input.ruleId, version: input.version };
+    candidate = {
+      ruleId: input.ruleId.toLowerCase(),
+      version: input.version,
+    };
   }
   return {
     kind: value.kind,

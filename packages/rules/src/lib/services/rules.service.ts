@@ -397,7 +397,16 @@ export class RulesService {
             name: selectedTrace.name,
             priority: selectedTrace.priority,
             scope: selectedTrace.scope,
-            action: chosen.action,
+            action:
+              'carrierServiceId' in chosen.action
+                ? {
+                    carrierServiceId:
+                      chosen.action.carrierServiceId.toLowerCase(),
+                    fallbackServiceIds: chosen.action.fallbackServiceIds.map(
+                      (id) => id.toLowerCase(),
+                    ),
+                  }
+                : chosen.action,
           }
         : null;
     const carrierServices: SimulationResult['carrierServices'] =
@@ -429,6 +438,8 @@ export class RulesService {
     ids: readonly string[],
   ): Promise<SimulationResult['carrierServices']> {
     if (!this.targets) throw ruleError('DEPENDENCY_UNAVAILABLE');
+    if (new Set(ids).size !== ids.length)
+      throw ruleError('INVALID_CONFIGURATION');
     if (
       !(await this.targets.verify({
         platformUserId: actor.userId,

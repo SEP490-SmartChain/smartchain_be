@@ -135,6 +135,48 @@ describe('SS-1089 read-only rule simulation', () => {
     });
     expect(repository.get).toHaveBeenCalledWith(expect.anything(), id);
   });
+  it('matches uppercase UUID references and replaces the same saved policy without an alias duplicate', async () => {
+    const ruleId = '00000000-0000-4000-8000-0000000000aa';
+    const scopedSeller = '00000000-0000-4000-8000-0000000000bb';
+    const scopedWarehouse = '00000000-0000-4000-8000-0000000000cc';
+    const policy = definition({
+      warehouseId: scopedWarehouse,
+      exceptionTenantId: scopedSeller,
+    });
+    repository.effective.mockResolvedValue([{ id: ruleId, version: 2 }]);
+    repository.definitionAt.mockResolvedValue(policy);
+    repository.get.mockResolvedValue({
+      ...policy,
+      id: ruleId,
+      version: 3,
+      publishedVersion: 2,
+      isEnabled: true,
+      createdAt: '2026-10-14T00:00:00Z',
+      updatedAt: '2026-10-14T00:00:00Z',
+    });
+    const request = {
+      kind: 'ALLOCATION',
+      sample: {
+        sellerId: scopedSeller.toUpperCase(),
+        warehouseId: scopedWarehouse.toUpperCase(),
+        provinceCode: '01',
+      },
+    };
+    expect((await service.simulate(actor, request)).match).toMatchObject({
+      ruleId,
+      ruleVersion: 2,
+    });
+    const saved = await service.simulate(actor, {
+      ...request,
+      candidate: { ruleId: ruleId.toUpperCase(), version: 3 },
+    });
+    expect(saved.match).toMatchObject({ ruleId, ruleVersion: 3 });
+    expect(saved.trace).toHaveLength(1);
+    expect(repository.get).toHaveBeenCalledWith(expect.anything(), ruleId);
+    expect(targets.verify).toHaveBeenCalledWith(
+      expect.objectContaining({ warehouseId: scopedWarehouse }),
+    );
+  });
   it('previews an exact historical version even when the draft head is newer', async () => {
     const result = await service.simulate(actor, {
       ...sample(),
@@ -280,6 +322,57 @@ describe('SS-1089 read-only rule simulation', () => {
     await expect(
       service.simulate(actor, { ...sample(), kind: 'CARRIER' }),
     ).rejects.toMatchObject({ code: 'RULES.INVALID_DEPENDENCY' });
+    expect(targets.list).not.toHaveBeenCalled();
+  });
+  it('resolves uppercase saved carrier references in canonical policy order without changing the definition', async () => {
+    const primary = '00000000-0000-4000-8000-0000000000aa';
+    const fallback = '00000000-0000-4000-8000-0000000000bb';
+    const policy = definition({
+      kind: 'CARRIER',
+      action: {
+        carrierServiceId: primary.toUpperCase(),
+        fallbackServiceIds: [fallback.toUpperCase()],
+      },
+    });
+    repository.definitionAt.mockResolvedValue(policy);
+    targets.list.mockResolvedValue({
+      items: [
+        { id: fallback, name: 'Fallback' },
+        { id: primary, name: 'Primary' },
+      ],
+      pagination: { limit: 100, hasNext: false, nextCursor: null },
+    });
+    const result = await service.simulate(actor, {
+      ...sample(),
+      kind: 'CARRIER',
+    });
+    expect(result.match?.action).toEqual({
+      carrierServiceId: primary,
+      fallbackServiceIds: [fallback],
+    });
+    expect(result.carrierServices.map((item) => item.id)).toEqual([
+      primary,
+      fallback,
+    ]);
+    expect(policy.action).toEqual({
+      carrierServiceId: primary.toUpperCase(),
+      fallbackServiceIds: [fallback.toUpperCase()],
+    });
+  });
+  it('rejects a saved primary/fallback chain that repeats one service through UUID casing', async () => {
+    const primary = '00000000-0000-4000-8000-0000000000aa';
+    repository.definitionAt.mockResolvedValue(
+      definition({
+        kind: 'CARRIER',
+        action: {
+          carrierServiceId: primary,
+          fallbackServiceIds: [primary.toUpperCase()],
+        },
+      }),
+    );
+    await expect(
+      service.simulate(actor, { ...sample(), kind: 'CARRIER' }),
+    ).rejects.toMatchObject({ code: 'RULES.INVALID_CONFIGURATION' });
     expect(targets.list).not.toHaveBeenCalled();
   });
   it('denies nonexistent future versions and a candidate from another rule kind', async () => {
