@@ -21,6 +21,9 @@
     "demo:reset": "bash scripts/reset-orca-demo.sh"
   },
   "overrides": {
+    "exceljs": {
+      "uuid": "11.1.1"
+    },
     "multer": "^2.4.0",
     "@nestjs/swagger": {
       "js-yaml": "^5.4.2"
@@ -42,6 +45,7 @@
     "bullmq": "^6.3.4",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
+    "exceljs": "^4.4.0",
     "handlebars": "^4.7.10",
     "ioredis": "^6.0.0",
     "joi": "^18.2.9",

@@ -29,6 +29,9 @@ const DATABASE_ACTION_GRANTS: Readonly<
   'finance.read': { roles: ['SELLER_OWNER', 'ORCA_ADMIN', 'ORCA_ACCOUNTANT'] },
   'finance.create': { roles: ['ORCA_ACCOUNTANT'] },
   'finance.update': { roles: ['ORCA_ACCOUNTANT'] },
+  // UC-66/67: Owner intake; seller screen read is scoped and field-projected.
+  'orders.create': { roles: ['SELLER_OWNER'] },
+  'orders.read': { roles: ['SELLER_OWNER', 'SELLER_STAFF'] },
   'catalog.read': { roles: ['SELLER_OWNER'] },
   'catalog.update': { roles: ['SELLER_OWNER'] },
   // UC-46 and UC-47 further narrow this union at their respective endpoints.

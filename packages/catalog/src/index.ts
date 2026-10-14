@@ -13,6 +13,7 @@ export * from './lib/services/carrier-catalog-admin.service';
 export * from './lib/dto/carrier-catalog-write.dto';
 export * from './lib/services/rating-catalogue.service';
 export * from './lib/services/catalog.service';
+export * from './lib/services/order-locations.service';
 export * from './lib/services/carrier-ping.service';
 export {
   carrierAlreadyConfigured,
@@ -37,6 +38,7 @@ export * from './lib/utils/vietnamese-name.util';
 export * from './lib/dto/warehouse-calendar.dto';
 export * from './lib/dto/product-list-query.dto';
 export * from './lib/domain/product.types';
+export { PRODUCT_SKU_MAX_LENGTH } from './lib/domain/product-limits';
 export * from './lib/domain/product.errors';
 export * from './lib/dto/update-product.dto';
 export * from './lib/dto/sync-products.dto';
@@ -48,3 +50,5 @@ export * from './lib/services/dispatch-carrier-directory';
 export * from './lib/domain/warehouse-layout.types';
 export * from './lib/dto/warehouse-layout.dto';
 export * from './lib/services/warehouse-layout.service';
+
+export { OrderAddressDirectory } from './lib/services/order-address-directory';

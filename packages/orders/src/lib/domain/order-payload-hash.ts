@@ -18,6 +18,17 @@ export function hashOrderPayload(input: OrderIntakeInput): string {
         declaredValue: input.declaredValue,
         customerShippingFee: input.customerShippingFee,
         shippingFeePayer: input.shippingFeePayer,
+        ...(input.paymentBreakdown
+          ? {
+              paymentBreakdown: {
+                discountAmount: input.paymentBreakdown.discountAmount,
+                goodsPaidAmount: input.paymentBreakdown.goodsPaidAmount,
+                shippingChargeAmount:
+                  input.paymentBreakdown.shippingChargeAmount,
+                shippingPaidAmount: input.paymentBreakdown.shippingPaidAmount,
+              },
+            }
+          : {}),
         items: input.items.map(({ productId, qty, unitPrice }) => ({
           productId,
           qty,

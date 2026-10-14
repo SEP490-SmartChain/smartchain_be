@@ -1,10 +1,12 @@
 import { Injectable } from '@nestjs/common';
 
 import { orderIntakeError } from '../domain/order-intake.errors';
+import { validateOrderMoney } from '../domain/order-money';
 import type {
   OrderAccepted,
-  OrderChannelPrincipal,
+  OrderIntakePrincipal,
   OrderIntakeInput,
+  OrderSellerPrincipal,
 } from '../domain/order-intake.types';
 import { BillingFacade } from '../ports/billing-facade';
 import { OrderIntakeRepository } from '../repositories/order-intake.repository';
@@ -16,8 +18,16 @@ export class OrdersService {
     private readonly billing: BillingFacade,
   ) {}
 
+  findReplay(
+    client: OrderSellerPrincipal,
+    key: string,
+    input: OrderIntakeInput,
+  ): Promise<OrderAccepted | null> {
+    return this.orders.findReplay(client, key, input);
+  }
+
   async ingest(
-    client: OrderChannelPrincipal,
+    client: OrderIntakePrincipal,
     key: string | undefined,
     input: OrderIntakeInput,
   ): Promise<OrderAccepted> {
@@ -28,6 +38,7 @@ export class OrdersService {
         'Supply X-Idempotency-Key (1–128 ASCII letters, digits, dot, underscore or hyphen).',
       );
     }
+    validateOrderMoney(input);
     if (!(await this.billing.canAcceptOrder(client.tenantId))) {
       throw orderIntakeError(
         'ORDERS.PAYMENT_REQUIRED',

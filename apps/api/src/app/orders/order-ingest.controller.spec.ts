@@ -8,7 +8,12 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { PrismaClient } from '@prisma/client';
 import { PrismaService } from '@smartchain/db';
 import { ApiKeyAuthService, AuthGuard, IamService } from '@smartchain/iam';
-import { BillingFacade, OrdersModule, OrdersService } from '@smartchain/orders';
+import {
+  BillingFacade,
+  OrdersModule,
+  OrdersService,
+  ChannelOrderEntryService,
+} from '@smartchain/orders';
 import { ApplicationError } from '@smartchain/shared';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
@@ -40,6 +45,7 @@ describe('Order ingest HTTP contract', () => {
   let base: string;
   const auth = { authenticate: jest.fn() };
   const orders = { ingest: jest.fn() };
+  const entry = { create: jest.fn(), options: jest.fn() };
   beforeAll(async () => {
     const module = await Test.createTestingModule({
       controllers: [OrderIngestController],
@@ -47,6 +53,10 @@ describe('Order ingest HTTP contract', () => {
         { provide: IamService, useValue: { authenticate: jest.fn() } },
         { provide: ApiKeyAuthService, useValue: auth },
         { provide: OrdersService, useValue: orders },
+        {
+          provide: ChannelOrderEntryService,
+          useValue: entry,
+        },
         I18nMessageService,
         { provide: APP_GUARD, useClass: AuthGuard },
         { provide: APP_FILTER, useClass: HttpExceptionFilter },
@@ -86,6 +96,59 @@ describe('Order ingest HTTP contract', () => {
       },
       body: JSON.stringify(body),
     });
+  it('authenticates the readable channel entry and rejects injected scope and invalid SKU lines', async () => {
+    entry.options.mockResolvedValue({ products: [], locations: [] });
+    const options = await fetch(`${base}/entry-options`, {
+      headers: { 'x-api-key': rawKey },
+    });
+    expect(options.status).toBe(200);
+    expect(entry.options).toHaveBeenCalledWith(principal);
+    expect((await fetch(`${base}/entry-options`)).status).toBe(401);
+    const {
+      toProvinceCode: unusedProvince,
+      toWardCode: unusedWard,
+      ...rest
+    } = input;
+    void unusedProvince;
+    void unusedWard;
+    const body = {
+      ...rest,
+      provinceName: 'Hà Nội',
+      wardName: 'Ba Đình',
+      items: [{ sku: 'AO-001', qty: 1, unitPrice: '100000' }],
+    };
+    entry.create.mockResolvedValue({
+      orderId: randomUUID(),
+      status: 'RECEIVED',
+    });
+    const send = (payload: unknown) =>
+      fetch(`${base}/entry`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': rawKey,
+          'x-idempotency-key': 'human-1',
+        },
+        body: JSON.stringify(payload),
+      });
+    expect((await send(body)).status).toBe(202);
+    expect(entry.create).toHaveBeenCalledWith(
+      principal,
+      'human-1',
+      expect.objectContaining({ provinceName: 'Hà Nội', items: body.items }),
+    );
+    entry.create.mockClear();
+    expect((await send({ ...body, tenantId })).status).toBe(400);
+    expect(
+      (
+        await send({
+          ...body,
+          items: [{ sku: 'AO-001', qty: 0, unitPrice: '1.5' }],
+        })
+      ).status,
+    ).toBe(400);
+    expect(entry.create).not.toHaveBeenCalled();
+  });
   it('returns 202 in the standard envelope with orders:write and verified identity', async () => {
     const response = await post();
     expect(response.status).toBe(202);
@@ -293,12 +356,13 @@ const hasDb = Boolean(
         responses.map(
           async (response) =>
             (await response.json()) as {
-              data: { orderId: string; status: string };
+              data: { orderId: string; status: string; replayed?: boolean };
             },
         ),
       );
       expect(bodies).toHaveLength(2);
-      expect(bodies[0]?.data).toEqual(bodies[1]?.data);
+      expect(bodies[0]?.data.orderId).toBe(bodies[1]?.data.orderId);
+      expect(bodies.filter((body) => body.data.replayed)).toHaveLength(1);
       expect(await owner.order.count({ where: { tenantId } })).toBe(1);
       expect(
         await owner.outboxEvent.count({

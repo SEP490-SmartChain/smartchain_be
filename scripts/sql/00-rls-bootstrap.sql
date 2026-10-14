@@ -311,6 +311,12 @@ END $$;
 
 -- Scoped warehouse aggregates and boolean eligibility/assignment helpers; PUBLIC EXECUTE is revoked.
 DO $$ BEGIN
+ IF to_regprocedure('public.orca_warehouse_outbox_evidence_allowed(text,text,uuid,uuid,jsonb,text)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_warehouse_outbox_evidence_allowed(text,text,uuid,uuid,jsonb,text) TO app_user;
+  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='smartchain_app') THEN
+   GRANT EXECUTE ON FUNCTION public.orca_warehouse_outbox_evidence_allowed(text,text,uuid,uuid,jsonb,text) TO smartchain_app;
+  END IF;
+ END IF;
  IF to_regprocedure('public.orca_stock_storage_eligible(uuid)') IS NOT NULL THEN
   GRANT EXECUTE ON FUNCTION public.orca_stock_storage_eligible(uuid) TO app_user;
  END IF;
