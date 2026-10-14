@@ -78,6 +78,15 @@ const CORE: Readonly<Record<AuthzAction, readonly OrcaRole[]>> = {
 const RESOURCE: Readonly<
   Partial<Record<OrcaDatabaseAction, readonly OrcaRole[]>>
 > = {
+  'contract.read': ['SELLER_OWNER', 'ORCA_ADMIN', 'ORCA_ACCOUNTANT'],
+  'contract.create': ['SELLER_OWNER', 'ORCA_ADMIN'],
+  'contract.update': ['SELLER_OWNER', 'ORCA_ADMIN'],
+  'tariff.read': ['SELLER_OWNER', 'ORCA_ADMIN', 'ORCA_ACCOUNTANT'],
+  'tariff.create': ['ORCA_ADMIN'],
+  'tariff.update': ['ORCA_ADMIN'],
+  'finance.read': ['SELLER_OWNER', 'ORCA_ADMIN', 'ORCA_ACCOUNTANT'],
+  'finance.create': ['ORCA_ACCOUNTANT'],
+  'finance.update': ['ORCA_ACCOUNTANT'],
   'catalog.read': ['SELLER_OWNER'],
   'catalog.update': ['SELLER_OWNER'],
   'inventory.read': [
@@ -227,7 +236,7 @@ describe('SS-1302 resource permission matrix', () => {
       decide(actor('ORCA_ADMIN'), 'inventory.export' as AuthzAction).allowed,
     ).toBe(false);
     expect(
-      decideOrcaDatabaseAction(actor('ORCA_ADMIN'), 'finance.read').allowed,
+      decideOrcaDatabaseAction(actor('ORCA_ADMIN'), 'finance.delete').allowed,
     ).toBe(false);
   });
 

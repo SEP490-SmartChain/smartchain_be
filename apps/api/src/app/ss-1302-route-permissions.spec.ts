@@ -23,6 +23,9 @@ import { AuthController } from './auth/auth.controller';
 import { EmailVerificationController } from './auth/email-verification.controller';
 import { PasswordResetController } from './auth/password-reset.controller';
 import { RegistrationController } from './auth/registration.controller';
+import { CommercialController } from './billing/commercial.controller';
+import { CommercialAdminController } from './billing/commercial-admin.controller';
+import { SignNowWebhookController } from './billing/signnow-webhook.controller';
 import { ProductsController } from './catalog/products.controller';
 import { ProductSyncController } from './catalog/product-sync.controller';
 import { HealthController } from './health.controller';
@@ -65,6 +68,12 @@ const SELLERS: readonly OrcaRole[] = ['SELLER_OWNER', 'SELLER_STAFF'];
 const ADMIN: readonly OrcaRole[] = ['ORCA_ADMIN'];
 const MANAGER: readonly OrcaRole[] = ['WAREHOUSE_MANAGER'];
 const STAFF: readonly OrcaRole[] = ['WAREHOUSE_STAFF'];
+const FINANCIAL: readonly OrcaRole[] = [
+  'SELLER_OWNER',
+  'ORCA_ADMIN',
+  'ORCA_ACCOUNTANT',
+];
+const CONTRACT_WRITERS: readonly OrcaRole[] = ['SELLER_OWNER', 'ORCA_ADMIN'];
 const RECEIVERS: readonly OrcaRole[] = ['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'];
 const DIRECTORY: readonly OrcaRole[] = [
   'ORCA_ADMIN',
@@ -87,6 +96,49 @@ interface ControllerAudit {
 // Handler/service restrictions (UC-46/47, self-profile, upload purpose) are
 // additionally exercised by their HTTP suites; this suite never invokes handlers.
 const AUDIT: readonly ControllerAudit[] = [
+  {
+    controller: CommercialController,
+    methods: {
+      serviceStatus: CONTRACT_WRITERS,
+      finalizeClosure: CONTRACT_WRITERS,
+      plansList: FINANCIAL,
+      preview: FINANCIAL,
+      contractPdf: FINANCIAL,
+      originalPdf: FINANCIAL,
+      terms: ADMIN,
+      requestChange: CONTRACT_WRITERS,
+      scheduleChange: CONTRACT_WRITERS,
+      requestClosure: CONTRACT_WRITERS,
+      createPlan: ADMIN,
+      publish: ADMIN,
+      ownContracts: FINANCIAL,
+      tenantContracts: FINANCIAL,
+      start: CONTRACT_WRITERS,
+      status: FINANCIAL,
+      session: FINANCIAL,
+      signedPdf: FINANCIAL,
+      history: FINANCIAL,
+      ownInvoices: FINANCIAL,
+      financialSellers: FINANCIAL,
+      quotas: FINANCIAL,
+      tenantQuotas: FINANCIAL,
+    },
+  },
+  {
+    controller: CommercialAdminController,
+    methods: {
+      reconcile: CONTRACT_WRITERS,
+      inquire: CONTRACT_WRITERS,
+      inquiries: CONTRACT_WRITERS,
+      custom: CONTRACT_WRITERS,
+      signedEvidence: CONTRACT_WRITERS,
+      confirm: CONTRACT_WRITERS,
+      listInvoices: FINANCIAL,
+      bankEvidence: ['ORCA_ACCOUNTANT'],
+      bankReceipt: ['ORCA_ACCOUNTANT'],
+    },
+  },
+  { controller: SignNowWebhookController, methods: { receive: 'public' } },
   {
     controller: AuthController,
     methods: {

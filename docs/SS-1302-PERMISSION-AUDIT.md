@@ -2,17 +2,23 @@
 
 ## Scope and source
 
-Backend snapshot: `origin/develop` at `8f58941`, on
-`codex/SS-1302-permission-audit`. SS-990 remains on
-`SS-990-plans-contract-signnow` at `f588f13`; its commercial endpoints, templates,
-workers and acceptance testing are not included in this audit.
+Updated 2026-10-14 on `feat/SS-1302-permission-audit`, after the existing merge of
+`origin/develop` at `77f42e6`. SS-990 is now part of develop; its commercial API,
+financial projections and private PDF/audit downloads are included in this audit.
+SS-990 branches, provider templates and legal signatures are not changed.
 
 Expected behavior follows the working ORCA baseline recorded in
 [traceability](ORCA-SRS-TRACEABILITY.md), especially UC-08, UC-14–17,
 UC-18–29, UC-31–41, UC-46–47, BR-01/02/41/42/44 and NFR-12/16/19,
-and [conventions §8/13](CODE-CONVENTIONS.md). Original Report 1–3 files were not
-found in this workspace; report approval is not independently verified. This
-audit does not establish compliance of unimplemented use cases.
+and [conventions §8/13](CODE-CONVENTIONS.md). Source recheck found ORCA Report 1
+and Report 2 `(1)` plus Report 3 `(3)` in Downloads. Report 3 SHA-256:
+`06d304c8fa76e698cb100c3c7f8e432d3605d9747ef601647f0d2e66504bd8d5`.
+Its BR-41/42/44, field/export privacy and UC-08/124/142/147 agree with the scoped
+rules exercised here; approval is not independently verified. The Report 3 copy
+in Zalo Received Files is a template, not this requirement source. Report 4's
+existing package diagrams were inspected visually; their legacy architecture
+content is not substituted for the ORCA baseline. No dependency edge, package,
+schema or migration is introduced by this completion review.
 
 The seven tested roles are `ORCA_ADMIN`, `OPS_DISPATCHER`,
 `WAREHOUSE_MANAGER`, `WAREHOUSE_STAFF`, `ORCA_ACCOUNTANT`, `SELLER_OWNER`
@@ -87,7 +93,29 @@ Core policy corrections found by the independent matrix:
    It now grants Admin only; accounting receipt verification is a separate action.
 
 The regression matrix failed for both grants before the correction. This changes
-only core IAM policy; no SS-990 branch or commercial implementation was edited.
+only core IAM policy. The completion review additionally inventories the three
+commercial controllers and nine database actions added by the existing develop
+merge. Resource `contract.read` has its own Admin/Accountant/Owner grant; the
+core tenant-only action is not substituted for that database-resource contract.
+
+### Completion review findings and fixes
+
+- Registered-controller completeness failed after the develop merge. The audit
+  now inventories all 34 controllers, including every commercial handler and the
+  separately HMAC-protected public callback. Broad transport grants never imply
+  permission to use Owner signing sessions or Admin commands.
+- Real commercial services through HTTP now test all seven roles for agreement,
+  original/signed contract PDF and audit-history downloads. Exact status/download
+  fields, no-store, cross-seller IDs, missing scoped evidence, anonymous requests,
+  revoked roles and forbidden platform signing sessions are covered before the
+  storage/provider boundary. Database and storage ports are synthetic here;
+  disposable SQL verifies the actual RLS policies separately.
+- The paired FE audit found the existing Admin seller-directory CSV, previously
+  omitted from the inventory, plus unsafe commercial download URL acceptance.
+  FE now rechecks current authority, uses an explicit nine-column CSV allowlist,
+  neutralizes formulas and quotes every field. Private PDF responses reject
+  unexpected fields, credentials and non-HTTPS/non-loopback HTTP URLs. No new
+  exporter or financial permission is granted.
 
 ## Field and file boundaries
 
@@ -104,12 +132,20 @@ only core IAM policy; no SS-990 branch or commercial implementation was edited.
 | Warehouse ASN          | Operational warehouse projection                                                      | Existing `warehouseAsn` mapper and ASN suites                           |
 | Inventory reads        | Explicit SQL/response read models; stock quantities, lot/bin and source evidence      | Existing inventory unit/integration and HTTP suites                     |
 
-CSV/XLSX/PDF business exports and outbound packing labels are not registered in
-this backend snapshot. They are **not verified**, rather than treated as passed.
-No new exporter or label flow is introduced by SS-1302. When implemented, they
-must enter this inventory with explicit action, row scope, column allowlist and
-download-authorization tests. Optional AI retrieval and retention jobs are also
-outside the implemented transport audit.
+The implemented export/file inventory includes FE Admin-directory CSV, seller
+ASN carton printing, platform bin printing, avatar/logo URLs, receipt photos,
+commercial agreement previews and private original/signed PDFs/audit artifacts.
+CSV uses only the authorized loaded page, not a hidden all-seller fetch. ASN
+labels contain code/carton reference; bin labels contain warehouse/bin/barcode.
+Neither print projection includes financial or recipient fields.
+
+Reconciliation XLSX, issued-invoice PDF generation, recall-customer export and
+outbound packing labels are not implemented in this snapshot. Their capabilities
+remain denied/absent; SS-1302 audits permission boundaries and does not implement
+these separate business use cases. They must enter the inventory with explicit
+action, row scope and field allowlist when implemented. This is not acceptance
+of those future use cases. Optional AI retrieval/retention jobs remain outside
+the current implemented transport audit.
 
 Previously issued signed URLs remain valid until their expiry (at most five
 minutes for receipt images); revocation prevents issuing a new URL, not revoking
@@ -163,8 +199,48 @@ The separate strict API/IAM test-project checks passed; Nx does not infer a
 `typecheck` target here merely because the gate names it.
 `bash -n scripts/check-local.sh` and all five
 Compose `config --quiet` checks passed with synthetic environment values.
-ShellCheck is not installed locally; Docker's image-list endpoint returned HTTP
-500 when checking for a container fallback. That static check is not verified.
+The 2026-10-13 run could not execute ShellCheck. On 2026-10-14, error-severity
+ShellCheck passed for every CI shell script and the context runner using the
+already installed `koalaman/shellcheck-alpine:v0.10.0` image, read-only/no-network.
 Integration suites needing explicit test URLs are not counted as verified when
 skipped; empty package suites are not evidence for their unimplemented UCs.
 Project/production DB URLs are never used by this audit.
+
+Completion review targeted tests: 382 API tests and 73 IAM matrix tests passed.
+Fresh/upgrade disposable PostgreSQL replay and actual commercial/RLS assertions
+passed again. The first Prisma context-runner attempt correctly failed closed
+because its environment omitted `ORCA_DISPOSABLE_DB`; the runner now sets the
+marker after provisioning its own test database, with a 768 MiB container cap.
+It also provisions the scoped worker URL and a dedicated 128 MiB Redis on
+loopback port 16379 required by existing TTL acceptance tests. Neither missing
+service configuration is solved by skipping a test or reusing a project service.
+No assertion or safety validation was removed.
+
+The corrected context runner passed on 2026-10-14 with no skipped suites:
+
+| Target                                     | Passed tests |
+| ------------------------------------------ | -----------: |
+| `db:test`                                  |           56 |
+| `iam:test`                                 |          521 |
+| `inventory:test`                           |          335 |
+| `catalog:test`                             |          168 |
+| `platform:test`                            |            8 |
+| `inventory:integration`                    |          215 |
+| `catalog:integration`                      |           63 |
+| Selected IAM repository/worker integration |           36 |
+
+These are 1,402 successful test executions, including deliberate overlap between
+unit and separate integration targets. Every database and Redis instance was
+created by the runner and removed on exit. The runtime SQL suite, error-severity
+ShellCheck and all five Compose checks also passed. No production query, provider
+signature, payment or template publication was performed.
+
+The completion gate on 2026-10-14 passed `npm run check:local`: lint, build and
+runtime-check for 20 projects, then tests for 19 projects, serialized with one
+worker. It recorded 2,365 passed tests and 309 conditional integration tests
+skipped without their service URLs. The separately provisioned context runner
+above exercised its configured integration suites without skips; these results
+overlap and must not be summed into a unique test count. The remaining optional
+orders/fanout/shipping-constraints service suites are not claimed as verified by
+this audit. Empty package suites do not establish unimplemented workflow coverage.
+Strict API and IAM test-project TypeScript checks also passed on 2026-10-14.
