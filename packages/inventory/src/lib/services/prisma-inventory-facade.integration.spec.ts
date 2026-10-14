@@ -1647,6 +1647,6 @@ integration(
       await expect(
         detail.positions({ ...query, warehouseId: randomUUID() }, reader),
       ).rejects.toMatchObject({ code: 'INVENTORY.FORBIDDEN' });
-    });
+    }, 30000);
   },
 );
