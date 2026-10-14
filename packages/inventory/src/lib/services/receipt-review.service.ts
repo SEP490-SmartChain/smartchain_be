@@ -2,6 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { Prisma, type ReceiptReview } from '@prisma/client';
 import { PrismaService, type OrcaRlsContext } from '@smartchain/db';
+import {
+  ASN_RECEIVED_TOPIC,
+  isAsnReceivedEventV1,
+  type AsnReceivedEventV1,
+} from '@smartchain/shared';
 import { InventoryClock } from '../adapters/inventory-clock';
 import { countLotDates } from '../domain/receipt-count';
 import {
@@ -351,6 +356,74 @@ export class ReceiptReviewService {
             },
           ],
         });
+        if (input.decision === 'APPROVE') {
+          const records = receipt.counts.flatMap((count) => count.records);
+          const quantity = (
+            field: 'acceptedQty' | 'quarantinedQty' | 'rejectedQty',
+          ) =>
+            records.reduce(
+              (sum, record) => sum + (record.inspections[0]?.[field] ?? 0),
+              0,
+            );
+          const event: AsnReceivedEventV1 = {
+            eventId: randomUUID(),
+            eventType: ASN_RECEIVED_TOPIC,
+            schemaVersion: 1,
+            occurredAt: now.toISOString(),
+            recordedAt: now.toISOString(),
+            ownerScope: 'TENANT',
+            tenantId: receipt.tenantId,
+            warehouseId: receipt.warehouseId,
+            payload: {
+              asnId,
+              asnCode: receipt.asn.asnCode,
+              receiptId: receipt.id,
+              reviewId: id,
+              receiptVersion: review.receiptVersion,
+              receivedQty: receipt.counts.reduce(
+                (sum, count) => sum + count.receivedQty,
+                0,
+              ),
+              acceptedQty: quantity('acceptedQty'),
+              quarantinedQty: quantity('quarantinedQty'),
+              rejectedQty: quantity('rejectedQty'),
+            },
+          };
+          if (!isAsnReceivedEventV1(event))
+            throw reviewError(
+              'CONFLICT',
+              'The physical receipt summary is invalid.',
+            );
+          // INSERT without RETURNING: Managers do not read the Owner's delivery claims.
+          await tx.receiptNotification.createMany({
+            data: [
+              {
+                id: event.eventId,
+                tenantId: receipt.tenantId,
+                warehouseId: receipt.warehouseId,
+                reviewId: id,
+                payload: { ...event.payload },
+                createdAt: now,
+                updatedAt: now,
+              },
+            ],
+          });
+          await tx.outboxEvent.createMany({
+            data: [
+              {
+                id: event.eventId,
+                tenantId: receipt.tenantId,
+                warehouseId: receipt.warehouseId,
+                ownerScope: 'TENANT',
+                aggregateType: 'receipt_review',
+                aggregateId: id,
+                type: ASN_RECEIVED_TOPIC,
+                schemaVersion: 1,
+                payload: { ...event, payload: { ...event.payload } },
+              },
+            ],
+          });
+        }
         return project(review);
       });
     } catch (error) {

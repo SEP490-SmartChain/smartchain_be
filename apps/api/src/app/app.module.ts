@@ -48,6 +48,7 @@ import { InventoryExpiryController } from './inventory/inventory-expiry.controll
 import { InventoryNotificationSettingsController } from './inventory/inventory-notification-settings.controller';
 import { WarehouseInventoryNotificationSettingsController } from './inventory/inventory-notification-settings.controller';
 import { InventoryDigestDeliveryController } from './inventory/inventory-digest-delivery.controller';
+import { ReceiptNotificationController } from './inbound/receipt-notification.controller';
 import { WarehouseController } from './warehouse/warehouse.controller';
 import { AdminDivisionsController } from './warehouse/admin-divisions.controller';
 import { WarehouseLayoutController } from './warehouse/warehouse-layout.controller';
@@ -149,6 +150,7 @@ import { createLoggerParams } from './config/logger.config';
     InventoryNotificationSettingsController,
     WarehouseInventoryNotificationSettingsController,
     InventoryDigestDeliveryController,
+    ReceiptNotificationController,
     ProductSyncController,
     UploadsController,
     AsnController,

@@ -63,3 +63,9 @@ export {
   BinRelocationDto,
   RelocationBinQueryDto,
 } from './lib/dto/bin-relocation.dto';
+
+export { ReceiptNotificationService } from './lib/services/receipt-notification.service';
+export {
+  ReceiptNotificationClaimDto,
+  ReceiptNotificationOutcomeDto,
+} from './lib/dto/receipt-notification.dto';

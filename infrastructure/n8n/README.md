@@ -1,5 +1,21 @@
 # ORCA n8n setup
 
+## WF-05 reviewed ASN receipt
+
+`workflows/orca-wf05-asn-received.json` nhận `asn.received` đã ký, đối chiếu notice của đúng seller,
+claim trước SMTP và ghi outcome độc lập. Recovery chỉ đọc PENDING; claim bị mất phản hồi hoặc
+SMTP UNKNOWN không tự gửi lại. Import inactive, bind Crypto v2 **ORCA ASN Webhook HMAC**,
+**ORCA Seller JWT** và **ORCA SMTP**, thay sender placeholder trước khi activate.
+Xem [contract, deployment và tests SS-1073](../../docs/SS-1073-RECEIVING-NOTIFICATION.md).
+
+```sh
+node infrastructure/n8n/build-asn-notification-workflow.mjs
+node --test infrastructure/n8n/asn-notification-workflow.test.mjs
+```
+
+Runtime synthetic: execute `node --test /fixture/tests/asn-notification.runtime.spec.mjs`
+trong image n8n 2.38.7, network-none, copy thư mục này vào `/fixture`. Test không gửi email thật.
+
 n8n là integration edge: chỉ gọi public APIs hoặc nhận signed outbound events qua contract của P5.
 Container không nhận DATABASE_URL, WORKER_DATABASE_URL hoặc credential PostgreSQL của ORCA;
 không ghi stock/ledger trực tiếp. Core API/worker không có `depends_on: n8n`.
