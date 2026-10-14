@@ -19,6 +19,11 @@ An unknown or cross-scope role grant denies the whole account. Valid roles in
 one actor scope union their authorized actions, even when a warehouse staff
 role is held alongside an accountant role.
 
+SS-1302 adds an independent seven-role permission matrix and a registered API,
+field and private-download audit. Financial contract reads are Seller Owner
+only; custom contract approval is Admin only (UC-08). See
+[audit scope and verification](../../docs/SS-1302-PERMISSION-AUDIT.md).
+
 See `docs/AUTH-SCOPE.md` for scope and acceptance scenarios. Access TTL is 900 seconds;
 refresh lifetime is 7 days, with atomic rotation and immediate server-side session revocation.
 Apply migration `20260906000000_auth_sessions` and the existing RLS bootstrap using the owner

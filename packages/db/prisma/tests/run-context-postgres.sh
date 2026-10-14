@@ -10,10 +10,16 @@ case "$image" in
   *) echo 'Use postgres:15-alpine or postgres:16-alpine.' >&2; exit 1 ;;
 esac
 
-container=$(docker run --detach --publish 127.0.0.1::5432 \
+container=$(docker run --detach --memory=768m --memory-swap=768m --cpus=1 \
+  --publish 127.0.0.1::5432 \
   --env POSTGRES_DB=smartchain_test --env POSTGRES_PASSWORD=orca-test-only \
   "$image")
-trap 'docker rm --force "$container" >/dev/null' EXIT
+redis_container=''
+cleanup() {
+  if [ -n "$redis_container" ]; then docker rm --force "$redis_container" >/dev/null; fi
+  docker rm --force "$container" >/dev/null
+}
+trap cleanup EXIT
 attempt=0
 until docker exec "$container" pg_isready -h 127.0.0.1 -U postgres -d smartchain_test >/dev/null 2>&1; do
   attempt=$((attempt + 1))
@@ -47,11 +53,24 @@ sed -n '/NOTICE:  PASS:/p' /tmp/warehouse-ci.log
 psql -X -q -v ON_ERROR_STOP=1 -c "ALTER ROLE app_user PASSWORD 'orca-test-only';"
 SETUP
 test_url="postgresql://smartchain_app:smartchain_app@127.0.0.1:$port/smartchain_test"
-export DATABASE_URL="$test_url" DIRECT_DATABASE_URL="$test_url" \
+worker_url="postgresql://orca_worker_app:orca_worker_ci_test_only@127.0.0.1:$port/smartchain_test"
+# TTL acceptance requires its own disposable Redis, never the project instance.
+# If 16379 is occupied, Docker fails rather than reusing or flushing another service.
+redis_container=$(docker run --detach --memory=128m --memory-swap=128m --cpus=1 \
+  --publish 127.0.0.1:16379:6379 redis:7-alpine redis-server --save '' --appendonly no)
+attempt=0
+until docker exec "$redis_container" redis-cli ping >/dev/null 2>&1; do
+  attempt=$((attempt + 1))
+  if [ "$attempt" -ge 30 ]; then docker logs "$redis_container"; exit 1; fi
+  sleep 1
+done
+export ORCA_DISPOSABLE_DB=1 \
+  DATABASE_URL="$test_url" DIRECT_DATABASE_URL="$test_url" \
   ORCA_DB_TEST_OWNER_URL="$owner_url" ORCA_DB_TEST_APP_URL="$test_url" \
   AUTH_TEST_OWNER_URL="$owner_url" AUTH_TEST_APP_URL="$test_url" \
   CATALOG_TEST_OWNER_URL="$owner_url" CATALOG_TEST_APP_URL="$test_url" \
-  INVENTORY_TEST_OWNER_URL="$owner_url" INVENTORY_TEST_APP_URL="$test_url"
+  INVENTORY_TEST_OWNER_URL="$owner_url" INVENTORY_TEST_APP_URL="$test_url" \
+  INVENTORY_TEST_WORKER_URL="$worker_url" INVENTORY_TEST_REDIS_PORT=16379
 npm exec nx -- run-many -t test --projects=db,catalog,inventory,platform,iam --skipNxCache --parallel=1 --runInBand
 # Exercise the separate CI integration targets as well as suites in the unit target.
 npm exec nx -- run-many -t integration --projects=catalog,inventory --parallel=1
