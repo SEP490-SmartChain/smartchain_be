@@ -16,6 +16,8 @@ import { BinRelocationService } from './bin-relocation.service';
 import { relocationCommand } from '../domain/bin-relocation';
 import { PutawayConfirmationService } from './putaway-confirmation.service';
 import { putawayCommand } from '../domain/putaway-confirmation';
+import { PutawayBinOverrideService } from './putaway-bin-override.service';
+import { putawayBinOverrideCommand } from '../domain/putaway-bin-override';
 
 function testUrl(name: string): string {
   const value = process.env[name];
@@ -367,6 +369,352 @@ const enabled = Boolean(
         context(f.w.id, 'putaway.update', actor),
       );
     }
+    const overrides = () => new PutawayBinOverrideService(app);
+    const overrideInput = (
+      f: Awaited<ReturnType<typeof taskFixture>>,
+      version = 1,
+    ) => ({
+      operationKey: randomUUID(),
+      expectedVersion: version,
+      toBinId: f.w.bins[1]!.id,
+      reason: 'Closer safe aisle for the handling team',
+    });
+    it('SS-1304 retargets OPEN work with immutable Manager audit and no stock/QC effect', async () => {
+      const f = await taskFixture([1000, 1000]);
+      const before = await owner.inventoryStock.findMany({
+        where: { warehouseId: f.w.id },
+        orderBy: { id: 'asc' },
+      });
+      const input = overrideInput(f);
+      const options = await overrides().options(
+        f.task.id,
+        context(f.w.id, 'putaway.update', manager),
+      );
+      expect(options).toEqual({
+        taskId: f.task.id,
+        version: 1,
+        items: [{ id: input.toBinId, code: 'ST-1' }],
+        moreBins: false,
+      });
+      const result = await overrides().overrideBin(
+        f.task.id,
+        input,
+        context(f.w.id, 'putaway.update', manager),
+      );
+      expect(result).toMatchObject({
+        taskId: f.task.id,
+        version: 2,
+        fromBinId: f.task.toBinId,
+        toBinId: input.toBinId,
+        reason: input.reason,
+        actorId: manager,
+      });
+      expect(
+        await owner.inventoryStock.findMany({
+          where: { warehouseId: f.w.id },
+          orderBy: { id: 'asc' },
+        }),
+      ).toEqual(before);
+      expect(
+        await owner.putawayTask.findUniqueOrThrow({ where: { id: f.task.id } }),
+      ).toMatchObject({
+        status: 'OPEN',
+        confirmedQty: 0,
+        assignedToPlatformUserId: null,
+        toBinId: input.toBinId,
+        version: 2,
+      });
+      expect(
+        await owner.binOccupancy.findUnique({
+          where: { binId: f.task.toBinId },
+        }),
+      ).toBeNull();
+      expect(
+        await owner.binOccupancy.findUniqueOrThrow({
+          where: { binId: input.toBinId },
+        }),
+      ).toMatchObject({ tenantId: f.f.tenantId });
+      expect(
+        await overrides().history(
+          f.task.id,
+          context(f.w.id, 'putaway.read', manager),
+        ),
+      ).toEqual([result]);
+      expect(
+        await overrides().overrideBin(
+          f.task.id,
+          input,
+          context(f.w.id, 'putaway.update', manager),
+        ),
+      ).toEqual(result);
+      expect(
+        await owner.putawayBinOverride.count({ where: { taskId: f.task.id } }),
+      ).toBe(1);
+      await expect(
+        overrides().overrideBin(
+          f.task.id,
+          { ...input, reason: 'Different decision' },
+          context(f.w.id, 'putaway.update', manager),
+        ),
+      ).rejects.toThrow();
+      await expect(
+        app.withOrcaContext(context(f.w.id, 'putaway.update', manager), (tx) =>
+          tx.putawayBinOverride.update({
+            where: { id: result.id },
+            data: { reason: 'Rewrite audit' },
+          }),
+        ),
+      ).rejects.toThrow();
+    });
+    it('SS-1304 preserves Staff assignment; only scans of the new destination can confirm', async () => {
+      const f = await taskFixture([1000, 1000]);
+      await claim(f);
+      const input = overrideInput(f, 2);
+      await overrides().overrideBin(
+        f.task.id,
+        input,
+        context(f.w.id, 'putaway.update', manager),
+      );
+      expect(
+        await owner.putawayTask.findUniqueOrThrow({ where: { id: f.task.id } }),
+      ).toMatchObject({
+        status: 'ASSIGNED',
+        assignedToPlatformUserId: staff,
+        version: 3,
+        confirmedQty: 0,
+      });
+      await expect(
+        service().confirm(
+          f.task.id,
+          { ...f.input, expectedVersion: 3 },
+          context(f.w.id, 'inventory.update'),
+        ),
+      ).rejects.toThrow();
+      await service().confirm(
+        f.task.id,
+        {
+          ...f.input,
+          operationKey: randomUUID(),
+          expectedVersion: 3,
+          toBinScan: 'ST-1',
+        },
+        context(f.w.id, 'inventory.update'),
+      );
+      expect(
+        await owner.inventoryStock.findMany({
+          where: { warehouseId: f.w.id, stockState: 'SELLABLE' },
+        }),
+      ).toEqual([
+        expect.objectContaining({ binId: input.toBinId, onHandQty: 7 }),
+      ]);
+      await expect(
+        overrides().overrideBin(
+          f.task.id,
+          {
+            ...input,
+            operationKey: randomUUID(),
+            expectedVersion: 4,
+            toBinId: f.w.bins[0]!.id,
+          },
+          context(f.w.id, 'putaway.update', manager),
+        ),
+      ).rejects.toThrow();
+      expect(
+        await overrides().overrideBin(
+          f.task.id,
+          input,
+          context(f.w.id, 'putaway.update', manager),
+        ),
+      ).toMatchObject({ version: 3 });
+    });
+    it('SS-1304 rejects Staff, unassigned Manager, mixed scope and revoked live membership', async () => {
+      const f = await taskFixture([1000, 1000]),
+        input = overrideInput(f);
+      await expect(
+        overrides().overrideBin(
+          f.task.id,
+          input,
+          context(f.w.id, 'putaway.update'),
+        ),
+      ).rejects.toThrow();
+      const outsider = await principals.platformUser('WAREHOUSE_MANAGER');
+      await expect(
+        overrides().overrideBin(
+          f.task.id,
+          input,
+          context(f.w.id, 'putaway.update', outsider),
+        ),
+      ).rejects.toThrow();
+      await expect(
+        overrides().overrideBin(f.task.id, input, {
+          ...context(f.w.id, 'putaway.update', manager),
+          tenantId: f.f.tenantId,
+        }),
+      ).rejects.toThrow();
+      await owner.platformUserWarehouse.deleteMany({
+        where: { warehouseId: f.w.id, platformUserId: manager },
+      });
+      await expect(
+        overrides().overrideBin(
+          f.task.id,
+          input,
+          context(f.w.id, 'putaway.update', manager),
+        ),
+      ).rejects.toThrow();
+      expect(
+        await owner.putawayBinOverride.count({ where: { taskId: f.task.id } }),
+      ).toBe(0);
+    });
+    it.each([
+      'weight',
+      'volume',
+      'inactive',
+      'foreignWarehouse',
+      'otherSeller',
+      'sameDestination',
+      'source',
+      'stale',
+    ] as const)(
+      'SS-1304 rejects %s and rolls back proof/holds/stock',
+      async (kind) => {
+        const f = await taskFixture([1000, 1000]),
+          input = overrideInput(f),
+          target = f.w.bins[1]!;
+        if (kind === 'weight')
+          await owner.binLocation.update({
+            where: { id: target.id },
+            data: { maxWeightG: 699n },
+          });
+        if (kind === 'volume')
+          await owner.binLocation.update({
+            where: { id: target.id },
+            data: { maxVolumeM3: '0.006999' },
+          });
+        if (kind === 'inactive')
+          await owner.binLocation.update({
+            where: { id: target.id },
+            data: { isActive: false },
+          });
+        if (kind === 'foreignWarehouse')
+          input.toBinId = (await warehouse()).bins[0]!.id;
+        if (kind === 'otherSeller') {
+          const other = await received(f.w, 1);
+          await planner.generate(other.record.id, other.tenantId);
+        }
+        if (kind === 'sameDestination') input.toBinId = f.task.toBinId;
+        if (kind === 'source') input.toBinId = f.task.fromBinId!;
+        if (kind === 'stale') input.expectedVersion = 2;
+        await expect(
+          overrides().overrideBin(
+            f.task.id,
+            input,
+            context(f.w.id, 'putaway.update', manager),
+          ),
+        ).rejects.toThrow();
+        expect(
+          await owner.putawayBinOverride.count({
+            where: { taskId: f.task.id },
+          }),
+        ).toBe(0);
+        expect(
+          await owner.putawayTask.findUniqueOrThrow({
+            where: { id: f.task.id },
+          }),
+        ).toMatchObject({ toBinId: f.task.toBinId, version: 1 });
+        expect(
+          await owner.inventoryTransaction.count({
+            where: { refId: f.task.id },
+          }),
+        ).toBe(0);
+      },
+    );
+    it('SS-1304 no direct destination write or orphan proof can commit without the guarded transition', async () => {
+      const f = await taskFixture([1000, 1000]),
+        input = overrideInput(f),
+        cmd = putawayBinOverrideCommand(f.task.id, manager, input);
+      const ctx = context(f.w.id, 'putaway.update', manager);
+      await expect(
+        app.withOrcaContext(ctx, (tx) =>
+          tx.putawayTask.update({
+            where: { id: f.task.id },
+            data: { toBinId: input.toBinId, version: 2 },
+          }),
+        ),
+      ).rejects.toThrow();
+      await expect(
+        app.withOrcaContext(ctx, (tx) =>
+          tx.putawayBinOverride.create({
+            data: {
+              taskId: f.task.id,
+              tenantId: f.f.tenantId,
+              warehouseId: f.w.id,
+              actorId: manager,
+              fromBinId: f.task.toBinId,
+              toBinId: input.toBinId,
+              fromBinCode: 'ST-0',
+              toBinCode: 'ST-1',
+              expectedVersion: 1,
+              reason: input.reason,
+              operationKey: cmd.key,
+              requestHash: cmd.hash,
+            },
+          }),
+        ),
+      ).rejects.toThrow();
+      expect(
+        await owner.putawayBinOverride.count({ where: { taskId: f.task.id } }),
+      ).toBe(0);
+    });
+    it('SS-1304 concurrent exact retries commit one audit and one capacity claim', async () => {
+      const f = await taskFixture([1000, 1000]),
+        input = overrideInput(f),
+        ctx = context(f.w.id, 'putaway.update', manager);
+      const results = await Promise.all([
+        overrides().overrideBin(f.task.id, input, ctx),
+        overrides().overrideBin(f.task.id, input, ctx),
+      ]);
+      expect(results[0]).toEqual(results[1]);
+      expect(
+        await owner.putawayBinOverride.count({ where: { taskId: f.task.id } }),
+      ).toBe(1);
+    });
+    it('SS-1304 two concurrent tasks cannot reserve the last capacity slot twice', async () => {
+      const first = await taskFixture([1000, 1000, 1000]);
+      const secondReceipt = await received(first.w, 7, true, first.f.tenantId);
+      const secondPlan = await planner.generate(
+        secondReceipt.record.id,
+        first.f.tenantId,
+      );
+      const target = first.w.bins[2]!.id,
+        ctx = context(first.w.id, 'putaway.update', manager);
+      const results = await Promise.allSettled(
+        [first.task.id, secondPlan.taskIds[0]!].map((taskId) =>
+          overrides().overrideBin(
+            taskId,
+            {
+              operationKey: randomUUID(),
+              expectedVersion: 1,
+              toBinId: target,
+              reason: 'Concurrent safe aisle reservation',
+            },
+            ctx,
+          ),
+        ),
+      );
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1);
+      expect(
+        await owner.putawayTask.aggregate({
+          where: { warehouseId: first.w.id, toBinId: target },
+          _sum: { qty: true },
+        }),
+      ).toMatchObject({ _sum: { qty: 7 } });
+      expect(
+        await owner.putawayBinOverride.count({
+          where: { warehouseId: first.w.id },
+        }),
+      ).toBe(1);
+    });
     it('claims and confirms actual scanned goods atomically without changing review/count evidence', async () => {
       const f = await taskFixture(),
         original = await owner.receivingRecord.findUniqueOrThrow({

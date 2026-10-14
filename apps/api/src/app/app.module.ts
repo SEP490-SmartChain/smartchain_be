@@ -59,6 +59,7 @@ import { ReceiptDiscrepancyController } from './inbound/receipt-discrepancy.cont
 import { ReceiptReviewController } from './inbound/receipt-review.controller';
 import { BinRelocationController } from './inbound/bin-relocation.controller';
 import { PutawayController } from './inbound/putaway.controller';
+import { PutawayBinOverrideController } from './inbound/putaway-bin-override.controller';
 import { ReceiptStockController } from './inbound/receipt-stock.controller';
 import { ReceiptInspectionController } from './inbound/receipt-inspection.controller';
 import { ReceiptEvidenceController } from './inbound/receipt-evidence.controller';
@@ -148,6 +149,7 @@ import { createLoggerParams } from './config/logger.config';
     ReceiptReviewController,
     ReceiptStockController,
     PutawayController,
+    PutawayBinOverrideController,
     BinRelocationController,
   ],
   providers: [

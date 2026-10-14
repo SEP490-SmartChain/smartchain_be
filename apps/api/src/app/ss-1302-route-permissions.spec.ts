@@ -36,6 +36,7 @@ import { WorkspaceSettingsController } from './iam/workspace-settings.controller
 import { AsnController } from './inbound/asn.controller';
 import { BinRelocationController } from './inbound/bin-relocation.controller';
 import { PutawayController } from './inbound/putaway.controller';
+import { PutawayBinOverrideController } from './inbound/putaway-bin-override.controller';
 import { ReceiptDiscrepancyController } from './inbound/receipt-discrepancy.controller';
 import { ReceiptEvidenceController } from './inbound/receipt-evidence.controller';
 import { ReceiptInspectionController } from './inbound/receipt-inspection.controller';
@@ -265,6 +266,10 @@ const AUDIT: readonly ControllerAudit[] = [
       assign: RECEIVERS,
       confirm: STAFF,
     },
+  },
+  {
+    controller: PutawayBinOverrideController,
+    methods: { options: MANAGER, history: MANAGER, overrideBin: MANAGER },
   },
   {
     controller: BinRelocationController,
