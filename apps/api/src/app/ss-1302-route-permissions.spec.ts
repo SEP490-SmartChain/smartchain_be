@@ -34,6 +34,8 @@ import { PlatformStaffController } from './iam/platform-staff.controller';
 import { StaffAccountsController } from './iam/staff-accounts.controller';
 import { WorkspaceSettingsController } from './iam/workspace-settings.controller';
 import { AsnController } from './inbound/asn.controller';
+import { BinRelocationController } from './inbound/bin-relocation.controller';
+import { PutawayController } from './inbound/putaway.controller';
 import { ReceiptDiscrepancyController } from './inbound/receipt-discrepancy.controller';
 import { ReceiptEvidenceController } from './inbound/receipt-evidence.controller';
 import { ReceiptInspectionController } from './inbound/receipt-inspection.controller';
@@ -238,6 +240,19 @@ const AUDIT: readonly ControllerAudit[] = [
     methods: { get: RECEIVERS, propose: STAFF },
   },
   {
+    controller: BinRelocationController,
+    methods: { positions: RECEIVERS, bins: RECEIVERS, relocate: RECEIVERS },
+  },
+  {
+    controller: PutawayController,
+    methods: {
+      list: RECEIVERS,
+      staffOptions: MANAGER,
+      assign: RECEIVERS,
+      confirm: STAFF,
+    },
+  },
+  {
     controller: ReceiptReviewController,
     methods: { get: RECEIVERS, decide: MANAGER },
   },
@@ -301,6 +316,7 @@ const AUDIT: readonly ControllerAudit[] = [
     controller: RulesController,
     methods: {
       list: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
+      simulate: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
       create: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
       reorder: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
       targets: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
