@@ -1,4 +1,5 @@
 export const WORKER_HEARTBEAT_KEY_PREFIX = 'worker:heartbeat:';
+export const SHIPMENT_LABEL_QUEUE = 'q.shipment.label';
 export const WORKER_HEARTBEAT_TTL_SECONDS = 30;
 
 export const CARRIER_HEALTH_KEY_PREFIX = 'carrier_health:';

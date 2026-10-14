@@ -3,3 +3,5 @@
 /coverage
 /.nx/cache
 /.nx/workspace-data
+# Pinned third-party dataset (MIT); never reformatted so its SHA256 stays verifiable
+/scripts/data

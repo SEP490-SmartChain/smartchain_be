@@ -51,3 +51,7 @@ Thumbs.db
 .nx/polygraph
 # thư mục tạm chứa code mẫu đã thay thế — xoá sau khi kiểm tra
 _to_delete/
+
+# Local run output and Nx native binaries
+*.log
+.nx/

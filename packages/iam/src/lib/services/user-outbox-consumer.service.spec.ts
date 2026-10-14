@@ -80,6 +80,41 @@ describe('UserOutboxConsumerService profile updates', () => {
     return { service, tx, invitationQueue, auditLog };
   }
 
+  it('records tariff snapshots without changing charges or enqueueing mail', async () => {
+    const h = harness({
+      ...claimedRow,
+      tenant_id: null,
+      aggregate_type: 'tariff',
+      type: 'tariff.audit',
+      aggregate_id: 'tariff-1',
+      payload: {
+        version: 1,
+        actorId: 'admin-1',
+        tariffId: 'tariff-1',
+        revision: 2,
+        action: 'purchase.published',
+        before: { basePriceVnd: '19000' },
+        after: { basePriceVnd: '19000', status: 'PUBLISHED' },
+      },
+    });
+    expect(await h.service.processPendingEvents()).toEqual({
+      processed: 1,
+      succeeded: 1,
+      failed: 0,
+    });
+    expect(h.auditLog.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ownerScope: 'PLATFORM',
+        tenantId: null,
+        entityType: 'tariff',
+        action: 'TARIFF_CHANGED',
+        before: { basePriceVnd: '19000' },
+        after: { basePriceVnd: '19000', status: 'PUBLISHED' },
+        outboxEventId: claimedRow.id,
+      }),
+    );
+    expect(h.invitationQueue.enqueue).not.toHaveBeenCalled();
+  });
   it('writes an immutable audit entry and publishes the outbox event', async () => {
     const h = harness();
 

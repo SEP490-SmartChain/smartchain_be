@@ -139,7 +139,7 @@ BEGIN
     )
     VALUES (
       demo_warehouse_id, NULL, 'DEMO-RSV-HN', 'Demo Reservation Hub',
-      '1 Demo Street, Ha Noi', '01', '001', '00001', 21.0285, 105.8542, 500, 'ACTIVE', 'PLATFORM', now(), now()
+      '1 Demo Street, Ha Noi', '01', NULL, '00004', 21.0285, 105.8542, 500, 'ACTIVE', 'PLATFORM', now(), now()
     )
     ON CONFLICT DO NOTHING;
 

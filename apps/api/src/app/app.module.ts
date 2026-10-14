@@ -10,6 +10,8 @@ import { BillingModule } from '@smartchain/billing';
 import { CatalogModule } from '@smartchain/catalog';
 import { DbModule } from '@smartchain/db';
 import { DispatchModule } from '@smartchain/dispatch';
+import { ShipmentsController } from './shipments/shipments.controller';
+import { CarrierBreakersController } from './shipments/carrier-breakers.controller';
 import { FanoutModule } from '@smartchain/fanout';
 import { AuthGuard, IamModule } from '@smartchain/iam';
 import { InventoryModule } from '@smartchain/inventory';
@@ -46,11 +48,13 @@ import { InventoryNotificationSettingsController } from './inventory/inventory-n
 import { WarehouseInventoryNotificationSettingsController } from './inventory/inventory-notification-settings.controller';
 import { InventoryDigestDeliveryController } from './inventory/inventory-digest-delivery.controller';
 import { WarehouseController } from './warehouse/warehouse.controller';
+import { AdminDivisionsController } from './warehouse/admin-divisions.controller';
 import { WarehouseLayoutController } from './warehouse/warehouse-layout.controller';
 import { WebhookEndpointController } from './webhooks/webhook-endpoint.controller';
 
 import { HealthController } from './health.controller';
 import { PlatformCarriersController } from './platform/platform-carriers.controller';
+import { PlatformTariffsController } from './platform/platform-tariffs.controller';
 import { PlatformDashboardController } from './platform/platform-dashboard.controller';
 import { PlatformTenantsController } from './platform/platform-tenants.controller';
 import { UploadsController } from './uploads/uploads.controller';
@@ -102,7 +106,7 @@ import { createLoggerParams } from './config/logger.config';
     RatingModule,
     OrdersModule,
     AllocationModule,
-    DispatchModule,
+    DispatchModule.register({ imports: [UploadModule] }),
     TrackingModule,
     FanoutModule,
     ReconciliationModule,
@@ -113,10 +117,13 @@ import { createLoggerParams } from './config/logger.config';
     CommercialController,
     CommercialAdminController,
     SignNowWebhookController,
+    ShipmentsController,
+    CarrierBreakersController,
     RulesController,
     HealthController,
     PlatformTenantsController,
     PlatformCarriersController,
+    PlatformTariffsController,
     PlatformCarrierAccountsController,
     PlatformDashboardController,
     AuthController,
@@ -128,6 +135,7 @@ import { createLoggerParams } from './config/logger.config';
     OrderIngestController,
     WorkspaceSettingsController,
     WarehouseController,
+    AdminDivisionsController,
     WarehouseLayoutController,
     PasswordResetController,
     WebhookEndpointController,

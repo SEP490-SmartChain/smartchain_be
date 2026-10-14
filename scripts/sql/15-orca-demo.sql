@@ -11,8 +11,8 @@ END $$;
 
 CREATE TEMP TABLE demo_warehouses AS
 SELECT md5('orca-demo-warehouse-' || code)::uuid AS id, code, province, ward, lat, lon
-FROM (VALUES ('HN','01','00001',21.0285,105.8542),
- ('DN','48','20194',16.0544,108.2022),('HCM','79','26734',10.8231,106.6297))
+FROM (VALUES ('HN','01','00004',21.0285,105.8542),
+ ('DN','48','20194',16.0544,108.2022),('HCM','79','26740',10.8231,106.6297))
  AS w(code,province,ward,lat,lon);
 INSERT INTO warehouses(id,tenant_id,ownership_scope,code,name,address,province_code,ward_code,
  latitude,longitude,daily_capacity,cutoff_minute,time_zone,updated_at)

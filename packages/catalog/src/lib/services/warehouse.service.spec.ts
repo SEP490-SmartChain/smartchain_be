@@ -57,13 +57,45 @@ function harness() {
     update: jest.fn(),
     setStatus: jest.fn(),
   };
+  const divisions = { assertAddress: jest.fn().mockResolvedValue(undefined) };
   return {
     repository,
-    service: new WarehouseService(repository),
+    divisions,
+    service: new WarehouseService(repository, divisions as never),
   };
 }
 
 describe('WarehouseService', () => {
+  describe('address validation', () => {
+    it('validates the province/ward pair before creating', async () => {
+      const h = harness();
+      h.divisions.assertAddress.mockRejectedValue(new Error('invalid'));
+      await expect(
+        h.service.create(
+          { ...context, action: 'warehouse.create' } as never,
+          { ...warehouse } as never,
+        ),
+      ).rejects.toThrow('invalid');
+      expect(h.repository.create).not.toHaveBeenCalled();
+    });
+    it('hours-only update does not touch the legacy address', async () => {
+      const h = harness();
+      h.repository.update.mockResolvedValue(warehouse);
+      await h.service.update(context as never, 'id', {
+        cutoffMinute: 840,
+      } as never);
+      expect(h.divisions.assertAddress).not.toHaveBeenCalled();
+    });
+    it('rejects a half address change', async () => {
+      const h = harness();
+      await expect(
+        h.service.update(context as never, 'id', {
+          provinceCode: '01',
+        } as never),
+      ).rejects.toMatchObject({ code: 'WAREHOUSE.INVALID_ADDRESS_DIVISION' });
+      expect(h.repository.update).not.toHaveBeenCalled();
+    });
+  });
   describe('create', () => {
     it('creates a warehouse', async () => {
       const h = harness();

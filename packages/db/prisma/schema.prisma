@@ -281,6 +281,7 @@ enum FulfillmentOrderStatus {
   PICKING
   PICKED
   PACKED
+  PACKED_AWAITING_LABEL
   LABEL_VERIFYING
   LABEL_CREATED
   HANDED_OVER
@@ -2024,6 +2025,11 @@ model CarrierZone {
 }
 
 model CarrierRateCard {
+  groupId String @default(uuid()) @map("group_id") @db.Uuid
+  status TariffStatus @default(DRAFT)
+  minWeightG Int @default(0) @map("min_weight_g")
+  volumeTierMin Int @default(0) @map("volume_tier_min")
+  volumeTierMax Int? @map("volume_tier_max")
   id          String         @id @default(uuid()) @db.Uuid
   carrierId   String         @map("carrier_id") @db.Uuid
   tenantId    String?        @map("tenant_id") @db.Uuid
@@ -2050,6 +2056,8 @@ model CarrierRateCard {
   @@unique([tenantId, id])
   @@index([tenantId, carrierId, serviceId, zone, effectiveAt])
   @@map("carrier_rate_cards")
+  @@index([groupId])
+  @@unique([groupId, minWeightG])
 }
 
 model RateQuote {
@@ -2119,6 +2127,7 @@ model DispatchDecision {
 }
 
 model DispatchAttempt {
+  fencingToken String? @map("fencing_token") @db.Uuid
   id                 String                   @id @default(uuid()) @db.Uuid
   tenantId           String                   @map("tenant_id") @db.Uuid
   fulfillmentOrderId String                   @map("fulfillment_order_id") @db.Uuid
@@ -2165,7 +2174,7 @@ model Shipment {
   trackingNumber          String?                       @map("tracking_number")
   labelUrl                String?                       @map("label_url")
   chargeableWeightG       Int                           @map("chargeable_weight_g")
-  shippingFee             Decimal                       @map("shipping_fee") @db.Decimal(14, 2)
+  shippingFee             Decimal                       @map("shipping_fee") @db.Decimal(22, 2)
   status                  String
   pickedUpAt              DateTime?                     @map("picked_up_at") @db.Timestamptz(6)
   deliveredAt             DateTime?                     @map("delivered_at") @db.Timestamptz(6)
@@ -2186,12 +2195,25 @@ model Shipment {
   warehouseId                         String?                 @map("warehouse_id") @db.Uuid
   direction                           ShipmentDirection       @default(OUTBOUND) @map("direction")
   returnOrderId                       String?                 @map("return_order_id") @db.Uuid
-  bookingState                        BookingState            @default(CONFIRMED) @map("booking_state")
+  bookingState                        BookingState            @default(INTENT) @map("booking_state")
   active                              Boolean                 @default(true) @map("active")
   bookingRef                          String?                 @map("booking_ref")
   purchaseExpectedFeeVnd              Decimal?                @map("purchase_expected_fee_vnd") @db.Decimal(20, 0)
   sellerFreightSnapshotVnd            Decimal?                @map("seller_freight_snapshot_vnd") @db.Decimal(20, 0)
   reconciledCostVnd                   Decimal?                @map("reconciled_cost_vnd") @db.Decimal(20, 0)
+  packingRecordId                    String?                 @map("packing_record_id") @db.Uuid
+  codAmountVnd                       Decimal?                @map("cod_amount_vnd") @db.Decimal(20, 0)
+  ratingSnapshot                     Json?                   @map("rating_snapshot") @db.JsonB
+  dispatchSnapshot                   Json?                   @map("dispatch_snapshot") @db.JsonB
+  candidateIndex                     Int                     @default(0) @map("candidate_index")
+  retryCount                         Int                     @default(0) @map("retry_count")
+  verifyCount                        Int                     @default(0) @map("verify_count")
+  nextAttemptAt                      DateTime                @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  leaseToken                         String?                 @map("lease_token") @db.Uuid
+  leaseUntil                         DateTime?               @map("lease_until") @db.Timestamptz(6)
+  version                            Int                     @default(1)
+  failureCode                        String?                 @map("failure_code")
+  packingRecord                      PackingRecord?          @relation(fields: [tenantId, packingRecordId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
   orcaWarehouse                       Warehouse?              @relation("OrcaShipmentWarehouseId", fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   orcaCarrierAccount                  CarrierAccount?         @relation("OrcaShipmentCarrierAccountId", fields: [carrierAccountId, warehouseId, carrierId], references: [id, warehouseId, carrierId], onDelete: Restrict, onUpdate: Restrict)
   orcaReturnOrder                     ReturnOrder?            @relation("OrcaShipmentReturnOrderId", fields: [tenantId, returnOrderId, warehouseId], references: [tenantId, id, originWarehouseId], onDelete: Restrict, onUpdate: Restrict)
@@ -2604,7 +2626,8 @@ model ServiceTariffLine {
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 /// GiST exclusion seller_freight_effective_no_overlap is maintained in SQL, not Prisma.
 model SellerFreightTariffVersion {
-  commercialAgreements CommercialAgreement[]
+  commercialAgreements                     CommercialAgreement[]
+  revision                                 Int                       @default(1)
   id                                       String                    @id @default(uuid()) @db.Uuid
   code                                     String
   versionNo                                Int                       @map("version_no")
@@ -3029,6 +3052,7 @@ model PackingRecord {
   orcaFulfillmentOrder                    FulfillmentOrder       @relation("OrcaPackingRecordFulfillmentOrderId", fields: [tenantId, fulfillmentOrderId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
   orcaPackedByPlatformUser                PlatformUser           @relation("OrcaPackingRecordPackedByPlatformUserId", fields: [packedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   orcaPackingMaterialUsagePackingRecordId PackingMaterialUsage[] @relation("OrcaPackingMaterialUsagePackingRecordId")
+  shipments                              Shipment[]
   createdAt                               DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                               DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
 

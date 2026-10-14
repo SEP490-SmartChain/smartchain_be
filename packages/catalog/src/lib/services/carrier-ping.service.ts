@@ -93,6 +93,52 @@ export class CarrierPingService {
     }
   }
 
+  /** GHTK documents Token plus X-Client-Source (the shop/partner code) on its API requests. */
+  private static ghtkHeaders(
+    token: string,
+    partnerCode: unknown,
+  ): Record<string, string> {
+    const partner = typeof partnerCode === 'string' ? partnerCode.trim() : '';
+    return partner
+      ? { Token: token, 'X-Client-Source': partner }
+      : { Token: token };
+  }
+
+  async verifyGhtkPickup(
+    credentials: Readonly<Record<string, unknown>>,
+    environment: DeploymentEnvironment,
+    pickupId: string,
+  ): Promise<void> {
+    const base = await this.endpointResolver.resolveBaseUrl(
+      'GHTK',
+      environment,
+    );
+    const response = await this.httpClient.request({
+      method: 'GET',
+      url: `${base}/services/shipment/list_pick_add`,
+      headers: CarrierPingService.ghtkHeaders(
+        String(credentials['apiToken'] ?? ''),
+        credentials['partnerCode'],
+      ),
+      timeoutMs: CarrierPingService.TIMEOUT_MS,
+    });
+    const body = response.data as { success?: unknown; data?: unknown } | null;
+    if (
+      response.status !== 200 ||
+      body?.success !== true ||
+      !Array.isArray(body.data) ||
+      !body.data.some(
+        (row: unknown) =>
+          row !== null &&
+          typeof row === 'object' &&
+          'pick_address_id' in row &&
+          String(row.pick_address_id) === pickupId,
+      )
+    ) {
+      throw new Error('Carrier pickup verification failed');
+    }
+  }
+
   private async pingGhn(
     baseUrl: string,
     credentials: Readonly<Record<string, unknown>>,
@@ -150,7 +196,10 @@ export class CarrierPingService {
     const request: CarrierPingHttpRequest = {
       method: 'GET',
       url: `${baseUrl}/services/shipment/fee`,
-      headers: { Token: token },
+      headers: CarrierPingService.ghtkHeaders(
+        token,
+        credentials['partnerCode'],
+      ),
       params: {
         pick_province: 'Hà Nội',
         pick_district: 'Quận Cầu Giấy',

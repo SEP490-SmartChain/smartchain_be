@@ -20,6 +20,11 @@ import {
   PRIVATE_ARTIFACT_S3,
   PrivateArtifactStorage,
 } from './services/private-artifact-storage';
+import { ShipmentLabelStorage } from '@smartchain/shared';
+import {
+  S3_LABEL_CLIENT,
+  S3ShipmentLabelStorage,
+} from './adapters/s3-shipment-label-storage';
 
 @Module({
   imports: [ConfigModule],
@@ -40,6 +45,22 @@ import {
         }),
     },
     UploadService,
+    {
+      provide: S3_LABEL_CLIENT,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) =>
+        new S3Client({
+          endpoint: config.getOrThrow<string>('S3_ENDPOINT'),
+          region: config.getOrThrow<string>('S3_REGION'),
+          forcePathStyle: config.get<boolean>('S3_FORCE_PATH_STYLE', true),
+          credentials: {
+            accessKeyId: config.getOrThrow<string>('S3_ACCESS_KEY'),
+            secretAccessKey: config.getOrThrow<string>('S3_SECRET_KEY'),
+          },
+        }),
+    },
+    S3ShipmentLabelStorage,
+    { provide: ShipmentLabelStorage, useExisting: S3ShipmentLabelStorage },
     {
       provide: S3_UPLOAD_CONFIG,
       inject: [ConfigService],
@@ -90,6 +111,7 @@ import {
     PrivateArtifactStorage,
     EvidenceStorage,
     UploadRateLimiter,
+    ShipmentLabelStorage,
   ],
 })
 export class UploadModule {}

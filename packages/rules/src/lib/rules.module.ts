@@ -8,6 +8,7 @@ import { DbModule } from '@smartchain/db';
 
 import { RulesService } from './services/rules.service';
 import { RuleEngine } from './services/rule-engine.service';
+import { DispatchRuleReader } from './services/dispatch-rule-reader';
 import { RuleConfigurationRepository } from './ports/rule-configuration.repository';
 import { RuleSnapshotCache } from './ports/rule-snapshot-cache';
 import { PrismaRuleConfigurationRepository } from './repositories/prisma-rule-configuration.repository';
@@ -25,13 +26,14 @@ import { RedisRuleSnapshotCache } from './adapters/redis-rule-snapshot-cache';
   providers: [
     RulesService,
     RuleEngine,
+    DispatchRuleReader,
     {
       provide: RuleConfigurationRepository,
       useClass: PrismaRuleConfigurationRepository,
     },
     { provide: RuleSnapshotCache, useClass: RedisRuleSnapshotCache },
   ],
-  exports: [RulesService, RuleEngine],
+  exports: [RulesService, RuleEngine, DispatchRuleReader],
 })
 export class RulesModule {
   static register(options: {

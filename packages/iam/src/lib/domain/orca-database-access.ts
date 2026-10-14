@@ -101,6 +101,19 @@ const DATABASE_ACTION_GRANTS: Readonly<
     ],
     requiresWarehouse: true,
   },
+  // UC-99–101 shipment metadata: sellers see their own; warehouse/ops by assignment.
+  // Prices, credentials and recipient PII are projected out by the dispatch read model.
+  'shipment.read': {
+    roles: [
+      'SELLER_OWNER',
+      'SELLER_STAFF',
+      'ORCA_ADMIN',
+      'OPS_DISPATCHER',
+      'WAREHOUSE_MANAGER',
+    ],
+  },
+  // UC-154 carrier breaker/health view for platform operators only.
+  'integration_health.read': { roles: ['ORCA_ADMIN', 'OPS_DISPATCHER'] },
   'asn.create': { roles: ['SELLER_OWNER', 'SELLER_STAFF'] },
   'asn.update': { roles: ['SELLER_OWNER', 'SELLER_STAFF'] },
   'asn.delete': { roles: ['SELLER_OWNER', 'SELLER_STAFF'] },
