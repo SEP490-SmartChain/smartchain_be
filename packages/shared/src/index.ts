@@ -6,6 +6,7 @@ export * from './lib/i18n';
 export * from './lib/ports';
 export * from './lib/utils/redis';
 export * from './lib/queue/bull.config';
+export * from './lib/ports/shipment-label-storage';
 export * from './lib/constants/redis.constants';
 
 export * from './lib/ports/routing-target-directory';

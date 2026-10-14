@@ -5,7 +5,8 @@ import { ConfigModule } from '@nestjs/config';
 import { AllocationModule } from '@smartchain/allocation';
 import { BillingWorkerModule } from '@smartchain/billing';
 import { DbModule } from '@smartchain/db';
-import { DispatchModule } from '@smartchain/dispatch';
+import { DispatchWorkerModule } from '@smartchain/dispatch';
+import { UploadModule } from '@smartchain/uploads';
 import { FanoutWorkerModule } from '@smartchain/fanout';
 import { IamWorkerModule } from '@smartchain/iam';
 import {
@@ -42,7 +43,7 @@ import { workerEnvironmentSchema } from './environment.schema';
     InboundPutawayWorkerModule,
     AllocationModule,
     RatingModule,
-    DispatchModule,
+    DispatchWorkerModule.register({ imports: [UploadModule] }),
     TrackingModule,
     ReconciliationModule,
     FanoutWorkerModule,
