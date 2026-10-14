@@ -53,6 +53,7 @@ import {
 import { InventoryReservationsController } from './inventory/inventory-reservations.controller';
 import { InventoryStocksController } from './inventory/inventory-stocks.controller';
 import { OrderIngestController } from './orders/order-ingest.controller';
+import { SellerOrdersController } from './orders/seller-orders.controller';
 import { PlatformCarrierAccountsController } from './platform/platform-carrier-accounts.controller';
 import { PlatformCarriersController } from './platform/platform-carriers.controller';
 import { PlatformTariffsController } from './platform/platform-tariffs.controller';
@@ -204,7 +205,23 @@ const AUDIT: readonly ControllerAudit[] = [
     },
   },
   { controller: ProductSyncController, methods: { sync: 'api-key' } },
-  { controller: OrderIngestController, methods: { ingest: 'api-key' } },
+  {
+    controller: OrderIngestController,
+    methods: { ingest: 'api-key', entryOrder: 'api-key', options: 'api-key' },
+  },
+  {
+    controller: SellerOrdersController,
+    methods: {
+      list: SELLERS,
+      detail: SELLERS,
+      create: OWNER,
+      template: OWNER,
+      sheetTemplate: OWNER,
+      locations: OWNER,
+      preview: OWNER,
+      import: OWNER,
+    },
+  },
   {
     controller: ApiKeysController,
     methods: { issue: OWNER, list: OWNER, revoke: OWNER },
@@ -275,6 +292,7 @@ const AUDIT: readonly ControllerAudit[] = [
     methods: { get: RECEIVERS, post: STAFF },
   },
   {
+    // UC-42/43: assigned Manager plans/assigns; assigned Staff confirms scans.
     controller: PutawayController,
     methods: {
       list: RECEIVERS,
@@ -288,12 +306,9 @@ const AUDIT: readonly ControllerAudit[] = [
     methods: { options: MANAGER, history: MANAGER, overrideBin: MANAGER },
   },
   {
+    // UC-44: relocation stays within the live assigned warehouse scope.
     controller: BinRelocationController,
-    methods: {
-      positions: RECEIVERS,
-      bins: RECEIVERS,
-      relocate: RECEIVERS,
-    },
+    methods: { positions: RECEIVERS, bins: RECEIVERS, relocate: RECEIVERS },
   },
   {
     controller: InventoryDetailController,

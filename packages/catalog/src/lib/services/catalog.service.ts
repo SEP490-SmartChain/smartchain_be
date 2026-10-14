@@ -183,6 +183,23 @@ export class CatalogService {
     return this.products.list(tenantId, filter);
   }
 
+  /** Human-facing imports use seller SKU codes; core order contracts keep UUIDs. */
+  orderTemplateProducts(
+    context: OrcaDatabaseContext,
+  ): Promise<readonly { sku: string; name: string }[]> {
+    return this.products.orderOptions({ ...context, action: 'catalog.read' });
+  }
+
+  resolveOrderSkus(
+    context: OrcaDatabaseContext,
+    skus: readonly string[],
+  ): Promise<readonly { id: string; sku: string }[]> {
+    return this.products.resolveSkus(
+      { ...context, action: 'catalog.read' },
+      skus,
+    );
+  }
+
   /**
    * FE-23 Sync SKU Catalog: Sales Channel System upsert một lô SKU theo mã.
    * ERP là nguồn dữ liệu gốc nên ghi sau thắng, không kiểm tra `updatedAt`.

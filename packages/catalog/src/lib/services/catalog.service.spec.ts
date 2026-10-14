@@ -48,6 +48,8 @@ function updateDto(
 
 function harness() {
   const repository: jest.Mocked<ProductRepository> = {
+    resolveSkus: jest.fn(),
+    orderOptions: jest.fn(),
     outstanding: jest.fn(),
     deactivate: jest.fn(),
     create: jest.fn(),

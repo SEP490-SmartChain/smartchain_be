@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ORCA Mock Storefront</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/client.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <span class="eyebrow">ORCA · MOCKCHANNEL</span>
+        <h1>Đặt đơn thử nghiệm</h1>
+        <p>
+          Đơn được gửi qua n8n WF-01 đến API ORCA. Mã tiếp nhận cho biết đơn
+          đang chờ xử lý.
+        </p>
+      </header>
+      <form id="order-form">
+        <fieldset id="fields">
+          <h2 id="product-name">Đang tải SKU…</h2>
+          <div class="grid">
+            <label
+              >Mã đơn của cửa hàng (không bắt buộc)<input
+                name="externalOrderCode"
+                maxlength="100"
+                autocomplete="off" /></label
+            ><label
+              >Số lượng<input
+                name="qty"
+                type="number"
+                value="1"
+                min="1"
+                max="1000000"
+                required /></label
+            ><label
+              >Đơn giá (VND)<input
+                name="unitPrice"
+                value="0"
+                pattern="(0|[1-9][0-9]{0,11})"
+                required /></label
+            ><label
+              >Tên người nhận<input
+                name="recipientName"
+                maxlength="150"
+                required
+                autocomplete="off" /></label
+            ><label
+              >Số điện thoại<input
+                name="recipientPhone"
+                pattern="0[0-9]{9}"
+                required
+                autocomplete="off" /></label
+            ><label
+              >Địa chỉ<input
+                name="recipientAddress"
+                maxlength="500"
+                required
+                autocomplete="off" /></label
+            ><label
+              >Tỉnh/Thành phố<select name="provinceName" required>
+                <option value="">Chọn tỉnh/thành phố</option>
+              </select></label
+            >
+            <label
+              >Phường/Xã<select name="wardName" required disabled>
+                <option value="">Chọn tỉnh trước</option>
+              </select></label
+            >
+            <label
+              >Sản phẩm<select name="sku" required>
+                <option value="">Chọn sản phẩm</option>
+              </select></label
+            >
+            <label
+              >Thanh toán tiền hàng<select name="paymentMode">
+                <option value="COD">Thu toàn bộ tiền hàng khi giao</option>
+                <option value="PAID">Khách đã thanh toán đủ tiền hàng</option>
+                <option value="PARTIAL">Khách đã trả một phần tiền hàng</option>
+              </select></label
+            >
+            <label
+              >Giảm giá đơn (VND)<input
+                name="discountAmount"
+                value="0"
+                pattern="(0|[1-9][0-9]{0,11})"
+                required
+            /></label>
+            <label id="shipping-paid-field" hidden
+              >Phí giao hàng khách đã trả (VND)<input
+                name="shippingPaidAmount"
+                value="0"
+                pattern="(0|[1-9][0-9]{0,11})"
+                required
+            /></label>
+            <label id="cod-field" hidden
+              >Tiền hàng khách đã trả (VND)<input
+                name="goodsPaidAmount"
+                value="0"
+                pattern="(0|[1-9][0-9]{0,11})" /></label
+            ><label
+              >Giá trị hàng (VND, bỏ trống để tự tính)<input
+                name="declaredValue"
+                pattern="(0|[1-9][0-9]{0,11})" /></label
+            ><label id="fee-field" hidden
+              >Phí giao hàng thu khách (VND)<input
+                name="shippingChargeAmount"
+                value="0"
+                pattern="(0|[1-9][0-9]{0,11})"
+                required /></label
+            ><label
+              >Phí giao hàng với khách<select name="shippingFeePayer">
+                <option value="SENDER">Shop miễn phí giao hàng</option>
+                <option value="RECIPIENT">Khách trả phí giao hàng</option>
+              </select></label
+            >
+          </div>
+          <p id="collection-total" aria-live="polite"></p>
+          <p>
+            Tiền phải trả khi giao gồm tiền hàng chưa thanh toán và phí ship còn
+            nợ. Không cộng phí ship vào tiền hàng. Đây không phải cước ORCA tính
+            cho shop.
+          </p>
+          <button id="submit" type="submit">Đặt đơn</button>
+        </fieldset>
+      </form>
+      <p id="result" role="status" aria-live="polite"></p>
+      <button id="new-order" type="button" hidden>Tạo bản nháp mới</button>
+      <p class="note">
+        Giữ nguyên bản nháp khi thử lại. Không nhập thông tin khách hàng thật
+        trong demo.
+      </p>
+    </main>
+  </body>
+</html>
