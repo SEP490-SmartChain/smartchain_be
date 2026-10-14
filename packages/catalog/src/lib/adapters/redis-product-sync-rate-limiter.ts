@@ -29,6 +29,19 @@ return {1, ttl}
 export const DEFAULT_CATALOG_SYNC_RATE_LIMIT_MAX = 120;
 export const DEFAULT_CATALOG_SYNC_RATE_LIMIT_WINDOW_SECONDS = 60;
 
+function positiveIntegerConfig(
+  config: ConfigService,
+  key: string,
+  fallback: number,
+): number {
+  const configured = config.get<number | string>(key, fallback);
+  const value =
+    typeof configured === 'number' ? configured : Number(configured);
+  if (!Number.isSafeInteger(value) || value < 1)
+    throw new Error(`${key} must be a positive integer.`);
+  return value;
+}
+
 @Injectable()
 export class RedisProductSyncRateLimiter
   extends ProductSyncRateLimiter
@@ -42,11 +55,13 @@ export class RedisProductSyncRateLimiter
 
   constructor(config: ConfigService, @Optional() redisClient?: Redis) {
     super();
-    this.maxRequests = config.get<number>(
+    this.maxRequests = positiveIntegerConfig(
+      config,
       'CATALOG_SYNC_RATE_LIMIT_MAX',
       DEFAULT_CATALOG_SYNC_RATE_LIMIT_MAX,
     );
-    this.windowSeconds = config.get<number>(
+    this.windowSeconds = positiveIntegerConfig(
+      config,
       'CATALOG_SYNC_RATE_LIMIT_WINDOW_SECONDS',
       DEFAULT_CATALOG_SYNC_RATE_LIMIT_WINDOW_SECONDS,
     );

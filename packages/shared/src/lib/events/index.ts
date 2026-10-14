@@ -13,3 +13,5 @@ export interface DomainEvent<TPayload = unknown> {
 }
 
 export * from './shipment-events';
+export * from './inventory-alert-events';
+export * from './outbound-events';

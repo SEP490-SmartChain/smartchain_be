@@ -9,6 +9,7 @@ const ORCA_RESOURCES = [
   'warehouse_downtime',
   'bin_occupancy',
   'inventory',
+  'stock_notification',
   'lot',
   'asn',
   'asn_arrival',

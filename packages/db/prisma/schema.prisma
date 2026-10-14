@@ -666,6 +666,9 @@ enum AISuggestionStatus {
 }
 
 model Tenant {
+  inventoryAlerts InventoryAlert[]
+  inventoryNotificationSettings InventoryNotificationSetting[]
+  inventoryDigests InventoryNotificationDigest[]
   commercialSigningRequests ContractSigningRequest[]
   commercialAcceptances ContractAcceptance[]
   commercialPlanChanges SellerPlanChange[]
@@ -1211,6 +1214,8 @@ model IntegrationConnection {
 }
 
 model Warehouse {
+  inventoryAlerts InventoryAlert[]
+  inventoryNotificationSettings InventoryNotificationSetting[]
   workingDays               Int[]                        @default([1, 2, 3, 4, 5, 6, 7]) @map("working_days")
   closedDates               String[]                     @default([]) @map("closed_dates")
   inventoryOperationRecords InventoryOperationRecord[]   @relation("InventoryOperationWarehouse")
@@ -1316,6 +1321,7 @@ model WarehouseBlackout {
 }
 
 model Product {
+  inventoryAlerts InventoryAlert[]
   barcode               String?
   deactivationReason    String?                @map("deactivation_reason")
   deactivatedAt         DateTime?              @map("deactivated_at") @db.Timestamptz(6)
@@ -1629,6 +1635,7 @@ model InventoryOperationRecord {
 }
 
 model InventoryReservation {
+  reallocationRequiredAt DateTime? @map("reallocation_required_at") @db.Timestamptz(6)
   id                 String                     @id @default(uuid()) @db.Uuid
   tenantId           String                     @map("tenant_id") @db.Uuid
   fulfillmentOrderId String                     @map("fulfillment_order_id") @db.Uuid
@@ -2699,6 +2706,7 @@ model BinOccupancy {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model ProductLot {
+  inventoryAlerts InventoryAlert[]
   id                               String                    @id @default(uuid()) @db.Uuid
   tenantId                         String                    @map("tenant_id") @db.Uuid
   productId                        String                    @map("product_id") @db.Uuid
@@ -3915,6 +3923,70 @@ model ReceiptReview {
   @@unique([receiptId, receiptVersion])
   @@index([warehouseId, reviewedAt])
   @@map("receipt_reviews")
+}
+
+/// Sprint 5 durable source alerts. Delivery never changes inventory eligibility.
+model InventoryAlert {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  warehouseId String @map("warehouse_id") @db.Uuid
+  productId String @map("product_id") @db.Uuid
+  lotId String? @map("lot_id") @db.Uuid
+  topic String
+  businessDate DateTime @map("business_date") @db.Date
+  dedupKey String @map("dedup_key")
+  payload Json @db.JsonB
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant Tenant @relation(fields:[tenantId], references:[id], onDelete:Restrict)
+  warehouse Warehouse @relation(fields:[warehouseId], references:[id], onDelete:Restrict)
+  product Product @relation(fields:[tenantId,productId], references:[tenantId,id], onDelete:Restrict)
+  lot ProductLot? @relation(fields:[tenantId,lotId,productId], references:[tenantId,id,productId], onDelete:Restrict)
+  @@unique([tenantId,dedupKey])
+  @@index([tenantId,businessDate,warehouseId])
+  @@map("inventory_alerts")
+}
+
+/// Owner seller defaults; Ops overrides are confined to an assigned warehouse.
+model InventoryNotificationSetting {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  warehouseId String? @map("warehouse_id") @db.Uuid
+  scopeKey String @map("scope_key")
+  expiryEnabled Boolean @default(true) @map("expiry_enabled")
+  lowStockEnabled Boolean @default(true) @map("low_stock_enabled")
+  warningDays Int? @map("warning_days")
+  transitDays Int @default(0) @map("transit_days")
+  bufferDays Int @default(5) @map("buffer_days")
+  emailRecipient String? @map("email_recipient")
+  zaloRecipient String? @map("zalo_recipient")
+  channels String[] @default([])
+  version Int @default(1)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant Tenant @relation(fields:[tenantId], references:[id], onDelete:Restrict)
+  warehouse Warehouse? @relation(fields:[warehouseId], references:[id], onDelete:Restrict)
+  @@unique([tenantId,scopeKey])
+  @@map("inventory_notification_settings")
+}
+
+/// One message per seller/business day/channel. Claimed-but-unconfirmed delivery is uncertain.
+model InventoryNotificationDigest {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  businessDate DateTime @map("business_date") @db.Date
+  channel String
+  recipient String
+  payload Json @db.JsonB
+  status String @default("PENDING")
+  claimRef String? @map("claim_ref")
+  claimedAt DateTime? @map("claimed_at") @db.Timestamptz(6)
+  completedAt DateTime? @map("completed_at") @db.Timestamptz(6)
+  attempts Int @default(0)
+  lastError String? @map("last_error")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant Tenant @relation(fields:[tenantId], references:[id], onDelete:Restrict)
+  @@unique([tenantId,businessDate,channel])
+  @@index([status,businessDate])
+  @@map("inventory_notification_digests")
 }
 
 /// Immutable SS-1078 assignment / physical scan evidence. SQL guards bind it to task and ledger.

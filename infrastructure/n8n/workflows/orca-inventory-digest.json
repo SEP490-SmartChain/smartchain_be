@@ -1,0 +1,267 @@
+{
+  "id": "orcaInventoryDigestV1",
+  "name": "ORCA seller inventory daily digest",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "id": "poll-schedule",
+      "name": "Poll pending digests",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "url": "https://api.orcaaxis.tech/api/v1/inventory/notification-digests",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": { "timeout": 5000 }
+      },
+      "id": "get-pending",
+      "name": "Read seller pending digests",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [240, 0],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "credentials": {
+        "httpHeaderAuth": { "id": "orca-seller-jwt", "name": "ORCA Seller JWT" }
+      }
+    },
+    {
+      "parameters": { "fieldToSplitOut": "data.items", "options": {} },
+      "id": "split-digests",
+      "name": "Split seller digests",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [480, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.orcaaxis.tech/api/v1/inventory/notification-digests/{{ $json.id }}/claim",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ claimRef: $execution.id }) }}",
+        "options": { "timeout": 5000 }
+      },
+      "id": "claim-digest",
+      "name": "Claim daily digest",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [720, 0],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "credentials": {
+        "httpHeaderAuth": { "id": "orca-seller-jwt", "name": "ORCA Seller JWT" }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.data.channel }}",
+                    "rightValue": "EMAIL",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "EMAIL"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.data.channel }}",
+                    "rightValue": "ZALO",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ZALO"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "channel-switch",
+      "name": "Choose configured channel",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [960, 0]
+    },
+    {
+      "parameters": {
+        "fromEmail": "notifications@example.invalid",
+        "toEmail": "={{ $json.data.recipient }}",
+        "subject": "=ORCA inventory digest {{ $json.data.businessDate }}",
+        "emailFormat": "text",
+        "text": "={{ JSON.stringify($json.data.payload.alerts, null, 2) }}",
+        "options": {}
+      },
+      "id": "send-email",
+      "name": "Send email digest",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1200, -120],
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "smtp": { "id": "orca-smtp-placeholder", "name": "ORCA SMTP" }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://zalo-adapter.example.invalid/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ recipient: $json.data.recipient, message: JSON.stringify($json.data.payload.alerts) }) }}",
+        "options": { "timeout": 5000 }
+      },
+      "id": "send-zalo",
+      "name": "Send Zalo digest through configured gateway",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1200, 120],
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "orca-zalo-gateway",
+          "name": "ORCA Zalo Gateway"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.orcaaxis.tech/api/v1/inventory/notification-digests/{{ $('Claim daily digest').item.json.data.id }}/outcome",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ claimRef: $('Claim daily digest').item.json.data.claimRef, status: 'DELIVERED' }) }}",
+        "options": { "timeout": 5000 }
+      },
+      "id": "mark-delivered",
+      "name": "Record confirmed delivery",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1510, -40],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "credentials": {
+        "httpHeaderAuth": { "id": "orca-seller-jwt", "name": "ORCA Seller JWT" }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.orcaaxis.tech/api/v1/inventory/notification-digests/{{ $('Claim daily digest').item.json.data.id }}/outcome",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ claimRef: $('Claim daily digest').item.json.data.claimRef, status: 'UNKNOWN', lastError: 'The provider did not confirm delivery. Review before retrying.' }) }}",
+        "options": { "timeout": 5000 }
+      },
+      "id": "mark-uncertain",
+      "name": "Record uncertain delivery",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1510, 200],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "credentials": {
+        "httpHeaderAuth": { "id": "orca-seller-jwt", "name": "ORCA Seller JWT" }
+      }
+    }
+  ],
+  "connections": {
+    "Poll pending digests": {
+      "main": [
+        [{ "node": "Read seller pending digests", "type": "main", "index": 0 }]
+      ]
+    },
+    "Read seller pending digests": {
+      "main": [[{ "node": "Split seller digests", "type": "main", "index": 0 }]]
+    },
+    "Split seller digests": {
+      "main": [[{ "node": "Claim daily digest", "type": "main", "index": 0 }]]
+    },
+    "Claim daily digest": {
+      "main": [
+        [{ "node": "Choose configured channel", "type": "main", "index": 0 }]
+      ]
+    },
+    "Choose configured channel": {
+      "main": [
+        [{ "node": "Send email digest", "type": "main", "index": 0 }],
+        [
+          {
+            "node": "Send Zalo digest through configured gateway",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send email digest": {
+      "main": [
+        [{ "node": "Record confirmed delivery", "type": "main", "index": 0 }],
+        [{ "node": "Record uncertain delivery", "type": "main", "index": 0 }]
+      ]
+    },
+    "Send Zalo digest through configured gateway": {
+      "main": [
+        [{ "node": "Record confirmed delivery", "type": "main", "index": 0 }],
+        [{ "node": "Record uncertain delivery", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": { "executionOrder": "v1", "timezone": "Asia/Ho_Chi_Minh" },
+  "pinData": {},
+  "tags": []
+}

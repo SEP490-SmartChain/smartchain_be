@@ -4,7 +4,8 @@ import { PrismaService, type OrcaRlsAction } from '@smartchain/db';
 import {
   ApplicationError,
   isShipmentEventV1,
-  SHIPMENT_EVENT_TOPICS,
+  isOutboundEventV1,
+  OUTBOUND_EVENT_TOPICS,
 } from '@smartchain/shared';
 
 import {
@@ -39,7 +40,7 @@ export class PrismaWebhookDeliveryRepository extends WebhookDeliveryRepository {
           Array<{ id: string; tenantId: string }>
         >`
           UPDATE outbox_events SET status='FAILED', last_error='FANOUT.SCHEDULING_EXHAUSTED', updated_at=now()
-          WHERE type=ANY(${[...SHIPMENT_EVENT_TOPICS]}) AND owner_scope='TENANT' AND tenant_id IS NOT NULL
+          WHERE type=ANY(${[...OUTBOUND_EVENT_TOPICS]}) AND owner_scope='TENANT' AND tenant_id IS NOT NULL
             AND status='PENDING' AND available_at<=now() AND attempts>=${this.config.outboxMaxAttempts}
           RETURNING id, tenant_id AS "tenantId"`;
         for (const item of exhausted)
@@ -51,7 +52,7 @@ export class PrismaWebhookDeliveryRepository extends WebhookDeliveryRepository {
         return tx.$queryRaw<ClaimedShipmentEvent[]>`
       WITH candidates AS (
         SELECT id FROM outbox_events
-        WHERE type = ANY(${[...SHIPMENT_EVENT_TOPICS]}) AND owner_scope='TENANT'
+        WHERE type = ANY(${[...OUTBOUND_EVENT_TOPICS]}) AND owner_scope='TENANT'
           AND tenant_id IS NOT NULL AND status='PENDING' AND available_at<=now() AND attempts<${this.config.outboxMaxAttempts}
         ORDER BY created_at, id LIMIT ${Math.min(Math.max(1, limit), 50)} FOR UPDATE SKIP LOCKED
       ) UPDATE outbox_events o
@@ -86,29 +87,31 @@ export class PrismaWebhookDeliveryRepository extends WebhookDeliveryRepository {
         const source = await tx.outboxEvent.findFirst({
           where: { id: event.id, tenantId: event.tenantId },
         });
-        if (!source || !isShipmentEventV1(source.payload))
+        if (!source || !isOutboundEventV1(source.payload))
           throw new ApplicationError({
             category: 'VALIDATION',
             code: 'FANOUT.INVALID_EVENT',
             message: 'Shipment event requires a valid versioned payload.',
           });
-        const statuses = await tx.standardShipmentStatus.findMany({
-          where: {
-            code: {
-              in: [
-                source.payload.payload.previousStatus,
-                source.payload.payload.status,
-              ],
+        if (isShipmentEventV1(source.payload)) {
+          const statuses = await tx.standardShipmentStatus.findMany({
+            where: {
+              code: {
+                in: [
+                  source.payload.payload.previousStatus,
+                  source.payload.payload.status,
+                ],
+              },
             },
-          },
-          select: { code: true },
-        });
-        if (statuses.length !== 2)
-          throw new ApplicationError({
-            category: 'VALIDATION',
-            code: 'FANOUT.UNKNOWN_STATUS',
-            message: 'Shipment event contains an unknown standard status.',
+            select: { code: true },
           });
+          if (statuses.length !== 2)
+            throw new ApplicationError({
+              category: 'VALIDATION',
+              code: 'FANOUT.UNKNOWN_STATUS',
+              message: 'Shipment event contains an unknown standard status.',
+            });
+        }
         await this.action(tx, event.tenantId, 'webhook.read');
         const endpoints = await tx.webhookEndpoint.findMany({
           where: {
