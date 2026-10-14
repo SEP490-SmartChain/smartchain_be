@@ -2,9 +2,10 @@ BEGIN;
 SET LOCAL lock_timeout='3s';
 
 -- The SKU/warehouse migrations replaced this function after SS-1159 and
--- accidentally dropped its CHANNEL and order_normalize branches. Restore the
--- exact scoped branches while retaining all later warehouse/action rules and
--- the function OID referenced by existing restrictive policies.
+-- accidentally dropped its CHANNEL and order_normalize branches. SS-990 later
+-- wrapped the policy and delegates to orca_resource_allowed_before_ss990, so
+-- restore the branches in that preserved base function while retaining its
+-- OID and all warehouse/action rules.
 DO $$
 DECLARE
   definition text;
@@ -34,7 +35,7 @@ DECLARE
   END IF;
   $scopes$;
 BEGIN
-  definition := pg_get_functiondef('public.orca_resource_allowed(text,uuid,uuid,text)'::regprocedure);
+  definition := pg_get_functiondef('public.orca_resource_allowed_before_ss990(text,uuid,uuid,text)'::regprocedure);
   IF strpos(definition, anchor)=0 OR strpos(definition, 'actor_scope=''CHANNEL''')<>0 THEN
     RAISE EXCEPTION 'Unexpected resource policy definition; review before restoring intake scopes';
   END IF;
