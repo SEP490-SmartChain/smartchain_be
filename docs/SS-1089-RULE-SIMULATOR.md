@@ -38,6 +38,10 @@ up to 18 digits. Optional warehouse must be active and visible to the current
 platform actor. Missing facts are reported separately from mismatched values.
 Unknown fields, rule ASTs, ownership/actor overrides and nested authority fields
 are rejected. Explicit zero and false retain their meaning.
+Seller, warehouse and candidate rule UUIDs are canonicalized to lowercase before
+identity matching. Carrier action references are canonicalized in the preview
+without editing the saved definition; a repeated primary/fallback identity is
+rejected. Business values such as province codes retain their case.
 
 By default, the server loads current authorized published pointers and their
 immutable definitions. A saved-version preview may additionally specify:
