@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Workbook, type Worksheet, type CellValue } from 'exceljs';
-import type { OrderLocation } from '@smartchain/catalog';
+import type { OrderLocation } from '@orca/catalog';
 import type { OrderWorkbookRow } from './order-workbook';
 import { orderIntakeError } from './order-intake.errors';
 import { paymentIssue, type OrderImportIssue } from './order-import-issues';

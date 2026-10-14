@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma, type TransportMode } from '@prisma/client';
-import { PrismaService, type OrcaPlatformRlsContext } from '@smartchain/db';
-import type { ApplicationError } from '@smartchain/shared';
+import { PrismaService, type OrcaPlatformRlsContext } from '@orca/db';
+import type { ApplicationError } from '@orca/shared';
 
 import {
   carrierNotFound,

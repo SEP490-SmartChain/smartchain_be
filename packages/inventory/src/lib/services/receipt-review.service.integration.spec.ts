@@ -1,11 +1,8 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
-import { PrismaService, type OrcaRlsContext } from '@smartchain/db';
-import {
-  type EvidenceStorage,
-  type UploadRateLimiter,
-} from '@smartchain/shared';
+import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import { type EvidenceStorage, type UploadRateLimiter } from '@orca/shared';
 import { InventoryClock } from '../adapters/inventory-clock';
 import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
 import { AsnArrivalService } from './asn-arrival.service';

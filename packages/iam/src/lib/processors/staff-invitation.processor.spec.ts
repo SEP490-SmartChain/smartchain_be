@@ -1,6 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import { STAFF_INVITATION_JOB } from '../domain/staff-invitation.types';
 import { EmailService } from '../services/email.service';

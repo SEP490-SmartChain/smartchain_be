@@ -1,5 +1,5 @@
-import type { AuthPrincipal } from '@smartchain/iam';
-import { ApplicationError } from '@smartchain/shared';
+import type { AuthPrincipal } from '@orca/iam';
+import { ApplicationError } from '@orca/shared';
 
 /**
  * Tenant có hiệu lực của route workspace. Role workspace (SELLER_OWNER,

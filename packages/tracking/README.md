@@ -1,4 +1,4 @@
-# @smartchain/tracking
+# @orca/tracking
 
 Nx tags: `type:feature`, `scope:tracking`
 

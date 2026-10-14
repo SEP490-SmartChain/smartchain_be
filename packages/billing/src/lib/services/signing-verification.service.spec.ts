@@ -1,7 +1,7 @@
 import type { ContractSigningRequest } from '@prisma/client';
 
-import { PrismaService } from '@smartchain/db';
-import { PrivateArtifactStorage } from '@smartchain/uploads';
+import { PrismaService } from '@orca/db';
+import { PrivateArtifactStorage } from '@orca/uploads';
 
 import { commercialError } from '../domain/commercial.errors';
 import { canonicalJson, sha256 } from '../domain/commercial.rules';

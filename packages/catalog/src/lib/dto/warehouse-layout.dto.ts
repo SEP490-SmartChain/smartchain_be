@@ -14,7 +14,7 @@ import {
   Min,
 } from 'class-validator';
 
-import { CursorPaginationQueryDto, i18nMessage } from '@smartchain/shared';
+import { CursorPaginationQueryDto, i18nMessage } from '@orca/shared';
 
 import { ZONE_TYPES, type ZoneType } from '../domain/warehouse-layout.types';
 

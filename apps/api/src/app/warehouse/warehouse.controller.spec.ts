@@ -10,13 +10,13 @@ import {
   type Warehouse,
   type WarehousePage,
   WarehouseService,
-} from '@smartchain/catalog';
+} from '@orca/catalog';
 import {
   AuthGuard,
   OrcaActionGuard,
   IamService,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
@@ -501,7 +501,7 @@ describe('WarehouseController HTTP contract', () => {
   it('publishes OpenAPI document for warehouses', () => {
     const document = SwaggerModule.createDocument(
       app,
-      new DocumentBuilder().setTitle('SmartChain').build(),
+      new DocumentBuilder().setTitle('orca').build(),
     );
     const list = document.paths['/api/v1/warehouses']?.get;
     const create = document.paths['/api/v1/warehouses']?.post;

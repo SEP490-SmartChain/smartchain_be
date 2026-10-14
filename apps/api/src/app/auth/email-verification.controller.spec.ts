@@ -6,11 +6,7 @@ import { ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 
-import {
-  AuthGuard,
-  EmailVerificationService,
-  IamService,
-} from '@smartchain/iam';
+import { AuthGuard, EmailVerificationService, IamService } from '@orca/iam';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';

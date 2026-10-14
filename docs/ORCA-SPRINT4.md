@@ -7,7 +7,7 @@ NFR-07/08. SRS approval status has not been independently verified.
 
 ## SS-1119 public contract
 
-Import `InventoryFacade` from `@smartchain/inventory`; import `InventoryModule` in the
+Import `InventoryFacade` from `@orca/inventory`; import `InventoryModule` in the
 consumer. Commands always carry seller, warehouse and a durable operation key. Context
 comes from the authenticated caller, never request body. A stub rejects with
 `INVENTORY.NOT_READY` until the implementation branch is included.
@@ -126,7 +126,7 @@ back every effect, and can retry with the original key. Cancellation, pick evide
 transaction context have explicit negative cases. Receive and putaway share-lock SKU/lot metadata.
 Prisma relations are aligned with the already-existing operation-record migration foreign keys.
 The reusable CI job supplies the restricted worker URL and dedicated Redis port. Its provisioning
-script enables worker login only on the disposable loopback `smartchain_test` database and retains
+script enables worker login only on the disposable loopback `orca_test` database and retains
 the migration-defined worker grants and RLS.
 
 ## Verification and branch handoff

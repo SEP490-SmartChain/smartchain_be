@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import type { PrismaService } from '@smartchain/db';
+import type { PrismaService } from '@orca/db';
 
 import type { AuthOwner, AuthSession } from '../domain/auth.types';
 import { PrismaAuthRepository } from './prisma-auth.repository';

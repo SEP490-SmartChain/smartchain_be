@@ -6,7 +6,7 @@ import {
   PrismaService,
   type OrcaSystemRlsContext,
   type OrcaDatabaseContext,
-} from '@smartchain/db';
+} from '@orca/db';
 import {
   dispatchFailure,
   stableBookingReference,

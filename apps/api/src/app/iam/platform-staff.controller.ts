@@ -1,4 +1,4 @@
-import type { CursorPaginatedData } from '@smartchain/shared';
+import type { CursorPaginatedData } from '@orca/shared';
 import {
   Body,
   Controller,
@@ -19,7 +19,7 @@ import {
   RequireRoles,
   StaffWarehouseOptionDto,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 import {
   ApiErrorEnvelope,
   ApiOkEnvelope,

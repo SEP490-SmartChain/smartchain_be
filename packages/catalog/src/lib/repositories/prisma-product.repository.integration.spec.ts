@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 
 import { PrismaClient, TenantStatus, type Prisma } from '@prisma/client';
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import type { ProductSyncItem } from '../domain/product.types';
 import { PrismaProductRepository } from './prisma-product.repository';

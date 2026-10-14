@@ -1,7 +1,7 @@
 -- ORCA role accounts for local development and integration tests.
 -- Password for every account: Demo@123456
 --
--- TENANT scope (workspace: smartchain-demo):
+-- TENANT scope (workspace: orca-demo):
 --   owner@orca.test       SELLER_OWNER
 --   staff@orca.test       SELLER_STAFF
 --
@@ -16,13 +16,13 @@
 --   psql "$DIRECT_DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/sql/14-orca-role-accounts.sql
 --
 -- This script is strictly IDEMPOTENT. It will not reset passwords of existing
--- accounts (e.g. existing admin@orca.test or demo@smartchain.test) nor duplicate roles.
+-- accounts (e.g. existing admin@orca.test or demo@orca.test) nor duplicate roles.
 
 BEGIN;
 
--- 1. Ensure smartchain-demo workspace exists
+-- 1. Ensure orca-demo workspace exists
 INSERT INTO public.tenants (id, name, slug, status, created_at, updated_at)
-VALUES (gen_random_uuid(), 'SmartChain Demo', 'smartchain-demo', 'ACTIVE', now(), now())
+VALUES (gen_random_uuid(), 'orca Demo', 'orca-demo', 'ACTIVE', now(), now())
 ON CONFLICT (slug) DO NOTHING;
 
 DO $seed$
@@ -32,10 +32,10 @@ DECLARE
 BEGIN
   SELECT id INTO demo_tenant_id
   FROM public.tenants
-  WHERE slug = 'smartchain-demo' AND deleted_at IS NULL;
+  WHERE slug = 'orca-demo' AND deleted_at IS NULL;
 
   IF demo_tenant_id IS NULL THEN
-    RAISE EXCEPTION 'Workspace smartchain-demo not found.';
+    RAISE EXCEPTION 'Workspace orca-demo not found.';
   END IF;
 
   -- 2. Required RLS session variable for inserting tenant-isolated records

@@ -21,8 +21,8 @@ import {
   type AuthPrincipal,
   type AuthProfile,
   type SessionResult,
-} from '@smartchain/iam';
-import { ApplicationError } from '@smartchain/shared';
+} from '@orca/iam';
+import { ApplicationError } from '@orca/shared';
 
 import {
   ApiErrorEnvelope,
@@ -31,7 +31,7 @@ import {
 } from '../common/openapi/api-envelope.decorator';
 import { verifyAuthOrigin } from './verify-auth-origin';
 
-const COOKIE_NAME = 'smartchain_refresh';
+const COOKIE_NAME = 'orca_refresh';
 const COOKIE_PATH = '/api/v1/auth';
 
 class AuthUserDto implements AuthProfile {

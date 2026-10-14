@@ -1,4 +1,4 @@
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 export interface ReceiptStockInput {
   readonly operationKey: string;
   readonly expectedVersion: number;

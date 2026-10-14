@@ -5,11 +5,11 @@ import { Prisma, DeploymentEnvironment } from '@prisma/client';
 import {
   DispatchCarrierDirectory,
   configuredCarrierEnvironment,
-} from '@smartchain/catalog';
-import { RatingService } from '@smartchain/rating';
-import { DispatchRuleReader, RuleEngine } from '@smartchain/rules';
-import type { OrcaSystemRlsContext } from '@smartchain/db';
-import { ApplicationError, ShipmentLabelStorage } from '@smartchain/shared';
+} from '@orca/catalog';
+import { RatingService } from '@orca/rating';
+import { DispatchRuleReader, RuleEngine } from '@orca/rules';
+import type { OrcaSystemRlsContext } from '@orca/db';
+import { ApplicationError, ShipmentLabelStorage } from '@orca/shared';
 import {
   CarrierBookingClient,
   type CarrierParty,

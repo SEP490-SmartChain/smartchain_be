@@ -27,14 +27,14 @@ import {
   type AsnPage,
   type AsnSummary,
   UpdateAsnDto,
-} from '@smartchain/inventory';
+} from '@orca/inventory';
 import {
   CurrentUser,
   RequireOrcaAction,
   RequireRoles,
   orcaDatabaseContext,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 
 import {
   ApiCreatedEnvelope,

@@ -8,18 +8,14 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 
-import {
-  ApiKeyRoute,
-  CurrentApiClient,
-  type ApiKeyPrincipal,
-} from '@smartchain/iam';
+import { ApiKeyRoute, CurrentApiClient, type ApiKeyPrincipal } from '@orca/iam';
 import {
   IngestOrderDto,
   OrdersService,
   ChannelOrderEntryService,
   FriendlyChannelOrderDto,
   type OrderAccepted,
-} from '@smartchain/orders';
+} from '@orca/orders';
 
 import {
   ApiAcceptedEnvelope,

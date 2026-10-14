@@ -9,7 +9,7 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Inject, Injectable } from '@nestjs/common';
 
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 import {
   S3_CLIENT,

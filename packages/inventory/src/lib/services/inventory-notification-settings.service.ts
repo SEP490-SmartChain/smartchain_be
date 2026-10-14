@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { InventoryNotificationSetting } from '@prisma/client';
-import { PrismaService, type OrcaRlsContext } from '@smartchain/db';
+import { PrismaService, type OrcaRlsContext } from '@orca/db';
 import { inventoryError } from '../domain/inventory-operation.errors';
 import {
   InventoryNotificationSettingDto,

@@ -97,7 +97,7 @@ CREATE INDEX signnow_event_receipts_status_available_at_idx ON signnow_event_rec
 ALTER TABLE signnow_event_receipts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE signnow_event_receipts FORCE ROW LEVEL SECURITY;
 CREATE FUNCTION orca_signnow_callback_admission(environment text,event_ref text) RETURNS boolean LANGUAGE sql STABLE AS $$
- SELECT current_user IN ('app_user','smartchain_app') AND current_setting('app.actor_scope',true)='SIGNNOW_WEBHOOK'
+ SELECT current_user IN ('app_user','orca_app') AND current_setting('app.actor_scope',true)='SIGNNOW_WEBHOOK'
   AND current_setting('app.orca_action',true)='signnow_event.create'
   AND nullif(current_setting('app.seller_user',true),'') IS NULL AND nullif(current_setting('app.platform_user',true),'') IS NULL
   AND nullif(current_setting('app.current_tenant',true),'') IS NULL
@@ -548,7 +548,7 @@ CREATE TRIGGER orca_commercial_agreement_immutable BEFORE INSERT OR UPDATE OR DE
  FOR EACH ROW EXECUTE FUNCTION orca_commercial_agreement_immutable();
 
 DO $$ DECLARE human_role text; BEGIN
- FOREACH human_role IN ARRAY ARRAY['app_user','smartchain_app'] LOOP
+ FOREACH human_role IN ARRAY ARRAY['app_user','orca_app'] LOOP
   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=human_role) THEN
    EXECUTE format('GRANT SELECT,INSERT ON commercial_agreements,contract_signing_requests,contract_acceptances,seller_plan_changes TO %I',human_role);
    EXECUTE format('GRANT UPDATE (retired_at) ON commercial_agreements TO %I',human_role);

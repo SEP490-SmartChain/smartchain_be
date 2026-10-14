@@ -1,5 +1,5 @@
-import type { OrcaDatabaseContext } from '@smartchain/db';
-import type { CursorPaginatedData } from '@smartchain/shared';
+import type { OrcaDatabaseContext } from '@orca/db';
+import type { CursorPaginatedData } from '@orca/shared';
 import type {
   RuleDefinition,
   RuleRecord,

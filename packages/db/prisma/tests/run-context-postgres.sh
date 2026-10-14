@@ -12,7 +12,7 @@ esac
 
 container=$(docker run --detach --memory=768m --memory-swap=768m --cpus=1 \
   --publish 127.0.0.1::5432 \
-  --env POSTGRES_DB=smartchain_test --env POSTGRES_PASSWORD=orca-test-only \
+  --env POSTGRES_DB=orca_test --env POSTGRES_PASSWORD=orca-test-only \
   "$image")
 redis_container=''
 cleanup() {
@@ -21,7 +21,7 @@ cleanup() {
 }
 trap cleanup EXIT
 attempt=0
-until docker exec "$container" pg_isready -h 127.0.0.1 -U postgres -d smartchain_test >/dev/null 2>&1; do
+until docker exec "$container" pg_isready -h 127.0.0.1 -U postgres -d orca_test >/dev/null 2>&1; do
   attempt=$((attempt + 1))
   if [ "$attempt" -ge 30 ]; then docker logs "$container"; exit 1; fi
   sleep 1
@@ -32,18 +32,18 @@ tar -cf - packages/db/prisma/migrations packages/db/prisma/tests scripts/sql | \
   docker exec --interactive "$container" sh -c 'mkdir /repo; tar -xf - -C /repo'
 docker exec --interactive "$container" sh <<'SETUP'
 set -eu
-export PGUSER=postgres PGDATABASE=smartchain_test PGHOST=127.0.0.1 PGPASSWORD=orca-test-only
+export PGUSER=postgres PGDATABASE=orca_test PGHOST=127.0.0.1 PGPASSWORD=orca-test-only
 for migration in /repo/packages/db/prisma/migrations/*/migration.sql; do
   psql -X -q -v ON_ERROR_STOP=1 -f "$migration" >/tmp/migration.log 2>&1 || { cat /tmp/migration.log; exit 1; }
 done
 SETUP
 port=$(docker port "$container" 5432/tcp | sed -n 's/^127\.0\.0\.1://p')
-owner_url="postgresql://postgres:orca-test-only@127.0.0.1:$port/smartchain_test"
+owner_url="postgresql://postgres:orca-test-only@127.0.0.1:$port/orca_test"
 # Match CI: provision the restricted role after migrations, then bootstrap RLS.
 env DATABASE_URL="$owner_url" DIRECT_DATABASE_URL="$owner_url" node scripts/provision-rls-test-role.mjs
 docker exec --interactive "$container" sh <<'SETUP'
 set -eu
-export PGUSER=postgres PGDATABASE=smartchain_test PGHOST=127.0.0.1 PGPASSWORD=orca-test-only
+export PGUSER=postgres PGDATABASE=orca_test PGHOST=127.0.0.1 PGPASSWORD=orca-test-only
 psql -X -q -v ON_ERROR_STOP=1 -f /repo/scripts/sql/00-rls-bootstrap.sql >/tmp/bootstrap.log 2>&1 || { cat /tmp/bootstrap.log; exit 1; }
 psql -X -q -v ON_ERROR_STOP=1 -f /repo/packages/db/prisma/tests/orca-invariants.sql >/tmp/fixtures.log 2>&1 || { cat /tmp/fixtures.log; exit 1; }
 psql -X -q -v ON_ERROR_STOP=1 -f /repo/packages/db/prisma/tests/sprint3-fixtures.sql >/tmp/sprint3-fixtures.log 2>&1 || { cat /tmp/sprint3-fixtures.log; exit 1; }
@@ -52,8 +52,8 @@ psql -X -q -v ON_ERROR_STOP=1 -f /repo/packages/db/prisma/tests/warehouse-ci-reg
 sed -n '/NOTICE:  PASS:/p' /tmp/warehouse-ci.log
 psql -X -q -v ON_ERROR_STOP=1 -c "ALTER ROLE app_user PASSWORD 'orca-test-only';"
 SETUP
-test_url="postgresql://smartchain_app:smartchain_app@127.0.0.1:$port/smartchain_test"
-worker_url="postgresql://orca_worker_app:orca_worker_ci_test_only@127.0.0.1:$port/smartchain_test"
+test_url="postgresql://orca_app:orca_app@127.0.0.1:$port/orca_test"
+worker_url="postgresql://orca_worker_app:orca_worker_ci_test_only@127.0.0.1:$port/orca_test"
 # TTL acceptance requires its own disposable Redis, never the project instance.
 # If 16379 is occupied, Docker fails rather than reusing or flushing another service.
 redis_container=$(docker run --detach --memory=128m --memory-swap=128m --cpus=1 \

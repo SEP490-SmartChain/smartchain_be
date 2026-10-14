@@ -1,6 +1,6 @@
 import { I18nContext } from 'nestjs-i18n';
 
-import { i18nMessage } from '@smartchain/shared';
+import { i18nMessage } from '@orca/shared';
 
 import { I18nMessageService } from './i18n-message.service';
 

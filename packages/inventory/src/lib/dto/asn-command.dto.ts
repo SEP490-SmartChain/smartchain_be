@@ -9,7 +9,7 @@ import {
   MinLength,
 } from 'class-validator';
 
-import { i18nMessage } from '@smartchain/shared';
+import { i18nMessage } from '@orca/shared';
 
 /** Optimistic-concurrency token for ASN submit/cancel commands. */
 export class AsnVersionDto {

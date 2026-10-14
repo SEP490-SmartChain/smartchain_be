@@ -1,4 +1,4 @@
-# @smartchain/fanout
+# @orca/fanout
 
 Nx tags: `type:feature`, `scope:fanout`
 
@@ -13,11 +13,11 @@ Endpoint PLATFORM đa seller và multi-consumer receipt được DEFER.
 
 HTTP body: `{eventId, topic, schemaVersion:1, occurredAt, tenantId, data}`. Data là projection đóng
 ShipmentEventPayloadV1, không có PII, giá mua/bán hoặc credential. Header ID `X-Orca-Event-Id` bằng
-OutboxEvent.id; `X-SmartChain-Signature: sha256=<hex>` ký HMAC-SHA256 trên raw UTF-8 body với secret endpoint.
+OutboxEvent.id; `X-orca-Signature: sha256=<hex>` ký HMAC-SHA256 trên raw UTF-8 body với secret endpoint.
 Receiver verify raw bytes trước parse, so sánh digest bằng constant-time comparison, dedup eventId
 trước effect. V1 chưa có timestamp chống replay; không coi signature là exactly-once transport.
 
-Producer gọi `publishOutboxEvent(tx, input)` qua `@smartchain/db` trong cùng transaction với
+Producer gọi `publishOutboxEvent(tx, input)` qua `@orca/db` trong cùng transaction với
 mutation shipment; tenant/warehouse lấy từ RLS context. `shouldPublishShipmentChange` chặn
 duplicate external event, event cũ/bằng timestamp và status không đổi. Tracking phải duy trì
 checkpoint/dedup trong domain transaction. Contract/guard không triển khai booking engine,

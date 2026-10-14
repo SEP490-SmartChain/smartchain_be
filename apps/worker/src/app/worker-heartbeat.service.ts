@@ -11,7 +11,7 @@ import { ConfigService } from '@nestjs/config';
 import {
   getWorkerHeartbeatKey,
   WORKER_HEARTBEAT_TTL_SECONDS,
-} from '@smartchain/shared';
+} from '@orca/shared';
 import Redis from 'ioredis';
 
 @Injectable()

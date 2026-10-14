@@ -29,7 +29,7 @@ Branches đã tạo trước khi sửa code:
 - BE npm run check:local: PASS, lint/test/build/runtime-check cho 19 projects,
   57 tasks (cache cho 45 tasks không đổi). Script cũng yêu cầu typecheck nhưng
   workspace hiện không có target này; build tsc và ts-jest kiểm types liên quan.
-- PostgreSQL 16 Docker riêng smartchain_sprint3_test: toàn bộ 30 migrations + RLS
+- PostgreSQL 16 Docker riêng orca_sprint3_test: toàn bộ 30 migrations + RLS
   bootstrap áp thành công. API tests dùng app_user; worker dùng orca_worker_app,
   không owner/superuser. Owner chỉ seed/cleanup.
 - Orders + API targeted integration: 3 suites, 23 tests PASS (6 DB intake/worker,
@@ -53,7 +53,7 @@ seed riêng; request/job assertions vẫn bật triggers và FORCE RLS.
 ## Artifact / phần cần phối hợp
 
 - [Handoff schema và contract](SPRINT-3-ORDERS-HANDOFF.md).
-- Mockup: smartchain_fe/docs/design/sprint-3-api-keys.svg.
+- Mockup: orca_fe/docs/design/sprint-3-api-keys.svg.
 - Figma cần file đích; P3 cần người nhận cụ thể; merge develop cần review. Chưa
   thay đổi Jira status, gửi thông điệp, xuất bản Figma, push hoặc merge.
 - Billing thật, thao tác packing, manual/Excel/Google Sheets intake thuộc giai đoạn

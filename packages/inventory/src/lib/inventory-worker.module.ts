@@ -2,7 +2,7 @@ import { InjectQueue, BullModule, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Injectable, Module, type OnModuleInit } from '@nestjs/common';
 import { Queue, type Job, UnrecoverableError } from 'bullmq';
 
-import { DbModule } from '@smartchain/db';
+import { DbModule } from '@orca/db';
 
 import { InventoryClock } from './adapters/inventory-clock';
 import { InventoryModule } from './inventory.module';

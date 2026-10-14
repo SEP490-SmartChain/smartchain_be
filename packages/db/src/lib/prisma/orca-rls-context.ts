@@ -1,4 +1,4 @@
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 export type OrcaRlsOperation = 'read' | 'create' | 'update' | 'delete';
 export type OrcaRlsAction = `${string}.${OrcaRlsOperation}`;

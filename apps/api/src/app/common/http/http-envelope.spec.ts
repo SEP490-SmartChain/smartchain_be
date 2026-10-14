@@ -13,7 +13,7 @@ import {
   type ApiErrorResponse,
   type ApiSuccessResponse,
   i18nMessage,
-} from '@smartchain/shared';
+} from '@orca/shared';
 
 import { I18nMessageService } from '../i18n/i18n-message.service';
 import { HttpExceptionFilter } from './http-exception.filter';

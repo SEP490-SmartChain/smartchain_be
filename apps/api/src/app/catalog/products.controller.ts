@@ -31,14 +31,14 @@ import {
   ConfigureProductDto,
   ImportProductsDto,
   type ProductImportResult,
-} from '@smartchain/catalog';
+} from '@orca/catalog';
 import {
   CurrentUser,
   RequireRoles,
   RequireOrcaAction,
   orcaDatabaseContext,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 
 import { requireTenantId } from '../common/http/require-tenant-id';
 import {

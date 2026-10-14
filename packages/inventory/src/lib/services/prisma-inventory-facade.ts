@@ -8,7 +8,7 @@ import {
   type StockState,
 } from '@prisma/client';
 
-import { PrismaService, type OrcaRlsContext } from '@smartchain/db';
+import { PrismaService, type OrcaRlsContext } from '@orca/db';
 
 import {
   InventoryFacade,

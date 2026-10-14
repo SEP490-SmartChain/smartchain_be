@@ -9,7 +9,7 @@ import {
   Matches,
 } from 'class-validator';
 
-import { i18nMessage } from '@smartchain/shared';
+import { i18nMessage } from '@orca/shared';
 
 export class RegisterBusinessDto {
   @ApiProperty({ minLength: 2, maxLength: 100 })

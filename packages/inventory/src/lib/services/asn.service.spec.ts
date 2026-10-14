@@ -1,4 +1,4 @@
-import type { OrcaRlsContext } from '@smartchain/db';
+import type { OrcaRlsContext } from '@orca/db';
 
 import type { AsnPage, AsnSummary } from '../domain/asn.types';
 import { AsnRepository } from '../domain/asn.types';

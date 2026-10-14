@@ -17,7 +17,7 @@ import {
   StockState,
 } from '@prisma/client';
 
-import { i18nMessage } from '@smartchain/shared';
+import { i18nMessage } from '@orca/shared';
 
 export class InventoryDetailQueryDto {
   @ApiPropertyOptional({ default: 50, maximum: 100 })

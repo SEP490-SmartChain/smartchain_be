@@ -14,7 +14,7 @@ import {
   type ApiErrorBody,
   type ApiErrorResponse,
   type LocalizedMessageArgs,
-} from '@smartchain/shared';
+} from '@orca/shared';
 
 import { I18nMessageService } from '../i18n/i18n-message.service';
 import {

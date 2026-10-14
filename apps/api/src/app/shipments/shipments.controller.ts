@@ -20,9 +20,9 @@ import {
   RequireRoles,
   orcaDatabaseContext,
   type AuthPrincipal,
-} from '@smartchain/iam';
-import { DispatchRepository, ShipmentQueryDto } from '@smartchain/dispatch';
-import { ApplicationError, ShipmentLabelStorage } from '@smartchain/shared';
+} from '@orca/iam';
+import { DispatchRepository, ShipmentQueryDto } from '@orca/dispatch';
+import { ApplicationError, ShipmentLabelStorage } from '@orca/shared';
 import { RawResponse } from '../common/http/raw-response.decorator';
 
 // Sellers (TENANT) and ORCA staff (PLATFORM) share these reads: gate on the central

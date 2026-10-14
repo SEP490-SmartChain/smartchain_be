@@ -5,7 +5,7 @@ import type { ConfigService } from '@nestjs/config';
 import { PrismaClient } from '@prisma/client';
 import type { Job } from 'bullmq';
 
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import { PasswordHasher } from '../adapters/password-hasher';
 import { PasswordResetCrypto } from '../adapters/password-reset-crypto';

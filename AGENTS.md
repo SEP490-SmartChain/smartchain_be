@@ -1,9 +1,9 @@
 # ORCA Backend — Agent Rules
 
-Áp dụng cho toàn bộ repository `smartchain_be`. `CLAUDE.md` là entry tương đương cho Claude Code;
+Áp dụng cho toàn bộ repository `orca_be`. `CLAUDE.md` là entry tương đương cho Claude Code;
 nội dung quy phạm nằm ở file này và [`docs/CODE-CONVENTIONS.md`](docs/CODE-CONVENTIONS.md).
 
-Sản phẩm dùng baseline ORCA; tên repository, Nx aliases và đường dẫn `smartchain_*` vẫn giữ
+Sản phẩm dùng baseline ORCA; tên repository, Nx aliases và đường dẫn `orca_*` vẫn giữ
 nguyên. Không đổi tên kỹ thuật hoặc public contract chỉ vì tên sản phẩm thay đổi.
 
 Từ khoá quy phạm: **BẮT BUỘC** (MUST), **KHÔNG ĐƯỢC** (MUST NOT), **NÊN** (SHOULD),
@@ -39,7 +39,7 @@ vì một best practice được cho là tốt hơn.
 
 Baseline làm việc từ 02/10/2026 là `Report3_Software Requirement Specification.docx`, đối chiếu
 Report 1/2. Nguồn và hash ở [`docs/SRS-SOURCE-MANIFEST.json`](docs/SRS-SOURCE-MANIFEST.json);
-đây không phải bằng chứng báo cáo đã được phê duyệt. Bản SmartChain trong `Folder_Backup` và
+đây không phải bằng chứng báo cáo đã được phê duyệt. Bản orca trong `Folder_Backup` và
 Report 4 còn nội dung cũ chỉ dùng theo trạng thái nguồn trong playbook, không ghi đè yêu cầu ORCA.
 
 - Phân tích thay đổi/xung đột: [`docs/ORCA-SRS-CHANGE-ANALYSIS.md`](docs/ORCA-SRS-CHANGE-ANALYSIS.md).
@@ -49,7 +49,7 @@ Report 4 còn nội dung cũ chỉ dùng theo trạng thái nguồn trong playbo
 
 Schema/migration ORCA từ 03/10/2026 đã được kiểm thử trên PostgreSQL dùng một lần, chưa apply
 lên DB của dự án. Build/test xanh không chứng minh các use case ORCA đã triển khai. Snapshot
-`docs/DB-CURRENT-SCHEMA.md` và `docs/legacy/SMARTCHAIN-DB-DICTIONARY.md` mô tả trước ORCA,
+`docs/DB-CURRENT-SCHEMA.md` và `docs/legacy/orca-DB-DICTIONARY.md` mô tả trước ORCA,
 không dùng làm schema hiện hành.
 
 Khi tài liệu và cấu hình máy mâu thuẫn, tuân thủ cấu hình chặt hơn và sửa tài liệu trong cùng thay
@@ -68,7 +68,7 @@ hoặc review code. Đây là cổng bắt buộc, không phải tài liệu tha
 - Nếu tạo `AGENTS.md` con, file con chỉ được **bổ sung** quy tắc theo phạm vi, **KHÔNG** được làm
   yếu hoặc bỏ qua convention gốc.
 - Khi sửa nghiệp vụ, đối chiếu UC/BR/NFR liên quan trong baseline và traceability; không dùng
-  số UC hoặc role của SmartChain cũ làm yêu cầu ORCA.
+  số UC hoặc role của orca cũ làm yêu cầu ORCA.
 - Khi chạm persistence, authorization hoặc worker, đọc bàn giao DB và schema/migration liên
   quan trước khi sửa; phân biệt constraint đã có với orchestration còn thiếu.
 
@@ -94,7 +94,7 @@ Theo SRS, n8n Edge Connector tham gia UC-69 (Google Sheets order feed), UC-70 (�
 stock ra kênh) và UC-146 (báo cáo tuần cho seller), đều là baseline. BR-46/NFR-15 yêu cầu connector
 dùng scoped public APIs/signed outbound events, retry độc lập; core intake, allocation, pick/pack
 và handover vẫn chạy khi n8n ngừng. Đây là ranh giới vận hành, không loại n8n khỏi phạm vi.
-Quyết định D-05 "bỏ n8n" trong `SmartChain_SRS_v1.0.docx` là lịch sử đã bị baseline ORCA thay thế.
+Quyết định D-05 "bỏ n8n" trong `orca_SRS_v1.0.docx` là lịch sử đã bị baseline ORCA thay thế.
 Compose có sẵn không chứng minh các workflow đã triển khai hoặc đang chạy; đối chiếu source/export
 workflow và kiểm thử từng UC trước khi báo hoàn tất.
 
@@ -121,7 +121,7 @@ code), `docs/DEVELOPMENT-WORKFLOW.md` (git/PR/deploy), `docs/AUTH-SCOPE.md` (ph�
 - `apps/*` là composition root: bootstrap, transport, module wiring, runtime config. Nghiệp vụ
   **KHÔNG** được đặt trong `apps/*` chỉ vì endpoint gọi tới nó.
 - App **KHÔNG** được import app khác. `packages/*` chứa nghiệp vụ/hạ tầng tái sử dụng.
-- Mỗi package chỉ public API qua `src/index.ts`; import chéo bằng `@smartchain/<scope>`; **KHÔNG**
+- Mỗi package chỉ public API qua `src/index.ts`; import chéo bằng `@orca/<scope>`; **KHÔNG**
   deep-import vào `src/lib` của package khác.
 - `packages/shared` là đáy DAG: chỉ chứa contract, primitive, error, port, utility dùng chung;
   **KHÔNG** phụ thuộc ngược vào module nghiệp vụ.
@@ -130,7 +130,7 @@ code), `docs/DEVELOPMENT-WORKFLOW.md` (git/PR/deploy), `docs/AUTH-SCOPE.md` (ph�
 - Đồ thị phụ thuộc phải là DAG và tuân thủ `@nx/enforce-module-boundaries` trong
   `eslint.config.mjs`. **KHÔNG** import vòng, **KHÔNG** dùng dynamic import hoặc đường dẫn tương
   đối để né boundary.
-- Module giao tiếp qua public service/port hoặc domain event trong `@smartchain/shared`.
+- Module giao tiếp qua public service/port hoặc domain event trong `@orca/shared`.
   **KHÔNG** đọc bảng thuộc module khác để né API nghiệp vụ, trừ read model đã được kiến trúc cho
   phép.
 - App/package mới phải có `project.json`, `sourceRoot`, `projectType` và đủ tag `type:*`,

@@ -19,7 +19,7 @@ BEGIN
 END
 $$;
 
--- Cấp trên database đang chạy script (smartchain, smartchain_test trong CI, ...).
+-- Cấp trên database đang chạy script (orca, orca_test trong CI, ...).
 DO $$
 BEGIN
   EXECUTE format('GRANT CONNECT ON DATABASE %I TO app_user', current_database());
@@ -300,10 +300,10 @@ END $$;
 
 -- CI provisions its restricted application role after migrations. Keep PUBLIC revoked.
 DO $$ DECLARE helper text; BEGIN
- IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='smartchain_app') THEN
+ IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='orca_app') THEN
   FOREACH helper IN ARRAY ARRAY['public.orca_product_outstanding(uuid)','public.orca_stock_storage_eligible(uuid)','public.orca_warehouse_outstanding(uuid)','public.orca_manager_assignment(uuid)','public.orca_warehouse_calendar(uuid,timestamp with time zone)','public.orca_asn_intake_available(uuid,timestamp with time zone)','public.orca_inventory_warning_days(uuid,uuid,integer)'] LOOP
    IF to_regprocedure(helper) IS NOT NULL THEN
-    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO smartchain_app',to_regprocedure(helper));
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO orca_app',to_regprocedure(helper));
    END IF;
   END LOOP;
  END IF;
@@ -313,8 +313,8 @@ END $$;
 DO $$ BEGIN
  IF to_regprocedure('public.orca_warehouse_outbox_evidence_allowed(text,text,uuid,uuid,jsonb,text)') IS NOT NULL THEN
   GRANT EXECUTE ON FUNCTION public.orca_warehouse_outbox_evidence_allowed(text,text,uuid,uuid,jsonb,text) TO app_user;
-  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='smartchain_app') THEN
-   GRANT EXECUTE ON FUNCTION public.orca_warehouse_outbox_evidence_allowed(text,text,uuid,uuid,jsonb,text) TO smartchain_app;
+  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='orca_app') THEN
+   GRANT EXECUTE ON FUNCTION public.orca_warehouse_outbox_evidence_allowed(text,text,uuid,uuid,jsonb,text) TO orca_app;
   END IF;
  END IF;
  IF to_regprocedure('public.orca_stock_storage_eligible(uuid)') IS NOT NULL THEN

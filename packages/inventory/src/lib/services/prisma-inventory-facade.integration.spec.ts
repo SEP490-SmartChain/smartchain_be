@@ -5,8 +5,8 @@ import { BullModule, getQueueToken } from '@nestjs/bullmq';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { Queue, QueueEvents } from 'bullmq';
 
-import { PrismaService, type OrcaRlsContext } from '@smartchain/db';
-import { ApplicationError } from '@smartchain/shared';
+import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import { ApplicationError } from '@orca/shared';
 
 import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
 import { PrismaInventoryFacade } from './prisma-inventory-facade';

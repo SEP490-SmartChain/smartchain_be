@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { PrismaService, type OrcaDatabaseContext } from '@smartchain/db';
-import { ApplicationError } from '@smartchain/shared';
+import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
+import { ApplicationError } from '@orca/shared';
 import { OrderAddressDirectory } from './order-address-directory';
 
 export interface OrderLocation {

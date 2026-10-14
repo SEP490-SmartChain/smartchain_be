@@ -9,9 +9,9 @@ import {
   WebhookEndpointService,
   type WebhookEndpointResponseDto,
   type WebhookTestResponseDto,
-} from '@smartchain/fanout';
-import { AuthGuard, IamService, type AuthPrincipal } from '@smartchain/iam';
-import { ApplicationError } from '@smartchain/shared';
+} from '@orca/fanout';
+import { AuthGuard, IamService, type AuthPrincipal } from '@orca/iam';
+import { ApplicationError } from '@orca/shared';
 
 import { TransformInterceptor } from '../common/http/transform.interceptor';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
@@ -41,7 +41,7 @@ const admin: AuthPrincipal = {
 const webhookResponse: WebhookEndpointResponseDto = {
   id: WEBHOOK_ID,
   tenantId: TENANT_ID,
-  url: 'https://erp.example.com/webhooks/smartchain',
+  url: 'https://erp.example.com/webhooks/orca',
   maskedSecret: 'whsec_****Pjzo',
   hasSecret: true,
   eventTypes: ['order.ingested', 'order.routed'],
@@ -157,7 +157,7 @@ describe('WebhookEndpointController HTTP contract', () => {
   it('creates a webhook and returns 201 with success envelope', async () => {
     svc.create.mockResolvedValue(webhookResponse);
     const res = await req('POST', '', {
-      url: 'https://erp.example.com/webhooks/smartchain',
+      url: 'https://erp.example.com/webhooks/orca',
       eventTypes: ['order.ingested'],
       isActive: true,
     });
@@ -177,7 +177,7 @@ describe('WebhookEndpointController HTTP contract', () => {
 
   it('returns 400 when eventTypes is empty', async () => {
     const res = await req('POST', '', {
-      url: 'https://erp.example.com/webhooks/smartchain',
+      url: 'https://erp.example.com/webhooks/orca',
       eventTypes: [],
     });
     expect(res.status).toBe(400);
@@ -186,7 +186,7 @@ describe('WebhookEndpointController HTTP contract', () => {
 
   it('returns 400 when secret format is invalid', async () => {
     const res = await req('POST', '', {
-      url: 'https://erp.example.com/webhooks/smartchain',
+      url: 'https://erp.example.com/webhooks/orca',
       eventTypes: ['order.ingested'],
       secret: 'bad-secret',
     });
@@ -196,7 +196,7 @@ describe('WebhookEndpointController HTTP contract', () => {
 
   it('returns 400 when unknown fields are sent (whitelist mode)', async () => {
     const res = await req('POST', '', {
-      url: 'https://erp.example.com/webhooks/smartchain',
+      url: 'https://erp.example.com/webhooks/orca',
       eventTypes: ['order.ingested'],
       unknownField: 'x',
     });
@@ -416,7 +416,7 @@ describe('WebhookEndpointController HTTP contract', () => {
       maskedSecret: 'whsec_****cdef',
     });
     const res = await req('POST', '', {
-      url: 'https://erp.example.com/webhooks/smartchain',
+      url: 'https://erp.example.com/webhooks/orca',
       eventTypes: ['order.ingested'],
     });
     const body = (await res.json()) as any;
@@ -439,7 +439,7 @@ describe('WebhookEndpointController HTTP contract', () => {
 
   it('returns 400 when eventTypes is not a Report 3 topic', async () => {
     const res = await req('POST', '', {
-      url: 'https://erp.example.com/webhooks/smartchain',
+      url: 'https://erp.example.com/webhooks/orca',
       eventTypes: ['order.created'],
     });
     expect(res.status).toBe(400);

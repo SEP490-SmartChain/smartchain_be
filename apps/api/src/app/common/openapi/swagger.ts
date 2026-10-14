@@ -6,10 +6,10 @@ export const API_KEY_SECURITY = 'api-key';
 
 export function setupSwagger(app: INestApplication): void {
   const config = new DocumentBuilder()
-    .setTitle('SmartChain API')
+    .setTitle('orca API')
     .setDescription(
       [
-        'SmartChain multi-tenant logistics orchestration API.',
+        'orca multi-tenant logistics orchestration API.',
         '',
         'Error messages support Vietnamese and English. Select a language with',
         '`?lang`, `x-lang`, a `lang` cookie, or `Accept-Language`; Vietnamese is',

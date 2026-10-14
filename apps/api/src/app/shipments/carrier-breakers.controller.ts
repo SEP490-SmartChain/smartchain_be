@@ -5,8 +5,8 @@ import {
   RequireRoles,
   orcaDatabaseContext,
   type AuthPrincipal,
-} from '@smartchain/iam';
-import { DispatchRepository, RedisCarrierBreaker } from '@smartchain/dispatch';
+} from '@orca/iam';
+import { DispatchRepository, RedisCarrierBreaker } from '@orca/dispatch';
 
 @Controller('v1/platform/integrations/carrier-breakers')
 @ApiTags('Carrier integration health')

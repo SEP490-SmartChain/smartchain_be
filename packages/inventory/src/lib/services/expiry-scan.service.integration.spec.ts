@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 import { InventoryClock } from '../adapters/inventory-clock';
 import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
 import { ExpiryScanService } from './expiry-scan.service';

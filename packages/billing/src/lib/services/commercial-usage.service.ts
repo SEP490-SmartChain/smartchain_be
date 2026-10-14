@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { PrismaService } from '@smartchain/db';
-import { orcaDatabaseContext, type AuthPrincipal } from '@smartchain/iam';
+import { PrismaService } from '@orca/db';
+import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
 
 import { commercialError } from '../domain/commercial.errors';
 

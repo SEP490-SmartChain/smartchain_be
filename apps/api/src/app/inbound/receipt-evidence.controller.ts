@@ -13,11 +13,8 @@ import {
   RequireOrcaAction,
   orcaDatabaseContext,
   type AuthPrincipal,
-} from '@smartchain/iam';
-import {
-  ReceiptEvidenceDto,
-  ReceiptEvidenceService,
-} from '@smartchain/inventory';
+} from '@orca/iam';
+import { ReceiptEvidenceDto, ReceiptEvidenceService } from '@orca/inventory';
 import {
   ApiErrorEnvelope,
   ApiOkEnvelope,

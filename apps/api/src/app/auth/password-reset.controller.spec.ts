@@ -18,7 +18,7 @@ import {
   passwordResetUnavailable,
   type ResetConfirmResult,
   type ResetRequestResult,
-} from '@smartchain/iam';
+} from '@orca/iam';
 
 import { LoggerModule, Logger as PinoLogger } from 'nestjs-pino';
 import { TransformInterceptor } from '../common/http/transform.interceptor';

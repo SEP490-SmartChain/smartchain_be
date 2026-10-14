@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 export const RECEIPT_REVIEW_DECISIONS = ['APPROVE', 'RETURN'] as const;
 export interface ReceiptReviewInput {

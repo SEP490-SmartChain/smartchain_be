@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
-import { PrismaService, type OrcaRlsContext } from '@smartchain/db';
+import { PrismaService, type OrcaRlsContext } from '@orca/db';
 import { PrismaAsnRepository } from './prisma-asn.repository';
 import { IntegrationPrincipals } from './integration-principals.fixture';
 

@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 
-import { ContractViewDto } from '@smartchain/billing';
+import { ContractViewDto } from '@orca/billing';
 
 export class CommercialIdDto {
   @ApiProperty() id!: string;

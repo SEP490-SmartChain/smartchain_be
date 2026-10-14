@@ -1,6 +1,6 @@
 import { Module, type DynamicModule, type Type } from '@nestjs/common';
 
-import { DbModule } from '@smartchain/db';
+import { DbModule } from '@orca/db';
 
 import { InventoryClock } from './adapters/inventory-clock';
 import { InventoryFacade } from './domain/inventory-facade.types';
@@ -30,7 +30,7 @@ import { InventoryNotificationSettingsService } from './services/inventory-notif
 import { InventoryDigestDeliveryService } from './services/inventory-digest-delivery.service';
 
 /**
- * InventoryModule — public API của package `@smartchain/inventory`.
+ * InventoryModule — public API của package `@orca/inventory`.
  *
  * Chỉ những gì export ở đây (và re-export trong `src/index.ts`) mới được
  * package khác nhìn thấy. Mọi thứ còn lại là nội bộ của package.

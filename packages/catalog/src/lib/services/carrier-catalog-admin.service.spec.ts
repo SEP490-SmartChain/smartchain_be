@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import type { OrcaPlatformRlsContext } from '@smartchain/db';
+import type { OrcaPlatformRlsContext } from '@orca/db';
 
 import type { CarrierCatalogWriteRepository } from '../repositories/carrier-catalog-write.repository';
 import { CarrierCatalogAdminService } from './carrier-catalog-admin.service';

@@ -1,9 +1,9 @@
 import { ConfigService } from '@nestjs/config';
 import { Prisma, type Prisma as PrismaTypes } from '@prisma/client';
 
-import { PrismaService } from '@smartchain/db';
-import type { AuthPrincipal } from '@smartchain/iam';
-import { PrivateArtifactStorage } from '@smartchain/uploads';
+import { PrismaService } from '@orca/db';
+import type { AuthPrincipal } from '@orca/iam';
+import { PrivateArtifactStorage } from '@orca/uploads';
 
 import type { BankReceiptDto } from '../dto/commercial.dto';
 import { BankReceiptService } from './bank-receipt.service';

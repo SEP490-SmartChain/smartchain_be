@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { InboundShipmentStatus, Prisma } from '@prisma/client';
 
-import { type OrcaRlsContext, PrismaService } from '@smartchain/db';
+import { type OrcaRlsContext, PrismaService } from '@orca/db';
 
 import { asnError } from '../domain/asn.errors';
 import type {

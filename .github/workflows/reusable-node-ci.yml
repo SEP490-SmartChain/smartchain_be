@@ -39,12 +39,12 @@ jobs:
       postgres:
         image: postgres:15-alpine
         env:
-          POSTGRES_USER: smartchain
-          POSTGRES_PASSWORD: smartchain
-          POSTGRES_DB: smartchain_test
+          POSTGRES_USER: orca
+          POSTGRES_PASSWORD: orca
+          POSTGRES_DB: orca_test
         ports: ['5432:5432']
         options: >-
-          --health-cmd="pg_isready -U smartchain"
+          --health-cmd="pg_isready -U orca"
           --health-interval=5s --health-timeout=3s --health-retries=10
       redis:
         image: redis:7-alpine
@@ -55,20 +55,20 @@ jobs:
           --health-interval=5s --health-timeout=3s --health-retries=10
 
     env:
-      DATABASE_URL: postgresql://smartchain:smartchain@localhost:5432/smartchain_test
-      DIRECT_DATABASE_URL: postgresql://smartchain:smartchain@localhost:5432/smartchain_test
+      DATABASE_URL: postgresql://orca:orca@localhost:5432/orca_test
+      DIRECT_DATABASE_URL: postgresql://orca:orca@localhost:5432/orca_test
       REDIS_URL: redis://localhost:6379
-      # smartchain là owner của schema (chạy migration) nên KHÔNG bị RLS chặn —
-      # policy RLS (không FORCE) bỏ qua chủ bảng. smartchain_app là role hạn chế,
+      # orca là owner của schema (chạy migration) nên KHÔNG bị RLS chặn —
+      # policy RLS (không FORCE) bỏ qua chủ bảng. orca_app là role hạn chế,
       # được tạo ở bước "Provision restricted..." bên dưới, dùng để integration
       # test chứng minh RLS thật sự cách ly tenant.
-      AUTH_TEST_OWNER_URL: postgresql://smartchain:smartchain@localhost:5432/smartchain_test
-      AUTH_TEST_APP_URL: postgresql://smartchain_app:smartchain_app@localhost:5432/smartchain_test
-      CATALOG_TEST_OWNER_URL: postgresql://smartchain:smartchain@localhost:5432/smartchain_test
-      CATALOG_TEST_APP_URL: postgresql://smartchain_app:smartchain_app@localhost:5432/smartchain_test
-      INVENTORY_TEST_OWNER_URL: postgresql://smartchain:smartchain@localhost:5432/smartchain_test
-      INVENTORY_TEST_APP_URL: postgresql://smartchain_app:smartchain_app@localhost:5432/smartchain_test
-      INVENTORY_TEST_WORKER_URL: postgresql://orca_worker_app:orca_worker_ci_test_only@localhost:5432/smartchain_test
+      AUTH_TEST_OWNER_URL: postgresql://orca:orca@localhost:5432/orca_test
+      AUTH_TEST_APP_URL: postgresql://orca_app:orca_app@localhost:5432/orca_test
+      CATALOG_TEST_OWNER_URL: postgresql://orca:orca@localhost:5432/orca_test
+      CATALOG_TEST_APP_URL: postgresql://orca_app:orca_app@localhost:5432/orca_test
+      INVENTORY_TEST_OWNER_URL: postgresql://orca:orca@localhost:5432/orca_test
+      INVENTORY_TEST_APP_URL: postgresql://orca_app:orca_app@localhost:5432/orca_test
+      INVENTORY_TEST_WORKER_URL: postgresql://orca_worker_app:orca_worker_ci_test_only@localhost:5432/orca_test
       INVENTORY_TEST_REDIS_PORT: '16379'
       # The PostgreSQL service is created and removed for this job only; rule tests require a disposable database.
       ORCA_DISPOSABLE_DB: '1'
@@ -77,9 +77,9 @@ jobs:
       NX_DAEMON: 'false'
       S3_ENDPOINT: http://localhost:9000
       S3_REGION: us-east-1
-      S3_BUCKET: smartchain-uploads
-      S3_ACCESS_KEY: smartchain
-      S3_SECRET_KEY: smartchain123
+      S3_BUCKET: orca-uploads
+      S3_ACCESS_KEY: orca
+      S3_SECRET_KEY: orca123
 
     steps:
       # fetch-depth: 0 là bắt buộc — nx affected cần lịch sử git để tính base
@@ -184,7 +184,7 @@ jobs:
       - name: Apply migrations to CI PostgreSQL
         run: npx prisma migrate deploy --schema=packages/db/prisma/schema.prisma
 
-      # smartchain_app KHÔNG phải owner và không có BYPASSRLS, nên RLS policy áp
+      # orca_app KHÔNG phải owner và không có BYPASSRLS, nên RLS policy áp
       # dụng đầy đủ — cần thiết để integration test (packages/iam, packages/catalog)
       # chứng minh cách ly tenant thật thay vì skip hoặc pass giả qua owner role.
       # Dùng script Node (PrismaClient.$executeRawUnsafe) thay vì
@@ -203,7 +203,7 @@ jobs:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: >-
           docker exec -i "$POSTGRES_CONTAINER"
-          psql -v ON_ERROR_STOP=1 -q -U smartchain -d smartchain_test
+          psql -v ON_ERROR_STOP=1 -q -U orca -d orca_test
           < scripts/sql/00-rls-bootstrap.sql
 
       - name: Format check
@@ -226,7 +226,7 @@ jobs:
       # account (own-profile/audit outbox) và worker-privileges (grant tối thiểu của worker). Test "isolates tenant settings" từng
       # fail vì CI chưa chạy RLS bootstrap ở trên, không phải lỗi rò rỉ của repository. Chưa bật:
       # prisma-auth.repository.integration.spec.ts (giả định role tên `app_user` và bảng outbox
-      # rỗng, khác role `smartchain_app` của CI) và password-reset (beforeEach băm Argon2 dễ vượt
+      # rỗng, khác role `orca_app` của CI) và password-reset (beforeEach băm Argon2 dễ vượt
       # timeout 5 giây khi runner tải cao).
       - name: RLS integration tests (real PostgreSQL)
         run: |

@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { CursorPaginationQueryDto, i18nMessage } from '@smartchain/shared';
+import { CursorPaginationQueryDto, i18nMessage } from '@orca/shared';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMinSize,

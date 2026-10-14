@@ -5,10 +5,10 @@ set -euo pipefail
 
 APP="${1:?missing artifact name}"
 IMAGE="${2:?missing immutable image reference}"
-NETWORK=smartchain-smoke
-POSTGRES=smartchain-smoke-postgres
-REDIS=smartchain-smoke-redis
-CONTAINER=smartchain-smoke-app
+NETWORK=orca-smoke
+POSTGRES=orca-smoke-postgres
+REDIS=orca-smoke-redis
+CONTAINER=orca-smoke-app
 
 case "$APP" in
   api | worker | migrator) ;;
@@ -28,20 +28,20 @@ cleanup
 
 docker network create "$NETWORK" >/dev/null
 docker run -d --name "$POSTGRES" --network "$NETWORK" \
-  -e POSTGRES_USER=smartchain \
-  -e POSTGRES_PASSWORD=smartchain \
-  -e POSTGRES_DB=smartchain_smoke \
+  -e POSTGRES_USER=orca \
+  -e POSTGRES_PASSWORD=orca \
+  -e POSTGRES_DB=orca_smoke \
   postgres:15-alpine >/dev/null
 
 for _ in $(seq 30); do
-  if docker exec "$POSTGRES" pg_isready -U smartchain -d smartchain_smoke >/dev/null 2>&1; then
+  if docker exec "$POSTGRES" pg_isready -U orca -d orca_smoke >/dev/null 2>&1; then
     break
   fi
   sleep 1
 done
-docker exec "$POSTGRES" pg_isready -U smartchain -d smartchain_smoke >/dev/null
+docker exec "$POSTGRES" pg_isready -U orca -d orca_smoke >/dev/null
 
-database_url="postgresql://smartchain:smartchain@${POSTGRES}:5432/smartchain_smoke?schema=public"
+database_url="postgresql://orca:orca@${POSTGRES}:5432/orca_smoke?schema=public"
 
 if [ "$APP" = migrator ]; then
   docker run --rm --network "$NETWORK" \
@@ -69,7 +69,7 @@ args=(
   -e NODE_ENV=production
   -e DATABASE_URL="$database_url"
   -e DIRECT_DATABASE_URL="$database_url"
-  -e AUTH_WEB_ORIGIN=https://app.smartchain.vn
+  -e AUTH_WEB_ORIGIN=https://app.orca.vn
   -e PASSWORD_RESET_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 )
 
@@ -79,7 +79,7 @@ if [ "$APP" = api ]; then
     -e PORT=3000
     -e SWAGGER_ENABLED=false
     -e REDIS_URL=redis://127.0.0.1:6379
-    -e MONGO_URL=mongodb://127.0.0.1:27017/smartchain_smoke
+    -e MONGO_URL=mongodb://127.0.0.1:27017/orca_smoke
     -e JWT_ACCESS_SECRET=ci-smoke-access-secret-at-least-32-characters
     -e JWT_REFRESH_SECRET=ci-smoke-refresh-secret-at-least-32-characters
     -e CREDENTIAL_ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000
@@ -96,7 +96,7 @@ if [ "$APP" = worker ]; then
     -e REDIS_URL="redis://${REDIS}:6379"
     -e SMTP_HOST=127.0.0.1
     -e SMTP_PORT=587
-    -e SMTP_FROM="SmartChain Support <noreply@smartchain.vn>"
+    -e SMTP_FROM="orca Support <noreply@orca.vn>"
     -e SMTP_SECURE=false
     -e SMTP_REQUIRE_TLS=true
   )
@@ -117,7 +117,7 @@ else
     # Finding the startup line in the logs is sufficient proof of a healthy boot;
     # the container may have already exited by the time a second inspect runs
     # (TOCTOU), so we do NOT gate exit 0 on a live-running check here.
-    if docker logs "$CONTAINER" 2>&1 | grep -q 'SmartChain worker started — consuming BullMQ jobs'; then
+    if docker logs "$CONTAINER" 2>&1 | grep -q 'orca worker started — consuming BullMQ jobs'; then
       exit 0
     fi
     [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER")" = true ] || break

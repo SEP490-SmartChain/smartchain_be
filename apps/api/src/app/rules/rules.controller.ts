@@ -12,11 +12,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import {
-  CurrentUser,
-  RequireAction,
-  type AuthPrincipal,
-} from '@smartchain/iam';
+import { CurrentUser, RequireAction, type AuthPrincipal } from '@orca/iam';
 import {
   CreateRuleDto,
   EditRuleDto,
@@ -31,8 +27,8 @@ import {
   RuleVersionCommandDto,
   RuleSimulationDto,
   RuleSimulationResponseDto,
-} from '@smartchain/rules';
-import { CursorPaginationQueryDto } from '@smartchain/shared';
+} from '@orca/rules';
+import { CursorPaginationQueryDto } from '@orca/shared';
 import {
   ApiCreatedEnvelope,
   ApiErrorEnvelope,

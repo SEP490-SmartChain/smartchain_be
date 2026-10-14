@@ -1,10 +1,10 @@
 import { Controller, Get } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { RequireRoles } from '@smartchain/iam';
+import { RequireRoles } from '@orca/iam';
 import {
   PlatformDashboardService,
   SystemDashboardOverviewResponseDto,
-} from '@smartchain/platform';
+} from '@orca/platform';
 
 import {
   ApiErrorEnvelope,

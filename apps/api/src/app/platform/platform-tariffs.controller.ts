@@ -12,14 +12,14 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 
-import { RatingCatalogueService } from '@smartchain/catalog';
-import type { OrcaPlatformRlsContext } from '@smartchain/db';
+import { RatingCatalogueService } from '@orca/catalog';
+import type { OrcaPlatformRlsContext } from '@orca/db';
 import {
   CurrentUser,
   RequireRoles,
   buildOrcaContext,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 import {
   PurchaseTariffDto,
   RatingPreviewDto,
@@ -31,7 +31,7 @@ import {
   TariffCloseDto,
   UpdatePurchaseTariffDto,
   UpdateSellerTariffDto,
-} from '@smartchain/rating';
+} from '@orca/rating';
 
 @ApiTags('Platform - Freight tariffs')
 @ApiBearerAuth()

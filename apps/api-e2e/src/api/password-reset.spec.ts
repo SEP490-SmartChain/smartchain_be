@@ -125,7 +125,7 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
 
         const tenantId = randomUUID();
         const userId = randomUUID();
-        const email = `active-e2e-${userId.slice(0, 8)}@smartchain.vn`;
+        const email = `active-e2e-${userId.slice(0, 8)}@orca.vn`;
         const initialPasswordHash =
           '$argon2id$v=19$m=65536,t=3,p=4$original_e2e_password_hash_1234567890';
 
@@ -247,7 +247,7 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
               NODE_ENV: 'development',
               SMTP_HOST: '127.0.0.1',
               SMTP_PORT: String(smtpPort),
-              SMTP_FROM: 'noreply@smartchain.vn',
+              SMTP_FROM: 'noreply@orca.vn',
               SMTP_SECURE: 'false',
               SMTP_REQUIRE_TLS: 'false',
             },
@@ -448,7 +448,7 @@ describe('POST /api/v1/auth/reset-password (E2E)', () => {
 
         const tenantId = randomUUID();
         const userId = randomUUID();
-        const email = `confirm-e2e-${userId.slice(0, 8)}@smartchain.vn`;
+        const email = `confirm-e2e-${userId.slice(0, 8)}@orca.vn`;
         const rawToken = `${randomUUID()}.e2e-mac-value`;
         const tokenHash = createHash('sha256').update(rawToken).digest('hex');
         const otherTokenHash = createHash('sha256')
@@ -647,7 +647,7 @@ describe('POST /api/v1/auth/reset-password (E2E)', () => {
         });
 
         const platformUserId = randomUUID();
-        const email = `confirm-e2e-admin-${platformUserId.slice(0, 8)}@smartchain.vn`;
+        const email = `confirm-e2e-admin-${platformUserId.slice(0, 8)}@orca.vn`;
         const rawToken = `${randomUUID()}.e2e-admin-mac-value`;
         const tokenHash = createHash('sha256').update(rawToken).digest('hex');
         const primaryTokenId = randomUUID();

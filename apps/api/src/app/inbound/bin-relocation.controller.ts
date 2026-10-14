@@ -20,13 +20,13 @@ import {
   RequireRoles,
   orcaDatabaseContext,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 import {
   BinRelocationService,
   BinRelocationDto,
   PutawayQueryDto,
   RelocationBinQueryDto,
-} from '@smartchain/inventory';
+} from '@orca/inventory';
 import {
   ApiErrorEnvelope,
   ApiOkEnvelope,

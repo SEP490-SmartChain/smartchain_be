@@ -5,8 +5,8 @@ import {
   type OrcaPlatformRlsContext,
   type OrcaSystemRlsContext,
   type OrcaRlsAction,
-} from '@smartchain/db';
-import { ApplicationError } from '@smartchain/shared';
+} from '@orca/db';
+import { ApplicationError } from '@orca/shared';
 
 /** Narrow catalogue read model for rating; never returns accounts or credentials. */
 @Injectable()

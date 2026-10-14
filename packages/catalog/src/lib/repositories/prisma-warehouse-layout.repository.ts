@@ -6,8 +6,8 @@ import {
   PrismaClientUnknownRequestError,
 } from '@prisma/client/runtime/library';
 
-import { PrismaService, type OrcaDatabaseContext } from '@smartchain/db';
-import { ApplicationError } from '@smartchain/shared';
+import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
+import { ApplicationError } from '@orca/shared';
 
 import {
   generateBinCodes,

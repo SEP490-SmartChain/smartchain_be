@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
-import type { OrcaPlatformRlsContext } from '@smartchain/db';
-import type { CursorPaginatedData } from '@smartchain/shared';
+import type { OrcaPlatformRlsContext } from '@orca/db';
+import type { CursorPaginatedData } from '@orca/shared';
 
 import { carrierCatalogErrors } from '../domain/catalog.errors';
 import type {

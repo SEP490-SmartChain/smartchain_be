@@ -4,7 +4,7 @@ import {
   type OnApplicationBootstrap,
   type OnApplicationShutdown,
 } from '@nestjs/common';
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import {
   USER_PROFILE_UPDATED_EVENT_VERSION,

@@ -167,7 +167,7 @@ export class CarrierSummaryResponseDto {
 
   @ApiPropertyOptional({
     description: 'Carrier logo image URL',
-    example: 'https://smartchain.vn/assets/carriers/ghn.png',
+    example: 'https://orca.vn/assets/carriers/ghn.png',
     nullable: true,
   })
   logoUrl!: string | null;

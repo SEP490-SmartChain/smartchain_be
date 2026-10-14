@@ -13,7 +13,7 @@ import {
   Max,
   Min,
 } from 'class-validator';
-import { i18nMessage } from '@smartchain/shared';
+import { i18nMessage } from '@orca/shared';
 import type { WarehouseCalendar } from '../domain/warehouse.types';
 
 export class WarehouseCalendarResponseDto implements WarehouseCalendar {

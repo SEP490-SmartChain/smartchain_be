@@ -15,10 +15,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
-import {
-  CursorPaginationQueryDto,
-  type RoutingTargetKind,
-} from '@smartchain/shared';
+import { CursorPaginationQueryDto, type RoutingTargetKind } from '@orca/shared';
 import { RULE_TYPES, type RuleType } from '../domain/rule-engine.types';
 
 export class RuleListQueryDto extends CursorPaginationQueryDto {

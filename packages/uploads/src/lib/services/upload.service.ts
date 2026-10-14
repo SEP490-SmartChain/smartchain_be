@@ -3,7 +3,7 @@ import { extname } from 'node:path';
 
 import { Injectable } from '@nestjs/common';
 
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 import {
   invalidUploadSize,

@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 
-import type { OrcaDatabaseAction } from '@smartchain/db';
+import type { OrcaDatabaseAction } from '@orca/db';
 
 import { forbidden, unauthenticated } from '../domain/auth.errors';
 import { decideOrcaDatabaseAction } from '../domain/orca-database-access';

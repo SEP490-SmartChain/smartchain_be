@@ -1,4 +1,4 @@
--- SmartChain standard 3PL carriers demo seed data (development/staging).
+-- orca standard 3PL carriers demo seed data (development/staging).
 -- Run using the database owner:
 --   psql "$DIRECT_DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/sql/12-demo-carriers.sql
 --
@@ -15,9 +15,9 @@ BEGIN
   -- 1. Carriers
   INSERT INTO public.carriers (id, code, name, logo_url, is_active, created_at, updated_at)
   VALUES
-    (ghn_id, 'GHN', 'Giao Hàng Nhanh', 'https://smartchain.vn/assets/carriers/ghn.svg', true, now(), now()),
-    (ghtk_id, 'GHTK', 'Giao Hàng Tiết Kiệm', 'https://smartchain.vn/assets/carriers/ghtk.svg', true, now(), now()),
-    (vtp_id, 'VTP', 'Viettel Post', 'https://smartchain.vn/assets/carriers/vtp.svg', true, now(), now())
+    (ghn_id, 'GHN', 'Giao Hàng Nhanh', 'https://orca.vn/assets/carriers/ghn.svg', true, now(), now()),
+    (ghtk_id, 'GHTK', 'Giao Hàng Tiết Kiệm', 'https://orca.vn/assets/carriers/ghtk.svg', true, now(), now()),
+    (vtp_id, 'VTP', 'Viettel Post', 'https://orca.vn/assets/carriers/vtp.svg', true, now(), now())
   ON CONFLICT (code) DO NOTHING;
 
   -- Re-read IDs in case they were generated previously

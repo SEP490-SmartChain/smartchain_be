@@ -3,8 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { PrismaService, type OrcaRlsContext } from '@smartchain/db';
-import { ApplicationError } from '@smartchain/shared';
+import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import { ApplicationError } from '@orca/shared';
 
 import { InventoryClock } from '../adapters/inventory-clock';
 import { asnError } from '../domain/asn.errors';

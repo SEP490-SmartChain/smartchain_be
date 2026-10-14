@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 
-import { PrismaService, type OrcaDatabaseContext } from '@smartchain/db';
-import { ApplicationError } from '@smartchain/shared';
+import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
+import { ApplicationError } from '@orca/shared';
 
 import { diffProductSync } from '../domain/product-sync';
 import type {

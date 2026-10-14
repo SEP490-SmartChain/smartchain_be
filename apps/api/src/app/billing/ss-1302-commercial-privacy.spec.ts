@@ -11,16 +11,16 @@ import {
   OnboardingInvoiceService,
   PlanCatalogService,
   SellerContractService,
-} from '@smartchain/billing';
-import { PrismaService, type OrcaDatabaseContext } from '@smartchain/db';
+} from '@orca/billing';
+import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import {
   AuthGuard,
   IamService,
   OrcaActionGuard,
   type AuthPrincipal,
   type OrcaRole,
-} from '@smartchain/iam';
-import { PrivateArtifactStorage } from '@smartchain/uploads';
+} from '@orca/iam';
+import { PrivateArtifactStorage } from '@orca/uploads';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';

@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 import { fetchPdfLabel, record } from './carrier-http.util';
 import type { CarrierResolution } from '../domain/dispatch-state';
-import { CARRIER_DEFAULT_ENDPOINTS } from '@smartchain/catalog';
+import { CARRIER_DEFAULT_ENDPOINTS } from '@orca/catalog';
 import { bookingError } from '../domain/carrier-booking.errors';
 import {
   CarrierBookingClient,

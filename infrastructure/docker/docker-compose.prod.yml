@@ -1,4 +1,4 @@
-name: smartchain-${SLOT}
+name: orca-${SLOT}
 
 x-app: &app
   restart: unless-stopped
@@ -46,7 +46,7 @@ services:
 networks:
   edge:
     external: true
-    name: smartchain-edge
+    name: orca-edge
   data:
     external: true
-    name: smartchain-data
+    name: orca-data

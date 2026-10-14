@@ -23,8 +23,8 @@ import {
   TenantSummaryResponseDto,
   UpdateTenantStatusDto,
   type AuthPrincipal,
-} from '@smartchain/iam';
-import type { CursorPaginatedData } from '@smartchain/shared';
+} from '@orca/iam';
+import type { CursorPaginatedData } from '@orca/shared';
 
 import {
   getRequestId,

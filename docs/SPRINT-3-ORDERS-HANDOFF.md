@@ -37,7 +37,7 @@ dùng owner/superuser cho request hoặc worker.
 ## Contract package.packed (SS-1157)
 
 Public export `PackagePackedEventV1` / `PackagePackedPayloadV1` trong
-`@smartchain/shared`. Producer packing phát sau commit bằng transactional outbox;
+`@orca/shared`. Producer packing phát sau commit bằng transactional outbox;
 Sprint này công bố contract, chưa triển khai thao tác packing.
 
 ```json

@@ -21,13 +21,13 @@ import {
   RequireOrcaAction,
   orcaDatabaseContext,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 import {
   InventoryNotificationSettingDto,
   InventoryNotificationSettingScopeDto,
   InventoryNotificationSettingsService,
   type InventoryNotificationSettingView,
-} from '@smartchain/inventory';
+} from '@orca/inventory';
 import {
   ApiCreatedEnvelope,
   ApiErrorEnvelope,

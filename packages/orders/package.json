@@ -1,5 +1,5 @@
 {
-  "name": "@smartchain/orders",
+  "name": "@orca/orders",
   "version": "0.0.1",
   "private": true,
   "type": "commonjs",

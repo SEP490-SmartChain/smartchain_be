@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { PrismaService, type OrcaSystemRlsContext } from '@smartchain/db';
-import { ApplicationError } from '@smartchain/shared';
+import { PrismaService, type OrcaSystemRlsContext } from '@orca/db';
+import { ApplicationError } from '@orca/shared';
 import { parseRuleDefinition } from '../domain/rule-configuration';
 import { parseRuleSnapshots } from '../domain/rule-snapshot';
 import type { RoutingRuleSnapshot } from '../domain/rule-engine.types';

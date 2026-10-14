@@ -5,13 +5,13 @@ import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 
-import { WarehouseLayoutService } from '@smartchain/catalog';
+import { WarehouseLayoutService } from '@orca/catalog';
 import {
   AuthGuard,
   OrcaActionGuard,
   IamService,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';

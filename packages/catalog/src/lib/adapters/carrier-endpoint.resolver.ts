@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DeploymentEnvironment } from '@prisma/client';
 
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import { CARRIER_DEFAULT_ENDPOINTS } from '../config/carrier-endpoint.config';
 import { carrierNotFound } from '../domain/carrier-credential.errors';

@@ -19,7 +19,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { IsString, Length, Matches } from 'class-validator';
-import { i18nMessage } from '@smartchain/shared';
+import { i18nMessage } from '@orca/shared';
 
 import {
   ChangeStaffAccountStatusDto,
@@ -36,7 +36,7 @@ import {
   type StaffAccount,
   type StaffAccountPage,
   type StaffAccountStatus,
-} from '@smartchain/iam';
+} from '@orca/iam';
 
 import {
   ApiErrorEnvelope,

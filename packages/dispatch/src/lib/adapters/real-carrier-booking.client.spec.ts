@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { DeploymentEnvironment } from '@prisma/client';
-import { CARRIER_DEFAULT_ENDPOINTS } from '@smartchain/catalog';
+import { CARRIER_DEFAULT_ENDPOINTS } from '@orca/catalog';
 import { RealCarrierBookingClient } from './real-carrier-booking.client';
 import {
   type CarrierBookingAccount,

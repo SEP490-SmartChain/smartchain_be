@@ -1,9 +1,9 @@
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 
-import { PrismaService, type OrcaDatabaseContext } from '@smartchain/db';
-import type { AuthPrincipal } from '@smartchain/iam';
-import { PrivateArtifactStorage } from '@smartchain/uploads';
+import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
+import type { AuthPrincipal } from '@orca/iam';
+import { PrivateArtifactStorage } from '@orca/uploads';
 
 import { sha256 } from '../domain/commercial.rules';
 import { SignNowPort } from '../ports/signnow.port';

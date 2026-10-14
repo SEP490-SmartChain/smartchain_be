@@ -1,4 +1,4 @@
-# SmartChain CI/CD
+# orca CI/CD
 
 ## Supported flow
 
@@ -18,7 +18,7 @@ as a force-rebuild path.
 | `reusable-docker.yml`     | Build affected images, reuse unchanged digests, scan/sign new ones |
 | `cd.yml`                  | Validate `main`, prepare artifacts, and deploy production          |
 | `reusable-vps-deploy.yml` | Verify artifacts, sync files, backup, deploy, and rollback         |
-| `bootstrap-vps.yml`       | One-time `/srv/smartchain` and Docker-network bootstrap            |
+| `bootstrap-vps.yml`       | One-time `/srv/orca` and Docker-network bootstrap                  |
 
 All jobs use GitHub-hosted `ubuntu-latest` runners. Each job receives a fresh VM; there is no
 persistent runner to register on the VPS. See [GitHub-hosted runners](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners).
@@ -73,11 +73,11 @@ Secrets:
 
 Variables:
 
-- `DEPLOY_ROOT=/srv/smartchain`
+- `DEPLOY_ROOT=/srv/orca`
 - `VPS_SSH_PORT=22`
-- `SMARTCHAIN_API_HOST=api.example.com`
+- `orca_API_HOST=api.example.com`
 
-The VPS `/srv/smartchain/.env` defines the application/data secrets, `SMARTCHAIN_API_HOST`, and
+The VPS `/srv/orca/.env` defines the application/data secrets, `orca_API_HOST`, and
 `TRAEFIK_ACME_EMAIL`, plus the n8n host and secrets, as shown in
 `infrastructure/vps/.env.production.example`.
 
@@ -93,6 +93,6 @@ Schema changes must remain backward compatible with the previous application ver
 is still possible.
 
 The quality job provisions restricted application and worker logins only in its disposable
-loopback `smartchain_test` database. Worker grants and RLS remain migration-owned. Inventory TTL
+loopback `orca_test` database. Worker grants and RLS remain migration-owned. Inventory TTL
 tests receive `INVENTORY_TEST_WORKER_URL` and use the disposable Redis service through port
 `16379`; the other suites retain port `6379`. These test passwords are fixture values, not VPS secrets.

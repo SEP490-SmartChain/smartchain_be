@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { DbModule } from '@smartchain/db';
-import { RoutingTargetDirectory } from '@smartchain/shared';
+import { DbModule } from '@orca/db';
+import { RoutingTargetDirectory } from '@orca/shared';
 import { CatalogRoutingTargetDirectory } from './services/routing-target-directory';
 
 import { AxiosCarrierPingClient } from './adapters/axios-carrier-ping.client';
@@ -29,7 +29,7 @@ import { OrderAddressApiClient } from './adapters/order-address-api.client';
 import { OrderLocationsService } from './services/order-locations.service';
 
 /**
- * CatalogModule — public API của package `@smartchain/catalog`.
+ * CatalogModule — public API của package `@orca/catalog`.
  *
  * Quản lý SKU, danh mục hãng và tài khoản hãng thuộc platform theo kho.
  * WarehouseModule cung cấp quản trị kho platform và metadata được phân quyền.

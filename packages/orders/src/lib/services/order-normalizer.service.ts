@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 
 import { Injectable } from '@nestjs/common';
 
-import { PrismaService } from '@smartchain/db';
-import { OrderAddressDirectory } from '@smartchain/catalog';
+import { PrismaService } from '@orca/db';
+import { OrderAddressDirectory } from '@orca/catalog';
 
 import {
   ORDER_NORMALIZE_JOB,

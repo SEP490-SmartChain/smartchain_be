@@ -1,14 +1,14 @@
 import 'reflect-metadata';
 import { Queue } from 'bullmq';
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 import {
   FanoutService,
   PrismaWebhookDeliveryRepository,
   WebhookDeliveryConfig,
   WEBHOOK_DELIVERY_QUEUE,
   type WebhookDeliveryJob,
-} from '@smartchain/fanout';
-import { isEventUuid } from '@smartchain/shared';
+} from '@orca/fanout';
+import { isEventUuid } from '@orca/shared';
 
 export async function replayPendingWebhooks(
   tenantId: string,

@@ -20,13 +20,13 @@ import {
   IamService,
   type AuthPrincipal,
   type AuthRole,
-} from '@smartchain/iam';
+} from '@orca/iam';
 import {
   InventoryReservationService,
   type ActiveReservation,
   type ReleaseReservationsResult,
-} from '@smartchain/inventory';
-import { ApplicationError } from '@smartchain/shared';
+} from '@orca/inventory';
+import { ApplicationError } from '@orca/shared';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
@@ -389,7 +389,7 @@ describe('InventoryReservationsController HTTP contract', () => {
   it('publishes the three contracts in OpenAPI', () => {
     const document = SwaggerModule.createDocument(
       app,
-      new DocumentBuilder().setTitle('SmartChain').build(),
+      new DocumentBuilder().setTitle('orca').build(),
     );
     const list = document.paths['/api/v1/inventory/reservations']?.get;
     const summary =

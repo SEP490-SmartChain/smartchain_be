@@ -1,15 +1,15 @@
 import 'reflect-metadata';
 import { ConfigService } from '@nestjs/config';
 
-import { RatingCatalogueService } from '@smartchain/catalog';
-import { PrismaService, type OrcaPlatformRlsContext } from '@smartchain/db';
+import { RatingCatalogueService } from '@orca/catalog';
+import { PrismaService, type OrcaPlatformRlsContext } from '@orca/db';
 
 import { RatingCache } from '../adapters/rating-cache';
 import { TariffRepository } from '../repositories/tariff.repository';
 import { RatingService } from './rating.service';
 
-jest.mock('@smartchain/catalog');
-jest.mock('@smartchain/db');
+jest.mock('@orca/catalog');
+jest.mock('@orca/db');
 jest.mock('../repositories/tariff.repository');
 class UncachedRating extends RatingCache {
   override async load<T>(

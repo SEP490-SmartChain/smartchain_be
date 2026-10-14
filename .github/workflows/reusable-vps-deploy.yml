@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 45
     environment:
       name: production
-      url: https://${{ vars.SMARTCHAIN_API_HOST }}
+      url: https://${{ vars.orca_API_HOST }}
     permissions:
       contents: read
       packages: read
@@ -34,7 +34,7 @@ jobs:
       GIT_SHA: ${{ inputs.git-sha }}
       IMAGES: ${{ inputs.images }}
       SSH_PORT: ${{ vars.VPS_SSH_PORT || '22' }}
-      DEPLOY_ROOT: ${{ vars.DEPLOY_ROOT || '/srv/smartchain' }}
+      DEPLOY_ROOT: ${{ vars.DEPLOY_ROOT || '/srv/orca' }}
       VPS_HOST: ${{ secrets.VPS_HOST }}
       VPS_USER: ${{ secrets.VPS_USER }}
 
@@ -117,8 +117,8 @@ jobs:
               '$DEPLOY_ROOT/_incoming/infrastructure/' '$DEPLOY_ROOT/infrastructure/'
             rsync -a --delete '$DEPLOY_ROOT/_incoming/scripts/' '$DEPLOY_ROOT/scripts/'
             chmod +x '$DEPLOY_ROOT'/scripts/*.sh '$DEPLOY_ROOT'/infrastructure/vps/*.sh
-            docker network inspect smartchain-edge >/dev/null 2>&1 || docker network create smartchain-edge
-            docker network inspect smartchain-data >/dev/null 2>&1 || docker network create smartchain-data
+            docker network inspect orca-edge >/dev/null 2>&1 || docker network create orca-edge
+            docker network inspect orca-data >/dev/null 2>&1 || docker network create orca-data
             bash '$DEPLOY_ROOT/scripts/switch-domain.sh'"
 
       - name: Back up databases
@@ -126,7 +126,7 @@ jobs:
           set -euo pipefail
           remote="${VPS_USER}@${VPS_HOST}"
           ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" \
-            "ENV_FILE='$DEPLOY_ROOT/.env' DATA_NETWORK=smartchain-data BACKUP_DIR=/var/backups/smartchain/production bash '$DEPLOY_ROOT/scripts/backup-db.sh' '$VERSION'"
+            "ENV_FILE='$DEPLOY_ROOT/.env' DATA_NETWORK=orca-data BACKUP_DIR=/var/backups/orca/production bash '$DEPLOY_ROOT/scripts/backup-db.sh' '$VERSION'"
 
       - name: Apply production migrations
         env:
@@ -137,7 +137,7 @@ jobs:
           ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" "set -e
             cd '$DEPLOY_ROOT'
             docker pull '$IMAGE_MIGRATOR'
-            docker run --rm --network smartchain-data --env-file .env '$IMAGE_MIGRATOR'"
+            docker run --rm --network orca-data --env-file .env '$IMAGE_MIGRATOR'"
 
       - name: Deploy applications
         env:

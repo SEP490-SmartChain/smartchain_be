@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 import { CatalogClock } from '../adapters/catalog-clock';
 import { OrderAddressApiClient } from '../adapters/order-address-api.client';

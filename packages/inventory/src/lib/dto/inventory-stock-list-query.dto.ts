@@ -10,7 +10,7 @@ import {
   Min,
 } from 'class-validator';
 
-import { CursorPaginationQueryDto, i18nMessage } from '@smartchain/shared';
+import { CursorPaginationQueryDto, i18nMessage } from '@orca/shared';
 
 export class InventoryStockListQueryDto extends CursorPaginationQueryDto {
   @ApiPropertyOptional({

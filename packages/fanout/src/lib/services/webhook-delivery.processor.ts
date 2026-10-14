@@ -1,11 +1,7 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job, UnrecoverableError } from 'bullmq';
 
-import {
-  ApplicationError,
-  isEventUuid,
-  isOutboundEventV1,
-} from '@smartchain/shared';
+import { ApplicationError, isEventUuid, isOutboundEventV1 } from '@orca/shared';
 
 import { WebhookDeliveryTransport } from '../adapters/webhook-delivery.transport';
 import {

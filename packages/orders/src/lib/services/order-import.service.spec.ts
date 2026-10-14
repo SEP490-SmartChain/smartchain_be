@@ -2,11 +2,8 @@ import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { inflateRawSync } from 'node:zlib';
 import { Workbook } from 'exceljs';
-import { ApplicationError } from '@smartchain/shared';
-import type {
-  CatalogService,
-  OrderLocationsService,
-} from '@smartchain/catalog';
+import { ApplicationError } from '@orca/shared';
+import type { CatalogService, OrderLocationsService } from '@orca/catalog';
 import {
   FRIENDLY_ORDER_COLUMNS,
   PAYMENT_TEMPLATE_COLUMNS,

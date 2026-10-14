@@ -25,7 +25,7 @@ Giới hạn hiện hành 999.999.999.999 VND giữ nguyên do các cột tiền
 
 ## Đối chiếu nguồn và phạm vi review
 
-Đã liệt kê lại Report 1/2/3 ở thư mục dự án và các bản ORCA trong `Claude outputs`; đọc lại phần intake, seller, COD, payment, RLS, DoD liên quan. Bản gốc còn SmartChain; bản ORCA mới chưa có bằng chứng phê duyệt độc lập. Giữ contract merchandise COD của repo (`CODE-CONVENTIONS.md` §18.1, `ORCA-SRS-CHANGE-ANALYSIS.md` §3.5) và bổ sung breakdown theo yêu cầu hiện tại. Không đổi COD thành tổng gồm ship hoặc tự triển khai quy tắc phân bổ đang mâu thuẫn nguồn. Không có Report 4/diagram mới đã được xác nhận trong workspace; thay đổi giữ nguyên package orders/catalog và chiều phụ thuộc hiện hành, không thêm package/service edge.
+Đã liệt kê lại Report 1/2/3 ở thư mục dự án và các bản ORCA trong `Claude outputs`; đọc lại phần intake, seller, COD, payment, RLS, DoD liên quan. Bản gốc còn orca; bản ORCA mới chưa có bằng chứng phê duyệt độc lập. Giữ contract merchandise COD của repo (`CODE-CONVENTIONS.md` §18.1, `ORCA-SRS-CHANGE-ANALYSIS.md` §3.5) và bổ sung breakdown theo yêu cầu hiện tại. Không đổi COD thành tổng gồm ship hoặc tự triển khai quy tắc phân bổ đang mâu thuẫn nguồn. Không có Report 4/diagram mới đã được xác nhận trong workspace; thay đổi giữ nguyên package orders/catalog và chiều phụ thuộc hiện hành, không thêm package/service edge.
 
 Đã review payload DTO/null/unknown field, công thức tiền, snapshot DB, idempotency, phân quyền đọc, grouping Excel, mẫu legacy, mapper Google Sheets/storefront, nhập số phân cách hàng nghìn, chuyển phương thức thanh toán và giá trị khi đổi tổng hàng. Test riêng PostgreSQL chạy với restricted API/worker roles. Không có P0/P1 còn mở trong phạm vi intake/payment snapshot sau các sửa ở đợt này.
 
@@ -35,7 +35,7 @@ Giới hạn hiện hành 999.999.999.999 VND giữ nguyên do các cột tiền
 - Backend gate tương đương `check:local`: lint/test/build/runtime-check cho 19 projects, 57 tasks. Chạy lệnh trực tiếp bằng PowerShell vì Bash của máy trỏ WSL không có Node. Log `E:/FinalFPT_Project/outputs/payment-be-gate.log`.
 - Frontend: 162/162 test; TypeScript, lint, format và build. Lint còn 41 warning hiện hữu ngoài thay đổi này, 0 error. Log prefix `outputs/payment-fe-*`.
 - n8n/mockchannel: 9/9 test; không giả lập API thành công khi upstream lỗi. Log `outputs/payment-integrations-tests.log`.
-- Trên giao diện local: `UX-VERIFY-20261009-BREAKDOWN`, 2 MUG × 200.000đ; giảm 50.000đ, tiền hàng đã trả 100.000đ, ship 30.000đ/đã trả 10.000đ. Sau gửi và đọc lại, COD 250.000đ, ship còn thu 20.000đ, tổng 270.000đ; đơn giá vẫn 200.000đ. Ảnh `smartchain_fe/docs/sprint4/orders-payment-breakdown-verified.png`.
-- Migration đã apply database phát triển localhost `smartchain`; không deploy production, không thay đổi tiền của đơn cũ. Không khởi động worker phân bổ/giao vận.
+- Trên giao diện local: `UX-VERIFY-20261009-BREAKDOWN`, 2 MUG × 200.000đ; giảm 50.000đ, tiền hàng đã trả 100.000đ, ship 30.000đ/đã trả 10.000đ. Sau gửi và đọc lại, COD 250.000đ, ship còn thu 20.000đ, tổng 270.000đ; đơn giá vẫn 200.000đ. Ảnh `orca_fe/docs/sprint4/orders-payment-breakdown-verified.png`.
+- Migration đã apply database phát triển localhost `orca`; không deploy production, không thay đổi tiền của đơn cũ. Không khởi động worker phân bổ/giao vận.
 
 Allocation/booking/ledger vốn còn phần chưa triển khai; trạng thái RECEIVED chỉ chứng minh intake bền, không chứng minh carrier đã giao hàng hay tiền đã được đối soát. Kết nối OAuth Google Sheets và import workflow vào từng môi trường vẫn là cấu hình triển khai tương ứng.

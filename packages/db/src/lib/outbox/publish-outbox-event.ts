@@ -9,7 +9,7 @@ import {
   type ShipmentEventTopic,
   type ShipmentEventPayloadV1,
   type ShipmentEventV1,
-} from '@smartchain/shared';
+} from '@orca/shared';
 
 export interface PublishOutboxEventInput {
   readonly eventId?: string;

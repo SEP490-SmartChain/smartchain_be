@@ -1,9 +1,9 @@
-# @smartchain/catalog
+# @orca/catalog
 
 Nx tags: `type:feature`, `scope:catalog`
 
 Master data theo baseline ORCA (Report 3, working baseline 02/10/2026): **kho do platform sở hữu**,
-SKU của seller và danh mục hãng vận chuyển. Các mô tả cũ của SmartChain — kho logic thuộc tenant,
+SKU của seller và danh mục hãng vận chuyển. Các mô tả cũ của orca — kho logic thuộc tenant,
 credential 3PL kiểu BYOA, bảng giá hợp đồng theo tenant — **không còn là baseline**; phần code legacy
 còn lại chỉ để bảo toàn lịch sử và fail closed (xem "Trạng thái legacy"). Đọc
 `docs/ORCA-DB-IMPLEMENTATION-HANDOFF.md` trước khi sửa persistence/authorization.
@@ -26,7 +26,7 @@ Manager ownership, ASN validation and the P4/P5 consumer boundary.
 - API `v1/carrier-credentials` và service ghi credential seller đã bị gỡ (404).
   Bảng `TenantCarrierCredential` giữ nguyên để tra lịch sử; không sao chép key sang account ORCA.
   Metric connected tenants dựa trên BYOA trả `null`, không suy diễn số seller dùng kho.
-- Mã `FE-*`/`SS-*` trong README này là nhãn SmartChain cũ, **không** phải số UC ORCA; ánh xạ UC xem
+- Mã `FE-*`/`SS-*` trong README này là nhãn orca cũ, **không** phải số UC ORCA; ánh xạ UC xem
   `docs/ORCA-SRS-TRACEABILITY.md`.
 
 ## Tài khoản hãng theo kho (platform scope)

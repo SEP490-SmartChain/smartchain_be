@@ -2,13 +2,13 @@ import { randomUUID } from 'node:crypto';
 
 import { Injectable } from '@nestjs/common';
 
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 import {
   buildOrcaContext,
   orcaDatabaseContext,
   type AuthPrincipal,
-} from '@smartchain/iam';
-import { PrivateArtifactStorage } from '@smartchain/uploads';
+} from '@orca/iam';
+import { PrivateArtifactStorage } from '@orca/uploads';
 
 import { commercialError } from '../domain/commercial.errors';
 import {

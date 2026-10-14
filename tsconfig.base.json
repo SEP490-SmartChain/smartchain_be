@@ -5,17 +5,14 @@
     "sourceMap": true,
     "declaration": false,
     "importHelpers": true,
-
     "target": "ES2023",
     "lib": ["ES2023"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "esModuleInterop": true,
     "resolveJsonModule": true,
-
     "emitDecoratorMetadata": true,
     "experimentalDecorators": true,
-
     "strict": true,
     "strictNullChecks": true,
     "strictPropertyInitialization": false,
@@ -23,29 +20,27 @@
     "noImplicitOverride": true,
     "noFallthroughCasesInSwitch": true,
     "forceConsistentCasingInFileNames": true,
-
     "skipLibCheck": true,
     "skipDefaultLibCheck": true,
     "types": ["node", "jest"],
-
     "baseUrl": ".",
     "paths": {
-      "@smartchain/billing": ["packages/billing/src/index.ts"],
-      "@smartchain/shared": ["packages/shared/src/index.ts"],
-      "@smartchain/db": ["packages/db/src/index.ts"],
-      "@smartchain/iam": ["packages/iam/src/index.ts"],
-      "@smartchain/catalog": ["packages/catalog/src/index.ts"],
-      "@smartchain/inventory": ["packages/inventory/src/index.ts"],
-      "@smartchain/rules": ["packages/rules/src/index.ts"],
-      "@smartchain/rating": ["packages/rating/src/index.ts"],
-      "@smartchain/orders": ["packages/orders/src/index.ts"],
-      "@smartchain/allocation": ["packages/allocation/src/index.ts"],
-      "@smartchain/dispatch": ["packages/dispatch/src/index.ts"],
-      "@smartchain/tracking": ["packages/tracking/src/index.ts"],
-      "@smartchain/fanout": ["packages/fanout/src/index.ts"],
-      "@smartchain/reconciliation": ["packages/reconciliation/src/index.ts"],
-      "@smartchain/uploads": ["packages/uploads/src/index.ts"],
-      "@smartchain/platform": ["packages/platform/src/index.ts"]
+      "@orca/billing": ["packages/billing/src/index.ts"],
+      "@orca/shared": ["packages/shared/src/index.ts"],
+      "@orca/db": ["packages/db/src/index.ts"],
+      "@orca/iam": ["packages/iam/src/index.ts"],
+      "@orca/catalog": ["packages/catalog/src/index.ts"],
+      "@orca/inventory": ["packages/inventory/src/index.ts"],
+      "@orca/rules": ["packages/rules/src/index.ts"],
+      "@orca/rating": ["packages/rating/src/index.ts"],
+      "@orca/orders": ["packages/orders/src/index.ts"],
+      "@orca/allocation": ["packages/allocation/src/index.ts"],
+      "@orca/dispatch": ["packages/dispatch/src/index.ts"],
+      "@orca/tracking": ["packages/tracking/src/index.ts"],
+      "@orca/fanout": ["packages/fanout/src/index.ts"],
+      "@orca/reconciliation": ["packages/reconciliation/src/index.ts"],
+      "@orca/uploads": ["packages/uploads/src/index.ts"],
+      "@orca/platform": ["packages/platform/src/index.ts"]
     }
   },
   "exclude": ["node_modules", "tmp", "dist"]

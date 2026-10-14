@@ -2,12 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 
-import { RatingCatalogueService } from '@smartchain/catalog';
-import type {
-  OrcaPlatformRlsContext,
-  OrcaSystemRlsContext,
-} from '@smartchain/db';
-import { ApplicationError } from '@smartchain/shared';
+import { RatingCatalogueService } from '@orca/catalog';
+import type { OrcaPlatformRlsContext, OrcaSystemRlsContext } from '@orca/db';
+import { ApplicationError } from '@orca/shared';
 
 import { RatingCache } from '../adapters/rating-cache';
 import {

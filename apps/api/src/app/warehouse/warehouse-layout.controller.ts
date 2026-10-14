@@ -29,13 +29,13 @@ import {
   type LayoutPage,
   type WarehouseBin,
   type WarehouseZone,
-} from '@smartchain/catalog';
+} from '@orca/catalog';
 import {
   CurrentUser,
   RequireOrcaAction,
   orcaDatabaseContext,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 
 import {
   ApiCreatedEnvelope,

@@ -13,10 +13,10 @@ if (!process.argv.includes('--compiled')) {
   const runtime = await mkdtemp(join(tmpdir(), 'orca-rules-benchmark-'));
   try {
     const modules = join(runtime, 'node_modules');
-    await mkdir(join(modules, '@smartchain'), { recursive: true });
+    await mkdir(join(modules, '@orca'), { recursive: true });
     await symlink(
       fileURLToPath(new URL('../../../dist/packages/shared', import.meta.url)),
-      join(modules, '@smartchain/shared'),
+      join(modules, '@orca/shared'),
       'junction',
     );
     const result = spawnSync(

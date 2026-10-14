@@ -1,8 +1,8 @@
 import { Prisma } from '@prisma/client';
 
-import { PrismaService, type OrcaDatabaseContext } from '@smartchain/db';
-import type { AuthPrincipal, AuthRole } from '@smartchain/iam';
-import { PrivateArtifactStorage } from '@smartchain/uploads';
+import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
+import type { AuthPrincipal, AuthRole } from '@orca/iam';
+import { PrivateArtifactStorage } from '@orca/uploads';
 
 import { CustomContractService } from './custom-contract.service';
 

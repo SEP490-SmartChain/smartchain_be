@@ -82,10 +82,10 @@ transaction `SYSTEM`/`iam_outbox_audit`/`outbox.update` hợp lệ vẫn `UPDATE
 
 ```env
 # API server (app_user)
-DATABASE_URL="postgresql://app_user:change_me_local_only@localhost:5432/smartchain?schema=public"
+DATABASE_URL="postgresql://app_user:change_me_local_only@localhost:5432/orca?schema=public"
 
 # Worker background processors (orca_worker_app)
-WORKER_DATABASE_URL="postgresql://orca_worker_app:change_me_local_only@localhost:5432/smartchain?schema=public"
+WORKER_DATABASE_URL="postgresql://orca_worker_app:change_me_local_only@localhost:5432/orca?schema=public"
 ```
 
 Role được migration tạo ở dạng `NOLOGIN`; người vận hành đặt mật khẩu bằng

@@ -1,4 +1,4 @@
-import type { AuthPrincipal } from '@smartchain/iam';
+import type { AuthPrincipal } from '@orca/iam';
 
 export type CommercialActor = AuthPrincipal;
 export interface PlanView {

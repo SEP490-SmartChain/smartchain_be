@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { DbModule } from '@smartchain/db';
+import { DbModule } from '@orca/db';
 
 import { PlatformDashboardService } from './services/platform-dashboard.service';
 import { PlatformService } from './services/platform.service';

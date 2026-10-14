@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 export interface BinRelocationInput {
   readonly operationKey: string;
   readonly expectedVersion: number;

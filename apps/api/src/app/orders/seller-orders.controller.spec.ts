@@ -11,13 +11,13 @@ import {
   OrcaActionGuard,
   type AuthPrincipal,
   type AuthRole,
-} from '@smartchain/iam';
+} from '@orca/iam';
 import {
   OrderImportService,
   OrdersService,
   SellerOrdersService,
-} from '@smartchain/orders';
-import { ApplicationError } from '@smartchain/shared';
+} from '@orca/orders';
+import { ApplicationError } from '@orca/shared';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
 import { I18nMessageService } from '../common/i18n/i18n-message.service';

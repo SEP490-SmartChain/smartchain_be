@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import type { PrismaService } from '@smartchain/db';
+import type { PrismaService } from '@orca/db';
 
 import { PrismaProductRepository } from './prisma-product.repository';
 

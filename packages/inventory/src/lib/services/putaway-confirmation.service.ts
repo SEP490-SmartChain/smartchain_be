@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { PrismaService, type OrcaRlsContext } from '@smartchain/db';
-import { ApplicationError } from '@smartchain/shared';
+import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import { ApplicationError } from '@orca/shared';
 import { InventoryFacade } from '../domain/inventory-facade.types';
 import {
   putawayCommand,

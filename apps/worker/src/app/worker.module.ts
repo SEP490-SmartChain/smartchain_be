@@ -2,23 +2,23 @@ import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 
-import { AllocationModule } from '@smartchain/allocation';
-import { BillingWorkerModule } from '@smartchain/billing';
-import { DbModule } from '@smartchain/db';
-import { DispatchWorkerModule } from '@smartchain/dispatch';
-import { UploadModule } from '@smartchain/uploads';
-import { FanoutWorkerModule } from '@smartchain/fanout';
-import { IamWorkerModule } from '@smartchain/iam';
+import { AllocationModule } from '@orca/allocation';
+import { BillingWorkerModule } from '@orca/billing';
+import { DbModule } from '@orca/db';
+import { DispatchWorkerModule } from '@orca/dispatch';
+import { UploadModule } from '@orca/uploads';
+import { FanoutWorkerModule } from '@orca/fanout';
+import { IamWorkerModule } from '@orca/iam';
 import {
   InboundPutawayWorkerModule,
   InventoryWorkerModule,
   ExpiryWorkerModule,
-} from '@smartchain/inventory';
-import { OrdersWorkerModule } from '@smartchain/orders';
-import { RatingModule } from '@smartchain/rating';
-import { ReconciliationModule } from '@smartchain/reconciliation';
-import { createBullAsyncOptions } from '@smartchain/shared';
-import { TrackingModule } from '@smartchain/tracking';
+} from '@orca/inventory';
+import { OrdersWorkerModule } from '@orca/orders';
+import { RatingModule } from '@orca/rating';
+import { ReconciliationModule } from '@orca/reconciliation';
+import { createBullAsyncOptions } from '@orca/shared';
+import { TrackingModule } from '@orca/tracking';
 
 import { CarrierHealthProbeService } from './carrier-health-probe.service';
 import { WorkerHeartbeatService } from './worker-heartbeat.service';

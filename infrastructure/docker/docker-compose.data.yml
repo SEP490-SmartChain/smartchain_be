@@ -1,4 +1,4 @@
-name: smartchain-data
+name: orca-data
 
 services:
   postgres:
@@ -10,7 +10,7 @@ services:
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?missing POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?missing POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB:-smartchain}
+      POSTGRES_DB: ${POSTGRES_DB:-orca}
       POSTGRES_INITDB_ARGS: '--encoding=UTF8 --locale=C.UTF-8'
     command:
       - postgres
@@ -27,10 +27,7 @@ services:
     volumes: ['postgres_data:/var/lib/postgresql/data']
     healthcheck:
       test:
-        [
-          'CMD-SHELL',
-          'pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB:-smartchain}',
-        ]
+        ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB:-orca}']
       interval: 10s
       timeout: 5s
       retries: 5
@@ -98,7 +95,7 @@ services:
 networks:
   data:
     external: true
-    name: smartchain-data
+    name: orca-data
 
 volumes:
   postgres_data:

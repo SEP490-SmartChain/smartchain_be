@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 
 import { AdminDivisionType, PrismaClient } from '@prisma/client';
 
-import { normalizeVietnameseName } from '@smartchain/catalog';
+import { normalizeVietnameseName } from '@orca/catalog';
 
 /**
  * Imports the two-level (province → ward) catalogue from the pinned dataset in

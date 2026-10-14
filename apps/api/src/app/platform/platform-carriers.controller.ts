@@ -27,15 +27,15 @@ import {
   UpdateCarrierDto,
   UpdateCarrierServiceDto,
   UpdateCarrierZoneDto,
-} from '@smartchain/catalog';
-import type { OrcaPlatformRlsContext } from '@smartchain/db';
+} from '@orca/catalog';
+import type { OrcaPlatformRlsContext } from '@orca/db';
 import {
   CurrentUser,
   RequireRoles,
   buildOrcaContext,
   type AuthPrincipal,
-} from '@smartchain/iam';
-import type { CursorPaginatedData } from '@smartchain/shared';
+} from '@orca/iam';
+import type { CursorPaginatedData } from '@orca/shared';
 
 import {
   ApiCreatedEnvelope,

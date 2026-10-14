@@ -6,8 +6,8 @@ import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 
-import { AuthGuard, IamService, type AuthPrincipal } from '@smartchain/iam';
-import { InventoryDetailService } from '@smartchain/inventory';
+import { AuthGuard, IamService, type AuthPrincipal } from '@orca/iam';
+import { InventoryDetailService } from '@orca/inventory';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';

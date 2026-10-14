@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { ConfigModule } from '@nestjs/config';
 import { Test, type TestingModule } from '@nestjs/testing';
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import { IamWorkerModule } from './iam-worker.module';
 import { TenantOutboxConsumerService } from './services/tenant-outbox-consumer.service';

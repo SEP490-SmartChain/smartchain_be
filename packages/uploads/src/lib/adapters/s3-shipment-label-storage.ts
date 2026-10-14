@@ -4,7 +4,7 @@ import {
   PutObjectCommand,
   type S3Client,
 } from '@aws-sdk/client-s3';
-import { ApplicationError, ShipmentLabelStorage } from '@smartchain/shared';
+import { ApplicationError, ShipmentLabelStorage } from '@orca/shared';
 import {
   S3_UPLOAD_CONFIG,
   type S3UploadConfig,

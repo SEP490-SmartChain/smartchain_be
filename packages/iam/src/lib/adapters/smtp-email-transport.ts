@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 export interface SmtpConfig {
   readonly host: string;
@@ -83,7 +83,7 @@ export function validateSmtpConfig(configService: ConfigService): SmtpConfig {
   }
 
   const from = configService
-    .get<string>('SMTP_FROM', 'no-reply@smartchain.local')
+    .get<string>('SMTP_FROM', 'no-reply@orca.local')
     .trim();
   if (!from || /[\r\n]/.test(from)) {
     throw new Error(

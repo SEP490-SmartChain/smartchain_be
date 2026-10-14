@@ -13,7 +13,7 @@ import {
   ValidateIf,
 } from 'class-validator';
 
-import { CursorPaginationQueryDto, i18nMessage } from '@smartchain/shared';
+import { CursorPaginationQueryDto, i18nMessage } from '@orca/shared';
 
 import type { AuthRole } from '../domain/auth.types';
 import { TENANT_ROLES } from '../domain/authz';

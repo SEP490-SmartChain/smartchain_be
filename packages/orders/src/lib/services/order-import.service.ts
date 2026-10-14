@@ -4,13 +4,13 @@ import { Injectable } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate, type ValidationError } from 'class-validator';
 
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 import {
   CatalogService,
   PRODUCT_SKU_MAX_LENGTH,
   OrderLocationsService,
   matchOrderLocations,
-} from '@smartchain/catalog';
+} from '@orca/catalog';
 
 import type { OrderSellerPrincipal } from '../domain/order-intake.types';
 import { orderIntakeError } from '../domain/order-intake.errors';

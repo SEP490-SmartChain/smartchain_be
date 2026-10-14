@@ -1,10 +1,10 @@
 import 'reflect-metadata';
 import { ConfigService } from '@nestjs/config';
 import type { Shipment } from '@prisma/client';
-import type { DispatchCarrierDirectory } from '@smartchain/catalog';
-import type { RatingService } from '@smartchain/rating';
-import type { DispatchRuleReader, RuleEngine } from '@smartchain/rules';
-import { ShipmentLabelStorage } from '@smartchain/shared';
+import type { DispatchCarrierDirectory } from '@orca/catalog';
+import type { RatingService } from '@orca/rating';
+import type { DispatchRuleReader, RuleEngine } from '@orca/rules';
+import { ShipmentLabelStorage } from '@orca/shared';
 import { DispatchService } from './dispatch.service';
 import type {
   DispatchRepository,

@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, PrismaClient } from '@prisma/client';
-import { PrismaService, publishOutboxEvent } from '@smartchain/db';
+import { PrismaService, publishOutboxEvent } from '@orca/db';
 import {
   CarrierAccountService,
   CarrierPingService,
@@ -9,7 +9,7 @@ import {
   CredentialCrypto,
   CarrierEndpointResolver,
   PrismaCarrierAccountRepository,
-} from '@smartchain/catalog';
+} from '@orca/catalog';
 // Test-only operational fixture; it is never imported by the API runtime.
 // eslint-disable-next-line @nx/enforce-module-boundaries
 import {

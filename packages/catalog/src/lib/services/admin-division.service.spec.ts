@@ -1,4 +1,4 @@
-import type { OrcaDatabaseContext, PrismaService } from '@smartchain/db';
+import type { OrcaDatabaseContext, PrismaService } from '@orca/db';
 
 import { AdminDivisionService } from './admin-division.service';
 

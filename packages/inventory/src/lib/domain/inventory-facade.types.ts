@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client';
 
-import type { OrcaRlsContext } from '@smartchain/db';
+import type { OrcaRlsContext } from '@orca/db';
 
 export interface InventoryOperation {
   readonly tenantId: string;

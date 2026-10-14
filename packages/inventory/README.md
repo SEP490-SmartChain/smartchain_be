@@ -1,4 +1,4 @@
-# @smartchain/inventory
+# @orca/inventory
 
 Nx tags: `type:feature`, `scope:inventory`
 
@@ -7,7 +7,7 @@ Sprint 4 bổ sung `InventoryFacade` nhận actual receipt/QC, putaway/move và 
 consume khi xác nhận pick, nhả phần chưa pick và job TTL `q.reservation.sweep`. API lot/bin và ledger
 đã nối với FE SS-1118. Facade không sở hữu ASN/QC/putaway/pick workflow hoặc routing/cancel của P2/P4;
 consumer phải cung cấp evidence và authorization hợp lệ. Các mô tả cũ của
-SmartChain về đồng bộ tồn từ ERP, giữ chỗ pessimistic lock và cập nhật sổ cái khi giao thành công
+orca về đồng bộ tồn từ ERP, giữ chỗ pessimistic lock và cập nhật sổ cái khi giao thành công
 **không còn là baseline** (ORCA trừ tồn khi pick được xác nhận, không đợi giao hàng — BR-19/32). Đọc
 `docs/ORCA-DB-IMPLEMENTATION-HANDOFF.md` §4–§5 trước khi sửa persistence/authorization.
 

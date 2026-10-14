@@ -33,8 +33,8 @@ DO $$ BEGIN
  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='app_user') THEN
   GRANT EXECUTE ON FUNCTION orca_warehouse_outbox_evidence_allowed(text,text,uuid,uuid,jsonb,text) TO app_user;
  END IF;
- IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='smartchain_app') THEN
-  GRANT EXECUTE ON FUNCTION orca_warehouse_outbox_evidence_allowed(text,text,uuid,uuid,jsonb,text) TO smartchain_app;
+ IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='orca_app') THEN
+  GRANT EXECUTE ON FUNCTION orca_warehouse_outbox_evidence_allowed(text,text,uuid,uuid,jsonb,text) TO orca_app;
  END IF;
 END $$;
 DROP POLICY orca_warehouse_outbox_evidence ON outbox_events;

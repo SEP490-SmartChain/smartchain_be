@@ -1,4 +1,4 @@
-# @smartchain/orders
+# @orca/orders
 
 Nx tags: `type:feature`, `scope:orders`
 

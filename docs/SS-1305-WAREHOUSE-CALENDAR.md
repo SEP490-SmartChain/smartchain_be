@@ -51,7 +51,7 @@ ASN declarations do not consume fulfillment slots or create SELLABLE stock.
 calendar facts/counts. Its private SECURITY DEFINER implementation has PUBLIC
 execution revoked and is never granted to application roles. The wrapper checks
 live `warehouse.read` authorization. Bootstrap grants only the scoped wrappers
-to `app_user` and the restricted CI role `smartchain_app`, including when the
+to `app_user` and the restricted CI role `orca_app`, including when the
 roles are provisioned after migrations.
 
 New fulfillment/reservation writes and reservation-quantity increases lock the

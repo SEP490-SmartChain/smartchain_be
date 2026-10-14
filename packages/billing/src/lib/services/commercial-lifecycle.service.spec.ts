@@ -1,7 +1,7 @@
 import { Prisma, type Prisma as PrismaTypes } from '@prisma/client';
 
-import { PrismaService } from '@smartchain/db';
-import type { AuthPrincipal } from '@smartchain/iam';
+import { PrismaService } from '@orca/db';
+import type { AuthPrincipal } from '@orca/iam';
 
 import { CommercialLifecycleService } from './commercial-lifecycle.service';
 

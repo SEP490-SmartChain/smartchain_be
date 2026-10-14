@@ -2,8 +2,8 @@ import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { createHash, randomUUID } from 'node:crypto';
 
-import { ApplicationError } from '@smartchain/shared';
-import { PrismaService } from '@smartchain/db';
+import { ApplicationError } from '@orca/shared';
+import { PrismaService } from '@orca/db';
 
 import type { AuthRole } from '../domain/auth.types';
 import { isTenantRole } from '../domain/authz';

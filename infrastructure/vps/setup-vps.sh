@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Bootstrap a VPS dedicated to SmartChain. Run once as root/sudo.
+# Bootstrap a VPS dedicated to orca. Run once as root/sudo.
 
 set -euo pipefail
 
-DEPLOY_ROOT="${DEPLOY_ROOT:-/srv/smartchain}"
-DEPLOY_USER="${DEPLOY_USER:-${SUDO_USER:-smartchain}}"
+DEPLOY_ROOT="${DEPLOY_ROOT:-/srv/orca}"
+DEPLOY_USER="${DEPLOY_USER:-${SUDO_USER:-orca}}"
 
 log() { printf '\n\033[1m▸ %s\033[0m\n' "$*"; }
 
@@ -18,10 +18,10 @@ DEPLOY_GROUP="$(id -gn "$DEPLOY_USER")"
 log '1/5 · Directories and permissions'
 install -d -m 750 -o "$DEPLOY_USER" -g "$DEPLOY_GROUP" "$DEPLOY_ROOT"
 install -d -m 750 -o "$DEPLOY_USER" -g "$DEPLOY_GROUP" "$DEPLOY_ROOT/infrastructure" "$DEPLOY_ROOT/scripts"
-install -d -m 750 -o "$DEPLOY_USER" -g "$DEPLOY_GROUP" /var/backups/smartchain
+install -d -m 750 -o "$DEPLOY_USER" -g "$DEPLOY_GROUP" /var/backups/orca
 
 log '2/5 · Docker networks'
-for network in smartchain-edge smartchain-data; do
+for network in orca-edge orca-data; do
   docker network inspect "$network" >/dev/null 2>&1 || docker network create "$network"
 done
 

@@ -1,4 +1,1 @@
-export {
-  UploadRateLimiter,
-  type UploadRateLimitDecision,
-} from '@smartchain/shared';
+export { UploadRateLimiter, type UploadRateLimitDecision } from '@orca/shared';

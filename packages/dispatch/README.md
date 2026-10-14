@@ -1,4 +1,4 @@
-# @smartchain/dispatch
+# @orca/dispatch
 
 Nx tags: `type:feature`, `scope:dispatch`
 

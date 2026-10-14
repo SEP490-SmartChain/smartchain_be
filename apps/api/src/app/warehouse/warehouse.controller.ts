@@ -22,7 +22,7 @@ import {
   RequireOrcaAction,
   orcaDatabaseContext,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 import {
   ScheduleWarehouseDowntimeDto,
   type WarehouseDowntime,
@@ -40,7 +40,7 @@ import {
   WarehouseCalendarQueryDto,
   WarehouseCalendarResponseDto,
   UpdateWarehouseCalendarDto,
-} from '@smartchain/catalog';
+} from '@orca/catalog';
 
 import {
   ApiCreatedEnvelope,

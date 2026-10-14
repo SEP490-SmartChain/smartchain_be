@@ -2,8 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { OwnershipScope, type Prisma } from '@prisma/client';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 
-import { PrismaService, type OrcaDatabaseContext } from '@smartchain/db';
-import { ApplicationError } from '@smartchain/shared';
+import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
+import { ApplicationError } from '@orca/shared';
 
 import type {
   WarehouseOutstanding,

@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 
 import { TenantStatus } from '@prisma/client';
-import type { PrismaService } from '@smartchain/db';
+import type { PrismaService } from '@orca/db';
 
 import {
   invalidTenantStatusTransition,
@@ -320,7 +320,7 @@ describe('TenantManagementRepository', () => {
   describe('updateTenantStatus', () => {
     const actor = {
       id: 'admin-uuid',
-      email: 'admin@smartchain.vn',
+      email: 'admin@orca.vn',
     };
 
     it('locks the tenant row, updates status conditionally, and cleans stale opposite settings', async () => {

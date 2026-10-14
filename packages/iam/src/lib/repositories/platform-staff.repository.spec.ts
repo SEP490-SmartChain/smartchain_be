@@ -1,4 +1,4 @@
-import type { OrcaRlsContext, PrismaService } from '@smartchain/db';
+import type { OrcaRlsContext, PrismaService } from '@orca/db';
 
 import type { AuthPrincipal } from '../domain/auth.types';
 import { PlatformStaffRepository } from './platform-staff.repository';

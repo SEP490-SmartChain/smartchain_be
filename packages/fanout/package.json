@@ -1,5 +1,5 @@
 {
-  "name": "@smartchain/fanout",
+  "name": "@orca/fanout",
   "version": "0.0.1",
   "private": true,
   "type": "commonjs",

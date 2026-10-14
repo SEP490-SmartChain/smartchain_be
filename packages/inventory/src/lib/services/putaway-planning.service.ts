@@ -3,8 +3,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { PrismaService } from '@smartchain/db';
-import { ApplicationError } from '@smartchain/shared';
+import { PrismaService } from '@orca/db';
+import { ApplicationError } from '@orca/shared';
 
 import { planPutaway, type PutawayBinCandidate } from '../domain/putaway-plan';
 import { InventoryClock } from '../adapters/inventory-clock';

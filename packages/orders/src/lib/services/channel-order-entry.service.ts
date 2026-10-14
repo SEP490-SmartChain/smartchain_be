@@ -1,9 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import {
-  matchOrderLocations,
-  OrderLocationsService,
-} from '@smartchain/catalog';
+import { matchOrderLocations, OrderLocationsService } from '@orca/catalog';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { IngestOrderDto } from '../dto/ingest-order.dto';

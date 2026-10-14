@@ -17,8 +17,8 @@ import {
   RequireRoles,
   type AuthPrincipal,
   type SessionResult,
-} from '@smartchain/iam';
-import { ApplicationError } from '@smartchain/shared';
+} from '@orca/iam';
+import { ApplicationError } from '@orca/shared';
 
 import { TransformInterceptor } from '../common/http/transform.interceptor';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
@@ -203,7 +203,7 @@ describe('AuthController HTTP contract', () => {
     const response = await post(
       'refresh',
       {},
-      { origin: 'https://evil.example', cookie: 'smartchain_refresh=secret' },
+      { origin: 'https://evil.example', cookie: 'orca_refresh=secret' },
     );
 
     expect(response.status).toBe(403);
@@ -213,7 +213,7 @@ describe('AuthController HTTP contract', () => {
     const response = await post(
       'refresh',
       {},
-      { cookie: 'other=value; smartchain_refresh=old-token' },
+      { cookie: 'other=value; orca_refresh=old-token' },
     );
     const body = (await response.json()) as {
       data: { user: { actorScope: string } };
@@ -227,7 +227,7 @@ describe('AuthController HTTP contract', () => {
     const response = await post(
       'logout',
       {},
-      { cookie: 'smartchain_refresh=old-token' },
+      { cookie: 'orca_refresh=old-token' },
     );
 
     expect(iam.logout).toHaveBeenCalledWith('old-token', undefined);

@@ -20,7 +20,7 @@ import {
   PRIVATE_ARTIFACT_S3,
   PrivateArtifactStorage,
 } from './services/private-artifact-storage';
-import { ShipmentLabelStorage } from '@smartchain/shared';
+import { ShipmentLabelStorage } from '@orca/shared';
 import {
   S3_LABEL_CLIENT,
   S3ShipmentLabelStorage,

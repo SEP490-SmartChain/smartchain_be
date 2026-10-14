@@ -7,7 +7,7 @@ import { PasswordResetCrypto } from './password-reset-crypto';
 describe('PasswordResetCrypto', () => {
   const testSecret =
     '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
-  const testOrigin = 'https://app.smartchain.test';
+  const testOrigin = 'https://app.orca.test';
 
   const mockConfig: PasswordResetConfig = {
     secret: testSecret,
@@ -34,7 +34,7 @@ describe('PasswordResetCrypto', () => {
       const email = 'Staff@example.com';
       const normalized = 'staff@example.com';
       const expectedContext = JSON.stringify([
-        'smartchain.password-reset.email.v1',
+        'orca.password-reset.email.v1',
         normalized,
       ]);
       const expected = createHmac('sha256', Buffer.from(testSecret, 'hex'))
@@ -50,7 +50,7 @@ describe('PasswordResetCrypto', () => {
     it('should compute independent HMAC-SHA256 hex digest for IP', () => {
       const ip = ' 192.168.1.100 ';
       const expectedContext = JSON.stringify([
-        'smartchain.password-reset.ip.v1',
+        'orca.password-reset.ip.v1',
         '192.168.1.100',
       ]);
       const expected = createHmac('sha256', Buffer.from(testSecret, 'hex'))
@@ -79,7 +79,7 @@ describe('PasswordResetCrypto', () => {
 
     it('should produce deterministic token matching independent computation', () => {
       const expectedContext = JSON.stringify([
-        'smartchain.password-reset.v1',
+        'orca.password-reset.v1',
         command.deliveryId,
         command.target.tenantId,
         command.target.userId,
@@ -144,7 +144,7 @@ describe('PasswordResetCrypto', () => {
       const link = crypto.buildLink(token);
 
       expect(link).toBe(
-        'https://app.smartchain.test/reset-password#token=sample-delivery-id.sample-signature',
+        'https://app.orca.test/reset-password#token=sample-delivery-id.sample-signature',
       );
       const parsed = new URL(link);
       expect(parsed.origin).toBe(testOrigin);

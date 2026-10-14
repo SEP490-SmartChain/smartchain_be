@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import type { AsnSummary } from '@smartchain/inventory';
+import type { AsnSummary } from '@orca/inventory';
 
 class WarehouseAsnLineResponseDto {
   @ApiProperty({ format: 'uuid' }) id!: string;

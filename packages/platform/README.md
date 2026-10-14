@@ -1,4 +1,4 @@
-# @smartchain/platform
+# @orca/platform
 
 Nx tags: `type:feature`, `scope:platform`
 

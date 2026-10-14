@@ -1,7 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { TenantStatus } from '@prisma/client';
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 import type Redis from 'ioredis';
 
 import { PlatformDashboardService } from './platform-dashboard.service';

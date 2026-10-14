@@ -1,4 +1,4 @@
-import type { CursorPaginatedData } from '@smartchain/shared';
+import type { CursorPaginatedData } from '@orca/shared';
 
 /** Một dòng màn "View Active Reservation" (SRS Report 3 §3.10.2). */
 export interface ActiveReservation {

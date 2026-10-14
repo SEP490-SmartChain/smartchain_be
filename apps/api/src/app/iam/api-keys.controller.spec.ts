@@ -14,7 +14,7 @@ import {
   apiKeyNotFound,
   type ApiKeySummary,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
@@ -301,7 +301,7 @@ describe('ApiKeysController HTTP contract', () => {
   it('publishes every status code and query parameter in OpenAPI', () => {
     const document = SwaggerModule.createDocument(
       app,
-      new DocumentBuilder().setTitle('SmartChain').build(),
+      new DocumentBuilder().setTitle('orca').build(),
     );
     const collection = document.paths['/api/v1/iam/api-keys'];
     const revoke = document.paths['/api/v1/iam/api-keys/{id}/revoke']?.post;

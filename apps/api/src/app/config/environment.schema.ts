@@ -68,9 +68,9 @@ export const environmentSchema = Joi.object({
   TRUST_PROXY_HOPS: Joi.number().integer().min(0).max(1).default(0),
   S3_ENDPOINT: requiredInProductionWithDefault('http://localhost:9000'),
   S3_REGION: requiredInProductionWithDefault('us-east-1'),
-  S3_BUCKET: requiredInProductionWithDefault('smartchain-uploads'),
-  S3_ACCESS_KEY: requiredInProductionWithDefault('smartchain'),
-  S3_SECRET_KEY: requiredInProductionWithDefault('smartchain123'),
+  S3_BUCKET: requiredInProductionWithDefault('orca-uploads'),
+  S3_ACCESS_KEY: requiredInProductionWithDefault('orca'),
+  S3_SECRET_KEY: requiredInProductionWithDefault('orca123'),
   S3_PRESIGN_ENDPOINT: Joi.string()
     .uri({ scheme: ['http', 'https'] })
     .allow('')

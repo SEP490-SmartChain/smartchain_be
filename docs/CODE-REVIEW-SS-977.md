@@ -1,6 +1,6 @@
 # Code Review Report — Task SS-977 (ORCA Staff Warehouse Scope)
 
-- **Repository:** `smartchain_be`
+- **Repository:** `orca_be`
 - **Branch:** `feat/SS-977-orca-staff-scope` (so với `origin/develop`)
 - **Reviewer:** Technical Lead AI Agent
 - **Thời điểm kiểm tra:** 08/10/2026
@@ -34,7 +34,7 @@ Không phát hiện lỗ hổng bảo mật, rò rỉ dữ liệu (PII, secrets,
 
 #### Finding 1: Uppercase UUID từ client phá vỡ check Idempotency và có thể gây lỗi Unique Constraint (500)
 
-- **File / Vị trí:** [`packages/iam/src/lib/repositories/platform-staff.repository.ts:144-150, 186-197`](file:///d:/SEP490-SmartChain/smartchain_be/packages/iam/src/lib/repositories/platform-staff.repository.ts#L144-L150)
+- **File / Vị trí:** [`packages/iam/src/lib/repositories/platform-staff.repository.ts:144-150, 186-197`](file:///d:/SEP490-orca/orca_be/packages/iam/src/lib/repositories/platform-staff.repository.ts#L144-L150)
 - **Cơ chế & Kịch bản xảy ra:**
   1. `Prisma` và PostgreSQL luôn trả về UUID dạng **lowercase** (chữ thường), ví dụ: `00000000-0000-4000-8000-00000000000a`.
   2. Nếu client gửi lên `warehouseIds` có ký tự in hoa (Uppercase), ví dụ: `00000000-0000-4000-8000-00000000000A` (hoàn toàn hợp lệ theo chuẩn UUID v4 và lọt qua `@IsUUID('4')` của class-validator):
@@ -73,7 +73,7 @@ Không phát hiện lỗ hổng bảo mật, rò rỉ dữ liệu (PII, secrets,
 
 #### Finding 2: Thiếu explicit return type annotation trên method `warehouseOptions`
 
-- **File / Vị trí:** [`apps/api/src/app/iam/platform-staff.controller.ts:58-63`](file:///d:/SEP490-SmartChain/smartchain_be/apps/api/src/app/iam/platform-staff.controller.ts#L58-L63)
+- **File / Vị trí:** [`apps/api/src/app/iam/platform-staff.controller.ts:58-63`](file:///d:/SEP490-orca/orca_be/apps/api/src/app/iam/platform-staff.controller.ts#L58-L63)
 - **Code hiện tại:**
   ```typescript
   warehouseOptions(
@@ -96,7 +96,7 @@ Không phát hiện lỗ hổng bảo mật, rò rỉ dữ liệu (PII, secrets,
 
 #### Finding 3: Cân nhắc khai báo bổ sung `@RequireAction('staff.read')` cho endpoint GET ở Controller
 
-- **File / Vị trí:** [`apps/api/src/app/iam/platform-staff.controller.ts:42-52`](file:///d:/SEP490-SmartChain/smartchain_be/apps/api/src/app/iam/platform-staff.controller.ts#L42-L52)
+- **File / Vị trí:** [`apps/api/src/app/iam/platform-staff.controller.ts:42-52`](file:///d:/SEP490-orca/orca_be/apps/api/src/app/iam/platform-staff.controller.ts#L42-L52)
 - **Tình huống & Ảnh hưởng:** Endpoint `list` hiện chỉ kế thừa `@RequireRoles('ORCA_ADMIN')` từ class level. Dù DB RLS chặn chặt chẽ với context `staff.read` và `ORCA_ADMIN` đã có quyền này, việc gắn decorator `@RequireAction('staff.read')` sẽ giúp fail-fast ngay tại HTTP guard trước khi gọi xuống DB.
 - **Minimal fix:** Thêm `@RequireAction('staff.read')` trên method `list()`.
 

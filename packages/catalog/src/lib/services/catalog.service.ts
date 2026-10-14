@@ -2,13 +2,13 @@ import { Injectable } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 
-import type { OrcaDatabaseContext } from '@smartchain/db';
+import type { OrcaDatabaseContext } from '@orca/db';
 import type { DeactivateProductDto } from '../dto/deactivate-product.dto';
 import type {
   ProductOutstandingWork,
   ProductDeactivationResult,
 } from '../domain/product.types';
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 import {
   productModifiedConcurrently,

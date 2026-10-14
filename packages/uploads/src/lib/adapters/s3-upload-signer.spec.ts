@@ -14,7 +14,7 @@ describe('S3UploadSigner', () => {
       },
     });
     const signer = new S3UploadSigner(client, {
-      bucket: 'smartchain-uploads',
+      bucket: 'orca-uploads',
       expiresInSeconds: 900,
     });
 
@@ -25,7 +25,7 @@ describe('S3UploadSigner', () => {
 
     const url = new URL(result.uploadUrl);
     expect(`${url.origin}${url.pathname}`).toBe(
-      'http://localhost:9000/smartchain-uploads/tenants/tenant-1/users/user-1/avatars/file.webp',
+      'http://localhost:9000/orca-uploads/tenants/tenant-1/users/user-1/avatars/file.webp',
     );
     expect(url.searchParams.get('X-Amz-Algorithm')).toBe('AWS4-HMAC-SHA256');
     expect(url.searchParams.get('X-Amz-Expires')).toBe('900');
@@ -42,7 +42,7 @@ describe('S3UploadSigner', () => {
       },
     });
     const signer = new S3UploadSigner(client, {
-      bucket: 'smartchain-uploads',
+      bucket: 'orca-uploads',
       expiresInSeconds: 900,
     });
 
@@ -52,7 +52,7 @@ describe('S3UploadSigner', () => {
 
     const url = new URL(result.downloadUrl);
     expect(`${url.origin}${url.pathname}`).toBe(
-      'http://localhost:9000/smartchain-uploads/tenants/tenant-1/workspace/logo/file.webp',
+      'http://localhost:9000/orca-uploads/tenants/tenant-1/workspace/logo/file.webp',
     );
     expect(url.searchParams.get('X-Amz-Algorithm')).toBe('AWS4-HMAC-SHA256');
     expect(url.searchParams.get('X-Amz-Expires')).toBe('900');

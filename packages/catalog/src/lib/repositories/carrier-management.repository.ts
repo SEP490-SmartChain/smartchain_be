@@ -1,12 +1,12 @@
 import { Injectable, Optional, type OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Prisma } from '@prisma/client';
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 import {
   CARRIER_HEALTH_STALE_THRESHOLD_MS,
   getCarrierHealthKey,
   type CursorPaginatedData,
-} from '@smartchain/shared';
+} from '@orca/shared';
 import Redis from 'ioredis';
 
 import type { CarrierListQueryDto } from '../dto/carrier-query.dto';

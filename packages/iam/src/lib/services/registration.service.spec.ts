@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import { PasswordHasher } from '../adapters/password-hasher';
 import type { RegisterBusinessDto } from '../dto/register.dto';

@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import type { AuthzPrincipal } from '@smartchain/iam';
+import type { AuthzPrincipal } from '@orca/iam';
 import type { RuleConfigurationRepository } from '../ports/rule-configuration.repository';
 import type { RuleSnapshotCache } from '../ports/rule-snapshot-cache';
 import {

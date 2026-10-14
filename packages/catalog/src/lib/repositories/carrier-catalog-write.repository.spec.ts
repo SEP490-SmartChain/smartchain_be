@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import type { OrcaPlatformRlsContext, PrismaService } from '@smartchain/db';
+import type { OrcaPlatformRlsContext, PrismaService } from '@orca/db';
 
 import { CarrierCatalogWriteRepository } from './carrier-catalog-write.repository';
 

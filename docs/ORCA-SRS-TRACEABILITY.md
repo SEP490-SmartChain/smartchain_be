@@ -1,6 +1,6 @@
 # Traceability ORCA SRS và thiết kế dữ liệu
 
-Baseline làm việc ngày 02/10/2026: `Report3_Software Requirement Specification.docx`. **Namespace UC trong tài liệu này là UC của Report 3/WBS**, không phải 25 UC lõi của ORCA SRS hỗ trợ hoặc mã FE của SmartChain cũ.
+Baseline làm việc ngày 02/10/2026: `Report3_Software Requirement Specification.docx`. **Namespace UC trong tài liệu này là UC của Report 3/WBS**, không phải 25 UC lõi của ORCA SRS hỗ trợ hoặc mã FE của orca cũ.
 
 165 UC = 154 baseline + 11 optional; 61 BR; 20 NFR; 56 entity logic. Mapping này bảo đảm requirement có vị trí trong thiết kế, **không chứng minh implementation hay acceptance tests đã pass**. Exact source hashes ở `SRS-SOURCE-MANIFEST.json`.
 

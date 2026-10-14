@@ -1,7 +1,7 @@
 import { randomUUID, createHash } from 'node:crypto';
 
 import { PrismaClient } from '@prisma/client';
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import { PrismaStaffAccountRepository } from './prisma-staff-account.repository';
 

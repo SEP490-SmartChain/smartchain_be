@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 import {
   InventoryFacade,

@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import type { OrcaDatabaseAction } from '@smartchain/db';
+import type { OrcaDatabaseAction } from '@orca/db';
 
 import type { AuthPrincipal, OrcaRole } from './auth.types';
 import { AUTHZ_ACTIONS, decide, type AuthzAction } from './authz';

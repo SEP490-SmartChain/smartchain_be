@@ -1,7 +1,7 @@
 import { Prisma, type Prisma as PrismaTypes } from '@prisma/client';
 
-import { PrismaService, type OrcaDatabaseContext } from '@smartchain/db';
-import type { AuthPrincipal, AuthRole } from '@smartchain/iam';
+import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
+import type { AuthPrincipal, AuthRole } from '@orca/iam';
 
 import { CommercialUsageService } from './commercial-usage.service';
 
