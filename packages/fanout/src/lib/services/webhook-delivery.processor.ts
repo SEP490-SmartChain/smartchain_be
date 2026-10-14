@@ -4,7 +4,7 @@ import { Job, UnrecoverableError } from 'bullmq';
 import {
   ApplicationError,
   isEventUuid,
-  isShipmentEventV1,
+  isOutboundEventV1,
 } from '@smartchain/shared';
 
 import { WebhookDeliveryTransport } from '../adapters/webhook-delivery.transport';
@@ -65,7 +65,7 @@ export class WebhookDeliveryProcessor extends WorkerHost {
     ) {
       failure = 'FANOUT.ENDPOINT_DISABLED';
     } else if (
-      !isShipmentEventV1(event.payload) ||
+      !isOutboundEventV1(event.payload) ||
       event.payload.eventId !== event.id ||
       event.payload.tenantId !== job.data.tenantId ||
       event.payload.warehouseId !== event.warehouseId ||
