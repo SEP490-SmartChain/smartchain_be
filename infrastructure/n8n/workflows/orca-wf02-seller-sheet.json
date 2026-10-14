@@ -1,0 +1,267 @@
+{
+  "id": "orcaWf02SellerSheet",
+  "name": "ORCA WF-02 Seller sheet with ordinary Vietnamese columns",
+  "active": false,
+  "nodes": [
+    {
+      "id": "trigger",
+      "name": "New order row",
+      "type": "n8n-nodes-base.googleSheetsTrigger",
+      "typeVersion": 1,
+      "position": [0, 0],
+      "parameters": {
+        "pollTimes": { "item": [{ "mode": "everyMinute" }] },
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_TEST_SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": { "__rl": true, "value": "Orders", "mode": "name" },
+        "event": "anyUpdate",
+        "options": { "columnsToWatch": ["Gửi đơn"] },
+        "includeInOutput": "new"
+      },
+      "credentials": {
+        "googleSheetsTriggerOAuth2Api": {
+          "id": "orca-order-sheets-trigger",
+          "name": "ORCA Order Sheets Trigger"
+        }
+      }
+    },
+    {
+      "id": "map",
+      "name": "Map eligible order rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [250, 0],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function mapSellerSheetRow(row) {\n  if (row['Gửi đơn'] !== 'Có' || row['Tham chiếu ORCA']) return null;\n  const code = String(row['Mã đơn'] ?? '').trim();\n  if (!/^[A-Za-z0-9._-]{1,100}$/.test(code))\n    return {\n      valid: false,\n      writeback: !!code,\n      orderCode: code,\n      code: 'INVALID_ORDER_CODE',\n    };\n  const items = [];\n  let valid = true;\n  for (const suffix of ['', ' 2', ' 3']) {\n    const selected = row[`Sản phẩm${suffix}`];\n    if (!selected && suffix) continue;\n    const qty = Number(row[`Số lượng${suffix}`]);\n    const unitPrice = String(row[`Đơn giá${suffix} (VND)`] ?? '').trim();\n    const sku = String(selected ?? '')\n      .split(' — ')[0]\n      .trim();\n    if (\n      !sku ||\n      sku.length > 100 ||\n      !Number.isInteger(qty) ||\n      qty < 1 ||\n      qty > 1000000 ||\n      !/^(0|[1-9]\\d{0,11})$/.test(unitPrice)\n    )\n      valid = false;\n    items.push({ sku, qty, unitPrice });\n  }\n  const phone = row['Số điện thoại'];\n  if (\n    ![\n      '',\n      'Người gửi',\n      'Người nhận',\n      'Shop miễn phí giao hàng',\n      'Khách trả phí giao hàng',\n    ].includes(String(row['Người trả phí'] ?? ''))\n  )\n    valid = false;\n  if (new Set(items.map((item) => item.sku)).size !== items.length)\n    valid = false;\n  if (typeof phone !== 'string' || !/^0\\d{9}$/.test(phone)) valid = false;\n  const total = valid\n    ? items\n        .reduce(\n          (sum, item) => sum + BigInt(item.qty) * BigInt(item.unitPrice),\n          0n,\n        )\n        .toString()\n    : '0';\n  const payload = {\n    externalOrderCode: code,\n    sourceChannel: 'Google Sheets',\n    recipientName: String(row['Người nhận'] ?? '').trim(),\n    recipientPhone: phone,\n    recipientAddress: String(row['Địa chỉ'] ?? '').trim(),\n    provinceName: String(row['Tỉnh/Thành phố'] ?? '').trim(),\n    wardName: String(row['Phường/Xã'] ?? '').trim(),\n    codAmount: String(\n      Object.hasOwn(row, 'Tiền hàng còn phải thu (VND)') ||\n        !Object.hasOwn(row, 'Tiền thu hộ (VND)')\n        ? row['Tiền hàng còn phải thu (VND)'] === '' ||\n          row['Tiền hàng còn phải thu (VND)'] == null\n          ? total\n          : row['Tiền hàng còn phải thu (VND)']\n        : row['Tiền thu hộ (VND)'] || '0',\n    ),\n    declaredValue: total,\n    customerShippingFee:\n      String(\n        row['Phí ship còn phải thu khách (VND)'] ??\n          row['Phí giao hàng (VND)'] ??\n          '0',\n      ) || '0',\n    shippingFeePayer: ['Người nhận', 'Khách trả phí giao hàng'].includes(\n      row['Người trả phí'],\n    )\n      ? 'RECIPIENT'\n      : 'SENDER',\n    items,\n  };\n  if (String(row['_orca_payment_version'] ?? '') === '2') {\n    const names = [\n      'Giảm giá đơn (VND)',\n      'Tiền hàng khách đã trả (VND)',\n      'Phí giao hàng thu khách (VND)',\n      'Phí giao hàng khách đã trả (VND)',\n    ];\n    const values = names.map((name) => String(row[name] ?? '').trim() || '0');\n    if (values.some((v) => !/^(0|[1-9]\\d{0,11})$/.test(v))) valid = false;\n    if (valid) {\n      const [discount, paid, charge, shipPaid] = values.map(BigInt);\n      if (\n        discount + paid > BigInt(total) ||\n        shipPaid > charge ||\n        (payload.shippingFeePayer === 'SENDER' &&\n          (charge !== 0n || shipPaid !== 0n))\n      )\n        valid = false;\n      else {\n        payload.paymentBreakdown = {\n          discountAmount: values[0],\n          goodsPaidAmount: values[1],\n          shippingChargeAmount: values[2],\n          shippingPaidAmount: values[3],\n        };\n        payload.codAmount = (BigInt(total) - discount - paid).toString();\n        payload.customerShippingFee = (charge - shipPaid).toString();\n      }\n    }\n  } else if (\n    Object.hasOwn(row, '_orca_payment_version') ||\n    [\n      'Giảm giá đơn (VND)',\n      'Tiền hàng khách đã trả (VND)',\n      'Phí giao hàng khách đã trả (VND)',\n    ].some((name) => Object.hasOwn(row, name))\n  )\n    valid = false;\n  if (\n    !payload.recipientName ||\n    !payload.recipientAddress ||\n    !payload.provinceName ||\n    !payload.wardName ||\n    ['codAmount', 'declaredValue', 'customerShippingFee'].some(\n      (key) => !/^(0|[1-9]\\d{0,11})$/.test(payload[key]),\n    )\n  )\n    valid = false;\n  if (\n    valid &&\n    ((payload.shippingFeePayer === 'SENDER' &&\n      payload.customerShippingFee !== '0') ||\n      BigInt(payload.codAmount) +\n        (payload.shippingFeePayer === 'RECIPIENT'\n          ? BigInt(payload.customerShippingFee)\n          : 0n) >\n        999999999999n)\n  )\n    valid = false;\n  return {\n    valid,\n    writeback: true,\n    rowId: `sheet.${code}`,\n    orderCode: code,\n    payload,\n    ...(!valid ? { code: 'INVALID_SELLER_CELLS' } : {}),\n  };\n}\nreturn $input.all().flatMap((item,index)=>{const mapped=mapSellerSheetRow(item.json);return mapped?.writeback?[{json:mapped,pairedItem:{item:index}}]:[];});"
+      }
+    },
+    {
+      "id": "valid",
+      "name": "Valid mapping?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [500, 0],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "valid-condition",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "ingest",
+      "name": "Durably accept in ORCA",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [750, -100],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.orcaaxis.tech/api/v1/ingest/orders/entry",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "X-Idempotency-Key", "value": "={{ $json.rowId }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "timeout": 5000,
+          "redirect": { "redirect": { "followRedirects": false } },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json",
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "orca-seller-order-key",
+          "name": "ORCA Seller Order API Key"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "result",
+      "name": "Record durable API result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1000, 0],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function sellerSheetResult(mapped, response) {\n  const body = response?.body ?? response;\n  const accepted =\n    body?.success === true &&\n    body?.data?.status === 'RECEIVED' &&\n    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(\n      body.data?.orderId ?? '',\n    );\n  return {\n    'Mã đơn': mapped.orderCode,\n    'Tham chiếu ORCA': accepted ? body.data.orderId : '',\n    'Trạng thái ORCA': accepted\n      ? 'Đã tiếp nhận'\n      : mapped.valid\n        ? 'Chưa xác nhận'\n        : 'Cần sửa dữ liệu',\n    'Thông báo': accepted\n      ? 'ORCA đang xử lý đơn.'\n      : mapped.valid\n        ? 'Chưa nhận được xác nhận. Kiểm tra đơn và thử lại bằng cách chuyển Gửi đơn sang Không rồi Có. Giữ nguyên mã đơn.'\n        : mapped.code === 'INVALID_ORDER_CODE'\n          ? 'Giữ mã đơn đã tạo sẵn trong mẫu. Mã riêng tối đa 100 ký tự, dùng chữ không dấu, số và dấu chấm/gạch dưới/gạch ngang. Sửa mã rồi chuyển Gửi đơn sang Không rồi Có.'\n          : 'Kiểm tra người nhận, số điện thoại, địa chỉ, sản phẩm, số lượng và giá. Sửa dữ liệu rồi chuyển Gửi đơn sang Không rồi Có.',\n  };\n}\nreturn $input.all().map((item,index)=>({json:sellerSheetResult($('Map eligible order rows').itemMatching(index).json,item.json),pairedItem:{item:index}}));"
+      }
+    },
+    {
+      "id": "reject",
+      "name": "Record mapping rejection",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [750, 0],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function sellerSheetResult(mapped, response) {\n  const body = response?.body ?? response;\n  const accepted =\n    body?.success === true &&\n    body?.data?.status === 'RECEIVED' &&\n    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(\n      body.data?.orderId ?? '',\n    );\n  return {\n    'Mã đơn': mapped.orderCode,\n    'Tham chiếu ORCA': accepted ? body.data.orderId : '',\n    'Trạng thái ORCA': accepted\n      ? 'Đã tiếp nhận'\n      : mapped.valid\n        ? 'Chưa xác nhận'\n        : 'Cần sửa dữ liệu',\n    'Thông báo': accepted\n      ? 'ORCA đang xử lý đơn.'\n      : mapped.valid\n        ? 'Chưa nhận được xác nhận. Kiểm tra đơn và thử lại bằng cách chuyển Gửi đơn sang Không rồi Có. Giữ nguyên mã đơn.'\n        : mapped.code === 'INVALID_ORDER_CODE'\n          ? 'Giữ mã đơn đã tạo sẵn trong mẫu. Mã riêng tối đa 100 ký tự, dùng chữ không dấu, số và dấu chấm/gạch dưới/gạch ngang. Sửa mã rồi chuyển Gửi đơn sang Không rồi Có.'\n          : 'Kiểm tra người nhận, số điện thoại, địa chỉ, sản phẩm, số lượng và giá. Sửa dữ liệu rồi chuyển Gửi đơn sang Không rồi Có.',\n  };\n}\nreturn $input.all().map((item,index)=>({json:sellerSheetResult(item.json,null),pairedItem:{item:index}}));"
+      }
+    },
+    {
+      "id": "writeback",
+      "name": "Write processing reference by rowId",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [1250, 0],
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_TEST_SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": { "__rl": true, "value": "Orders", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Mã đơn": "={{ $json[\"Mã đơn\"] }}",
+            "Tham chiếu ORCA": "={{ $json[\"Tham chiếu ORCA\"] }}",
+            "Trạng thái ORCA": "={{ $json[\"Trạng thái ORCA\"] }}",
+            "Thông báo": "={{ $json[\"Thông báo\"] }}"
+          },
+          "matchingColumns": ["Mã đơn"],
+          "schema": [
+            {
+              "id": "Mã đơn",
+              "displayName": "Mã đơn",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Tham chiếu ORCA",
+              "displayName": "Tham chiếu ORCA",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Trạng thái ORCA",
+              "displayName": "Trạng thái ORCA",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Thông báo",
+              "displayName": "Thông báo",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": { "cellFormat": "RAW" }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "orca-order-sheets",
+          "name": "ORCA Order Sheets"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    }
+  ],
+  "connections": {
+    "New order row": {
+      "main": [
+        [{ "node": "Map eligible order rows", "type": "main", "index": 0 }]
+      ]
+    },
+    "Map eligible order rows": {
+      "main": [[{ "node": "Valid mapping?", "type": "main", "index": 0 }]]
+    },
+    "Valid mapping?": {
+      "main": [
+        [{ "node": "Durably accept in ORCA", "type": "main", "index": 0 }],
+        [{ "node": "Record mapping rejection", "type": "main", "index": 0 }]
+      ]
+    },
+    "Durably accept in ORCA": {
+      "main": [
+        [{ "node": "Record durable API result", "type": "main", "index": 0 }]
+      ]
+    },
+    "Record durable API result": {
+      "main": [
+        [
+          {
+            "node": "Write processing reference by rowId",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record mapping rejection": {
+      "main": [
+        [
+          {
+            "node": "Write processing reference by rowId",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "executionTimeout": 120
+  },
+  "pinData": {},
+  "tags": []
+}
