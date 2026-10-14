@@ -77,14 +77,22 @@ export class CarrierAccountCredentialsDto {
   @Length(1, 50)
   @Matches(/^[A-Za-z0-9_-]+$/)
   shopId?: string;
+  @ApiPropertyOptional({
+    minLength: 1,
+    maxLength: 50,
+    description: 'GHTK shop/partner code sent as the X-Client-Source header',
+  })
+  @IsOptional()
+  @IsString()
+  @Length(1, 50)
+  @Matches(/^[A-Za-z0-9_-]+$/)
+  partnerCode?: string;
 }
 
 export class CreateCarrierAccountDto {
   @ApiProperty({ format: 'uuid' }) @IsUUID() warehouseId!: string;
   @ApiProperty({ format: 'uuid' }) @IsUUID() carrierId!: string;
-  @ApiProperty({ enum: DeploymentEnvironment })
-  @IsEnum(DeploymentEnvironment)
-  environment!: DeploymentEnvironment;
+  // Environment is not client input: the server applies CARRIER_ENVIRONMENT.
   @ApiProperty({ type: CarrierAccountCredentialsDto })
   @IsObject()
   @ValidateNested()

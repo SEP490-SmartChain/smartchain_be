@@ -17,6 +17,11 @@ API composition root dùng `RulesModule.register({imports: [CatalogModule]})` đ
 metadata kho/service cho publication validation. Worker không tự nhận quyền SYSTEM từ module.
 Contract, lifecycle draft/published và kiểm thử PostgreSQL/RLS: [SS-1084](../../docs/SS-1084-RULE-CONFIGURATION.md).
 
+SS-1089 exposes read-only synthetic policy simulation and exact saved-version
+preview through `RulesService.simulate`. The carrier chain contains active metadata;
+warehouse/FEFO/split and monetary quote projections remain explicit dependencies.
+API, role and side-effect contract: [SS-1089 / SS-1091](../../docs/SS-1089-RULE-SIMULATOR.md).
+
 Kiểm thử: `npm exec nx -- run rules:test --runInBand --coverage`.
 Benchmark compiled code với 50 active rules: `npm exec nx -- run rules:benchmark`.
 Chi tiết contract, giới hạn và traceability: [SS-1085](../../docs/SS-1085-RULE-EVALUATOR.md).

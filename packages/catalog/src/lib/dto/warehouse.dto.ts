@@ -248,7 +248,7 @@ export class UpdateWarehouseDto {
   @IsOptional()
   @IsString({ message: i18nMessage('validation.string') })
   @MaxLength(20, { message: i18nMessage('validation.maxLength', { max: 20 }) })
-  districtCode?: string;
+  districtCode?: string | null;
 
   @ApiPropertyOptional({ maxLength: 20 })
   @IsOptional()

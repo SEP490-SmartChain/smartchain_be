@@ -38,7 +38,6 @@ describe('Platform carrier account HTTP contract', () => {
   const payload = {
     warehouseId: randomUUID(),
     carrierId: randomUUID(),
-    environment: 'SANDBOX',
     credentials: { apiToken: 'test-token', shopId: '12345' },
     pickupMapping: { shop_id: '12345' },
   };
@@ -120,6 +119,14 @@ describe('Platform carrier account HTTP contract', () => {
       expect.objectContaining(payload),
     );
     expect(JSON.stringify(await response.json())).not.toContain('test-token');
+  });
+  it('rejects a client-chosen environment; the server applies CARRIER_ENVIRONMENT', async () => {
+    const response = await request('/v1/platform/carrier-accounts', {
+      ...payload,
+      environment: 'PRODUCTION',
+    });
+    expect(response.status).toBe(400);
+    expect(service.create).not.toHaveBeenCalled();
   });
   it('CA-02: maps failed ping to HTTP 422 without leaking credentials', async () => {
     service.create.mockRejectedValue(

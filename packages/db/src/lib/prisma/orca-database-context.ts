@@ -35,6 +35,7 @@ const ORCA_RESOURCES = [
   'rule',
   'orders',
   'shipment',
+  'integration_health',
   'reconciliation',
   'outbox',
   'exception',

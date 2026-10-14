@@ -199,6 +199,19 @@
     "invalidStatusTransition": "Chuyển đổi trạng thái doanh nghiệp không hợp lệ.",
     "carrierNotFound": "Không tìm thấy hãng vận chuyển."
   },
+  "carrierCatalog": {
+    "carrierCodeDuplicate": "Mã hãng vận chuyển đã tồn tại.",
+    "staleUpdate": "Bản ghi đã được người khác thay đổi. Hãy tải lại rồi thử lại.",
+    "serviceNotFound": "Không tìm thấy dịch vụ vận chuyển.",
+    "serviceCodeDuplicate": "Hãng này đã có dịch vụ với mã này.",
+    "serviceInUse": "Không thể đổi hệ số quy đổi khi bảng cước đang dùng dịch vụ này.",
+    "serviceInvalidLimits": "Tổng kích thước tối đa không được nhỏ hơn từng kích thước tối đa.",
+    "emptyUpdate": "Cần ít nhất một trường để cập nhật.",
+    "provinceNotFound": "Mã tỉnh/thành không có trong danh mục hành chính.",
+    "zoneNotFound": "Không tìm thấy tuyến vùng của hãng.",
+    "zoneRouteDuplicate": "Hãng này đã có vùng cho tuyến này.",
+    "zoneInUse": "Bảng cước vẫn dùng mã vùng này nên không thể xóa hoặc đổi tên."
+  },
   "iam": {
     "apiKeyNotFound": "Không tìm thấy API key trong workspace này.",
     "apiKeyAlreadyRevoked": "API key này đã bị thu hồi trước đó.",
@@ -237,7 +250,8 @@
     "operationINVALID_INTERVAL": "Kết thúc phải sau bắt đầu tạm ngừng.",
     "operationRETRY_CONFLICT": "Mã thao tác đã được dùng cho lịch tạm ngừng khác.",
     "operationINACTIVE": "Chỉ đặt downtime cho kho đang hoạt động.",
-    "operationNOT_FOUND": "Không tìm thấy kho trong phạm vi quyền của bạn."
+    "operationNOT_FOUND": "Không tìm thấy kho trong phạm vi quyền của bạn.",
+    "invalidAddressDivision": "Tỉnh/thành hoặc phường/xã không thuộc danh mục địa giới."
   },
   "catalog": {
     "productNotFound": "Không tìm thấy SKU trong workspace này.",

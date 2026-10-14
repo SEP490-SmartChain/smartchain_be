@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -28,6 +29,8 @@ import {
   RuleTargetResponseDto,
   RulesService,
   RuleVersionCommandDto,
+  RuleSimulationDto,
+  RuleSimulationResponseDto,
 } from '@smartchain/rules';
 import { CursorPaginationQueryDto } from '@smartchain/shared';
 import {
@@ -92,6 +95,25 @@ export class RulesController {
     @Query() query: RuleTargetQueryDto,
   ) {
     return this.rules.targetsList(actor, query);
+  }
+
+  @Post('simulate')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'UC-77/98: read-only synthetic rule preview; exact saved versions and pending allocation/quote dependencies',
+  })
+  @ApiOkEnvelope(RuleSimulationResponseDto)
+  @ApiErrorEnvelope(400, 'RULES.INVALID_FACTS or RULES.INVALID_DEPENDENCY')
+  simulate(
+    @CurrentUser() actor: AuthPrincipal,
+    @Body() input: RuleSimulationDto,
+  ) {
+    return this.rules.simulate(actor, {
+      kind: input.kind,
+      sample: input.sample,
+      ...(input.candidate !== undefined ? { candidate: input.candidate } : {}),
+    });
   }
 
   @Get(':id')

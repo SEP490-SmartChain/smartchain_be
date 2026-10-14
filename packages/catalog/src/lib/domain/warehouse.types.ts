@@ -72,7 +72,7 @@ export interface UpdateWarehouseCommand {
   readonly name?: string;
   readonly address?: string;
   readonly provinceCode?: string;
-  readonly districtCode?: string;
+  readonly districtCode?: string | null;
   readonly wardCode?: string;
   /**  lat/lng must be updated with address to avoid stale GPS data (SRS p.70-71) */
   readonly latitude?: number;

@@ -8,7 +8,9 @@ import { Test } from '@nestjs/testing';
 import { DeploymentEnvironment, TransportMode } from '@prisma/client';
 
 import {
+  CarrierCatalogAdminService,
   CarrierManagementService,
+  carrierCatalogErrors,
   carrierNotFound,
   type CarrierDetailResponseDto,
   type CarrierSummaryResponseDto,
@@ -106,6 +108,18 @@ describe('PlatformCarriersController', () => {
     getCarrierById: jest.fn(),
   };
 
+  const mockCatalogAdmin = {
+    createCarrier: jest.fn(),
+    updateCarrier: jest.fn(),
+    createService: jest.fn(),
+    updateService: jest.fn(),
+    listZones: jest.fn(),
+    listZoneCodes: jest.fn(),
+    createZone: jest.fn(),
+    updateZone: jest.fn(),
+    deleteZone: jest.fn(),
+  };
+
   const mockIamService = {
     authenticate: jest.fn(),
   };
@@ -117,6 +131,10 @@ describe('PlatformCarriersController', () => {
         {
           provide: CarrierManagementService,
           useValue: mockCarrierService,
+        },
+        {
+          provide: CarrierCatalogAdminService,
+          useValue: mockCatalogAdmin,
         },
         {
           provide: IamService,
@@ -291,6 +309,210 @@ describe('PlatformCarriersController', () => {
       expect(res.status).toBe(404);
       expect(body.success).toBe(false);
       expect(body.error.code).toBe('CATALOG.CARRIER_NOT_FOUND');
+    });
+  });
+  describe('catalogue write endpoints', () => {
+    const base = `/v1/platform/carriers`;
+    const headers = {
+      Authorization: 'Bearer test-token',
+      'Content-Type': 'application/json',
+    };
+    const send = (method: string, path: string, body?: unknown) =>
+      fetch(`${baseUrl}${base}${path}`, {
+        method,
+        headers,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    const errorBody = async (res: Response) =>
+      (await res.json()) as {
+        success: boolean;
+        error: { code: string };
+        data?: unknown;
+      };
+    const stamp = '2026-01-01T00:00:00.000Z';
+
+    it('creates a carrier with a normalized code and returns 201', async () => {
+      mockCatalogAdmin.createCarrier.mockResolvedValue(sampleDetail);
+
+      const res = await send('POST', '', {
+        code: ' viettel_post ',
+        name: ' Viettel Post ',
+      });
+
+      expect(res.status).toBe(201);
+      expect(mockCatalogAdmin.createCarrier).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actorScope: 'PLATFORM',
+          platformUserId: superAdmin.userId,
+        }),
+        expect.objectContaining({ code: 'VIETTEL_POST', name: 'Viettel Post' }),
+      );
+    });
+
+    it('rejects an invalid carrier code with 400 and does not call the service', async () => {
+      const res = await send('POST', '', { code: '1bad code', name: 'Bad' });
+
+      expect(res.status).toBe(400);
+      expect((await errorBody(res)).error.code).toBe(
+        'VALIDATION.INVALID_REQUEST',
+      );
+      expect(mockCatalogAdmin.createCarrier).not.toHaveBeenCalled();
+    });
+
+    it('rejects an unknown field on create with 400', async () => {
+      const res = await send('POST', '', {
+        code: 'ABC',
+        name: 'Abc',
+        tenantId: 'x',
+      });
+
+      expect(res.status).toBe(400);
+      expect(mockCatalogAdmin.createCarrier).not.toHaveBeenCalled();
+    });
+
+    it('returns 403 for every write when caller is not ORCA_ADMIN', async () => {
+      mockIamService.authenticate.mockResolvedValue(tenantAdmin);
+      const id = sampleCarrier.id;
+
+      const responses = await Promise.all([
+        send('POST', '', { code: 'ABC', name: 'Abc' }),
+        send('PATCH', `/${id}`, { isActive: false, expectedUpdatedAt: stamp }),
+        send('DELETE', `/${id}/zones/${id}`),
+      ]);
+
+      expect(responses.map((r) => r.status)).toEqual([403, 403, 403]);
+      expect(mockCatalogAdmin.createCarrier).not.toHaveBeenCalled();
+      expect(mockCatalogAdmin.updateCarrier).not.toHaveBeenCalled();
+      expect(mockCatalogAdmin.deleteZone).not.toHaveBeenCalled();
+    });
+
+    it('rejects an update without expectedUpdatedAt with 400', async () => {
+      const res = await send('PATCH', `/${sampleCarrier.id}`, {
+        isActive: false,
+      });
+
+      expect(res.status).toBe(400);
+      expect(mockCatalogAdmin.updateCarrier).not.toHaveBeenCalled();
+    });
+
+    it('maps a stale carrier update to 409 CATALOG.CARRIER_STALE_UPDATE', async () => {
+      mockCatalogAdmin.updateCarrier.mockRejectedValue(
+        carrierCatalogErrors.carrierStaleUpdate(sampleCarrier.id),
+      );
+
+      const res = await send('PATCH', `/${sampleCarrier.id}`, {
+        isActive: false,
+        expectedUpdatedAt: stamp,
+      });
+
+      expect(res.status).toBe(409);
+      expect((await errorBody(res)).error.code).toBe(
+        'CATALOG.CARRIER_STALE_UPDATE',
+      );
+    });
+
+    it('rejects an out-of-range volumetric divisor with 400', async () => {
+      const res = await send('POST', `/${sampleCarrier.id}/services`, {
+        code: 'STANDARD',
+        name: 'Giao chuẩn',
+        transportMode: 'ROAD',
+        volumetricDivisor: 10,
+      });
+
+      expect(res.status).toBe(400);
+      expect(mockCatalogAdmin.createService).not.toHaveBeenCalled();
+    });
+
+    it('creates a service and returns 201', async () => {
+      mockCatalogAdmin.createService.mockResolvedValue(
+        sampleDetail.services[0],
+      );
+
+      const res = await send('POST', `/${sampleCarrier.id}/services`, {
+        code: 'standard',
+        name: 'Giao chuẩn',
+        transportMode: 'ROAD',
+        volumetricDivisor: 5000,
+        maxWeightG: 20000,
+        maxLengthCm: null,
+      });
+
+      expect(res.status).toBe(201);
+      expect(mockCatalogAdmin.createService).toHaveBeenCalledWith(
+        expect.anything(),
+        sampleCarrier.id,
+        expect.objectContaining({ code: 'STANDARD', maxLengthCm: null }),
+      );
+    });
+
+    it('maps a service in use to 409 CATALOG.SERVICE_IN_USE', async () => {
+      mockCatalogAdmin.updateService.mockRejectedValue(
+        carrierCatalogErrors.serviceInUse('s'),
+      );
+
+      const res = await send(
+        'PATCH',
+        `/${sampleCarrier.id}/services/${sampleDetail.services[0]?.id}`,
+        { volumetricDivisor: 6000, expectedUpdatedAt: stamp },
+      );
+
+      expect(res.status).toBe(409);
+      expect((await errorBody(res)).error.code).toBe('CATALOG.SERVICE_IN_USE');
+    });
+
+    it('lists selectable zone codes', async () => {
+      mockCatalogAdmin.listZoneCodes.mockResolvedValue([
+        { zone: 'INTER_REGION', routeCount: 3 },
+      ]);
+
+      const res = await send('GET', `/${sampleCarrier.id}/zone-codes`);
+      const body = (await res.json()) as { data: Array<{ zone: string }> };
+
+      expect(res.status).toBe(200);
+      expect(body.data[0]?.zone).toBe('INTER_REGION');
+    });
+
+    it('maps an unknown province to 422 CATALOG.PROVINCE_NOT_FOUND', async () => {
+      mockCatalogAdmin.createZone.mockRejectedValue(
+        carrierCatalogErrors.provinceNotFound(['XX']),
+      );
+
+      const res = await send('POST', `/${sampleCarrier.id}/zones`, {
+        fromProvince: 'XX',
+        toProvince: '01',
+        zone: 'inter_region',
+        etaDays: 3,
+      });
+
+      expect(res.status).toBe(422);
+      expect((await errorBody(res)).error.code).toBe(
+        'CATALOG.PROVINCE_NOT_FOUND',
+      );
+      expect(mockCatalogAdmin.createZone).toHaveBeenCalledWith(
+        expect.anything(),
+        sampleCarrier.id,
+        expect.objectContaining({ zone: 'INTER_REGION' }),
+      );
+    });
+
+    it('returns data null with 200 when a zone route is deleted', async () => {
+      mockCatalogAdmin.deleteZone.mockResolvedValue(null);
+
+      const res = await send(
+        'DELETE',
+        `/${sampleCarrier.id}/zones/${sampleCarrier.id}`,
+      );
+      const body = (await res.json()) as { success: boolean; data: unknown };
+
+      expect(res.status).toBe(200);
+      expect(body).toMatchObject({ success: true, data: null });
+    });
+
+    it('rejects a non-UUID zone id with 400', async () => {
+      const res = await send('DELETE', `/${sampleCarrier.id}/zones/not-a-uuid`);
+
+      expect(res.status).toBe(400);
+      expect(mockCatalogAdmin.deleteZone).not.toHaveBeenCalled();
     });
   });
 });

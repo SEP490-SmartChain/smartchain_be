@@ -121,7 +121,7 @@ export class UserOutboxConsumerService
         WITH pending_candidates AS (
           SELECT id
           FROM outbox_events
-          WHERE ((aggregate_type = 'user' AND type IN ('user.staff_invited', 'user.account_locked', 'user.account_unlocked', 'user.profile_updated')) OR (aggregate_type = 'platform_user' AND type = 'platform_user.warehouses_assigned' AND owner_scope = 'PLATFORM' AND tenant_id IS NULL))
+          WHERE ((aggregate_type = 'user' AND type IN ('user.staff_invited', 'user.account_locked', 'user.account_unlocked', 'user.profile_updated')) OR (aggregate_type = 'platform_user' AND type = 'platform_user.warehouses_assigned' AND owner_scope = 'PLATFORM' AND tenant_id IS NULL) OR (aggregate_type = 'tariff' AND type = 'tariff.audit' AND owner_scope = 'PLATFORM' AND tenant_id IS NULL))
             AND status = 'PENDING'
             AND available_at <= NOW()
           ORDER BY created_at ASC
@@ -159,7 +159,54 @@ export class UserOutboxConsumerService
       try {
         const payload = (event.payload ?? {}) as Record<string, unknown>;
 
-        if (event.type === 'platform_user.warehouses_assigned') {
+        if (event.type === 'tariff.audit') {
+          if (
+            event.tenantId !== null ||
+            event.aggregateType !== 'tariff' ||
+            payload['version'] !== 1 ||
+            typeof payload['actorId'] !== 'string' ||
+            payload['tariffId'] !== event.aggregateId ||
+            typeof payload['revision'] !== 'number' ||
+            !Number.isSafeInteger(payload['revision']) ||
+            payload['revision'] < 1 ||
+            typeof payload['action'] !== 'string' ||
+            ![
+              'purchase.created',
+              'purchase.updated',
+              'purchase.published',
+              'purchase.closed',
+              'sell.created',
+              'sell.updated',
+              'sell.published',
+              'sell.closed',
+            ].includes(payload['action'])
+          )
+            throw new InvalidUserOutboxEventError('Invalid tariff audit event');
+          const before = payload['before'];
+          const after = payload['after'];
+          if (
+            !before ||
+            typeof before !== 'object' ||
+            Array.isArray(before) ||
+            !after ||
+            typeof after !== 'object' ||
+            Array.isArray(after)
+          )
+            throw new InvalidUserOutboxEventError(
+              'Invalid tariff audit snapshots',
+            );
+          await this.auditLog.record({
+            tenantId: null,
+            ownerScope: 'PLATFORM',
+            userId: payload['actorId'],
+            entityType: 'tariff',
+            entityId: event.aggregateId,
+            action: 'TARIFF_CHANGED',
+            before: before as Record<string, unknown>,
+            after: after as Record<string, unknown>,
+            outboxEventId: event.id,
+          });
+        } else if (event.type === 'platform_user.warehouses_assigned') {
           const before = payload['before'] as
             | Record<string, unknown>
             | undefined;

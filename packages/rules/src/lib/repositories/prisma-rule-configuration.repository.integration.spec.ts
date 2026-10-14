@@ -4,6 +4,8 @@ import { PrismaService } from '@smartchain/db';
 import { parseRuleDefinition } from '../domain/rule-configuration';
 import type { RuleContext } from '../ports/rule-configuration.repository';
 import { PrismaRuleConfigurationRepository } from './prisma-rule-configuration.repository';
+import { RulesService } from '../services/rules.service';
+import { RuleEngine } from '../services/rule-engine.service';
 
 describe('PrismaRuleConfigurationRepository with restricted PostgreSQL RLS', () => {
   let db: PrismaService;
@@ -477,6 +479,154 @@ describe('PrismaRuleConfigurationRepository with restricted PostgreSQL RLS', () 
       (await repository.history(admin, created.id, { limit: 20 })).items[0]
         ?.reason,
     ).toBe('Create policy');
+  });
+
+  it('SS-1092 previews saved and published versions through restricted RLS without changing physical or audit data', async () => {
+    const definition = input({ warehouseId });
+    const draft = await repository.create(
+      admin,
+      definition,
+      'Create synthetic simulation',
+    );
+    const published = await repository.change(
+      admin,
+      draft.id,
+      1,
+      { operation: 'PUBLISH' },
+      'Publish synthetic simulation',
+    );
+    await repository.change(
+      admin,
+      draft.id,
+      published.version,
+      { operation: 'EDIT', definition: input({ warehouseId, priority: 17 }) },
+      'Edit synthetic simulation',
+    );
+    const service = new RulesService(
+      repository,
+      { get: async () => null, put: async () => undefined },
+      new RuleEngine(),
+      {
+        verify: async () => true,
+        list: async () => ({
+          items: [],
+          pagination: { limit: 100, hasNext: false, nextCursor: null },
+        }),
+      },
+    );
+    const actor = {
+      userId: ops.platformUserId,
+      actorScope: 'PLATFORM' as const,
+      tenantId: null,
+      roles: ['OPS_DISPATCHER'] as const,
+      permissions: [],
+      warehouseIds: [warehouseId],
+    };
+    const counts = async () =>
+      Promise.all([
+        owner.inventoryStock.count(),
+        owner.inventoryTransaction.count(),
+        owner.outboxEvent.count(),
+        owner.routingRuleVersion.count(),
+        owner.inventoryReservation.count(),
+      ]);
+    const before = await counts();
+    const sample = { sellerId: randomUUID(), warehouseId };
+    const operational = await service.simulate(actor, {
+      kind: 'ALLOCATION',
+      sample,
+    });
+    expect(operational.trace).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ ruleId: draft.id, ruleVersion: 2 }),
+      ]),
+    );
+    const preview = await service.simulate(actor, {
+      kind: 'ALLOCATION',
+      sample,
+      candidate: { ruleId: draft.id, version: 3 },
+    });
+    expect(preview).toMatchObject({ mode: 'SAVED_VERSION' });
+    expect(preview.trace).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          ruleId: draft.id,
+          ruleVersion: 3,
+          priority: 17,
+        }),
+      ]),
+    );
+    expect(await repository.get(admin, draft.id)).toMatchObject({
+      version: 3,
+      publishedVersion: 2,
+      isEnabled: true,
+    });
+    expect(await counts()).toEqual(before);
+  });
+
+  it('SS-1092 denies another warehouse saved version and rechecks revoked assignments', async () => {
+    const foreign = await repository.create(
+      admin,
+      input({ warehouseId: otherWarehouseId }),
+      'Create foreign simulation',
+    );
+    const own = await repository.create(
+      admin,
+      input({ warehouseId }),
+      'Create scoped simulation',
+    );
+    const service = new RulesService(
+      repository,
+      { get: async () => null, put: async () => undefined },
+      new RuleEngine(),
+      {
+        verify: async () => true,
+        list: async () => ({
+          items: [],
+          pagination: { limit: 100, hasNext: false, nextCursor: null },
+        }),
+      },
+    );
+    const actor = {
+      userId: ops.platformUserId,
+      actorScope: 'PLATFORM' as const,
+      tenantId: null,
+      roles: ['OPS_DISPATCHER'] as const,
+      permissions: [],
+      warehouseIds: [warehouseId],
+    };
+    const command = (ruleId: string) => ({
+      kind: 'ALLOCATION',
+      sample: { sellerId: randomUUID(), warehouseId },
+      candidate: { ruleId, version: 1 },
+    });
+    await expect(
+      service.simulate(actor, command(foreign.id)),
+    ).rejects.toMatchObject({ code: 'RULES.NOT_FOUND' });
+    expect((await service.simulate(actor, command(own.id))).trace).toEqual(
+      expect.arrayContaining([expect.objectContaining({ ruleId: own.id })]),
+    );
+    const assignment = await owner.platformUserWarehouse.findFirstOrThrow({
+      where: {
+        platformUserId: ops.platformUserId,
+        warehouseId,
+        revokedAt: null,
+      },
+    });
+    await owner.platformUserWarehouse.update({
+      where: { id: assignment.id },
+      data: { revokedAt: new Date() },
+    });
+    try {
+      await expect(
+        service.simulate(actor, command(own.id)),
+      ).rejects.toMatchObject({ code: 'RULES.NOT_FOUND' });
+    } finally {
+      await owner.platformUserWarehouse.update({
+        where: { id: assignment.id },
+        data: { revokedAt: null },
+      });
+    }
   });
 
   it('uses live database role grants instead of stale application claims', async () => {

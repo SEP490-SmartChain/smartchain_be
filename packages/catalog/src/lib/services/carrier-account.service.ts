@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Prisma } from '@prisma/client';
+import { Prisma, DeploymentEnvironment } from '@prisma/client';
 import type { OrcaPlatformRlsContext } from '@smartchain/db';
 import { CredentialCrypto } from '../adapters/credential-crypto';
 import type {
@@ -18,6 +18,7 @@ import {
   PrismaCarrierAccountRepository,
 } from '../repositories/prisma-carrier-account.repository';
 import { CarrierPingService } from './carrier-ping.service';
+import { configuredCarrierEnvironment } from '../config/carrier-endpoint.config';
 
 @Injectable()
 export class CarrierAccountService {
@@ -63,6 +64,13 @@ export class CarrierAccountService {
     input: Record<string, string>,
     credentials: Readonly<Record<string, unknown>>,
   ) {
+    if (
+      code === 'GHTK' &&
+      Object.keys(input).length === 1 &&
+      /^[0-9]{1,50}$/.test(input['pick_address_id'] ?? '')
+    ) {
+      return { pick_address_id: input['pick_address_id'] ?? '' };
+    }
     const fields =
       code === 'GHN'
         ? ['shop_id']
@@ -107,7 +115,7 @@ export class CarrierAccountService {
   private credentials(
     code: string,
     input: CarrierAccountCredentialsDto,
-  ): { apiToken: string; shopId?: string } {
+  ): { apiToken: string; shopId?: string; partnerCode?: string } {
     const token = input.apiToken.trim();
     if (
       token.length < 4 ||
@@ -118,6 +126,9 @@ export class CarrierAccountService {
     return {
       apiToken: token,
       ...(input.shopId ? { shopId: input.shopId } : {}),
+      ...(code === 'GHTK' && input.partnerCode
+        ? { partnerCode: input.partnerCode }
+        : {}),
     };
   }
 
@@ -136,18 +147,23 @@ export class CarrierAccountService {
       dto.pickupMapping,
       credentials,
     );
-    const result = await this.ping.ping(
-      carrier.code,
-      credentials,
-      dto.environment,
+    const environment = configuredCarrierEnvironment(
+      this.config.get<string>('CARRIER_ENVIRONMENT'),
     );
+    await this.verifyPickup(
+      carrier.code,
+      pickupMapping,
+      credentials,
+      environment,
+    );
+    const result = await this.ping.ping(carrier.code, credentials, environment);
     if (result.status !== 'CONNECTED')
       throw accountError('BUSINESS_RULE', 'PING_FAILED');
     const encryptedCredentials = this.crypto.encrypt(credentials);
     const account = await this.repository.create(context, {
       warehouseId: dto.warehouseId,
       carrierId: dto.carrierId,
-      environment: dto.environment,
+      environment,
       authType: 'API_TOKEN',
       encryptedCredentials: { ...encryptedCredentials },
       maskedPreview: this.crypto.mask(carrier.code, credentials['apiToken']),
@@ -181,6 +197,12 @@ export class CarrierAccountService {
     const data: Prisma.CarrierAccountUpdateManyMutationInput = {
       pickupMapping: mapping,
     };
+    await this.verifyPickup(
+      account.orcaCarrier.code,
+      mapping,
+      credentials,
+      account.environment,
+    );
     if (dto.credentials) {
       const result = await this.ping.ping(
         account.orcaCarrier.code,
@@ -212,6 +234,24 @@ export class CarrierAccountService {
     );
     this.audit(context, 'carrier_account.updated', updated);
     return updated;
+  }
+
+  private async verifyPickup(
+    code: string,
+    mapping: Record<string, string>,
+    credentials: Readonly<Record<string, unknown>>,
+    environment: DeploymentEnvironment,
+  ): Promise<void> {
+    if (code !== 'GHTK' || !mapping['pick_address_id']) return;
+    try {
+      await this.ping.verifyGhtkPickup(
+        credentials,
+        environment,
+        mapping['pick_address_id'],
+      );
+    } catch {
+      throw accountError('BUSINESS_RULE', 'INVALID_PICKUP_MAPPING');
+    }
   }
 
   async test(

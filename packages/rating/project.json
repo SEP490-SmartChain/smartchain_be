@@ -5,6 +5,7 @@
   "projectType": "library",
   "tags": ["type:feature", "scope:rating"],
   "targets": {
+    "test": { "options": { "passWithNoTests": false } },
     "build": {
       "executor": "@nx/js:tsc",
       "outputs": ["{options.outputPath}"],

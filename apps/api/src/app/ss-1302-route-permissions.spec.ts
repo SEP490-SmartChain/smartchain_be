@@ -54,6 +54,10 @@ import { InventoryStocksController } from './inventory/inventory-stocks.controll
 import { OrderIngestController } from './orders/order-ingest.controller';
 import { PlatformCarrierAccountsController } from './platform/platform-carrier-accounts.controller';
 import { PlatformCarriersController } from './platform/platform-carriers.controller';
+import { PlatformTariffsController } from './platform/platform-tariffs.controller';
+import { CarrierBreakersController } from './shipments/carrier-breakers.controller';
+import { ShipmentsController } from './shipments/shipments.controller';
+import { AdminDivisionsController } from './warehouse/admin-divisions.controller';
 import { PlatformDashboardController } from './platform/platform-dashboard.controller';
 import { PlatformTenantsController } from './platform/platform-tenants.controller';
 import { RulesController } from './rules/rules.controller';
@@ -85,6 +89,18 @@ const CONTRACT_WRITERS: readonly OrcaRole[] = ['SELLER_OWNER', 'ORCA_ADMIN'];
 const RECEIVERS: readonly OrcaRole[] = ['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'];
 const STOCK_NOTIFICATION_MANAGERS: readonly OrcaRole[] = [
   'SELLER_OWNER',
+  'OPS_DISPATCHER',
+];
+const TARIFF_STAFF: readonly OrcaRole[] = ['ORCA_ADMIN', 'ORCA_ACCOUNTANT'];
+const SHIPMENT_READERS: readonly OrcaRole[] = [
+  'SELLER_OWNER',
+  'SELLER_STAFF',
+  'ORCA_ADMIN',
+  'OPS_DISPATCHER',
+  'WAREHOUSE_MANAGER',
+];
+const INTEGRATION_OPERATORS: readonly OrcaRole[] = [
+  'ORCA_ADMIN',
   'OPS_DISPATCHER',
 ];
 const DIRECTORY: readonly OrcaRole[] = [
@@ -347,7 +363,52 @@ const AUDIT: readonly ControllerAudit[] = [
   },
   {
     controller: PlatformCarriersController,
-    methods: { listCarriers: ADMIN, getCarrierById: ADMIN },
+    methods: {
+      listCarriers: ADMIN,
+      getCarrierById: ADMIN,
+      createCarrier: ADMIN,
+      updateCarrier: ADMIN,
+      createService: ADMIN,
+      updateService: ADMIN,
+      listZoneCodes: ADMIN,
+      listZones: ADMIN,
+      createZone: ADMIN,
+      updateZone: ADMIN,
+      deleteZone: ADMIN,
+    },
+  },
+  {
+    controller: PlatformTariffsController,
+    methods: {
+      services: TARIFF_STAFF,
+      listPurchase: TARIFF_STAFF,
+      createPurchase: TARIFF_STAFF,
+      updatePurchase: TARIFF_STAFF,
+      publishPurchase: TARIFF_STAFF,
+      listSeller: TARIFF_STAFF,
+      createSeller: TARIFF_STAFF,
+      updateSeller: TARIFF_STAFF,
+      publishSeller: TARIFF_STAFF,
+      preview: ADMIN,
+      read: TARIFF_STAFF,
+      close: TARIFF_STAFF,
+    },
+  },
+  {
+    controller: ShipmentsController,
+    methods: {
+      list: SHIPMENT_READERS,
+      detail: SHIPMENT_READERS,
+      label: INTEGRATION_OPERATORS,
+    },
+  },
+  {
+    controller: CarrierBreakersController,
+    methods: { list: INTEGRATION_OPERATORS },
+  },
+  {
+    controller: AdminDivisionsController,
+    methods: { provinces: DIRECTORY, wards: DIRECTORY },
   },
   {
     controller: PlatformDashboardController,
@@ -365,6 +426,7 @@ const AUDIT: readonly ControllerAudit[] = [
     controller: RulesController,
     methods: {
       list: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
+      simulate: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
       create: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
       reorder: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
       targets: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
