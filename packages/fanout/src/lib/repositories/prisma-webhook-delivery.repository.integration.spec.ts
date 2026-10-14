@@ -55,6 +55,8 @@ integration('Fanout with real PostgreSQL / Redis', () => {
         aggregateId: randomUUID(),
         type,
         schemaVersion: 1,
+        // These fixtures are immediately due; do not depend on host/DB clock skew.
+        availableAt: new Date(0),
         payload: {
           eventId: id,
           eventType: type,

@@ -8,6 +8,9 @@ publisher nằm trong db, consumer/processor ở fanout; không import tracking/
 ## Contract shipment v1
 
 Consumer này độc quyền topic `shipment.status_changed` và `shipment.returned` có ownerScope TENANT.
+Stock alert topics và `asn.received` cũng dùng cùng fanout đã được cho phép qua RLS.
+Contract WF-05 và timestamp ký mới chỉ cho ASN nằm ở
+[SS-1073 receiving notification](../../docs/SS-1073-RECEIVING-NOTIFICATION.md).
 Topic cũ `carrier.status_update` và các topic IAM vẫn giữ nguyên; không bị claim bởi fanout shipment.
 Endpoint PLATFORM đa seller và multi-consumer receipt được DEFER.
 

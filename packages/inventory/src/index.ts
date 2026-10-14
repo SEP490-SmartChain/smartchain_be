@@ -47,6 +47,11 @@ export * from './lib/dto/inventory-digest-delivery.dto';
 export * from './lib/services/inventory-digest-delivery.service';
 
 export { PutawayConfirmationService } from './lib/services/putaway-confirmation.service';
+export { PutawayBinOverrideService } from './lib/services/putaway-bin-override.service';
+export {
+  PutawayBinOverrideDto,
+  PutawayBinOptionsQueryDto,
+} from './lib/dto/putaway-bin-override.dto';
 export {
   PutawayAssignmentDto,
   PutawayConfirmationDto,
@@ -58,3 +63,9 @@ export {
   BinRelocationDto,
   RelocationBinQueryDto,
 } from './lib/dto/bin-relocation.dto';
+
+export { ReceiptNotificationService } from './lib/services/receipt-notification.service';
+export {
+  ReceiptNotificationClaimDto,
+  ReceiptNotificationOutcomeDto,
+} from './lib/dto/receipt-notification.dto';

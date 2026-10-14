@@ -123,6 +123,46 @@ describe('Webhook delivery processor', () => {
       }),
     );
   });
+  it('signs a fresh delivery timestamp for an old ASN receipt without prices or recipient data', async () => {
+    const occurredAt = '2026-10-01T00:00:00.000Z';
+    context.event.type = 'asn.received';
+    context.endpoint.eventTypes = ['asn.received'];
+    context.event.payload = {
+      eventId: context.event.id,
+      eventType: 'asn.received',
+      schemaVersion: 1,
+      occurredAt,
+      recordedAt: occurredAt,
+      ownerScope: 'TENANT',
+      tenantId: context.event.tenantId,
+      warehouseId: context.event.warehouseId,
+      payload: {
+        asnId: randomUUID(),
+        asnCode: 'ASN-TEST',
+        receiptId: randomUUID(),
+        reviewId: randomUUID(),
+        receiptVersion: 4,
+        receivedQty: 5,
+        acceptedQty: 3,
+        quarantinedQty: 1,
+        rejectedQty: 1,
+      },
+    };
+    await processor.process(job);
+    const call = transport.post.mock.calls[0];
+    if (!call) throw new Error('Expected signed ASN POST');
+    const [, body, headers] = call;
+    const value = JSON.parse(body);
+    expect(value).toMatchObject({ topic: 'asn.received', occurredAt });
+    expect(Date.parse(value.sentAt)).toBeGreaterThan(Date.parse(occurredAt));
+    expect(headers[WEBHOOK_SECRET_HEADER]).toBe(signWebhookBody(body, secret));
+    expect(value.data).not.toHaveProperty('recipient');
+    expect(value.data).not.toHaveProperty('cost');
+    expect(repository.record).toHaveBeenCalledWith(
+      job.data,
+      expect.objectContaining({ status: 'DELIVERED' }),
+    );
+  });
   it('does not mark delivery or endpoint health failed when the local encryption key is missing', async () => {
     const key = process.env['CREDENTIAL_ENCRYPTION_KEY'];
     delete process.env['CREDENTIAL_ENCRYPTION_KEY'];

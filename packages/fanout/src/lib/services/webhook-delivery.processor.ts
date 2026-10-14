@@ -1,7 +1,12 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job, UnrecoverableError } from 'bullmq';
 
-import { ApplicationError, isEventUuid, isOutboundEventV1 } from '@orca/shared';
+import {
+  ApplicationError,
+  isEventUuid,
+  isOutboundEventV1,
+  ASN_RECEIVED_TOPIC,
+} from '@orca/shared';
 
 import { WebhookDeliveryTransport } from '../adapters/webhook-delivery.transport';
 import {
@@ -88,6 +93,10 @@ export class WebhookDeliveryProcessor extends WorkerHost {
           schemaVersion: 1,
           occurredAt: event.payload.occurredAt,
           tenantId: event.tenantId,
+          // Replays sign the current delivery time, not the potentially old business event time.
+          ...(event.type === ASN_RECEIVED_TOPIC
+            ? { sentAt: new Date().toISOString() }
+            : {}),
           data: event.payload.payload,
         });
         signature = signWebhookBody(body, secret);

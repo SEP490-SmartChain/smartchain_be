@@ -59,6 +59,8 @@ export class InventoryDetailService {
   ): Promise<CursorPaginatedData<InventoryPosition>> {
     const scope = this.scope(context, query);
     return this.db.withOrcaContext(context, async (tx) => {
+      // Pin product metadata lookup to already-scoped stock identities. Flattening this join
+      // can scan the entire product RLS dependency model before applying a narrow SKU search.
       const rows = await tx.$queryRaw<InventoryPosition[]>(Prisma.sql`
         SELECT s.id,p.sku,p.name AS "productName",w.code AS "warehouseCode",
           l.lot_code AS "lotCode",b.code AS "binCode",l.expires_on::text AS "expiresOn",
@@ -70,7 +72,11 @@ export class InventoryDetailService {
             WHEN s.stock_state<>'SELLABLE' OR z.zone_type<>'STORAGE' THEN 'NOT_STORAGE'
             WHEN p.track_expiry AND (l.expires_on IS NULL OR l.expires_on<(CURRENT_TIMESTAMP AT TIME ZONE w.time_zone)::date+p.min_outbound_days) THEN 'SHELF_LIFE'
             ELSE 'ELIGIBLE' END AS "eligibilityReason"
-        FROM inventory_stocks s JOIN products p ON p.id=s.product_id AND p.tenant_id=s.tenant_id
+        FROM inventory_stocks s
+        JOIN LATERAL (
+          SELECT p.sku,p.name,p.deleted_at,p.is_active,p.track_expiry,p.min_outbound_days
+          FROM products p WHERE p.id=s.product_id AND p.tenant_id=s.tenant_id OFFSET 0
+        ) p ON true
         JOIN warehouses w ON w.id=s.warehouse_id LEFT JOIN product_lots l ON l.id=s.lot_id AND l.tenant_id=s.tenant_id
         LEFT JOIN bin_locations b ON b.id=s.bin_id AND b.warehouse_id=s.warehouse_id LEFT JOIN warehouse_zones z ON z.id=b.zone_id
         WHERE p.deleted_at IS NULL AND w.deleted_at IS NULL ${scope} ${this.filters(query)}
@@ -90,11 +96,16 @@ export class InventoryDetailService {
   ): Promise<CursorPaginatedData<InventoryMovement>> {
     const scope = this.scope(context, query);
     return this.db.withOrcaContext(context, async (tx) => {
+      // Preserve the same RLS checks/projection while avoiding a global product dependency scan.
       const rows = await tx.$queryRaw<InventoryMovement[]>(Prisma.sql`
         SELECT s.id,p.sku,w.code AS "warehouseCode",l.lot_code AS "lotCode",b.code AS "binCode",s.type::text AS type,
           s.on_hand_delta AS "onHandDelta",s.reserved_delta AS "reservedDelta",s.on_hand_after AS "onHandAfter",s.reserved_after AS "reservedAfter",
           s.ref_type AS "refType",s.ref_id AS "refId",COALESCE(s.actor_platform_user_id::text,s.actor_user_id::text,s.system_reference,'LEGACY') AS "actorReference",s.created_at AS "createdAt"
-        FROM inventory_transactions s JOIN products p ON p.id=s.product_id AND p.tenant_id=s.tenant_id
+        FROM inventory_transactions s
+        JOIN LATERAL (
+          SELECT p.sku,p.name FROM products p
+          WHERE p.id=s.product_id AND p.tenant_id=s.tenant_id OFFSET 0
+        ) p ON true
         JOIN warehouses w ON w.id=s.warehouse_id LEFT JOIN product_lots l ON l.id=s.lot_id AND l.tenant_id=s.tenant_id
         LEFT JOIN bin_locations b ON b.id=s.bin_id AND b.warehouse_id=s.warehouse_id
         WHERE TRUE ${scope} ${this.filters(query)}

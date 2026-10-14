@@ -36,6 +36,7 @@ import { WorkspaceSettingsController } from './iam/workspace-settings.controller
 import { AsnController } from './inbound/asn.controller';
 import { BinRelocationController } from './inbound/bin-relocation.controller';
 import { PutawayController } from './inbound/putaway.controller';
+import { PutawayBinOverrideController } from './inbound/putaway-bin-override.controller';
 import { ReceiptDiscrepancyController } from './inbound/receipt-discrepancy.controller';
 import { ReceiptEvidenceController } from './inbound/receipt-evidence.controller';
 import { ReceiptInspectionController } from './inbound/receipt-inspection.controller';
@@ -43,6 +44,7 @@ import { ReceiptReviewController } from './inbound/receipt-review.controller';
 import { ReceiptStockController } from './inbound/receipt-stock.controller';
 import { WarehouseAsnsController } from './inbound/warehouse-asns.controller';
 import { InventoryDigestDeliveryController } from './inventory/inventory-digest-delivery.controller';
+import { ReceiptNotificationController } from './inbound/receipt-notification.controller';
 import { InventoryDetailController } from './inventory/inventory-detail.controller';
 import { InventoryExpiryController } from './inventory/inventory-expiry.controller';
 import {
@@ -301,6 +303,10 @@ const AUDIT: readonly ControllerAudit[] = [
     },
   },
   {
+    controller: PutawayBinOverrideController,
+    methods: { options: MANAGER, history: MANAGER, overrideBin: MANAGER },
+  },
+  {
     // UC-44: relocation stays within the live assigned warehouse scope.
     controller: BinRelocationController,
     methods: { positions: RECEIVERS, bins: RECEIVERS, relocate: RECEIVERS },
@@ -356,6 +362,10 @@ const AUDIT: readonly ControllerAudit[] = [
       create: STOCK_NOTIFICATION_MANAGERS,
       update: STOCK_NOTIFICATION_MANAGERS,
     },
+  },
+  {
+    controller: ReceiptNotificationController,
+    methods: { pending: OWNER, get: OWNER, claim: OWNER, outcome: OWNER },
   },
   {
     controller: InventoryDigestDeliveryController,

@@ -1483,6 +1483,108 @@ integration(
         facade.receive({ ...command, operationKey: randomUUID() }, context),
       ).rejects.toMatchObject({ code: 'INVENTORY.ALREADY_RECEIVED' });
     });
+    it('keeps scoped SKU/lot/bin/state filtering and cursor pages with a large unrelated catalog', async () => {
+      const f = await fixture();
+      await owner.product.createMany({
+        data: Array.from({ length: 250 }, () => ({
+          id: randomUUID(),
+          tenantId,
+          sku: `UNSTOCKED-${randomUUID()}`,
+          name: 'Unrelated catalog fixture',
+          weightG: 1,
+          lengthCm: 1,
+          widthCm: 1,
+          heightCm: 1,
+          declaredValue: '1',
+        })),
+      });
+      await facade.move(
+        {
+          tenantId,
+          warehouseId,
+          stockId: f.stock.id,
+          toBinId: f.second.id,
+          qty: 1,
+          operationKey: randomUUID(),
+        },
+        context,
+      );
+      const reader: OrcaRlsContext = {
+        actorScope: 'PLATFORM',
+        platformUserId: managerId,
+        warehouseId,
+        action: 'inventory.read',
+      };
+      const detail = new InventoryDetailService(app),
+        query = {
+          limit: 1,
+          warehouseId,
+          search: f.product.sku,
+          lotCode: f.lot.lotCode,
+          stockState: 'SELLABLE' as const,
+          lotStatus: 'SELLABLE' as const,
+        };
+      const first = await detail.positions(query, reader);
+      expect(first.items).toHaveLength(1);
+      expect(first.pagination.hasNext).toBe(true);
+      const cursor = first.pagination.nextCursor;
+      if (!cursor) throw new Error('Expected current position cursor');
+      const second = await detail.positions({ ...query, cursor }, reader);
+      expect(second.items).toHaveLength(1);
+      expect(second.pagination.hasNext).toBe(false);
+      expect(first.items[0]?.id).not.toBe(second.items[0]?.id);
+      expect(
+        [...first.items, ...second.items].reduce(
+          (sum, row) => sum + row.onHandQty,
+          0,
+        ),
+      ).toBe(10);
+      expect(
+        (
+          await detail.positions(
+            { ...query, limit: 50, binCode: f.second.code },
+            reader,
+          )
+        ).items,
+      ).toEqual([
+        expect.objectContaining({ binCode: f.second.code, onHandQty: 1 }),
+      ]);
+      expect(
+        (await detail.positions({ ...query, stockState: 'QUARANTINE' }, reader))
+          .items,
+      ).toEqual([]);
+      expect(
+        (await detail.positions({ ...query, search: 'UNSTOCKED-' }, reader))
+          .items,
+      ).toEqual([]);
+      const ledgerQuery = {
+        limit: 1,
+        warehouseId,
+        search: f.product.sku,
+        lotCode: f.lot.lotCode,
+      };
+      const one = await detail.ledger(ledgerQuery, reader);
+      const next = one.pagination.nextCursor;
+      expect(one.pagination.hasNext).toBe(true);
+      if (!next) throw new Error('Expected ledger cursor');
+      const two = await detail.ledger({ ...ledgerQuery, cursor: next }, reader);
+      expect(two.pagination.hasNext).toBe(false);
+      expect(two.items).toHaveLength(1);
+      expect(
+        [...one.items, ...two.items].reduce(
+          (sum, row) => sum + row.onHandDelta,
+          0,
+        ),
+      ).toBe(0);
+      for (const row of [
+        ...first.items,
+        ...second.items,
+        ...one.items,
+        ...two.items,
+      ])
+        for (const field of ['declaredValue', 'basePrice', 'email', 'tenantId'])
+          expect(row).not.toHaveProperty(field);
+    });
     it('projects lot/bin and ledger without financial/contact data and hides foreign seller balances', async () => {
       const f = await fixture();
       const detail = new InventoryDetailService(app);

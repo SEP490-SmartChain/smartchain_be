@@ -2,7 +2,12 @@ import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
-import { type EvidenceStorage, type UploadRateLimiter } from '@orca/shared';
+import {
+  isAsnReceivedEventV1,
+  isAsnReceivedPayloadV1,
+  type EvidenceStorage,
+  type UploadRateLimiter,
+} from '@orca/shared';
 import { InventoryClock } from '../adapters/inventory-clock';
 import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
 import { AsnArrivalService } from './asn-arrival.service';
@@ -11,6 +16,7 @@ import { ReceiptEvidenceService } from './receipt-evidence.service';
 import { ReceiptInspectionService } from './receipt-inspection.service';
 import { ReceiptDiscrepancyService } from './receipt-discrepancy.service';
 import { ReceiptReviewService } from './receipt-review.service';
+import { ReceiptNotificationService } from './receipt-notification.service';
 import type { ReceiptReviewInput } from '../domain/receipt-review';
 import type { ReceiptInspectionInput } from '../domain/receipt-inspection';
 
@@ -311,7 +317,7 @@ const enabled = Boolean(
       ).toMatchObject({ status: 'READY_FOR_PUTAWAY' });
       expect(
         await owner.outboxEvent.findFirstOrThrow({
-          where: { aggregateId: result.id },
+          where: { aggregateId: result.id, type: 'receipt.reviewed' },
         }),
       ).toMatchObject({
         type: 'receipt.reviewed',
@@ -343,10 +349,280 @@ const enabled = Boolean(
         ].sort(),
       );
     });
+    it('publishes one received summary per approval without stock or financial effects', async () => {
+      const f = await ready(),
+        c = await command(f);
+      const review = await reviews.decide(f.asnId, c, write());
+      await reviews.decide(f.asnId, c, write());
+      const notices = await owner.receiptNotification.findMany({
+        where: { reviewId: review.id },
+      });
+      expect(notices).toHaveLength(1);
+      const notice = notices[0];
+      if (!notice) throw new Error('Expected physical receipt notice');
+      expect(notice).toMatchObject({
+        status: 'PENDING',
+        recipient: null,
+        claimRef: null,
+        payload: {
+          asnId: f.asnId,
+          receiptId: f.receiptId,
+          reviewId: review.id,
+          receivedQty: 7,
+          acceptedQty: 7,
+          quarantinedQty: 0,
+          rejectedQty: 0,
+        },
+      });
+      const event = await owner.outboxEvent.findUniqueOrThrow({
+        where: { id: notice.id },
+      });
+      expect(event).toMatchObject({
+        type: 'asn.received',
+        ownerScope: 'TENANT',
+        tenantId,
+        warehouseId,
+        payload: {
+          eventId: notice.id,
+          eventType: 'asn.received',
+          tenantId,
+          warehouseId,
+          payload: notice.payload,
+        },
+      });
+      expect(await owner.inventoryStock.count({ where: { tenantId } })).toBe(0);
+    });
+    it('rejects fabricated received events and notices for an already committed review', async () => {
+      const f = await ready();
+      const review = await reviews.decide(f.asnId, await command(f), write());
+      const notice = await owner.receiptNotification.findUniqueOrThrow({
+        where: { reviewId: review.id },
+      });
+      const original = await owner.outboxEvent.findUniqueOrThrow({
+        where: { id: notice.id },
+      });
+      const sourcePayload: unknown = original.payload;
+      const noticePayload: unknown = notice.payload;
+      if (
+        !isAsnReceivedEventV1(sourcePayload) ||
+        !isAsnReceivedPayloadV1(noticePayload)
+      )
+        throw new Error('Expected valid approved source evidence');
+      const forgedId = randomUUID();
+      const forgedPayload = {
+        ...sourcePayload,
+        eventId: forgedId,
+        payload: { ...sourcePayload.payload },
+      };
+      const physicalPayload = { ...noticePayload };
+      await expect(
+        app.withOrcaContext(write(), (tx) =>
+          tx.outboxEvent.createMany({
+            data: [
+              {
+                id: forgedId,
+                tenantId,
+                warehouseId,
+                ownerScope: 'TENANT',
+                aggregateType: 'receipt_review',
+                aggregateId: review.id,
+                type: 'asn.received',
+                schemaVersion: 1,
+                payload: forgedPayload,
+              },
+            ],
+          }),
+        ),
+      ).rejects.toThrow('source-backed notification');
+      await expect(
+        app.withOrcaContext(write(), (tx) =>
+          tx.receiptNotification.createMany({
+            data: [
+              {
+                id: forgedId,
+                tenantId,
+                warehouseId,
+                reviewId: review.id,
+                payload: physicalPayload,
+                createdAt: now,
+                updatedAt: now,
+              },
+            ],
+          }),
+        ),
+      ).rejects.toThrow('current approved physical evidence');
+      expect(
+        await owner.outboxEvent.findUnique({ where: { id: forgedId } }),
+      ).toBeNull();
+      expect(
+        await owner.receiptNotification.count({
+          where: { reviewId: review.id },
+        }),
+      ).toBe(1);
+      expect(
+        await owner.outboxEvent.findUnique({ where: { id: notice.id } }),
+      ).toEqual(original);
+    });
+    it('allows only one claim and never authorizes a resend on exact replay', async () => {
+      const f = await ready();
+      const review = await reviews.decide(f.asnId, await command(f), write());
+      const notice = await owner.receiptNotification.findUniqueOrThrow({
+        where: { reviewId: review.id },
+      });
+      const delivery = new ReceiptNotificationService(app, clock);
+      const sellerContext: OrcaRlsContext = {
+        actorScope: 'TENANT',
+        sellerUserId: seller,
+        tenantId,
+        action: 'asn_notification.update',
+      };
+      const claimRef = randomUUID();
+      const outcomes = await Promise.allSettled([
+        delivery.claim(notice.id, { claimRef }, sellerContext),
+        delivery.claim(notice.id, { claimRef: randomUUID() }, sellerContext),
+      ]);
+      const winner = outcomes.find((result) => result.status === 'fulfilled');
+      expect(
+        outcomes.filter((result) => result.status === 'fulfilled'),
+      ).toHaveLength(1);
+      expect(
+        outcomes.filter((result) => result.status === 'rejected'),
+      ).toHaveLength(1);
+      if (!winner || winner.status !== 'fulfilled' || !winner.value.claimRef)
+        throw new Error('Expected unique notice claim');
+      expect(winner.value).toMatchObject({
+        shouldSend: true,
+        recipient: `it-${seller}@example.test`,
+      });
+      const replay = await delivery.claim(
+        notice.id,
+        { claimRef: winner.value.claimRef },
+        sellerContext,
+      );
+      expect(replay).toMatchObject({ shouldSend: false, status: 'CLAIMED' });
+      const result = await delivery.outcome(
+        notice.id,
+        { claimRef: winner.value.claimRef, status: 'DELIVERED' },
+        sellerContext,
+      );
+      expect(
+        await delivery.outcome(
+          notice.id,
+          { claimRef: winner.value.claimRef, status: 'DELIVERED' },
+          sellerContext,
+        ),
+      ).toEqual(result);
+      await expect(
+        delivery.outcome(
+          notice.id,
+          { claimRef: winner.value.claimRef, status: 'UNKNOWN' },
+          sellerContext,
+        ),
+      ).rejects.toMatchObject({ code: 'RECEIPT_NOTIFICATION.CLAIM_CONFLICT' });
+      expect(
+        (
+          await delivery.pending({
+            ...sellerContext,
+            action: 'asn_notification.read',
+          })
+        ).items.some((row) => row.id === notice.id),
+      ).toBe(false);
+    });
+    it('hides notices from Seller Staff, another seller and revoked Owner roles', async () => {
+      const f = await ready(),
+        review = await reviews.decide(f.asnId, await command(f), write());
+      const notice = await owner.receiptNotification.findUniqueOrThrow({
+        where: { reviewId: review.id },
+      });
+      const delivery = new ReceiptNotificationService(app, clock);
+      const staffId = await principals.sellerUser(tenantId, 'SELLER_STAFF');
+      const reader = (id: string): OrcaRlsContext => ({
+        actorScope: 'TENANT',
+        sellerUserId: id,
+        tenantId,
+        action: 'asn_notification.read',
+      });
+      await expect(
+        delivery.get(notice.id, reader(staffId)),
+      ).rejects.toMatchObject({ code: 'RECEIPT_NOTIFICATION.NOT_FOUND' });
+      expect((await delivery.pending(reader(staffId))).items).toEqual([]);
+      const otherTenant = randomUUID();
+      await owner.tenant.create({
+        data: {
+          id: otherTenant,
+          name: 'Other notice seller',
+          slug: otherTenant,
+        },
+      });
+      const otherOwner = await principals.sellerUser(
+        otherTenant,
+        'SELLER_OWNER',
+      );
+      await expect(
+        delivery.get(notice.id, {
+          ...reader(otherOwner),
+          tenantId: otherTenant,
+        }),
+      ).rejects.toMatchObject({ code: 'RECEIPT_NOTIFICATION.NOT_FOUND' });
+      const revoked = await principals.sellerUser(tenantId, 'SELLER_OWNER');
+      await owner.userRole.deleteMany({ where: { userId: revoked } });
+      await expect(
+        delivery.get(notice.id, reader(revoked)),
+      ).rejects.toMatchObject({ code: 'RECEIPT_NOTIFICATION.NOT_FOUND' });
+    });
+    it('preserves uncertain provider outcomes and immutable recipient evidence', async () => {
+      const f = await ready(),
+        review = await reviews.decide(f.asnId, await command(f), write());
+      const notice = await owner.receiptNotification.findUniqueOrThrow({
+        where: { reviewId: review.id },
+      });
+      const delivery = new ReceiptNotificationService(app, clock);
+      const ctx: OrcaRlsContext = {
+        actorScope: 'TENANT',
+        sellerUserId: seller,
+        tenantId,
+        action: 'asn_notification.update',
+      };
+      const claimRef = randomUUID();
+      await delivery.claim(notice.id, { claimRef }, ctx);
+      expect(
+        await delivery.outcome(notice.id, { claimRef, status: 'UNKNOWN' }, ctx),
+      ).toMatchObject({ status: 'UNKNOWN' });
+      expect(await delivery.claim(notice.id, { claimRef }, ctx)).toMatchObject({
+        shouldSend: false,
+      });
+      await expect(
+        app.withOrcaContext(ctx, (tx) =>
+          tx.receiptNotification.update({
+            where: { id: notice.id },
+            data: { recipient: 'attacker@example.test', status: 'PENDING' },
+          }),
+        ),
+      ).rejects.toThrow();
+      await expect(
+        owner.receiptNotification.update({
+          where: { id: notice.id },
+          data: { payload: {} },
+        }),
+      ).rejects.toThrow();
+      expect(
+        await owner.receiptNotification.findUniqueOrThrow({
+          where: { id: notice.id },
+        }),
+      ).toMatchObject({
+        status: 'UNKNOWN',
+        recipient: `it-${seller}@example.test`,
+      });
+    });
     it('returns evidence to receiving and allows another immutable Staff proposal before approval', async () => {
       const f = await ready(),
         c = await command(f, 'RETURN');
       const returned = await reviews.decide(f.asnId, c, write());
+      expect(
+        await owner.receiptNotification.count({
+          where: { reviewId: returned.id },
+        }),
+      ).toBe(0);
       expect(
         await owner.receivingRecord.findUniqueOrThrow({
           where: { id: f.recordId },
@@ -477,6 +753,18 @@ const enabled = Boolean(
           result = await reviews.decide(f.asnId, await command(f), write());
         expect(result.decision).toBe('APPROVE');
         expect(
+          await owner.receiptNotification.findUniqueOrThrow({
+            where: { reviewId: result.id },
+          }),
+        ).toMatchObject({
+          payload: {
+            receivedQty: qty,
+            acceptedQty: qty,
+            quarantinedQty: 0,
+            rejectedQty: 0,
+          },
+        });
+        expect(
           await owner.receivingRecord.count({
             where: { receiptId: f.receiptId },
           }),
@@ -587,6 +875,18 @@ const enabled = Boolean(
       });
       const result = await reviews.decide(f.asnId, await command(f), write());
       expect(result.discrepancyIds).toHaveLength(2);
+      expect(
+        await owner.receiptNotification.findUniqueOrThrow({
+          where: { reviewId: result.id },
+        }),
+      ).toMatchObject({
+        payload: {
+          receivedQty: 7,
+          acceptedQty: 3,
+          quarantinedQty: 2,
+          rejectedQty: 2,
+        },
+      });
       expect(
         await owner.receivingRecord.findUniqueOrThrow({
           where: { id: f.recordId },

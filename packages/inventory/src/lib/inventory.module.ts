@@ -20,6 +20,7 @@ import { ReceiptDiscrepancyService } from './services/receipt-discrepancy.servic
 import { ReceiptReviewService } from './services/receipt-review.service';
 import { BinRelocationService } from './services/bin-relocation.service';
 import { PutawayConfirmationService } from './services/putaway-confirmation.service';
+import { PutawayBinOverrideService } from './services/putaway-bin-override.service';
 import { ReceiptStockService } from './services/receipt-stock.service';
 import { ReceiptInspectionService } from './services/receipt-inspection.service';
 import { ReceiptCountService } from './services/receipt-count.service';
@@ -28,6 +29,7 @@ import { ExpiryScanService } from './services/expiry-scan.service';
 import { InventoryExpiryService } from './services/inventory-expiry.service';
 import { InventoryNotificationSettingsService } from './services/inventory-notification-settings.service';
 import { InventoryDigestDeliveryService } from './services/inventory-digest-delivery.service';
+import { ReceiptNotificationService } from './services/receipt-notification.service';
 
 /**
  * InventoryModule — public API của package `@orca/inventory`.
@@ -43,6 +45,7 @@ import { InventoryDigestDeliveryService } from './services/inventory-digest-deli
     InventoryExpiryService,
     InventoryNotificationSettingsService,
     InventoryDigestDeliveryService,
+    ReceiptNotificationService,
     InventoryDetailService,
     AsnService,
     AsnArrivalService,
@@ -52,6 +55,7 @@ import { InventoryDigestDeliveryService } from './services/inventory-digest-deli
     ReceiptReviewService,
     ReceiptStockService,
     PutawayConfirmationService,
+    PutawayBinOverrideService,
     BinRelocationService,
     { provide: AsnRepository, useClass: PrismaAsnRepository },
     { provide: InventoryFacade, useClass: PrismaInventoryFacade },
@@ -71,6 +75,7 @@ import { InventoryDigestDeliveryService } from './services/inventory-digest-deli
     InventoryExpiryService,
     InventoryNotificationSettingsService,
     InventoryDigestDeliveryService,
+    ReceiptNotificationService,
     ExpiryScanService,
     InventoryService,
     InventoryReservationService,
@@ -84,6 +89,7 @@ import { InventoryDigestDeliveryService } from './services/inventory-digest-deli
     ReceiptReviewService,
     ReceiptStockService,
     PutawayConfirmationService,
+    PutawayBinOverrideService,
     BinRelocationService,
   ],
 })

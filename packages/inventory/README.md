@@ -94,6 +94,10 @@ UC-41 Manager disposition and its pending Seller notification intent are documen
 SS-1072 reviewed actual-stock recognition through the P3 facade is documented in
 [RECEIPT-STOCK.md](RECEIPT-STOCK.md). Received positions remain non-sellable until putaway.
 
+SS-1073 reviewed-receipt `asn.received`, immutable Owner delivery claims and WF-05 are
+documented in [receiving notification](../../docs/SS-1073-RECEIVING-NOTIFICATION.md).
+Receiving billing/quota remains dependent on P1.
+
 SS-1077 queued inbound task planning and its scoped worker privileges are documented
 in [PUTAWAY-PLANNING.md](PUTAWAY-PLANNING.md). Planning reserves eligible bin capacity;
 Staff confirmation remains a separate physical command.
