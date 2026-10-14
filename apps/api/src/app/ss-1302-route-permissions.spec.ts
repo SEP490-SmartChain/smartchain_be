@@ -365,6 +365,7 @@ const AUDIT: readonly ControllerAudit[] = [
     controller: RulesController,
     methods: {
       list: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
+      simulate: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
       create: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
       reorder: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
       targets: ['ORCA_ADMIN', 'OPS_DISPATCHER'],

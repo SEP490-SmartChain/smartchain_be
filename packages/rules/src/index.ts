@@ -5,3 +5,5 @@ export * from './lib/domain/rule-engine.types';
 
 export * from './lib/dto/rule-configuration.dto';
 export * from './lib/domain/rule-configuration';
+export * from './lib/dto/rule-simulation.dto';
+export type { SimulationResult } from './lib/domain/rule-simulation';
