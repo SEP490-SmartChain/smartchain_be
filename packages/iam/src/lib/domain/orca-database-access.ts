@@ -41,6 +41,18 @@ const DATABASE_ACTION_GRANTS: Readonly<
       'WAREHOUSE_MANAGER',
     ],
   },
+  'stock_notification.read': {
+    roles: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+    requiresWarehouse: true,
+  },
+  'stock_notification.create': {
+    roles: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+    requiresWarehouse: true,
+  },
+  'stock_notification.update': {
+    roles: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+    requiresWarehouse: true,
+  },
   'warehouse.read': {
     roles: [
       'SELLER_OWNER',
