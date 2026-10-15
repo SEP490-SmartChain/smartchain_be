@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 
 import { PrismaService } from '@orca/db';
 
@@ -30,7 +31,7 @@ export class RegistrationService {
    *
    * Enforces pre-registration email verification via OTP.
    * Creates Tenant, initial User (including phone), TenantSettings (company phone, taxId), and assigns the SELLER_OWNER role.
-   * Supports cross-tenant email (the same email can register under multiple distinct tenants).
+   * Enforces one active email per workspace registration.
    */
   async registerBusiness(
     dto: RegisterBusinessDto,
@@ -95,6 +96,7 @@ export class RegistrationService {
       // 4.1. Create Tenant
       const tenant = await tx.tenant.create({
         data: {
+          id: randomUUID(),
           name: companyName,
           slug,
           status: 'ACTIVE',
@@ -108,6 +110,7 @@ export class RegistrationService {
       await tx.tenantSetting.createMany({
         data: [
           {
+            id: randomUUID(),
             tenantId: tenant.id,
             key: 'COMPANY_PHONE',
             value: phone,
@@ -115,6 +118,7 @@ export class RegistrationService {
           ...(sanitizedTaxId
             ? [
                 {
+                  id: randomUUID(),
                   tenantId: tenant.id,
                   key: 'COMPANY_TAX_ID',
                   value: sanitizedTaxId,
@@ -135,6 +139,7 @@ export class RegistrationService {
         );
         role = await tx.role.create({
           data: {
+            id: randomUUID(),
             code: 'SELLER_OWNER',
             name: 'Seller Owner',
             description: 'The owner of a seller tenant workspace',
@@ -145,6 +150,7 @@ export class RegistrationService {
       // 4.4. Create User
       const user = await tx.user.create({
         data: {
+          id: randomUUID(),
           tenantId: tenant.id,
           email,
           passwordHash,

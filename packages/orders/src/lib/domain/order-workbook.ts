@@ -2,6 +2,7 @@ import { Workbook, type CellValue } from 'exceljs';
 
 import { orderIntakeError } from './order-intake.errors';
 import { readFriendlyOrders } from './friendly-order-workbook';
+import { readSellerSheetWorkbook } from './seller-sheet-workbook';
 import type { OrderImportIssue } from './order-import-issues';
 
 export const ORDER_IMPORT_MAX_BYTES = 1024 * 1024;
@@ -148,6 +149,16 @@ export async function readOrderWorkbook(
     return rows;
   }
   const sheet = workbook.getWorksheet('Orders');
+  if (sheet?.getCell('A1').value === 'Mã đơn') {
+    const rows = readSellerSheetWorkbook(sheet);
+    if (!rows.length)
+      throw orderIntakeError(
+        'ORDERS.EMPTY_WORKBOOK',
+        'VALIDATION',
+        'The workbook contains no order rows.',
+      );
+    return rows;
+  }
   if (
     !sheet ||
     workbook.worksheets.length !== 1 ||

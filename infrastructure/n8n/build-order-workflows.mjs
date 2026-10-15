@@ -3,7 +3,9 @@ import { format } from 'prettier';
 import { mapOrderRow, sheetOrderResult } from './order-mapping.mjs';
 import {
   mapSellerSheetRow,
+  mapSellerSheetRows,
   sellerSheetResult,
+  sellerSheetResults,
 } from './seller-sheet-mapping.mjs';
 
 const api = 'https://api.orcaaxis.tech/api/v1/ingest/orders';
@@ -304,20 +306,62 @@ const sellerSheet = structuredClone(wf02);
 sellerSheet.id = 'orcaWf02SellerSheet';
 sellerSheet.name = 'ORCA WF-02 Seller sheet with ordinary Vietnamese columns';
 const sellerTrigger = sellerSheet.nodes.find((n) => n.id === 'trigger');
-sellerTrigger.parameters.event = 'anyUpdate';
-sellerTrigger.parameters.includeInOutput = 'new';
-sellerTrigger.parameters.options = { columnsToWatch: ['Gửi đơn'] };
+sellerTrigger.name = 'Poll ready seller orders';
+sellerTrigger.type = 'n8n-nodes-base.scheduleTrigger';
+sellerTrigger.typeVersion = 1.2;
+sellerTrigger.parameters = {
+  rule: { interval: [{ field: 'minutes', minutesInterval: 1 }] },
+};
+delete sellerTrigger.credentials;
+sellerSheet.nodes.splice(
+  1,
+  0,
+  node(
+    'read-ready',
+    'Read ready order rows',
+    'googleSheets',
+    4.6,
+    250,
+    0,
+    {
+      operation: 'read',
+      documentId,
+      sheetName,
+      options: { returnFirstMatch: false },
+    },
+    {
+      credentials: sheetCredentials,
+      retryOnFail: true,
+      maxTries: 3,
+      waitBetweenTries: 1000,
+    },
+  ),
+);
+for (const sellerNode of sellerSheet.nodes.slice(2)) {
+  sellerNode.position[0] += 250;
+}
+delete sellerSheet.connections['New order row'];
+sellerSheet.connections['Poll ready seller orders'] = edge(
+  'Read ready order rows',
+);
+sellerSheet.connections['Read ready order rows'] = edge(
+  'Map eligible order rows',
+);
 sellerSheet.nodes.find((n) => n.id === 'map').parameters.jsCode =
-  `${mapSellerSheetRow.toString()}\nreturn $input.all().flatMap((item,index)=>{const mapped=mapSellerSheetRow(item.json);return mapped?.writeback?[{json:mapped,pairedItem:{item:index}}]:[];});`;
+  `${mapSellerSheetRow.toString()}\n${mapSellerSheetRows.toString()}\nreturn mapSellerSheetRows($input.all().map(item=>item.json)).filter(mapped=>mapped.writeback).map(mapped=>({json:mapped,pairedItem:{item:mapped.inputIndex}}));`;
 sellerSheet.nodes.find((n) => n.id === 'ingest').parameters.url =
   `${api}/entry`;
 sellerSheet.nodes.find((n) => n.id === 'result').parameters.jsCode =
-  `${sellerSheetResult.toString()}\nreturn $input.all().map((item,index)=>({json:sellerSheetResult($('Map eligible order rows').itemMatching(index).json,item.json),pairedItem:{item:index}}));`;
+  `${sellerSheetResult.toString()}\n${sellerSheetResults.toString()}\nreturn $input.all().flatMap((item,index)=>sellerSheetResults($('Map eligible order rows').itemMatching(index).json,item.json).map(json=>({json,pairedItem:{item:index}})));`;
 sellerSheet.nodes.find((n) => n.id === 'reject').parameters.jsCode =
-  `${sellerSheetResult.toString()}\nreturn $input.all().map((item,index)=>({json:sellerSheetResult(item.json,null),pairedItem:{item:index}}));`;
+  `${sellerSheetResult.toString()}\n${sellerSheetResults.toString()}\nreturn $input.all().flatMap((item,index)=>sellerSheetResults(item.json,null).map(json=>({json,pairedItem:{item:index}})));`;
 const sellerWrite = sellerSheet.nodes.find((n) => n.id === 'writeback');
+sellerWrite.name = 'Write results to product rows';
+sellerSheet.connections['Record durable API result'] = edge(sellerWrite.name);
+sellerSheet.connections['Record mapping rejection'] = edge(sellerWrite.name);
 const sellerColumns = [
-  'Mã đơn',
+  'row_number',
+  'Gửi đơn',
   'Tham chiếu ORCA',
   'Trạng thái ORCA',
   'Thông báo',
@@ -330,12 +374,12 @@ sellerWrite.parameters.columns = {
       `={{ $json[${JSON.stringify(field)}] }}`,
     ]),
   ),
-  matchingColumns: ['Mã đơn'],
+  matchingColumns: ['row_number'],
   schema: sellerColumns.map((field) => ({
     id: field,
     displayName: field,
     required: false,
-    defaultMatch: field === 'Mã đơn',
+    defaultMatch: field === 'row_number',
     display: true,
     type: 'string',
     canBeUsedToMatch: true,

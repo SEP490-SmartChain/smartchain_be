@@ -15,6 +15,8 @@ export class WarehouseAsnResponseDto {
   @ApiProperty() asnCode!: string;
   @ApiProperty() status!: AsnSummary['status'];
   @ApiProperty({ nullable: true, format: 'date-time' }) arrivedAt!: Date | null;
+  @ApiProperty({ nullable: true, format: 'date-time' })
+  expectedArrivalAt!: Date | null;
   @ApiProperty({ type: [String] }) receiptIds!: string[];
   @ApiProperty() version!: number;
   @ApiProperty({ type: [WarehouseAsnLineResponseDto] })
@@ -29,6 +31,7 @@ export function warehouseAsn(asn: AsnSummary): WarehouseAsnResponseDto {
     asnCode: asn.asnCode,
     status: asn.status,
     arrivedAt: asn.arrivedAt,
+    expectedArrivalAt: asn.expectedArrivalAt ?? null,
     version: asn.version,
     receiptIds: asn.receiptIds,
     lines: asn.lines.map(({ id, lineNo, sku, productName, receivedQty }) => ({

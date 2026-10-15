@@ -139,6 +139,7 @@ describe('ASN HTTP authorization and input contract', () => {
         id,
         warehouseId,
         asnCode: 'ASN-PHYSICAL',
+        expectedArrivalAt: '2026-10-16T02:00:00.000Z',
         receiptIds: [id],
         status: 'RECEIVING',
         version: 2,
@@ -175,6 +176,7 @@ describe('ASN HTTP authorization and input contract', () => {
         receiptIds: [id],
         version: 2,
         arrivedAt: row.arrivedAt,
+        expectedArrivalAt: row.expectedArrivalAt,
         lines: [
           { id, lineNo: 1, sku: 'SKU', productName: 'Product', receivedQty: 7 },
         ],

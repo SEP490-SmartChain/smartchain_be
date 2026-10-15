@@ -279,6 +279,7 @@ describe('SS-1302 field and private-download HTTP contracts', () => {
         asnCode: 'ASN-TEST',
         status: 'RECEIVING',
         arrivedAt: now.toISOString(),
+        expectedArrivalAt: null,
         version: 1,
         receiptIds: [id],
         lines: [

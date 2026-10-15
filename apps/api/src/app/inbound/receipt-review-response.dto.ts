@@ -33,6 +33,23 @@ export class ReviewRecordDto {
   @ApiProperty({ type: ReviewInspectionDto, nullable: true })
   inspection!: ReviewInspectionDto | null;
 }
+export class ReceiptReviewBlockerDto {
+  @ApiProperty({
+    enum: [
+      'RECEIPT_NOT_OPEN',
+      'COUNT_REQUIRED',
+      'INSPECTION_REQUIRED',
+      'DISCREPANCY_REPORT_REQUIRED',
+    ],
+  })
+  code!: string;
+  @ApiProperty({ format: 'uuid', nullable: true }) inboundLineId!:
+    | string
+    | null;
+  @ApiProperty({ format: 'uuid', nullable: true }) receivingRecordId!:
+    | string
+    | null;
+}
 export class ReceiptReviewStateDto {
   @ApiProperty({ format: 'uuid' }) receiptId!: string;
   @ApiProperty({ format: 'uuid' }) asnId!: string;
@@ -42,6 +59,12 @@ export class ReceiptReviewStateDto {
   @ApiProperty() ready!: boolean;
   @ApiProperty() canApprove!: boolean;
   @ApiProperty() unreportedDiscrepancies!: number;
+  @ApiProperty({
+    type: () => [ReceiptReviewBlockerDto],
+    description:
+      'Operational prerequisites only; no seller declarations. POST rechecks live photos, lot eligibility and evidence versions.',
+  })
+  blockers!: ReceiptReviewBlockerDto[];
   @ApiProperty({ type: [String] }) inspectionIds!: string[];
   @ApiProperty({ type: [String] }) discrepancyIds!: string[];
   @ApiProperty({ type: [ReviewRecordDto] }) records!: ReviewRecordDto[];

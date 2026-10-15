@@ -68,9 +68,11 @@ Không thêm workflow nhận event unsigned để giả lập đã có integrati
 
 Import orca-wf01-storefront.json và orca-wf02-seller-sheet.json. WF-01 tự chọn /entry khi input dùng SKU/tên địa chỉ. Seller Sheet gọi /entry bằng cùng API key orders:write; không có kết nối privileged DB.
 
-Tải mẫu Google Sheets mới trong màn hình Nhập Excel của ORCA. Mở workbook bằng Google Sheets, giữ tab Orders, mã đơn đã tạo sẵn và số điện thoại ở Plain text. Mỗi dòng tối đa 3 sản phẩm; dùng cột Sản phẩm, Số lượng, Đơn giá (VND), rồi các nhóm 2/3. Điền Người nhận, Địa chỉ, Tỉnh/Thành phố, Phường/Xã, Tiền hàng còn phải thu (VND), Phí ship còn phải thu khách (VND), Người trả phí. Tiền hàng trống tự cộng sản phẩm; nhập 0 nếu đã thanh toán tiền hàng. Chuyển Gửi đơn từ Không sang Có khi đầy đủ. API tự giải mã SKU/tên địa chỉ trong phạm vi seller.
+Mẫu mới: mỗi dòng một sản phẩm, cùng Mã đơn được gom thành một đơn (tối đa 100 SKU khác nhau). Đơn nhiều sản phẩm: sao chép mã dòng đầu xuống các dòng tiếp theo. Chỉ nhập người nhận, địa chỉ và các khoản thanh toán của toàn đơn ở dòng đầu; dòng tiếp theo chỉ nhập mã đơn, sản phẩm, số lượng, đơn giá. Không cộng giảm giá/đặt cọc/phí ship lặp theo sản phẩm. Marker ẩn `_orca_sheet_version=3` phân biệt cấu trúc gom dòng; `_orca_payment_version=2` giữ nghĩa thanh toán hiện hành. Mẫu cũ ba sản phẩm vẫn đọc được với một dòng mỗi mã, không âm thầm gom các dòng legacy trùng mã.
 
-Bind Google Sheets Trigger OAuth2 vào trigger và Google Sheets OAuth2 vào update; thay spreadsheet ID ở cả hai, cùng seller key với nguồn dữ liệu. Update chỉ match Mã đơn duy nhất và ghi Tham chiếu ORCA, Trạng thái ORCA, Thông báo với RAW. Ẩn cột Tham chiếu ORCA; không sửa mã hoặc cột kết quả. Trigger anyUpdate chỉ theo dõi Gửi đơn, output new. Sửa hoặc retry bằng Không → Có, giữ nguyên mã đơn. Bảng đã nhận tham chiếu được bỏ qua.
+WF seller dùng Schedule Trigger mỗi phút → Google Sheets Get Row(s), đọc toàn bộ dòng trước khi gom theo Mã đơn. Không lọc `Gửi đơn = Có` ở node đọc vì sẽ bỏ mất sản phẩm tiếp theo giữ Không. Điền hết sản phẩm rồi chỉ chọn Có ở dòng đầu; cả nhóm được validate trước khi gửi một request. Một dòng lỗi hoặc thông tin đơn mâu thuẫn thì không gửi đơn. Bind cùng Google Sheets OAuth2 vào bước đọc và update; thay spreadsheet/sheet ID ở cả hai, cùng seller key với nguồn dữ liệu. Không cần Google Sheets Trigger credential. Mỗi seller chỉ bật một bản workflow cho một bảng.
+
+Update từng dòng sản phẩm bằng `row_number` do node đọc cấp, ghi cùng tham chiếu/trạng thái/thông báo với RAW, không ghi đè mã đơn hoặc dữ liệu nhập. Không sắp xếp/di chuyển/xóa dòng khi đang gửi. Nhóm có dòng đã nhận tham chiếu được bỏ qua, tránh thêm sản phẩm vào đơn đã tiếp nhận. Lỗi mapping/API đặt `Gửi đơn = Không` ở cả nhóm; sửa lỗi rồi chọn Có ở dòng đầu, giữ nguyên mã. Idempotency key vẫn là `sheet.<Mã đơn>`; thứ tự SKU được chuẩn hóa để thử lại không đổi payload khi đảo các dòng sản phẩm tiếp theo. WF kỹ thuật cũ vẫn giữ Google Sheets Trigger riêng để tương thích.
 
 Các dòng dưới đây mô tả workflow kỹ thuật cũ orca-wf02-google-sheets.json để tương thích với tích hợp trước; không dùng mẫu JSON đó làm hướng dẫn nhập liệu cho seller mới.
 
@@ -99,6 +101,7 @@ Regenerate và kiểm tra:
 ```bash
 node infrastructure/n8n/build-order-workflows.mjs
 node --test infrastructure/n8n/order-workflows.test.mjs
+node --test infrastructure/n8n/seller-sheet-grouping.test.mjs
 ```
 
 Generator dùng mapping functions chung với tests và Prettier cho output ổn định. Workflows chỉ gọi public APIs, không nhận DB credential; core không phụ thuộc n8n. Storefront setup ở `../mockchannel/README.md`.
