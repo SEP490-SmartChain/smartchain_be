@@ -25,7 +25,7 @@ Prefix `/api/v1/commercial`, standard JSON envelopes; explicit DTOs in Swagger.
 - `GET signing-requests/:id`, `POST signing-requests/:id/session`.
 - `GET signing-requests/:id/original-pdf`, `signed-pdf`, `history`.
 - `POST tenants/:tenantId/signing-requests/:requestId/reconcile`: UNKNOWN only.
-- `POST custom-inquiries`, `GET tenants/:tenantId/custom-inquiries`.
+- `POST custom-inquiries`, `GET custom-inquiries` (Owner own seller), `GET tenants/:tenantId/custom-inquiries` (Admin).
 - `POST tenants/:tenantId/custom-contracts`, `POST tenants/:tenantId/contracts/:id/signed-evidence`, `confirm`.
 - `GET invoices`, `GET financial-sellers`, `GET tenants/:tenantId/invoices`.
 - `POST tenants/:tenantId/invoices/:id/bank-evidence`, `bank-receipts`.
@@ -34,6 +34,19 @@ Prefix `/api/v1/commercial`, standard JSON envelopes; explicit DTOs in Swagger.
 - `POST signnow/events`: Base64 HMAC-SHA256 `X-SignNow-Signature` over raw bytes.
 
 PDF multipart uploads ≤20 MB. Mutable commands use version/reason as defined. Private links are short-lived/no-store; never log/persist signing URLs.
+
+Custom onboarding accepts one inquiry while awaiting consultation. A seller-row lock
+serializes fresh references; another reference returns `COMMERCIAL.CUSTOM_INQUIRY_PENDING`
+(409), while an identical original reference replays without another event. The latest
+20 persisted inquiries expose only operation reference, message and submission time.
+Existing duplicate history is retained. A current contract uses the plan-change flow.
+The effective quota plan is resolved independently of the latest 20 history entries.
+
+PostgreSQL concurrency/isolation regression: with `ORCA_DISPOSABLE_DB=1` and
+`BILLING_TEST_OWNER_URL` / `BILLING_TEST_APP_URL` pointing to a dedicated `*_test`
+database with migrations/RLS applied, run
+`npm exec -- nx run billing:test --testPathPatterns=custom-contract.integration --runInBand`.
+No project database is used by this test.
 
 ## Configuration / migration
 

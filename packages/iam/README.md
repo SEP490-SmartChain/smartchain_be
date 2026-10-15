@@ -26,6 +26,10 @@ only; custom contract approval is Admin only (UC-08). See
 
 See `docs/AUTH-SCOPE.md` for scope and acceptance scenarios. Access TTL is 900 seconds;
 refresh lifetime is 7 days, with atomic rotation and immediate server-side session revocation.
+Login, refresh and `/auth/me` additionally allowlist the live seller `serviceStatus`;
+platform identities return null. This minimal state is available to Owner and Staff
+without contract, invoice, deposit or other financial fields. Service inactivity
+does not end the login session; the relevant business intake enforces its own gate.
 Apply migration `20260906000000_auth_sessions` and the existing RLS bootstrap using the owner
 before starting API with the restricted application role. Configure `JWT_ACCESS_SECRET`,
 `JWT_REFRESH_SECRET` and `AUTH_WEB_ORIGIN`; deploy API and SPA on the same site for strict cookies.
