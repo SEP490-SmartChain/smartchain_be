@@ -276,6 +276,99 @@ const enabled = Boolean(
         discrepancyIds: state.discrepancyIds,
       };
     }
+    it('explains missing inspection and report prerequisites without revealing seller declarations', async () => {
+      const f = await fixture();
+      const partial = await reviews.get(f.asnId, read());
+      expect(partial).toMatchObject({
+        ready: false,
+        canApprove: false,
+        unreportedDiscrepancies: 1,
+      });
+      expect(partial.blockers).toEqual([
+        {
+          code: 'INSPECTION_REQUIRED',
+          inboundLineId: f.lineId,
+          receivingRecordId: f.recordId,
+        },
+        {
+          code: 'DISCREPANCY_REPORT_REQUIRED',
+          inboundLineId: f.lineId,
+          receivingRecordId: null,
+        },
+      ]);
+      expect(JSON.stringify(partial)).not.toMatch(
+        /declaredQty|payloadHash|tenantId|objectKey/,
+      );
+      if (!f.recordId) throw new Error('Expected physical lot');
+      await inspections.propose(
+        f.asnId,
+        f.recordId,
+        input(),
+        context(staff, warehouseId, 'asn_qc.create'),
+      );
+      expect((await reviews.get(f.asnId, read())).blockers).toEqual([
+        {
+          code: 'DISCREPANCY_REPORT_REQUIRED',
+          inboundLineId: f.lineId,
+          receivingRecordId: null,
+        },
+      ]);
+      await discrepancies.report(
+        f.asnId,
+        {
+          operationKey: randomUUID(),
+          expectedVersion: 3,
+          inboundLineId: f.lineId,
+          discrepancyType: 'SHORT',
+          reason: 'Physical shortage recorded',
+        },
+        context(staff, warehouseId, 'asn_discrepancy.create'),
+      );
+      expect(await reviews.get(f.asnId, read())).toMatchObject({
+        ready: true,
+        canApprove: true,
+        blockers: [],
+      });
+    });
+    it('identifies an uncounted line without fabricating a physical record', async () => {
+      const asn = await owner.inboundShipment.create({
+        data: {
+          tenantId,
+          warehouseId,
+          asnCode: `READINESS-${randomUUID()}`,
+          status: 'SUBMITTED',
+          submittedAt: now,
+          cartonLabelRefs: [],
+          createdByUserId: seller,
+        },
+      });
+      const line = await owner.inboundLine.create({
+        data: {
+          tenantId,
+          warehouseId,
+          inboundShipmentId: asn.id,
+          productId,
+          lineNo: 1,
+          declaredQty: 10,
+        },
+      });
+      await arrival.checkIn(
+        asn.id,
+        1,
+        context(staff, warehouseId, 'asn_arrival.create'),
+      );
+      expect(await reviews.get(asn.id, read())).toMatchObject({
+        canApprove: false,
+        records: [],
+        blockers: expect.arrayContaining([
+          {
+            code: 'COUNT_REQUIRED',
+            inboundLineId: line.id,
+            receivingRecordId: null,
+          },
+        ]),
+      });
+    });
     it('approves actual QC once, preserves evidence and commits a pending notification intent without stock', async () => {
       const f = await ready(),
         c = await command(f);

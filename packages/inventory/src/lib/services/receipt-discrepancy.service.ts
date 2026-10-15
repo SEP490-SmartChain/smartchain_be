@@ -78,7 +78,18 @@ function preview(receipt: Receipt) {
     return {
       inboundLineId: line.id,
       lineNo: line.lineNo,
-      declaredQty: ready ? line.declaredQty : null,
+      // Keep the legacy nullable field closed; clients use the server-derived variance.
+      declaredQty: null,
+      variance:
+        ready && count && count.receivedQty !== line.declaredQty
+          ? {
+              discrepancyType:
+                count.receivedQty < line.declaredQty
+                  ? ('SHORT' as const)
+                  : ('OVER' as const),
+              qty: Math.abs(count.receivedQty - line.declaredQty),
+            }
+          : null,
       receivedQty: count?.receivedQty ?? null,
       exceptions,
     };

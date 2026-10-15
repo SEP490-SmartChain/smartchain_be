@@ -339,6 +339,11 @@ const enabled = Boolean(
       );
       const complete = await discrepancies.get(f.asnId, read());
       expect(complete.ready).toBe(true);
+      expect(complete.lines[0]?.declaredQty).toBeNull();
+      expect(complete.lines[0]?.variance).toEqual({
+        discrepancyType: 'SHORT',
+        qty: 3,
+      });
       expect(complete.lines[0]?.exceptions[0]).toMatchObject({
         receivingRecordId: quarantinedLot.recordId,
         lotCode: quarantinedLot.lotCode,
@@ -377,6 +382,13 @@ const enabled = Boolean(
     });
     it('does not manufacture a variance for an exact physical count', async () => {
       const f = await inspected(10);
+      expect((await discrepancies.get(f.asnId, read())).lines[0]).toMatchObject(
+        {
+          declaredQty: null,
+          variance: null,
+          receivedQty: 10,
+        },
+      );
       for (const type of ['SHORT', 'OVER'] as const) {
         await expect(
           discrepancies.report(f.asnId, command(f, type), write()),
@@ -390,6 +402,13 @@ const enabled = Boolean(
     });
     it('derives OVER from excess units, never client quantities', async () => {
       const f = await inspected(12);
+      expect(
+        (await discrepancies.get(f.asnId, read(manager))).lines[0],
+      ).toMatchObject({
+        declaredQty: null,
+        variance: { discrepancyType: 'OVER', qty: 2 },
+        receivedQty: 12,
+      });
       expect(
         await discrepancies.report(f.asnId, command(f, 'OVER'), write()),
       ).toMatchObject({ qty: 2, discrepancyType: 'OVER' });
@@ -447,10 +466,10 @@ const enabled = Boolean(
         ),
       ).rejects.toMatchObject({ code: 'INBOUND.DISCREPANCY_CONFLICT' });
     });
-    it('withholds declaration until all counts and QC are complete and blocks incomplete submission', async () => {
+    it('withholds variance until all counts and QC are complete and blocks incomplete submission', async () => {
       const f = await fixture();
       expect((await discrepancies.get(f.asnId, read())).lines[0]).toMatchObject(
-        { declaredQty: null, receivedQty: 7 },
+        { declaredQty: null, variance: null, receivedQty: 7 },
       );
       await expect(
         discrepancies.report(

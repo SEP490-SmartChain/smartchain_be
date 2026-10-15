@@ -23,6 +23,15 @@ also requires a provenance report for every quantity variance and every current 
 exception. RETURN permits another inspection before all exceptions have been reported.
 Stale/incomplete evidence or a changed operation intent returns 409.
 
+GET also returns structural readiness `blockers`: `RECEIPT_NOT_OPEN`, `COUNT_REQUIRED`,
+`INSPECTION_REQUIRED`, and `DISCREPANCY_REPORT_REQUIRED`. Each has nullable `inboundLineId`
+and `receivingRecordId` references, without declaration quantities or internal errors.
+Multiple missing reports can refer to one line's physical lots; clients must not describe
+their count as a count of distinct products. This projection explains the current count,
+QC and reporting prerequisites. It does not guarantee POST eligibility: verified photos,
+live lot/shelf-life, assignment, exact evidence and revision are still rechecked on write.
+The frontend warns that RETURN affects the entire receipt and retains evidence history.
+
 ## Atomic decision and effects
 
 One restricted-role transaction locks ASN, receipt and receiving records; lot/product row
