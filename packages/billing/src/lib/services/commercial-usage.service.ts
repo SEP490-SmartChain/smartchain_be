@@ -82,17 +82,23 @@ export class CommercialUsageService {
             usage: null,
             changes: [],
           };
+        const now = new Date();
         const changes = await tx.sellerPlanChange.findMany({
           where: { tenantId, contractId: contract.id },
           orderBy: { createdAt: 'desc' },
           take: 20,
         });
-        const applied = changes
-          .filter(
-            (change) =>
-              change.status === 'APPLIED' && change.effectiveOn <= new Date(),
-          )
-          .sort((a, b) => b.effectiveOn.getTime() - a.effectiveOn.getTime())[0];
+        // History is bounded for display; the effective plan must not depend on that page.
+        const applied = await tx.sellerPlanChange.findFirst({
+          where: {
+            tenantId,
+            contractId: contract.id,
+            status: 'APPLIED',
+            effectiveOn: { lte: now },
+          },
+          orderBy: [{ effectiveOn: 'desc' }, { createdAt: 'desc' }],
+          select: { planVersionId: true },
+        });
         // Plan versions use tariff RLS; the quota rows below retain the seller-scoped contract read model.
         await PrismaService.applyOrcaContext(
           tx,
@@ -112,7 +118,6 @@ export class CommercialUsageService {
           tx,
           orcaDatabaseContext(actor, 'contract.read', { tenantId }),
         );
-        const now = new Date();
         const monthFrom = new Date(
           Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1),
         );

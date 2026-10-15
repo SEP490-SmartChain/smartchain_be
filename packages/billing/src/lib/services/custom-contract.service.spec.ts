@@ -59,6 +59,7 @@ function fixture() {
   let exists = true,
     changedCount = 1,
     setting: string | null = null;
+  const settings = new Map<string, string>();
   const create = jest.fn(
     async ({ data }: { data: Record<string, unknown> }) => ({
       ...row,
@@ -81,13 +82,26 @@ function fixture() {
       update: jest.fn(async () => tenant),
     },
     tenantSetting: {
-      findUnique: jest.fn(async () =>
-        setting === null ? null : { value: setting },
+      findUnique: jest.fn(
+        async ({ where }: { where: { tenantId_key: { key: string } } }) =>
+          setting !== null
+            ? { value: setting }
+            : settings.has(where.tenantId_key.key)
+              ? { value: settings.get(where.tenantId_key.key) }
+              : null,
       ),
-      create: jest.fn(async ({ data }: { data: { value: string } }) => {
-        setting = data.value;
-        return data;
-      }),
+      findFirst: jest.fn(async () =>
+        settings.size ? { key: [...settings.keys()][0] } : null,
+      ),
+      findMany: jest.fn(async () =>
+        [...settings.values()].map((value) => ({ value })),
+      ),
+      create: jest.fn(
+        async ({ data }: { data: { key: string; value: string } }) => {
+          settings.set(data.key, data.value);
+          return data;
+        },
+      ),
     },
     servicePlanVersion: {
       findUnique: jest.fn(async () => ({
@@ -247,6 +261,74 @@ describe('CustomContractService negotiated Enterprise boundaries', () => {
         message: 'Synthetic',
       }),
     ).rejects.toMatchObject({ code: 'COMMERCIAL.INQUIRY_RECORD_INVALID' });
+    expect(f.outbox).not.toHaveBeenCalled();
+  });
+  it('rejects a second inquiry with a fresh reference without creating another request or event', async () => {
+    const f = fixture();
+    await f.service.inquire(actor('SELLER_OWNER'), {
+      operationKey: userId,
+      message: 'Synthetic negotiation',
+    });
+    await expect(
+      f.service.inquire(actor('SELLER_OWNER'), {
+        operationKey: contractId,
+        message: 'Another negotiation',
+      }),
+    ).rejects.toMatchObject({
+      code: 'COMMERCIAL.CUSTOM_INQUIRY_PENDING',
+      category: 'CONFLICT',
+    });
+    expect(f.tx.tenantSetting.create).toHaveBeenCalledTimes(1);
+    expect(f.outbox).toHaveBeenCalledTimes(1);
+  });
+  it('reads persisted own requests after a new session without exposing hashes or sender IDs', async () => {
+    const f = fixture();
+    const input = { operationKey: userId, message: 'Synthetic negotiation' };
+    const saved = await f.service.inquire(actor('SELLER_OWNER'), input);
+    await expect(f.service.inquiries(actor('SELLER_OWNER'))).resolves.toEqual({
+      inquiries: [{ ...saved, message: input.message }],
+    });
+    expect(f.transaction).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tenantId, action: 'workspace.read' }),
+      expect.any(Function),
+    );
+    expect(f.tx.tenantSetting.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { tenantId, key: { startsWith: 'commercial.customInquiry.' } },
+        take: 20,
+        select: { value: true },
+      }),
+    );
+  });
+  it.each(roles.filter((role) => role !== 'SELLER_OWNER'))(
+    'denies %s from the own inquiry listing',
+    async (role) => {
+      const f = fixture();
+      await expect(f.service.inquiries(actor(role))).rejects.toMatchObject({
+        code: 'COMMERCIAL.SELLER_OWNER_REQUIRED',
+      });
+      expect(f.transaction).not.toHaveBeenCalled();
+    },
+  );
+  it('prevents an Owner from using a foreign seller path', async () => {
+    const f = fixture();
+    await expect(
+      f.service.inquiries(actor('SELLER_OWNER'), contractId),
+    ).rejects.toMatchObject({ code: 'COMMERCIAL.ADMIN_REQUIRED' });
+    expect(f.transaction).not.toHaveBeenCalled();
+  });
+  it('rejects a new inquiry when a current agreement already exists', async () => {
+    const f = fixture();
+    f.tenant.currentContractId = contractId;
+    await expect(
+      f.service.inquire(actor('SELLER_OWNER'), {
+        operationKey: userId,
+        message: 'Synthetic negotiation',
+      }),
+    ).rejects.toMatchObject({
+      code: 'COMMERCIAL.CUSTOM_CONTRACT_NOT_ELIGIBLE',
+    });
+    expect(f.tx.tenantSetting.create).not.toHaveBeenCalled();
     expect(f.outbox).not.toHaveBeenCalled();
   });
   it.each([

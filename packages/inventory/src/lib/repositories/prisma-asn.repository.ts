@@ -453,14 +453,21 @@ export class PrismaAsnRepository extends AsnRepository {
     warehouseId: string,
     expectedArrivalAt?: Date | null,
   ) {
+    // Keep service suspension/closure from racing a newly accepted intake.
+    await tx.$queryRaw`SELECT id FROM tenants WHERE id=${tenantId}::uuid FOR SHARE`;
     const seller = await tx.tenant.findUnique({
       where: { id: tenantId },
-      select: { status: true },
+      select: { status: true, serviceStatus: true, deletedAt: true },
     });
-    if (!seller || seller.status !== 'ACTIVE')
+    if (!seller || seller.status !== 'ACTIVE' || seller.deletedAt)
       throw asnError(
         'INVALID_STATE',
         'This seller cannot start inbound intake.',
+      );
+    if (seller.serviceStatus !== 'ACTIVE')
+      throw asnError(
+        'SERVICE_NOT_ACTIVE',
+        'Activate seller service before creating or submitting a new ASN.',
       );
     const warehouse = await tx.warehouse.findFirst({
       where: {

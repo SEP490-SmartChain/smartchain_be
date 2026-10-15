@@ -371,6 +371,31 @@ describe('PrismaAuthRepository', () => {
   });
 
   describe('tenant owner', () => {
+    it.each(['SELLER_OWNER', 'SELLER_STAFF'])(
+      'returns live service state to %s without disabling the authenticated session',
+      async (role) => {
+        const account = tenantUserFixture([
+          { role: { code: role, permissions: [] } },
+        ]);
+        tx.refreshToken.findFirst.mockResolvedValue(session);
+        tx.user.findFirst.mockResolvedValue({
+          ...account,
+          tenant: { ...account.tenant, serviceStatus: 'PENDING_ACTIVATION' },
+        });
+        await expect(
+          repo.findSession(tenantOwner, sessionId, now),
+        ).resolves.toMatchObject({
+          user: { roles: [role], serviceStatus: 'PENDING_ACTIVATION' },
+        });
+        tx.user.findFirst.mockResolvedValue({
+          ...account,
+          tenant: { ...account.tenant, serviceStatus: 'SUSPENDED' },
+        });
+        await expect(
+          repo.findSession(tenantOwner, sessionId, now),
+        ).resolves.toMatchObject({ user: { serviceStatus: 'SUSPENDED' } });
+      },
+    );
     it('keeps mapping granted tenant roles and their permissions', async () => {
       tx.user.findFirst.mockResolvedValue(
         tenantUserFixture([

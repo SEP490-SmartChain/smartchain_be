@@ -50,9 +50,25 @@ function fixture() {
         planVersionId: planId,
       })),
     },
-    sellerPlanChange: { findMany: jest.fn(async () => []) },
+    sellerPlanChange: {
+      findMany: jest.fn(
+        async (): Promise<
+          {
+            id: string;
+            status: string;
+            effectiveOn: Date;
+            planVersionId: string;
+          }[]
+        > => [],
+      ),
+      findFirst: jest.fn(
+        async (): Promise<{ planVersionId: string } | null> => null,
+      ),
+    },
     servicePlanVersion: {
-      findUnique: jest.fn(async () => (action === 'tariff.read' ? plan : null)),
+      findUnique: jest.fn(async ({ where }: { where: { id: string } }) =>
+        action === 'tariff.read' ? { ...plan, id: where.id } : null,
+      ),
     },
     order: { count: orders },
     $queryRaw: jest.fn(
@@ -91,6 +107,36 @@ function fixture() {
   return { service, orders, tx, withOrcaActor };
 }
 describe('CommercialUsageService', () => {
+  it('keeps the effective applied plan even when it falls outside the latest 20 history entries', async () => {
+    const { service, tx } = fixture();
+    const effectivePlanId = '00000009-0000-4000-8000-000000000001';
+    tx.sellerPlanChange.findMany.mockResolvedValue(
+      Array.from({ length: 20 }, (_, index) => ({
+        id: `rejected-${index}`,
+        status: 'REJECTED',
+        effectiveOn: new Date('2026-10-01'),
+        planVersionId: planId,
+      })),
+    );
+    tx.sellerPlanChange.findFirst.mockResolvedValue({
+      planVersionId: effectivePlanId,
+    });
+
+    const result = await service.get(actor('SELLER_OWNER'));
+
+    expect(result.plan?.id).toBe(effectivePlanId);
+    expect(result.changes).toHaveLength(20);
+    expect(tx.sellerPlanChange.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          tenantId,
+          contractId,
+          status: 'APPLIED',
+          effectiveOn: { lte: expect.any(Date) },
+        },
+      }),
+    );
+  });
   it.each(['SELLER_OWNER', 'ORCA_ADMIN', 'ORCA_ACCOUNTANT'] as AuthRole[])(
     'returns effective plan and scoped aggregate usage for %s',
     async (role) => {
