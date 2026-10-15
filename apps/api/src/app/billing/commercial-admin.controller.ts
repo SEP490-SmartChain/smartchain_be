@@ -102,6 +102,17 @@ export class CommercialAdminController {
     return this.customs.inquire(actor, body);
   }
 
+  @Get('custom-inquiries')
+  @RequireOrcaAction('contract.read')
+  @ApiOperation({
+    summary:
+      'Seller Owner reads their latest 20 submitted custom-plan inquiries',
+  })
+  @ApiOkEnvelope(InquiryListDto)
+  ownInquiries(@CurrentUser() actor: AuthPrincipal) {
+    return this.customs.inquiries(actor);
+  }
+
   @Get('tenants/:tenantId/custom-inquiries')
   @RequireOrcaAction('contract.update')
   @ApiOperation({

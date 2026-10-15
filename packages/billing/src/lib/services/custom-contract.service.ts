@@ -96,6 +96,33 @@ export class CustomContractService {
             submittedAt: saved['submittedAt'],
           };
         }
+        const pending = await tx.tenantSetting.findFirst({
+          where: { tenantId, key: { startsWith: 'commercial.customInquiry.' } },
+          select: { key: true },
+        });
+        if (pending)
+          throw commercialError(
+            'CUSTOM_INQUIRY_PENDING',
+            'A custom-plan inquiry is already awaiting ORCA review. Check your submitted requests.',
+          );
+        const tenant = await tx.tenant.findUnique({
+          where: { id: tenantId },
+          select: {
+            currentContractId: true,
+            serviceStatus: true,
+            deletedAt: true,
+          },
+        });
+        if (
+          !tenant ||
+          tenant.deletedAt ||
+          tenant.currentContractId ||
+          tenant.serviceStatus !== 'PENDING_ACTIVATION'
+        )
+          throw commercialError(
+            'CUSTOM_CONTRACT_NOT_ELIGIBLE',
+            'Use a pending seller without a current agreement.',
+          );
         const submittedAt = new Date().toISOString();
         await tx.tenantSetting.create({
           data: {
@@ -140,11 +167,27 @@ export class CustomContractService {
 
   async inquiries(
     actor: AuthPrincipal,
-    tenantId: string,
+    targetTenantId?: string,
   ): Promise<{
     inquiries: { operationKey: string; message: string; submittedAt: string }[];
   }> {
-    admin(actor);
+    let tenantId: string;
+    if (targetTenantId) {
+      admin(actor);
+      tenantId = targetTenantId;
+    } else {
+      if (
+        !actor.tenantId ||
+        actor.actorScope !== 'TENANT' ||
+        !actor.roles.includes('SELLER_OWNER')
+      )
+        throw commercialError(
+          'SELLER_OWNER_REQUIRED',
+          'Only Seller Owner can read their custom inquiries.',
+          'AUTHORIZATION',
+        );
+      tenantId = actor.tenantId;
+    }
     return this.prisma.withOrcaContext(
       buildOrcaContext(actor, 'workspace.read', { tenantId }),
       async (tx) => {

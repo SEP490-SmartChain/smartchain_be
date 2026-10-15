@@ -23,6 +23,11 @@ Quantities are integers from 1 to 1,000,000; line numbers are unique positive
 integers. Expiry is a strict date-only value. No draft/submission adds available
 stock. SKU ownership and active state/dimensions are checked again on submission.
 Suspended sellers cannot create or submit; they can still cancel an eligible ASN.
+Intake also requires `Tenant.serviceStatus = ACTIVE`, independently of the account's
+`status`. Pending activation, suspended service and closed service return HTTP 403
+`INBOUND.ASN_SERVICE_NOT_ACTIVE` with localized activation instructions. The tenant
+row stays share-locked through intake validation and writes. Reads, eligible
+cancellations and replays of previously accepted submissions remain available.
 
 Draft edits preserve an omitted `expectedArrivalAt`; explicit `null` clears it.
 

@@ -160,6 +160,7 @@ const AUDIT: readonly ControllerAudit[] = [
     methods: {
       reconcile: CONTRACT_WRITERS,
       inquire: CONTRACT_WRITERS,
+      ownInquiries: FINANCIAL,
       inquiries: CONTRACT_WRITERS,
       custom: CONTRACT_WRITERS,
       signedEvidence: CONTRACT_WRITERS,

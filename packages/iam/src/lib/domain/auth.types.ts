@@ -60,6 +60,13 @@ export interface AuthProfile extends AuthOwner {
   readonly permissions: readonly string[];
   /** Active assignments read from the database on every authenticated request. */
   readonly warehouseIds?: readonly string[];
+  /** Live seller service state; no financial contract fields. Platform accounts have null. */
+  readonly serviceStatus?:
+    | 'PENDING_ACTIVATION'
+    | 'ACTIVE'
+    | 'SUSPENDED'
+    | 'CLOSED'
+    | null;
 }
 export interface LoginAccount extends AuthOwner {
   readonly passwordHash: string;

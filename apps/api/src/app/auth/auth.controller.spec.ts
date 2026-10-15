@@ -144,7 +144,11 @@ describe('AuthController HTTP contract', () => {
   });
   it('returns only allowlisted user fields when the session user carries a password hash', async () => {
     iam.login.mockResolvedValue({
-      user: { ...user, passwordHash: '$argon2id$v=19$leak' },
+      user: {
+        ...user,
+        serviceStatus: 'PENDING_ACTIVATION',
+        passwordHash: '$argon2id$v=19$leak',
+      },
       accessToken: 'access-token',
       refreshToken: 'secret-refresh-token',
       expiresIn: 900,
@@ -160,7 +164,13 @@ describe('AuthController HTTP contract', () => {
 
     expect(response.status).toBe(200);
     expect(body).toMatchObject({
-      data: { user: { userId: user.userId, email: user.email } },
+      data: {
+        user: {
+          userId: user.userId,
+          email: user.email,
+          serviceStatus: 'PENDING_ACTIVATION',
+        },
+      },
     });
     expect(body).not.toHaveProperty('data.user.passwordHash');
     expect(body).not.toHaveProperty('data.user.sessionId');

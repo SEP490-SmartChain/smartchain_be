@@ -78,13 +78,19 @@ const enabled = Boolean(
       expect(role).toEqual({ rolsuper: false, rolbypassrls: false });
       repo = new PrismaAsnRepository(app);
       principals = new IntegrationPrincipals(owner);
-      await owner.tenant.createMany({
-        data: [tenantId, otherTenant].map((id) => ({
-          id,
-          name: 'ASN test seller',
-          slug: `asn-${id}`,
-          status: 'ACTIVE',
-        })),
+      // Pre-activated fixtures only; contract/payment activation is verified by billing suites.
+      // Application assertions below retain all triggers and restricted-role RLS.
+      await owner.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+        await tx.tenant.createMany({
+          data: [tenantId, otherTenant].map((id) => ({
+            id,
+            name: 'ASN test seller',
+            slug: `asn-${id}`,
+            status: 'ACTIVE',
+            serviceStatus: 'ACTIVE',
+          })),
+        });
       });
       ownerId = await principals.sellerUser(tenantId, 'SELLER_OWNER');
       staffId = await principals.sellerUser(tenantId, 'SELLER_STAFF');
@@ -718,5 +724,44 @@ const enabled = Boolean(
         });
       }
     });
+    it.each(['PENDING_ACTIVATION', 'SUSPENDED', 'CLOSED'] as const)(
+      'blocks new intake for service %s even while the seller account remains ACTIVE',
+      async (serviceStatus) => {
+        const draft = await repo.create(input(), ctx('asn.create'));
+        await owner.tenant.update({
+          where: { id: tenantId },
+          data: { serviceStatus },
+        });
+        try {
+          await expect(
+            repo.create(input(), ctx('asn.create', staffId)),
+          ).rejects.toMatchObject({ code: 'INBOUND.ASN_SERVICE_NOT_ACTIVE' });
+          await expect(
+            repo.submit(draft.id, 1, ctx('asn.update')),
+          ).rejects.toMatchObject({ code: 'INBOUND.ASN_SERVICE_NOT_ACTIVE' });
+          expect((await repo.get(draft.id, ctx('asn.read')))?.status).toBe(
+            'DRAFT',
+          );
+          expect(
+            (
+              await repo.cancel(
+                draft.id,
+                { version: 1, reason: 'Service unavailable' },
+                ctx('asn.update'),
+              )
+            ).status,
+          ).toBe('CANCELLED');
+        } finally {
+          // Restore the synthetic activation fixture; request assertions never bypass triggers/RLS.
+          await owner.$transaction(async (tx) => {
+            await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+            await tx.tenant.update({
+              where: { id: tenantId },
+              data: { serviceStatus: 'ACTIVE' },
+            });
+          });
+        }
+      },
+    );
   },
 );

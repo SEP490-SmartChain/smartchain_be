@@ -62,6 +62,7 @@ describe('SS-990 HTTP security and envelope', () => {
     evidence: jest.fn(),
   };
   const bank = { post: jest.fn() };
+  const customs = { inquiries: jest.fn(), inquire: jest.fn() };
   const lifecycle = { setService: jest.fn(), finalizeClosure: jest.fn() };
   const authorization = {
     authorization: 'Bearer synthetic-test-token',
@@ -74,12 +75,12 @@ describe('SS-990 HTTP security and envelope', () => {
         { provide: IamService, useValue: iam },
         { provide: SellerContractService, useValue: contracts },
         { provide: BankReceiptService, useValue: bank },
+        { provide: CustomContractService, useValue: customs },
         { provide: CommercialLifecycleService, useValue: lifecycle },
         ...[
           PlanCatalogService,
           OnboardingInvoiceService,
           CommercialUsageService,
-          CustomContractService,
           SigningReconciliationService,
         ].map((provide) => ({ provide, useValue: {} })),
         OrcaActionGuard,
@@ -132,6 +133,38 @@ describe('SS-990 HTTP security and envelope', () => {
       error: { code: 'AUTH.UNAUTHENTICATED', statusCode: 401 },
     });
     expect(contracts.contracts).not.toHaveBeenCalled();
+  });
+  it('returns own submitted inquiries with the success envelope and authenticated seller scope', async () => {
+    customs.inquiries.mockResolvedValue({
+      inquiries: [
+        {
+          operationKey: id,
+          message: 'Synthetic request',
+          submittedAt: '2026-10-15T00:00:00.000Z',
+        },
+      ],
+    });
+    const response = await fetch(`${baseUrl}/custom-inquiries`, {
+      headers: authorization,
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      success: true,
+      data: { inquiries: [{ operationKey: id, message: 'Synthetic request' }] },
+    });
+    expect(customs.inquiries).toHaveBeenCalledWith(owner);
+  });
+  it('denies Seller Staff from reading custom inquiry content', async () => {
+    iam.authenticate.mockResolvedValue(principal('SELLER_STAFF'));
+    const response = await fetch(`${baseUrl}/custom-inquiries`, {
+      headers: authorization,
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({
+      success: false,
+      error: { code: 'AUTH.FORBIDDEN', statusCode: 403 },
+    });
+    expect(customs.inquiries).not.toHaveBeenCalled();
   });
   it.each([
     'SELLER_OWNER',

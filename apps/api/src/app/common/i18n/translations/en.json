@@ -76,7 +76,8 @@
     "SIGNNOW_WEBHOOK_REPLAY_CONFLICT": "The callback reference has conflicting content.",
     "SIGNNOW_UNAVAILABLE": "signNow is temporarily unavailable. Retry verification.",
     "SIGNNOW_ACCESS_DENIED": "Check signNow API access.",
-    "SIGNNOW_REQUEST_REJECTED": "Check the signing request and template configuration."
+    "SIGNNOW_REQUEST_REJECTED": "Check the signing request and template configuration.",
+    "CUSTOM_INQUIRY_PENDING": "A custom-plan inquiry is already awaiting ORCA review. Check your submitted requests."
   },
   "rules": {
     "invalidSnapshot": "The rule snapshot is invalid. Review its conditions and action before evaluation.",
@@ -297,6 +298,7 @@
     "stockInvalid": "Select valid distinct receiving and quarantine bins and the current receipt revision.",
     "stockConflict": "Reload the reviewed receipt and check bin type, capacity and ownership. Preserve the operation when retrying an uncertain result.",
     "relocationConflict": "Relocation data or physical stock changed. Reload; preserve the same operation if its result is uncertain.",
-    "putawayConflict": "The putaway task, scans or physical goods changed. Reload; preserve an uncertain operation."
+    "putawayConflict": "The putaway task, scans or physical goods changed. Reload; preserve an uncertain operation.",
+    "asnServiceNotActive": "Service is not active. Complete the contract and verified initial fee and deposit before creating or submitting new ASNs."
   }
 }

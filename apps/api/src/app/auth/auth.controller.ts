@@ -42,6 +42,12 @@ class AuthUserDto implements AuthProfile {
     description: 'Actor scope used by the portal to route login (additive).',
   })
   actorScope!: AuthProfile['actorScope'];
+  @ApiProperty({
+    enum: ['PENDING_ACTIVATION', 'ACTIVE', 'SUSPENDED', 'CLOSED'],
+    nullable: true,
+    description: 'Current seller service state; null for platform identities.',
+  })
+  serviceStatus!: AuthProfile['serviceStatus'];
   @ApiProperty() email!: string;
   @ApiProperty() fullName!: string;
   @ApiProperty({ nullable: true }) phone!: string | null;
@@ -70,6 +76,7 @@ function toAuthUser(user: AuthProfile): AuthUserDto {
     userId: user.userId,
     tenantId: user.tenantId,
     actorScope: user.actorScope,
+    serviceStatus: user.serviceStatus ?? null,
     email: user.email,
     fullName: user.fullName,
     phone: user.phone,

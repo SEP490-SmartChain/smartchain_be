@@ -76,7 +76,8 @@
     "SIGNNOW_WEBHOOK_REPLAY_CONFLICT": "Sự kiện signNow trùng mã nhưng khác nội dung đã lưu.",
     "SIGNNOW_UNAVAILABLE": "signNow tạm thời không sẵn sàng. Thử xác minh lại sau.",
     "SIGNNOW_ACCESS_DENIED": "Kiểm tra quyền truy cập API signNow.",
-    "SIGNNOW_REQUEST_REJECTED": "Kiểm tra yêu cầu ký và cấu hình mẫu signNow."
+    "SIGNNOW_REQUEST_REJECTED": "Kiểm tra yêu cầu ký và cấu hình mẫu signNow.",
+    "CUSTOM_INQUIRY_PENDING": "Bạn đã có yêu cầu gói custom đang chờ ORCA trao đổi. Kiểm tra danh sách yêu cầu đã gửi."
   },
   "rules": {
     "invalidSnapshot": "Phiên bản quy tắc không hợp lệ. Hãy kiểm tra điều kiện và hành động trước khi đánh giá.",
@@ -297,6 +298,7 @@
     "stockInvalid": "Chọn kệ nhận hàng/cách ly hợp lệ, khác nhau và phiên bản phiếu hiện tại.",
     "stockConflict": "Tải lại phiếu đã duyệt và kiểm tra loại kệ, sức chứa, quyền sở hữu. Giữ nguyên thao tác khi thử lại kết quả chưa xác định.",
     "relocationConflict": "Dữ liệu chuyển bin hoặc tồn kho đã thay đổi. Tải lại; giữ nguyên thao tác nếu chưa rõ kết quả.",
-    "putawayConflict": "Task cất hàng, mã quét hoặc hàng thực tế đã thay đổi. Tải lại; giữ nguyên thao tác nếu chưa rõ kết quả."
+    "putawayConflict": "Task cất hàng, mã quét hoặc hàng thực tế đã thay đổi. Tải lại; giữ nguyên thao tác nếu chưa rõ kết quả.",
+    "asnServiceNotActive": "Dịch vụ chưa hoạt động. Hoàn tất hợp đồng và xác minh đủ phí ban đầu, tiền cọc trước khi tạo hoặc gửi ASN mới."
   }
 }
