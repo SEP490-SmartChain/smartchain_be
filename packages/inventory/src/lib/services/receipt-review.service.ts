@@ -42,6 +42,15 @@ const include = {
   reviews: { orderBy: { receiptVersion: 'asc' as const } },
 } satisfies Prisma.InboundReceiptInclude;
 type Receipt = Prisma.InboundReceiptGetPayload<{ include: typeof include }>;
+type ReviewBlocker = {
+  code:
+    | 'RECEIPT_NOT_OPEN'
+    | 'COUNT_REQUIRED'
+    | 'INSPECTION_REQUIRED'
+    | 'DISCREPANCY_REPORT_REQUIRED';
+  inboundLineId: string | null;
+  receivingRecordId: string | null;
+};
 function project(row: ReceiptReview) {
   return {
     id: row.id,
@@ -56,6 +65,36 @@ function project(row: ReceiptReview) {
   };
 }
 function readiness(receipt: Receipt) {
+  const blockers: ReviewBlocker[] = [];
+  if (
+    receipt.status !== 'RECEIVING' ||
+    !['RECEIVING', 'DISCREPANCY'].includes(receipt.asn.status)
+  )
+    blockers.push({
+      code: 'RECEIPT_NOT_OPEN',
+      inboundLineId: null,
+      receivingRecordId: null,
+    });
+  for (const line of receipt.asn.orcaInboundLineInboundShipmentId) {
+    const count = receipt.counts.find((c) => c.inboundLineId === line.id);
+    if (!count)
+      blockers.push({
+        code: 'COUNT_REQUIRED',
+        inboundLineId: line.id,
+        receivingRecordId: null,
+      });
+    for (const record of count?.records ?? []) {
+      if (
+        record.qcState !== 'REVIEW_REQUIRED' ||
+        record.inspections[0]?.status !== 'PROPOSED'
+      )
+        blockers.push({
+          code: 'INSPECTION_REQUIRED',
+          inboundLineId: line.id,
+          receivingRecordId: record.id,
+        });
+    }
+  }
   const ready =
     receipt.status === 'RECEIVING' &&
     ['RECEIVING', 'DISCREPANCY'].includes(receipt.asn.status) &&
@@ -83,15 +122,29 @@ function readiness(receipt: Receipt) {
         )
           ? 1
           : 0;
+      if (quantity)
+        blockers.push({
+          code: 'DISCREPANCY_REPORT_REQUIRED',
+          inboundLineId: c.inboundLineId,
+          receivingRecordId: null,
+        });
       return [
         quantity,
         ...c.records.map((r) => {
           const q = r.inspections[0];
-          return q &&
+          const missing =
+            q &&
             q.quarantinedQty + q.rejectedQty > 0 &&
             !sources.has(`inspection:${q.id}:${q.reasonCode}`)
-            ? 1
-            : 0;
+              ? 1
+              : 0;
+          if (missing)
+            blockers.push({
+              code: 'DISCREPANCY_REPORT_REQUIRED',
+              inboundLineId: c.inboundLineId,
+              receivingRecordId: r.id,
+            });
+          return missing;
         }),
       ];
     })
@@ -100,6 +153,7 @@ function readiness(receipt: Receipt) {
     ready,
     canApprove: ready && missing === 0,
     unreportedDiscrepancies: missing,
+    blockers,
   };
 }
 @Injectable()

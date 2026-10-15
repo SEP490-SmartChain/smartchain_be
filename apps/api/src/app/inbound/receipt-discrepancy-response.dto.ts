@@ -25,14 +25,26 @@ export class DiscrepancyExceptionDto {
   @ApiProperty() reason!: string;
   @ApiProperty({ type: [String] }) photoIds!: string[];
 }
+export class DiscrepancyVarianceDto {
+  @ApiProperty({ enum: ['SHORT', 'OVER'] }) discrepancyType!: string;
+  @ApiProperty({ minimum: 1, maximum: 1000000 }) qty!: number;
+}
 export class DiscrepancyLineDto {
   @ApiProperty({ format: 'uuid' }) inboundLineId!: string;
   @ApiProperty() lineNo!: number;
   @ApiProperty({
     nullable: true,
-    description: 'Withheld until all count/QC is complete',
+    description:
+      'Always null. Raw seller declarations are withheld from warehouse clients.',
   })
   declaredQty!: number | null;
+  @ApiProperty({
+    type: DiscrepancyVarianceDto,
+    nullable: true,
+    description:
+      'Server-derived exception after all count/QC is complete; never client-calculated from seller declarations.',
+  })
+  variance!: DiscrepancyVarianceDto | null;
   @ApiProperty({ nullable: true }) receivedQty!: number | null;
   @ApiProperty({ type: [DiscrepancyExceptionDto] })
   exceptions!: DiscrepancyExceptionDto[];

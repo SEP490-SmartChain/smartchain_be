@@ -24,7 +24,9 @@ are rejected by HTTP validation.
 
 Every ASN line must have an explicit immutable count, including zero. Every nonzero physical
 lot must have a PROPOSED inspection and REVIEW_REQUIRED receiving state. Declared quantities
-remain null in the comparison until all counting and QC are complete. The warehouse ASN
+remain null in the warehouse comparison even after all counting and QC are complete. Once
+ready, `variance` contains only the server-derived SHORT/OVER type and quantity, or null
+for an exact count. Before readiness, variance remains null. The warehouse ASN
 list/detail contract contains only operational identity and physical quantities; Seller ASN
 routes require Seller roles, so an alternative directory URL cannot reveal declared quantities.
 Seller reads keep their existing declaration contract.
@@ -64,9 +66,13 @@ instance and restricted app role, never the project's shared database.
 
 ## Frontend
 
-Staff opens the discrepancy section inside the physical-count dialog, compares completed
+Staff opens the discrepancy section in the standalone receipt workspace, compares completed
 count/QC evidence and selects a real unreported exception. The server owns quantity and photo
 selection. Inputs freeze after an uncertain submission; retry reuses the same UUID and payload.
 Known validation/permission/conflict responses allow a fresh attempt after reload. Actor,
 warehouse or ASN changes clear pending form and displayed evidence. Manager sees a read-only
 comparison/history. API adapters validate response identities and provenance before display.
+
+The 15 October UX contract requires a coordinated backend/frontend release: old strict
+clients reject the added variance field, and new clients reject raw declared quantities.
+Do not loosen either client's field allowlist to conceal a mixed-version deployment.
