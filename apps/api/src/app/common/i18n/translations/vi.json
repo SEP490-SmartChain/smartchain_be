@@ -90,6 +90,9 @@
     "idempotency_conflict": "Mã tạo policy đã dùng cho yêu cầu khác. Hãy bắt đầu thao tác mới."
   },
   "orders": {
+    "SHEET_SETUP_UNAVAILABLE": "ORCA chưa bật dịch vụ tạo bảng tự động. Vui lòng liên hệ hỗ trợ ORCA.",
+    "SHEET_SETUP_IN_PROGRESS": "ORCA đang chuẩn bị hoặc kiểm tra bảng vừa tạo. Hãy làm mới trạng thái sau ít phút.",
+    "SHEET_SETUP_NOT_CONFIRMED": "Chưa xác nhận được kết nối Google Sheets. Làm mới trạng thái và thử lại; ORCA sẽ dùng lại kết nối cũ.",
     "INVALID_WORKBOOK": "Dùng file mẫu Orders hợp lệ, tối đa 100 dòng và 1 MiB.",
     "INVALID_CELL": "Dùng ô văn bản; không hỗ trợ công thức, ô số hoặc liên kết.",
     "EMPTY_WORKBOOK": "File chưa có dòng đơn hàng.",

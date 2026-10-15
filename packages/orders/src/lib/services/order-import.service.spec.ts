@@ -295,11 +295,18 @@ describe('Excel intake through the shared pipeline', () => {
     expect(sheet.getCell('A2').value).toMatch(/^ORCA-[A-F0-9]{12}$/);
     expect(sheet.getCell('C1').value).toBe('Số điện thoại');
     expect(sheet.getColumn(3).numFmt).toBe('@');
-    expect(sheet.getCell('U2').value).toBe('Không');
+    expect(sheet.getCell('O2').value).toBe('Không');
     expect(sheet.getCell('G2').dataValidation.formulae).toEqual([
       'ORCA_Products',
     ]);
-    expect(sheet.getColumn(24).hidden).toBe(true);
+    expect(sheet.getColumn(18).hidden).toBe(true);
+    expect(sheet.getColumn(20).hidden).toBe(true);
+    expect(sheet.getCell('T2').value).toBe('3');
+    expect(sheet.getCell('S2').value).toBe('2');
+    expect(book.views[0]?.activeTab).toBe(book.worksheets.indexOf(sheet));
+    expect(sheet.getCell('J1').value).toBe('Giảm giá đơn (VND)');
+    expect(sheet.getRow(1).values).not.toContain('Sản phẩm 2');
+    expect(sheet.getRow(1).values).not.toContain('Sản phẩm 3');
     expect(book.getWorksheet('Huong dan')?.getCell('A1').text).toContain(
       'Google Sheets đã kết nối ORCA',
     );

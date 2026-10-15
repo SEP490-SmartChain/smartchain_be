@@ -11,11 +11,14 @@ import {
   OrcaActionGuard,
   type AuthPrincipal,
   type AuthRole,
+  ApiKeyManagementService,
 } from '@orca/iam';
 import {
   OrderImportService,
   OrdersService,
   SellerOrdersService,
+  SellerSheetConnectionService,
+  ManagedSheetSetupService,
 } from '@orca/orders';
 import { ApplicationError } from '@orca/shared';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
@@ -62,6 +65,9 @@ describe('Seller orders session HTTP authorization and contract', () => {
   const auth = { authenticate: jest.fn() };
   const orders = { ingest: jest.fn() };
   const reader = { list: jest.fn(), detail: jest.fn() };
+  const sheetConnection = { get: jest.fn() };
+  const managedSheets = { create: jest.fn() };
+  const channelKeys = { issueKey: jest.fn() };
   const importer = {
     import: jest.fn(),
     template: jest.fn(),
@@ -74,6 +80,9 @@ describe('Seller orders session HTTP authorization and contract', () => {
         { provide: IamService, useValue: auth },
         { provide: OrdersService, useValue: orders },
         { provide: SellerOrdersService, useValue: reader },
+        { provide: SellerSheetConnectionService, useValue: sheetConnection },
+        { provide: ManagedSheetSetupService, useValue: managedSheets },
+        { provide: ApiKeyManagementService, useValue: channelKeys },
         { provide: OrderImportService, useValue: importer },
         OrcaActionGuard,
         I18nMessageService,
@@ -117,6 +126,93 @@ describe('Seller orders session HTTP authorization and contract', () => {
     fetch(`${base}${path}`, {
       headers: { Authorization: 'Bearer test-session' },
     });
+  it('provisions only for Owner, using the authenticated email and a scoped server-side key', async () => {
+    const pending = { status: 'NOT_CONFIGURED' };
+    sheetConnection.get.mockResolvedValue(pending);
+    channelKeys.issueKey.mockResolvedValue({
+      rawKey: 'server-only',
+      apiKey: { id: 'key-id' },
+    });
+    managedSheets.create.mockImplementation(
+      async (
+        _context: unknown,
+        _email: string,
+        issue: () => Promise<unknown>,
+      ) => issue(),
+    );
+    const request = () =>
+      fetch(`${base}/sheet-connection`, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer test-session',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          tenantId: randomUUID(),
+          ownerEmail: 'foreign@example.test',
+        }),
+      });
+    const response = await request();
+    expect(response.status).toBe(200);
+    expect(await response.text()).not.toContain('server-only');
+    expect(managedSheets.create).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId, sellerUserId: userId }),
+      'test@example.test',
+      expect.any(Function),
+    );
+    expect(channelKeys.issueKey).toHaveBeenCalledWith(
+      expect.objectContaining({ userId, tenantId }),
+      { name: 'ORCA managed Google Sheets', scopes: ['orders:write'] },
+    );
+    for (const role of [
+      'SELLER_STAFF',
+      'ORCA_ADMIN',
+      'OPS_DISPATCHER',
+      'WAREHOUSE_MANAGER',
+      'WAREHOUSE_STAFF',
+      'ORCA_ACCOUNTANT',
+    ] as const) {
+      auth.authenticate.mockResolvedValue(actor(role));
+      expect((await request()).status).toBe(403);
+    }
+    expect(managedSheets.create).toHaveBeenCalledTimes(1);
+    auth.authenticate.mockResolvedValue(actor('SELLER_OWNER'));
+    sheetConnection.get.mockResolvedValue({ status: 'CONFIGURED' });
+    expect((await request()).status).toBe(200);
+    expect(managedSheets.create).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    'SELLER_OWNER',
+    'SELLER_STAFF',
+    'ORCA_ADMIN',
+    'OPS_DISPATCHER',
+    'WAREHOUSE_MANAGER',
+    'WAREHOUSE_STAFF',
+    'ORCA_ACCOUNTANT',
+  ] as const)(
+    'exposes the configured sheet only to Seller Owner: %s',
+    async (role) => {
+      auth.authenticate.mockResolvedValue(actor(role));
+      sheetConnection.get.mockResolvedValue({
+        status: 'NOT_CONFIGURED',
+        spreadsheetUrl: null,
+        name: null,
+        pollIntervalSeconds: null,
+        lastOrderReceivedAt: null,
+      });
+      const response = await get('/sheet-connection?tenantId=foreign-seller');
+      expect(response.status).toBe(role === 'SELLER_OWNER' ? 200 : 403);
+      if (role === 'SELLER_OWNER') {
+        expect(await response.json()).toMatchObject({
+          success: true,
+          data: { status: 'NOT_CONFIGURED' },
+        });
+        expect(sheetConnection.get).toHaveBeenCalledWith(
+          expect.objectContaining({ tenantId, sellerUserId: userId }),
+        );
+      } else expect(sheetConnection.get).not.toHaveBeenCalled();
+    },
+  );
   const post = (body: unknown = input) =>
     fetch(base, {
       method: 'POST',

@@ -7,6 +7,7 @@ export function orderIntakeError(
     | 'CONFLICT'
     | 'AUTHORIZATION'
     | 'BUSINESS_RULE'
+    | 'DEPENDENCY_UNAVAILABLE'
     | 'NOT_FOUND',
   message: string,
   details?: Readonly<Record<string, string>>,

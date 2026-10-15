@@ -90,6 +90,9 @@
     "idempotency_conflict": "This creation key belongs to a different request. Start a new operation."
   },
   "orders": {
+    "SHEET_SETUP_UNAVAILABLE": "ORCA has not enabled automatic sheet setup. Please contact ORCA support.",
+    "SHEET_SETUP_IN_PROGRESS": "ORCA is preparing or checking the previous setup. Refresh the status in a few minutes.",
+    "SHEET_SETUP_NOT_CONFIRMED": "The Google Sheets connection was not confirmed. Refresh and retry; ORCA will reuse the existing connection.",
     "INVALID_WORKBOOK": "Upload a valid Orders template with at most 100 rows and 1 MiB.",
     "INVALID_CELL": "Use text cells; formulas, numbers and links are not supported.",
     "EMPTY_WORKBOOK": "The workbook contains no order rows.",
