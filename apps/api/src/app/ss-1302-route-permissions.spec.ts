@@ -219,6 +219,8 @@ const AUDIT: readonly ControllerAudit[] = [
       create: OWNER,
       template: OWNER,
       sheetTemplate: OWNER,
+      sheetStatus: OWNER,
+      createSheet: OWNER,
       locations: OWNER,
       preview: OWNER,
       import: OWNER,

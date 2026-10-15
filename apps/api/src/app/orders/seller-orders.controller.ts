@@ -29,6 +29,7 @@ import {
   RequireRoles,
   orcaDatabaseContext,
   type AuthPrincipal,
+  ApiKeyManagementService,
 } from '@orca/iam';
 import {
   IngestOrderDto,
@@ -36,6 +37,8 @@ import {
   OrderListQueryDto,
   OrdersService,
   SellerOrdersService,
+  SellerSheetConnectionService,
+  ManagedSheetSetupService,
   ORDER_IMPORT_MAX_BYTES,
   orderIntakeError,
   type OrderSellerPrincipal,
@@ -153,6 +156,18 @@ class AcceptedDto {
   @ApiProperty({ format: 'uuid' }) orderId!: string;
   @ApiProperty({ enum: ['RECEIVED'] }) status!: string;
 }
+class SheetConnectionDto {
+  @ApiProperty({ enum: ['NOT_CONFIGURED', 'CONFIGURED'] }) status!: string;
+  @ApiProperty({ nullable: true }) spreadsheetUrl!: string | null;
+  @ApiProperty({ nullable: true }) name!: string | null;
+  @ApiProperty({ nullable: true }) pollIntervalSeconds!: number | null;
+  @ApiProperty({ nullable: true, format: 'date-time' }) lastOrderReceivedAt!:
+    | string
+    | null;
+  @ApiPropertyOptional() setupAvailable?: boolean;
+  @ApiPropertyOptional({ enum: ['NONE', 'PREPARING', 'FAILED'] })
+  setupState?: string;
+}
 class ImportIssueDto {
   @ApiProperty() field!: string;
   @ApiProperty({
@@ -229,6 +244,9 @@ export class SellerOrdersController {
     private readonly orders: OrdersService,
     private readonly reader: SellerOrdersService,
     private readonly importer: OrderImportService,
+    private readonly sheetConnection: SellerSheetConnectionService,
+    private readonly managedSheets: ManagedSheetSetupService,
+    private readonly channelKeys: ApiKeyManagementService,
   ) {}
 
   @Get()
@@ -269,6 +287,44 @@ export class SellerOrdersController {
   @ApiOkEnvelope(TemplateDto)
   sheetTemplate(@CurrentUser() actor: AuthPrincipal) {
     return this.importer.template(sellerIntakeContext(actor), true);
+  }
+
+  @Get('sheet-connection')
+  @RequireRoles('SELLER_OWNER')
+  @RequireOrcaAction('orders.create')
+  @ApiOperation({
+    summary:
+      'Own seller Google Sheets binding provisioned alongside n8n (UC-69)',
+    description:
+      'CONFIGURED is a saved binding, not proof of live Google OAuth health. No credentials or workflow URLs are exposed.',
+  })
+  @ApiOkEnvelope(SheetConnectionDto)
+  sheetStatus(@CurrentUser() actor: AuthPrincipal) {
+    return this.sheetConnection.get(sellerIntakeContext(actor));
+  }
+
+  @Post('sheet-connection')
+  @HttpCode(200)
+  @RequireRoles('SELLER_OWNER')
+  @RequireOrcaAction('orders.create')
+  @ApiOperation({
+    summary:
+      'Create and connect an ORCA-managed order sheet for the authenticated owner (UC-69)',
+    description:
+      'No seller credentials, tenant, email or sheet URL are accepted from the request. Scoped channel credentials stay server-side. Retry preserves the setup identity.',
+  })
+  @ApiOkEnvelope(SheetConnectionDto)
+  async createSheet(@CurrentUser() actor: AuthPrincipal) {
+    const context = sellerIntakeContext(actor);
+    const existing = await this.sheetConnection.get(context);
+    if (existing.status === 'CONFIGURED') return existing;
+    await this.managedSheets.create(context, actor.email, () =>
+      this.channelKeys.issueKey(actor, {
+        name: 'ORCA managed Google Sheets',
+        scopes: ['orders:write'],
+      }),
+    );
+    return this.sheetConnection.get(context);
   }
 
   @Get('locations')
