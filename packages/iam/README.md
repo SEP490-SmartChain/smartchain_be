@@ -9,6 +9,11 @@ gốc repo (`@nx/enforce-module-boundaries`). Import sai chiều sẽ làm ESLin
 
 ## Authentication (SS-338)
 
+Registration creates explicit UUIDs for the tenant, initial user, contact settings and
+fallback Owner role. It does not rely on a database UUID default (initial migrations
+have no such default). A PostgreSQL integration regression test covers registration
+under app_user, the resulting Owner grant and PENDING_ACTIVATION service status.
+
 `IamService` exposes login, refresh, authenticate and logout. `AuthGuard` denies anonymous
 requests by default; opt public routes in with `PublicRoute`. Use `RequireRoles` (any role)
 and `RequirePermissions` (all grants), then `CurrentUser` for the verified identity.
