@@ -152,14 +152,24 @@ test('seller sheet uses normal columns, exact amounts and only actual acceptance
     wf.nodes.find((n) => n.id === 'ingest').parameters.url,
     'https://api.orcaaxis.tech/api/v1/ingest/orders/entry',
   );
-  assert.deepEqual(
-    wf.nodes.find((n) => n.id === 'trigger').parameters.options.columnsToWatch,
-    ['Gửi đơn'],
+  assert.equal(
+    wf.nodes.find((n) => n.id === 'trigger').type,
+    'n8n-nodes-base.scheduleTrigger',
+  );
+  const readReady = wf.nodes.find((n) => n.id === 'read-ready');
+  assert.equal(readReady.parameters.operation, 'read');
+  assert.equal(readReady.parameters.filtersUI, undefined);
+  assert.equal(readReady.parameters.options.returnFirstMatch, false);
+  assert.equal(
+    wf.nodes.find((n) => n.id === 'writeback').parameters.columns.value[
+      'Gửi đơn'
+    ],
+    '={{ $json["Gửi đơn"] }}',
   );
   assert.deepEqual(
     wf.nodes.find((n) => n.id === 'writeback').parameters.columns
       .matchingColumns,
-    ['Mã đơn'],
+    ['row_number'],
   );
 });
 test('Sheets mapping preserves stable reference, leading zeroes and exact VND; skips non-ready/accepted rows', () => {

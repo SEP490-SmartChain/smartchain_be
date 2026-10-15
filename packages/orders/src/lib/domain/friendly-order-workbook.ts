@@ -430,7 +430,7 @@ function readPaymentOrders(sheet: Worksheet): OrderWorkbookRow[] {
   });
 }
 
-/** Editable Google Sheets source: one row per order, three ordinary product slots. */
+/** One product per row; the connector groups equal order codes before intake. */
 export async function sellerSheetTemplate(
   options: Parameters<typeof friendlyOrderTemplate>[0],
 ) {
@@ -458,12 +458,6 @@ export async function sellerSheetTemplate(
     'Sản phẩm',
     'Số lượng',
     'Đơn giá (VND)',
-    'Sản phẩm 2',
-    'Số lượng 2',
-    'Đơn giá 2 (VND)',
-    'Sản phẩm 3',
-    'Số lượng 3',
-    'Đơn giá 3 (VND)',
     'Giảm giá đơn (VND)',
     'Tiền hàng khách đã trả (VND)',
     'Phí giao hàng thu khách (VND)',
@@ -474,33 +468,39 @@ export async function sellerSheetTemplate(
     'Thông báo',
     'Tham chiếu ORCA',
     '_orca_payment_version',
+    '_orca_sheet_version',
   ];
   sheet.columns = headers.map((header, i) => ({
     header,
-    width: i === 22 ? 60 : [6, 9, 12].includes(i) ? 40 : 25,
-    hidden: i >= 23,
+    width: i === 16 ? 60 : i === 6 ? 40 : 25,
+    hidden: i >= 17,
     style: {
-      numFmt: [7, 8, 10, 11, 13, 14, 15, 16, 17, 18].includes(i) ? '0' : '@',
+      numFmt: [7, 8, 9, 10, 11, 12].includes(i) ? '#,##0' : '@',
     },
   }));
   sheet.getRow(1).font = old.getRow(1).font;
   sheet.getRow(1).fill = old.getRow(1).fill;
   sheet.getRow(1).height = 42;
+  sheet.getRow(1).alignment = {
+    wrapText: true,
+    vertical: 'middle',
+    horizontal: 'center',
+  };
   for (let row = 2; row <= 101; row++) {
     sheet.getCell(row, 1).value =
       `ORCA-${randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase()}`;
-    sheet.getCell(row, 21).value = 'Không';
-    sheet.getCell(row, 25).value = '2';
+    sheet.getCell(row, 15).value = 'Không';
+    sheet.getCell(row, 19).value = '2';
+    sheet.getCell(row, 20).value = '3';
     sheet.getCell(row, 5).dataValidation = provinceValidation;
     sheet.getCell(row, 6).dataValidation = wardValidation(row);
-    for (const col of [7, 10, 13])
-      sheet.getCell(row, col).dataValidation = productValidation;
-    sheet.getCell(row, 20).dataValidation = {
+    sheet.getCell(row, 7).dataValidation = productValidation;
+    sheet.getCell(row, 14).dataValidation = {
       type: 'list',
       allowBlank: true,
       formulae: ['"Shop miễn phí giao hàng,Khách trả phí giao hàng"'],
     };
-    sheet.getCell(row, 21).dataValidation = {
+    sheet.getCell(row, 15).dataValidation = {
       type: 'list',
       allowBlank: false,
       formulae: ['"Không,Có"'],
@@ -514,14 +514,17 @@ export async function sellerSheetTemplate(
   // This connector requires explicit line prices; workbook defaults apply only to Excel upload.
   book.getWorksheet('San pham')!.spliceColumns(2, 1);
   for (const line of [
-    'Mẫu dành cho Google Sheets đã kết nối ORCA. Mỗi dòng là một đơn, tối đa ba sản phẩm khác nhau.',
-    'Mã đơn đã được tạo sẵn. Giữ nguyên khi thử lại; chỉ dùng mã mới cho đơn mới.',
+    'Mẫu Google Sheets đã kết nối ORCA. Mỗi dòng là một sản phẩm. Các dòng có cùng Mã đơn được gom thành một đơn, tối đa 100 sản phẩm khác nhau.',
+    'Đơn một sản phẩm: dùng mã có sẵn trên dòng. Đơn nhiều sản phẩm: sao chép mã ở dòng đầu vào các dòng sản phẩm tiếp theo. Giữ nguyên mã khi thử lại.',
+    'Ví dụ: dòng 2 dùng DH-001, chọn Cốc, số lượng 2; dòng 3 cũng dùng DH-001, chọn Áo, số lượng 1. ORCA tạo một đơn gồm Cốc và Áo.',
     'Điền người nhận, địa chỉ và chọn sản phẩm. Giữ số điện thoại ở dạng Văn bản thuần túy để không mất số 0.',
-    'Chuyển Gửi đơn từ Không sang Có sau khi điền đủ. ORCA tự dựng dữ liệu API và tính giá trị hàng.',
+    'Chỉ nhập người nhận, địa chỉ, giảm giá và tiền đã trả/phí giao hàng ở dòng đầu của đơn. Dòng tiếp theo chỉ điền cùng Mã đơn, Sản phẩm, Số lượng và Đơn giá; các thông tin đơn để trống.',
+    'Điền hết sản phẩm trước, rồi chọn Gửi đơn = Có ở dòng đầu. Các dòng tiếp theo giữ Không. n8n đọc cả nhóm mỗi phút, gom thành một đơn và ghi kết quả lên tất cả dòng của đơn.',
     'Nhập giảm giá và tiền hàng khách đã trả ở hai cột riêng. Bỏ trống = 0. ORCA tự tính tiền hàng còn phải thu = tổng số lượng × đơn giá − giảm giá − tiền hàng đã trả.',
     'Phí giao hàng thu khách là toàn bộ phí đã thỏa thuận; phí giao hàng khách đã trả là phần đã nhận. ORCA chỉ thu phần còn lại. Chọn Shop miễn phí giao hàng thì cả hai khoản phải bằng 0.',
     'Xem Trạng thái ORCA và Thông báo. Không sửa/xóa các cột kết quả hoặc tham chiếu ẩn.',
-    'Nếu cần sửa hoặc thử lại: sửa dữ liệu, chuyển Gửi đơn sang Không rồi Có; giữ nguyên Mã đơn.',
+    'Nếu cần sửa hoặc thử lại: sửa lỗi trên tất cả dòng của đơn, rồi chọn Gửi đơn = Có ở dòng đầu; giữ nguyên Mã đơn. Lỗi một dòng thì cả đơn chưa được gửi. Không cộng giảm giá hoặc đặt cọc một lần nữa ở dòng tiếp theo.',
+    'Đơn đã tiếp nhận: không thêm/sửa sản phẩm hoặc xóa tham chiếu. Không sắp xếp, xóa hoặc di chuyển dòng trong khi đơn đang gửi.',
     'Mẫu này cần quản trị viên kết nối Google OAuth và workflow orca-wf02-seller-sheet trước khi gửi đơn.',
     'Sau khi mở XLSX bằng Google Sheets, kiểm tra lại danh sách chọn. Nếu tính năng dropdown phụ thuộc không được Google giữ, chọn tên trong sheet Dia chi; API vẫn kiểm tra tỉnh/phường đúng.',
   ])
@@ -531,6 +534,17 @@ export async function sellerSheetTemplate(
     row.font = { name: 'Arial', size: 11, color: { argb: 'FF172B4D' } };
     row.alignment = { wrapText: true, vertical: 'middle' };
   });
+  book.views = [
+    {
+      x: 0,
+      y: 0,
+      width: 1600,
+      height: 900,
+      firstSheet: 0,
+      activeTab: book.worksheets.indexOf(sheet),
+      visibility: 'visible',
+    },
+  ];
   return {
     fileName: 'orca-google-sheet.xlsx',
     contentBase64: Buffer.from(await book.xlsx.writeBuffer()).toString(
