@@ -873,6 +873,8 @@ model User {
 }
 
 model PlatformUser {
+  phone                            String?
+  avatarUrl                        String?              @map("avatar_url")
   putawayBinOverrides PutawayBinOverride[]
   relocations RelocationProof[] @relation("RelocationActor")
   putawayActions PutawayAction[] @relation("PutawayActionActor")
@@ -1357,6 +1359,7 @@ model Product {
   fulfillmentItems      FulfillmentOrderItem[]
 
   trackLot                            Boolean                  @default(true) @map("track_lot")
+  manufactureRequired                 Boolean                  @default(false) @map("manufacture_required")
   trackExpiry                         Boolean                  @default(false) @map("track_expiry")
   shelfLifeDays                       Int?                     @map("shelf_life_days")
   minInboundShelfLifePct              Decimal                  @default(50) @map("min_inbound_shelf_life_pct") @db.Decimal(5, 2)
@@ -2746,6 +2749,7 @@ model ProductLot {
   tenantId                         String                    @map("tenant_id") @db.Uuid
   productId                        String                    @map("product_id") @db.Uuid
   lotCode                          String                    @map("lot_code")
+  codeSource                       String                    @default("UNSPECIFIED") @map("code_source")
   manufacturedOn                   DateTime?                 @map("manufactured_on") @db.Date
   expiresOn                        DateTime?                 @map("expires_on") @db.Date
   firstReceivedAt                  DateTime                  @map("first_received_at") @db.Timestamptz(6)
@@ -3793,6 +3797,7 @@ model Forecast {
 /// SS-1048: receipt header; ReceivingRecord is the receipt line and QC evidence.
 model InboundReceipt {
   reviews                  ReceiptReview[]
+  evidence                 ReceiptEvidence[] @relation("ReceiptSessionEvidence")
   id                       String               @id @default(uuid()) @db.Uuid
   tenantId                 String               @map("tenant_id") @db.Uuid
   warehouseId              String               @map("warehouse_id") @db.Uuid
@@ -3803,6 +3808,7 @@ model InboundReceipt {
   startedAt                DateTime             @default(now()) @map("started_at") @db.Timestamptz(6)
   completedAt              DateTime?            @map("completed_at") @db.Timestamptz(6)
   version                  Int                  @default(1)
+  receivingRound           Int                  @default(1) @map("receiving_round")
   createdAt                DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
   tenant                   Tenant               @relation("OrcaInboundReceiptTenant", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -3832,6 +3838,7 @@ model ReceiptCount {
   countedByPlatformUserId String            @map("counted_by_platform_user_id") @db.Uuid
   countedAt               DateTime          @map("counted_at") @db.Timestamptz(6)
   receiptVersion          Int               @map("receipt_version")
+  receivingRound          Int               @default(1) @map("receiving_round")
   tenant                  Tenant            @relation("OrcaReceiptCountTenant", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   warehouse               Warehouse         @relation("OrcaReceiptCountWarehouse", fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   receipt                 InboundReceipt    @relation("OrcaReceiptCountReceipt", fields: [tenantId, receiptId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
@@ -3841,7 +3848,7 @@ model ReceiptCount {
 
   @@unique([tenantId, id, warehouseId])
   @@unique([tenantId, operationKey])
-  @@unique([receiptId, inboundLineId])
+  @@unique([receiptId, inboundLineId, receivingRound], map: "receipt_count_round_line_key")
   @@index([warehouseId, countedAt])
   @@map("receipt_counts")
 }
@@ -3852,6 +3859,7 @@ model InboundDiscrepancy {
   sourceRef                String?          @map("source_ref")
   payloadHash              String?          @map("payload_hash") @db.VarChar(64)
   receiptVersion           Int?             @map("receipt_version")
+  receivingRound           Int              @default(1) @map("receiving_round")
   reportedByPlatformUserId String?          @map("reported_by_platform_user_id") @db.Uuid
   photoIds                 String[]         @default([]) @map("photo_ids") @db.Uuid
   inboundLine              InboundLine?     @relation("DiscrepancyAsnLine", fields: [tenantId, inboundLineId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict, map: "inbound_discrepancy_asn_line_fkey")
@@ -3884,12 +3892,15 @@ model InboundDiscrepancy {
   @@map("inbound_discrepancies")
 }
 
-/// UC-39: immutable upload intent, bound to actual receiving evidence; storage is verified before use.
+/// UC-39: immutable upload intent with an auditable receipt-session deletion tombstone.
 model ReceiptEvidence {
   id                       String          @id @default(uuid()) @db.Uuid
   tenantId                 String          @map("tenant_id") @db.Uuid
   warehouseId              String          @map("warehouse_id") @db.Uuid
-  receivingRecordId        String          @map("receiving_record_id") @db.Uuid
+  receiptId                String?         @map("receipt_id") @db.Uuid
+  receivingRecordId        String?         @map("receiving_record_id") @db.Uuid
+  note                     String          @default("") @db.VarChar(1000)
+  receivingRound           Int             @default(1) @map("receiving_round")
   uploadedByPlatformUserId String          @map("uploaded_by_platform_user_id") @db.Uuid
   operationKey             String          @map("operation_key") @db.Uuid
   objectKey                String          @unique @map("object_key")
@@ -3898,8 +3909,10 @@ model ReceiptEvidence {
   sha256                   String          @db.VarChar(64)
   createdAt                DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
   verifiedAt               DateTime?       @map("verified_at") @db.Timestamptz(6)
+  deletedAt                DateTime?       @map("deleted_at") @db.Timestamptz(6)
   uploader                 PlatformUser    @relation("ReceiptEvidenceUploader", fields: [uploadedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  record                   ReceivingRecord @relation("ReceiptEvidenceRecord", fields: [tenantId, receivingRecordId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
+  receipt                  InboundReceipt? @relation("ReceiptSessionEvidence", fields: [tenantId, receiptId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
+  record                   ReceivingRecord? @relation("ReceiptEvidenceRecord", fields: [tenantId, receivingRecordId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([tenantId, operationKey])
   @@index([receivingRecordId, createdAt], map: "receipt_evidence_record_created_idx")
@@ -3950,6 +3963,7 @@ model ReceiptReview {
   inspectionIds            String[]       @map("inspection_ids") @db.Uuid
   discrepancyIds           String[]       @map("discrepancy_ids") @db.Uuid
   receiptVersion           Int            @map("receipt_version")
+  receivingRound           Int            @default(1) @map("receiving_round")
   reviewedByPlatformUserId String         @map("reviewed_by_platform_user_id") @db.Uuid
   reviewedAt               DateTime       @map("reviewed_at") @db.Timestamptz(6)
   notificationEventId      String         @unique @map("notification_event_id") @db.Uuid
