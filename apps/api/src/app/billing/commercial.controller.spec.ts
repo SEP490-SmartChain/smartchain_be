@@ -11,6 +11,7 @@ import {
   CommercialUsageService,
   CustomContractService,
   OnboardingInvoiceService,
+  MockOnboardingPaymentService,
   PlanCatalogService,
   SellerContractService,
   SigningReconciliationService,
@@ -61,6 +62,7 @@ describe('SS-990 HTTP security and envelope', () => {
     signingSession: jest.fn(),
     evidence: jest.fn(),
   };
+  const mockPayments = { pay: jest.fn() };
   const bank = { post: jest.fn() };
   const customs = { inquiries: jest.fn(), inquire: jest.fn() };
   const lifecycle = { setService: jest.fn(), finalizeClosure: jest.fn() };
@@ -72,6 +74,7 @@ describe('SS-990 HTTP security and envelope', () => {
     const module = await Test.createTestingModule({
       controllers: [CommercialController, CommercialAdminController],
       providers: [
+        { provide: MockOnboardingPaymentService, useValue: mockPayments },
         { provide: IamService, useValue: iam },
         { provide: SellerContractService, useValue: contracts },
         { provide: BankReceiptService, useValue: bank },
@@ -257,6 +260,50 @@ describe('SS-990 HTTP security and envelope', () => {
     );
     expect(response.status).toBe(403);
     expect(bank.post).not.toHaveBeenCalled();
+  });
+  it('posts a mock payment for the authenticated Owner with a validated contract reference', async () => {
+    mockPayments.pay.mockResolvedValue({
+      contractId: id,
+      serviceStatus: 'ACTIVE',
+      serviceVersion: 2,
+    });
+    const response = await fetch(`${baseUrl}/mock-payments`, {
+      method: 'POST',
+      headers: authorization,
+      body: JSON.stringify({ contractId: id }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      success: true,
+      data: { serviceStatus: 'ACTIVE', serviceVersion: 2 },
+    });
+    expect(mockPayments.pay).toHaveBeenCalledWith(owner, id);
+  });
+  it.each([
+    'SELLER_STAFF',
+    'ORCA_ADMIN',
+    'ORCA_ACCOUNTANT',
+    'OPS_DISPATCHER',
+    'WAREHOUSE_MANAGER',
+    'WAREHOUSE_STAFF',
+  ] as AuthRole[])('denies mock payment for %s', async (role) => {
+    iam.authenticate.mockResolvedValue(principal(role));
+    const response = await fetch(`${baseUrl}/mock-payments`, {
+      method: 'POST',
+      headers: authorization,
+      body: JSON.stringify({ contractId: id }),
+    });
+    expect(response.status).toBe(403);
+    expect(mockPayments.pay).not.toHaveBeenCalled();
+  });
+  it('rejects forged payment amounts or seller IDs in the mock payment body', async () => {
+    const response = await fetch(`${baseUrl}/mock-payments`, {
+      method: 'POST',
+      headers: authorization,
+      body: JSON.stringify({ contractId: id, tenantId, amountVnd: '1' }),
+    });
+    expect(response.status).toBe(400);
+    expect(mockPayments.pay).not.toHaveBeenCalled();
   });
   it('does not expose a ReturnUrl endpoint that posts funds', async () => {
     const response = await fetch(`${baseUrl}/payment-return`, {
