@@ -54,6 +54,7 @@ function harness() {
       findMany: jest.fn(),
       update: jest.fn().mockResolvedValue({ ...current, status: 'LOCKED' }),
     },
+    platformUser: { findFirst: jest.fn(), update: jest.fn() },
     refreshToken: { updateMany: jest.fn().mockResolvedValue({ count: 2 }) },
     outboxEvent: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
   };
@@ -218,6 +219,68 @@ describe('PrismaStaffAccountRepository.changeStatus', () => {
   });
 
   describe('updateProfile', () => {
+    it('persists a platform avatar with an atomic platform audit event and returns no credentials', async () => {
+      const h = harness();
+      const avatarUrl = `platform/users/${actorUserId}/avatars/avatar.webp`;
+      const platform = {
+        ...current,
+        id: actorUserId,
+        avatarUrl: null,
+        roleGrants: [{ role: { code: 'WAREHOUSE_MANAGER' } }],
+      };
+      h.tx.platformUser.findFirst.mockResolvedValue(platform);
+      h.tx.platformUser.update.mockResolvedValue({ ...platform, avatarUrl });
+
+      const result = await h.repository.updateProfile({
+        tenantId: null,
+        actorUserId,
+        targetUserId: actorUserId,
+        avatarUrl,
+        updatedAt: changedAt,
+      });
+
+      expect(result).toMatchObject({
+        userId: actorUserId,
+        avatarUrl,
+        roles: ['WAREHOUSE_MANAGER'],
+      });
+      expect(result).not.toHaveProperty('passwordHash');
+      expect(h.withOrcaContext).toHaveBeenCalledWith(
+        {
+          actorScope: 'PLATFORM',
+          platformUserId: actorUserId,
+          action: 'profile.update',
+        },
+        expect.any(Function),
+      );
+      expect(h.tx.user.update).not.toHaveBeenCalled();
+      expect(h.tx.outboxEvent.createMany).toHaveBeenCalledWith({
+        data: [
+          expect.objectContaining({
+            ownerScope: 'PLATFORM',
+            tenantId: null,
+            aggregateType: 'platform_user',
+            aggregateId: actorUserId,
+            type: 'platform_user.profile_updated',
+          }),
+        ],
+      });
+    });
+
+    it('rejects attempts to update another platform user before opening a transaction', async () => {
+      const h = harness();
+      await expect(
+        h.repository.updateProfile({
+          tenantId: null,
+          actorUserId,
+          targetUserId,
+          fullName: 'Other User',
+          updatedAt: changedAt,
+        }),
+      ).rejects.toMatchObject({ code: 'AUTH.FORBIDDEN' });
+      expect(h.withOrcaContext).not.toHaveBeenCalled();
+    });
+
     it('updates fullName, phone, and avatarUrl and emits profile_updated event', async () => {
       const h = harness();
       h.tx.user.findFirst.mockResolvedValue(current);

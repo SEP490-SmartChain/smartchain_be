@@ -23,6 +23,7 @@ import { i18nMessage } from '@orca/shared';
 
 import {
   ChangeStaffAccountStatusDto,
+  AuthenticatedOnly,
   CreateStaffAccountDto,
   CurrentUser,
   PublicRoute,
@@ -30,6 +31,7 @@ import {
   StaffAccountListQueryDto,
   StaffAccountService,
   TENANT_ROLES,
+  ORCA_ROLES,
   UpdateStaffProfileDto,
   type AuthPrincipal,
   type AuthRole,
@@ -65,6 +67,15 @@ class StaffAccountDto implements StaffAccount {
   lastSessionAt!: Date | null;
   @ApiProperty({ enum: ['ACTIVE', 'LOCKED', 'PENDING'] })
   status!: StaffAccountStatus;
+}
+
+class ProfileDto extends StaffAccountDto {
+  @ApiProperty({
+    type: [String],
+    enum: ORCA_ROLES,
+    description: 'Current roles in the account actor scope',
+  })
+  override roles: readonly AuthRole[] = [];
 }
 
 /** Fix P1 #2: DTO cho endpoint chấp nhận lời mời */
@@ -145,16 +156,17 @@ export class StaffAccountsController {
   }
 
   @Patch(':userId')
-  @RequireRoles('SELLER_OWNER', 'SELLER_STAFF')
+  @RequireRoles()
+  @AuthenticatedOnly()
   @HttpCode(200)
   @ApiOperation({
-    summary: 'Update staff profile information (fullName, phone, avatarUrl)',
+    summary: 'Update own profile, or an authorized seller staff profile',
   })
   @ApiParam({
     name: 'userId',
     description: 'Staff member user ID (UUID v4) or "me" for current user',
   })
-  @ApiOkEnvelope(StaffAccountDto, {
+  @ApiOkEnvelope(ProfileDto, {
     description: 'Staff profile updated successfully',
   })
   @ApiErrorEnvelope(400, 'Invalid user ID or request payload')

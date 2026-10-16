@@ -5,7 +5,7 @@ import { ApplicationError } from '@orca/shared';
 
 import { AuthClock } from '../adapters/auth-clock';
 import { PasswordHasher } from '../adapters/password-hasher';
-import type { AuthPrincipal } from '../domain/auth.types';
+import { ORCA_ROLES, type AuthPrincipal } from '../domain/auth.types';
 import { TENANT_STAFF_MANAGER_ROLES, decideRoles } from '../domain/authz';
 import type {
   AcceptInvitationCommand,
@@ -133,6 +133,19 @@ export class StaffAccountService {
     const resolvedTargetUserId =
       targetUserId === 'me' ? actor.userId : targetUserId;
 
+    if (
+      actor.tenantId === null &&
+      (!decideRoles(actor, []).allowed ||
+        !actor.roles.every((role) => ORCA_ROLES.some((code) => code === role)))
+    ) {
+      throw new ApplicationError({
+        category: 'AUTHORIZATION',
+        code: 'AUTH.FORBIDDEN',
+        message: 'A valid ORCA platform identity is required.',
+        messageKey: 'common.forbidden',
+      });
+    }
+
     // Authority comes from the central policy (tenant staff-management roles),
     // never from an inline role-name check in the service.
     if (
@@ -148,7 +161,7 @@ export class StaffAccountService {
       });
     }
 
-    const tenantId = this.tenantId(actor);
+    const tenantId = actor.tenantId;
     const avatarUrl = this.validateAvatarReference(
       tenantId,
       resolvedTargetUserId,
@@ -190,13 +203,16 @@ export class StaffAccountService {
   }
 
   private validateAvatarReference(
-    tenantId: string,
+    tenantId: string | null,
     targetUserId: string,
     reference: string | null | undefined,
   ): string | null | undefined {
     if (reference === undefined || reference === null) return reference;
 
-    const expectedObjectPrefix = `tenants/${tenantId}/users/${targetUserId}/avatars/`;
+    const expectedObjectPrefix =
+      tenantId === null
+        ? `platform/users/${targetUserId}/avatars/`
+        : `tenants/${tenantId}/users/${targetUserId}/avatars/`;
     if (reference.startsWith(expectedObjectPrefix)) {
       const fileName = reference.slice(expectedObjectPrefix.length);
       if (fileName.length > 0 && !fileName.includes('/')) return reference;

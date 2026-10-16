@@ -85,6 +85,7 @@ const RESOURCE: Readonly<
   'tariff.create': ['ORCA_ADMIN'],
   'tariff.update': ['ORCA_ADMIN'],
   'finance.read': ['SELLER_OWNER', 'ORCA_ADMIN', 'ORCA_ACCOUNTANT'],
+  'demo_payment.create': ['SELLER_OWNER'],
   'finance.create': ['ORCA_ACCOUNTANT'],
   'finance.update': ['ORCA_ACCOUNTANT'],
   'catalog.read': ['SELLER_OWNER'],

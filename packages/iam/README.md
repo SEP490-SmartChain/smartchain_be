@@ -103,6 +103,16 @@ Avatars may be an HTTPS URL or a private object key scoped to the target user. E
 change writes a versioned `user.profile_updated` outbox event in the same transaction; the worker
 turns it into an immutable `IAM_STAFF_PROFILE_UPDATED` audit record.
 
+UC-16 also supports own PLATFORM profiles through the same endpoint (`me` or the current user ID).
+PLATFORM callers cannot edit another user here. Apply migration
+`20261015130000_platform_profile_avatar` before deploying: it adds nullable phone/avatar columns
+and restricts `profile.update` to own profile fields and audit events. PLATFORM avatars use
+`platform/users/<userId>/avatars/`. Login, refresh and `/auth/me` return the persisted fields.
+Effective changes atomically emit `platform_user.profile_updated` with PLATFORM ownership and
+no tenant; the existing audit consumer records the `platform_user` entity. No new environment
+variables are required. Migration/RLS regression checks run only in the disposable fixture via
+`packages/db/prisma/tests/run-postgres.sh`.
+
 ## Password Reset Requests (SS-346)
 
 `POST /api/v1/auth/password-reset-requests` allows tenant users to initiate a password reset flow.

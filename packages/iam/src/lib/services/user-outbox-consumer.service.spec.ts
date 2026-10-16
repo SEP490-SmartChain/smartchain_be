@@ -115,6 +115,30 @@ describe('UserOutboxConsumerService profile updates', () => {
     );
     expect(h.invitationQueue.enqueue).not.toHaveBeenCalled();
   });
+
+  it('audits a platform profile with platform ownership and no seller', async () => {
+    const h = harness({
+      ...claimedRow,
+      tenant_id: null,
+      aggregate_type: 'platform_user',
+      type: 'platform_user.profile_updated',
+      payload: { ...payload, actorUserId: payload.targetUserId },
+    });
+    expect(await h.service.processPendingEvents()).toMatchObject({
+      succeeded: 1,
+      failed: 0,
+    });
+    expect(h.auditLog.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ownerScope: 'PLATFORM',
+        tenantId: null,
+        entityType: 'platform_user',
+        entityId: payload.targetUserId,
+        action: 'IAM_STAFF_PROFILE_UPDATED',
+      }),
+    );
+    expect(h.invitationQueue.enqueue).not.toHaveBeenCalled();
+  });
   it('writes an immutable audit entry and publishes the outbox event', async () => {
     const h = harness();
 
