@@ -1,5 +1,9 @@
 {
   "commercial": {
+    "MOCK_PAYMENT_DISABLED": "Mock payments are disabled in this environment.",
+    "MOCK_PAYMENT_STATE_INVALID": "Mock payment cannot reopen a suspended or closed seller.",
+    "MOCK_INVOICE_NOT_READY": "The initial invoice is being prepared. Refresh and retry.",
+    "MOCK_PAYMENT_ACTIVATION_FAILED": "The contract or verified Owner is not eligible for activation.",
     "RECEIPT_REFERENCE_REQUIRED": "Supply the verified bank transaction reference.",
     "SIGNNOW_TEMPLATE_LAYOUT_MISMATCH": "This layout is approved only for the selected 16-page reference PDF.",
     "SIGNNOW_SNAPSHOT_INVALID": "A frozen commercial snapshot field is missing.",
@@ -46,7 +50,7 @@
     "CONTRACT_NOT_CURRENT": "This custom agreement is no longer current.",
     "SIGNED_CUSTOM_EVIDENCE_REQUIRED": "Upload the agreed signed PDF and refresh its version before confirmation.",
     "FINANCE_PLATFORM_REQUIRED": "Only platform finance actors may browse seller invoice resources.",
-    "CONTRACT_NOT_ACCEPTED": "Invoice issuance requires the verified current agreement.",
+    "CONTRACT_NOT_ACCEPTED": "The current contract has not been signed or confirmed.",
     "AGREEMENT_STALE": "Reload the current standard terms before preview.",
     "PLAN_DEFAULTS_MISMATCH": "Basic and Standard must match the approved published fees and allowances.",
     "PLAN_VERSION_STALE": "Reload the latest plan version before publishing another.",
@@ -245,7 +249,7 @@
     "presignRateLimited": "Too many upload URL requests. Please try again later.",
     "rateLimiterUnavailable": "Upload URL requests are temporarily unavailable. Please try again.",
     "objectForbidden": "The requested object does not belong to this workspace.",
-    "evidenceInvalid": "Use an unchanged JPEG, PNG or WebP image up to 5 MB."
+    "evidenceInvalid": "Use an unchanged JPEG/PNG/WebP image up to 5 MB or MP4/WebM receipt video up to 50 MB."
   },
   "warehouse": {
     "notFound": "Warehouse was not found in this workspace.",
@@ -300,6 +304,7 @@
     "reviewConflict": "Receipt evidence changed or cannot be approved. Reload and check count, QC and discrepancies.",
     "stockInvalid": "Select valid distinct receiving and quarantine bins and the current receipt revision.",
     "stockConflict": "Reload the reviewed receipt and check bin type, capacity and ownership. Preserve the operation when retrying an uncertain result.",
+    "stockCapacityExceeded": "The selected bin has insufficient weight or volume capacity. Choose another bin or refresh its capacity.",
     "relocationConflict": "Relocation data or physical stock changed. Reload; preserve the same operation if its result is uncertain.",
     "putawayConflict": "The putaway task, scans or physical goods changed. Reload; preserve an uncertain operation.",
     "asnServiceNotActive": "Service is not active. Complete the contract and verified initial fee and deposit before creating or submitting new ASNs."

@@ -1,5 +1,9 @@
 {
   "commercial": {
+    "MOCK_PAYMENT_DISABLED": "Thanh toán mock chưa được bật trong môi trường này.",
+    "MOCK_PAYMENT_STATE_INVALID": "Không thể dùng thanh toán mock để mở lại seller bị tạm dừng hoặc đóng.",
+    "MOCK_INVOICE_NOT_READY": "Hóa đơn ban đầu đang được chuẩn bị. Vui lòng cập nhật và thử lại.",
+    "MOCK_PAYMENT_ACTIVATION_FAILED": "Hợp đồng hoặc chủ tài khoản chưa đủ điều kiện kích hoạt.",
     "RECEIPT_REFERENCE_REQUIRED": "Nhập mã giao dịch ngân hàng đã đối chiếu.",
     "SIGNNOW_TEMPLATE_LAYOUT_MISMATCH": "Mẫu PDF đã đổi. Kiểm tra và công bố phiên bản bố cục mới.",
     "SIGNNOW_SNAPSHOT_INVALID": "Thiếu điều khoản trong bản chốt hợp đồng.",
@@ -46,7 +50,7 @@
     "CONTRACT_NOT_CURRENT": "Hợp đồng này không còn là hợp đồng hiện tại.",
     "SIGNED_CUSTOM_EVIDENCE_REQUIRED": "Lưu PDF có chữ ký hai bên và tải lại phiên bản trước khi xác nhận.",
     "FINANCE_PLATFORM_REQUIRED": "Chỉ Admin hoặc kế toán được chọn seller để xem tài chính.",
-    "CONTRACT_NOT_ACCEPTED": "Phát hành hóa đơn yêu cầu hợp đồng đã ký hoặc được xác nhận hợp lệ.",
+    "CONTRACT_NOT_ACCEPTED": "Hợp đồng hiện tại chưa được ký hoặc xác nhận hợp lệ.",
     "AGREEMENT_STALE": "Điều khoản này đã cũ. Tải lại danh sách gói hiện tại.",
     "PLAN_DEFAULTS_MISMATCH": "Phí và định mức Basic/Standard phải khớp cấu hình được chốt.",
     "PLAN_VERSION_STALE": "Tải lại phiên bản gói mới nhất trước khi công bố phiên bản tiếp theo.",
@@ -245,7 +249,7 @@
     "presignRateLimited": "Bạn đã yêu cầu quá nhiều URL tải lên. Vui lòng thử lại sau.",
     "rateLimiterUnavailable": "Tạm thời chưa thể cấp URL tải lên. Vui lòng thử lại.",
     "objectForbidden": "Đối tượng được yêu cầu không thuộc workspace này.",
-    "evidenceInvalid": "Dùng ảnh JPEG, PNG hoặc WebP không bị thay đổi, tối đa 5 MB."
+    "evidenceInvalid": "Dùng ảnh JPEG/PNG/WebP tối đa 5 MB hoặc video nhận hàng MP4/WebM tối đa 50 MB, giữ nguyên file gốc."
   },
   "warehouse": {
     "notFound": "Không tìm thấy kho hàng trong workspace này.",
@@ -300,6 +304,7 @@
     "reviewConflict": "Bằng chứng đã thay đổi hoặc chưa đủ điều kiện duyệt. Tải lại và kiểm tra số đếm, QC và chênh lệch.",
     "stockInvalid": "Chọn kệ nhận hàng/cách ly hợp lệ, khác nhau và phiên bản phiếu hiện tại.",
     "stockConflict": "Tải lại phiếu đã duyệt và kiểm tra loại kệ, sức chứa, quyền sở hữu. Giữ nguyên thao tác khi thử lại kết quả chưa xác định.",
+    "stockCapacityExceeded": "Kệ đã chọn không đủ tải trọng hoặc thể tích. Chọn kệ khác hoặc tải lại sức chứa.",
     "relocationConflict": "Dữ liệu chuyển bin hoặc tồn kho đã thay đổi. Tải lại; giữ nguyên thao tác nếu chưa rõ kết quả.",
     "putawayConflict": "Task cất hàng, mã quét hoặc hàng thực tế đã thay đổi. Tải lại; giữ nguyên thao tác nếu chưa rõ kết quả.",
     "asnServiceNotActive": "Dịch vụ chưa hoạt động. Hoàn tất hợp đồng và xác minh đủ phí ban đầu, tiền cọc trước khi tạo hoặc gửi ASN mới."
