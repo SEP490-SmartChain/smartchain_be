@@ -16,6 +16,31 @@ const base: ReceiptCountInput = {
   lots: [{ lotCode: 'LOT-1', receivedQty: 2 }],
 };
 const expiry = { trackExpiry: true, shelfLifeDays: 100, minimumPct: 50 };
+
+describe('SKU manufacture date requirement', () => {
+  it('requires manufacture only for SKUs configured to require it', () => {
+    const lot = {
+      lotCode: 'PACKAGING-LOT',
+      receivedQty: 1,
+      expiresOn: '2027-01-01',
+    };
+    expect(() => countLotDates(lot, expiry, '2026-10-11')).not.toThrow();
+    expect(() =>
+      countLotDates(
+        lot,
+        { ...expiry, manufactureRequired: true },
+        '2026-10-11',
+      ),
+    ).toThrow(expect.objectContaining({ code: 'INBOUND.COUNT_INVALID_LOT' }));
+    expect(() =>
+      countLotDates(
+        { ...lot, manufacturedOn: '2026-10-01' },
+        { ...expiry, manufactureRequired: true },
+        '2026-10-11',
+      ),
+    ).not.toThrow();
+  });
+});
 describe('UC-38 physical count input and BR-05/06', () => {
   it('keeps retry hash independent of receipt revision, operation key and lot order', () => {
     const input = {

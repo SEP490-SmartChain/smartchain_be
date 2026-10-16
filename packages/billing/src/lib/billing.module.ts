@@ -11,6 +11,7 @@ import { SignNowPort } from './ports/signnow.port';
 import { OnboardingInvoiceService } from './services/onboarding-invoice.service';
 import { PlanCatalogService } from './services/plan-catalog.service';
 import { SellerContractService } from './services/seller-contract.service';
+import { MockOnboardingPaymentService } from './services/mock-onboarding-payment.service';
 import { BankReceiptService } from './services/bank-receipt.service';
 import { CustomContractService } from './services/custom-contract.service';
 import { CommercialLifecycleService } from './services/commercial-lifecycle.service';
@@ -28,6 +29,7 @@ import { SignNowWebhookService } from './services/signnow-webhook.service';
     SellerContractService,
     OnboardingInvoiceService,
     BankReceiptService,
+    MockOnboardingPaymentService,
     CustomContractService,
     CommercialLifecycleService,
     CommercialUsageService,
@@ -40,6 +42,7 @@ import { SignNowWebhookService } from './services/signnow-webhook.service';
     OnboardingInvoiceService,
     SignNowPort,
     BankReceiptService,
+    MockOnboardingPaymentService,
     CustomContractService,
     CommercialLifecycleService,
     CommercialUsageService,

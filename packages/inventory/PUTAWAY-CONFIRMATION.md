@@ -4,6 +4,23 @@
 
 Routes under `/v1/warehouses/:warehouseId/putaway`:
 
+`GET waiting?cursor=` is a separate read-only ASN projection for assigned Manager
+and Staff (`asn.read`, with both role and warehouse checks). It returns at most 100
+current approved receipt lots with accepted units not covered by non-cancelled
+inbound tasks, plus an independent cursor. Old receiving rounds, rejected and QC
+quarantined quantities and fully planned records are excluded. Physical recognition
+can still place accepted goods into quarantine under shelf-life policy; that row is
+shown as quarantined rather than advertised as ready for storage.
+
+The allowlist is record ID, ASN/SKU/product/lot codes, source bin code, unplanned
+quantity, exact total grams/m³, and a current reason. Missing recognition, unavailable
+source, lot/warehouse eligibility and destination capacity are recomputed from
+persisted data. Capacity uses the same Decimal candidate calculation as the worker,
+including storage-zone filtering, exclusive Seller occupancy and outstanding task
+reservations. Historical capacity events cannot keep a recovered receipt blocked.
+This read never invokes a worker or posts inventory. Existing assigned ASN related
+read policies supply this projection; no migration or new write grant is needed.
+
 - GET, optional UUID cursor: at most 100 minimal operational tasks; Staff sees OPEN plus their own tasks, Manager sees the assigned warehouse. The next cursor is the last visible ID. No Seller/finance/stock balance/ledger projections.
 - GET staff: Manager-only minimal ID/display-name picker through IAM's public service. No email, account administration or warehouse-grant mutation.
 - POST `:taskId/assignment`: operation UUID, expected task version, live Staff ID.

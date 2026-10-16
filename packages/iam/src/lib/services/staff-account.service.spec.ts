@@ -198,6 +198,50 @@ describe('StaffAccountService', () => {
   });
 
   describe('updateProfile', () => {
+    it.each([
+      'ORCA_ADMIN',
+      'OPS_DISPATCHER',
+      'WAREHOUSE_MANAGER',
+      'WAREHOUSE_STAFF',
+      'ORCA_ACCOUNTANT',
+    ] as const)('allows %s to save its own platform avatar', async (role) => {
+      const h = harness();
+      const actor: AuthPrincipal = {
+        ...admin,
+        tenantId: null,
+        actorScope: 'PLATFORM',
+        roles: [role],
+      };
+      const avatarUrl = `platform/users/${actor.userId}/avatars/avatar.webp`;
+      h.repository.updateProfile.mockResolvedValue({
+        ...staff,
+        userId: actor.userId,
+        avatarUrl,
+        roles: [role],
+      });
+
+      await expect(
+        h.service.updateProfile(actor, 'me', { avatarUrl }),
+      ).resolves.toMatchObject({ avatarUrl });
+      expect(h.repository.updateProfile).toHaveBeenCalledWith({
+        tenantId: null,
+        actorUserId: actor.userId,
+        targetUserId: actor.userId,
+        avatarUrl,
+        updatedAt: now,
+      });
+      h.repository.updateProfile.mockClear();
+      await expect(
+        h.service.updateProfile(actor, staff.userId, { avatarUrl }),
+      ).rejects.toMatchObject({ code: 'AUTH.FORBIDDEN' });
+      await expect(
+        h.service.updateProfile(actor, 'me', {
+          avatarUrl: 'platform/users/other/avatars/avatar.webp',
+        }),
+      ).rejects.toMatchObject({ code: 'IAM.AVATAR_REFERENCE_INVALID' });
+      expect(h.repository.updateProfile).not.toHaveBeenCalled();
+    });
+
     it('updates fullName of another staff account when actor is SELLER_OWNER', async () => {
       const h = harness();
       const updatedStaff = { ...staff, fullName: 'Updated Name' };

@@ -35,7 +35,7 @@ import {
  * Purpose → central-policy role set. The approved §2 matrix has no
  * workspace-settings or TENANT-scoped reconciliation action, so the policy
  * layer owns the narrowest approved role sets (AUTH-P2-05 R1/R2). AVATAR needs
- * no role: any authenticated tenant user may request it.
+ * no role: any authenticated user may request their own avatar upload.
  */
 // `null` = closed for everyone. Not `[]`: decideRoles treats an empty list as
 // "any authenticated principal" (that is how AVATAR works).
@@ -171,7 +171,8 @@ export class UploadsController {
   @Post('avatar-url')
   @HttpCode(200)
   @ApiOperation({
-    summary: 'Create a short-lived read URL for a tenant avatar',
+    summary:
+      'Create a short-lived read URL for a tenant avatar or own platform avatar',
   })
   @ApiOkEnvelope(AvatarDownloadDto, {
     description: 'Short-lived GET URL for a private avatar object',
@@ -184,6 +185,7 @@ export class UploadsController {
   ): Promise<AvatarDownloadResult> {
     return this.uploads.createAvatarDownloadUrl({
       tenantId: actor.tenantId,
+      actorUserId: actor.userId,
       objectKey: input.objectKey,
     });
   }

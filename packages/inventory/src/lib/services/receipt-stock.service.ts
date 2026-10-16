@@ -8,6 +8,11 @@ import {
   receiptStockKey,
   type ReceiptStockInput,
 } from '../domain/receipt-stock';
+import { meetsInboundShelfLife } from '../domain/fefo-plan';
+import {
+  readReceivingBins,
+  receivingBinBlocker,
+} from './receiving-bin-capacity';
 
 /** SS-1072 owns receiving authorization; P3 owns every physical stock effect. */
 @Injectable()
@@ -32,10 +37,17 @@ export class ReceiptStockService {
       await this.role(tx, false);
       const record = await this.record(tx, asnId, recordId, context);
       const items = await this.effects(tx, record.tenantId, recordId);
+      const load = await this.load(tx, record);
       const pattern = `%${binSearch.trim().replace(/[\\%_]/g, '\\$&')}%`;
-      const bins = await tx.$queryRaw<
+      const zones = await tx.$queryRaw<
         { id: string; code: string; zoneType: string }[]
-      >`SELECT b.id,b.code,z.zone_type::text AS "zoneType" FROM bin_locations b JOIN warehouse_zones z ON z.id=b.zone_id AND z.warehouse_id=b.warehouse_id WHERE b.warehouse_id=${context.warehouseId}::uuid AND b.is_active AND z.is_active AND z.zone_type IN ('RECEIVING','QUARANTINE') AND (b.code ILIKE ${pattern} OR b.barcode=${binSearch.trim()}) ORDER BY b.code,b.id LIMIT 501`;
+      >`SELECT z.id,z.code,z.zone_type::text AS "zoneType" FROM warehouse_zones z WHERE z.warehouse_id=${context.warehouseId}::uuid AND z.is_active AND z.zone_type IN ('RECEIVING','QUARANTINE') AND EXISTS (SELECT 1 FROM bin_locations b WHERE b.warehouse_id=z.warehouse_id AND b.zone_id=z.id AND b.is_active) ORDER BY z.code,z.id`;
+      const bins = await readReceivingBins(
+        tx,
+        record.warehouseId,
+        record.tenantId,
+        Prisma.sql`AND (b.code ILIKE ${pattern} OR b.barcode=${binSearch.trim()})`,
+      );
       return {
         receivingRecordId: record.id,
         receiptId: record.orcaReceipt.id,
@@ -48,10 +60,35 @@ export class ReceiptStockService {
         canPost: this.ready(record) && items.length === 0,
         recognizedQty: items.reduce((sum, i) => sum + i.quantity, 0),
         items,
+        load,
+        zones: zones.map((zone) => ({
+          id: zone.id,
+          code: zone.code,
+          zoneType: zone.zoneType,
+        })),
         bins: bins.slice(0, 500).map((b) => ({
           id: b.id,
           code: b.code,
+          zoneId: b.zoneId,
           zoneType: b.zoneType,
+          maxWeightG: b.maxWeightG,
+          maxVolumeM3: b.maxVolumeM3,
+          availableWeightG: b.availableWeightG,
+          availableVolumeM3: b.availableVolumeM3,
+          primaryBlocker: receivingBinBlocker(
+            b,
+            load.unitWeightG,
+            new Prisma.Decimal(load.unitVolumeM3),
+            load.primaryQty,
+            load.primaryRequiresQuarantine,
+          ),
+          quarantineBlocker: receivingBinBlocker(
+            b,
+            load.unitWeightG,
+            new Prisma.Decimal(load.unitVolumeM3),
+            load.quarantineQty,
+            true,
+          ),
         })),
         moreBins: bins.length > 500,
       };
@@ -117,6 +154,15 @@ export class ReceiptStockService {
     } catch (error) {
       if (
         error instanceof ApplicationError &&
+        error.code === 'INVENTORY.BIN_CAPACITY_EXCEEDED'
+      )
+        throw receiptStockError(
+          'CAPACITY_EXCEEDED',
+          error.message,
+          error.details,
+        );
+      if (
+        error instanceof ApplicationError &&
         error.code.startsWith('INVENTORY.')
       )
         throw receiptStockError(
@@ -144,6 +190,74 @@ export class ReceiptStockService {
       throw error;
     }
   }
+  private async load(
+    tx: Prisma.TransactionClient,
+    record: Awaited<ReturnType<ReceiptStockService['record']>>,
+  ) {
+    const lot = await tx.productLot.findFirst({
+      where: { id: record.lotId, tenantId: record.tenantId },
+      select: {
+        manufacturedOn: true,
+        expiresOn: true,
+        orcaProduct: {
+          select: {
+            weightG: true,
+            lengthCm: true,
+            widthCm: true,
+            heightCm: true,
+            trackExpiry: true,
+            shelfLifeDays: true,
+            minInboundShelfLifePct: true,
+          },
+        },
+      },
+    });
+    if (!lot)
+      throw receiptStockError(
+        'NOT_FOUND',
+        'Physical SKU metadata is unavailable.',
+      );
+    const product = lot.orcaProduct;
+    let accepted = record.acceptedQty;
+    let quarantine = record.quarantinedQty;
+    if (product.trackExpiry && accepted > 0) {
+      const [day] = await tx.$queryRaw<{ localDate: string }[]>`
+        SELECT (${record.receivedAt}::timestamptz AT TIME ZONE time_zone)::date::text AS "localDate"
+        FROM warehouses WHERE id=${record.warehouseId}::uuid
+      `;
+      if (!day)
+        throw receiptStockError(
+          'NOT_FOUND',
+          'The receipt warehouse is unavailable.',
+        );
+      if (
+        !meetsInboundShelfLife({
+          expiresOn: lot.expiresOn,
+          manufacturedOn: lot.manufacturedOn,
+          shelfLifeDays: product.shelfLifeDays,
+          localDate: day.localDate,
+          minimumPct: Number(product.minInboundShelfLifePct),
+        })
+      ) {
+        quarantine += accepted;
+        accepted = 0;
+      }
+    }
+    return {
+      unitWeightG: product.weightG,
+      lengthCm: product.lengthCm.toString(),
+      widthCm: product.widthCm.toString(),
+      heightCm: product.heightCm.toString(),
+      unitVolumeM3: product.lengthCm
+        .mul(product.widthCm)
+        .mul(product.heightCm)
+        .div(1_000_000)
+        .toFixed(6),
+      primaryQty: accepted || quarantine,
+      quarantineQty: accepted > 0 ? quarantine : 0,
+      primaryRequiresQuarantine: accepted === 0 && quarantine > 0,
+    };
+  }
   private ready(record: Awaited<ReturnType<ReceiptStockService['record']>>) {
     return (
       record.countId !== null &&
@@ -169,12 +283,22 @@ export class ReceiptStockService {
       },
       include: {
         orcaReceipt: { include: { asn: { select: { status: true } } } },
+        orcaCount: { select: { receivingRound: true } },
       },
     });
     if (!record?.orcaReceipt)
       throw receiptStockError(
         'NOT_FOUND',
         'Counted receipt is outside this assigned warehouse/ASN.',
+      );
+    if (
+      record.countId &&
+      (!record.orcaCount ||
+        record.orcaCount.receivingRound !== record.orcaReceipt.receivingRound)
+    )
+      throw receiptStockError(
+        'CONFLICT',
+        'This count belongs to a previous receiving round.',
       );
     return { ...record, orcaReceipt: record.orcaReceipt };
   }

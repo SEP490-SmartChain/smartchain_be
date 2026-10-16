@@ -92,3 +92,9 @@ header `X-Api-Key` có scope `catalog:write` (xem `packages/iam/README.md`); ten
   request. SKU đã xoá mềm được tạo dòng mới (unique index một phần).
 - **Idempotent**: gửi lại cùng lô không tạo dòng thứ hai; hai lô đồng thời cùng SKU mới vẫn chỉ có
   một dòng (`INSERT ... ON CONFLICT DO NOTHING` rồi cập nhật).
+
+## Receiving date policy
+
+SKU configuration includes `manufactureRequired` (default false). Manufacture
+requirements and expiry tracking require lot tracking. The existing versioned
+configuration API owns this field. See [web receiving contract](../../docs/RECEIVING-WEB-MEDIA.md).

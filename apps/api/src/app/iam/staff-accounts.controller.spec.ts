@@ -279,6 +279,36 @@ describe('StaffAccountsController HTTP contract', () => {
     );
   });
 
+  it('allows a platform manager to update their own avatar', async () => {
+    const actor = {
+      ...admin,
+      tenantId: null,
+      actorScope: 'PLATFORM',
+      roles: ['WAREHOUSE_MANAGER'],
+    };
+    iam.authenticate.mockResolvedValue(actor);
+    const avatarUrl = `platform/users/${admin.userId}/avatars/avatar.webp`;
+    staffAccounts.updateProfile.mockResolvedValue({
+      ...staff,
+      userId: admin.userId,
+      avatarUrl,
+      roles: actor.roles,
+    });
+    const response = await fetch(`${baseUrl}/v1/iam/users/me`, {
+      method: 'PATCH',
+      headers: { ...authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ avatarUrl }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      success: true,
+      data: { userId: admin.userId, avatarUrl },
+    });
+    expect(staffAccounts.updateProfile).toHaveBeenCalledWith(actor, 'me', {
+      avatarUrl,
+    });
+  });
+
   it('rejects invalid fullName input (< 2 chars) before calling the service', async () => {
     const response = await fetch(`${baseUrl}/v1/iam/users/${staff.userId}`, {
       method: 'PATCH',

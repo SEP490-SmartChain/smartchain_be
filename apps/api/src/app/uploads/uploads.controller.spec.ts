@@ -246,6 +246,38 @@ describe('UploadsController HTTP contract', () => {
     expect(response.status).toBe(200);
     expect(uploads.createAvatarDownloadUrl).toHaveBeenCalledWith({
       tenantId: user.tenantId,
+      actorUserId: user.userId,
+      objectKey,
+    });
+  });
+
+  it('passes the authenticated platform identity to avatar signing without a seller', async () => {
+    iam.authenticate.mockResolvedValue({
+      ...user,
+      tenantId: null,
+      actorScope: 'PLATFORM',
+      roles: ['WAREHOUSE_MANAGER'],
+    });
+    const objectKey = `platform/users/${user.userId}/avatars/avatar.webp`;
+    for (const [path, body] of [
+      ['presign', requestBody],
+      ['avatar-url', { objectKey }],
+    ] as const) {
+      const response = await fetch(`${baseUrl}/v1/uploads/${path}`, {
+        method: 'POST',
+        headers: { ...authorization, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(200);
+    }
+    expect(uploads.createUploadUrl).toHaveBeenCalledWith({
+      ...requestBody,
+      tenantId: null,
+      actorUserId: user.userId,
+    });
+    expect(uploads.createAvatarDownloadUrl).toHaveBeenCalledWith({
+      tenantId: null,
+      actorUserId: user.userId,
       objectKey,
     });
   });

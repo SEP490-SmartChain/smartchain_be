@@ -67,6 +67,7 @@ export interface AsnSummary {
   cancellationReason: string | null;
   cancelledAt: Date | null;
   receiptIds: string[];
+  reinspectionRequired?: boolean;
   discrepancyIds: string[];
   createdByUserId: string;
   version: number;

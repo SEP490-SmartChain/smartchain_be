@@ -55,7 +55,7 @@ const enabled = Boolean(
       warehouseId: warehouse,
       action,
     });
-    async function fixture(product = productId) {
+    async function fixture(product: string = productId) {
       const asn = await owner.inboundShipment.create({
         data: {
           tenantId,
@@ -64,6 +64,7 @@ const enabled = Boolean(
           status: 'SUBMITTED',
           submittedAt: now,
           cartonLabelRefs: [],
+          cartonCount: 20,
           createdByUserId: seller,
         },
       });
@@ -91,6 +92,66 @@ const enabled = Boolean(
       };
       return { asn, line, receiptId: checked.receiptId, input };
     }
+    it('generates and replays a stable internal lot for untracked goods', async () => {
+      const base = await owner.product.findUniqueOrThrow({
+        where: { id: productId },
+      });
+      const untracked = await owner.product.create({
+        data: { ...base, id: randomUUID(), sku: randomUUID(), trackLot: false },
+      });
+      const f = await fixture(untracked.id);
+      const command = { ...f.input, lots: [] };
+      const first = await counts.record(f.asn.id, command, context());
+      expect(first.lots).toHaveLength(1);
+      expect(first.lots[0]?.lotCode).toBe(`RCV-${command.operationKey}`);
+      expect(first.lots[0]?.receivedQty).toBe(7);
+      expect(first.lots[0]?.lotCodeSource).toBe('RECEIVING');
+      expect(await counts.record(f.asn.id, command, context())).toEqual(first);
+      const tracked = await fixture();
+      await expect(
+        counts.record(
+          tracked.asn.id,
+          { ...tracked.input, lots: [] },
+          context(),
+        ),
+      ).rejects.toMatchObject({ code: 'INBOUND.COUNT_INVALID_LOT' });
+    });
+    it('rejects missing required manufacture without committing count evidence', async () => {
+      const base = await owner.product.findUniqueOrThrow({
+        where: { id: productId },
+      });
+      const controlled = await owner.product.create({
+        data: {
+          ...base,
+          id: randomUUID(),
+          sku: randomUUID(),
+          manufactureRequired: true,
+        },
+      });
+      const f = await fixture(controlled.id);
+      await expect(
+        counts.record(f.asn.id, f.input, context()),
+      ).rejects.toMatchObject({ code: 'INBOUND.COUNT_INVALID_LOT' });
+      expect(
+        await owner.receiptCount.count({ where: { receiptId: f.receiptId } }),
+      ).toBe(0);
+      const result = await counts.record(
+        f.asn.id,
+        {
+          ...f.input,
+          lots: [
+            {
+              ...f.input.lots[0],
+              lotCode: 'REQUIRED-MFG',
+              receivedQty: 7,
+              manufacturedOn: '2026-10-01',
+            },
+          ],
+        },
+        context(),
+      );
+      expect(result.lots[0]?.manufacturedOn).toBe('2026-10-01');
+    });
     beforeAll(async () => {
       owner = new PrismaClient({
         datasources: { db: { url: testUrl('INVENTORY_TEST_OWNER_URL') } },
@@ -456,15 +517,20 @@ const enabled = Boolean(
         context(manager, warehouseId, 'asn.read'),
       );
       expect(first(state.lines).count).toBeNull();
+      expect(state.cartonCount).toBe(20);
+      expect(first(state.lines).declaredQty).toBe(10);
       expect(Object.keys(first(state.lines)).sort()).toEqual([
         'count',
+        'declaredQty',
         'id',
         'lineNo',
+        'manufactureRequired',
         'minInboundShelfLifePct',
         'productName',
         'shelfLifeDays',
         'sku',
         'trackExpiry',
+        'trackLot',
       ]);
     });
     it('rechecks a revoked assignment before replaying a previously saved count', async () => {

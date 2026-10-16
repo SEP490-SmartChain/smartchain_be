@@ -30,6 +30,10 @@ import {
   type AllocationCandidate,
 } from '../domain/fefo-plan';
 import { InventoryClock } from '../adapters/inventory-clock';
+import {
+  readReceivingBins,
+  receivingBinBlocker,
+} from './receiving-bin-capacity';
 
 function effect(stock: InventoryStock): StockEffect {
   return {
@@ -640,6 +644,12 @@ export class PrismaInventoryFacade extends InventoryFacade {
           .mul(product.heightCm)
           .div(1_000_000),
       );
+      await this.receivingCapacity(
+        client,
+        command,
+        stock,
+        accepted || quarantine,
+      );
       const after = await client.inventoryStock.update({
         where: { id: stock.id },
         data: {
@@ -682,6 +692,7 @@ export class PrismaInventoryFacade extends InventoryFacade {
             .mul(product.heightCm)
             .div(1_000_000),
         );
+        await this.receivingCapacity(client, command, quarantined, quarantine);
         const updated = await client.inventoryStock.update({
           where: { id: quarantined.id },
           data: {
@@ -1207,6 +1218,63 @@ export class PrismaInventoryFacade extends InventoryFacade {
     lotId: string,
   ): Promise<void> {
     await tx.$queryRaw`SELECT l.id FROM product_lots l JOIN products p ON p.id=l.product_id AND p.tenant_id=l.tenant_id WHERE l.id=${lotId}::uuid AND l.tenant_id=${tenantId}::uuid FOR SHARE OF l,p`;
+  }
+
+  private async receivingCapacity(
+    tx: Prisma.TransactionClient,
+    command: ReceiveStockCommand,
+    stock: InventoryStock,
+    quantity: number,
+  ): Promise<void> {
+    if (
+      !stock.binId ||
+      stock.unitWeightG === null ||
+      stock.unitVolumeM3 === null
+    )
+      throw inventoryError(
+        'INVALID_RECEIPT',
+        'Physical unit measurements are required.',
+      );
+    // receive() already holds this bin and the lot/product metadata locks.
+    const [bin] = await readReceivingBins(
+      tx,
+      command.warehouseId,
+      command.tenantId,
+      Prisma.sql`AND b.id=${stock.binId}::uuid`,
+    );
+    if (!bin)
+      throw inventoryError(
+        'INVALID_BIN',
+        'The receiving bin is no longer available.',
+      );
+    const blocker = receivingBinBlocker(
+      bin,
+      stock.unitWeightG,
+      stock.unitVolumeM3,
+      quantity,
+      stock.stockState === 'QUARANTINE',
+    );
+    if (blocker === 'WEIGHT' || blocker === 'VOLUME')
+      throw inventoryError(
+        'BIN_CAPACITY_EXCEEDED',
+        'The selected receiving bin has insufficient weight or volume capacity.',
+        {
+          binId: bin.id,
+          binCode: bin.code,
+          reason: blocker,
+          requiredWeightG: new Prisma.Decimal(stock.unitWeightG)
+            .mul(quantity)
+            .toFixed(0),
+          requiredVolumeM3: stock.unitVolumeM3.mul(quantity).toFixed(6),
+          availableWeightG: bin.availableWeightG,
+          availableVolumeM3: bin.availableVolumeM3,
+        },
+      );
+    if (blocker)
+      throw inventoryError(
+        'INVALID_BIN',
+        'The selected bin is not compatible with this receipt.',
+      );
   }
 
   protected async lockBins(

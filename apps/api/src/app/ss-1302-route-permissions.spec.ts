@@ -38,6 +38,7 @@ import { BinRelocationController } from './inbound/bin-relocation.controller';
 import { PutawayController } from './inbound/putaway.controller';
 import { PutawayBinOverrideController } from './inbound/putaway-bin-override.controller';
 import { ReceiptDiscrepancyController } from './inbound/receipt-discrepancy.controller';
+import { ReceiptSessionEvidenceController } from './inbound/receipt-session-evidence.controller';
 import { ReceiptEvidenceController } from './inbound/receipt-evidence.controller';
 import { ReceiptInspectionController } from './inbound/receipt-inspection.controller';
 import { ReceiptReviewController } from './inbound/receipt-review.controller';
@@ -131,6 +132,7 @@ const AUDIT: readonly ControllerAudit[] = [
     controller: CommercialController,
     methods: {
       serviceStatus: CONTRACT_WRITERS,
+      mockPayment: OWNER,
       finalizeClosure: CONTRACT_WRITERS,
       plansList: FINANCIAL,
       preview: FINANCIAL,
@@ -240,7 +242,7 @@ const AUDIT: readonly ControllerAudit[] = [
       create: OWNER,
       list: OWNER,
       changeStatus: OWNER,
-      updateProfile: SELLERS,
+      updateProfile: 'authenticated',
       acceptInvitation: 'public',
     },
   },
@@ -284,6 +286,16 @@ const AUDIT: readonly ControllerAudit[] = [
     },
   },
   {
+    controller: ReceiptSessionEvidenceController,
+    methods: {
+      list: RECEIVERS,
+      presign: STAFF,
+      confirm: STAFF,
+      delete: STAFF,
+      download: RECEIVERS,
+    },
+  },
+  {
     controller: ReceiptInspectionController,
     methods: { get: RECEIVERS, propose: STAFF },
   },
@@ -299,6 +311,7 @@ const AUDIT: readonly ControllerAudit[] = [
     // UC-42/43: assigned Manager plans/assigns; assigned Staff confirms scans.
     controller: PutawayController,
     methods: {
+      waiting: RECEIVERS,
       list: RECEIVERS,
       staffOptions: MANAGER,
       assign: RECEIVERS,

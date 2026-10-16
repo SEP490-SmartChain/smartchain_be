@@ -223,3 +223,12 @@ export class ContractViewDto {
   @ApiPropertyOptional({ nullable: true }) acceptedAt!: string | null;
   @ApiPropertyOptional({ nullable: true }) confirmedAt!: string | null;
 }
+
+export class MockOnboardingPaymentDto {
+  @ApiProperty({
+    description:
+      'The signed current contract; amounts are resolved by the server.',
+  })
+  @IsUUID()
+  contractId!: string;
+}

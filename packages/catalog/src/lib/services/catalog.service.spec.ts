@@ -223,6 +223,7 @@ describe('Sprint 3 seller SKU management', () => {
     plainToInstance(ConfigureProductDto, {
       trackLot: true,
       trackExpiry: true,
+      manufactureRequired: false,
       shelfLifeDays: 90,
       minInboundShelfLifePct: 50,
       minOutboundDays: 7,
@@ -247,6 +248,7 @@ describe('Sprint 3 seller SKU management', () => {
         sku: row.sku,
         trackLot: true,
         trackExpiry: false,
+        manufactureRequired: false,
         shelfLifeDays: null,
         minInboundShelfLifePct: 50,
         minOutboundDays: 30,
@@ -311,6 +313,7 @@ describe('Sprint 3 seller SKU management', () => {
       expect.objectContaining({
         trackLot: true,
         trackExpiry: false,
+        manufactureRequired: false,
         nearExpiryDays: 30,
       }),
     );
@@ -372,6 +375,7 @@ describe('Sprint 3 seller SKU management', () => {
       {
         trackLot: true,
         trackExpiry: true,
+        manufactureRequired: false,
         shelfLifeDays: 90,
         minInboundShelfLifePct: 50,
         minOutboundDays: 7,
@@ -413,6 +417,7 @@ describe('Sprint 3 seller SKU management', () => {
     const dto = plainToInstance(ConfigureProductDto, {
       trackLot: true,
       trackExpiry: true,
+      manufactureRequired: false,
       shelfLifeDays: 90,
       minInboundShelfLifePct: 50,
       minOutboundDays: 7,

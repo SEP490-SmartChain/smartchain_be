@@ -28,6 +28,7 @@ const ORCA_RESOURCES = [
   'claim',
   'contract',
   'finance',
+  'demo_payment',
   'payout_review',
   'statement_review',
   'tariff',

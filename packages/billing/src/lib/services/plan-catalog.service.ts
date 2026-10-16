@@ -21,6 +21,7 @@ import type {
   CreatePlanVersionDto,
   PublishAgreementDto,
 } from '../dto/commercial.dto';
+import { mockPaymentsEnabled } from './mock-onboarding-payment.service';
 import { SignNowPort } from '../ports/signnow.port';
 import { ORCA_REFERENCE_16_SHA256 } from '../adapters/orca-template-layout';
 
@@ -84,9 +85,11 @@ export class PlanCatalogService {
     return this.artifacts.download(agreement.originalPdfKey);
   }
 
-  async list(
-    actor: AuthPrincipal,
-  ): Promise<{ plans: PlanView[]; signingConfigured: boolean }> {
+  async list(actor: AuthPrincipal): Promise<{
+    plans: PlanView[];
+    signingConfigured: boolean;
+    mockPaymentsEnabled: boolean;
+  }> {
     const now = new Date();
     const plans = await this.prisma.withOrcaActor(
       orcaDatabaseContext(actor, 'tariff.read'),
@@ -141,7 +144,11 @@ export class PlanCatalogService {
           }));
       },
     );
-    return { plans, signingConfigured: this.signNow.isConfigured() };
+    return {
+      plans,
+      signingConfigured: this.signNow.isConfigured(),
+      mockPaymentsEnabled: mockPaymentsEnabled(this.config),
+    };
   }
 
   async createVersion(

@@ -108,7 +108,11 @@ export class ReceiptDiscrepancyService {
     return this.db.withOrcaContext(context, async (tx) => {
       const receipt = await this.receipt(tx, asnId, context);
       const items = await tx.inboundDiscrepancy.findMany({
-        where: { receiptId: receipt.id, sourceRef: { not: null } },
+        where: {
+          receiptId: receipt.id,
+          receivingRound: receipt.receivingRound,
+          sourceRef: { not: null },
+        },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       });
       return {
@@ -143,6 +147,11 @@ export class ReceiptDiscrepancyService {
           },
         });
         if (prior) {
+          if (prior.receivingRound !== receipt.receivingRound)
+            throw discrepancyError(
+              'CONFLICT',
+              'This report belongs to a previous receiving round.',
+            );
           if (
             prior.receiptId !== receipt.id ||
             prior.payloadHash !== normalized.hash ||
@@ -252,6 +261,7 @@ export class ReceiptDiscrepancyService {
             payloadHash: normalized.hash,
             reportedByPlatformUserId: actor,
             receiptVersion: receipt.version + 1,
+            receivingRound: receipt.receivingRound,
             status: 'OPEN',
             createdAt: now,
           },
@@ -292,7 +302,12 @@ export class ReceiptDiscrepancyService {
         'NOT_FOUND',
         'An arrived receipt was not found in this warehouse.',
       );
-    return receipt;
+    return {
+      ...receipt,
+      counts: receipt.counts.filter(
+        (count) => count.receivingRound === receipt.receivingRound,
+      ),
+    };
   }
   private scope(
     context: OrcaRlsContext,

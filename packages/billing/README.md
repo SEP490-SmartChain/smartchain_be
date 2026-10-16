@@ -100,3 +100,29 @@ The rev2 draft reviewed on 2026-10-13 has 30 signNow pages: the 29-page master p
 Expanded billing suites can need 2048 MB for TypeScript/Jest in a serial worker. An OOM is not a passing test and does not justify reducing assertions or skipping suites.
 
 New signing intents pin `pdfTextSnapshot: true` inside the hashed snapshot. The adapter writes the same frozen values as sender text elements so collapsed pre-sign downloads contain the commercial data; verification requires those rendered values to match the locked recipient fields before invitation, reconciliation and acceptance. Legacy intents without the flag retain their previous verification contract. A successful PUT replay returns without appending duplicate elements; conflicting or partial rendered data stops for reconciliation. Never turn a draft into a real agreement by merely removing its test label.
+
+## Demo onboarding payment (15 October 2026)
+
+User-requested demo exception to UC-08/BR-59: `POST /api/v1/commercial/mock-payments`
+accepts `{ contractId }` from the current Seller Owner. It requires
+`COMMERCIAL_MOCK_PAYMENTS_ENABLED=true` and is available in development, staging and
+production. `GET plans` exposes `mockPaymentsEnabled` for the UI. The switch defaults
+to true in every environment; set it to false to hide and disable the mock action.
+
+Deploy migration `20261015120000_demo_onboarding_payment` before deploying the API
+with the switch on (the default).
+It adds the narrow `demo_payment.create` Owner action and preserves existing finance
+grants. The authenticated actor remains the Owner through RLS. Only a signed, effective
+current contract with an issued initial invoice is eligible. Missing invoice preparation
+returns a refresh/retry instruction; suspended/closed accounts cannot be reopened.
+
+The seller lock serializes clicks. Amounts come from outstanding initial fee/deposit
+obligations, with a single deterministic receipt reference per contract. Receipt
+(`MOCK`/`SANDBOX`), allocations, separate operating/deposit ledger entries, activation
+and audit outbox event commit together. Failure rolls them all back. Retrying a funded
+contract creates no additional receipt or ledger entry. No bank evidence or transfer is
+claimed. This path still satisfies the initial obligations and activates the seller,
+so use it only when that demo activation is intended for the account.
+
+Coverage: `mock-onboarding-payment.service.spec.ts`, commercial HTTP tests, and
+`packages/db/prisma/tests/demo-onboarding-payment.sql` in the disposable PostgreSQL harness.

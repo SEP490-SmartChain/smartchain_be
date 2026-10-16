@@ -6,8 +6,14 @@ export interface ReceiptStockInput {
   readonly quarantineBinId?: string;
 }
 export function receiptStockError(
-  kind: 'INVALID' | 'NOT_FOUND' | 'FORBIDDEN' | 'CONFLICT',
+  kind:
+    | 'INVALID'
+    | 'NOT_FOUND'
+    | 'FORBIDDEN'
+    | 'CONFLICT'
+    | 'CAPACITY_EXCEEDED',
   message: string,
+  details?: unknown,
 ) {
   return new ApplicationError({
     category:
@@ -20,14 +26,17 @@ export function receiptStockError(
             : 'CONFLICT',
     code: `INBOUND.STOCK_${kind}`,
     message,
+    details,
     messageKey:
       kind === 'INVALID'
         ? 'inbound.stockInvalid'
-        : kind === 'CONFLICT'
-          ? 'inbound.stockConflict'
-          : kind === 'FORBIDDEN'
-            ? 'common.forbidden'
-            : 'common.notFound',
+        : kind === 'CAPACITY_EXCEEDED'
+          ? 'inbound.stockCapacityExceeded'
+          : kind === 'CONFLICT'
+            ? 'inbound.stockConflict'
+            : kind === 'FORBIDDEN'
+              ? 'common.forbidden'
+              : 'common.notFound',
   });
 }
 export function receiptStockKey(

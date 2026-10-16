@@ -236,6 +236,7 @@ export class PrismaProductRepository extends ProductRepository {
             declaredCostVnd: input.declaredCostVnd,
             trackLot: input.trackLot,
             trackExpiry: input.trackExpiry,
+            manufactureRequired: input.manufactureRequired ?? false,
             shelfLifeDays: input.shelfLifeDays,
             minInboundShelfLifePct: input.minInboundShelfLifePct,
             minOutboundDays: input.minOutboundDays,
@@ -262,6 +263,7 @@ export class PrismaProductRepository extends ProductRepository {
         existing.isActive === (input.isActive ?? true) &&
         existing.trackLot === input.trackLot &&
         existing.trackExpiry === input.trackExpiry &&
+        existing.manufactureRequired === (input.manufactureRequired ?? false) &&
         existing.shelfLifeDays === input.shelfLifeDays &&
         existing.minInboundShelfLifePct.equals(input.minInboundShelfLifePct) &&
         existing.minOutboundDays === input.minOutboundDays &&
@@ -457,6 +459,7 @@ export class PrismaProductRepository extends ProductRepository {
       isActive: record.isActive,
       trackLot: record.trackLot,
       trackExpiry: record.trackExpiry,
+      manufactureRequired: record.manufactureRequired,
       shelfLifeDays: record.shelfLifeDays,
       minInboundShelfLifePct: record.minInboundShelfLifePct?.toString(),
       minOutboundDays: record.minOutboundDays,

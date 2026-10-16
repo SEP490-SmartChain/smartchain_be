@@ -25,6 +25,8 @@ These commands never post stock or invoke receiving/QC/putaway effects.
 `AsnArrivalService` opens the UC-37 receipt. `ReceiptCountService` implements
 UC-38 actual quantities and physical lot dates, including explicit zero counts,
 durable replay, live warehouse Staff scope and BR-05/06 quarantine eligibility.
+The scoped receipt read exposes seller-declared units and carton count to Staff
+and Manager for comparison; actual quantities still require an independent saved count.
 It does not approve QC or post stock. See [arrival](../../docs/SS-1071-ASN-ARRIVAL.md)
 and [physical count contract](../../docs/SS-1071-RECEIVING-COUNTS.md).
 

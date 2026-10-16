@@ -20,6 +20,58 @@ const object: EvidenceObject = {
 };
 
 describe('Inbound image evidence', () => {
+  it('accepts checksum-bound MP4 and WebM containers and rejects mislabeled images', () => {
+    const mp4 = Buffer.from(
+      '000000186674797069736f6d0000020069736f6d6d703432',
+      'hex',
+    );
+    const webm = Buffer.concat([
+      Buffer.from([0x1a, 0x45, 0xdf, 0xa3]),
+      Buffer.from('synthetic-webm-container'),
+    ]);
+    for (const [contentType, bytes] of [
+      ['video/mp4', mp4],
+      ['video/webm', webm],
+    ] as const) {
+      const media = {
+        ...object,
+        contentType,
+        fileSizeBytes: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      };
+      expect(() => verifyEvidenceBytes(media, bytes)).not.toThrow();
+      expect(() =>
+        verifyEvidenceBytes(
+          { ...media, fileSizeBytes: png.length, sha256: object.sha256 },
+          png,
+        ),
+      ).toThrow();
+      expect(() =>
+        validateEvidenceObject({ ...media, fileSizeBytes: 50 * 1024 * 1024 }),
+      ).not.toThrow();
+      expect(() =>
+        validateEvidenceObject({
+          ...media,
+          fileSizeBytes: 50 * 1024 * 1024 + 1,
+        }),
+      ).toThrow();
+    }
+    const avif = Buffer.from(
+      '000000186674797061766966000000006176696661766966',
+      'hex',
+    );
+    expect(() =>
+      verifyEvidenceBytes(
+        {
+          ...object,
+          contentType: 'video/mp4',
+          fileSizeBytes: avif.length,
+          sha256: createHash('sha256').update(avif).digest('hex'),
+        },
+        avif,
+      ),
+    ).toThrow();
+  });
   it('accepts the exact bytes of a PNG photo', () => {
     expect(() => verifyEvidenceBytes(object, png)).not.toThrow();
   });

@@ -12,6 +12,7 @@ export interface Product {
   readonly isActive: boolean;
   readonly trackLot?: boolean;
   readonly trackExpiry?: boolean;
+  readonly manufactureRequired?: boolean;
   readonly shelfLifeDays?: number | null;
   readonly minInboundShelfLifePct?: string;
   readonly minOutboundDays?: number;
@@ -119,6 +120,7 @@ export type ProductSyncChanges = Partial<Omit<ProductSyncItem, 'sku'>>;
 export interface ProductLotConfiguration {
   readonly trackLot: boolean;
   readonly trackExpiry: boolean;
+  readonly manufactureRequired?: boolean;
   readonly shelfLifeDays: number | null;
   readonly minInboundShelfLifePct: number;
   readonly minOutboundDays: number;

@@ -12,6 +12,9 @@ export class ServiceStateDto {
   @ApiProperty() serviceStatus!: string;
   @ApiProperty() serviceVersion!: number;
 }
+export class MockPaymentResponseDto extends ServiceStateDto {
+  @ApiProperty({ format: 'uuid' }) contractId!: string;
+}
 export class ClosureStateDto {
   @ApiProperty() contractId!: string;
   @ApiProperty() status!: string;
@@ -70,6 +73,7 @@ export class PlanViewDto extends EffectivePlanDto {
 export class PlanCatalogDto {
   @ApiProperty({ type: [PlanViewDto] }) plans!: PlanViewDto[];
   @ApiProperty() signingConfigured!: boolean;
+  @ApiProperty() mockPaymentsEnabled!: boolean;
 }
 export class SigningStateDto extends CommercialIdDto {
   @ApiProperty() contractId!: string;

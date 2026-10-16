@@ -18,7 +18,16 @@ import { AsnRepository } from '../domain/asn.types';
 
 const asnInclude = {
   orcaInboundReceipts: {
-    select: { id: true, discrepancies: { select: { id: true } } },
+    select: {
+      id: true,
+      receivingRound: true,
+      reviews: {
+        orderBy: { receiptVersion: 'desc' as const },
+        take: 1,
+        select: { decision: true },
+      },
+      discrepancies: { select: { id: true, receivingRound: true } },
+    },
   },
   orcaInboundLineInboundShipmentId: {
     orderBy: { lineNo: 'asc' as const },
@@ -26,6 +35,9 @@ const asnInclude = {
       orcaProduct: { select: { sku: true, name: true } },
       orcaReceivingRecordInboundLineId: {
         select: {
+          receiptId: true,
+          countId: true,
+          orcaCount: { select: { receivingRound: true } },
           receivedQty: true,
           acceptedQty: true,
           quarantinedQty: true,
@@ -168,7 +180,9 @@ export class PrismaAsnRepository extends AsnRepository {
         take: filter.limit + 1,
       });
       const hasNext = rows.length > filter.limit;
-      const items = rows.slice(0, filter.limit).map(mapAsn);
+      const items = rows
+        .slice(0, filter.limit)
+        .map((row) => mapAsn(row, context.actorScope === 'PLATFORM'));
       return {
         items,
         pagination: {
@@ -189,7 +203,7 @@ export class PrismaAsnRepository extends AsnRepository {
         where: { id, ...this.scope(context) },
         include: asnInclude,
       });
-      return row ? mapAsn(row) : null;
+      return row ? mapAsn(row, context.actorScope === 'PLATFORM') : null;
     });
   }
 
@@ -541,7 +555,7 @@ export class PrismaAsnRepository extends AsnRepository {
   }
 }
 
-function mapAsn(row: AsnRow): AsnSummary {
+function mapAsn(row: AsnRow, includeWarehouseState = false): AsnSummary {
   return {
     id: row.id,
     tenantId: row.tenantId,
@@ -561,38 +575,51 @@ function mapAsn(row: AsnRow): AsnSummary {
         )
       : [],
     receiptIds: row.orcaInboundReceipts.map((receipt) => receipt.id),
+    ...(includeWarehouseState
+      ? {
+          reinspectionRequired:
+            ['RECEIVING', 'DISCREPANCY'].includes(row.status) &&
+            row.orcaInboundReceipts.some(
+              (receipt) => receipt.reviews[0]?.decision === 'RETURN',
+            ),
+        }
+      : {}),
     discrepancyIds: row.orcaInboundReceipts.flatMap((receipt) =>
-      receipt.discrepancies.map((discrepancy) => discrepancy.id),
+      receipt.discrepancies
+        .filter(
+          (discrepancy) =>
+            discrepancy.receivingRound === receipt.receivingRound,
+        )
+        .map((discrepancy) => discrepancy.id),
     ),
     createdByUserId: row.createdByUserId,
     version: row.version,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
-    lines: row.orcaInboundLineInboundShipmentId.map((line) => ({
-      id: line.id,
-      lineNo: line.lineNo,
-      productId: line.productId,
-      sku: line.orcaProduct.sku,
-      productName: line.orcaProduct.name,
-      declaredQty: line.declaredQty,
-      declaredLotCode: line.declaredLotCode,
-      declaredExpiryOn: line.declaredExpiryOn,
-      receivedQty: line.orcaReceivingRecordInboundLineId.reduce(
-        (sum, r) => sum + r.receivedQty,
-        0,
-      ),
-      acceptedQty: line.orcaReceivingRecordInboundLineId.reduce(
-        (sum, r) => sum + r.acceptedQty,
-        0,
-      ),
-      quarantinedQty: line.orcaReceivingRecordInboundLineId.reduce(
-        (sum, r) => sum + r.quarantinedQty,
-        0,
-      ),
-      rejectedQty: line.orcaReceivingRecordInboundLineId.reduce(
-        (sum, r) => sum + r.rejectedQty,
-        0,
-      ),
-    })),
+    lines: row.orcaInboundLineInboundShipmentId.map((line) => {
+      const records = line.orcaReceivingRecordInboundLineId.filter(
+        (record) =>
+          record.countId === null ||
+          (record.orcaCount !== null &&
+            record.orcaCount.receivingRound ===
+              row.orcaInboundReceipts.find(
+                (receipt) => receipt.id === record.receiptId,
+              )?.receivingRound),
+      );
+      return {
+        id: line.id,
+        lineNo: line.lineNo,
+        productId: line.productId,
+        sku: line.orcaProduct.sku,
+        productName: line.orcaProduct.name,
+        declaredQty: line.declaredQty,
+        declaredLotCode: line.declaredLotCode,
+        declaredExpiryOn: line.declaredExpiryOn,
+        receivedQty: records.reduce((sum, r) => sum + r.receivedQty, 0),
+        acceptedQty: records.reduce((sum, r) => sum + r.acceptedQty, 0),
+        quarantinedQty: records.reduce((sum, r) => sum + r.quarantinedQty, 0),
+        rejectedQty: records.reduce((sum, r) => sum + r.rejectedQty, 0),
+      };
+    }),
   };
 }

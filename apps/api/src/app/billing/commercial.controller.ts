@@ -21,6 +21,8 @@ import {
   CreatePlanVersionDto,
   PublishAgreementDto,
   StartSigningDto,
+  MockOnboardingPaymentService,
+  MockOnboardingPaymentDto,
   PlanCatalogService,
   SellerContractService,
   OnboardingInvoiceService,
@@ -46,6 +48,7 @@ import {
   SellerResourcesDto,
   QuotasResponseDto,
   ServiceStateDto,
+  MockPaymentResponseDto,
   ClosureStateDto,
   PlanChangeStateDto,
   CommercialIdDto,
@@ -83,6 +86,7 @@ class PublishedAgreementDto {
 @Controller('v1/commercial')
 export class CommercialController {
   constructor(
+    private readonly mockPayments: MockOnboardingPaymentService,
     private readonly plans: PlanCatalogService,
     private readonly contracts: SellerContractService,
     private readonly invoices: OnboardingInvoiceService,
@@ -325,6 +329,21 @@ export class CommercialController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.contracts.evidence(actor, id, 'history');
+  }
+
+  @Post('mock-payments')
+  @HttpCode(200)
+  @RequireOrcaAction('demo_payment.create')
+  @ApiOperation({
+    summary:
+      'Development/test only: Owner simulates initial funding and activation for the signed current contract. Idempotent per contract; no real bank payment.',
+  })
+  @ApiOkEnvelope(MockPaymentResponseDto)
+  mockPayment(
+    @CurrentUser() actor: AuthPrincipal,
+    @Body() body: MockOnboardingPaymentDto,
+  ) {
+    return this.mockPayments.pay(actor, body.contractId);
   }
 
   @Get('invoices')

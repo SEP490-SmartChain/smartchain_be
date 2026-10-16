@@ -39,6 +39,7 @@ export const environmentSchema = Joi.object({
   SIGNNOW_API_BASE_URL: Joi.string()
     .valid('https://api.signnow.com', 'https://api-eval.signnow.com')
     .default('https://api-eval.signnow.com'),
+  COMMERCIAL_MOCK_PAYMENTS_ENABLED: Joi.boolean().default(true),
   SIGNNOW_ACCESS_TOKEN: Joi.string().allow('').optional(),
   SIGNNOW_TEMPLATE_ID: Joi.string()
     .pattern(/^[a-f0-9]{40}$/i)

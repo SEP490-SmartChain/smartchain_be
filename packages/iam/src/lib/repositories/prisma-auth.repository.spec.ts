@@ -32,6 +32,8 @@ function platformUserFixture(
     id: randomUUID(),
     email: 'platform@example.test',
     fullName: 'Platform Admin',
+    phone: '0901234567',
+    avatarUrl: 'platform/users/platform-user/avatars/avatar.webp',
     status,
     roleGrants,
     warehouseAssignments: [],
@@ -150,6 +152,10 @@ describe('PrismaAuthRepository', () => {
       expect(profile.permissions).toEqual(['role.assign']);
       expect(profile.tenantId).toBeNull();
       expect(profile.actorScope).toBe('PLATFORM');
+      expect(profile.phone).toBe('0901234567');
+      expect(profile.avatarUrl).toBe(
+        'platform/users/platform-user/avatars/avatar.webp',
+      );
       expect(tx.refreshToken.create).toHaveBeenCalledTimes(1);
       expect(tx.refreshToken.create).toHaveBeenCalledWith({
         data: expect.objectContaining({

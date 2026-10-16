@@ -121,7 +121,7 @@ export class UserOutboxConsumerService
         WITH pending_candidates AS (
           SELECT id
           FROM outbox_events
-          WHERE ((aggregate_type = 'user' AND type IN ('user.staff_invited', 'user.account_locked', 'user.account_unlocked', 'user.profile_updated')) OR (aggregate_type = 'platform_user' AND type = 'platform_user.warehouses_assigned' AND owner_scope = 'PLATFORM' AND tenant_id IS NULL) OR (aggregate_type = 'tariff' AND type = 'tariff.audit' AND owner_scope = 'PLATFORM' AND tenant_id IS NULL))
+          WHERE ((aggregate_type = 'user' AND type IN ('user.staff_invited', 'user.account_locked', 'user.account_unlocked', 'user.profile_updated')) OR (aggregate_type = 'platform_user' AND type IN ('platform_user.warehouses_assigned', 'platform_user.profile_updated') AND owner_scope = 'PLATFORM' AND tenant_id IS NULL) OR (aggregate_type = 'tariff' AND type = 'tariff.audit' AND owner_scope = 'PLATFORM' AND tenant_id IS NULL))
             AND status = 'PENDING'
             AND available_at <= NOW()
           ORDER BY created_at ASC
@@ -249,11 +249,19 @@ export class UserOutboxConsumerService
             },
             outboxEventId: event.id,
           });
-        } else if (event.tenantId === null) {
+        } else if (
+          event.tenantId === null &&
+          event.type !== 'platform_user.profile_updated'
+        ) {
           throw new InvalidUserOutboxEventError(
             'Tenant event requires a seller owner',
           );
         } else if (event.type === 'user.staff_invited') {
+          if (event.tenantId === null) {
+            throw new InvalidUserOutboxEventError(
+              'Tenant invitation requires a seller owner',
+            );
+          }
           // Enqueue email job — payload contains IDs only, no secrets (see convention §4.2)
           await this.invitationQueue.enqueue({
             version: 1,
@@ -295,9 +303,17 @@ export class UserOutboxConsumerService
             },
             outboxEventId: event.id,
           });
-        } else if (event.type === 'user.profile_updated') {
+        } else if (
+          event.type === 'user.profile_updated' ||
+          event.type === 'platform_user.profile_updated'
+        ) {
           const profile = payload as unknown as UserProfileUpdatedEventV1;
           if (
+            (event.type === 'platform_user.profile_updated' &&
+              (event.tenantId !== null ||
+                event.aggregateType !== 'platform_user' ||
+                profile.targetUserId !== event.aggregateId ||
+                profile.actorUserId !== profile.targetUserId)) ||
             profile.version !== USER_PROFILE_UPDATED_EVENT_VERSION ||
             typeof profile.actorUserId !== 'string' ||
             typeof profile.targetUserId !== 'string' ||
@@ -313,7 +329,13 @@ export class UserOutboxConsumerService
           await this.auditLog.record({
             tenantId: event.tenantId,
             userId: profile.actorUserId,
-            entityType: 'user',
+            ...(event.type === 'platform_user.profile_updated'
+              ? { ownerScope: 'PLATFORM' as const }
+              : {}),
+            entityType:
+              event.type === 'platform_user.profile_updated'
+                ? 'platform_user'
+                : 'user',
             entityId: profile.targetUserId,
             action: 'IAM_STAFF_PROFILE_UPDATED',
             before: {

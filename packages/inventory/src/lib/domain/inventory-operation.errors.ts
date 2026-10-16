@@ -3,6 +3,7 @@ import { ApplicationError } from '@orca/shared';
 export function inventoryError(
   reason: string,
   message: string,
+  details?: Readonly<Record<string, unknown>>,
 ): ApplicationError {
   return new ApplicationError({
     category:
@@ -15,6 +16,7 @@ export function inventoryError(
             : 'CONFLICT',
     code: `INVENTORY.${reason}`,
     message,
+    details,
     retryable: reason === 'CONTENTION',
   });
 }

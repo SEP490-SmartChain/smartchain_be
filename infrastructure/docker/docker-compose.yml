@@ -52,7 +52,7 @@ services:
     environment:
       MINIO_ROOT_USER: ${S3_ACCESS_KEY:-orca}
       MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-orca123}
-      MINIO_API_CORS_ALLOW_ORIGIN: ${AUTH_WEB_ORIGIN:-http://localhost:2324}
+      MINIO_API_CORS_ALLOW_ORIGIN: '${AUTH_WEB_ORIGIN:-http://localhost:2324},http://localhost:2324,http://127.0.0.1:2324'
     ports: ['9000:9000', '9001:9001']
     volumes: ['minio_data:/data']
     healthcheck:
@@ -104,6 +104,12 @@ services:
       S3_ENDPOINT: http://minio:9000
       S3_PRESIGN_ENDPOINT: http://localhost:9000
       SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_FROM: no-reply@orca.local
+      SMTP_USER: ''
+      SMTP_PASSWORD: ''
+      SMTP_SECURE: 'false'
+      SMTP_REQUIRE_TLS: 'false'
       MOCK_3PL_BASE_URL: http://mock3pl:3100
     ports: ['3000:3000']
     depends_on:
@@ -111,6 +117,7 @@ services:
       redis: { condition: service_healthy }
       mongo: { condition: service_healthy }
       minio-init: { condition: service_completed_successfully }
+      mailpit: { condition: service_started }
 
   worker:
     profiles: [app, all]
@@ -127,12 +134,20 @@ services:
       REDIS_URL: redis://redis:6379
       MONGO_URL: mongodb://mongo:27017/orca_logs
       S3_ENDPOINT: http://minio:9000
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_FROM: no-reply@orca.local
+      SMTP_USER: ''
+      SMTP_PASSWORD: ''
+      SMTP_SECURE: 'false'
+      SMTP_REQUIRE_TLS: 'false'
       MOCK_3PL_BASE_URL: http://mock3pl:3100
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
       mongo: { condition: service_healthy }
       minio-init: { condition: service_completed_successfully }
+      mailpit: { condition: service_started }
 
   n8n:
     profiles: [demo, all]

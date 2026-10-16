@@ -3,6 +3,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   GetObjectCommand,
   HeadObjectCommand,
+  DeleteObjectCommand,
   PutObjectCommand,
   type S3Client,
 } from '@aws-sdk/client-s3';
@@ -74,7 +75,7 @@ export class S3EvidenceStorage extends EvidenceStorage {
 
   override async verify(input: EvidenceObject): Promise<void> {
     validateEvidenceObject(input);
-    const abortSignal = AbortSignal.timeout(10_000);
+    const abortSignal = AbortSignal.timeout(60_000);
     try {
       const object = { Bucket: this.config.bucket, Key: input.objectKey };
       const head = await this.client.send(new HeadObjectCommand(object), {
@@ -125,6 +126,17 @@ export class S3EvidenceStorage extends EvidenceStorage {
         downloadUrl,
         expiresInSeconds: Math.min(300, this.config.expiresInSeconds),
       };
+    } catch (cause) {
+      throw uploadStorageUnavailable(cause);
+    }
+  }
+
+  override async deleteObject(objectKey: string): Promise<void> {
+    try {
+      await this.client.send(
+        new DeleteObjectCommand({ Bucket: this.config.bucket, Key: objectKey }),
+        { abortSignal: AbortSignal.timeout(30_000) },
+      );
     } catch (cause) {
       throw uploadStorageUnavailable(cause);
     }

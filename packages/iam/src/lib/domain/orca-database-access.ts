@@ -27,6 +27,8 @@ const DATABASE_ACTION_GRANTS: Readonly<
   'tariff.create': { roles: ['ORCA_ADMIN'] },
   'tariff.update': { roles: ['ORCA_ADMIN'] },
   'finance.read': { roles: ['SELLER_OWNER', 'ORCA_ADMIN', 'ORCA_ACCOUNTANT'] },
+  // Explicit demo-only use case; the service also enforces environment and contract state.
+  'demo_payment.create': { roles: ['SELLER_OWNER'] },
   'finance.create': { roles: ['ORCA_ACCOUNTANT'] },
   'finance.update': { roles: ['ORCA_ACCOUNTANT'] },
   // UC-66/67: Owner intake; seller screen read is scoped and field-projected.

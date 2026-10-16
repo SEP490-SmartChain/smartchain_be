@@ -81,6 +81,13 @@ export class ReceiptInspectionService {
         await tx.$queryRaw`SELECT id FROM inbound_receipts WHERE inbound_shipment_id=${asnId}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
         await tx.$queryRaw`SELECT id FROM receiving_records WHERE id=${recordId}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
         const record = await this.record(tx, asnId, recordId, context);
+        if (
+          record.orcaCount?.receivingRound !== record.orcaReceipt.receivingRound
+        )
+          throw inspectionError(
+            'CONFLICT',
+            'This inspection belongs to a previous receiving round. Recount the goods first.',
+          );
         const prior = await tx.receiptInspection.findFirst({
           where: {
             tenantId: record.tenantId,
@@ -129,6 +136,7 @@ export class ReceiptInspectionService {
             expiresOn: record.orcaLot.expiresOn?.toISOString().slice(0, 10),
           },
           {
+            manufactureRequired: product.manufactureRequired,
             trackExpiry: product.trackExpiry,
             shelfLifeDays: product.shelfLifeDays,
             minimumPct: Number(product.minInboundShelfLifePct),
@@ -249,6 +257,7 @@ export class ReceiptInspectionService {
       },
       include: {
         orcaReceipt: true,
+        orcaCount: { select: { receivingRound: true } },
         orcaLot: { include: { orcaProduct: true } },
       },
     });

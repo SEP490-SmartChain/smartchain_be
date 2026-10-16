@@ -45,7 +45,7 @@ export interface ChangeStaffAccountStatusCommand {
 }
 
 export interface UpdateStaffProfileCommand {
-  readonly tenantId: string;
+  readonly tenantId: string | null;
   readonly actorUserId: string;
   readonly targetUserId: string;
   readonly fullName?: string;

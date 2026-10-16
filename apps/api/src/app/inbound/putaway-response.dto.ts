@@ -1,4 +1,35 @@
 import { ApiProperty } from '@nestjs/swagger';
+export class PutawayWaitingItemDto {
+  @ApiProperty({ format: 'uuid' }) receivingRecordId!: string;
+  @ApiProperty() asnCode!: string;
+  @ApiProperty() sku!: string;
+  @ApiProperty() productName!: string;
+  @ApiProperty() lotCode!: string;
+  @ApiProperty() quantity!: number;
+  @ApiProperty({ description: 'Exact total grams for the unplanned quantity' })
+  weightG!: string;
+  @ApiProperty({
+    description: 'Exact total cubic metres for the unplanned quantity',
+  })
+  volumeM3!: string;
+  @ApiProperty({ nullable: true }) fromBinCode!: string | null;
+  @ApiProperty({
+    enum: [
+      'STOCK_REQUIRED',
+      'CAPACITY_REQUIRED',
+      'PLANNING',
+      'QUARANTINED',
+      'INELIGIBLE',
+      'SOURCE_UNAVAILABLE',
+    ],
+  })
+  reason!: string;
+}
+export class PutawayWaitingListDto {
+  @ApiProperty({ type: [PutawayWaitingItemDto] })
+  items!: PutawayWaitingItemDto[];
+  @ApiProperty({ nullable: true, format: 'uuid' }) nextCursor!: string | null;
+}
 export class PutawayTaskDto {
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty() version!: number;

@@ -234,8 +234,8 @@ export class PrismaAuthRepository extends AuthRepository {
         serviceStatus: null,
         email: user.email,
         fullName: user.fullName,
-        phone: null,
-        avatarUrl: null,
+        phone: user.phone,
+        avatarUrl: user.avatarUrl,
         roles,
         permissions,
         warehouseIds: [

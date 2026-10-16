@@ -50,6 +50,13 @@ export class CreateProductDto extends SyncProductItemDto {
   @IsBoolean({ message: i18nMessage('validation.boolean') })
   trackExpiry = false;
 
+  @ApiProperty({
+    default: false,
+    description: 'Require the physical manufacture date at receiving',
+  })
+  @IsBoolean({ message: i18nMessage('validation.boolean') })
+  manufactureRequired = false;
+
   @ApiProperty({ nullable: true, minimum: 1, maximum: 36500, default: null })
   @ValidateIf((_dto: unknown, value: unknown) => value !== null)
   @IsInt({ message: i18nMessage('validation.integer') })
@@ -88,6 +95,7 @@ export class CreateProductDto extends SyncProductItemDto {
 export class ConfigureProductDto extends PickType(CreateProductDto, [
   'trackLot',
   'trackExpiry',
+  'manufactureRequired',
   'shelfLifeDays',
   'minInboundShelfLifePct',
   'minOutboundDays',

@@ -14,6 +14,7 @@ export class WarehouseAsnResponseDto {
   @ApiProperty({ format: 'uuid' }) warehouseId!: string;
   @ApiProperty() asnCode!: string;
   @ApiProperty() status!: AsnSummary['status'];
+  @ApiProperty() reinspectionRequired!: boolean;
   @ApiProperty({ nullable: true, format: 'date-time' }) arrivedAt!: Date | null;
   @ApiProperty({ nullable: true, format: 'date-time' })
   expectedArrivalAt!: Date | null;
@@ -30,6 +31,7 @@ export function warehouseAsn(asn: AsnSummary): WarehouseAsnResponseDto {
     warehouseId: asn.warehouseId,
     asnCode: asn.asnCode,
     status: asn.status,
+    reinspectionRequired: asn.reinspectionRequired ?? false,
     arrivedAt: asn.arrivedAt,
     expectedArrivalAt: asn.expectedArrivalAt ?? null,
     version: asn.version,

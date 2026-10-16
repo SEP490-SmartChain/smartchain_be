@@ -45,6 +45,7 @@ type Receipt = Prisma.InboundReceiptGetPayload<{ include: typeof include }>;
 type ReviewBlocker = {
   code:
     | 'RECEIPT_NOT_OPEN'
+    | 'EVIDENCE_REQUIRED'
     | 'COUNT_REQUIRED'
     | 'INSPECTION_REQUIRED'
     | 'DISCREPANCY_REPORT_REQUIRED';
@@ -60,12 +61,19 @@ function project(row: ReceiptReview) {
     inspectionIds: row.inspectionIds,
     discrepancyIds: row.discrepancyIds,
     receiptVersion: row.receiptVersion,
+    receivingRound: row.receivingRound,
     reviewedAt: row.reviewedAt,
     notificationState: 'PENDING' as const,
   };
 }
-function readiness(receipt: Receipt) {
+function readiness(receipt: Receipt, hasEvidence: boolean) {
   const blockers: ReviewBlocker[] = [];
+  if (!hasEvidence)
+    blockers.push({
+      code: 'EVIDENCE_REQUIRED',
+      inboundLineId: null,
+      receivingRecordId: null,
+    });
   if (
     receipt.status !== 'RECEIVING' ||
     !['RECEIVING', 'DISCREPANCY'].includes(receipt.asn.status)
@@ -151,7 +159,7 @@ function readiness(receipt: Receipt) {
     .reduce((sum, n) => sum + n, 0);
   return {
     ready,
-    canApprove: ready && missing === 0,
+    canApprove: ready && missing === 0 && hasEvidence,
     unreportedDiscrepancies: missing,
     blockers,
   };
@@ -162,6 +170,22 @@ export class ReceiptReviewService {
     private readonly db: PrismaService,
     private readonly clock: InventoryClock,
   ) {}
+  private async hasEvidence(
+    tx: Prisma.TransactionClient,
+    receiptId: string,
+    receivingRound: number,
+  ): Promise<boolean> {
+    return (
+      (await tx.receiptEvidence.count({
+        where: {
+          verifiedAt: { not: null },
+          deletedAt: null,
+          receivingRound,
+          OR: [{ receiptId }, { record: { receiptId } }],
+        },
+      })) > 0
+    );
+  }
   async get(asnId: string, context: OrcaRlsContext) {
     this.scope(context, 'asn_review.read');
     return this.db.withOrcaContext(context, async (tx) => {
@@ -169,10 +193,14 @@ export class ReceiptReviewService {
       return {
         receiptId: receipt.id,
         receiptVersion: receipt.version,
+        receivingRound: receipt.receivingRound,
         asnId,
         asnStatus: receipt.asn.status,
         status: receipt.status,
-        ...readiness(receipt),
+        ...readiness(
+          receipt,
+          await this.hasEvidence(tx, receipt.id, receipt.receivingRound),
+        ),
         inspectionIds: receipt.counts
           .flatMap((c) =>
             c.records.flatMap((r) => r.inspections.map((q) => q.id)),
@@ -235,7 +263,10 @@ export class ReceiptReviewService {
             );
           return project(prior);
         }
-        const state = readiness(receipt);
+        const state = readiness(
+          receipt,
+          await this.hasEvidence(tx, receipt.id, receipt.receivingRound),
+        );
         const inspectionIds = receipt.counts
           .flatMap((c) =>
             c.records.flatMap((r) => r.inspections.map((q) => q.id)),
@@ -287,6 +318,7 @@ export class ReceiptReviewService {
                 id: { in: qc.photoIds },
                 receivingRecordId: record.id,
                 verifiedAt: { not: null },
+                deletedAt: null,
               },
             });
             if (photos !== qc.photoIds.length)
@@ -314,6 +346,7 @@ export class ReceiptReviewService {
                 expiresOn: lot.expiresOn?.toISOString().slice(0, 10),
               },
               {
+                manufactureRequired: lot.orcaProduct.manufactureRequired,
                 trackExpiry: lot.orcaProduct.trackExpiry,
                 shelfLifeDays: lot.orcaProduct.shelfLifeDays,
                 minimumPct: Number(lot.orcaProduct.minInboundShelfLifePct),
@@ -346,6 +379,7 @@ export class ReceiptReviewService {
             inspectionIds,
             discrepancyIds,
             receiptVersion: receipt.version + 1,
+            receivingRound: receipt.receivingRound,
             reviewedByPlatformUserId: actor,
             reviewedAt: now,
             notificationEventId,
@@ -378,6 +412,9 @@ export class ReceiptReviewService {
           data: {
             version: { increment: 1 },
             status: input.decision === 'APPROVE' ? 'APPROVED' : 'RECEIVING',
+            ...(input.decision === 'RETURN'
+              ? { receivingRound: { increment: 1 } }
+              : {}),
           },
         });
         await tx.inboundShipment.update({
@@ -506,7 +543,15 @@ export class ReceiptReviewService {
         'NOT_FOUND',
         'Receipt is outside this assigned warehouse.',
       );
-    return receipt;
+    return {
+      ...receipt,
+      counts: receipt.counts.filter(
+        (count) => count.receivingRound === receipt.receivingRound,
+      ),
+      discrepancies: receipt.discrepancies.filter(
+        (report) => report.receivingRound === receipt.receivingRound,
+      ),
+    };
   }
   private scope(
     context: OrcaRlsContext,

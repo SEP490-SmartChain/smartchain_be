@@ -126,7 +126,10 @@ export class CatalogService {
         forbidNonWhitelisted: true,
         forbidUnknownValues: true,
       });
-      if (errors.length || (dto.trackExpiry && !dto.trackLot)) {
+      if (
+        errors.length ||
+        ((dto.trackExpiry || dto.manufactureRequired) && !dto.trackLot)
+      ) {
         items.push({
           row: index + 2,
           sku: typeof dto.sku === 'string' ? dto.sku : null,
@@ -167,7 +170,10 @@ export class CatalogService {
   }
 
   private validateConfiguration(configuration: ProductLotConfiguration): void {
-    if (configuration.trackExpiry && !configuration.trackLot)
+    if (
+      (configuration.trackExpiry || configuration.manufactureRequired) &&
+      !configuration.trackLot
+    )
       throw new ApplicationError({
         category: 'VALIDATION',
         code: 'CATALOG.EXPIRY_REQUIRES_LOT',

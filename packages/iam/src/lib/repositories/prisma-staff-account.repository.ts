@@ -6,7 +6,7 @@ import { ApplicationError } from '@orca/shared';
 import { PrismaService } from '@orca/db';
 
 import type { AuthRole } from '../domain/auth.types';
-import { isTenantRole } from '../domain/authz';
+import { isPlatformRole, isTenantRole } from '../domain/authz';
 import {
   USER_PROFILE_UPDATED_EVENT_VERSION,
   type UserProfileUpdatedEventV1,
@@ -150,6 +150,8 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
   override async updateProfile(
     command: UpdateStaffProfileCommand,
   ): Promise<StaffAccount | null> {
+    if (command.tenantId === null) return this.updatePlatformProfile(command);
+    const tenantId = command.tenantId;
     // UC-16: editing one's own profile is open to every Seller role and must not need staff
     // administration. RLS pins `profile.update` audit events to the actor's own user row; editing
     // someone else still runs as `staff.update` (Seller Owner / Admin only).
@@ -158,7 +160,7 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
       {
         actorScope: 'TENANT',
         sellerUserId: command.actorUserId,
-        tenantId: command.tenantId,
+        tenantId,
         action: isOwnProfile ? 'profile.update' : 'staff.update',
       },
       async (tx) => {
@@ -166,7 +168,7 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
         SELECT id
         FROM users
         WHERE id = ${command.targetUserId}::uuid
-          AND tenant_id = ${command.tenantId}::uuid
+          AND tenant_id = ${tenantId}::uuid
           AND deleted_at IS NULL
         FOR UPDATE
       `;
@@ -175,7 +177,7 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
         const current = await tx.user.findFirst({
           where: {
             id: command.targetUserId,
-            tenantId: command.tenantId,
+            tenantId,
             deletedAt: null,
           },
           include: { roles: { include: { role: true } } },
@@ -230,7 +232,7 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
         await tx.outboxEvent.createMany({
           data: [
             {
-              tenantId: command.tenantId,
+              tenantId,
               aggregateType: 'user',
               aggregateId: command.targetUserId,
               type: 'user.profile_updated',
@@ -240,6 +242,108 @@ export class PrismaStaffAccountRepository extends StaffAccountRepository {
         });
 
         return this.toStaffAccount(changed);
+      },
+    );
+  }
+
+  private async updatePlatformProfile(
+    command: UpdateStaffProfileCommand,
+  ): Promise<StaffAccount | null> {
+    if (command.actorUserId !== command.targetUserId) {
+      throw new ApplicationError({
+        category: 'AUTHORIZATION',
+        code: 'AUTH.FORBIDDEN',
+        message: 'Only your own platform profile can be updated here.',
+        messageKey: 'common.forbidden',
+      });
+    }
+
+    return this.db.withOrcaContext(
+      {
+        actorScope: 'PLATFORM',
+        platformUserId: command.actorUserId,
+        action: 'profile.update',
+      },
+      async (tx) => {
+        const locked = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM platform_users
+          WHERE id = ${command.actorUserId}::uuid
+            AND deleted_at IS NULL AND status = 'ACTIVE'
+          FOR UPDATE
+        `;
+        if (locked.length === 0) return null;
+
+        const include = {
+          roleGrants: {
+            where: { revokedAt: null, role: { deletedAt: null } },
+            include: { role: true },
+          },
+        };
+        const current = await tx.platformUser.findFirst({
+          where: { id: command.actorUserId, deletedAt: null, status: 'ACTIVE' },
+          include,
+        });
+        if (!current) return null;
+
+        const data = {
+          fullName: command.fullName ?? current.fullName,
+          phone: command.phone === undefined ? current.phone : command.phone,
+          avatarUrl:
+            command.avatarUrl === undefined
+              ? current.avatarUrl
+              : command.avatarUrl,
+        };
+        const hasChanges =
+          data.fullName !== current.fullName ||
+          data.phone !== current.phone ||
+          data.avatarUrl !== current.avatarUrl;
+        const changed = hasChanges
+          ? await tx.platformUser.update({
+              where: { id: current.id },
+              data,
+              include,
+            })
+          : current;
+
+        if (hasChanges) {
+          const payload: UserProfileUpdatedEventV1 = {
+            version: USER_PROFILE_UPDATED_EVENT_VERSION,
+            actorUserId: command.actorUserId,
+            targetUserId: command.targetUserId,
+            before: {
+              fullName: current.fullName,
+              phone: current.phone,
+              avatarUrl: current.avatarUrl,
+            },
+            after: data,
+            updatedAt: command.updatedAt.toISOString(),
+          };
+          await tx.outboxEvent.createMany({
+            data: [
+              {
+                ownerScope: 'PLATFORM',
+                tenantId: null,
+                aggregateType: 'platform_user',
+                aggregateId: current.id,
+                type: 'platform_user.profile_updated',
+                payload: payload as unknown as Prisma.InputJsonValue,
+              },
+            ],
+          });
+        }
+
+        return {
+          userId: changed.id,
+          fullName: changed.fullName,
+          email: changed.email,
+          phone: changed.phone,
+          avatarUrl: changed.avatarUrl,
+          status: changed.status,
+          roles: changed.roleGrants
+            .map((grant) => grant.role.code)
+            .filter(isPlatformRole),
+          lastSessionAt: null,
+        };
       },
     );
   }

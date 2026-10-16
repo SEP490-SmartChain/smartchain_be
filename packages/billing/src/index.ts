@@ -14,3 +14,5 @@ export { CommercialUsageService } from './lib/services/commercial-usage.service'
 export { SignNowWebhookService } from './lib/services/signnow-webhook.service';
 
 export { SigningReconciliationService } from './lib/services/signing-reconciliation.service';
+
+export { MockOnboardingPaymentService } from './lib/services/mock-onboarding-payment.service';
