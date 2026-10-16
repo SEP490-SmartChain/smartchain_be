@@ -68,6 +68,7 @@ import { PutawayController } from './inbound/putaway.controller';
 import { PutawayBinOverrideController } from './inbound/putaway-bin-override.controller';
 import { ReceiptStockController } from './inbound/receipt-stock.controller';
 import { ReceiptInspectionController } from './inbound/receipt-inspection.controller';
+import { ReceiptSessionEvidenceController } from './inbound/receipt-session-evidence.controller';
 import { ReceiptEvidenceController } from './inbound/receipt-evidence.controller';
 import { AsnController } from './inbound/asn.controller';
 import { HttpExceptionFilter } from './common/http/http-exception.filter';
@@ -156,6 +157,7 @@ import { createLoggerParams } from './config/logger.config';
     AsnController,
     WarehouseAsnsController,
     ReceiptEvidenceController,
+    ReceiptSessionEvidenceController,
     ReceiptInspectionController,
     ReceiptDiscrepancyController,
     ReceiptReviewController,

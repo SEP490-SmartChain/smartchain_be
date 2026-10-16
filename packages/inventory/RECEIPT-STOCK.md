@@ -15,6 +15,13 @@ or exact barcode, at most 64 characters. Results are bounded; `moreBins` asks cl
 the search. No Seller financial data, actor identifiers, private object keys or ledger balances
 are exposed.
 
+The read model also returns only physical SKU measurements (cm/g/m³), the effective
+receiving/quarantine quantities after shelf-life policy, and each bin's maximum and
+remaining weight/volume capacity as exact decimal strings. Per-destination blockers
+(`WEIGHT`, `VOLUME`, `OWNER`, `ZONE`) keep unsuitable choices visible but disabled.
+Occupancy owner IDs and other Sellers' stock rows are never projected. Receiving bins
+have weight and volume limits; separate rack length/width/height is not configured.
+
 POST permits pure PLATFORM Warehouse Staff with a current warehouse assignment. Its
 `inventory.update` transport grant is used only by this reviewed receiving workflow; no generic
 inventory editing endpoint is opened. The service rechecks the live Staff role and row scope.
@@ -41,6 +48,13 @@ receipt revision. Changing bins conflicts. A new operation or another Staff cann
 same physical record twice. Competing operations serialize on the record. Failed capacity,
 bin type, ownership or evidence checks roll back stock, ledger, operation and event together.
 Count/QC/photo/approval provenance and parent receipt/ASN remain unchanged by this step.
+
+The facade rechecks remaining capacity while holding the destination bin and physical
+metadata locks, using the stored unit snapshots. Insufficient capacity rolls back the
+whole receipt and returns `INBOUND.STOCK_CAPACITY_EXCEEDED` (409), with allowlisted
+required/available physical values and an actionable translated message. Exact replays
+still return their original effects even when the bin has since filled. No migration
+or new read/write grant is required for this capacity projection.
 
 ## Narrow metadata policy prerequisite
 

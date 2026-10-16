@@ -5,6 +5,7 @@ import { PrismaService, type OrcaRlsContext } from '@orca/db';
 import { InventoryClock } from '../adapters/inventory-clock';
 import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
 import { AsnArrivalService } from './asn-arrival.service';
+import { ReceiptEvidenceService } from './receipt-evidence.service';
 import { ReceiptCountService } from './receipt-count.service';
 import { ReceiptInspectionService } from './receipt-inspection.service';
 import { ReceiptDiscrepancyService } from './receipt-discrepancy.service';
@@ -36,6 +37,7 @@ const enabled = Boolean(
     let owner: PrismaClient,
       app: PrismaService,
       counts: ReceiptCountService,
+      evidence: ReceiptEvidenceService,
       arrival: AsnArrivalService,
       inspections: ReceiptInspectionService,
       discrepancies: ReceiptDiscrepancyService,
@@ -100,6 +102,24 @@ const enabled = Boolean(
         asn.id,
         1,
         context(staff, warehouseId, 'asn_arrival.create'),
+      );
+      const receiptMedia = await evidence.presign(
+        asn.id,
+        null,
+        {
+          operationKey: randomUUID(),
+          expectedRound: 1,
+          contentType: 'image/png',
+          fileSizeBytes: 68,
+          sha256: 'a'.repeat(64),
+        },
+        context(staff, warehouseId, 'asn_evidence.create'),
+      );
+      await evidence.confirm(
+        asn.id,
+        null,
+        receiptMedia.evidence.id,
+        context(staff, warehouseId, 'asn_evidence.update'),
       );
       const counted = await counts.record(
         asn.id,
@@ -192,6 +212,24 @@ const enabled = Boolean(
           },
         });
       counts = new ReceiptCountService(app, clock);
+      evidence = new ReceiptEvidenceService(
+        app,
+        {
+          signUpload: async () => ({
+            method: 'PUT' as const,
+            uploadUrl: 'https://storage.example.test/receipt',
+            expiresInSeconds: 900,
+            headers: {},
+          }),
+          verify: async () => undefined,
+          signDownload: async () => ({
+            downloadUrl: 'https://storage.example.test/receipt',
+            expiresInSeconds: 300,
+          }),
+        },
+        { consume: async () => ({ isAllowed: true, retryAfterSeconds: 0 }) },
+        clock,
+      );
       arrival = new AsnArrivalService(app, clock);
       inspections = new ReceiptInspectionService(app, clock);
       discrepancies = new ReceiptDiscrepancyService(app, clock);
@@ -434,10 +472,27 @@ const enabled = Boolean(
       const f = await approved(),
         wrong = await bins('STORAGE'),
         small = await bins('RECEIVING', 1n);
-      for (const binId of [wrong.id, small.id, randomUUID()])
+      for (const binId of [wrong.id, randomUUID()])
         await expect(
           stock.post(f.asnId, f.recordId, { ...f.input, binId }, receiving()),
         ).rejects.toMatchObject({ code: 'INBOUND.STOCK_CONFLICT' });
+      await expect(
+        stock.post(
+          f.asnId,
+          f.recordId,
+          { ...f.input, binId: small.id },
+          receiving(),
+        ),
+      ).rejects.toMatchObject({
+        code: 'INBOUND.STOCK_CAPACITY_EXCEEDED',
+        messageKey: 'inbound.stockCapacityExceeded',
+        details: {
+          binId: small.id,
+          reason: 'WEIGHT',
+          requiredWeightG: '700',
+          availableWeightG: '1',
+        },
+      });
       expect(
         await owner.inventoryTransaction.count({
           where: { refId: f.recordId, type: 'RECEIVE' },
@@ -461,6 +516,14 @@ const enabled = Boolean(
         },
       });
       const another = await approved();
+      const locations = await stock.get(
+        another.asnId,
+        another.recordId,
+        context(staff, warehouseId, 'asn.read'),
+      );
+      expect(
+        locations.bins.find((bin) => bin.id === occupied.id),
+      ).toMatchObject({ primaryBlocker: 'OWNER' });
       await expect(
         stock.post(
           another.asnId,
@@ -475,6 +538,132 @@ const enabled = Boolean(
         }),
       ).toBe(0);
     });
+    it('projects SKU dimensions, total limits and remaining capacity while disabling weight, volume and occupied bins', async () => {
+      const f = await approved();
+      const weightLimited = await bins('RECEIVING', 699n);
+      const volumeLimited = await bins();
+      await owner.binLocation.update({
+        where: { id: volumeLimited.id },
+        data: { maxVolumeM3: '0.006999' },
+      });
+      const exact = await bins('RECEIVING', 700n);
+      await owner.binLocation.update({
+        where: { id: exact.id },
+        data: { maxVolumeM3: '0.007' },
+      });
+      const state = await stock.get(
+        f.asnId,
+        f.recordId,
+        context(staff, warehouseId, 'asn.read'),
+      );
+      expect(state.load).toEqual({
+        unitWeightG: 100,
+        lengthCm: '10',
+        widthCm: '10',
+        heightCm: '10',
+        unitVolumeM3: '0.001000',
+        primaryQty: 7,
+        quarantineQty: 0,
+        primaryRequiresQuarantine: false,
+      });
+      expect(state.bins.find((b) => b.id === weightLimited.id)).toMatchObject({
+        primaryBlocker: 'WEIGHT',
+        availableWeightG: '699',
+      });
+      expect(state.bins.find((b) => b.id === volumeLimited.id)).toMatchObject({
+        primaryBlocker: 'VOLUME',
+        availableVolumeM3: '0.006999',
+      });
+      expect(state.bins.find((b) => b.id === exact.id)).toMatchObject({
+        primaryBlocker: null,
+        maxWeightG: '700',
+        maxVolumeM3: '0.007000',
+      });
+      expect(JSON.stringify(state)).not.toMatch(
+        /sellerAllowed|tenantId|declaredValue|declaredCost/,
+      );
+      const command = { ...f.input, binId: exact.id };
+      const posted = await stock.post(
+        f.asnId,
+        f.recordId,
+        command,
+        receiving(),
+      );
+      expect(
+        await stock.post(f.asnId, f.recordId, command, receiving()),
+      ).toEqual(posted);
+      const another = await approved();
+      const current = await stock.get(
+        another.asnId,
+        another.recordId,
+        context(manager, warehouseId, 'asn.read'),
+      );
+      expect(current.bins.find((b) => b.id === exact.id)).toMatchObject({
+        availableWeightG: '0',
+        availableVolumeM3: '0.000000',
+        primaryBlocker: 'WEIGHT',
+      });
+      await expect(
+        stock.post(
+          another.asnId,
+          another.recordId,
+          { ...another.input, binId: volumeLimited.id },
+          receiving(),
+        ),
+      ).rejects.toMatchObject({
+        code: 'INBOUND.STOCK_CAPACITY_EXCEEDED',
+        details: { reason: 'VOLUME', requiredVolumeM3: '0.007000' },
+      });
+      expect(
+        await owner.inventoryOperationRecord.count({
+          where: {
+            tenantId,
+            operationKey: { contains: another.input.operationKey },
+          },
+        }),
+      ).toBe(0);
+      expect(
+        await owner.inventoryTransaction.count({
+          where: { refId: another.recordId, type: 'RECEIVE' },
+        }),
+      ).toBe(0);
+    });
+
+    it('serializes two different receipts competing for the same remaining bin capacity', async () => {
+      const first = await approved();
+      const second = await approved();
+      const destination = await bins('RECEIVING', 1000n);
+      const results = await Promise.allSettled([
+        stock.post(
+          first.asnId,
+          first.recordId,
+          { ...first.input, binId: destination.id },
+          receiving(),
+        ),
+        stock.post(
+          second.asnId,
+          second.recordId,
+          { ...second.input, binId: destination.id },
+          receiving(),
+        ),
+      ]);
+      expect(
+        results.filter((result) => result.status === 'fulfilled'),
+      ).toHaveLength(1);
+      expect(
+        results.find((result) => result.status === 'rejected'),
+      ).toMatchObject({
+        status: 'rejected',
+        reason: { code: 'INBOUND.STOCK_CAPACITY_EXCEEDED' },
+      });
+      expect(
+        await owner.inventoryStock.aggregate({
+          where: { binId: destination.id },
+          _sum: { onHandQty: true },
+        }),
+      ).toMatchObject({ _sum: { onHandQty: 7 } });
+    });
+
     async function reviewedPartition(
       acceptedQty: number,
       quarantinedQty: number,
@@ -543,6 +732,26 @@ const enabled = Boolean(
         await owner.inventoryTransaction.count({
           where: { refId: f.recordId, type: 'RECEIVE' },
         }),
+      ).toBe(0);
+      const tooSmallQuarantine = await bins('QUARANTINE', 100n);
+      await expect(
+        stock.post(
+          f.asnId,
+          f.recordId,
+          { ...input, quarantineBinId: tooSmallQuarantine.id },
+          receiving(),
+        ),
+      ).rejects.toMatchObject({
+        code: 'INBOUND.STOCK_CAPACITY_EXCEEDED',
+        details: { binId: tooSmallQuarantine.id, requiredWeightG: '200' },
+      });
+      expect(
+        await owner.inventoryTransaction.count({
+          where: { refId: f.recordId, type: 'RECEIVE' },
+        }),
+      ).toBe(0);
+      expect(
+        await owner.inventoryStock.count({ where: { binId: bin.id } }),
       ).toBe(0);
       const result = await stock.post(
         f.asnId,

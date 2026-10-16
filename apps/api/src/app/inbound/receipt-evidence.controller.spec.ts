@@ -8,6 +8,7 @@ import { ReceiptEvidenceService } from '@orca/inventory';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
 import { I18nMessageService } from '../common/i18n/i18n-message.service';
+import { ReceiptSessionEvidenceController } from './receipt-session-evidence.controller';
 import { ReceiptEvidenceController } from './receipt-evidence.controller';
 const id = '00000000-0000-4000-8000-000000000001';
 const warehouseId = '00000000-0000-4000-8000-000000000002';
@@ -38,7 +39,10 @@ describe('UC-39 photo HTTP validation and role contract', () => {
   };
   beforeAll(async () => {
     const module = await Test.createTestingModule({
-      controllers: [ReceiptEvidenceController],
+      controllers: [
+        ReceiptEvidenceController,
+        ReceiptSessionEvidenceController,
+      ],
       providers: [
         { provide: IamService, useValue: iam },
         { provide: ReceiptEvidenceService, useValue: photos },
@@ -92,6 +96,61 @@ describe('UC-39 photo HTTP validation and role contract', () => {
       roles: ['WAREHOUSE_STAFF'],
       warehouseIds: [warehouseId],
     });
+  it('starts a receipt video upload without a fabricated record ID', async () => {
+    staff();
+    const media = {
+      ...input,
+      expectedRound: 1,
+      contentType: 'video/mp4',
+      fileSizeBytes: 6 * 1024 * 1024,
+    };
+    const response = await fetch(
+      `${url}/warehouses/${warehouseId}/asns/${id}/receiving/evidence/presign`,
+      { method: 'POST', headers, body: JSON.stringify(media) },
+    );
+    expect(response.status).toBe(200);
+    expect(photos.presign).toHaveBeenCalledWith(id, null, media, {
+      actorScope: 'PLATFORM',
+      platformUserId: id,
+      warehouseId,
+      action: 'asn_evidence.create',
+    });
+  });
+  it('rejects receipt media without the current receiving round', async () => {
+    staff();
+    const response = await fetch(
+      `${url}/warehouses/${warehouseId}/asns/${id}/receiving/evidence/presign`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ ...input, contentType: 'video/mp4' }),
+      },
+    );
+    expect(response.status).toBe(400);
+    expect(photos.presign).not.toHaveBeenCalled();
+  });
+  it.each([
+    'SELLER_OWNER',
+    'SELLER_STAFF',
+    'ORCA_ADMIN',
+    'OPS_DISPATCHER',
+    'WAREHOUSE_MANAGER',
+    'ORCA_ACCOUNTANT',
+  ])('denies %s uploading receipt-session media', async (role) => {
+    iam.authenticate.mockResolvedValue({
+      ...seller,
+      actorScope: role.startsWith('SELLER') ? 'TENANT' : 'PLATFORM',
+      tenantId: role.startsWith('SELLER') ? id : null,
+      roles: [role],
+      warehouseIds: [warehouseId],
+    });
+    const response = await fetch(
+      `${url}/warehouses/${warehouseId}/asns/${id}/receiving/evidence/presign`,
+      { method: 'POST', headers, body: JSON.stringify(input) },
+    );
+    expect(response.status).toBe(403);
+    expect(photos.presign).not.toHaveBeenCalled();
+  });
   it('derives Staff identity, action and warehouse from authentication and the path', async () => {
     staff();
     const response = await post('/presign', input);

@@ -7,6 +7,7 @@ export class ReceiptReviewResponseDto {
   @ApiProperty({ type: [String] }) inspectionIds!: string[];
   @ApiProperty({ type: [String] }) discrepancyIds!: string[];
   @ApiProperty() receiptVersion!: number;
+  @ApiProperty() receivingRound!: number;
   @ApiProperty({ format: 'date-time' }) reviewedAt!: Date;
   @ApiProperty({
     enum: ['PENDING'],
@@ -37,6 +38,7 @@ export class ReceiptReviewBlockerDto {
   @ApiProperty({
     enum: [
       'RECEIPT_NOT_OPEN',
+      'EVIDENCE_REQUIRED',
       'COUNT_REQUIRED',
       'INSPECTION_REQUIRED',
       'DISCREPANCY_REPORT_REQUIRED',
@@ -56,6 +58,7 @@ export class ReceiptReviewStateDto {
   @ApiProperty() asnStatus!: string;
   @ApiProperty() status!: string;
   @ApiProperty() receiptVersion!: number;
+  @ApiProperty() receivingRound!: number;
   @ApiProperty() ready!: boolean;
   @ApiProperty() canApprove!: boolean;
   @ApiProperty() unreportedDiscrepancies!: number;

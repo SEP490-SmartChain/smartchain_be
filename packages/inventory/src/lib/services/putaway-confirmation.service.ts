@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
 import { ApplicationError } from '@orca/shared';
 import { InventoryFacade } from '../domain/inventory-facade.types';
+import { readWaitingPutaway } from './putaway-waiting';
 import {
   putawayCommand,
   putawayError,
@@ -32,6 +33,20 @@ export class PutawayConfirmationService {
     private readonly db: PrismaService,
     private readonly inventory: InventoryFacade,
   ) {}
+  async waiting(context: OrcaRlsContext, cursor?: string) {
+    this.scope(context, 'asn.read');
+    if (
+      cursor &&
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        cursor,
+      )
+    )
+      throw putawayError('INVALID', 'Invalid waiting receipt cursor.');
+    return this.db.withOrcaContext(context, async (tx) => {
+      await this.role(tx, false);
+      return readWaitingPutaway(tx, context.warehouseId, cursor);
+    });
+  }
   async list(context: OrcaRlsContext, cursor?: string) {
     this.scope(context, 'putaway.read');
     return this.db.withOrcaContext(context, async (tx) => {
@@ -347,8 +362,8 @@ export class PutawayConfirmationService {
   }
   private scope(
     context: OrcaRlsContext,
-    action: 'putaway.read' | 'putaway.update' | 'inventory.update',
-  ) {
+    action: 'putaway.read' | 'putaway.update' | 'inventory.update' | 'asn.read',
+  ): asserts context is OrcaRlsContext & { warehouseId: string } {
     if (
       context.actorScope !== 'PLATFORM' ||
       context.tenantId !== undefined ||

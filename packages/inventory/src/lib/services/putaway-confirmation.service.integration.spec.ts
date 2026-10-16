@@ -12,6 +12,7 @@ import { ReceiptDiscrepancyService } from './receipt-discrepancy.service';
 import { ReceiptStockService } from './receipt-stock.service';
 import { PrismaInventoryFacade } from './prisma-inventory-facade';
 import { PutawayPlanningService } from './putaway-planning.service';
+import { recordReceiptSessionEvidence } from './receipt-session-evidence.fixture';
 import { BinRelocationService } from './bin-relocation.service';
 import { relocationCommand } from '../domain/bin-relocation';
 import { PutawayConfirmationService } from './putaway-confirmation.service';
@@ -113,6 +114,7 @@ const enabled = Boolean(
       ready = true,
       sellerId?: string,
       quarantineQty = 0,
+      recognize = true,
     ) {
       const tenantId = sellerId ?? randomUUID();
       if (!sellerId)
@@ -185,6 +187,12 @@ const enabled = Boolean(
           stockId: undefined,
           fromBinId: undefined,
         };
+      await recordReceiptSessionEvidence(
+        app,
+        clock,
+        asn.id,
+        context(w.id, 'asn_evidence.create'),
+      );
       await new ReceiptInspectionService(app, clock).propose(
         asn.id,
         recordId,
@@ -230,6 +238,16 @@ const enabled = Boolean(
         },
         context(w.id, 'asn_review.create', manager),
       );
+      if (!recognize)
+        return {
+          tenantId,
+          record: await owner.receivingRecord.findUniqueOrThrow({
+            where: { id: recordId },
+          }),
+          product,
+          stockId: undefined,
+          fromBinId: undefined,
+        };
       const z = await owner.warehouseZone.create({
         data: {
           warehouseId: w.id,
@@ -332,6 +350,96 @@ const enabled = Boolean(
         app,
         new PrismaInventoryFacade(app, clock),
       );
+    it('shows current waiting capacity to Staff and Manager, then removes the receipt after planning', async () => {
+      const w = await warehouse([100]);
+      const f = await received(w);
+      expect(await planner.generate(f.record.id, f.tenantId)).toMatchObject({
+        status: 'CAPACITY_REQUIRED',
+      });
+      const before = await owner.inventoryTransaction.count({
+        where: { warehouseId: w.id },
+      });
+      const staffView = await service().waiting(context(w.id, 'asn.read'));
+      expect(staffView.items).toEqual([
+        {
+          receivingRecordId: f.record.id,
+          asnCode: expect.any(String),
+          sku: f.product.sku,
+          productName: f.product.name,
+          lotCode: expect.any(String),
+          quantity: 7,
+          weightG: '700',
+          volumeM3: '0.007000',
+          fromBinCode: expect.any(String),
+          reason: 'CAPACITY_REQUIRED',
+        },
+      ]);
+      expect(
+        await service().waiting(context(w.id, 'asn.read', manager)),
+      ).toEqual(staffView);
+      expect(
+        await owner.putawayTask.count({ where: { warehouseId: w.id } }),
+      ).toBe(0);
+      expect(
+        await owner.inventoryTransaction.count({
+          where: { warehouseId: w.id },
+        }),
+      ).toBe(before);
+      const destination = w.bins[0];
+      if (!destination) throw new Error('Storage fixture required');
+      await owner.binLocation.update({
+        where: { id: destination.id },
+        data: { maxWeightG: 1000n },
+      });
+      expect(
+        (await service().waiting(context(w.id, 'asn.read'))).items[0]?.reason,
+      ).toBe('PLANNING');
+      expect((await planner.generate(f.record.id, f.tenantId)).status).toBe(
+        'PLANNED',
+      );
+      expect(
+        (await service().waiting(context(w.id, 'asn.read'))).items,
+      ).toEqual([]);
+      expect(
+        (await service().list(context(w.id, 'putaway.read'))).items,
+      ).toHaveLength(1);
+    });
+    it('distinguishes approved unrecognized stock and excludes quarantined units from the waiting quantity', async () => {
+      const w = await warehouse();
+      const pending = await received(w, 7, true, undefined, 0, false);
+      const mixed = await received(w, 7, true, undefined, 2);
+      const view = await service().waiting(context(w.id, 'asn.read'));
+      expect(
+        view.items.find((r) => r.receivingRecordId === pending.record.id),
+      ).toMatchObject({
+        quantity: 7,
+        reason: 'STOCK_REQUIRED',
+        fromBinCode: null,
+      });
+      expect(
+        view.items.find((r) => r.receivingRecordId === mixed.record.id),
+      ).toMatchObject({
+        quantity: 5,
+        weightG: '500',
+        volumeM3: '0.005000',
+        reason: 'PLANNING',
+      });
+      const other = await warehouse();
+      expect(
+        (await service().waiting(context(other.id, 'asn.read'))).items,
+      ).toEqual([]);
+      await expect(
+        service().waiting({
+          ...context(w.id, 'asn.read'),
+          tenantId: pending.tenantId,
+        }),
+      ).rejects.toMatchObject({ code: 'INBOUND.PUTAWAY_FORBIDDEN' });
+      const ops = await principals.platformUser('OPS_DISPATCHER');
+      await principals.assignWarehouse(ops, w.id);
+      await expect(
+        service().waiting(context(w.id, 'asn.read', ops)),
+      ).rejects.toMatchObject({ code: 'INBOUND.PUTAWAY_FORBIDDEN' });
+    });
     async function taskFixture(capacities: readonly number[] = [1000]) {
       const w = await warehouse(capacities),
         f = await received(w),

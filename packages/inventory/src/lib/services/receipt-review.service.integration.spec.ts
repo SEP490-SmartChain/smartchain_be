@@ -10,6 +10,7 @@ import {
 } from '@orca/shared';
 import { InventoryClock } from '../adapters/inventory-clock';
 import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
+import { PrismaAsnRepository } from '../repositories/prisma-asn.repository';
 import { AsnArrivalService } from './asn-arrival.service';
 import { ReceiptCountService } from './receipt-count.service';
 import { ReceiptEvidenceService } from './receipt-evidence.service';
@@ -86,6 +87,7 @@ const enabled = Boolean(
       shortLife = false,
       receivedQty = 7,
       lotQuantities = [receivedQty],
+      withMedia = true,
     ) {
       const asn = await owner.inboundShipment.create({
         data: {
@@ -113,6 +115,26 @@ const enabled = Boolean(
         1,
         context(staff, warehouseId, 'asn_arrival.create'),
       );
+      if (withMedia) {
+        const receiptMedia = await evidence.presign(
+          asn.id,
+          null,
+          {
+            operationKey: randomUUID(),
+            expectedRound: 1,
+            contentType: 'image/png',
+            fileSizeBytes: 68,
+            sha256: 'a'.repeat(64),
+          },
+          context(staff, warehouseId, 'asn_evidence.create'),
+        );
+        await evidence.confirm(
+          asn.id,
+          null,
+          receiptMedia.evidence.id,
+          context(staff, warehouseId, 'asn_evidence.update'),
+        );
+      }
       const counted = await counts.record(
         asn.id,
         {
@@ -239,8 +261,8 @@ const enabled = Boolean(
       context(actor, warehouse, 'asn_review.read');
     const write = (actor = manager, warehouse = warehouseId) =>
       context(actor, warehouse, 'asn_review.create');
-    async function ready(receivedQty = 7) {
-      const f = await fixture(false, receivedQty);
+    async function ready(receivedQty = 7, withMedia = true) {
+      const f = await fixture(false, receivedQty, [receivedQty], withMedia);
       if (f.recordId)
         await inspections.propose(
           f.asnId,
@@ -262,6 +284,43 @@ const enabled = Boolean(
         );
       return f;
     }
+    it('blocks approval without verified receipt media, then allows evidence saved after discrepancy reporting', async () => {
+      const f = await ready(0, false);
+      const before = await reviews.get(f.asnId, read());
+      expect(before.canApprove).toBe(false);
+      expect(before.blockers).toContainEqual({
+        code: 'EVIDENCE_REQUIRED',
+        inboundLineId: null,
+        receivingRecordId: null,
+      });
+      await expect(
+        reviews.decide(f.asnId, await command(f), write()),
+      ).rejects.toMatchObject({ code: 'INBOUND.REVIEW_CONFLICT' });
+      const intent = await evidence.presign(
+        f.asnId,
+        null,
+        {
+          operationKey: randomUUID(),
+          contentType: 'image/png',
+          fileSizeBytes: 68,
+          sha256: 'a'.repeat(64),
+          note: 'No goods received; sealed empty package',
+          expectedRound: 1,
+        },
+        context(staff, warehouseId, 'asn_evidence.create'),
+      );
+      expect((await reviews.get(f.asnId, read())).canApprove).toBe(false);
+      await evidence.confirm(
+        f.asnId,
+        null,
+        intent.evidence.id,
+        context(staff, warehouseId, 'asn_evidence.update'),
+      );
+      expect((await reviews.get(f.asnId, read())).canApprove).toBe(true);
+      await expect(
+        reviews.decide(f.asnId, await command(f), write()),
+      ).resolves.toMatchObject({ decision: 'APPROVE' });
+    });
     async function command(
       f: Fixture,
       decision: ReceiptReviewInput['decision'] = 'APPROVE',
@@ -437,6 +496,7 @@ const enabled = Boolean(
           'inspectionIds',
           'discrepancyIds',
           'receiptVersion',
+          'receivingRound',
           'reviewedAt',
           'notificationState',
         ].sort(),
@@ -707,59 +767,263 @@ const enabled = Boolean(
         recipient: `it-${seller}@example.test`,
       });
     });
-    it('returns evidence to receiving and allows another immutable Staff proposal before approval', async () => {
+    it('starts a new round on return and requires new evidence, recount and QC while preserving history', async () => {
       const f = await ready(),
-        c = await command(f, 'RETURN');
-      const returned = await reviews.decide(f.asnId, c, write());
+        returnCommand = await command(f, 'RETURN'),
+        returned = await reviews.decide(f.asnId, returnCommand, write());
+      expect(await reviews.decide(f.asnId, returnCommand, write())).toEqual(
+        returned,
+      );
+      if (!f.recordId) throw new Error('Expected original counted lot');
+      const state = await counts.get(
+        f.asnId,
+        context(staff, warehouseId, 'asn.read'),
+      );
+      expect(state).toMatchObject({
+        receivingRound: 2,
+        lastReview: { decision: 'RETURN', reason: returned.reason },
+        lines: [{ count: null }],
+      });
+      expect(
+        (
+          await evidence.list(
+            f.asnId,
+            null,
+            context(staff, warehouseId, 'asn_evidence.read'),
+          )
+        ).items,
+      ).toEqual([]);
+      expect(
+        await discrepancies.get(
+          f.asnId,
+          context(staff, warehouseId, 'asn_discrepancy.read'),
+        ),
+      ).toMatchObject({ ready: false, items: [] });
+      const pending = await reviews.get(f.asnId, read());
+      expect(pending).toMatchObject({
+        receivingRound: 2,
+        ready: false,
+        canApprove: false,
+        records: [],
+        inspectionIds: [],
+        discrepancyIds: [],
+      });
+      expect(pending.blockers.map((b) => b.code)).toEqual(
+        expect.arrayContaining(['COUNT_REQUIRED', 'EVIDENCE_REQUIRED']),
+      );
+      await expect(
+        inspections.propose(
+          f.asnId,
+          f.recordId,
+          { ...input(), expectedVersion: returned.receiptVersion },
+          context(staff, warehouseId, 'asn_qc.create'),
+        ),
+      ).rejects.toMatchObject({ code: 'INBOUND.QC_CONFLICT' });
+      const old = await owner.receiptInspection.findFirstOrThrow({
+        where: { receivingRecordId: f.recordId },
+      });
+      await expect(
+        app.withOrcaContext(
+          context(staff, warehouseId, 'asn_qc.create'),
+          (tx) =>
+            tx.receiptInspection.create({
+              data: {
+                ...old,
+                id: randomUUID(),
+                operationKey: randomUUID(),
+                inspectionVersion: 2,
+                receiptVersion: returned.receiptVersion + 1,
+              },
+            }),
+        ),
+      ).rejects.toThrow();
+      await expect(
+        evidence.presign(
+          f.asnId,
+          null,
+          {
+            operationKey: randomUUID(),
+            expectedRound: 1,
+            contentType: 'image/png',
+            fileSizeBytes: 68,
+            sha256: 'a'.repeat(64),
+          },
+          context(),
+        ),
+      ).rejects.toMatchObject({ code: 'INBOUND.EVIDENCE_CONFLICT' });
+      const firstLot = f.lots[0];
+      if (!firstLot) throw new Error('Expected counted lot');
+      const recounted = await counts.record(
+        f.asnId,
+        {
+          operationKey: randomUUID(),
+          expectedVersion: returned.receiptVersion,
+          inboundLineId: f.lineId,
+          receivedQty: 10,
+          lots: [{ lotCode: firstLot.lotCode, receivedQty: 10 }],
+        },
+        context(staff, warehouseId, 'asn_count.create'),
+      );
+      const nextLot = recounted.lots[0];
+      if (!nextLot) throw new Error('Expected recounted lot');
+      const nextRecord = nextLot.recordId;
+      expect(nextRecord).not.toBe(f.recordId);
+      expect(
+        await new PrismaAsnRepository(app).get(
+          f.asnId,
+          context(staff, warehouseId, 'asn.read'),
+        ),
+      ).toMatchObject({
+        reinspectionRequired: true,
+        lines: [{ receivedQty: 10 }],
+        discrepancyIds: [],
+      });
+      await inspections.propose(
+        f.asnId,
+        nextRecord,
+        {
+          ...input(),
+          expectedVersion: returned.receiptVersion + 1,
+          acceptedQty: 10,
+        },
+        context(staff, warehouseId, 'asn_qc.create'),
+      );
+      expect(await reviews.get(f.asnId, read())).toMatchObject({
+        ready: true,
+        canApprove: false,
+        discrepancyIds: [],
+        blockers: [
+          {
+            code: 'EVIDENCE_REQUIRED',
+            inboundLineId: null,
+            receivingRecordId: null,
+          },
+        ],
+      });
+      const media = await evidence.presign(
+        f.asnId,
+        null,
+        {
+          operationKey: randomUUID(),
+          expectedRound: 2,
+          contentType: 'image/png',
+          fileSizeBytes: 68,
+          sha256: 'a'.repeat(64),
+        },
+        context(),
+      );
+      await evidence.confirm(
+        f.asnId,
+        null,
+        media.evidence.id,
+        context(staff, warehouseId, 'asn_evidence.update'),
+      );
+      expect(
+        await reviews.decide(f.asnId, await command(f), write()),
+      ).toMatchObject({
+        decision: 'APPROVE',
+        receivingRound: 2,
+        receiptVersion: returned.receiptVersion + 3,
+      });
+      const sellerSummary = await new PrismaAsnRepository(app).get(f.asnId, {
+        actorScope: 'TENANT',
+        sellerUserId: seller,
+        tenantId,
+        action: 'asn.read',
+      });
+      expect(sellerSummary).toMatchObject({ lines: [{ receivedQty: 10 }] });
+      expect(sellerSummary).not.toHaveProperty('reinspectionRequired');
+      expect(
+        await owner.receiptCount.findMany({
+          where: { receiptId: f.receiptId },
+          orderBy: { receivingRound: 'asc' },
+        }),
+      ).toMatchObject([
+        { receivingRound: 1, receivedQty: 7 },
+        { receivingRound: 2, receivedQty: 10 },
+      ]);
+      expect(
+        await owner.receiptInspection.count({
+          where: { receivingRecordId: f.recordId },
+        }),
+      ).toBe(1);
+      expect(
+        await owner.receiptReview.count({ where: { receiptId: f.receiptId } }),
+      ).toBe(2);
       expect(
         await owner.receiptNotification.count({
           where: { reviewId: returned.id },
         }),
       ).toBe(0);
-      expect(
-        await owner.receivingRecord.findUniqueOrThrow({
-          where: { id: f.recordId },
-        }),
-      ).toMatchObject({
-        qcState: 'PENDING',
-        acceptedQty: 0,
-        approvedByPlatformUserId: null,
-        evidenceKey: null,
-      });
-      expect(
-        await owner.inboundShipment.findUniqueOrThrow({
-          where: { id: f.asnId },
-        }),
-      ).toMatchObject({ status: 'RECEIVING' });
-      expect(
-        await inspections.get(
+    });
+    it('requires a fresh zero count and shortage report after a zero-receipt return', async () => {
+      const f = await ready(0),
+        returned = await reviews.decide(
           f.asnId,
-          f.recordId!,
-          context(staff, warehouseId, 'asn_qc.read'),
-        ),
-      ).toMatchObject({
-        qcState: 'PENDING',
-        lastDecision: 'RETURN',
-        items: [expect.objectContaining({ inspectionVersion: 1 })],
+          await command(f, 'RETURN'),
+          write(),
+        );
+      expect(
+        await counts.get(f.asnId, context(staff, warehouseId, 'asn.read')),
+      ).toMatchObject({ lines: [{ count: null }] });
+      expect(await reviews.get(f.asnId, read())).toMatchObject({
+        ready: false,
+        canApprove: false,
       });
-      const next = await inspections.propose(
+      const next = await counts.record(
         f.asnId,
-        f.recordId!,
-        { ...input(), expectedVersion: returned.receiptVersion },
-        context(staff, warehouseId, 'asn_qc.create'),
+        {
+          operationKey: randomUUID(),
+          expectedVersion: returned.receiptVersion,
+          inboundLineId: f.lineId,
+          receivedQty: 0,
+          lots: [],
+        },
+        context(staff, warehouseId, 'asn_count.create'),
       );
-      expect(next.inspectionVersion).toBe(2);
+      const reports = await discrepancies.get(
+        f.asnId,
+        context(staff, warehouseId, 'asn_discrepancy.read'),
+      );
+      expect(reports).toMatchObject({
+        ready: true,
+        items: [],
+        lines: [
+          { receivedQty: 0, variance: { discrepancyType: 'SHORT', qty: 10 } },
+        ],
+      });
       expect(
-        await reviews.decide(f.asnId, await command(f), write()),
-      ).toMatchObject({ decision: 'APPROVE', receiptVersion: 7 });
+        (await reviews.get(f.asnId, read())).blockers.map((b) => b.code),
+      ).toEqual(
+        expect.arrayContaining([
+          'EVIDENCE_REQUIRED',
+          'DISCREPANCY_REPORT_REQUIRED',
+        ]),
+      );
+      await discrepancies.report(
+        f.asnId,
+        {
+          operationKey: randomUUID(),
+          expectedVersion: next.receiptVersion,
+          inboundLineId: f.lineId,
+          discrepancyType: 'SHORT',
+          reason: 'Confirmed empty package in the new round',
+        },
+        context(staff, warehouseId, 'asn_discrepancy.create'),
+      );
       expect(
-        await owner.receiptReview.count({ where: { receiptId: f.receiptId } }),
-      ).toBe(2);
-      expect(
-        await owner.receiptInspection.count({
-          where: { receivingRecordId: f.recordId },
+        await owner.inboundDiscrepancy.count({
+          where: { receiptId: f.receiptId },
         }),
       ).toBe(2);
+      expect(
+        (
+          await discrepancies.get(
+            f.asnId,
+            context(staff, warehouseId, 'asn_discrepancy.read'),
+          )
+        ).items,
+      ).toHaveLength(1);
     });
     it('replays the exact actor and evidence after a lost response, rejects changed intent or actor', async () => {
       const f = await ready(),

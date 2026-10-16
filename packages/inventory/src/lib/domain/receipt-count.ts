@@ -5,13 +5,14 @@ import { ApplicationError } from '@orca/shared';
 import { meetsInboundShelfLife } from './fefo-plan';
 
 export interface CountLotInput {
-  readonly lotCode: string;
+  readonly lotCode?: string;
   readonly receivedQty: number;
   readonly manufacturedOn?: string;
   readonly expiresOn?: string;
 }
 
 export interface ReceiptCountInput {
+  readonly generateLotCodes?: boolean;
   readonly operationKey: string;
   readonly expectedVersion: number;
   readonly inboundLineId: string;
@@ -58,6 +59,7 @@ export function countError(
 export function countPayloadHash(
   asnId: string,
   input: ReceiptCountInput,
+  allowUntracked = false,
 ): string {
   const uuid =
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -90,12 +92,12 @@ export function countPayloadHash(
       const code: string =
         typeof lot.lotCode === 'string' ? lot.lotCode.trim() : '';
       if (
-        !code ||
+        (!code && !allowUntracked && input.generateLotCodes !== true) ||
         code.length > 100 ||
         Array.from(code).some(
           (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127,
         ) ||
-        codes.has(code) ||
+        (code !== '' && codes.has(code)) ||
         !Number.isInteger(lot.receivedQty) ||
         lot.receivedQty <= 0 ||
         lot.receivedQty > 1_000_000
@@ -105,18 +107,24 @@ export function countPayloadHash(
           'Each physical lot needs a unique code and a positive integer quantity.',
         );
       }
-      codes.add(code);
+      if (code !== '') codes.add(code);
       for (const date of [lot.manufacturedOn, lot.expiresOn])
         if (date !== undefined) countDate(date);
       return {
-        lotCode: code,
+        lotCode: code || null,
         receivedQty: lot.receivedQty,
         manufacturedOn: lot.manufacturedOn ?? null,
         expiresOn: lot.expiresOn ?? null,
       };
     })
-    .sort((a, b) => a.lotCode.localeCompare(b.lotCode, 'en'));
+    .sort((a, b) =>
+      `${a.lotCode ?? ''}\u0000${a.receivedQty}\u0000${a.manufacturedOn ?? ''}\u0000${a.expiresOn ?? ''}`.localeCompare(
+        `${b.lotCode ?? ''}\u0000${b.receivedQty}\u0000${b.manufacturedOn ?? ''}\u0000${b.expiresOn ?? ''}`,
+        'en',
+      ),
+    );
   if (
+    (!allowUntracked || lots.length > 0) &&
     lots.reduce((sum, lot) => sum + lot.receivedQty, 0) !== input.receivedQty
   ) {
     throw countError(
@@ -129,6 +137,7 @@ export function countPayloadHash(
       JSON.stringify({
         asnId: asnId.toLowerCase(),
         inboundLineId: input.inboundLineId.toLowerCase(),
+        generateLotCodes: input.generateLotCodes === true,
         receivedQty: input.receivedQty,
         lots,
       }),
@@ -155,6 +164,7 @@ export function countDate(value: string): Date {
 export function countLotDates(
   input: CountLotInput,
   product: {
+    manufactureRequired?: boolean;
     trackExpiry: boolean;
     shelfLifeDays: number | null;
     minimumPct: number;
@@ -169,6 +179,11 @@ export function countLotDates(
   const manufacturedOn = input.manufacturedOn
     ? countDate(input.manufacturedOn)
     : (existing?.manufacturedOn ?? null);
+  if (product.manufactureRequired && !manufacturedOn)
+    throw countError(
+      'INVALID_LOT',
+      'This SKU requires the manufacture date printed on its packaging.',
+    );
   let expiresOn = input.expiresOn ? countDate(input.expiresOn) : null;
   if (
     !expiresOn &&

@@ -31,6 +31,7 @@ import {
   PutawayListDto,
   PutawayResultDto,
   PutawayStaffDto,
+  PutawayWaitingListDto,
 } from './putaway-response.dto';
 @ApiTags('inbound')
 @ApiBearerAuth()
@@ -42,6 +43,25 @@ export class PutawayController {
     private readonly putaway: PutawayConfirmationService,
     private readonly staff: PlatformStaffService,
   ) {}
+  @Get('waiting')
+  @RequireRoles('WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF')
+  @RequireOrcaAction('asn.read')
+  @ApiOperation({
+    summary:
+      'Reviewed receipt quantities awaiting putaway planning, with current physical blockers',
+  })
+  @ApiOkEnvelope(PutawayWaitingListDto)
+  waiting(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouse: string,
+    @Query() query: PutawayQueryDto,
+  ) {
+    return this.putaway.waiting(
+      orcaDatabaseContext(actor, 'asn.read', { warehouseId: warehouse }),
+      query.cursor,
+    );
+  }
   @Get()
   @RequireRoles('WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF')
   @RequireOrcaAction('putaway.read')

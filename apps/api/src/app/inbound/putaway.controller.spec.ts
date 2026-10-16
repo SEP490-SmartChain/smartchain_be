@@ -35,7 +35,12 @@ const headers = {
 describe('SS-1078 assigned putaway HTTP validation and roles', () => {
   let app: INestApplication, url: string;
   const iam = { authenticate: jest.fn() };
-  const stock = { list: jest.fn(), assign: jest.fn(), confirm: jest.fn() };
+  const stock = {
+    list: jest.fn(),
+    waiting: jest.fn(),
+    assign: jest.fn(),
+    confirm: jest.fn(),
+  };
   const staffService = { putawayOptions: jest.fn() };
   beforeAll(async () => {
     const module = await Test.createTestingModule({
@@ -66,6 +71,7 @@ describe('SS-1078 assigned putaway HTTP validation and roles', () => {
   });
   beforeEach(() => {
     jest.resetAllMocks();
+    stock.waiting.mockResolvedValue({ items: [], nextCursor: null });
     iam.authenticate.mockResolvedValue(seller);
     stock.list.mockResolvedValue({
       items: [],
@@ -125,6 +131,57 @@ describe('SS-1078 assigned putaway HTTP validation and roles', () => {
       },
       undefined,
     );
+  });
+  it.each(['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'] as const)(
+    '%s reads waiting receipts through its assigned ASN read scope',
+    async (role) => {
+      iam.authenticate.mockResolvedValue(principal(role));
+      expect(
+        (await fetch(`${url}${path}/waiting?cursor=${id}`, { headers })).status,
+      ).toBe(200);
+      expect(stock.waiting).toHaveBeenCalledWith(
+        {
+          actorScope: 'PLATFORM',
+          platformUserId: id,
+          warehouseId,
+          action: 'asn.read',
+        },
+        id,
+      );
+    },
+  );
+  it('rejects invalid waiting queries and revoked warehouse assignment', async () => {
+    iam.authenticate.mockResolvedValue(principal('WAREHOUSE_STAFF'));
+    for (const query of ['cursor=bad', `tenantId=${id}`]) {
+      expect(
+        (await fetch(`${url}${path}/waiting?${query}`, { headers })).status,
+      ).toBe(400);
+    }
+    iam.authenticate.mockResolvedValue({
+      ...principal('WAREHOUSE_STAFF'),
+      warehouseIds: [],
+    });
+    expect((await fetch(`${url}${path}/waiting`, { headers })).status).toBe(
+      403,
+    );
+    expect(stock.waiting).not.toHaveBeenCalled();
+  });
+  it.each([
+    'SELLER_OWNER',
+    'SELLER_STAFF',
+    'ORCA_ADMIN',
+    'OPS_DISPATCHER',
+    'ORCA_ACCOUNTANT',
+  ] as const)('denies %s on the waiting receipt read model', async (role) => {
+    iam.authenticate.mockResolvedValue(
+      role.startsWith('SELLER')
+        ? { ...seller, roles: [role] }
+        : principal(role),
+    );
+    expect((await fetch(`${url}${path}/waiting`, { headers })).status).toBe(
+      403,
+    );
+    expect(stock.waiting).not.toHaveBeenCalled();
   });
   it('Manager assigns Staff through the scoped action', async () => {
     iam.authenticate.mockResolvedValue(principal('WAREHOUSE_MANAGER'));

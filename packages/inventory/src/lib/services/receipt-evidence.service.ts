@@ -26,14 +26,17 @@ export class ReceiptEvidenceService {
     private readonly clock: InventoryClock,
   ) {}
 
-  async list(asnId: string, recordId: string, context: OrcaRlsContext) {
+  async list(asnId: string, recordId: string | null, context: OrcaRlsContext) {
     this.scope(context, 'asn_evidence.read');
     return this.db.withOrcaContext(context, async (tx) => {
-      await this.record(tx, asnId, recordId, context);
+      const record = await this.record(tx, asnId, recordId, context);
       const rows = await tx.receiptEvidence.findMany({
         where: {
           receivingRecordId: recordId,
+          ...(recordId === null ? { receiptId: record.receiptId } : {}),
           warehouseId: context.warehouseId,
+          deletedAt: null,
+          receivingRound: record.receivingRound,
         },
         orderBy: { createdAt: 'asc' },
       });
@@ -44,19 +47,26 @@ export class ReceiptEvidenceService {
               row.verifiedAt !== null ||
               row.uploadedByPlatformUserId === this.actor(context),
           )
-          .map((row) => this.project(row)),
+          .map((row) => ({
+            ...this.project(row),
+            canDelete:
+              recordId === null &&
+              row.uploadedByPlatformUserId === this.actor(context),
+          })),
       };
     });
   }
 
   async presign(
     asnId: string,
-    recordId: string,
+    recordId: string | null,
     input: ReceiptEvidenceInput,
     context: OrcaRlsContext,
   ) {
     this.scope(context, 'asn_evidence.create');
     validateReceiptEvidence(input);
+    if (recordId !== null && input.contentType.startsWith('video/'))
+      throw evidenceError('INVALID');
     // Derive the seller from visible physical evidence before consuming its quota.
     const tenantId = await this.db.withOrcaContext(
       context,
@@ -73,14 +83,20 @@ export class ReceiptEvidenceService {
       });
     const row = await this.write(context, async (tx) => {
       const record = await this.record(tx, asnId, recordId, context, true);
+      if (recordId === null && input.expectedRound !== record.receivingRound)
+        throw evidenceError('CONFLICT');
       const prior = await tx.receiptEvidence.findFirst({
         where: { tenantId: record.tenantId, operationKey: input.operationKey },
       });
       if (prior) {
+        if (prior.deletedAt || prior.receivingRound !== record.receivingRound)
+          throw evidenceError('CONFLICT');
         if (
           prior.receivingRecordId !== recordId ||
+          (recordId === null && prior.receiptId !== record.receiptId) ||
           prior.uploadedByPlatformUserId !== this.actor(context) ||
           prior.sha256 !== input.sha256 ||
+          prior.note !== (input.note?.trim() ?? '') ||
           prior.contentType !== input.contentType ||
           prior.fileSizeBytes !== input.fileSizeBytes
         )
@@ -91,7 +107,12 @@ export class ReceiptEvidenceService {
       this.open(record);
       if (
         (await tx.receiptEvidence.count({
-          where: { receivingRecordId: recordId },
+          where: {
+            receivingRecordId: recordId,
+            ...(recordId === null ? { receiptId: record.receiptId } : {}),
+            deletedAt: null,
+            receivingRound: record.receivingRound,
+          },
         })) >= 10
       )
         throw evidenceError('LIMIT');
@@ -100,6 +121,8 @@ export class ReceiptEvidenceService {
           'image/png': 'png',
           'image/jpeg': 'jpg',
           'image/webp': 'webp',
+          'video/mp4': 'mp4',
+          'video/webm': 'webm',
         }[input.contentType];
       return tx.receiptEvidence.create({
         data: {
@@ -107,12 +130,15 @@ export class ReceiptEvidenceService {
           tenantId: record.tenantId,
           warehouseId: record.warehouseId,
           receivingRecordId: recordId,
+          receiptId: recordId === null ? record.receiptId : null,
           uploadedByPlatformUserId: this.actor(context),
           operationKey: input.operationKey,
-          objectKey: `tenants/${record.tenantId}/warehouses/${record.warehouseId}/receipts/${record.receiptId}/records/${recordId}/evidence/${id}.${extension}`,
+          objectKey: `tenants/${record.tenantId}/warehouses/${record.warehouseId}/receipts/${record.receiptId}${recordId === null ? '' : `/records/${recordId}`}/evidence/${id}.${extension}`,
           contentType: input.contentType,
           fileSizeBytes: input.fileSizeBytes,
           sha256: input.sha256,
+          note: input.note?.trim() ?? '',
+          receivingRound: record.receivingRound,
           createdAt: this.clock.now(),
         },
       });
@@ -126,21 +152,28 @@ export class ReceiptEvidenceService {
 
   async confirm(
     asnId: string,
-    recordId: string,
+    recordId: string | null,
     evidenceId: string,
     context: OrcaRlsContext,
   ) {
     this.scope(context, 'asn_evidence.update');
     const row = await this.db.withOrcaContext(context, async (tx) => {
       await this.record(tx, asnId, recordId, context);
-      return this.photo(tx, recordId, evidenceId, context, true);
+      return this.photo(tx, recordId, evidenceId, context, true, asnId);
     });
     if (row.verifiedAt) return this.project(row);
     // No network calls inside SQL transactions. Recheck live scope and state after storage I/O.
     await this.storage.verify(this.object(row));
     return this.write(context, async (tx) => {
       const record = await this.record(tx, asnId, recordId, context, true);
-      const current = await this.photo(tx, recordId, evidenceId, context, true);
+      const current = await this.photo(
+        tx,
+        recordId,
+        evidenceId,
+        context,
+        true,
+        asnId,
+      );
       if (current.verifiedAt) return this.project(current);
       this.open(record);
       return this.project(
@@ -154,23 +187,71 @@ export class ReceiptEvidenceService {
 
   async download(
     asnId: string,
-    recordId: string,
+    recordId: string | null,
     evidenceId: string,
     context: OrcaRlsContext,
   ) {
     this.scope(context, 'asn_evidence.read');
     const row = await this.db.withOrcaContext(context, async (tx) => {
       await this.record(tx, asnId, recordId, context);
-      return this.photo(tx, recordId, evidenceId, context);
+      return this.photo(tx, recordId, evidenceId, context, false, asnId);
     });
     if (!row.verifiedAt) throw evidenceError('UNVERIFIED');
     return { id: row.id, ...(await this.storage.signDownload(row.objectKey)) };
   }
 
+  async delete(
+    asnId: string,
+    recordId: string | null,
+    evidenceId: string,
+    context: OrcaRlsContext,
+  ) {
+    this.scope(context, 'asn_evidence.update');
+    if (recordId !== null) throw evidenceError('FORBIDDEN');
+    const row = await this.write(context, async (tx) => {
+      const record = await this.record(tx, asnId, null, context, true);
+      const current = await this.photo(
+        tx,
+        null,
+        evidenceId,
+        context,
+        true,
+        asnId,
+        true,
+      );
+      if (
+        current.receivingRecordId !== null ||
+        current.receiptId !== record.receiptId
+      )
+        throw evidenceError('NOT_FOUND');
+      if (current.deletedAt) return current;
+      if (current.receivingRound !== record.receivingRound)
+        throw evidenceError('CONFLICT');
+      this.open(record);
+      return tx.receiptEvidence.update({
+        where: { id: current.id },
+        data: { deletedAt: this.clock.now() },
+      });
+    });
+    if (!row.deletedAt) throw evidenceError('CONFLICT');
+    if (!this.storage.deleteObject) {
+      throw new ApplicationError({
+        category: 'DEPENDENCY_UNAVAILABLE',
+        code: 'UPLOAD.STORAGE_UNAVAILABLE',
+        message: 'Evidence storage does not support object cleanup.',
+        messageKey: 'upload.storageUnavailable',
+        retryable: true,
+      });
+    }
+    // The database tombstone commits first. Repeating this call is safe if storage cleanup failed.
+    await this.storage.deleteObject(row.objectKey);
+    return { id: row.id, deletedAt: row.deletedAt };
+  }
+
   private async record(
     tx: Prisma.TransactionClient,
     asnId: string,
-    recordId: string,
+    recordId: string | null,
     context: OrcaRlsContext,
     lock = false,
   ) {
@@ -178,6 +259,26 @@ export class ReceiptEvidenceService {
       await tx.$executeRaw`SET LOCAL lock_timeout='3s'`;
       await tx.$queryRaw`SELECT id FROM inbound_shipments WHERE id=${asnId}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
       await tx.$queryRaw`SELECT id FROM inbound_receipts WHERE inbound_shipment_id=${asnId}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
+    }
+    if (recordId === null) {
+      const receipt = await tx.inboundReceipt.findFirst({
+        where: { inboundShipmentId: asnId, warehouseId: context.warehouseId },
+        select: {
+          id: true,
+          tenantId: true,
+          warehouseId: true,
+          status: true,
+          receivingRound: true,
+          asn: { select: { status: true } },
+        },
+      });
+      if (!receipt) throw evidenceError('NOT_FOUND');
+      return {
+        ...receipt,
+        receiptId: receipt.id,
+        qcState: 'PENDING',
+        orcaReceipt: { status: receipt.status, asn: receipt.asn },
+      };
     }
     const record = await tx.receivingRecord.findFirst({
       where: {
@@ -192,13 +293,24 @@ export class ReceiptEvidenceService {
         warehouseId: true,
         receiptId: true,
         qcState: true,
+        orcaCount: { select: { receivingRound: true } },
         orcaReceipt: {
-          select: { status: true, asn: { select: { status: true } } },
+          select: {
+            status: true,
+            receivingRound: true,
+            asn: { select: { status: true } },
+          },
         },
       },
     });
     if (!record) throw evidenceError('NOT_FOUND');
-    return record;
+    if (
+      !record.orcaCount ||
+      !record.orcaReceipt ||
+      record.orcaCount.receivingRound !== record.orcaReceipt.receivingRound
+    )
+      throw evidenceError('CONFLICT');
+    return { ...record, receivingRound: record.orcaCount.receivingRound };
   }
   private open(record: {
     qcState: string;
@@ -207,25 +319,42 @@ export class ReceiptEvidenceService {
     if (
       record.qcState === 'APPROVED' ||
       record.orcaReceipt?.status !== 'RECEIVING' ||
-      !['ARRIVED', 'RECEIVING'].includes(record.orcaReceipt.asn.status)
+      !['ARRIVED', 'RECEIVING', 'DISCREPANCY'].includes(
+        record.orcaReceipt.asn.status,
+      )
     )
       throw evidenceError('CONFLICT');
   }
   private async photo(
     tx: Prisma.TransactionClient,
-    recordId: string,
+    recordId: string | null,
     id: string,
     context: OrcaRlsContext,
     creatorOnly = false,
+    asnId?: string,
+    includeDeleted = false,
   ) {
     const row = await tx.receiptEvidence.findFirst({
       where: {
         id,
         receivingRecordId: recordId,
         warehouseId: context.warehouseId,
+        ...(includeDeleted ? {} : { deletedAt: null }),
       },
     });
     if (!row) throw evidenceError('NOT_FOUND');
+    if (recordId === null) {
+      const receipt = await tx.inboundReceipt.findFirst({
+        where: {
+          id: row.receiptId ?? '',
+          inboundShipmentId: asnId,
+          warehouseId: context.warehouseId,
+        },
+      });
+      if (!receipt) throw evidenceError('NOT_FOUND');
+      if (!includeDeleted && row.receivingRound !== receipt.receivingRound)
+        throw evidenceError('CONFLICT');
+    }
     if (creatorOnly && row.uploadedByPlatformUserId !== this.actor(context))
       throw evidenceError('FORBIDDEN');
     return row;
@@ -234,6 +363,9 @@ export class ReceiptEvidenceService {
     return {
       id: row.id,
       receivingRecordId: row.receivingRecordId,
+      ...(row.receivingRecordId === null
+        ? { receiptId: row.receiptId, note: row.note }
+        : {}),
       contentType: row.contentType,
       fileSizeBytes: row.fileSizeBytes,
       createdAt: row.createdAt,
@@ -245,7 +377,9 @@ export class ReceiptEvidenceService {
     if (
       contentType !== 'image/png' &&
       contentType !== 'image/jpeg' &&
-      contentType !== 'image/webp'
+      contentType !== 'image/webp' &&
+      contentType !== 'video/mp4' &&
+      contentType !== 'video/webm'
     )
       throw evidenceError('INVALID');
     return {

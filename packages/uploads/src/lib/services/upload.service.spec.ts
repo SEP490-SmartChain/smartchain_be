@@ -125,15 +125,38 @@ describe('UploadService.createUploadUrl', () => {
     ).rejects.toMatchObject({ code: 'UPLOAD.OBJECT_FORBIDDEN' });
   });
 
-  it('rejects a platform identity without a tenant before signing', async () => {
-    await expect(
-      service.createUploadUrl({ ...avatarCommand, tenantId: null }),
-    ).rejects.toMatchObject({
-      code: 'UPLOAD.TENANT_REQUIRED',
-      category: 'AUTHORIZATION',
+  it('allows a platform identity to upload its own avatar without a tenant', async () => {
+    const result = await service.createUploadUrl({
+      ...avatarCommand,
+      tenantId: null,
     });
-    expect(signer.signUpload).not.toHaveBeenCalled();
+    expect(result.objectKey).toMatch(
+      new RegExp(
+        `^platform/users/${avatarCommand.actorUserId}/avatars/[^/]+\\.webp$`,
+      ),
+    );
+    expect(rateLimiter.consume).toHaveBeenCalledWith(
+      'platform',
+      avatarCommand.actorUserId,
+    );
+    expect(signer.signUpload).toHaveBeenCalledWith({
+      objectKey: result.objectKey,
+      contentType: 'image/webp',
+    });
   });
+
+  it.each([workspaceLogoCommand, reconciliationCommand])(
+    'rejects tenant-owned uploads without a tenant',
+    async (command) => {
+      await expect(
+        service.createUploadUrl({ ...command, tenantId: null }),
+      ).rejects.toMatchObject({
+        code: 'UPLOAD.TENANT_REQUIRED',
+        category: 'AUTHORIZATION',
+      });
+      expect(signer.signUpload).not.toHaveBeenCalled();
+    },
+  );
 
   it('rejects content types or extensions outside the purpose policy', async () => {
     await expect(
@@ -207,6 +230,7 @@ describe('UploadService.createAvatarDownloadUrl', () => {
 
     await expect(
       service.createAvatarDownloadUrl({
+        actorUserId: avatarCommand.actorUserId,
         tenantId: '00000000-0000-4000-8000-000000000001',
         objectKey,
       }),
@@ -215,6 +239,7 @@ describe('UploadService.createAvatarDownloadUrl', () => {
 
     await expect(
       service.createAvatarDownloadUrl({
+        actorUserId: avatarCommand.actorUserId,
         tenantId: '00000000-0000-4000-8000-000000000009',
         objectKey,
       }),
@@ -228,10 +253,44 @@ describe('UploadService.createAvatarDownloadUrl', () => {
 
     await expect(
       service.createAvatarDownloadUrl({
+        actorUserId: avatarCommand.actorUserId,
         tenantId: '00000000-0000-4000-8000-000000000001',
         objectKey:
           'tenants/00000000-0000-4000-8000-000000000001/users/user-1/avatars/avatar.webp',
       }),
     ).rejects.toMatchObject({ code: 'UPLOAD.STORAGE_UNAVAILABLE' });
+  });
+
+  it('signs only the current platform user avatar and denies other users or seller objects', async () => {
+    const signer = new StubUploadSigner();
+    signer.signDownload.mockResolvedValue({
+      downloadUrl: 'https://storage.example.test/signed',
+      expiresInSeconds: 900,
+    });
+    const service = new UploadService(signer, new StubUploadRateLimiter());
+    const command = { tenantId: null, actorUserId: avatarCommand.actorUserId };
+    const objectKey = `platform/users/${command.actorUserId}/avatars/avatar.webp`;
+
+    await expect(
+      service.createAvatarDownloadUrl({ ...command, objectKey }),
+    ).resolves.toMatchObject({ expiresInSeconds: 900 });
+    signer.signDownload.mockClear();
+    for (const invalidKey of [
+      'platform/users/other-user/avatars/avatar.webp',
+      `tenants/${avatarCommand.tenantId}/users/${command.actorUserId}/avatars/avatar.webp`,
+      `platform/users/${command.actorUserId}/avatars/nested/avatar.webp`,
+    ]) {
+      await expect(
+        service.createAvatarDownloadUrl({ ...command, objectKey: invalidKey }),
+      ).rejects.toMatchObject({ code: 'UPLOAD.OBJECT_FORBIDDEN' });
+    }
+    await expect(
+      service.createAvatarDownloadUrl({
+        ...command,
+        tenantId: avatarCommand.tenantId,
+        objectKey,
+      }),
+    ).rejects.toMatchObject({ code: 'UPLOAD.OBJECT_FORBIDDEN' });
+    expect(signer.signDownload).not.toHaveBeenCalled();
   });
 });

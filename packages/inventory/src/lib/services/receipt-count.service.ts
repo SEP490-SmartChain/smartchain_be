@@ -25,6 +25,7 @@ const countInclude = {
         select: {
           id: true,
           lotCode: true,
+          codeSource: true,
           manufacturedOn: true,
           expiresOn: true,
           status: true,
@@ -47,6 +48,7 @@ function projectCount(row: CountRow) {
       recordId: record.id,
       lotId: record.orcaLot.id,
       lotCode: record.orcaLot.lotCode,
+      lotCodeSource: record.orcaLot.codeSource,
       receivedQty: record.receivedQty,
       quarantinedQty: record.quarantinedQty,
       qcState: record.qcState,
@@ -74,21 +76,37 @@ export class ReceiptCountService {
         select: {
           id: true,
           version: true,
+          receivingRound: true,
           status: true,
+          reviews: {
+            orderBy: { receiptVersion: 'desc' },
+            take: 1,
+            select: {
+              id: true,
+              decision: true,
+              reason: true,
+              reviewedAt: true,
+              receiptVersion: true,
+            },
+          },
           asn: {
             select: {
               id: true,
               asnCode: true,
+              cartonCount: true,
               status: true,
               orcaInboundLineInboundShipmentId: {
                 orderBy: { lineNo: 'asc' },
                 select: {
                   id: true,
                   lineNo: true,
+                  declaredQty: true,
                   orcaProduct: {
                     select: {
                       sku: true,
                       name: true,
+                      trackLot: true,
+                      manufactureRequired: true,
                       trackExpiry: true,
                       shelfLifeDays: true,
                       minInboundShelfLifePct: true,
@@ -109,19 +127,27 @@ export class ReceiptCountService {
       return {
         receiptId: receipt.id,
         version: receipt.version,
+        receivingRound: receipt.receivingRound,
+        lastReview: receipt.reviews[0] ?? null,
         status: receipt.status,
         asnId: receipt.asn.id,
         asnCode: receipt.asn.asnCode,
+        cartonCount: receipt.asn.cartonCount,
         asnStatus: receipt.asn.status,
         lines: receipt.asn.orcaInboundLineInboundShipmentId.map((line) => {
           const count = receipt.counts.find(
-            (row) => row.inboundLineId === line.id,
+            (row) =>
+              row.inboundLineId === line.id &&
+              row.receivingRound === receipt.receivingRound,
           );
           return {
             id: line.id,
             lineNo: line.lineNo,
             sku: line.orcaProduct.sku,
             productName: line.orcaProduct.name,
+            declaredQty: line.declaredQty,
+            trackLot: line.orcaProduct.trackLot,
+            manufactureRequired: line.orcaProduct.manufactureRequired,
             trackExpiry: line.orcaProduct.trackExpiry,
             shelfLifeDays: line.orcaProduct.shelfLifeDays,
             minInboundShelfLifePct: Number(
@@ -140,7 +166,7 @@ export class ReceiptCountService {
     context: OrcaRlsContext,
   ) {
     this.scope(context, 'asn_count.create');
-    const payloadHash = countPayloadHash(asnId, input);
+    const payloadHash = countPayloadHash(asnId, input, true);
     const warehouseId = context.warehouseId!;
     const actorId =
       context.actorScope === 'PLATFORM' ? context.platformUserId : undefined;
@@ -172,6 +198,11 @@ export class ReceiptCountService {
           include: countInclude,
         });
         if (prior) {
+          if (prior.receivingRound !== receipt.receivingRound)
+            throw countError(
+              'STALE',
+              'This count belongs to a previous receiving round. Start a new count.',
+            );
           if (
             prior.receiptId !== receipt.id ||
             prior.payloadHash !== payloadHash
@@ -206,6 +237,8 @@ export class ReceiptCountService {
             productId: true,
             orcaProduct: {
               select: {
+                trackLot: true,
+                manufactureRequired: true,
                 trackExpiry: true,
                 shelfLifeDays: true,
                 minInboundShelfLifePct: true,
@@ -223,16 +256,71 @@ export class ReceiptCountService {
             where: {
               receiptId: receipt.id,
               inboundLineId: input.inboundLineId,
+              receivingRound: receipt.receivingRound,
             },
           })) ||
           (await tx.receivingRecord.count({
-            where: { inboundLineId: input.inboundLineId },
+            where: {
+              inboundLineId: input.inboundLineId,
+              OR: [
+                { countId: null },
+                { orcaCount: { receivingRound: receipt.receivingRound } },
+              ],
+            },
           }))
         )
           throw countError(
             'ALREADY_COUNTED',
             'Actual count evidence already exists. Use reviewed corrections instead of overwriting it.',
           );
+        if (
+          input.receivedQty > 0 &&
+          (line.orcaProduct.trackLot
+            ? input.lots.length === 0 && input.generateLotCodes !== true
+            : input.lots.length !== 0)
+        )
+          throw countError(
+            'INVALID_LOT',
+            'Tracked SKUs require lot details or system-generated receiving codes; untracked SKUs use a server-generated receiving reference.',
+          );
+        if (
+          input.lots.some((lot) => !lot.lotCode?.trim()) &&
+          input.generateLotCodes !== true
+        )
+          throw countError(
+            'INVALID_LOT',
+            'Missing lot codes must be generated by the receiving system.',
+          );
+        const physicalLots =
+          !line.orcaProduct.trackLot && input.receivedQty > 0
+            ? [
+                {
+                  lotCode: `RCV-${input.operationKey}`,
+                  receivedQty: input.receivedQty,
+                  codeSource: 'RECEIVING' as const,
+                },
+              ]
+            : input.receivedQty > 0 &&
+                input.lots.length === 0 &&
+                input.generateLotCodes === true
+              ? [
+                  {
+                    lotCode: `RCV-${input.operationKey}`,
+                    receivedQty: input.receivedQty,
+                    codeSource: 'RECEIVING' as const,
+                  },
+                ]
+              : input.lots.map((lot, index) => {
+                  const lotCode = lot.lotCode?.trim();
+                  return {
+                    ...lot,
+                    lotCode:
+                      lotCode || `RCV-${input.operationKey}-L${index + 1}`,
+                    codeSource: lotCode
+                      ? ('PACKAGING' as const)
+                      : ('RECEIVING' as const),
+                  };
+                });
         const now = this.clock.now();
         if (!Number.isFinite(now.getTime()) || now < receipt.startedAt)
           throw countError(
@@ -248,10 +336,10 @@ export class ReceiptCountService {
           where: {
             tenantId: asn.tenantId,
             productId: line.productId,
-            lotCode: { in: input.lots.map((lot) => lot.lotCode.trim()) },
+            lotCode: { in: physicalLots.map((lot) => lot.lotCode.trim()) },
           },
         });
-        const lots = input.lots.map((lot) => {
+        const lots = physicalLots.map((lot) => {
           const recorded = existing.find(
             (row) => row.lotCode === lot.lotCode.trim(),
           );
@@ -281,6 +369,7 @@ export class ReceiptCountService {
             countedByPlatformUserId: actorId!,
             countedAt: now,
             receiptVersion: receipt.version + 1,
+            receivingRound: receipt.receivingRound,
           },
         });
         for (const lot of lots) {
@@ -294,6 +383,7 @@ export class ReceiptCountService {
                 tenantId: asn.tenantId,
                 productId: line.productId,
                 lotCode: lot.input.lotCode.trim(),
+                codeSource: lot.input.codeSource,
                 manufacturedOn: lot.dates.manufacturedOn,
                 expiresOn: lot.dates.expiresOn,
                 firstReceivedAt: now,

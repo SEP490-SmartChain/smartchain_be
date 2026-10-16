@@ -76,21 +76,29 @@ function receipt() {
     ...privateFields,
     id,
     version: 2,
+    receivingRound: 1,
+    reviews: [],
     status: 'RECEIVING',
     asn: {
       ...privateFields,
       id,
       asnCode: 'ASN-TEST',
+      cartonCount: 20,
       status: 'RECEIVING',
       orcaInboundLineInboundShipmentId: [
         {
           ...privateFields,
           id,
           lineNo: 1,
+          declaredQty: 10,
+          declaredLotCode: 'synthetic-seller-lot',
+          declaredExpiryOn: new Date('2028-01-01'),
           orcaProduct: {
             ...privateFields,
             sku: 'SKU-TEST',
             name: 'Test goods',
+            trackLot: true,
+            manufactureRequired: false,
             trackExpiry: true,
             shelfLifeDays: 365,
             minInboundShelfLifePct: new Prisma.Decimal(80),
@@ -103,6 +111,7 @@ function receipt() {
         ...privateFields,
         id,
         receiptId: id,
+        receivingRound: 1,
         inboundLineId: id,
         receivedQty: 2,
         receiptVersion: 1,
@@ -120,6 +129,7 @@ function receipt() {
               ...privateFields,
               id,
               lotCode: 'LOT-TEST',
+              codeSource: 'PACKAGING',
               manufacturedOn: now,
               expiresOn: new Date('2027-10-13T00:00:00Z'),
               status: 'SELLABLE',
@@ -215,6 +225,14 @@ describe('SS-1302 field and private-download HTTP contracts', () => {
       id,
       tenantId: foreignId,
       warehouseId,
+      receiptId: id,
+      qcState: 'PENDING',
+      orcaCount: { receivingRound: 1 },
+      orcaReceipt: {
+        status: 'RECEIVING',
+        receivingRound: 1,
+        asn: { status: 'RECEIVING' },
+      },
     });
     tx.receiptEvidence.findMany.mockResolvedValue([photo()]);
     tx.receiptEvidence.findFirst.mockResolvedValue(photo());
@@ -278,6 +296,7 @@ describe('SS-1302 field and private-download HTTP contracts', () => {
         warehouseId,
         asnCode: 'ASN-TEST',
         status: 'RECEIVING',
+        reinspectionRequired: false,
         arrivedAt: now.toISOString(),
         expectedArrivalAt: null,
         version: 1,
@@ -327,7 +346,7 @@ describe('SS-1302 field and private-download HTTP contracts', () => {
   );
 
   it.each(['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'] as const)(
-    'returns only operational receiving fields to %s',
+    'returns seller quantities and actual counts without private fields to %s',
     async (role) => {
       iam.authenticate.mockResolvedValue(actor(role));
       const response = await fetch(
@@ -340,9 +359,12 @@ describe('SS-1302 field and private-download HTTP contracts', () => {
       expect(envelopeData(body)).toEqual({
         receiptId: id,
         version: 2,
+        receivingRound: 1,
+        lastReview: null,
         status: 'RECEIVING',
         asnId: id,
         asnCode: 'ASN-TEST',
+        cartonCount: 20,
         asnStatus: 'RECEIVING',
         lines: [
           {
@@ -350,6 +372,9 @@ describe('SS-1302 field and private-download HTTP contracts', () => {
             lineNo: 1,
             sku: 'SKU-TEST',
             productName: 'Test goods',
+            declaredQty: 10,
+            trackLot: true,
+            manufactureRequired: false,
             trackExpiry: true,
             shelfLifeDays: 365,
             minInboundShelfLifePct: 80,
@@ -365,6 +390,7 @@ describe('SS-1302 field and private-download HTTP contracts', () => {
                   recordId: id,
                   lotId: id,
                   lotCode: 'LOT-TEST',
+                  lotCodeSource: 'PACKAGING',
                   receivedQty: 2,
                   quarantinedQty: 0,
                   qcState: 'PENDING',
@@ -384,6 +410,7 @@ describe('SS-1302 field and private-download HTTP contracts', () => {
         'synthetic-secret-marker',
         'synthetic-recipient-marker',
         'synthetic-hash',
+        'synthetic-seller-lot',
       ]) {
         expect(JSON.stringify(body)).not.toContain(marker);
       }
@@ -396,6 +423,28 @@ describe('SS-1302 field and private-download HTTP contracts', () => {
         },
         expect.any(Function),
       );
+    },
+  );
+
+  it.each(['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'] as const)(
+    'keeps declarations visible before %s has any saved count',
+    async (role) => {
+      iam.authenticate.mockResolvedValue(actor(role));
+      tx.inboundReceipt.findFirst.mockResolvedValue({
+        ...receipt(),
+        counts: [],
+      });
+
+      const response = await fetch(
+        `${base}/v1/warehouses/${warehouseId}/asns/${id}/receiving`,
+        { headers },
+      );
+
+      expect(response.status).toBe(200);
+      expect(envelopeData(await response.json())).toMatchObject({
+        cartonCount: 20,
+        lines: [{ declaredQty: 10, count: null }],
+      });
     },
   );
 
@@ -415,6 +464,7 @@ describe('SS-1302 field and private-download HTTP contracts', () => {
             fileSizeBytes: 68,
             createdAt: now.toISOString(),
             verifiedAt: now.toISOString(),
+            canDelete: false,
           },
         ],
       });
@@ -476,7 +526,7 @@ describe('SS-1302 field and private-download HTTP contracts', () => {
       );
       if (missing === 'photo')
         expect(tx.receiptEvidence.findFirst).toHaveBeenCalledWith({
-          where: { id, receivingRecordId: id, warehouseId },
+          where: { id, receivingRecordId: id, warehouseId, deletedAt: null },
         });
     },
   );

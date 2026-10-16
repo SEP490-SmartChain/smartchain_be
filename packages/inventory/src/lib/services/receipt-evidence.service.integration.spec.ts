@@ -64,6 +64,7 @@ const enabled = Boolean(
     });
     const input = () => ({
       operationKey: randomUUID(),
+      expectedRound: 1,
       contentType: 'image/png' as const,
       fileSizeBytes: 68,
       sha256: 'a'.repeat(64),
@@ -114,6 +115,106 @@ const enabled = Boolean(
         receiptId: checked.receiptId,
       };
     }
+    async function sessionFixture() {
+      const asn = await owner.inboundShipment.create({
+        data: {
+          tenantId,
+          warehouseId,
+          asnCode: `SESSION-${randomUUID()}`,
+          status: 'SUBMITTED',
+          submittedAt: now,
+          cartonLabelRefs: [],
+          createdByUserId: seller,
+        },
+      });
+      const line = await owner.inboundLine.create({
+        data: {
+          tenantId,
+          warehouseId,
+          inboundShipmentId: asn.id,
+          productId,
+          lineNo: 1,
+          declaredQty: 10,
+        },
+      });
+      const checked = await arrival.checkIn(
+        asn.id,
+        1,
+        context(staff, warehouseId, 'asn_arrival.create'),
+      );
+      return { asnId: asn.id, receiptId: checked.receiptId, lineId: line.id };
+    }
+    it('saves and replays video before counts and retains proof for zero received units', async () => {
+      const f = await sessionFixture();
+      const metadata = {
+        ...input(),
+        contentType: 'video/mp4' as const,
+        fileSizeBytes: 6 * 1024 * 1024,
+      };
+      const intent = await evidence.presign(f.asnId, null, metadata, context());
+      expect(intent.evidence).toMatchObject({
+        receiptId: f.receiptId,
+        receivingRecordId: null,
+        contentType: 'video/mp4',
+      });
+      expect(
+        await owner.receivingRecord.count({
+          where: { receiptId: f.receiptId },
+        }),
+      ).toBe(0);
+      const saved = await evidence.confirm(
+        f.asnId,
+        null,
+        intent.evidence.id,
+        context(staff, warehouseId, 'asn_evidence.update'),
+      );
+      const replay = await evidence.presign(f.asnId, null, metadata, context());
+      expect(replay.upload).toBeNull();
+      expect(replay.evidence.id).toBe(saved.id);
+      await counts.record(
+        f.asnId,
+        {
+          operationKey: randomUUID(),
+          expectedVersion: 1,
+          inboundLineId: f.lineId,
+          receivedQty: 0,
+          lots: [],
+        },
+        context(staff, warehouseId, 'asn_count.create'),
+      );
+      expect(
+        (
+          await evidence.list(
+            f.asnId,
+            null,
+            context(manager, warehouseId, 'asn_evidence.read'),
+          )
+        ).items,
+      ).toHaveLength(1);
+      const another = await sessionFixture();
+      await expect(
+        evidence.download(
+          another.asnId,
+          null,
+          saved.id,
+          context(manager, warehouseId, 'asn_evidence.read'),
+        ),
+      ).rejects.toMatchObject({ code: 'INBOUND.EVIDENCE_NOT_FOUND' });
+      expect(
+        await owner.receivingRecord.count({
+          where: { receiptId: f.receiptId },
+        }),
+      ).toBe(0);
+    });
+    it('does not let another receipt replay an existing video intent', async () => {
+      const first = await sessionFixture(),
+        second = await sessionFixture(),
+        metadata = input();
+      await evidence.presign(first.asnId, null, metadata, context());
+      await expect(
+        evidence.presign(second.asnId, null, metadata, context()),
+      ).rejects.toMatchObject({ code: 'INBOUND.EVIDENCE_CONFLICT' });
+    });
     beforeEach(() => {
       jest.resetAllMocks();
       jest.mocked(storage.signUpload).mockResolvedValue({

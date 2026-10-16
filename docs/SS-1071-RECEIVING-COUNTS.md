@@ -9,9 +9,12 @@ does not approve QC, post stock, complete receiving or send a seller notificatio
 
 `GET /v1/warehouses/:warehouseId/asns/:id/receiving` requires `asn.read`.
 Assigned Staff and Manager can read the receipt revision, operational SKU expiry
-settings and recorded counts. Uncounted lines have `count: null`; a saved zero
-has a count with `receivedQty: 0`. Financial fields and seller declarations are
-excluded from this count projection.
+settings, seller-declared `cartonCount`, per-line `declaredQty` and recorded counts.
+These declaration fields support comparison in both Staff and Manager receiving
+views. They never prefill or create actual counts. Uncounted lines have `count: null`;
+a saved zero has a count with `receivedQty: 0`. Seller lot/expiry declarations,
+financial fields, credentials and recipient PII remain excluded. The warehouse
+ASN directory retains its separate minimal projection. No database migration is required.
 
 `POST /v1/warehouses/:warehouseId/asns/:id/receiving/counts` requires
 `asn_count.create`, a live PLATFORM Staff role and current warehouse assignment.
@@ -22,13 +25,18 @@ excluded from this count projection.
   "expectedVersion": 1,
   "inboundLineId": "00000000-0000-4000-8000-000000000002",
   "receivedQty": 7,
-  "lots": [{ "lotCode": "PHYSICAL-LOT", "receivedQty": 7, "expiresOn": "2027-01-01" }]
+  "generateLotCodes": true,
+  "lots": []
 }
 ```
 
 `expectedVersion` is the receipt revision, not the ASN revision. Quantities must
-be integers from 0 to 1,000,000. At most 50 distinct trimmed lot codes are allowed;
-positive lot quantities must sum exactly to the total. Zero uses an empty lot
+be integers from 0 to 1,000,000. With `generateLotCodes`, the server creates a
+stable `RCV-<operation UUID>` reference for received units; the Staff form never
+asks for a LOT code. Expiry/manufacture-controlled goods can send up to 50
+date-specific quantity rows without codes; the server generates a code per row.
+If a trusted packaging code is explicitly provided, it remains the lot code.
+Positive lot quantities must sum exactly to the total. Zero uses an empty lot
 array. Manufacture/expiry are real `YYYY-MM-DD` calendar dates. Future manufacture,
 inconsistent dates, missing required expiry/duration and changes to existing lot
 provenance are rejected. SKU duration can derive expiry from physical manufacture.

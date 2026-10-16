@@ -1,7 +1,12 @@
 /** Object storage only; receipt ownership and live assignment stay with inbound. */
 export interface EvidenceObject {
   readonly objectKey: string;
-  readonly contentType: 'image/jpeg' | 'image/png' | 'image/webp';
+  readonly contentType:
+    | 'image/jpeg'
+    | 'image/png'
+    | 'image/webp'
+    | 'video/mp4'
+    | 'video/webm';
   readonly fileSizeBytes: number;
   readonly sha256: string;
 }
@@ -22,4 +27,6 @@ export abstract class EvidenceStorage {
     readonly downloadUrl: string;
     readonly expiresInSeconds: number;
   }>;
+  /** Optional during rolling deployments; idempotently remove a private object when supported. */
+  deleteObject?(objectKey: string): Promise<void>;
 }

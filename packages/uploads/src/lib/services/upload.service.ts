@@ -79,12 +79,14 @@ function safeFileName(fileName: string): string {
 }
 
 function buildObjectKey(
-  command: CreateUploadCommand & { tenantId: string },
+  command: CreateUploadCommand,
   fileName: string,
 ): string {
   const prefix =
     command.purpose === 'AVATAR'
-      ? ['tenants', command.tenantId, 'users', command.actorUserId, 'avatars']
+      ? command.tenantId === null
+        ? ['platform', 'users', command.actorUserId, 'avatars']
+        : ['tenants', command.tenantId, 'users', command.actorUserId, 'avatars']
       : command.purpose === 'WORKSPACE_LOGO'
         ? ['tenants', command.tenantId, 'workspace', 'logo']
         : ['tenants', command.tenantId, 'reconciliation', 'uploads'];
@@ -100,7 +102,9 @@ export class UploadService {
   ) {}
 
   async createUploadUrl(command: CreateUploadCommand): Promise<UploadResult> {
-    if (command.tenantId === null) throw tenantUploadRequired();
+    if (command.tenantId === null && command.purpose !== 'AVATAR') {
+      throw tenantUploadRequired();
+    }
 
     const policy = UPLOAD_POLICIES[command.purpose];
     if (
@@ -121,17 +125,14 @@ export class UploadService {
     }
 
     const rateLimit = await this.rateLimiter.consume(
-      command.tenantId,
+      command.tenantId ?? 'platform',
       command.actorUserId,
     );
     if (!rateLimit.isAllowed) {
       throw uploadRateLimited(rateLimit.retryAfterSeconds);
     }
 
-    const objectKey = buildObjectKey(
-      { ...command, tenantId: command.tenantId },
-      fileName,
-    );
+    const objectKey = buildObjectKey(command, fileName);
 
     try {
       const signed = await this.signer.signUpload({
@@ -174,14 +175,15 @@ export class UploadService {
   async createAvatarDownloadUrl(
     command: CreateAvatarDownloadCommand,
   ): Promise<AvatarDownloadResult> {
-    if (command.tenantId === null) throw tenantUploadRequired();
-
-    const escapedTenantId = command.tenantId.replace(
-      /[.*+?^${}()|[\]\\]/g,
-      '\\$&',
-    );
+    const prefix =
+      command.tenantId === null
+        ? `platform/users/${command.actorUserId}/avatars/`
+        : `tenants/${command.tenantId}/users/`;
+    const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const avatarObjectPattern = new RegExp(
-      `^tenants/${escapedTenantId}/users/[^/]+/avatars/[^/]+$`,
+      command.tenantId === null
+        ? `^${escapedPrefix}[^/]+$`
+        : `^${escapedPrefix}[^/]+/avatars/[^/]+$`,
     );
     if (!avatarObjectPattern.test(command.objectKey)) {
       throw new ApplicationError({

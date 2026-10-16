@@ -16,6 +16,7 @@ import {
 } from './putaway-planning.service';
 import { Queue, Worker } from 'bullmq';
 import { PutawayPlanningProcessor } from '../putaway-worker.module';
+import { recordReceiptSessionEvidence } from './receipt-session-evidence.fixture';
 
 function testUrl(name: string): string {
   const value = process.env[name];
@@ -178,6 +179,12 @@ const enabled = Boolean(
           stockId: undefined,
           fromBinId: undefined,
         };
+      await recordReceiptSessionEvidence(
+        app,
+        clock,
+        asn.id,
+        context(w.id, 'asn_evidence.create'),
+      );
       await new ReceiptInspectionService(app, clock).propose(
         asn.id,
         recordId,

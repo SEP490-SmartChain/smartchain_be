@@ -6,15 +6,16 @@ allowing clients to choose arbitrary object keys. Purpose-level role authorizati
 the central ORCA policy (`packages/iam/src/lib/domain/authz.ts`) at the API boundary, not by role
 names inside this package.
 
-- `AVATAR`: any authenticated tenant user; JPEG, PNG, or WebP; maximum 5 MiB; object keys are
-  scoped to `tenants/<tenantId>/users/<userId>/avatars/`.
+- `AVATAR`: authenticated seller or PLATFORM user; JPEG, PNG, or WebP; maximum 5 MiB. Seller keys
+  use `tenants/<tenantId>/users/<userId>/avatars/`; PLATFORM keys use
+  `platform/users/<userId>/avatars/` without a seller workspace.
 - `WORKSPACE_LOGO`: Tenant Admin only; JPEG, PNG, or WebP; maximum 5 MiB; object keys are scoped to
   `tenants/<tenantId>/workspace/logo/`.
 - `RECONCILIATION`: Tenant Admin or Accountant; CSV, XLS, or XLSX; maximum 50 MiB; object keys are
   scoped to `tenants/<tenantId>/reconciliation/uploads/`.
 
 The client must upload using the returned `Content-Type` header. Redis limits presign requests per
-tenant and user (10 requests per 60 seconds by default); quota exhaustion returns `429` with a
+tenant and user (or the platform namespace and user, 10 requests per 60 seconds by default); quota exhaustion returns `429` with a
 `Retry-After` response header.
 
 `POST /api/v1/uploads/workspace-logo-url` accepts a private workspace logo object key and returns
@@ -23,7 +24,8 @@ inside the authenticated tenant's `tenants/<tenantId>/workspace/logo/` namespace
 
 `POST /api/v1/uploads/avatar-url` accepts a private avatar object key and returns a short-lived
 signed `GET` URL for display. The service only signs keys under the authenticated tenant's
-`tenants/<tenantId>/users/<userId>/avatars/` namespace; malformed or cross-tenant keys return
+`tenants/<tenantId>/users/<userId>/avatars/` namespace. PLATFORM callers can read only their own
+`platform/users/<userId>/avatars/` objects. Malformed, cross-user PLATFORM or cross-tenant keys return
 `403`, while object-storage failures return `503`.
 
 ## Private receipt photos (SS-1071 / UC-39)
@@ -53,3 +55,9 @@ against a disposable loopback MinIO fixture. It requires
 and private `orca-evidence-test` bucket defined in the integration fixture.
 Never point this target at project or production storage. Normal unit tests
 exclude this dedicated target; an ordinary unit pass does not prove object I/O.
+
+## Receipt videos
+
+Receipt-session evidence also accepts MP4/WebM up to 50 MiB, with bounded storage
+verification, checksum and container-signature checks. Lot QC photos retain the
+5 MiB image-only contract. See [web receiving contract](../../docs/RECEIVING-WEB-MEDIA.md).

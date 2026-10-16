@@ -3,6 +3,7 @@ import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsInt,
   IsISO8601,
   IsOptional,
@@ -19,7 +20,8 @@ import {
 import { i18nMessage } from '@orca/shared';
 
 export class CountLotDto {
-  @ApiProperty({ maxLength: 100 })
+  @ApiPropertyOptional({ maxLength: 100 })
+  @IsOptional()
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim() : value,
   )
@@ -28,7 +30,7 @@ export class CountLotDto {
   @MaxLength(100, {
     message: i18nMessage('validation.maxLength', { max: 100 }),
   })
-  lotCode!: string;
+  lotCode?: string;
 
   @ApiProperty({ minimum: 1, maximum: 1000000 })
   @Type(() => Number)
@@ -57,6 +59,14 @@ export class CountLotDto {
 }
 
 export class ReceiptCountDto {
+  @ApiPropertyOptional({
+    description:
+      'Generate internal lot codes when packaging codes are unavailable',
+  })
+  @IsOptional()
+  @IsBoolean({ message: i18nMessage('validation.boolean') })
+  generateLotCodes?: boolean;
+
   @ApiProperty({ format: 'uuid' })
   @IsUUID('4', { message: i18nMessage('validation.uuid') })
   operationKey!: string;
@@ -86,7 +96,8 @@ export class ReceiptCountDto {
   @ApiProperty({
     type: [CountLotDto],
     maxItems: 50,
-    description: 'Observed lot breakdown; empty only when receivedQty is zero.',
+    description:
+      'Optional date-specific breakdown; lot codes may be generated internally.',
   })
   @IsArray({ message: i18nMessage('validation.array') })
   @ArrayMaxSize(50, {

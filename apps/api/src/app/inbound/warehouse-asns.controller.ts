@@ -66,7 +66,7 @@ export class WarehouseAsnsController {
   @RequireOrcaAction('asn.read')
   @ApiOperation({
     summary:
-      'UC-38: Read the receipt revision and observed lot counts in an assigned warehouse',
+      'UC-38: Read seller-declared quantities, carton count and observed counts in an assigned warehouse',
   })
   @ApiOkEnvelope(ReceivingStateResponseDto)
   @ApiErrorEnvelope(404, 'No arrived receipt in the selected warehouse')

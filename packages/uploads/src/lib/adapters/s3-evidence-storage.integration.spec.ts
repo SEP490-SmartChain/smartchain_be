@@ -89,6 +89,26 @@ describe('QC image evidence with disposable MinIO', () => {
       (await fetch(`${endpoint}/${bucket}/${input.objectKey}`)).status,
     ).toBe(403);
   });
+  it('stores checksum-bound receipt video above the photo limit and rejects changed bytes', async () => {
+    const bytes = Buffer.alloc(6 * 1024 * 1024);
+    Buffer.from('000000186674797069736f6d0000020069736f6d6d703432', 'hex').copy(
+      bytes,
+    );
+    const input: EvidenceObject = {
+      ...object(bytes),
+      contentType: 'video/mp4',
+    };
+    expect((await put(input, bytes)).status).toBe(200);
+    await expect(storage.verify(input)).resolves.toBeUndefined();
+    const signed = await storage.signDownload(input.objectKey);
+    const result = await fetch(signed.downloadUrl);
+    expect(result.headers.get('content-type')).toBe('video/mp4');
+    expect(Buffer.from(await result.arrayBuffer())).toEqual(bytes);
+    const changed = Buffer.from(bytes);
+    changed[100] = 1;
+    expect((await put(input, changed)).ok).toBe(false);
+    await expect(storage.verify(input)).resolves.toBeUndefined();
+  });
   it('rejects an upload with a changed body under the original checksum', async () => {
     const input = object();
     const changed = Buffer.from(png);

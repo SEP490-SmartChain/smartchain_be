@@ -49,6 +49,7 @@ export interface WorkspaceLogoDownloadResult {
 
 export interface CreateAvatarDownloadCommand {
   readonly tenantId: string | null;
+  readonly actorUserId: string;
   readonly objectKey: string;
 }
 
