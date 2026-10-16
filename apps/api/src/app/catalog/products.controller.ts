@@ -83,6 +83,7 @@ class ProductDto implements Product {
   @ApiProperty() isActive!: boolean;
   @ApiPropertyOptional() trackLot?: boolean;
   @ApiPropertyOptional() trackExpiry?: boolean;
+  @ApiPropertyOptional() manufactureRequired?: boolean;
   @ApiPropertyOptional({ nullable: true }) shelfLifeDays?: number | null;
   @ApiPropertyOptional() minInboundShelfLifePct?: string;
   @ApiPropertyOptional() minOutboundDays?: number;

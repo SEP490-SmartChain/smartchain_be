@@ -82,6 +82,7 @@ const configure = (overrides: Record<string, unknown> = {}) =>
   plainToInstance(ConfigureProductDto, {
     trackLot: true,
     trackExpiry: false,
+    manufactureRequired: false,
     shelfLifeDays: null,
     minInboundShelfLifePct: 50,
     minOutboundDays: 7,
@@ -95,6 +96,7 @@ it('FE-07.01 UTC0005: Create DTO explicitly disables lot/expiry tracking and inc
       create({
         trackLot: false,
         trackExpiry: false,
+        manufactureRequired: false,
         barcode: '00123',
         declaredCostVnd: '99999999999999999999',
       }),
@@ -181,6 +183,7 @@ it('FE-23.02 UTC0005: Tracking is disabled, shelf life=null and day/percentage t
       configure({
         trackLot: false,
         trackExpiry: false,
+        manufactureRequired: false,
         shelfLifeDays: null,
         minInboundShelfLifePct: 0,
         minOutboundDays: 0,
@@ -198,6 +201,7 @@ it('FE-23.02 UTC0005: Tracking is disabled, shelf life=null and day/percentage t
     {
       trackLot: false,
       trackExpiry: false,
+      manufactureRequired: false,
       shelfLifeDays: null,
       minInboundShelfLifePct: 0,
       minOutboundDays: 0,
