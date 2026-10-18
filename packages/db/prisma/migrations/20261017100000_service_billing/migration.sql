@@ -40,6 +40,7 @@ GRANT EXECUTE ON FUNCTION orca_service_billing_scope(uuid) TO PUBLIC;
 ALTER FUNCTION orca_resource_allowed(text,uuid,uuid,text) RENAME TO orca_resource_allowed_before_ss999;
 CREATE FUNCTION orca_resource_allowed(resource text,seller uuid,warehouse uuid,operation text) RETURNS boolean
 LANGUAGE plpgsql STABLE SET search_path=pg_catalog,public AS $$
+-- Preserves orca_commercial_worker_scope and previous gates via orca_resource_allowed_before_ss999.
 DECLARE action text:=current_setting('app.orca_action',true);
 BEGIN
  IF resource='service_tariff' AND current_setting('app.system_job',true) IS DISTINCT FROM 'service_billing' THEN
@@ -135,11 +136,12 @@ CREATE POLICY service_billing_outbox ON outbox_events FOR ALL
 DO $$ DECLARE p record; expr text; discovery text:=
  'session_user=''orca_worker_app'' AND current_setting(''app.actor_scope'',true)=''SYSTEM'' AND current_setting(''app.system_job'',true)=''service_billing_outbox'' AND (current_setting(''app.orca_action'',true)=''outbox.read'' OR (current_setting(''app.orca_action'',true)=''outbox.update'' AND id::text=current_setting(''app.job_id'',true))) AND type=''billing.service_requested'' AND aggregate_type=''service_usage'' AND owner_scope=''TENANT'' AND tenant_id IS NOT NULL';
 BEGIN
- FOR p IN SELECT polname,pg_get_expr(polqual,polrelid) q FROM pg_policy
+ FOR p IN SELECT polname,pg_get_expr(polqual,polrelid) q,pg_get_expr(polwithcheck,polrelid) c FROM pg_policy
    WHERE polrelid='outbox_events'::regclass AND polcmd IN ('r','w','*') AND NOT polpermissive LOOP
    expr:=format('CASE WHEN current_setting(''app.system_job'',true)=''service_billing_outbox'' THEN (%s) ELSE (%s) END',discovery,coalesce(p.q,'false'));
    EXECUTE format('ALTER POLICY %I ON outbox_events USING (%s)',p.polname,expr);
-   IF EXISTS(SELECT 1 FROM pg_policy WHERE polrelid='outbox_events'::regclass AND polname=p.polname AND polcmd IN ('w','*')) THEN
+   IF p.c IS NOT NULL THEN
+    expr:=format('CASE WHEN current_setting(''app.system_job'',true)=''service_billing_outbox'' THEN (%s) ELSE (%s) END',discovery,p.c);
     EXECUTE format('ALTER POLICY %I ON outbox_events WITH CHECK (%s)',p.polname,expr);
    END IF;
  END LOOP;
