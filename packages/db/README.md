@@ -1,5 +1,10 @@
 # @orca/db
 
+SS-999 adds `service_usage_meters` with seller/period/fee uniqueness and a scoped
+billing worker policy. The additive migration also protects source intents and
+service tariff windows. Run `node scripts/run-service-billing-tests.mjs` for
+isolated migration/RLS/concurrency tests; see [billing contract](../../docs/SS-999-SERVICE-BILLING.md).
+
 Nx tags: `type:infra`, `scope:db`
 
 Toàn bộ hạ tầng lưu trữ. PostgreSQL: Prisma client, schema, migration, Row-Level Security, transaction helper, transactional outbox. MongoDB: Mongoose connection và collection cho audit trail và log JSON của mọi lời gọi 3PL. Không chứa quyết định nghiệp vụ.

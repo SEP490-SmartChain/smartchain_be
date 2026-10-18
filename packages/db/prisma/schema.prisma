@@ -693,6 +693,7 @@ model Tenant {
   restorationReason         String?                       @map("restoration_reason")
   subscriptions             TenantSubscription[]
   usageCounters             TenantUsageCounter[]
+  serviceUsageMeters        ServiceUsageMeter[]
   users                     User[]
   userTokens                UserToken[]
   userRoles                 UserRole[]
@@ -3352,6 +3353,19 @@ model Claim {
 }
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
+model ServiceUsageMeter {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  periodKey String   @map("period_key")
+  feeType   String   @map("fee_type")
+  quantity  Decimal  @db.Decimal(20, 6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, periodKey, feeType])
+  @@map("service_usage_meters")
+}
+
 model BillableEvent {
   id                             String                      @id @default(uuid()) @db.Uuid
   tenantId                       String                      @map("tenant_id") @db.Uuid
