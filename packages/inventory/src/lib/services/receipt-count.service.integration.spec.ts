@@ -454,7 +454,7 @@ const enabled = Boolean(
         data: {
           tenantId,
           productId: expiryProduct,
-          lotCode: first(f.input.lots).lotCode,
+          lotCode: first(f.input.lots).lotCode!,
           expiresOn: new Date('2027-01-01'),
           status: 'RECALLED',
           recallReason: 'Synthetic recall',
