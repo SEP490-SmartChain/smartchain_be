@@ -12,10 +12,16 @@ import { OnboardingInvoiceService } from './services/onboarding-invoice.service'
 import { SigningVerificationService } from './services/signing-verification.service';
 import { PlanChangeWorkerService } from './services/plan-change-worker.service';
 import { SignNowReceiptWorkerService } from './services/signnow-receipt-worker.service';
+import { ServiceBillingPort } from '@orca/shared';
+import { BillingFacade } from './services/billing-facade.service';
+import { ServiceBillingOutboxService } from './services/service-billing-outbox.service';
 
 @Module({
   imports: [ConfigModule, DbModule, UploadModule],
   providers: [
+    BillingFacade,
+    { provide: ServiceBillingPort, useExisting: BillingFacade },
+    ServiceBillingOutboxService,
     SignNowHttpClient,
     SignNowAdapter,
     { provide: SignNowPort, useExisting: SignNowAdapter },
@@ -25,5 +31,6 @@ import { SignNowReceiptWorkerService } from './services/signnow-receipt-worker.s
     SignNowReceiptWorkerService,
     CommercialOutboxService,
   ],
+  exports: [ServiceBillingPort, BillingFacade],
 })
 export class BillingWorkerModule {}

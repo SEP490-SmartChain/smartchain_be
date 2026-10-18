@@ -26,6 +26,7 @@ import { RegistrationController } from './auth/registration.controller';
 import { CommercialController } from './billing/commercial.controller';
 import { CommercialAdminController } from './billing/commercial-admin.controller';
 import { SignNowWebhookController } from './billing/signnow-webhook.controller';
+import { ServiceTariffsController } from './billing/service-tariffs.controller';
 import { ProductsController } from './catalog/products.controller';
 import { ProductSyncController } from './catalog/product-sync.controller';
 import { HealthController } from './health.controller';
@@ -173,6 +174,16 @@ const AUDIT: readonly ControllerAudit[] = [
     },
   },
   { controller: SignNowWebhookController, methods: { receive: 'public' } },
+  {
+    controller: ServiceTariffsController,
+    methods: {
+      list: TARIFF_STAFF,
+      create: TARIFF_STAFF,
+      update: TARIFF_STAFF,
+      publish: TARIFF_STAFF,
+      close: TARIFF_STAFF,
+    },
+  },
   {
     controller: AuthController,
     methods: {

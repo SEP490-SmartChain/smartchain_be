@@ -18,10 +18,12 @@ import { CommercialLifecycleService } from './services/commercial-lifecycle.serv
 import { CommercialUsageService } from './services/commercial-usage.service';
 import { SigningReconciliationService } from './services/signing-reconciliation.service';
 import { SignNowWebhookService } from './services/signnow-webhook.service';
+import { ServiceTariffService } from './services/service-tariff.service';
 
 @Module({
   imports: [ConfigModule, DbModule, IamModule, UploadModule],
   providers: [
+    ServiceTariffService,
     SignNowHttpClient,
     SignNowAdapter,
     { provide: SignNowPort, useExisting: SignNowAdapter },
@@ -37,6 +39,7 @@ import { SignNowWebhookService } from './services/signnow-webhook.service';
     SigningReconciliationService,
   ],
   exports: [
+    ServiceTariffService,
     PlanCatalogService,
     SellerContractService,
     OnboardingInvoiceService,
