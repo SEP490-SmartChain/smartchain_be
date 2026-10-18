@@ -18,6 +18,8 @@ import {
   type InventoryStockLevel,
   type InventoryStockPage,
   type InventoryStockSummary,
+  LowStockScanService,
+  RunningLowItemResponseDto,
 } from '@orca/inventory';
 
 import { requireTenantId } from '../common/http/require-tenant-id';
@@ -82,7 +84,25 @@ class InventoryStockSummaryDto implements InventoryStockSummary {
 @ApiErrorEnvelope(403, 'Seller Owner or Seller Staff access is required')
 @Controller('v1/inventory/stocks')
 export class InventoryStocksController {
-  constructor(private readonly inventory: InventoryService) {}
+  constructor(
+    private readonly inventory: InventoryService,
+    private readonly lowStockScanService: LowStockScanService,
+  ) {}
+
+  @Get('running-low')
+  @ApiOperation({
+    summary:
+      'List SKUs running low on stock with suggested replenishment quantity (BR-56, UC-146)',
+  })
+  @ApiOkEnvelope(RunningLowItemResponseDto, {
+    isArray: true,
+    description: 'Running-low inventory alerts and replenishment suggestions',
+  })
+  runningLow(@CurrentUser() actor: AuthPrincipal) {
+    const tenantId = requireTenantId(actor);
+    const context = buildOrcaContext(actor, 'inventory.read');
+    return this.lowStockScanService.getRunningLowItems(tenantId, context);
+  }
 
   @Get()
   @ApiOperation({ summary: 'List stock levels per SKU and warehouse' })

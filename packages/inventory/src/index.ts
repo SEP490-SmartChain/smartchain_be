@@ -69,3 +69,10 @@ export {
   ReceiptNotificationClaimDto,
   ReceiptNotificationOutcomeDto,
 } from './lib/dto/receipt-notification.dto';
+
+export * from './lib/domain/allocation-suggestion.types';
+export * from './lib/domain/allocation-calculator';
+export * from './lib/dto/allocation-suggestion.dto';
+export * from './lib/services/sales-velocity.service';
+export * from './lib/services/allocation-suggestion.service';
+export * from './lib/services/low-stock-scan.service';

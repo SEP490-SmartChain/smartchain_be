@@ -30,6 +30,9 @@ import { InventoryExpiryService } from './services/inventory-expiry.service';
 import { InventoryNotificationSettingsService } from './services/inventory-notification-settings.service';
 import { InventoryDigestDeliveryService } from './services/inventory-digest-delivery.service';
 import { ReceiptNotificationService } from './services/receipt-notification.service';
+import { SalesVelocityService } from './services/sales-velocity.service';
+import { AllocationSuggestionService } from './services/allocation-suggestion.service';
+import { LowStockScanService } from './services/low-stock-scan.service';
 
 /**
  * InventoryModule — public API của package `@orca/inventory`.
@@ -41,6 +44,9 @@ import { ReceiptNotificationService } from './services/receipt-notification.serv
   imports: [DbModule],
   controllers: [],
   providers: [
+    SalesVelocityService,
+    AllocationSuggestionService,
+    LowStockScanService,
     ExpiryScanService,
     InventoryExpiryService,
     InventoryNotificationSettingsService,
@@ -72,6 +78,9 @@ import { ReceiptNotificationService } from './services/receipt-notification.serv
     },
   ],
   exports: [
+    SalesVelocityService,
+    AllocationSuggestionService,
+    LowStockScanService,
     InventoryExpiryService,
     InventoryNotificationSettingsService,
     InventoryDigestDeliveryService,
