@@ -7,7 +7,11 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 
 import { AuthGuard, IamService, type AuthPrincipal } from '@orca/iam';
-import { InventoryService, type InventoryStockLevel } from '@orca/inventory';
+import {
+  InventoryService,
+  LowStockScanService,
+  type InventoryStockLevel,
+} from '@orca/inventory';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
@@ -46,6 +50,7 @@ describe('InventoryStocksController HTTP contract', () => {
   let baseUrl: string;
   const iam = { authenticate: jest.fn() };
   const inventory = { listStockLevels: jest.fn(), getStockSummary: jest.fn() };
+  const lowStockScanService = { getRunningLowItems: jest.fn() };
   const authorization = { authorization: 'Bearer access-token' };
 
   beforeAll(async () => {
@@ -54,6 +59,7 @@ describe('InventoryStocksController HTTP contract', () => {
       providers: [
         { provide: IamService, useValue: iam },
         { provide: InventoryService, useValue: inventory },
+        { provide: LowStockScanService, useValue: lowStockScanService },
         I18nMessageService,
         { provide: APP_GUARD, useClass: AuthGuard },
         { provide: APP_FILTER, useClass: HttpExceptionFilter },
@@ -296,5 +302,45 @@ describe('InventoryStocksController HTTP contract', () => {
       '403',
     ]);
     expect(names(summary?.parameters)).toEqual([]);
+    expect(
+      document.paths['/api/v1/inventory/stocks/running-low']?.get,
+    ).toBeDefined();
+  });
+
+  it('returns running-low stock items with replenishment suggestions', async () => {
+    iam.authenticate.mockResolvedValueOnce(admin);
+    lowStockScanService.getRunningLowItems.mockResolvedValueOnce([
+      {
+        productId: 'prod-1',
+        sku: 'SKU-01',
+        productName: 'Sample Product',
+        warehouseId,
+        warehouseCode: 'HN-01',
+        warehouseName: 'Ha Noi Hub',
+        region: 'NORTH',
+        availableStock: 20,
+        dailyVelocity: 5,
+        daysOfStockLeft: 4,
+        thresholdDays: 7,
+        transitDays: 2,
+        bufferDays: 5,
+        suggestedReplenishmentQty: 85,
+        urgencyLevel: 'WARNING',
+      },
+    ]);
+
+    const response = await fetch(`${baseUrl}/v1/inventory/stocks/running-low`, {
+      headers: authorization,
+    });
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      data: Array<{
+        suggestedReplenishmentQty: number;
+        daysOfStockLeft: number;
+      }>;
+    };
+    expect(payload.data).toHaveLength(1);
+    expect(payload.data[0]?.suggestedReplenishmentQty).toBe(85);
+    expect(payload.data[0]?.daysOfStockLeft).toBe(4);
   });
 });

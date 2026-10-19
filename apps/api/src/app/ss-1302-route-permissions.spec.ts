@@ -265,6 +265,7 @@ const AUDIT: readonly ControllerAudit[] = [
     controller: AsnController,
     methods: {
       skuOptions: SELLERS,
+      allocationSuggestion: SELLERS,
       list: SELLERS,
       create: SELLERS,
       get: SELLERS,
@@ -361,7 +362,7 @@ const AUDIT: readonly ControllerAudit[] = [
   },
   {
     controller: InventoryStocksController,
-    methods: { list: SELLERS, summary: SELLERS },
+    methods: { list: SELLERS, summary: SELLERS, runningLow: SELLERS },
   },
   {
     controller: InventoryExpiryController,

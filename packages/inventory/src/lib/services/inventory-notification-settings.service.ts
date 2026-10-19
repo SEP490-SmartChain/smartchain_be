@@ -264,7 +264,7 @@ export class InventoryNotificationSettingsService {
       version: row?.version ?? 0,
       expiryEnabled: row?.expiryEnabled ?? DEFAULTS.expiryEnabled,
       lowStockEnabled: row?.lowStockEnabled ?? DEFAULTS.lowStockEnabled,
-      lowStockAvailable: false,
+      lowStockAvailable: true,
       warningDays: row?.warningDays ?? DEFAULTS.warningDays,
       transitDays: row?.transitDays ?? DEFAULTS.transitDays,
       bufferDays: row?.bufferDays ?? DEFAULTS.bufferDays,

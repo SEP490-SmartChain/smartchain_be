@@ -27,6 +27,9 @@ import {
   type AsnPage,
   type AsnSummary,
   UpdateAsnDto,
+  AllocationSuggestionService,
+  AllocationSuggestionQueryDto,
+  AllocationSuggestionResponseDto,
 } from '@orca/inventory';
 import {
   CurrentUser,
@@ -100,7 +103,34 @@ class AsnSkuOptionResponseDto {
 @RequireRoles('SELLER_OWNER', 'SELLER_STAFF')
 @Controller('v1/asns')
 export class AsnController {
-  constructor(private readonly asns: AsnService) {}
+  constructor(
+    private readonly asns: AsnService,
+    private readonly allocationSuggestions: AllocationSuggestionService,
+  ) {}
+
+  @Get('allocation-suggestion')
+  @RequireOrcaAction('asn.create')
+  @ApiOperation({
+    summary:
+      'Recommend warehouse inbound quantities by 30-day regional sales share and shelf-life cap (BR-55, UC-145)',
+  })
+  @ApiOkEnvelope(AllocationSuggestionResponseDto)
+  allocationSuggestion(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query() query: AllocationSuggestionQueryDto,
+  ) {
+    const tenantId = actor.tenantId;
+    const context = orcaDatabaseContext(actor, 'inventory.read');
+    return this.allocationSuggestions.getSuggestion(
+      {
+        tenantId: tenantId ?? '',
+        productId: query.productId,
+        totalQuantity: query.totalQuantity,
+        declaredExpiryOn: query.declaredExpiryOn,
+      },
+      context,
+    );
+  }
 
   @Get('sku-options')
   @RequireOrcaAction('asn.create')

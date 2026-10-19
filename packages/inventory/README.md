@@ -109,3 +109,37 @@ in [PUTAWAY-CONFIRMATION.md](PUTAWAY-CONFIRMATION.md) (SS-1078 / FU-22 / UC-42/4
 
 Same-warehouse scanned relocation of unreserved SELLABLE or QUARANTINE stock is
 documented in [BIN-RELOCATION.md](BIN-RELOCATION.md) (SS-1078 / FU-22 / UC-44).
+
+## SS-1004 replenishment baseline
+
+`GET /v1/asns/allocation-suggestion` and `GET /v1/inventory/stocks/running-low`
+are read-only seller projections under `inventory.read`. Destination-region sales
+use SALES fulfillments handed over in `[now - 30 days, now)`, excluding withdrawals.
+No order customer or financial fields or notification recipients cross the read model.
+Regional units are shared equally among active platform warehouses in that region.
+`REPLENISHMENT_MIN_SAMPLES` defaults to 5 fulfilled parcels; insufficient or unmapped
+history uses disclosed `REPLENISHMENT_REGIONAL_SHARES_JSON` weights. Configure the
+full `REPLENISHMENT_PROVINCE_REGIONS_JSON` destination catalog before rollout; the
+three default codes only cover the demo hubs. Baseline storage uses the existing
+Prisma `Forecast` / `forecasts` table with `modelVersion=FORMULA_30D` (the task list
+calls this `demand_forecasts`; the schema/public contract is preserved).
+
+Shelf-life capacity subtracts transit days, SKU outbound buffer and eligible stock.
+Expired/today lots have zero capacity, including when history is missing. Capacity
+is a hard limit: `sum(suggestedQty) + unallocatedQuantity = totalQuantity`. Unknown
+future demand discloses fallback weights rather than inventing a shelf-life cap.
+Stock excludes legacy positions, blocked lots, inactive storage and expiry-ineligible
+units. Low-stock comparisons use full precision; rounding belongs only in the UI.
+Warehouse settings override seller defaults, including low-stock enablement.
+
+The existing `q.expiry.scan` daily scheduler runs expiry then low-stock scanning.
+Seller discovery exposes only active seller ids to the restricted worker login;
+`replenishment_scan` writes only seller-scoped FORMULA_30D baselines and stock.low
+source evidence. One advisory lock and unique daily key consolidate all low-stock
+SKU/warehouse items into one seller/day alert and source-backed pending digest.
+The V1 fanout event retains its primary-item contract; the digest source contains
+all items. Writing an outbox event is not proof of external delivery.
+
+Run `node scripts/run-replenishment-tests.mjs` for fresh PostgreSQL 16 integration
+coverage, including app/worker RLS, concurrent retries and source-backed digests.
+The script never reads project database URLs and removes its container on exit.

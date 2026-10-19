@@ -5,6 +5,7 @@ import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { AuthGuard, IamService, type AuthPrincipal } from '@orca/iam';
 import {
+  AllocationSuggestionService,
   AsnArrivalService,
   AsnService,
   ReceiptCountService,
@@ -44,6 +45,7 @@ describe('ASN HTTP authorization and input contract', () => {
   const iam = { authenticate: jest.fn() };
   const arrivals = { checkIn: jest.fn() };
   const counts = { get: jest.fn(), record: jest.fn() };
+  const allocationSuggestions = { getSuggestion: jest.fn() };
   const asns = {
     create: jest.fn(),
     update: jest.fn(),
@@ -61,6 +63,10 @@ describe('ASN HTTP authorization and input contract', () => {
         { provide: AsnService, useValue: asns },
         { provide: AsnArrivalService, useValue: arrivals },
         { provide: ReceiptCountService, useValue: counts },
+        {
+          provide: AllocationSuggestionService,
+          useValue: allocationSuggestions,
+        },
         I18nMessageService,
         { provide: APP_GUARD, useClass: AuthGuard },
         { provide: APP_FILTER, useClass: HttpExceptionFilter },
@@ -604,5 +610,45 @@ describe('ASN HTTP authorization and input contract', () => {
       ).status,
     ).toBe(403);
     expect(asns.list).not.toHaveBeenCalled();
+  });
+
+  it('returns allocation suggestion for valid query parameters', async () => {
+    iam.authenticate.mockResolvedValueOnce(seller);
+    allocationSuggestions.getSuggestion.mockResolvedValueOnce({
+      productId: id,
+      sku: 'SKU-01',
+      productName: 'Sample Product',
+      totalQuantity: 1000,
+      declaredExpiryOn: '2027-06-30',
+      daysUntilExpiry: 250,
+      hasSufficientHistory: true,
+      basis: 'HISTORICAL_VELOCITY_30D',
+      allocations: [
+        {
+          warehouseId,
+          warehouseCode: 'HN-01',
+          warehouseName: 'Ha Noi Hub',
+          region: 'NORTH',
+          dailyVelocity: 10,
+          sharePercent: 50,
+          suggestedQty: 500,
+          cappedByExpiry: false,
+          maxSellableBeforeExpiry: null,
+          redistributedQty: 0,
+        },
+      ],
+      warnings: [],
+    });
+
+    const response = await fetch(
+      `${url}/asns/allocation-suggestion?productId=${id}&totalQuantity=1000&declaredExpiryOn=2027-06-30`,
+      { headers },
+    );
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      data: { allocations: Array<{ suggestedQty: number }> };
+    };
+    expect(payload.data.allocations).toHaveLength(1);
+    expect(payload.data.allocations[0]?.suggestedQty).toBe(500);
   });
 });
