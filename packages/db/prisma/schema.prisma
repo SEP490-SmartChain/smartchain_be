@@ -777,6 +777,8 @@ model Tenant {
   orcaPayoutDisputeTenantId           PayoutDispute[]           @relation("OrcaPayoutDisputeTenantId")
   orcaPayoutTransferTenantId          PayoutTransfer[]          @relation("OrcaPayoutTransferTenantId")
   orcaInventoryDailySnapshotTenantId  InventoryDailySnapshot[]  @relation("OrcaInventoryDailySnapshotTenantId")
+  billingDailyRuns                    BillingDailyRun[]
+  billingPeriodClosures               BillingPeriodClosure[]
   orcaReconciliationPostingTenantId   ReconciliationPosting[]   @relation("OrcaReconciliationPostingTenantId")
   orcaOperationalExceptionTenantId    OperationalException[]    @relation("OrcaOperationalExceptionTenantId")
   orcaAISuggestionTenantId            AISuggestion[]            @relation("OrcaAISuggestionTenantId")
@@ -2530,6 +2532,7 @@ model OutboxEvent {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model SellerContract {
+  billingDailyRuns                BillingDailyRun[]
   version                         Int                        @default(1)
   agreementId                     String?                    @map("agreement_id") @db.Uuid
   agreement                       CommercialAgreement?       @relation(fields: [agreementId], references: [id], onDelete: Restrict)
@@ -3429,6 +3432,8 @@ model InvoiceLine {
   invoiceId           String         @map("invoice_id") @db.Uuid
   lineNo              Int            @map("line_no")
   billableEventId     String?        @map("billable_event_id") @db.Uuid
+  ledgerEntryId       String?        @unique @map("ledger_entry_id") @db.Uuid
+  adjustmentEntry     SellerLedgerEntry? @relation(fields: [tenantId, ledgerEntryId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   descriptionSnapshot String         @map("description_snapshot")
   quantity            Decimal        @db.Decimal(20, 6)
   unit                String
@@ -3450,6 +3455,7 @@ model InvoiceLine {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model SellerLedgerEntry {
+  invoiceAdjustmentLines               InvoiceLine[]
   id                                   String              @id @default(uuid()) @db.Uuid
   tenantId                             String              @map("tenant_id") @db.Uuid
   accountKind                          LedgerAccountKind   @map("account_kind")
@@ -3673,6 +3679,34 @@ model PayoutTransfer {
 }
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
+model BillingPeriodClosure {
+  id         String   @id @default(uuid()) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  periodKey  String   @map("period_key")
+  invoiceIds String[] @map("invoice_ids") @db.Uuid
+  closedAt   DateTime @map("closed_at") @db.Timestamptz(6)
+  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, periodKey])
+  @@map("billing_period_closures")
+}
+
+model BillingDailyRun {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  businessDate DateTime @map("business_date") @db.Date
+  contractId   String   @map("contract_id") @db.Uuid
+  cutoffAt     DateTime @map("cutoff_at") @db.Timestamptz(6)
+  snapshotIds  String[] @map("snapshot_ids") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  contract     SellerContract @relation(fields: [tenantId, contractId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, businessDate])
+  @@map("billing_daily_runs")
+}
+
 model InventoryDailySnapshot {
   id                  String    @id @default(uuid()) @db.Uuid
   tenantId            String    @map("tenant_id") @db.Uuid
