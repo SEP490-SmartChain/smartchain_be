@@ -176,3 +176,11 @@ immutable capture/closure evidence, typed adjustment-line references, narrowly
 scoped worker/RLS read models and grants. No project DB has been migrated here.
 Run `node scripts/run-service-billing-tests.mjs --cycles` for the fresh isolated
 PostgreSQL suite; this never reads project DB URLs and removes its container.
+
+CI also runs `npm exec nx -- run db:rls` independently of the local quality gate.
+Prototype-upgrade acceptance checks the public authorization entry point through
+the billing wrappers, including wrong-seller, missing-job and non-worker denial.
+The additive `20261020010000_billing_worker_receipt_least_privilege` migration
+revokes the unused receipt/allocation read grants from invoice workers. Owner and
+Accountant payment projections retain their existing authenticated read scope;
+the SS-990 receipt-read denial remains enforced and tested.
