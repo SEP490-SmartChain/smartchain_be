@@ -22,6 +22,7 @@ import { servicePriceLine } from './service-tariff.service';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const BUSINESS_ZONE = 'Asia/Ho_Chi_Minh';
+const SERVICE_CALCULATION_SNAPSHOT_VERSION = 2;
 
 /** UC-120. Only the scoped worker DB role may execute this internal command. */
 @Injectable()
@@ -121,7 +122,10 @@ export class BillingFacade extends ServiceBillingPort {
         const businessDate = new Date(period + 'T00:00:00.000Z');
         const payloadHash = sha256(
           canonicalJson({
-            ...input,
+            tenantId: input.tenantId,
+            type: input.type,
+            refType: input.refType,
+            refId: input.refId,
             qty: quantity.toString(),
             eventAt: eventAt.toISOString(),
             contractId: payload['contractId'],
@@ -137,7 +141,8 @@ export class BillingFacade extends ServiceBillingPort {
             refId: input.refId,
             componentKey: { in: ['service-included-v1', 'service-charge-v1'] },
           },
-          orderBy: { componentKey: 'asc' },
+          // Match the included-then-charge order returned on first commitment.
+          orderBy: { componentKey: 'desc' },
         });
         if (previous.length) {
           if (
@@ -299,7 +304,7 @@ export class BillingFacade extends ServiceBillingPort {
               unitPriceVnd: component.price,
               amountVnd: component.amount,
               calculationSnapshot: {
-                schemaVersion: 1,
+                schemaVersion: SERVICE_CALCULATION_SNAPSHOT_VERSION,
                 payloadHash,
                 sourceEventId: source.id,
                 contractId: contract.id,
@@ -311,6 +316,14 @@ export class BillingFacade extends ServiceBillingPort {
                 periodKey,
                 businessTimezone: BUSINESS_ZONE,
                 rounding: 'CEIL_VND',
+                tariff: {
+                  id: tariff.id,
+                  code: tariff.code,
+                  versionNo: tariff.versionNo,
+                  effectiveFrom: tariff.effectiveFrom.toISOString(),
+                  effectiveTo: tariff.effectiveTo?.toISOString() ?? null,
+                  rate: { ...priced.appliedRate },
+                },
               },
             },
           });
