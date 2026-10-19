@@ -174,6 +174,8 @@ class SheetConnectionDto {
   @ApiProperty({ nullable: true, format: 'date-time' }) lastOrderReceivedAt!:
     | string
     | null;
+  @ApiPropertyOptional() upgradeAvailable?: boolean;
+  @ApiPropertyOptional() previousSpreadsheetUrl?: string;
   @ApiPropertyOptional() setupAvailable?: boolean;
   @ApiPropertyOptional({ enum: ['NONE', 'PREPARING', 'FAILED'] })
   setupState?: string;
@@ -331,7 +333,8 @@ export class SellerOrdersController {
   async createSheet(@CurrentUser() actor: AuthPrincipal) {
     const context = sellerIntakeContext(actor);
     const existing = await this.sheetConnection.get(context);
-    if (existing.status === 'CONFIGURED') return existing;
+    if (existing.status === 'CONFIGURED' && !existing.upgradeAvailable)
+      return existing;
     await this.managedSheets.create(context, actor.email, () =>
       this.channelKeys.issueKey(actor, {
         name: 'ORCA managed Google Sheets',

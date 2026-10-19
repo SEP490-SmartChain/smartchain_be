@@ -81,6 +81,10 @@ function fixture() {
     provisioner,
     issue,
     row: () => row,
+    requireRow: () => {
+      if (!row) throw new Error('Expected saved setup');
+      return row;
+    },
     setRow: (value: Row) => {
       row = value;
     },
@@ -119,6 +123,53 @@ describe('Managed seller sheet setup', () => {
       expect.any(Function),
     );
   });
+  it('upgrades legacy connections without reusing their document or losing history and reuses the generation on retry', async () => {
+    const f = fixture();
+    f.setRow({
+      id: context.tenantId,
+      status: 'CONNECTED',
+      updatedAt: new Date(),
+      encryptedCredentials: f.crypto.encrypt({
+        channelKey: 'stable-key',
+        spreadsheetId: 'legacy_document_identifier_12345',
+        sheetId: '42',
+        name: 'Old Orders',
+      }),
+    });
+    f.provisioner.provision.mockRejectedValueOnce(
+      new Error('unknown external outcome'),
+    );
+    await expect(
+      f.service.create(context, 'owner@example.test', f.issue),
+    ).rejects.toMatchObject({ code: 'ORDERS.SHEET_SETUP_NOT_CONFIRMED' });
+    const pending = f.crypto.decrypt(f.requireRow().encryptedCredentials);
+    expect(pending).toMatchObject({
+      spreadsheetId: 'legacy_document_identifier_12345',
+      previousSpreadsheetId: 'legacy_document_identifier_12345',
+      previousSheetId: '42',
+    });
+    expect(pending.documentKey).not.toBe(context.tenantId);
+    expect(pending.templateVersion).toBeUndefined();
+    f.setRow({ ...f.requireRow(), updatedAt: new Date(Date.now() - 180001) });
+    await f.service.create(context, 'owner@example.test', f.issue);
+    const upgraded = f.crypto.decrypt(f.requireRow().encryptedCredentials);
+    expect(upgraded).toMatchObject({
+      ...result,
+      documentKey: pending.documentKey,
+      templateVersion: '4',
+      previousSheetId: '42',
+    });
+    expect(f.provisioner.provision).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        connectionId: context.tenantId,
+        documentKey: pending.documentKey,
+        channelKey: 'stable-key',
+      }),
+    );
+    expect(f.issue).not.toHaveBeenCalled();
+    await f.service.create(context, 'owner@example.test', f.issue);
+    expect(f.provisioner.provision).toHaveBeenCalledTimes(2);
+  });
   it('blocks concurrent requests and recovers a stale lease', async () => {
     const f = fixture();
     f.setRow({
@@ -130,7 +181,7 @@ describe('Managed seller sheet setup', () => {
     await expect(
       f.service.create(context, 'owner@example.test', f.issue),
     ).rejects.toMatchObject({ code: 'ORDERS.SHEET_SETUP_IN_PROGRESS' });
-    f.setRow({ ...f.row()!, updatedAt: new Date(Date.now() - 600001) });
+    f.setRow({ ...f.requireRow(), updatedAt: new Date(Date.now() - 600001) });
     expect((await f.service.current(context))?.status).toBe('FAILED');
     await f.service.create(context, 'owner@example.test', f.issue);
     expect(f.issue).not.toHaveBeenCalled();
@@ -154,7 +205,7 @@ describe('Managed seller sheet setup', () => {
     await expect(
       f.service.create(context, 'owner@example.test', f.issue),
     ).rejects.toMatchObject({ code: 'ORDERS.SHEET_SETUP_IN_PROGRESS' });
-    f.setRow({ ...f.row()!, updatedAt: new Date(Date.now() - 180001) });
+    f.setRow({ ...f.requireRow(), updatedAt: new Date(Date.now() - 180001) });
     f.provisioner.provision.mockResolvedValue(result);
     await f.service.create(context, 'owner@example.test', f.issue);
     expect(f.issue).toHaveBeenCalledTimes(1);
