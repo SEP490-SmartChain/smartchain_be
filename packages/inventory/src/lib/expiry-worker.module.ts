@@ -1,6 +1,7 @@
 import { BullModule, InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Injectable, Module, type OnModuleInit } from '@nestjs/common';
 import { Queue, type Job, UnrecoverableError } from 'bullmq';
+import { LowStockScanService } from './services/low-stock-scan.service';
 import { InventoryModule } from './inventory.module';
 import {
   EXPIRY_SCAN_QUEUE,
@@ -28,7 +29,10 @@ export class ExpiryScanSchedule implements OnModuleInit {
 }
 @Processor(EXPIRY_SCAN_QUEUE, { concurrency: 1 })
 export class ExpiryScanProcessor extends WorkerHost {
-  constructor(private readonly scanner: ExpiryScanService) {
+  constructor(
+    private readonly scanner: ExpiryScanService,
+    private readonly lowStock: LowStockScanService,
+  ) {
     super();
   }
   override async process(
@@ -36,7 +40,12 @@ export class ExpiryScanProcessor extends WorkerHost {
   ): Promise<{ scanned: number; alerts: number }> {
     if (job.name !== 'scan')
       throw new UnrecoverableError('INVENTORY.INVALID_EXPIRY_JOB');
-    return this.scanner.sweep();
+    const expiry = await this.scanner.sweep();
+    const stock = await this.lowStock.sweep();
+    return {
+      scanned: expiry.scanned + stock.scanned,
+      alerts: expiry.alerts + stock.alerts,
+    };
   }
 }
 @Module({

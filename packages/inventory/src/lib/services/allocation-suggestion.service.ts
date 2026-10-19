@@ -1,5 +1,11 @@
 import { Injectable } from '@nestjs/common';
-import type { OrcaRlsContext } from '@orca/db';
+import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import { InventoryClock } from '../adapters/inventory-clock';
+import {
+  eligibleStock,
+  replenishmentSettings,
+  warehouseNotificationSetting,
+} from './replenishment-stock';
 
 import { computeAllocationSuggestion } from '../domain/allocation-calculator';
 import type { AllocationSuggestionResult } from '../domain/allocation-suggestion.types';
@@ -15,7 +21,11 @@ export interface AllocationSuggestionInput {
 
 @Injectable()
 export class AllocationSuggestionService {
-  constructor(private readonly velocityService: SalesVelocityService) {}
+  constructor(
+    private readonly velocityService: SalesVelocityService,
+    private readonly db: PrismaService,
+    private readonly clock: InventoryClock,
+  ) {}
 
   /**
    * Generates warehouse split suggestions according to BR-55:
@@ -26,7 +36,7 @@ export class AllocationSuggestionService {
    */
   async getSuggestion(
     input: AllocationSuggestionInput,
-    context?: OrcaRlsContext,
+    context: OrcaRlsContext,
   ): Promise<AllocationSuggestionResult> {
     const { tenantId, productId, totalQuantity, declaredExpiryOn } = input;
 
@@ -44,28 +54,41 @@ export class AllocationSuggestionService {
       );
     }
 
-    // Compute or fetch fresh velocity summary for the product
-    const velocitySummary = await this.velocityService.computeProductVelocity(
-      tenantId,
-      productId,
-      context,
-    );
-
-    const warehouseInputs = velocitySummary.warehouses.map((w) => ({
-      warehouseId: w.warehouseId,
-      warehouseCode: w.warehouseCode,
-      warehouseName: w.warehouseName,
-      region: w.region,
-      total30DaySold: w.total30DaySold,
-    }));
-
-    return computeAllocationSuggestion({
-      productId: velocitySummary.productId,
-      sku: velocitySummary.sku,
-      productName: velocitySummary.productName,
-      totalQuantity,
-      declaredExpiryOn: declaredExpiryOn ?? null,
-      warehouses: warehouseInputs,
+    return this.db.withOrcaContext(context, async (tx) => {
+      const velocitySummary = await this.velocityService.computeInTransaction(
+        tx,
+        tenantId,
+        productId,
+      );
+      const stock = await eligibleStock(
+        tx,
+        tenantId,
+        productId,
+        this.clock.now(),
+      );
+      const settings = await replenishmentSettings(tx, tenantId);
+      const product = await tx.product.findFirstOrThrow({
+        where: { id: productId, tenantId },
+        select: { minOutboundDays: true },
+      });
+      return computeAllocationSuggestion({
+        productId,
+        sku: velocitySummary.sku,
+        productName: velocitySummary.productName,
+        totalQuantity,
+        declaredExpiryOn: declaredExpiryOn ?? null,
+        now: this.clock.now(),
+        hasSufficientHistory: velocitySummary.hasSufficientHistory,
+        regionalBaseline: this.velocityService.regionalBaseline(),
+        warehouses: velocitySummary.warehouses.map((w) => ({
+          ...w,
+          availableStock: stock.get(w.warehouseId) ?? 0,
+          transitDays:
+            warehouseNotificationSetting(settings, w.warehouseId)
+              ?.transitDays ?? 0,
+          minOutboundDays: product.minOutboundDays,
+        })),
+      });
     });
   }
 }

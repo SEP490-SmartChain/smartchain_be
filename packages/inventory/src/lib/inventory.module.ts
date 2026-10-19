@@ -1,5 +1,7 @@
 import { Module, type DynamicModule, type Type } from '@nestjs/common';
 
+import { ConfigModule } from '@nestjs/config';
+
 import { DbModule } from '@orca/db';
 
 import { InventoryClock } from './adapters/inventory-clock';
@@ -41,7 +43,7 @@ import { LowStockScanService } from './services/low-stock-scan.service';
  * package khác nhìn thấy. Mọi thứ còn lại là nội bộ của package.
  */
 @Module({
-  imports: [DbModule],
+  imports: [DbModule, ConfigModule],
   controllers: [],
   providers: [
     SalesVelocityService,

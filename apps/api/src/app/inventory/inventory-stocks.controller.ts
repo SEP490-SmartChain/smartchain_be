@@ -92,7 +92,7 @@ export class InventoryStocksController {
   @Get('running-low')
   @ApiOperation({
     summary:
-      'List SKUs running low on stock with suggested replenishment quantity (BR-56, UC-146)',
+      'List SKUs running low on stock with suggested replenishment quantity (BR-56, UC-54)',
   })
   @ApiOkEnvelope(RunningLowItemResponseDto, {
     isArray: true,

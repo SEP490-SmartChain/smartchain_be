@@ -1,266 +1,218 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
-
 import {
   calculateDaysOfCover,
   computeSuggestedReplenishment,
 } from '../domain/allocation-calculator';
-import { type RunningLowItem } from '../domain/allocation-suggestion.types';
+import type { RunningLowItem } from '../domain/allocation-suggestion.types';
 import { InventoryClock } from '../adapters/inventory-clock';
 import { businessDate } from '../domain/expiry-level';
 import { SalesVelocityService } from './sales-velocity.service';
-
-const DEFAULT_TRANSIT_DAYS = 2;
-const DEFAULT_BUFFER_DAYS = 5;
+import {
+  eligibleStock,
+  replenishmentSettings,
+  warehouseNotificationSetting,
+} from './replenishment-stock';
 
 @Injectable()
 export class LowStockScanService {
-  private readonly logger = new Logger(LowStockScanService.name);
-
   constructor(
     private readonly db: PrismaService,
     private readonly clock: InventoryClock,
     private readonly velocityService: SalesVelocityService,
   ) {}
-
-  /**
-   * Retrieves running-low items for a specific tenant across all warehouses (SS-1008, SS-1009).
-   */
   async getRunningLowItems(
     tenantId: string,
-    context?: OrcaRlsContext,
+    context: OrcaRlsContext,
   ): Promise<RunningLowItem[]> {
-    const rls = context ?? {
-      actorScope: 'SYSTEM',
-      systemJob: 'low_stock_query',
-      action: 'inventory.read',
-      tenantId,
-    };
-
-    return this.db.withOrcaContext(rls, async (tx) => {
-      // 1. Fetch tenant notification settings
-      const setting = await tx.inventoryNotificationSetting.findFirst({
-        where: { tenantId },
-        orderBy: { updatedAt: 'desc' },
-      });
-
-      const transitDays = setting?.transitDays ?? DEFAULT_TRANSIT_DAYS;
-      const bufferDays = setting?.bufferDays ?? DEFAULT_BUFFER_DAYS;
-      const thresholdDays = transitDays + bufferDays;
-
-      // 2. Fetch active products for this seller
-      const products = await tx.product.findMany({
-        where: { tenantId, status: 'ACTIVE' },
-        select: { id: true, sku: true, name: true },
-        orderBy: { sku: 'asc' },
-      });
-
-      // 3. Fetch active warehouses
-      const warehouses = await tx.warehouse.findMany({
-        where: {
-          ownershipScope: 'PLATFORM',
-          status: 'ACTIVE',
-          deletedAt: null,
-        },
-        select: { id: true, code: true, name: true, region: true },
-        orderBy: { code: 'asc' },
-      });
-
-      const runningLow: RunningLowItem[] = [];
-
-      for (const product of products) {
-        // Compute velocity for this product
-        const velocitySummary =
-          await this.velocityService.computeProductVelocity(
-            tenantId,
-            product.id,
-            context,
-          );
-
-        for (const warehouse of warehouses) {
-          // Get sellable on-hand stock for this SKU in this warehouse
-          const stockRows = await tx.inventoryStock.findMany({
-            where: {
-              tenantId,
-              productId: product.id,
-              warehouseId: warehouse.id,
-              stockState: 'SELLABLE',
-            },
-            select: { availableQty: true },
-          });
-
-          const availableStock = stockRows.reduce(
-            (sum, row) => sum + row.availableQty,
-            0,
-          );
-
-          const whVelocity =
-            velocitySummary.warehouses.find(
-              (w) => w.warehouseId === warehouse.id,
-            )?.dailyVelocity ?? 0;
-
-          const daysOfStockLeft = calculateDaysOfCover(
-            availableStock,
-            whVelocity,
-          );
-
-          // Condition: days of stock left < transit_days + buffer_days (BR-56)
-          // Also flag if stock is zero and there is sales velocity
-          if (
-            (whVelocity > 0 && daysOfStockLeft < thresholdDays) ||
-            (availableStock === 0 && whVelocity > 0)
-          ) {
-            const suggestedReplenishmentQty = computeSuggestedReplenishment({
-              availableStock,
-              dailyVelocity: whVelocity,
-              thresholdDays,
-            });
-
-            const urgencyLevel =
-              daysOfStockLeft <= transitDays
-                ? 'CRITICAL'
-                : daysOfStockLeft <= thresholdDays
-                  ? 'WARNING'
-                  : 'HEALTHY';
-
-            runningLow.push({
-              productId: product.id,
-              sku: product.sku,
-              productName: product.name,
-              warehouseId: warehouse.id,
-              warehouseCode: warehouse.code,
-              warehouseName: warehouse.name,
-              region: warehouse.region,
-              availableStock,
-              dailyVelocity: whVelocity,
-              daysOfStockLeft,
-              thresholdDays,
-              transitDays,
-              bufferDays,
-              suggestedReplenishmentQty,
-              urgencyLevel,
-            });
-          }
-        }
-      }
-
-      // Sort by days of stock left ascending (most critical first)
-      runningLow.sort((a, b) => a.daysOfStockLeft - b.daysOfStockLeft);
-      return runningLow;
-    });
+    return this.db.withOrcaContext(context, (tx) =>
+      this.items(tx, tenantId, false),
+    );
   }
-
-  /**
-   * Scans inventory for low-stock items and emits consolidated `stock.low` event per BR-56.
-   * "Consolidate to at most one low-stock notification per seller per day."
-   */
+  private async items(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    persist: boolean,
+  ): Promise<RunningLowItem[]> {
+    const settings = await replenishmentSettings(tx, tenantId);
+    const products = await tx.product.findMany({
+      where: { tenantId, isActive: true, deletedAt: null },
+      select: { id: true, sku: true, name: true },
+      orderBy: { id: 'asc' },
+    });
+    const result: RunningLowItem[] = [];
+    for (const product of products) {
+      const velocity = await this.velocityService.computeInTransaction(
+        tx,
+        tenantId,
+        product.id,
+      );
+      if (persist) await this.velocityService.storeBaseline(tx, velocity);
+      const stock = await eligibleStock(
+        tx,
+        tenantId,
+        product.id,
+        this.clock.now(),
+      );
+      for (const warehouse of velocity.warehouses) {
+        const setting = warehouseNotificationSetting(
+          settings,
+          warehouse.warehouseId,
+        );
+        const transitDays = setting?.transitDays ?? 0,
+          bufferDays = setting?.bufferDays ?? 5;
+        if (setting?.lowStockEnabled === false || warehouse.dailyVelocity <= 0)
+          continue;
+        const availableStock = stock.get(warehouse.warehouseId) ?? 0;
+        const thresholdDays = transitDays + bufferDays;
+        const daysOfStockLeft = calculateDaysOfCover(
+          availableStock,
+          warehouse.dailyVelocity,
+        );
+        if (daysOfStockLeft >= thresholdDays) continue;
+        result.push({
+          productId: product.id,
+          sku: product.sku,
+          productName: product.name,
+          warehouseId: warehouse.warehouseId,
+          warehouseCode: warehouse.warehouseCode,
+          warehouseName: warehouse.warehouseName,
+          region: warehouse.region,
+          availableStock,
+          dailyVelocity: warehouse.dailyVelocity,
+          daysOfStockLeft,
+          thresholdDays,
+          transitDays,
+          bufferDays,
+          suggestedReplenishmentQty: computeSuggestedReplenishment({
+            availableStock,
+            dailyVelocity: warehouse.dailyVelocity,
+            thresholdDays,
+          }),
+          urgencyLevel: daysOfStockLeft <= transitDays ? 'CRITICAL' : 'WARNING',
+        });
+      }
+    }
+    return result.sort(
+      (a, b) =>
+        a.daysOfStockLeft - b.daysOfStockLeft ||
+        a.productId.localeCompare(b.productId),
+    );
+  }
+  async sweep(): Promise<{ scanned: number; alerts: number }> {
+    let cursor: string | undefined;
+    let scanned = 0,
+      alerts = 0;
+    for (;;) {
+      const sellers = await this.db.withSystemJobContext(
+        'replenishment_discovery',
+        'inventory.read',
+        (tx) =>
+          tx.$queryRaw<{ tenantId: string }[]>(
+            Prisma.sql`SELECT * FROM orca_replenishment_sellers(${cursor ?? null}::uuid)`,
+          ),
+      );
+      if (!sellers.length) break;
+      for (const seller of sellers) {
+        const result = await this.sweepSellerLowStock(seller.tenantId);
+        scanned++;
+        if (result.emitted) alerts++;
+        cursor = seller.tenantId;
+      }
+    }
+    return { scanned, alerts };
+  }
   async sweepSellerLowStock(
     tenantId: string,
   ): Promise<{ emitted: boolean; totalItems: number }> {
     return this.db.withSystemJobContext(
-      'low_stock_sweeper',
+      'replenishment_scan',
       'inventory.read',
       async (tx) => {
-        const setting = await tx.inventoryNotificationSetting.findFirst({
-          where: { tenantId },
-          orderBy: { updatedAt: 'desc' },
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'replenishment:' + tenantId},0))`;
+        const now = this.clock.now(),
+          date = businessDate(now),
+          dedupKey = `low_stock:${tenantId}:${date}`;
+        const existing = await tx.inventoryAlert.findUnique({
+          where: { tenantId_dedupKey: { tenantId, dedupKey } },
         });
-
-        // If low stock alerts are explicitly disabled by the seller, skip
-        if (setting && setting.lowStockEnabled === false) {
-          return { emitted: false, totalItems: 0 };
-        }
-
-        const now = this.clock.now();
-        const date = businessDate(now);
-        const dedupKey = `low_stock:${tenantId}:${date}`;
-
-        // Check if an alert was already consolidated and recorded today for this seller
-        const existingAlert = await tx.inventoryAlert.findUnique({
-          where: {
-            tenantId_dedupKey: {
-              tenantId,
-              dedupKey,
-            },
-          },
-        });
-
-        if (existingAlert) {
-          return { emitted: false, totalItems: 0 };
-        }
-
-        const items = await this.getRunningLowItems(tenantId);
-        if (items.length === 0) {
-          return { emitted: false, totalItems: 0 };
-        }
-
-        const primaryItem = items[0]!;
-        const alertId = randomUUID();
-
-        // 1. Record alert in `inventory_alerts` table
-        await tx.inventoryAlert.create({
+        if (existing) return { emitted: false, totalItems: 0 };
+        const items = await this.items(tx, tenantId, true),
+          primary = items[0];
+        if (!primary) return { emitted: false, totalItems: 0 };
+        const id = randomUUID();
+        const payload = {
+          alertId: id,
+          productId: primary.productId,
+          lotId: null,
+          businessDate: date,
+          level: 'LOW_STOCK',
+          remainingDays: Math.floor(primary.daysOfStockLeft),
+          availableQty: primary.availableStock,
+        };
+        // One seller/day aggregate retains every SKU/warehouse. Fanout V1 carries the primary alert;
+        // the existing source-backed digest carries the complete consolidated evidence.
+        const evidence = {
+          ...payload,
+          totalItems: items.length,
+          items: items.map((i) => ({ ...i })),
+        };
+        await tx.inventoryAlert.createMany({
           data: {
-            id: alertId,
+            id,
             tenantId,
-            warehouseId: primaryItem.warehouseId,
-            productId: primaryItem.productId,
+            warehouseId: primary.warehouseId,
+            productId: primary.productId,
             topic: 'stock.low',
             businessDate: new Date(date),
             dedupKey,
-            payload: {
-              alertId,
-              businessDate: date,
-              level: 'LOW_STOCK',
-              totalItems: items.length,
-              items: items.map((i) => ({
-                productId: i.productId,
-                sku: i.sku,
-                warehouseId: i.warehouseId,
-                warehouseCode: i.warehouseCode,
-                availableStock: i.availableStock,
-                dailyVelocity: i.dailyVelocity,
-                daysOfStockLeft: i.daysOfStockLeft,
-                suggestedReplenishmentQty: i.suggestedReplenishmentQty,
-                urgencyLevel: i.urgencyLevel,
-              })),
-            },
+            payload: evidence,
           },
         });
-
-        // 2. Emit `stock.low` event to `outbox_events` table (BR-56, InventoryAlertEventV1 format)
-        await tx.outboxEvent.create({
+        await tx.outboxEvent.createMany({
           data: {
-            id: alertId,
+            id,
             tenantId,
-            warehouseId: primaryItem.warehouseId,
+            warehouseId: primary.warehouseId,
             ownerScope: 'TENANT',
             aggregateType: 'inventory_stock',
-            aggregateId: primaryItem.productId,
+            aggregateId: primary.productId,
             type: 'stock.low',
             schemaVersion: 1,
             payload: {
-              eventId: alertId,
+              eventId: id,
               eventType: 'stock.low',
               schemaVersion: 1,
               occurredAt: now.toISOString(),
               recordedAt: now.toISOString(),
               ownerScope: 'TENANT',
               tenantId,
-              warehouseId: primaryItem.warehouseId,
-              payload: {
-                alertId,
-                productId: primaryItem.productId,
-                lotId: null,
-                businessDate: date,
-                level: 'LOW_STOCK',
-                remainingDays: Math.floor(primaryItem.daysOfStockLeft),
-                availableQty: primaryItem.availableStock,
-              },
+              warehouseId: primary.warehouseId,
+              payload,
             },
           },
         });
-
+        const sellerSetting = await tx.inventoryNotificationSetting.findFirst({
+          where: { tenantId, scopeKey: 'seller' },
+          select: { channels: true, emailRecipient: true, zaloRecipient: true },
+        });
+        for (const channel of sellerSetting?.channels ?? []) {
+          const recipient =
+            channel === 'EMAIL'
+              ? sellerSetting?.emailRecipient
+              : channel === 'ZALO'
+                ? sellerSetting?.zaloRecipient
+                : null;
+          if (!recipient) continue;
+          await tx.$executeRaw`INSERT INTO inventory_notification_digests(id,tenant_id,business_date,channel,recipient,payload)
+          VALUES(${randomUUID()}::uuid,${tenantId}::uuid,${new Date(date)}::date,${channel},${recipient},
+          jsonb_build_object('businessDate',${date},'alerts',jsonb_build_array(${JSON.stringify(evidence)}::jsonb)))
+          ON CONFLICT(tenant_id,business_date,channel) DO UPDATE SET payload=jsonb_set(inventory_notification_digests.payload,'{alerts}',
+          COALESCE(inventory_notification_digests.payload->'alerts','[]'::jsonb)||(EXCLUDED.payload->'alerts'),true)
+          WHERE inventory_notification_digests.status='PENDING'`;
+        }
         return { emitted: true, totalItems: items.length };
       },
       { tenantId },

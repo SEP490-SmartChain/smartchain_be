@@ -5,6 +5,7 @@ import {
   IsInt,
   IsOptional,
   IsUUID,
+  Matches,
   Max,
   Min,
 } from 'class-validator';
@@ -38,7 +39,8 @@ export class AllocationSuggestionQueryDto {
     example: '2027-06-30',
   })
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
   declaredExpiryOn?: string;
 }
 
@@ -74,6 +76,7 @@ export class AllocationSuggestionResponseDto {
   @ApiProperty({ type: [WarehouseAllocationResponseDto] })
   allocations!: WarehouseAllocationResponseDto[];
   @ApiProperty({ type: [String], example: [] }) warnings!: string[];
+  @ApiProperty({ minimum: 0, example: 67 }) unallocatedQuantity!: number;
 }
 
 export class RunningLowItemResponseDto {

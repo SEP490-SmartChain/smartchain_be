@@ -48,6 +48,7 @@ export interface AllocationSuggestionResult {
   readonly basis: 'HISTORICAL_VELOCITY_30D' | 'CONFIGURED_REGIONAL_BASELINE';
   readonly allocations: readonly WarehouseAllocationItem[];
   readonly warnings: readonly string[];
+  readonly unallocatedQuantity: number;
 }
 
 export interface RunningLowItem {
@@ -75,7 +76,7 @@ export interface LowStockSummary {
   readonly items: readonly RunningLowItem[];
 }
 
-export const MODEL_VERSION_30D_BASELINE = '30_DAY_VELOCITY_BASELINE';
+export const MODEL_VERSION_30D_BASELINE = 'FORMULA_30D';
 
 export const DEFAULT_REGIONAL_SHARE: Readonly<Record<string, number>> = {
   NORTH: 0.45,

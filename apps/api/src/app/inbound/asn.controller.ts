@@ -120,7 +120,7 @@ export class AsnController {
     @Query() query: AllocationSuggestionQueryDto,
   ) {
     const tenantId = actor.tenantId;
-    const context = orcaDatabaseContext(actor, 'asn.create');
+    const context = orcaDatabaseContext(actor, 'inventory.read');
     return this.allocationSuggestions.getSuggestion(
       {
         tenantId: tenantId ?? '',

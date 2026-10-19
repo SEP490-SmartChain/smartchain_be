@@ -2,8 +2,9 @@ import {
   AllocationSuggestionResult,
   DEFAULT_REGIONAL_SHARE,
   DEFAULT_REPLENISHMENT_COVERAGE_DAYS,
-  WarehouseAllocationItem,
 } from './allocation-suggestion.types';
+import { businessDate, remainingCalendarDays } from './expiry-level';
+import { inventoryError } from './inventory-operation.errors';
 
 export interface WarehouseVelocityInput {
   readonly warehouseId: string;
@@ -11,6 +12,9 @@ export interface WarehouseVelocityInput {
   readonly warehouseName: string;
   readonly region: string;
   readonly total30DaySold: number;
+  readonly availableStock?: number;
+  readonly transitDays?: number;
+  readonly minOutboundDays?: number;
 }
 
 export interface ComputedWarehouseShare {
@@ -25,6 +29,8 @@ export interface ComputedWarehouseShare {
 
 export function computeWarehouseShares(
   warehouses: readonly WarehouseVelocityInput[],
+  sufficientHistory?: boolean,
+  regionalBaseline: Readonly<Record<string, number>> = DEFAULT_REGIONAL_SHARE,
 ): {
   readonly shares: readonly ComputedWarehouseShare[];
   readonly hasSufficientHistory: boolean;
@@ -37,12 +43,12 @@ export function computeWarehouseShares(
     (sum, item) => sum + Math.max(0, item.total30DaySold),
     0,
   );
-  const hasSufficientHistory = totalSold > 0;
+  const hasSufficientHistory = (sufficientHistory ?? true) && totalSold > 0;
 
   if (hasSufficientHistory) {
     const rawShares = warehouses.map((w) => {
       const sold = Math.max(0, w.total30DaySold);
-      const dailyVelocity = Number((sold / 30).toFixed(4));
+      const dailyVelocity = sold / 30;
       const share = sold / totalSold;
       return {
         warehouseId: w.warehouseId,
@@ -70,7 +76,7 @@ export function computeWarehouseShares(
   const weights: { warehouse: WarehouseVelocityInput; weight: number }[] = [];
 
   for (const [region, list] of byRegion.entries()) {
-    const regionWeight = DEFAULT_REGIONAL_SHARE[region] ?? 0.2;
+    const regionWeight = regionalBaseline[region] ?? 0;
     const perWarehouseWeight = regionWeight / list.length;
     for (const item of list) {
       weights.push({ warehouse: item, weight: perWarehouseWeight });
@@ -84,8 +90,8 @@ export function computeWarehouseShares(
       warehouseCode: warehouse.warehouseCode,
       warehouseName: warehouse.warehouseName,
       region: warehouse.region.toUpperCase(),
-      total30DaySold: 0,
-      dailyVelocity: 0,
+      total30DaySold: Math.max(0, warehouse.total30DaySold),
+      dailyVelocity: Math.max(0, warehouse.total30DaySold) / 30,
       share: totalWeight > 0 ? weight / totalWeight : 1 / warehouses.length,
     }),
   );
@@ -101,180 +107,115 @@ export function computeAllocationSuggestion(params: {
   readonly declaredExpiryOn: Date | string | null;
   readonly now?: Date;
   readonly warehouses: readonly WarehouseVelocityInput[];
+  readonly hasSufficientHistory?: boolean;
+  readonly regionalBaseline?: Readonly<Record<string, number>>;
 }): AllocationSuggestionResult {
   const { productId, sku, productName, totalQuantity } = params;
-  const now = params.now ?? new Date();
-
-  if (totalQuantity <= 0) {
-    throw new Error('Total quantity must be greater than zero');
-  }
-
-  const warnings: string[] = [];
+  if (!Number.isSafeInteger(totalQuantity) || totalQuantity <= 0)
+    throw inventoryError(
+      'INVALID_QUANTITY',
+      'Quantity must be a positive integer.',
+    );
   const { shares, hasSufficientHistory } = computeWarehouseShares(
     params.warehouses,
+    params.hasSufficientHistory,
+    params.regionalBaseline,
   );
-
-  if (shares.length === 0) {
+  const formattedExpiry =
+    params.declaredExpiryOn instanceof Date
+      ? params.declaredExpiryOn.toISOString().slice(0, 10)
+      : params.declaredExpiryOn;
+  if (
+    formattedExpiry &&
+    (!/^\d{4}-\d{2}-\d{2}$/.test(formattedExpiry) ||
+      !Number.isFinite(Date.parse(formattedExpiry)) ||
+      new Date(formattedExpiry).toISOString().slice(0, 10) !== formattedExpiry)
+  )
+    throw inventoryError(
+      'INVALID_DATE',
+      'Expiry must be an ISO calendar date.',
+    );
+  const daysUntilExpiry = formattedExpiry
+    ? Math.max(
+        0,
+        remainingCalendarDays(
+          formattedExpiry,
+          businessDate(params.now ?? new Date()),
+        ),
+      )
+    : null;
+  const warnings: string[] = [];
+  if (!hasSufficientHistory) warnings.push('INSUFFICIENT_HISTORY');
+  if (!shares.length) warnings.push('NO_ELIGIBLE_WAREHOUSES');
+  if (daysUntilExpiry === 0) warnings.push('EXPIRED_OR_TODAY');
+  // Largest remainder allocation keeps integer counts exact without concentrating rounding errors.
+  const rows = shares.map((share) => {
+    const input = params.warehouses.find(
+      (w) => w.warehouseId === share.warehouseId,
+    );
+    const sellingDays =
+      daysUntilExpiry === null
+        ? null
+        : Math.max(
+            0,
+            daysUntilExpiry -
+              (input?.transitDays ?? 0) -
+              (input?.minOutboundDays ?? 0),
+          );
+    const maxSellable =
+      sellingDays === 0
+        ? 0
+        : daysUntilExpiry !== null && hasSufficientHistory
+          ? Math.max(
+              0,
+              Math.floor(
+                share.dailyVelocity * (sellingDays ?? 0) -
+                  (input?.availableStock ?? 0),
+              ),
+            )
+          : null;
+    const exact = totalQuantity * share.share;
     return {
-      productId,
-      sku,
-      productName,
-      totalQuantity,
-      declaredExpiryOn: null,
-      daysUntilExpiry: null,
-      hasSufficientHistory: false,
-      basis: 'CONFIGURED_REGIONAL_BASELINE',
-      allocations: [],
-      warnings: ['No active warehouses available for allocation'],
-    };
-  }
-
-  let daysUntilExpiry: number | null = null;
-  let formattedExpiry: string | null = null;
-
-  if (params.declaredExpiryOn) {
-    const expiryDate =
-      typeof params.declaredExpiryOn === 'string'
-        ? new Date(params.declaredExpiryOn)
-        : params.declaredExpiryOn;
-    formattedExpiry = expiryDate.toISOString().slice(0, 10);
-    const diffMs = expiryDate.getTime() - now.getTime();
-    daysUntilExpiry = Math.max(0, Math.floor(diffMs / (24 * 60 * 60 * 1000)));
-
-    if (daysUntilExpiry <= 0) {
-      warnings.push('Declared expiry date is today or in the past');
-    }
-  }
-
-  // Step 1: Initial share-based distribution
-  const tentative = shares.map((s) => {
-    const initialQty = Math.round(totalQuantity * s.share);
-    return {
-      ...s,
-      initialQty,
-      allocatedQty: initialQty,
-      cappedByExpiry: false,
-      maxSellable: null as number | null,
+      ...share,
+      initial: Math.floor(exact),
+      remainder: exact - Math.floor(exact),
+      qty: 0,
+      maxSellable,
       redistributedQty: 0,
+      cappedByExpiry: false,
     };
   });
-
-  // Adjust rounding discrepancy so tentative sum equals totalQuantity exactly
-  const initialSum = tentative.reduce((sum, item) => sum + item.initialQty, 0);
-  const diff = totalQuantity - initialSum;
-  if (diff !== 0 && tentative.length > 0) {
-    // Add discrepancy to highest velocity / highest share warehouse
-    tentative.sort((a, b) => b.share - a.share);
-    tentative[0]!.initialQty = Math.max(0, tentative[0]!.initialQty + diff);
-    tentative[0]!.allocatedQty = tentative[0]!.initialQty;
+  let rounding = totalQuantity - rows.reduce((sum, w) => sum + w.initial, 0);
+  for (const row of [...rows].sort(
+    (a, b) =>
+      b.remainder - a.remainder || a.warehouseId.localeCompare(b.warehouseId),
+  )) {
+    if (rounding <= 0) break;
+    row.initial++;
+    rounding--;
   }
-
-  // Step 2: Shelf-life cap (BR-55: capped by remaining shelf-life demand)
-  let totalExcess = 0;
-  if (daysUntilExpiry !== null && hasSufficientHistory) {
-    for (const item of tentative) {
-      if (item.dailyVelocity > 0) {
-        // max sellable before expiry = daily velocity * days until expiry
-        const maxSellable = Math.max(
-          0,
-          Math.floor(item.dailyVelocity * daysUntilExpiry),
-        );
-        item.maxSellable = maxSellable;
-
-        if (item.allocatedQty > maxSellable) {
-          const excess = item.allocatedQty - maxSellable;
-          item.allocatedQty = maxSellable;
-          item.cappedByExpiry = true;
-          totalExcess += excess;
-        }
-      }
-    }
+  for (const row of rows) {
+    row.qty = Math.min(row.initial, row.maxSellable ?? row.initial);
+    row.cappedByExpiry = row.qty < row.initial;
   }
-
-  // Step 3: Redistribute excess to faster-selling regions/warehouses
-  if (totalExcess > 0) {
-    // Find eligible warehouses (not capped by expiry)
-    const eligible = tentative.filter((w) => !w.cappedByExpiry);
-
-    if (eligible.length > 0) {
-      const eligibleVelocitySum = eligible.reduce(
-        (sum, w) => sum + w.dailyVelocity,
-        0,
-      );
-
-      // Sort by velocity descending (faster-selling first)
-      eligible.sort((a, b) => b.dailyVelocity - a.dailyVelocity);
-
-      let excessLeft = totalExcess;
-      for (const recipient of eligible) {
-        if (excessLeft <= 0) break;
-        const weight =
-          eligibleVelocitySum > 0
-            ? recipient.dailyVelocity / eligibleVelocitySum
-            : 1 / eligible.length;
-        const addQty = Math.min(excessLeft, Math.round(totalExcess * weight));
-
-        // Check if recipient has a cap that could be breached
-        if (recipient.maxSellable !== null) {
-          const room = Math.max(
-            0,
-            recipient.maxSellable - recipient.allocatedQty,
-          );
-          const effectiveAdd = Math.min(addQty, room);
-          recipient.allocatedQty += effectiveAdd;
-          recipient.redistributedQty += effectiveAdd;
-          excessLeft -= effectiveAdd;
-        } else {
-          recipient.allocatedQty += addQty;
-          recipient.redistributedQty += addQty;
-          excessLeft -= addQty;
-        }
-      }
-
-      // If any excess remains (all eligible capped), place in highest velocity warehouse with a warning
-      if (excessLeft > 0) {
-        eligible[0]!.allocatedQty += excessLeft;
-        eligible[0]!.redistributedQty += excessLeft;
-        warnings.push(
-          'Total quantity exceeds projected regional capacity before expiration; excess allocated to fastest-selling warehouse.',
-        );
-      }
-    } else {
-      // All warehouses capped!
-      tentative.sort((a, b) => b.dailyVelocity - a.dailyVelocity);
-      tentative[0]!.allocatedQty += totalExcess;
-      tentative[0]!.redistributedQty += totalExcess;
-      warnings.push(
-        'All warehouses are capped by expiry; excess quantity assigned to primary warehouse.',
-      );
-    }
-  }
-
-  // Step 4: Final exact conservation check
-  const finalSum = tentative.reduce((sum, item) => sum + item.allocatedQty, 0);
-  const finalDiff = totalQuantity - finalSum;
-  if (finalDiff !== 0 && tentative.length > 0) {
-    tentative.sort((a, b) => b.allocatedQty - a.allocatedQty);
-    tentative[0]!.allocatedQty = Math.max(
-      0,
-      tentative[0]!.allocatedQty + finalDiff,
+  let excess = totalQuantity - rows.reduce((sum, w) => sum + w.qty, 0);
+  for (const row of [...rows].sort(
+    (a, b) =>
+      (hasSufficientHistory
+        ? b.dailyVelocity - a.dailyVelocity
+        : b.share - a.share) || a.warehouseId.localeCompare(b.warehouseId),
+  )) {
+    if (excess <= 0) break;
+    if (row.share <= 0) continue;
+    const add = Math.min(
+      excess,
+      Math.max(0, (row.maxSellable ?? row.qty + excess) - row.qty),
     );
+    row.qty += add;
+    row.redistributedQty += add;
+    excess -= add;
   }
-
-  // Map to final output
-  const allocations: WarehouseAllocationItem[] = tentative.map((item) => ({
-    warehouseId: item.warehouseId,
-    warehouseCode: item.warehouseCode,
-    warehouseName: item.warehouseName,
-    region: item.region,
-    dailyVelocity: Number(item.dailyVelocity.toFixed(2)),
-    sharePercent: Number((item.share * 100).toFixed(1)),
-    suggestedQty: item.allocatedQty,
-    cappedByExpiry: item.cappedByExpiry,
-    maxSellableBeforeExpiry: item.maxSellable,
-    redistributedQty: item.redistributedQty,
-  }));
-
+  if (excess > 0) warnings.push('UNALLOCATED_EXPIRY_CAPACITY');
   return {
     productId,
     sku,
@@ -286,7 +227,19 @@ export function computeAllocationSuggestion(params: {
     basis: hasSufficientHistory
       ? 'HISTORICAL_VELOCITY_30D'
       : 'CONFIGURED_REGIONAL_BASELINE',
-    allocations,
+    unallocatedQuantity: excess,
+    allocations: rows.map((row) => ({
+      warehouseId: row.warehouseId,
+      warehouseCode: row.warehouseCode,
+      warehouseName: row.warehouseName,
+      region: row.region,
+      dailyVelocity: row.dailyVelocity,
+      sharePercent: row.share * 100,
+      suggestedQty: row.qty,
+      cappedByExpiry: row.cappedByExpiry,
+      maxSellableBeforeExpiry: row.maxSellable,
+      redistributedQty: row.redistributedQty,
+    })),
     warnings,
   };
 }
@@ -298,7 +251,7 @@ export function calculateDaysOfCover(
   if (dailyVelocity <= 0) {
     return availableStock > 0 ? 9999 : 0;
   }
-  return Number((Math.max(0, availableStock) / dailyVelocity).toFixed(1));
+  return Math.max(0, availableStock) / dailyVelocity;
 }
 
 export function computeSuggestedReplenishment(params: {

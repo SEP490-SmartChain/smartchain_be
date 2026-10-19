@@ -1,3 +1,4 @@
+import 'reflect-metadata';
 import {
   calculateDaysOfCover,
   computeAllocationSuggestion,
@@ -143,12 +144,68 @@ describe('AllocationCalculator (BR-55, BR-56)', () => {
       expect(centralAlloc.suggestedQty).toBeLessThanOrEqual(33);
       expect(centralAlloc.cappedByExpiry).toBe(true);
 
-      // Total quantity is strictly conserved
+      // Shelf-life capacity is a hard constraint; the remainder stays with the seller.
       const totalCappedAllocated = cappedResult.allocations.reduce(
         (sum, a) => sum + a.suggestedQty,
         0,
       );
-      expect(totalCappedAllocated).toBe(400);
+      expect(totalCappedAllocated).toBe(333);
+      expect(cappedResult.unallocatedQuantity).toBe(67);
+      for (const row of cappedResult.allocations)
+        expect(row.suggestedQty).toBeLessThanOrEqual(
+          row.maxSellableBeforeExpiry!,
+        );
+    });
+
+    it('does not allocate expired lots even without history', () => {
+      const result = computeAllocationSuggestion({
+        ...baseParams,
+        warehouses: warehouses.map((w) => ({ ...w, total30DaySold: 0 })),
+        declaredExpiryOn: '2026-10-19',
+        now: new Date('2026-10-19T05:00:00Z'),
+      });
+      expect(result.allocations.every((w) => w.suggestedQty === 0)).toBe(true);
+      expect(result.unallocatedQuantity).toBe(1000);
+    });
+    it('subtracts stock, transit and outbound buffer from capacity', () => {
+      const result = computeAllocationSuggestion({
+        ...baseParams,
+        totalQuantity: 100,
+        warehouses: [
+          {
+            ...warehouses[0]!,
+            availableStock: 50,
+            transitDays: 2,
+            minOutboundDays: 3,
+          },
+        ],
+        declaredExpiryOn: '2026-10-29',
+        now: new Date('2026-10-19T05:00:00Z'),
+      });
+      expect(result.allocations[0]!.suggestedQty).toBe(0);
+      expect(result.unallocatedQuantity).toBe(100);
+    });
+    it('uses business calendar dates and conserves small integer quantities', () => {
+      const result = computeAllocationSuggestion({
+        ...baseParams,
+        totalQuantity: 2,
+        declaredExpiryOn: '2026-10-21',
+        now: new Date('2026-10-19T18:00:00Z'),
+      });
+      expect(result.daysUntilExpiry).toBe(1);
+      expect(
+        result.allocations.reduce((sum, w) => sum + w.suggestedQty, 0),
+      ).toBe(2);
+    });
+    it('discloses insufficient samples despite nonzero sales', () => {
+      const result = computeAllocationSuggestion({
+        ...baseParams,
+        hasSufficientHistory: false,
+      });
+      expect(result.basis).toBe('CONFIGURED_REGIONAL_BASELINE');
+      expect(
+        result.allocations.find((w) => w.region === 'NORTH')?.suggestedQty,
+      ).toBe(450);
     });
 
     it('handles products with insufficient history using configured regional baseline', () => {
@@ -182,6 +239,28 @@ describe('AllocationCalculator (BR-55, BR-56)', () => {
         result.allocations.reduce((sum, a) => sum + a.suggestedQty, 0),
       ).toBe(1000);
     });
+    it('never sends short-life lots on an infeasible route, including without history', () => {
+      const result = computeAllocationSuggestion({
+        ...baseParams,
+        declaredExpiryOn: '2026-10-21',
+        now: new Date('2026-10-19T05:00:00Z'),
+        warehouses: warehouses.map((w) => ({
+          ...w,
+          total30DaySold: 0,
+          transitDays: w.region === 'NORTH' ? 3 : 0,
+        })),
+      });
+      expect(
+        result.allocations.find((w) => w.region === 'NORTH')?.suggestedQty,
+      ).toBe(0);
+      expect(
+        result.allocations.reduce((sum, w) => sum + w.suggestedQty, 0),
+      ).toBe(1000);
+      expect(result.unallocatedQuantity).toBe(0);
+      expect(
+        result.allocations.find((w) => w.region === 'SOUTH')?.suggestedQty,
+      ).toBe(850);
+    });
   });
 
   describe('Low-Stock Calculations (BR-56)', () => {
@@ -190,6 +269,7 @@ describe('AllocationCalculator (BR-55, BR-56)', () => {
       expect(calculateDaysOfCover(100, 10)).toBe(10);
       // 50 units in stock, sells 20/day -> 2.5 days
       expect(calculateDaysOfCover(50, 20)).toBe(2.5);
+      expect(calculateDaysOfCover(139, 20)).toBeLessThan(7);
       // 0 stock -> 0 days
       expect(calculateDaysOfCover(0, 5)).toBe(0);
       // 0 velocity -> 9999 days (no sales)
