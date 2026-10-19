@@ -22,7 +22,8 @@ verified bank receipts remain the payment authority. No wallet is introduced.
    FEE with source SUBSCRIPTION is the existing ledger representation of the
    task's SUBSCRIPTION_DEBIT. No public enum is renamed. Due date is seven
    business-calendar days after issue in Asia/Ho_Chi_Minh.
-3. Monthly SERVICE invoices copy priced events and explicit ADJUST ledger
+3. Accountant explicitly closes a completed month (UC-123); scheduled jobs do
+   not close SERVICE periods. Monthly SERVICE invoices copy priced events and explicit ADJUST ledger
    corrections, retaining one unique source per line. Fees were debited when
    the source was posted: issuing a SERVICE document must not debit them again.
    Unprocessed billing intents prevent closing. Late events and corrections
@@ -63,8 +64,9 @@ operational limits are documented with the implementation below.
 `BillingCycleWorkerModule` registers `q.billing.daily` at 00:00 and
 `q.billing.invoice` at 00:15 Asia/Ho_Chi_Minh. A sweep discovers seller IDs
 through a restricted read model and enqueues independent retryable seller jobs.
-The invoice sweep catches up the current subscription and previous SERVICE
-period. Storage uses the actual capture instant, not an invented historical
+The invoice sweep catches up the current subscription only. An authenticated,
+currently authorized Accountant closes SERVICE periods through the API/UI;
+the worker has no automatic close path. Storage uses the actual capture instant, not an invented historical
 cut-off. A completed seller/date capture is immutable, including an empty one.
 Period closures also persist empty results so late evidence cannot alter a
 previously closed period. Sources not yet priced block SERVICE issuance.
@@ -86,6 +88,88 @@ ONBOARDING behavior is retained. Payment projection excludes cancelled obligatio
 S16 owns deposit offset/settlement evidence and its invoice allocation contract;
 S53 owns SePay initiation/verification; S19 owns email PDF delivery. These are not
 fabricated by this task.
+
+## Review corrections
+
+- Resolved P1 — `billing-cycle-worker.module.ts` / `MonthlyInvoiceService.close`:
+  the nightly invoice job previously closed the prior SERVICE month, including
+  empty months, before an Accountant decision. UC-123 closure requires an Accountant, including inside the service, and
+  emits the initiating actor. The subscription schedule cannot issue SERVICE
+  documents or freeze an empty period before review.
+- Resolved P1 — `BillingFacade.record` / `MonthlyInvoiceService.subscribe`:
+  a due plan change could freeze the old allowance, or an application between
+  the APPLIED lookup and pending check could issue the old fee. BR-51: a due SCHEDULED plan change blocks subscription issuance and source
+  pricing until application/rejection. Read the effective APPLIED version after
+  this barrier so a concurrent application cannot freeze the previous allowance.
+- Resolved P2 — `InvoiceQueryService.list`: a newer invoice with a smaller
+  random UUID previously appeared after older documents. Invoice pagination sorts by creation time and ID, rather than random UUIDs.
+  Totals shown in the workspace describe loaded documents, not the seller ledger.
+
+Resolved P1 — a nonzero invoice with cancelled/no active collection obligations
+was projected as PAID solely because the remaining collectible sum was zero.
+`InvoiceQueryService.summary` now keeps it UNPAID and non-payable until reconciled;
+no receipt is fabricated. The detail UI explains the absence of an active
+obligation, and a PostgreSQL regression verifies payment instructions are denied.
+
+Re-review evidence on 19 October 2026: 17 actual disposable PostgreSQL cases,
+1,018 frontend tests, FE TypeScript/lint/format/build and live HTTP/BullMQ checks.
+The queue check confirms no SERVICE closure and the HTTP check confirms payment
+instructions do not post money. Desktop and 390px mobile UI were visually checked.
+Normal unit gate skips PostgreSQL suites unless explicitly configured; the 17
+cases above were run separately with real restricted app/worker roles.
+
+Accepted boundaries: no additional SERVICE debit/collection; own-seller scope,
+explicit Accountant closure and existing scoped Admin read remain enforced.
+The pending pricing barrier rejects a scheduled plan application rather than
+guessing an allowance. Capture/statement limits remain 10,000 rows, PDF 4 MB;
+larger enterprise periods require an explicit supported batching/export design.
+
+Scope conclusion: the code defects above are resolved; acceptance of SS-1022
+depends on its own calculations, immutable documents, source references and
+published contracts. S16 offset/settlement, S53 SePay and S19 email delivery
+are downstream consumers, not additional orchestration to build inside SS-1022.
+Their end-to-end acceptance belongs to those tasks. Verified-bank upload/posting
+still needs its own end-to-end run with configured private artifact storage.
+No fake payment or email completion is used in their place. Critical-service coverage
+has not been remeasured in this review; passing case counts are not coverage.
+
+Source status: the downloaded Report 1 (2), Report 2 (2), Report 3 (5) and task
+workbook were rechecked. Approval of these revisions is not independently
+verified. Report 4 remains a legacy/draft source with BYOA and 14 libraries;
+its embedded BE diagram was directly inspected and does not describe the
+current billing package. The packaged page renderer failed because the bundled
+runtime has no LibreOffice executable. Therefore approved package-diagram
+compliance is **unverified**, not inferred from a passing Nx build. This review
+adds no package or dependency edge and does not silently replace that diagram.
+
+## Consumer handoff
+
+- SS-999 consumes the durable `billing.service_requested` intent containing
+  seller, contract, event time, quantity and stable business reference. It prices
+  once; a pending plan application returns the retryable
+  `COMMERCIAL.BILLING_PLAN_CHANGE_PENDING` error rather than freezing the wrong
+  allowance. Existing bounded backoff/exhausted-job handling remains in effect.
+- `invoice.issued` is committed with the issued document and source lines. Its
+  versioned payload contains seller, invoice ID, document type, period and exact
+  VND total. Payment/notification consumers load scoped details using that ID;
+  an event is not evidence of received money or delivered email.
+- SERVICE documents summarize existing ledger charges; they never create a
+  second debit or new payment obligation. S16 owns settlement/debt/offset effects.
+- PLAN creates the unique subscription document, obligation and subscription
+  debit atomically. S53 or verified-bank posting owns evidence, allocation and
+  payment credit. SS-1022 projects only verified allocations, never ReturnUrl.
+- Invoice header, source-line pagination and issued PDF expose the same frozen
+  document. S19 owns delivery/retry; notification failure cannot change totals.
+
+User-confirmed boundary on 19 October 2026: return correct, durable billing
+results for other flows to consume; do not implement those other flows here or
+block this slice merely because their orchestration is delivered separately.
+
+Review disposition: **Approve with non-blocking comments for the SS-1022 slice**.
+Resolved findings above cover closure authority, effective pricing, chronological
+pagination and truthful payment projection. The source/diagram, coverage and
+large-period limits listed above remain explicit verification/rollout comments;
+this is not approval of downstream payment, settlement or notification workflows.
 
 Apply `20261019120000_billing_cycles` only through reviewed rollout. It adds
 immutable capture/closure evidence, typed adjustment-line references, narrowly

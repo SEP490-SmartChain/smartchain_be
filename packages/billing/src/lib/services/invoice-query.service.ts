@@ -96,7 +96,7 @@ export class InvoiceQueryService {
             ...(query.documentType ? { documentType: query.documentType } : {}),
           },
           select: invoiceRead,
-          orderBy: { id: 'desc' },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take: query.limit + 1,
           ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
         });
@@ -296,12 +296,14 @@ export class InvoiceQueryService {
     const status =
       row.documentType === 'SERVICE'
         ? 'LEDGER'
-        : allocationState(
-            due,
-            paid,
-            row.dueOn,
-            new Date(`${billingDate(this.clock.now())}T00:00:00Z`),
-          );
+        : due.isZero() && row.totalVnd.gt(0)
+          ? 'UNPAID'
+          : allocationState(
+              due,
+              paid,
+              row.dueOn,
+              new Date(`${billingDate(this.clock.now())}T00:00:00Z`),
+            );
     return {
       id: row.id,
       contractId: row.contractId,

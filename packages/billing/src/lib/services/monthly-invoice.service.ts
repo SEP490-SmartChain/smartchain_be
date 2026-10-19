@@ -77,15 +77,6 @@ export class MonthlyInvoiceService {
           },
         });
         if (existing) return existing.id;
-        const change = await tx.sellerPlanChange.findFirst({
-          where: {
-            tenantId,
-            contractId: contract.id,
-            status: 'APPLIED',
-            effectiveOn: { lte: date },
-          },
-          orderBy: [{ effectiveOn: 'desc' }, { createdAt: 'desc' }],
-        });
         const waiting = await tx.sellerPlanChange.count({
           where: {
             tenantId,
@@ -99,6 +90,17 @@ export class MonthlyInvoiceService {
             'BILLING_PLAN_CHANGE_PENDING',
             'Apply the scheduled plan change before issuing this period.',
           );
+        // Read APPLIED after the pending barrier: a concurrent transition must
+        // never make this issuance fall back to the contract's older plan.
+        const change = await tx.sellerPlanChange.findFirst({
+          where: {
+            tenantId,
+            contractId: contract.id,
+            status: 'APPLIED',
+            effectiveOn: { lte: date },
+          },
+          orderBy: [{ effectiveOn: 'desc' }, { createdAt: 'desc' }],
+        });
         const plan = await tx.servicePlanVersion.findUnique({
           where: { id: change?.planVersionId ?? contract.planVersionId },
         });
@@ -150,7 +152,7 @@ export class MonthlyInvoiceService {
   async close(
     tenantId: string,
     month: string,
-    actor?: AuthPrincipal,
+    actor: AuthPrincipal,
   ): Promise<{ invoiceIds: string[] }> {
     const period = billingPeriod(month);
     const now = this.clock.now();
@@ -161,9 +163,9 @@ export class MonthlyInvoiceService {
         'BUSINESS_RULE',
       );
     if (
-      actor &&
-      (actor.actorScope !== 'PLATFORM' ||
-        !actor.roles.includes('ORCA_ACCOUNTANT'))
+      !actor ||
+      actor.actorScope !== 'PLATFORM' ||
+      !actor.roles.includes('ORCA_ACCOUNTANT')
     )
       throw commercialError(
         'BILLING_ACCOUNTANT_REQUIRED',
@@ -171,7 +173,6 @@ export class MonthlyInvoiceService {
         'AUTHORIZATION',
       );
     const close = async (tx: Tx) => {
-      if (!actor) await this.workerScope(tx, tenantId);
       await this.lock(tx, tenantId);
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'service-meter:' + tenantId},0))`;
       const closure = await tx.billingPeriodClosure.findUnique({
@@ -310,25 +311,17 @@ export class MonthlyInvoiceService {
               tenantId,
               periodKey: month,
               invoiceIds: ids,
-              actorId: actor?.userId ?? null,
-              systemJob: actor ? null : 'billing_monthly',
+              actorId: actor.userId,
             },
           },
         ],
       });
       return { invoiceIds: ids };
     };
-    return actor
-      ? this.db.withOrcaActor(
-          orcaDatabaseContext(actor, 'finance.create', { tenantId }),
-          close,
-        )
-      : this.db.withSystemJobContext(
-          'billing_monthly',
-          'finance.create',
-          close,
-          { tenantId, jobId: month },
-        );
+    return this.db.withOrcaActor(
+      orcaDatabaseContext(actor, 'finance.create', { tenantId }),
+      close,
+    );
   }
 
   private async lock(tx: Tx, tenantId: string): Promise<void> {

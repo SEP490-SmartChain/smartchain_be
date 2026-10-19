@@ -4,7 +4,6 @@ import { Queue, type Job, UnrecoverableError } from 'bullmq';
 
 import { DbModule, PrismaService } from '@orca/db';
 
-import { previousBillingMonth } from './domain/billing-calendar';
 import { BillingClock } from './services/billing-clock';
 import { DailyStorageService } from './services/daily-storage.service';
 import { MonthlyInvoiceService } from './services/monthly-invoice.service';
@@ -73,7 +72,9 @@ export class BillingSellerDiscovery {
   }
 }
 
-function seller(job: Job<{ tenantId?: unknown }>): string {
+type BillingJob = Pick<Job<{ tenantId?: unknown }>, 'name' | 'data'>;
+
+function seller(job: BillingJob): string {
   if (
     job.name !== 'seller' ||
     typeof job.data.tenantId !== 'string' ||
@@ -92,7 +93,7 @@ export class DailyBillingProcessor extends WorkerHost {
   ) {
     super();
   }
-  override async process(job: Job<{ tenantId?: unknown }>): Promise<unknown> {
+  override async process(job: BillingJob): Promise<unknown> {
     if (job.name === 'sweep')
       return { queued: await this.discovery.enqueue(this.queue) };
     return this.storage.capture(seller(job));
@@ -105,22 +106,14 @@ export class InvoiceBillingProcessor extends WorkerHost {
     @InjectQueue(INVOICE_BILLING_QUEUE) private readonly queue: Queue,
     private readonly discovery: BillingSellerDiscovery,
     private readonly monthly: MonthlyInvoiceService,
-    private readonly clock: BillingClock,
   ) {
     super();
   }
-  override async process(job: Job<{ tenantId?: unknown }>): Promise<unknown> {
+  override async process(job: BillingJob): Promise<unknown> {
     if (job.name === 'sweep')
       return { queued: await this.discovery.enqueue(this.queue) };
-    const tenantId = seller(job);
-    const subscription = await this.monthly.subscribe(tenantId);
-    return {
-      subscription,
-      ...(await this.monthly.close(
-        tenantId,
-        previousBillingMonth(this.clock.now()),
-      )),
-    };
+    // UC-122 is scheduled; UC-123 requires an explicit Accountant decision.
+    return { subscription: await this.monthly.subscribe(seller(job)) };
   }
 }
 

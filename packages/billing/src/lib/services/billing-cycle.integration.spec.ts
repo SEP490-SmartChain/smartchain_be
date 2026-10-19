@@ -3,13 +3,14 @@ import { randomUUID } from 'node:crypto';
 import { Prisma, PrismaClient } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
-import type { AuthPrincipal } from '@orca/iam';
+import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
 
 import { BillingClock } from './billing-clock';
 import { DailyStorageService } from './daily-storage.service';
 import { MonthlyInvoiceService } from './monthly-invoice.service';
 import { InvoiceQueryService } from './invoice-query.service';
 import { BillingFacade } from './billing-facade.service';
+import { PlanChangeWorkerService } from './plan-change-worker.service';
 
 const enabled = Boolean(process.env['BILLING_TEST_WORKER_URL']);
 function url(name: string): string {
@@ -75,6 +76,7 @@ const accountant: AuthPrincipal = {
           email: `${userId}@example.test`,
           passwordHash: 'synthetic-no-login',
           fullName: 'Synthetic Owner',
+          emailVerifiedAt: new Date('2026-09-01'),
         },
       });
       const role = await owner.role.findUniqueOrThrow({
@@ -340,6 +342,12 @@ const accountant: AuthPrincipal = {
         seller,
         storage,
         monthly,
+        close: (month: string) =>
+          new MonthlyInvoiceService(app, clock).close(
+            tenantId,
+            month,
+            accountant,
+          ),
         queries,
         clock,
         price,
@@ -546,6 +554,112 @@ const accountant: AuthPrincipal = {
       ).toBe(0);
     });
 
+    it('waits for a due plan application and uses the new fee and allowance without repricing historical sources', async () => {
+      const f = await fixture();
+      f.setTime('2026-09-30T00:00:00+07:00');
+      await f.storage.capture(f.tenantId);
+      f.setTime('2026-10-01T00:00:00+07:00');
+      await f.storage.capture(f.tenantId);
+      const plan = await owner.servicePlanVersion.create({
+        data: {
+          planId: f.parent.id,
+          versionNo: 2,
+          monthlyFeeVnd: '9000000',
+          salesOrderAllowance: 0,
+          storageAllowanceM3: '2',
+          warehouseAllowance: 3,
+          includedServices: { inboundCartonAllowance: '0' },
+          effectiveFrom: new Date('2026-09-01'),
+          publishedByPlatformUserId: adminId,
+        },
+      });
+      // Historical test setup uses the real Owner/Admin/worker policies and
+      // transitions; no trigger or RLS bypass is used for plan changes.
+      const change = await app.withOrcaActor(
+        orcaDatabaseContext(f.seller, 'contract.create'),
+        (tx) =>
+          tx.sellerPlanChange.create({
+            data: {
+              tenantId: f.tenantId,
+              contractId: f.contract.id,
+              requestedByUserId: f.seller.userId,
+              planVersionId: plan.id,
+              effectiveOn: new Date('2026-10-01'),
+              operationKey: randomUUID(),
+              status: 'REQUESTED',
+            },
+          }),
+      );
+      await app.withOrcaActor(
+        orcaDatabaseContext(
+          { ...accountant, userId: adminId, roles: ['ORCA_ADMIN'] },
+          'contract.update',
+          { tenantId: f.tenantId },
+        ),
+        (tx) =>
+          tx.sellerPlanChange.update({
+            where: { id: change.id },
+            data: { status: 'SCHEDULED' },
+          }),
+      );
+      await expect(f.monthly.subscribe(f.tenantId)).rejects.toMatchObject({
+        code: 'COMMERCIAL.BILLING_PLAN_CHANGE_PENDING',
+      });
+      await expect(f.price()).rejects.toMatchObject({
+        code: 'COMMERCIAL.BILLING_PLAN_CHANGE_PENDING',
+        retryable: true,
+      });
+      expect(
+        await owner.invoice.count({ where: { tenantId: f.tenantId } }),
+      ).toBe(0);
+      expect(
+        await new PlanChangeWorkerService(worker).applyDue(
+          f.tenantId,
+          f.contract.id,
+        ),
+      ).toBe('COMPLETED');
+      await f.price();
+      const charges = await owner.billableEvent.findMany({
+        where: { tenantId: f.tenantId },
+      });
+      const totalAt = (month: string) =>
+        charges
+          .filter((e) => e.eventAt.toISOString().startsWith(month))
+          .reduce((sum, e) => sum.plus(e.amountVnd), new Prisma.Decimal(0))
+          .toString();
+      expect(totalAt('2026-09')).toBe('400');
+      // The October 1 VN cutoff is September 30 UTC.
+      const october = charges.filter(
+        (e) => e.eventAt.toISOString() === '2026-09-30T17:00:00.000Z',
+      );
+      expect(
+        october
+          .reduce((sum, e) => sum.plus(e.amountVnd), new Prisma.Decimal(0))
+          .toString(),
+      ).toBe('0');
+      const id = await f.monthly.subscribe(f.tenantId);
+      expect((await f.queries.detail(f.seller, id ?? '')).totalVnd).toBe(
+        '9000000',
+      );
+    });
+
+    it('rejects an absent closing actor without freezing a period', async () => {
+      const f = await fixture();
+      f.setTime('2026-11-01T00:00:00+07:00');
+      await expect(
+        // @ts-expect-error Exercise an untrusted JavaScript caller omitting the required actor.
+        f.monthly.close(f.tenantId, '2026-10'),
+      ).rejects.toMatchObject({
+        code: 'COMMERCIAL.BILLING_ACCOUNTANT_REQUIRED',
+      });
+      expect(
+        await owner.billingPeriodClosure.count({
+          where: { tenantId: f.tenantId },
+        }),
+      ).toBe(0);
+      expect(await f.close('2026-10')).toEqual({ invoiceIds: [] });
+    });
+
     it('issues a zero-fee subscription without a debit or a collectible obligation', async () => {
       const f = await fixture(false, '0');
       f.setTime('2026-11-01T00:00:00+07:00');
@@ -571,20 +685,39 @@ const accountant: AuthPrincipal = {
       });
     });
 
+    it('does not label a nonzero invoice paid after its collectible obligation is cancelled', async () => {
+      const f = await fixture();
+      const id = (await f.monthly.subscribe(f.tenantId)) ?? '';
+      await owner.paymentObligation.updateMany({
+        where: { tenantId: f.tenantId, invoiceId: id },
+        data: { status: 'CANCELLED' },
+      });
+      expect(await f.queries.detail(f.seller, id)).toMatchObject({
+        totalVnd: '7000000',
+        paidVnd: '0',
+        outstandingVnd: '0',
+        paymentStatus: 'UNPAID',
+        paymentRequired: false,
+      });
+      await expect(
+        f.queries.paymentInstructions(f.seller, id),
+      ).rejects.toMatchObject({ code: 'COMMERCIAL.INVOICE_NOT_PAYABLE' });
+    });
+
     it('waits for pricing, traces each monthly fee and does not debit storage again', async () => {
       const f = await fixture();
       await f.storage.capture(f.tenantId);
       f.setTime('2026-11-01T00:00:00+07:00');
-      await expect(
-        f.monthly.close(f.tenantId, '2026-10'),
-      ).rejects.toMatchObject({ code: 'COMMERCIAL.BILLING_SOURCES_PENDING' });
+      await expect(f.close('2026-10')).rejects.toMatchObject({
+        code: 'COMMERCIAL.BILLING_SOURCES_PENDING',
+      });
       await f.price();
       const before = await owner.sellerLedgerEntry.count({
         where: { tenantId: f.tenantId },
       });
       const results = await Promise.all([
-        f.monthly.close(f.tenantId, '2026-10'),
-        f.monthly.close(f.tenantId, '2026-10'),
+        f.close('2026-10'),
+        f.close('2026-10'),
       ]);
       expect(results[0]).toEqual(results[1]);
       expect(results[0]?.invoiceIds).toHaveLength(1);
@@ -645,7 +778,7 @@ const accountant: AuthPrincipal = {
       await f.storage.capture(f.tenantId);
       await f.price();
       f.setTime('2026-11-01T00:00:00+07:00');
-      const closed = await f.monthly.close(f.tenantId, '2026-10');
+      const closed = await f.close('2026-10');
       const correction = await owner.sellerLedgerEntry.create({
         data: {
           tenantId: f.tenantId,
@@ -660,9 +793,9 @@ const accountant: AuthPrincipal = {
           evidenceRef: 'synthetic-approved-adjustment',
         },
       });
-      expect(await f.monthly.close(f.tenantId, '2026-10')).toEqual(closed);
+      expect(await f.close('2026-10')).toEqual(closed);
       f.setTime('2026-12-01T00:00:00+07:00');
-      const next = await f.monthly.close(f.tenantId, '2026-11');
+      const next = await f.close('2026-11');
       const lines = await owner.invoiceLine.findMany({
         where: { invoiceId: next.invoiceIds[0] },
       });
@@ -709,6 +842,43 @@ const accountant: AuthPrincipal = {
       await expect(f.queries.pdf(f.seller, id)).rejects.toMatchObject({
         code: 'COMMERCIAL.INVOICE_NOT_FOUND',
       });
+    });
+
+    it('paginates invoices chronologically even when UUID order is reversed', async () => {
+      const f = await fixture();
+      const suffix = randomUUID().slice(8);
+      const older = 'ffffffff' + suffix,
+        newer = '00000000' + suffix;
+      for (const [id, month, at] of [
+        [older, '2026-09', '2026-09-01'],
+        [newer, '2026-10', '2026-10-01'],
+      ]) {
+        if (!id || !month || !at)
+          throw new Error('Missing chronological fixture');
+        await owner.invoice.create({
+          data: {
+            id,
+            tenantId: f.tenantId,
+            contractId: f.contract.id,
+            invoiceNo: id,
+            documentType: 'PLAN',
+            status: 'DRAFT',
+            periodKey: month,
+            totalVnd: '0',
+            dueOn: new Date(at),
+            createdAt: new Date(at),
+          },
+        });
+      }
+      const first = await f.queries.list(f.seller, { limit: 1 });
+      expect(first.items.map((item) => item.id)).toEqual([newer]);
+      expect(first.pagination.hasNext).toBe(true);
+      const second = await f.queries.list(f.seller, {
+        limit: 1,
+        cursor: first.pagination.nextCursor ?? undefined,
+      });
+      expect(second.items.map((item) => item.id)).toEqual([older]);
+      expect(second.pagination.hasNext).toBe(false);
     });
 
     it('denies app-role worker impersonation and ordinary app reads without context', async () => {
