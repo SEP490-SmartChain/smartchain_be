@@ -1,5 +1,10 @@
 # @orca/orders
 
+Current intake (19 October 2026): direct total collection is the default for manual,
+Excel and new Google Sheets v4. Detailed payment entry and legacy workbooks remain
+supported. See [contract, allocation semantics and rollout](../../docs/DIRECT-COLLECTION-INTAKE.md).
+Descriptions below of mandatory sale prices and Sheets v3 describe the earlier formats.
+
 Nx tags: `type:feature`, `scope:orders`
 
 Tiếp nhận đơn bất đồng bộ qua API, nhập hàng loạt bằng Excel, kiểm tra payload, chuẩn hoá địa chỉ, cưỡng chế idempotency. Ánh xạ FE-22 → FE-24.

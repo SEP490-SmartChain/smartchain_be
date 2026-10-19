@@ -15,7 +15,7 @@ apply() {
 createdb orca_develop_upgrade
 for migration in "$migrations"/2026*/migration.sql; do
   case "$migration" in
-    */20261008011000_*/*|*/20261009010000_*/*|*/20261011010000_*/*|*/20261014105900_*/*) continue ;;
+    */20261008011000_*/*|*/20261009010000_*/*|*/20261011010000_*/*|*/20261014105900_*/*|*/20261019100000_*/*) continue ;;
   esac
   apply orca_develop_upgrade "$migration"
 done
@@ -26,7 +26,7 @@ SELECT pg_get_functiondef('public.orca_resource_allowed(text,uuid,uuid,text)'::r
 SQL
 for migration in "$migrations"/2026*/migration.sql; do
   case "$migration" in
-    */20261008011000_*/*|*/20261009010000_*/*|*/20261011010000_*/*|*/20261014105900_*/*)
+    */20261008011000_*/*|*/20261009010000_*/*|*/20261011010000_*/*|*/20261014105900_*/*|*/20261019100000_*/*)
       apply orca_develop_upgrade "$migration" ;;
   esac
 done

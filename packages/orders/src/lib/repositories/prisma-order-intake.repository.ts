@@ -140,7 +140,7 @@ export class PrismaOrderIntakeRepository extends OrderIntakeRepository {
             widthCm: { gt: 0 },
             heightCm: { gt: 0 },
           },
-          select: { id: true, sku: true, name: true },
+          select: { id: true, sku: true, name: true, declaredValue: true },
         });
         if (products.length !== input.items.length)
           throw orderIntakeError(
@@ -148,7 +148,25 @@ export class PrismaOrderIntakeRepository extends OrderIntakeRepository {
             'VALIDATION',
             'One or more products are unavailable in this seller catalog.',
           );
-        const total = input.items.reduce(
+        const direct = input.collectionAmount !== undefined;
+        const resolvedItems = input.items.map((item) => {
+          if (!direct) return item;
+          const product = products.find(
+            (product) => product.id === item.productId,
+          );
+          if (
+            !product ||
+            !product.declaredValue.isInteger() ||
+            product.declaredValue.lte(0)
+          )
+            throw orderIntakeError(
+              'ORDERS.INVALID_DECLARED_VALUE',
+              'VALIDATION',
+              'Set a positive whole-VND declared SKU value before direct collection intake.',
+            );
+          return { ...item, unitPrice: product.declaredValue.toFixed(0) };
+        });
+        const total = resolvedItems.reduce(
           (amount, item) =>
             amount.plus(new Prisma.Decimal(item.unitPrice).mul(item.qty)),
           new Prisma.Decimal(0),
@@ -160,10 +178,25 @@ export class PrismaOrderIntakeRepository extends OrderIntakeRepository {
             'Order total exceeds the supported VND range.',
           );
         const id = randomUUID();
-        const { items, paymentBreakdown, ...header } = input;
+        const {
+          items: unusedItems,
+          paymentBreakdown,
+          collectionAmount,
+          ...header
+        } = input;
+        void unusedItems;
         await tx.order.create({
           data: {
             ...header,
+            ...(direct
+              ? {
+                  collectionMode: 'DIRECT',
+                  codAmount: collectionAmount,
+                  declaredValue: input.declaredValue ?? total,
+                  customerShippingFee: '0',
+                  shippingFeePayer: 'SENDER',
+                }
+              : {}),
             ...(paymentBreakdown ?? {}),
             id,
             tenantId: client.tenantId,
@@ -173,7 +206,7 @@ export class PrismaOrderIntakeRepository extends OrderIntakeRepository {
         });
         // Composite seller/order/product FKs are supplied explicitly in the same transaction.
         await tx.orderItem.createMany({
-          data: items.map((item) => {
+          data: resolvedItems.map((item) => {
             const product = products.find(
               (product) => product.id === item.productId,
             );

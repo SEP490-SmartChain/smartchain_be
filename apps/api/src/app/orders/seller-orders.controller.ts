@@ -1,5 +1,7 @@
 import {
   Body,
+  DefaultValuePipe,
+  ParseBoolPipe,
   Controller,
   Get,
   Headers,
@@ -56,6 +58,12 @@ import {
 } from '../common/openapi/api-envelope.decorator';
 
 class SellerOrderDto {
+  @ApiPropertyOptional({
+    enum: ['DIRECT'],
+    description:
+      'Owner only. COD contains the complete recipient collection; item values are declared allocation weights, not sale prices.',
+  })
+  collectionMode?: 'DIRECT';
   @ApiPropertyOptional({
     nullable: true,
     description:
@@ -144,6 +152,8 @@ class SellerOrderDetailDto extends SellerOrderDto {
   @ApiPropertyOptional({ description: 'Owner only' }) recipientName?: string;
   @ApiPropertyOptional({ description: 'Owner only' }) recipientPhone?: string;
   @ApiPropertyOptional({ description: 'Owner only' }) recipientAddress?: string;
+  @ApiPropertyOptional({ nullable: true, description: 'Owner only' })
+  deliveryNote?: string | null;
   @ApiPropertyOptional({ description: 'Owner only' }) toProvinceCode?: string;
   @ApiPropertyOptional({ description: 'Owner only' }) toWardCode?: string;
   @ApiProperty({ type: [OrderLineDto] }) items!: OrderLineDto[];
@@ -275,8 +285,12 @@ export class SellerOrdersController {
   @ApiOkEnvelope(TemplateDto)
   template(
     @CurrentUser() actor: AuthPrincipal,
+    @Query('detailed', new DefaultValuePipe(false), ParseBoolPipe)
+    detailed = false,
   ): Promise<{ fileName: string; contentBase64: string }> {
-    return this.importer.template(sellerIntakeContext(actor));
+    return detailed
+      ? this.importer.template(sellerIntakeContext(actor), false, true)
+      : this.importer.template(sellerIntakeContext(actor));
   }
 
   @Get('sheet-template')

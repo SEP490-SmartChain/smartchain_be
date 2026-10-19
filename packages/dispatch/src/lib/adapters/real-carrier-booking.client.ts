@@ -202,6 +202,11 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
       throw bookingError('INVALID_PACKED_MEASUREMENTS', 'VALIDATION');
     const cod = amount(parcel.codVnd, 50000000n);
     const declared = amount(parcel.declaredValueVnd, 5000000n);
+    if (
+      parcel.deliveryNote !== undefined &&
+      !boundedText(parcel.deliveryNote, 500)
+    )
+      throw bookingError('INVALID_DELIVERY_NOTE', 'VALIDATION');
     let data: unknown;
     let path: string;
     if (account.carrier === 'GHN') {
@@ -215,6 +220,7 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
       data = {
         client_order_code: parcel.reference,
         payment_type_id: 1,
+        ...(parcel.deliveryNote ? { note: parcel.deliveryNote } : {}),
         required_note: 'KHONGCHOXEMHANG',
         to_name: to.name,
         to_phone: to.phone,
@@ -287,6 +293,7 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
           ward: to.ward,
           hamlet: 'Khác',
           is_freeship: 1,
+          ...(parcel.deliveryNote ? { note: parcel.deliveryNote } : {}),
           pick_money: cod,
           value: declared,
           transport: parcel.serviceCode,

@@ -1833,6 +1833,8 @@ model FallbackChainItem {
 }
 
 model Order {
+  /// DIRECT uses total recipient collection and item declared values as allocation weights; NULL retains legacy sales pricing.
+  collectionMode String? @map("collection_mode")
   /// Explicit seller declaration at intake; null means legacy breakdown unknown.
   discountAmount       Decimal? @map("discount_amount") @db.Decimal(20, 0)
   goodsPaidAmount      Decimal? @map("goods_paid_amount") @db.Decimal(20, 0)
