@@ -19,10 +19,16 @@ import { CommercialUsageService } from './services/commercial-usage.service';
 import { SigningReconciliationService } from './services/signing-reconciliation.service';
 import { SignNowWebhookService } from './services/signnow-webhook.service';
 import { ServiceTariffService } from './services/service-tariff.service';
+import { BillingClock } from './services/billing-clock';
+import { InvoiceQueryService } from './services/invoice-query.service';
+import { MonthlyInvoiceService } from './services/monthly-invoice.service';
 
 @Module({
   imports: [ConfigModule, DbModule, IamModule, UploadModule],
   providers: [
+    BillingClock,
+    InvoiceQueryService,
+    MonthlyInvoiceService,
     ServiceTariffService,
     SignNowHttpClient,
     SignNowAdapter,
@@ -39,6 +45,8 @@ import { ServiceTariffService } from './services/service-tariff.service';
     SigningReconciliationService,
   ],
   exports: [
+    InvoiceQueryService,
+    MonthlyInvoiceService,
     ServiceTariffService,
     PlanCatalogService,
     SellerContractService,

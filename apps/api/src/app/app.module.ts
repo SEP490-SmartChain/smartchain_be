@@ -8,6 +8,7 @@ import { BullModule } from '@nestjs/bullmq';
 import { AllocationModule } from '@orca/allocation';
 import { BillingModule } from '@orca/billing';
 import { ServiceTariffsController } from './billing/service-tariffs.controller';
+import { InvoicesController } from './billing/invoices.controller';
 import { CatalogModule } from '@orca/catalog';
 import { DbModule } from '@orca/db';
 import { DispatchModule } from '@orca/dispatch';
@@ -118,6 +119,7 @@ import { createLoggerParams } from './config/logger.config';
     PlatformModule,
   ],
   controllers: [
+    InvoicesController,
     ServiceTariffsController,
     CommercialController,
     CommercialAdminController,

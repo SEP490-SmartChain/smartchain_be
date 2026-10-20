@@ -135,7 +135,7 @@ export class BankReceiptService {
             id: invoiceId,
             tenantId,
             status: 'ISSUED',
-            documentType: 'ONBOARDING',
+            documentType: { in: ['ONBOARDING', 'PLAN'] },
           },
           select: { contractId: true },
         }),
@@ -162,13 +162,13 @@ export class BankReceiptService {
               id: invoiceId,
               tenantId,
               status: 'ISSUED',
-              documentType: 'ONBOARDING',
+              documentType: { in: ['ONBOARDING', 'PLAN'] },
             },
           });
           if (!invoice)
             throw commercialError(
               'INVOICE_NOT_FOUND',
-              'The issued onboarding invoice is unavailable.',
+              'The issued onboarding or subscription invoice is unavailable.',
               'NOT_FOUND',
             );
           if (

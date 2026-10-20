@@ -116,7 +116,9 @@ try {
       'node_modules/nx/dist/bin/nx.js',
       'run',
       'billing:test',
-      '--testPathPatterns=service-billing.integration',
+      process.argv.includes('--cycles')
+        ? '--testPathPatterns=billing-cycle.integration'
+        : '--testPathPatterns=service-billing.integration',
       '--runInBand',
       '--skipNxCache',
       ...(process.env['BILLING_TEST_COVERAGE'] === '1'

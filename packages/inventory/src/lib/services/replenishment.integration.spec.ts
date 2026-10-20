@@ -79,6 +79,10 @@ function connection(name: string): string {
           ownershipScope: 'PLATFORM',
           status: 'ACTIVE',
           region: 'NORTH',
+          // Historical-sales setup must also satisfy the database's live
+          // allocation guard when this suite runs outside business hours.
+          operatingStartMinute: 0,
+          operatingEndMinute: 1440,
         },
       });
       const south = await owner.warehouse.create({
@@ -95,6 +99,8 @@ function connection(name: string): string {
           ownershipScope: 'PLATFORM',
           status: 'ACTIVE',
           region: 'SOUTH',
+          operatingStartMinute: 0,
+          operatingEndMinute: 1440,
         },
       });
       const zone = await owner.warehouseZone.create({
