@@ -184,3 +184,45 @@ The additive `20261020010000_billing_worker_receipt_least_privilege` migration
 revokes the unused receipt/allocation read grants from invoice workers. Owner and
 Accountant payment projections retain their existing authenticated read scope;
 the SS-990 receipt-read denial remains enforced and tested.
+
+## Bounded I/O review (20 October 2026)
+
+The SS-1022 follow-up preserves UC-121–124 and BR-51 rather than changing
+financial calculations or introducing a new billing flow:
+
+- Daily capture validates all quantities before a bulk snapshot insert, within
+  the existing seller/date advisory lock and scoped transaction. Snapshot IDs,
+  decimal quantities, immutable evidence and the single seller/day pricing
+  intent are unchanged. Empty cutoffs still persist an empty run. Prisma may
+  split a large `createMany` at PostgreSQL parameter limits; this removes the
+  application-level roundtrip per SKU without promising one SQL statement at
+  every batch size. Duplicate rows are not silently skipped.
+- PDF reads the authorized header and up to 10,001 allowlisted lines in one
+  RLS transaction. It rejects more than 10,000 lines, closes the transaction,
+  then renders the same frozen document and enforces the existing 4 MB limit.
+  It no longer opens a transaction per 100-line page. Line pagination remains
+  available for the UI.
+- Detail and PDF accept only the optional, UUID-validated `tenantId` resource
+  filter. Their Swagger parameters no longer include list filters/pagination;
+  those unused query parameters now return validation errors under the normal
+  strict validation pipe. Owner identity still fixes the seller and platform
+  readers still require current financial authority. Existing FE clients send
+  only the supported seller target on these routes.
+- Seller discovery retains its bounded 100-seller cursor pages, enqueuing each
+  page with BullMQ `addBulk` and the same five attempts, exponential 5-second
+  backoff and retention. The Redis pipeline reduces roundtrips; it does not
+  imply a single Redis command. Failed enqueueing fails the sweep, allowing
+  retry; duplicate deliveries remain safe through durable billing idempotency.
+- Seller jobs require the canonical UUID shape before database access and
+  reject malformed IDs with `UnrecoverableError`. UUID versions are not newly
+  restricted, preserving valid persisted seller identifiers.
+- A due scheduled plan change still prevents subscription issuance or pricing
+  the old plan. Subscription issuance now marks this temporary conflict
+  `retryable: true`, matching `BillingFacade.record`; bounded queue retries do
+  not bypass the pending-change barrier or apply the plan themselves.
+
+There are no schema, migration, queue schedule, dependency or FE changes in
+this follow-up. The performance regression tests assert bounded calls at the
+DB/queue boundary; real PostgreSQL cycle tests separately verify transaction,
+RLS, replay, concurrency and exact financial results. They are not a production
+latency benchmark.
