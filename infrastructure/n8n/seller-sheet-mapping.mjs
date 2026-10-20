@@ -2,6 +2,72 @@
 export function mapSellerSheetRow(row, groupedItems) {
   if (row['Gửi đơn'] !== 'Có' || row['Tham chiếu ORCA']) return null;
   const code = String(row['Mã đơn'] ?? '').trim();
+  if (String(row._orca_sheet_version ?? '') === '4') {
+    const money = (value) =>
+      typeof value === 'string' ||
+      (typeof value === 'number' && Number.isSafeInteger(value))
+        ? String(value).trim()
+        : '';
+    const collectionAmount = money(row['Tổng thu hộ (VND)']);
+    const declaredValue = money(row['Giá trị khai báo (VND)']);
+    const deliveryNote = String(row['Ghi chú giao hàng'] ?? '').trim();
+    const items = (
+      groupedItems ?? [
+        {
+          sku: String(row['Sản phẩm'] ?? '')
+            .split(' — ')[0]
+            .trim(),
+          qty: Number(row['Số lượng']),
+        },
+      ]
+    ).map(({ sku, qty }) => ({ sku, qty }));
+    const valid =
+      /^[A-Za-z0-9._-]{1,100}$/.test(code) &&
+      /^(0|[1-9]\d{0,11})$/.test(collectionAmount) &&
+      (!declaredValue || /^(0|[1-9]\d{0,11})$/.test(declaredValue)) &&
+      typeof row['Số điện thoại'] === 'string' &&
+      /^0\d{9}$/.test(row['Số điện thoại']) &&
+      ['Người nhận', 'Địa chỉ', 'Tỉnh/Thành phố', 'Phường/Xã'].every((name) =>
+        String(row[name] ?? '').trim(),
+      ) &&
+      items.length > 0 &&
+      items.length <= 100 &&
+      new Set(items.map((item) => item.sku)).size === items.length &&
+      items.every(
+        (item) =>
+          item.sku &&
+          item.sku.length <= 100 &&
+          Number.isInteger(item.qty) &&
+          item.qty > 0 &&
+          item.qty <= 1000000,
+      );
+    return {
+      valid,
+      writeback: !!code,
+      rowId: `sheet.${code}`,
+      orderCode: code,
+      ...(!valid
+        ? {
+            code: 'INVALID_SELLER_CELLS',
+            message:
+              'Kiểm tra người nhận, sản phẩm và tổng thu hộ. Nhập 0 nếu không thu tiền; không để trống.',
+          }
+        : {}),
+      payload: {
+        externalOrderCode: code,
+        sourceChannel: 'Google Sheets',
+        recipientName: String(row['Người nhận'] ?? '').trim(),
+        recipientPhone: row['Số điện thoại'],
+        recipientAddress: String(row['Địa chỉ'] ?? '').trim(),
+        provinceName: String(row['Tỉnh/Thành phố'] ?? '').trim(),
+        wardName: String(row['Phường/Xã'] ?? '').trim(),
+        collectionAmount,
+        ...(declaredValue ? { declaredValue } : {}),
+        ...(deliveryNote ? { deliveryNote } : {}),
+        items,
+      },
+    };
+  }
   if (!/^[A-Za-z0-9._-]{1,100}$/.test(code))
     return {
       valid: false,
@@ -198,7 +264,8 @@ export function mapSellerSheetRows(rows) {
       );
       continue;
     }
-    const isGrouped = String(first.row._orca_sheet_version ?? '') === '3';
+    const version = String(first.row._orca_sheet_version ?? '');
+    const isGrouped = ['3', '4'].includes(version);
     if (!isGrouped) {
       if (lines.length !== 1)
         mapped.push(
@@ -228,7 +295,7 @@ export function mapSellerSheetRows(rows) {
     if (
       lines.some(
         ({ row }) =>
-          String(row._orca_sheet_version ?? '') !== '3' ||
+          String(row._orca_sheet_version ?? '') !== version ||
           row['Sản phẩm 2'] ||
           row['Sản phẩm 3'],
       )
@@ -242,6 +309,9 @@ export function mapSellerSheetRows(rows) {
       continue;
     }
     const shared = [
+      'Tổng thu hộ (VND)',
+      'Giá trị khai báo (VND)',
+      'Ghi chú giao hàng',
       'Người nhận',
       'Số điện thoại',
       'Địa chỉ',
@@ -304,6 +374,10 @@ export function sellerSheetResult(mapped, response) {
   const body = response?.body ?? response;
   // Show only reviewed messages; upstream error text may contain internal information.
   const knownErrors = {
+    'ORDERS.INVALID_DECLARED_VALUE': [
+      'Cần cập nhật khai giá sản phẩm',
+      'SKU cần có giá trị khai báo nguyên VND lớn hơn 0 trong danh mục. Cập nhật sản phẩm rồi gửi lại với cùng mã đơn.',
+    ],
     'AUTH.FORBIDDEN': [
       'Chưa đủ điều kiện gửi đơn',
       'ORCA chưa cho phép shop gửi đơn. Kiểm tra kích hoạt dịch vụ và quyền kết nối với ORCA; sau khi xử lý, chọn Gửi đơn = Có ở dòng đầu. Giữ nguyên mã đơn.',

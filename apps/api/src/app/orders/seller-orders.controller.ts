@@ -1,5 +1,7 @@
 import {
   Body,
+  DefaultValuePipe,
+  ParseBoolPipe,
   Controller,
   Get,
   Headers,
@@ -56,6 +58,12 @@ import {
 } from '../common/openapi/api-envelope.decorator';
 
 class SellerOrderDto {
+  @ApiPropertyOptional({
+    enum: ['DIRECT'],
+    description:
+      'Owner only. COD contains the complete recipient collection; item values are declared allocation weights, not sale prices.',
+  })
+  collectionMode?: 'DIRECT';
   @ApiPropertyOptional({
     nullable: true,
     description:
@@ -144,6 +152,8 @@ class SellerOrderDetailDto extends SellerOrderDto {
   @ApiPropertyOptional({ description: 'Owner only' }) recipientName?: string;
   @ApiPropertyOptional({ description: 'Owner only' }) recipientPhone?: string;
   @ApiPropertyOptional({ description: 'Owner only' }) recipientAddress?: string;
+  @ApiPropertyOptional({ nullable: true, description: 'Owner only' })
+  deliveryNote?: string | null;
   @ApiPropertyOptional({ description: 'Owner only' }) toProvinceCode?: string;
   @ApiPropertyOptional({ description: 'Owner only' }) toWardCode?: string;
   @ApiProperty({ type: [OrderLineDto] }) items!: OrderLineDto[];
@@ -164,6 +174,8 @@ class SheetConnectionDto {
   @ApiProperty({ nullable: true, format: 'date-time' }) lastOrderReceivedAt!:
     | string
     | null;
+  @ApiPropertyOptional() upgradeAvailable?: boolean;
+  @ApiPropertyOptional() previousSpreadsheetUrl?: string;
   @ApiPropertyOptional() setupAvailable?: boolean;
   @ApiPropertyOptional({ enum: ['NONE', 'PREPARING', 'FAILED'] })
   setupState?: string;
@@ -275,8 +287,12 @@ export class SellerOrdersController {
   @ApiOkEnvelope(TemplateDto)
   template(
     @CurrentUser() actor: AuthPrincipal,
+    @Query('detailed', new DefaultValuePipe(false), ParseBoolPipe)
+    detailed = false,
   ): Promise<{ fileName: string; contentBase64: string }> {
-    return this.importer.template(sellerIntakeContext(actor));
+    return detailed
+      ? this.importer.template(sellerIntakeContext(actor), false, true)
+      : this.importer.template(sellerIntakeContext(actor));
   }
 
   @Get('sheet-template')
@@ -317,7 +333,8 @@ export class SellerOrdersController {
   async createSheet(@CurrentUser() actor: AuthPrincipal) {
     const context = sellerIntakeContext(actor);
     const existing = await this.sheetConnection.get(context);
-    if (existing.status === 'CONFIGURED') return existing;
+    if (existing.status === 'CONFIGURED' && !existing.upgradeAvailable)
+      return existing;
     await this.managedSheets.create(context, actor.email, () =>
       this.channelKeys.issueKey(actor, {
         name: 'ORCA managed Google Sheets',

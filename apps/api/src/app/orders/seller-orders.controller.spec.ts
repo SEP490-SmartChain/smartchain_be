@@ -180,6 +180,12 @@ describe('Seller orders session HTTP authorization and contract', () => {
     sheetConnection.get.mockResolvedValue({ status: 'CONFIGURED' });
     expect((await request()).status).toBe(200);
     expect(managedSheets.create).toHaveBeenCalledTimes(1);
+    sheetConnection.get.mockResolvedValue({
+      status: 'CONFIGURED',
+      upgradeAvailable: true,
+    });
+    expect((await request()).status).toBe(200);
+    expect(managedSheets.create).toHaveBeenCalledTimes(2);
   });
   it.each([
     'SELLER_OWNER',

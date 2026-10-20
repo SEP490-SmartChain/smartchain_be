@@ -12,6 +12,7 @@ import {
   Max,
   Min,
   ValidateNested,
+  ValidateIf,
 } from 'class-validator';
 import { i18nMessage } from '@orca/shared';
 import { IngestOrderDto } from './ingest-order.dto';
@@ -30,7 +31,11 @@ export class FriendlyChannelItemDto {
     message: i18nMessage('validation.maximum', { max: 1000000 }),
   })
   qty!: number;
-  @ApiProperty()
+  @ApiPropertyOptional({
+    description:
+      'Required for legacy detailed entry; omit with collectionAmount.',
+  })
+  @ValidateIf((_object, value: unknown) => value !== undefined)
   @Matches(/^(0|[1-9]\d{0,11})$/, {
     message: i18nMessage('validation.pattern'),
   })

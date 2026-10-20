@@ -5,6 +5,7 @@ import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
 import {
+  ApplicationError,
   SERVICE_FEE_UNITS,
   ServiceBillingPort,
   type RecordServiceFee,
@@ -195,6 +196,23 @@ export class BillingFacade extends ServiceBillingPort {
             'The historical source contract is unavailable.',
             'NOT_FOUND',
           );
+        const waiting = await tx.sellerPlanChange.count({
+          where: {
+            tenantId: input.tenantId,
+            contractId: contract.id,
+            status: 'SCHEDULED',
+            effectiveOn: { lte: businessDate },
+          },
+        });
+        if (waiting)
+          throw new ApplicationError({
+            category: 'CONFLICT',
+            code: 'COMMERCIAL.BILLING_PLAN_CHANGE_PENDING',
+            message:
+              'Apply the scheduled plan change before pricing this source.',
+            messageKey: 'commercial.BILLING_PLAN_CHANGE_PENDING',
+            retryable: true,
+          });
         const applied = await tx.sellerPlanChange.findFirst({
           where: {
             tenantId: input.tenantId,

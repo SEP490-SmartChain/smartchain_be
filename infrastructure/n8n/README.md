@@ -158,3 +158,9 @@ The storefront offers COD, prepaid goods and partial payment; buyer shipping is 
 ## Payment breakdown — mẫu seller v2
 
 Mẫu mới có bốn cột Giảm giá đơn, Tiền hàng khách đã trả, Phí giao hàng thu khách, Phí giao hàng khách đã trả (VND), cùng marker ẩn `_orca_payment_version=2`. Bỏ trống khoản tiền = 0; ORCA tự tính số còn thu. Khoản đã trả là khai báo seller, chưa phải chứng từ ngân hàng. Workflow nhận object `paymentBreakdown` với đủ bốn decimal string, không loại bỏ snapshot ở mapper storefront. Mẫu seller mới phải đi cùng workflow mới; chạy `node infrastructure/n8n/build-order-workflows.mjs` và import lại JSON khi triển khai. Dòng legacy không có marker vẫn dùng nghĩa COD/phí còn thu cũ; không được tự suy ra đặt cọc. [Quy tắc và kiểm thử](../../docs/SPRINT4_PAYMENT_BREAKDOWN_REVIEW.md).
+
+### Mẫu thu hộ trực tiếp v4 và nâng cấp managed sheet
+
+Mẫu v4 dùng Tổng thu hộ (bắt buộc, nhập 0 nếu đã thanh toán), Giá trị khai báo và Ghi chú giao hàng tùy chọn; không cần đơn giá hay người trả ship. Các mẫu v2/v3 ở trên vẫn được đọc theo nghĩa cũ. Không thay tiêu đề hoặc tự chuyển dữ liệu tiền của bảng cũ sang v4. Owner dùng Cập nhật mẫu nhập đơn trong ORCA để tạo bảng mới và chuyển feed duy nhất của kết nối sang bảng mới. Tài liệu cũ giữ nguyên, ngừng lịch đồng bộ sau chuyển đổi; các lượt xử lý đã bắt đầu trước đó có thể hoàn tất.
+
+Generator đồng thời tạo `packages/orders/src/lib/adapters/seller-sheet-feed.generated.ts`. API-managed setup dùng artifact này, không phụ thuộc `ORCA_N8N_SELLER_WORKFLOW_ID` để chọn mapping. Không cần import lại template trung gian cho managed setup; các feed do operator quản lý riêng vẫn cần triển khai export mới.

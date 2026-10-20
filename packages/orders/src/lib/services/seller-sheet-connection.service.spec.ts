@@ -1,4 +1,5 @@
 import type { ConfigService } from '@nestjs/config';
+import type { ManagedSheetSetupService } from './managed-sheet-setup.service';
 import type { PrismaService } from '@orca/db';
 
 import {
@@ -74,6 +75,65 @@ describe('Seller sheet connection', () => {
       lastOrderReceivedAt: null,
     });
     expect(order.findFirst).not.toHaveBeenCalled();
+  });
+  it('offers an upgrade only for managed legacy bindings and exposes only safe archive URLs', async () => {
+    const current = {
+      status: 'CONNECTED',
+      metadata: {
+        ...binding,
+        templateVersion: undefined as string | undefined,
+        channelKey: 'never-expose',
+      },
+    };
+    const managed = {
+      current: jest.fn().mockResolvedValue(current),
+      available: () => true,
+    };
+    const db = {
+      withOrcaActor: jest
+        .fn()
+        .mockImplementation(
+          (_context: unknown, work: (tx: unknown) => unknown) =>
+            work({ order: { findFirst: async () => null } }),
+        ),
+    };
+    const config = { get: () => '[]' };
+    const service = new SellerSheetConnectionService(
+      config as unknown as ConfigService,
+      db as unknown as PrismaService,
+      managed as unknown as ManagedSheetSetupService,
+    );
+    expect(await service.get(context)).toMatchObject({
+      status: 'CONFIGURED',
+      upgradeAvailable: true,
+    });
+    current.metadata.templateVersion = '4';
+    managed.current.mockResolvedValue({
+      ...current,
+      metadata: {
+        ...current.metadata,
+        previousSpreadsheetId: 'old_document_identifier_12345',
+        previousSheetId: '12',
+      },
+    });
+    const upgraded = await service.get(context);
+    expect(upgraded).toMatchObject({
+      upgradeAvailable: false,
+      previousSpreadsheetUrl:
+        'https://docs.google.com/spreadsheets/d/old_document_identifier_12345/edit#gid=12',
+    });
+    expect(JSON.stringify(upgraded)).not.toContain('never-expose');
+    managed.current.mockResolvedValue({
+      ...current,
+      metadata: {
+        ...current.metadata,
+        previousSpreadsheetId: 'https://evil.example.test',
+        previousSheetId: '12',
+      },
+    });
+    expect(await service.get(context)).not.toHaveProperty(
+      'previousSpreadsheetUrl',
+    );
   });
   it('rejects arbitrary links, duplicate tenants and shared tables across sellers', () => {
     for (const records of [

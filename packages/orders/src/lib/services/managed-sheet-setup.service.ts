@@ -13,7 +13,12 @@ import {
 import { OrderImportService } from './order-import.service';
 
 const PROVIDER = 'ORCA_MANAGED_ORDER_SHEETS';
+export const MANAGED_SHEET_VERSION = '4';
 interface SavedSetup {
+  templateVersion?: string;
+  documentKey?: string;
+  previousSpreadsheetId?: string;
+  previousSheetId?: string;
   channelKey?: string;
   channelKeyId?: string;
   spreadsheetId?: string;
@@ -25,6 +30,10 @@ function savedSetup(value: Record<string, unknown>): SavedSetup {
     Object.entries(value).filter(
       ([key, field]) =>
         [
+          'templateVersion',
+          'documentKey',
+          'previousSpreadsheetId',
+          'previousSheetId',
           'channelKey',
           'channelKeyId',
           'spreadsheetId',
@@ -104,7 +113,14 @@ export class ManagedSheetSetupService {
           deletedAt: null,
         },
       });
-      if (record?.status === 'CONNECTED') return { record, ready: true };
+      const metadata = record
+        ? savedSetup(this.crypto.decrypt(record.encryptedCredentials))
+        : {};
+      if (
+        record?.status === 'CONNECTED' &&
+        metadata.templateVersion === MANAGED_SHEET_VERSION
+      )
+        return { record, ready: true };
       if (
         record?.status === 'UNVERIFIED' &&
         Date.now() - record.updatedAt.getTime() < 600000
@@ -124,11 +140,26 @@ export class ManagedSheetSetupService {
           'ORCA is checking the previous setup. Refresh the status in a few minutes.',
         );
       if (record) {
+        // Persist a fresh identity before external calls; never reinterpret legacy rows.
+        if (!metadata.documentKey) {
+          metadata.documentKey = randomUUID();
+          metadata.previousSpreadsheetId = metadata.spreadsheetId;
+          metadata.previousSheetId = metadata.sheetId;
+        }
+        const encryptedCredentials = {
+          ...this.crypto.encrypt(
+            Object.fromEntries(
+              Object.entries(metadata).filter(
+                ([, value]) => typeof value === 'string',
+              ),
+            ),
+          ),
+        };
         await tx.integrationConnection.updateMany({
           where: { tenantId: context.tenantId, id: record.id },
-          data: { status: 'UNVERIFIED', lastError: null },
+          data: { status: 'UNVERIFIED', lastError: null, encryptedCredentials },
         });
-        return { record, ready: false };
+        return { record: { ...record, encryptedCredentials }, ready: false };
       }
       const id = randomUUID();
       const created = await tx.integrationConnection.create({
@@ -142,7 +173,7 @@ export class ManagedSheetSetupService {
               ? 'PRODUCTION'
               : 'SANDBOX',
           authType: 'API_KEY',
-          encryptedCredentials: { ...this.crypto.encrypt({}) },
+          encryptedCredentials: { ...this.crypto.encrypt({ documentKey: id }) },
         },
       });
       return { record: created, ready: false };
@@ -177,6 +208,7 @@ export class ManagedSheetSetupService {
       const template = await this.importer.template(context, true);
       const result = await this.provisioner.provision({
         connectionId: lease.record.id,
+        documentKey: metadata.documentKey,
         ownerEmail,
         templateBase64: template.contentBase64,
         channelKey: metadata.channelKey,
@@ -184,7 +216,7 @@ export class ManagedSheetSetupService {
       await this.save(
         context,
         lease.record.id,
-        { ...metadata, ...result },
+        { ...metadata, ...result, templateVersion: MANAGED_SHEET_VERSION },
         'CONNECTED',
       );
       return result;

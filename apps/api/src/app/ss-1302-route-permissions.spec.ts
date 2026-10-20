@@ -27,6 +27,7 @@ import { CommercialController } from './billing/commercial.controller';
 import { CommercialAdminController } from './billing/commercial-admin.controller';
 import { SignNowWebhookController } from './billing/signnow-webhook.controller';
 import { ServiceTariffsController } from './billing/service-tariffs.controller';
+import { InvoicesController } from './billing/invoices.controller';
 import { ProductsController } from './catalog/products.controller';
 import { ProductSyncController } from './catalog/product-sync.controller';
 import { HealthController } from './health.controller';
@@ -129,6 +130,17 @@ interface ControllerAudit {
 // Handler/service restrictions (UC-46/47, self-profile, upload purpose) are
 // additionally exercised by their HTTP suites; this suite never invokes handlers.
 const AUDIT: readonly ControllerAudit[] = [
+  {
+    controller: InvoicesController,
+    methods: {
+      list: FINANCIAL,
+      detail: FINANCIAL,
+      lines: FINANCIAL,
+      pdf: FINANCIAL,
+      payment: OWNER,
+      close: ['ORCA_ACCOUNTANT'],
+    },
+  },
   {
     controller: CommercialController,
     methods: {
@@ -433,6 +445,7 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: PlatformTariffsController,
     methods: {
+      zoneCodes: TARIFF_STAFF,
       services: TARIFF_STAFF,
       listPurchase: TARIFF_STAFF,
       createPurchase: TARIFF_STAFF,

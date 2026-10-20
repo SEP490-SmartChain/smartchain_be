@@ -58,6 +58,20 @@ export class PlatformTariffsController {
   services(@CurrentUser() actor: AuthPrincipal) {
     return this.catalogue.services(this.context(actor, 'carrier.read'));
   }
+  @Get('carriers/:carrierId/zone-codes')
+  @ApiOperation({
+    summary:
+      'Configured zone codes for tariff selection; no carrier credentials',
+  })
+  zoneCodes(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('carrierId', ParseUUIDPipe) carrierId: string,
+  ): Promise<string[]> {
+    return this.catalogue.zoneCodes(
+      this.context(actor, 'carrier.read'),
+      carrierId,
+    );
+  }
   @Get('purchase') listPurchase(
     @CurrentUser() actor: AuthPrincipal,
     @Query() query: TariffListDto,

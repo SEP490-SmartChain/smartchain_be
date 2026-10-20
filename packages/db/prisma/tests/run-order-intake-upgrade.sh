@@ -15,7 +15,7 @@ apply() {
 createdb orca_develop_upgrade
 for migration in "$migrations"/2026*/migration.sql; do
   case "$migration" in
-    */20261008011000_*/*|*/20261009010000_*/*|*/20261011010000_*/*|*/20261014105900_*/*) continue ;;
+    */20261008011000_*/*|*/20261009010000_*/*|*/20261011010000_*/*|*/20261014105900_*/*|*/20261019100000_*/*) continue ;;
   esac
   apply orca_develop_upgrade "$migration"
 done
@@ -26,7 +26,7 @@ SELECT pg_get_functiondef('public.orca_resource_allowed(text,uuid,uuid,text)'::r
 SQL
 for migration in "$migrations"/2026*/migration.sql; do
   case "$migration" in
-    */20261008011000_*/*|*/20261009010000_*/*|*/20261011010000_*/*|*/20261014105900_*/*)
+    */20261008011000_*/*|*/20261009010000_*/*|*/20261011010000_*/*|*/20261014105900_*/*|*/20261019100000_*/*)
       apply orca_develop_upgrade "$migration" ;;
   esac
 done
@@ -59,11 +59,57 @@ psql -X -q -v ON_ERROR_STOP=1 -d orca_prototype_upgrade <<'SQL'
 DO $$ DECLARE definition text; BEGIN
  definition:=pg_get_functiondef('public.orca_resource_allowed_before_ss990(text,uuid,uuid,text)'::regprocedure);
  IF (length(definition)-length(replace(definition,'actor_scope=''CHANNEL''','')))/length('actor_scope=''CHANNEL''') <> 1
-  OR strpos(definition,'order_normalize')=0
-  OR strpos(pg_get_functiondef('public.orca_resource_allowed(text,uuid,uuid,text)'::regprocedure),'orca_commercial_worker_scope')=0 THEN
+  OR strpos(definition,'order_normalize')=0 THEN
   RAISE EXCEPTION 'Prototype upgrade lost or duplicated a permission branch';
  END IF;
 END $$;
+-- Billing wrappers delegate to the preserved commercial implementation. Check
+-- behavior through the public entry point, not a helper name in its source text
+-- (which could be absent after wrapping, or present only in a comment).
+BEGIN;
+-- Application roles are bootstrapped later in run-postgres.sh; this stand-in
+-- checks the non-worker caller without changing those shared role definitions.
+CREATE ROLE orca_upgrade_api NOLOGIN;
+SET LOCAL ROLE orca_worker_app;
+DO $$ DECLARE
+ seller uuid := '00000100-0000-0000-0000-000000000001';
+ other_seller uuid := '00000100-0000-0000-0000-000000000002';
+ job_id text := '00000994-0000-0000-0000-000000000001';
+ test_case record;
+BEGIN
+ PERFORM set_config('app.actor_scope','SYSTEM',true),
+  set_config('app.seller_user','',true), set_config('app.platform_user','',true),
+  set_config('app.current_tenant',seller::text,true);
+ FOR test_case IN SELECT * FROM (VALUES
+  ('commercial_signing','contract.update','contract','update'),
+  ('commercial_invoice','finance.create','finance','create'),
+  ('commercial_plan_change','contract.update','contract','update')
+ ) AS jobs(job,action,resource,operation) LOOP
+  PERFORM set_config('app.system_job',test_case.job,true),
+   set_config('app.orca_action',test_case.action,true), set_config('app.job_id',job_id,true);
+  IF public.orca_resource_allowed(test_case.resource,seller,NULL,test_case.operation) IS DISTINCT FROM true THEN
+   RAISE EXCEPTION 'Prototype upgrade lost commercial job %',test_case.job;
+  END IF;
+  IF public.orca_resource_allowed(test_case.resource,other_seller,NULL,test_case.operation) IS DISTINCT FROM false THEN
+   RAISE EXCEPTION 'Prototype upgrade permits cross-seller commercial job %',test_case.job;
+  END IF;
+  PERFORM set_config('app.job_id','',true);
+  IF public.orca_resource_allowed(test_case.resource,seller,NULL,test_case.operation) IS DISTINCT FROM false THEN
+   RAISE EXCEPTION 'Prototype upgrade permits commercial job % without a job ID',test_case.job;
+  END IF;
+ END LOOP;
+ PERFORM set_config('app.job_id',job_id,true);
+END $$;
+SET LOCAL ROLE orca_upgrade_api;
+DO $$ BEGIN
+ IF public.orca_resource_allowed('contract','00000100-0000-0000-0000-000000000001',NULL,'update') IS DISTINCT FROM false THEN
+  RAISE EXCEPTION 'Prototype upgrade permits API role to impersonate a commercial worker';
+ END IF;
+END $$;
+ROLLBACK;
+SQL
+echo 'PASS: prototype commercial delegation preserves worker, seller and job-ID boundaries'
+psql -X -q -v ON_ERROR_STOP=1 -d orca_prototype_upgrade <<'SQL'
 INSERT INTO _prisma_migrations VALUES('20261014110000_restore_order_intake_resource_scopes',now(),NULL);
 CREATE TABLE review_policy_before AS
 SELECT pg_get_functiondef('public.orca_resource_allowed_before_ss990(text,uuid,uuid,text)'::regprocedure) AS base;

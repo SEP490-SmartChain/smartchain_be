@@ -3,7 +3,10 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '@orca/db';
 
 import type { OrderSellerPrincipal } from '../domain/order-intake.types';
-import { ManagedSheetSetupService } from './managed-sheet-setup.service';
+import {
+  MANAGED_SHEET_VERSION,
+  ManagedSheetSetupService,
+} from './managed-sheet-setup.service';
 
 interface SheetBinding {
   tenantId: string;
@@ -17,6 +20,8 @@ export interface SellerSheetConnection {
   name: string | null;
   pollIntervalSeconds: number | null;
   lastOrderReceivedAt: string | null;
+  upgradeAvailable?: boolean;
+  previousSpreadsheetUrl?: string;
   setupAvailable?: boolean;
   setupState?: 'NONE' | 'PREPARING' | 'FAILED';
 }
@@ -123,6 +128,23 @@ export class SellerSheetConnectionService {
     );
     return {
       status: 'CONFIGURED',
+      ...(setup
+        ? {
+            upgradeAvailable:
+              setup.metadata.templateVersion !== MANAGED_SHEET_VERSION &&
+              (this.managed?.available() ?? false),
+            ...(setup.metadata.previousSpreadsheetId &&
+            /^[A-Za-z0-9_-]{20,150}$/.test(
+              setup.metadata.previousSpreadsheetId,
+            ) &&
+            setup.metadata.previousSheetId &&
+            /^\d{1,12}$/.test(setup.metadata.previousSheetId)
+              ? {
+                  previousSpreadsheetUrl: `https://docs.google.com/spreadsheets/d/${setup.metadata.previousSpreadsheetId}/edit#gid=${setup.metadata.previousSheetId}`,
+                }
+              : {}),
+          }
+        : {}),
       name: binding.name,
       spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${binding.spreadsheetId}/edit#gid=${binding.sheetId}`,
       pollIntervalSeconds: 60,

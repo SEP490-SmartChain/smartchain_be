@@ -2,6 +2,8 @@
 
 SS-1300 freezes service-effect keys and versioned pricing evidence: see [billable-event contract](../../docs/SS-1300-BILLABLE-EVENT-CONTRACT.md).
 
+SS-1022 storage/subscription/monthly invoices: see [business contract and acceptance](../../docs/SS-1022-BILLING-CYCLES.md).
+
 SS-999 service tariffs and billing: see [contract, API, metering and verification](../../docs/SS-999-SERVICE-BILLING.md).
 
 `@orca/billing` owns immutable plans/agreements, contracts, signNow verification, initial invoices, verified bank receipts and lifecycle. Import only through `src/index.ts`. API/worker are composition roots; dependencies are shared, db, iam and uploads. Business baseline: UC-08–UC-13 and BR-59. See [implementation handoff](../../docs/SS-990-IMPLEMENTATION-STATUS.md).

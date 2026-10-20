@@ -3,6 +3,7 @@ import { Workbook, type CellValue } from 'exceljs';
 import { orderIntakeError } from './order-intake.errors';
 import { readFriendlyOrders } from './friendly-order-workbook';
 import { readSellerSheetWorkbook } from './seller-sheet-workbook';
+import { readSimpleOrders } from './simple-order-workbook';
 import type { OrderImportIssue } from './order-import-issues';
 
 export const ORDER_IMPORT_MAX_BYTES = 1024 * 1024;
@@ -123,6 +124,18 @@ export async function readOrderWorkbook(
       'VALIDATION',
       'The XLSX workbook could not be read.',
     );
+  }
+  const simple =
+    workbook.getWorksheet('Nhap don') ?? workbook.getWorksheet('Orders');
+  if (simple?.getCell('I1').value === 'Tổng thu hộ (VND)') {
+    const rows = readSimpleOrders(simple);
+    if (!rows.length)
+      throw orderIntakeError(
+        'ORDERS.EMPTY_WORKBOOK',
+        'VALIDATION',
+        'The workbook contains no order rows.',
+      );
+    return rows;
   }
   const friendly = workbook.getWorksheet('Don hang');
   if (friendly) {

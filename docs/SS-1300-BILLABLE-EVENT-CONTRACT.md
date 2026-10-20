@@ -9,9 +9,10 @@ Report 3 UC-120, BR-34/35/36/43/51/53. The working source is
 Approval status is not independently verified. This task extends the existing
 SS-999 implementation without a new package, dependency, endpoint or UI.
 
-The branch starts at `origin/develop` (`7ada5c1`), which includes SS-999.
-SS-1022 remains a separate, unmerged invoice consumer. Its scheduling, period
-closure and pending-plan orchestration are not copied into this branch.
+The branch originally started at `origin/develop` (`7ada5c1`), which includes SS-999.
+It now integrates develop at `f153aa7`, including the merged SS-1022 invoice consumer.
+SS-1022 owns scheduling, period closure and pending-plan orchestration; SS-1300
+retains those behaviors while adding frozen effect keys and pricing snapshots.
 
 ## Frozen business identity
 

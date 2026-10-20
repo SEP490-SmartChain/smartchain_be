@@ -5,6 +5,8 @@ export interface ManagedSheetResult {
 }
 export interface ManagedSheetRequest {
   connectionId: string;
+  /** Stable generation identity; a new generation preserves the previous document. */
+  documentKey?: string;
   ownerEmail: string;
   templateBase64: string;
   channelKey: string;
