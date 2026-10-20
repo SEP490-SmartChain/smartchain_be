@@ -1,5 +1,9 @@
 # @orca/db
 
+SS-1094 adds the strict `ai_inference_logs` Mongo schema and lazy append-only
+store. No PostgreSQL migration. See [optional AI gateway](../../docs/SS-1094-AI-GATEWAY.md)
+and run `node scripts/run-ai-gateway-tests.mjs` for disposable Mongo/Redis checks.
+
 SS-1073 adds immutable physical carton confirmations and a source-bound worker
 outbox gate. Run `node scripts/run-receipt-carton-tests.mjs` for disposable
 receipt/billing/RLS regression; see [physical carton contract](../../docs/SS-1073-RECEIVING-BILLING.md).
