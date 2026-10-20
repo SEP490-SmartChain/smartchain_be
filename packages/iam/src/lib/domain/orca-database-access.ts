@@ -163,6 +163,10 @@ const DATABASE_ACTION_GRANTS: Readonly<
   },
   'asn_qc.create': { roles: ['WAREHOUSE_STAFF'], requiresWarehouse: true },
   'asn_count.create': { roles: ['WAREHOUSE_STAFF'], requiresWarehouse: true },
+  // UC-158: packaging assistance only; never generic AI/assistant authority.
+  'receipt_ai.read': { roles: ['WAREHOUSE_STAFF'], requiresWarehouse: true },
+  'receipt_ai.create': { roles: ['WAREHOUSE_STAFF'], requiresWarehouse: true },
+  'receipt_ai.update': { roles: ['WAREHOUSE_STAFF'], requiresWarehouse: true },
   'asn_evidence.read': {
     roles: ['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'],
     requiresWarehouse: true,

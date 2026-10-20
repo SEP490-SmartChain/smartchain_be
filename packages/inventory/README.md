@@ -144,3 +144,11 @@ all items. Writing an outbox event is not proof of external delivery.
 Run `node scripts/run-replenishment-tests.mjs` for fresh PostgreSQL 16 integration
 coverage, including app/worker RLS, concurrent retries and source-backed digests.
 The script never reads project database URLs and removes its container on exit.
+
+## UC-158 packaging assistance (SS-1095)
+
+`ReceiptPackagingAiService` scopes an optional image suggestion to the assigned Staff,
+current receipt/line/round and own verified session photo. Explicit review only fills an
+unsaved form row; counting, shelf-life quarantine, QC and stock remain separate commands.
+The API supplies shared storage/AI ports through `InventoryModule.withReceivingAssistance`.
+See [the contract and verification notes](../../docs/SS-1095-RECEIVING-PACKAGING-AI.md).

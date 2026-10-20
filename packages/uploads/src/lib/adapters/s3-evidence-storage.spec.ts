@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
 
 import { S3Client } from '@aws-sdk/client-s3';
 
@@ -19,11 +20,54 @@ describe('S3EvidenceStorage signatures', () => {
     expiresInSeconds: 900,
   });
   afterAll(() => client.destroy());
+  it.each([
+    'valid',
+    'checksum',
+    'size',
+    'type',
+    'oversize',
+    'invalid-body',
+  ] as const)(
+    'bounds and verifies private AI image bytes: %s',
+    async (mode) => {
+      const png = Buffer.from('89504e470d0a1a0a00000000', 'hex');
+      const input = {
+        objectKey: 'receipts/synthetic.png',
+        contentType: 'image/png' as const,
+        fileSizeBytes: png.length,
+        sha256: createHash('sha256').update(png).digest('hex'),
+      };
+      const send = jest.spyOn(client, 'send').mockResolvedValueOnce({
+        ContentLength: mode === 'size' ? 13 : png.length,
+        ContentType: mode === 'type' ? 'image/jpeg' : 'image/png',
+        Body:
+          mode === 'invalid-body'
+            ? {}
+            : Readable.from([
+                mode === 'oversize'
+                  ? Buffer.alloc(20)
+                  : mode === 'checksum'
+                    ? Buffer.alloc(12)
+                    : png,
+              ]),
+      } as never);
+      try {
+        const result = storage.readVerifiedImage(input, 4 * 1024 * 1024);
+        if (mode === 'valid') expect(Buffer.from(await result)).toEqual(png);
+        else
+          await expect(result).rejects.toMatchObject({
+            code: 'UPLOAD.EVIDENCE_INVALID',
+          });
+      } finally {
+        send.mockRestore();
+      }
+    },
+  );
   it('binds a SHA-256 checksum and content type in a short-lived upload signature', async () => {
     const sha256 = createHash('sha256').update('synthetic-photo').digest('hex');
     const signed = await storage.signUpload({
       objectKey: 'receipts/test/evidence/test.png',
-      contentType: 'image/png',
+      contentType: 'image/png' as const,
       fileSizeBytes: 15,
       sha256,
     });
@@ -55,7 +99,7 @@ describe('S3EvidenceStorage signatures', () => {
     await expect(
       storage.signUpload({
         objectKey: 'test.png',
-        contentType: 'image/png',
+        contentType: 'image/png' as const,
         fileSizeBytes: 1,
         sha256: 'bad',
       }),
@@ -68,7 +112,7 @@ describe('S3EvidenceStorage signatures', () => {
     });
     const signed = await longExpiry.signUpload({
       objectKey: 'receipts/test/evidence/test.png',
-      contentType: 'image/png',
+      contentType: 'image/png' as const,
       fileSizeBytes: 15,
       sha256: createHash('sha256').update('synthetic-photo').digest('hex'),
     });
@@ -106,7 +150,7 @@ describe('S3EvidenceStorage signatures', () => {
       await expect(
         splitEndpoints.verify({
           objectKey: 'receipts/test/evidence/test.png',
-          contentType: 'image/png',
+          contentType: 'image/png' as const,
           fileSizeBytes: png.length,
           sha256: createHash('sha256').update(png).digest('hex'),
         }),

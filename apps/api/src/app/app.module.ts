@@ -18,7 +18,7 @@ import { FanoutModule } from '@orca/fanout';
 import { AuthGuard, IamModule } from '@orca/iam';
 import { InventoryModule } from '@orca/inventory';
 import { OrdersModule } from '@orca/orders';
-import { PlatformModule } from '@orca/platform';
+import { AiGatewayModule, PlatformModule } from '@orca/platform';
 import { RatingModule } from '@orca/rating';
 import { ReconciliationModule } from '@orca/reconciliation';
 import { RulesModule } from '@orca/rules';
@@ -66,6 +66,7 @@ import { WarehouseAsnsController } from './inbound/warehouse-asns.controller';
 import { ReceiptDiscrepancyController } from './inbound/receipt-discrepancy.controller';
 import { ReceiptReviewController } from './inbound/receipt-review.controller';
 import { ReceiptCartonController } from './inbound/receipt-carton.controller';
+import { ReceiptPackagingAiController } from './inbound/receipt-packaging-ai.controller';
 import { BinRelocationController } from './inbound/bin-relocation.controller';
 import { PutawayController } from './inbound/putaway.controller';
 import { PutawayBinOverrideController } from './inbound/putaway-bin-override.controller';
@@ -107,7 +108,7 @@ import { createLoggerParams } from './config/logger.config';
     IamModule,
     BillingModule,
     CatalogModule,
-    InventoryModule.withEvidenceStorage(UploadModule),
+    InventoryModule.withReceivingAssistance(UploadModule, AiGatewayModule),
     RulesModule.register({ imports: [CatalogModule] }),
     RatingModule,
     OrdersModule,
@@ -120,6 +121,7 @@ import { createLoggerParams } from './config/logger.config';
     PlatformModule,
   ],
   controllers: [
+    ReceiptPackagingAiController,
     InvoicesController,
     ServiceTariffsController,
     CommercialController,

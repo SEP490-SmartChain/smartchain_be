@@ -1,3 +1,5 @@
+import { Readable } from 'node:stream';
+
 import { Inject, Injectable } from '@nestjs/common';
 
 import {
@@ -37,6 +39,56 @@ export class S3EvidenceStorage extends EvidenceStorage {
     @Inject(S3_UPLOAD_CONFIG) private readonly config: S3UploadConfig,
   ) {
     super();
+  }
+
+  override async readVerifiedImage(
+    input: EvidenceObject,
+    maximumBytes: number,
+  ): Promise<Uint8Array> {
+    validateEvidenceObject(input);
+    if (
+      !Number.isSafeInteger(maximumBytes) ||
+      maximumBytes < 12 ||
+      maximumBytes > 4 * 1024 * 1024 ||
+      input.fileSizeBytes > maximumBytes ||
+      !['image/png', 'image/jpeg', 'image/webp'].includes(input.contentType)
+    )
+      throw invalidEvidence();
+    const abortSignal = AbortSignal.timeout(10_000);
+    try {
+      const result = await this.client.send(
+        new GetObjectCommand({
+          Bucket: this.config.bucket,
+          Key: input.objectKey,
+        }),
+        { abortSignal },
+      );
+      if (
+        !(result.Body instanceof Readable) ||
+        result.ContentLength !== input.fileSizeBytes ||
+        result.ContentType !== input.contentType
+      ) {
+        if (result.Body instanceof Readable) result.Body.destroy();
+        throw invalidEvidence();
+      }
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      for await (const value of result.Body) {
+        if (!(value instanceof Uint8Array)) throw invalidEvidence();
+        size += value.length;
+        if (size > maximumBytes || size > input.fileSizeBytes) {
+          result.Body.destroy();
+          throw invalidEvidence();
+        }
+        chunks.push(value);
+      }
+      const bytes = Buffer.concat(chunks);
+      verifyEvidenceBytes(input, bytes);
+      return bytes;
+    } catch (cause) {
+      if (cause instanceof ApplicationError) throw cause;
+      throw uploadStorageUnavailable(cause);
+    }
   }
 
   override async signUpload(input: EvidenceObject): Promise<EvidenceUploadUrl> {

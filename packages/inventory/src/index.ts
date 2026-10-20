@@ -80,3 +80,6 @@ export { ReceiptCartonService } from './lib/services/receipt-carton.service';
 export { ReceiptCartonDto } from './lib/dto/receipt-carton.dto';
 export { ReceiptBillingWorkerModule } from './lib/receipt-billing-worker.module';
 export { ReceiptBillingProducerService } from './lib/services/receipt-billing-producer.service';
+export * from './lib/services/receipt-packaging-ai.service';
+export * from './lib/dto/receipt-packaging-ai.dto';
+export type { PackagingProjection } from './lib/domain/receipt-packaging-ai';

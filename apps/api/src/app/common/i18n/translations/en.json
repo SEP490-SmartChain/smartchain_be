@@ -326,6 +326,8 @@
     "putawayConflict": "The putaway task, scans or physical goods changed. Reload; preserve an uncertain operation.",
     "asnServiceNotActive": "Service is not active. Complete the contract and verified initial fee and deposit before creating or submitting new ASNs.",
     "cartonsInvalid": "Enter the actual whole carton count and a reason.",
-    "cartonsConflict": "Reload the approved receipt. If the result was uncertain, retry the original confirmation."
+    "cartonsConflict": "Reload the approved receipt. If the result was uncertain, retry the original confirmation.",
+    "packagingInvalid": "Use a verified packaging image and confirm the fields against the package.",
+    "packagingConflict": "The receipt or suggestion changed. Reload and check the saved evidence before continuing."
   }
 }
