@@ -1,6 +1,7 @@
 import type { OrderPaymentBreakdown } from './order-intake.types';
 
 export interface SellerOrderSummary {
+  collectionMode?: 'DIRECT';
   paymentBreakdown?: OrderPaymentBreakdown | null;
   id: string;
   externalOrderCode: string;
@@ -23,6 +24,7 @@ export interface SellerOrderPage {
 }
 
 export interface SellerOrderDetail extends SellerOrderSummary {
+  deliveryNote?: string | null;
   recipientName?: string;
   recipientPhone?: string;
   recipientAddress?: string;

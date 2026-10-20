@@ -340,10 +340,20 @@ export class TariffRepository {
             ))
         )
           throw ratingError('STALE_OR_PUBLISHED', true);
-        if (id)
+        if (id) {
+          // Replacing draft bands performs DELETE then INSERT; RLS checks each verb.
+          await PrismaService.applyOrcaContext(tx, {
+            ...context,
+            action: 'carrier_purchase.delete',
+          });
           await tx.carrierRateCard.deleteMany({
             where: { groupId: group, tenantId: null, status: 'DRAFT' },
           });
+          await PrismaService.applyOrcaContext(tx, {
+            ...context,
+            action: 'carrier_purchase.create',
+          });
+        }
         const version = id ? (expectedVersion ?? 0) + 1 : 1;
         await tx.carrierRateCard.createMany({
           data: input.bands.map((b) => ({
@@ -521,14 +531,26 @@ export class TariffRepository {
           },
         };
         if (id) {
+          await PrismaService.applyOrcaContext(tx, {
+            ...context,
+            action: 'tariff.delete',
+          });
           await tx.sellerFreightTariffLine.deleteMany({
             where: { tariffVersionId: id },
+          });
+          await PrismaService.applyOrcaContext(tx, {
+            ...context,
+            action: 'tariff.update',
           });
           await tx.sellerFreightTariffVersion.update({ where: { id }, data });
         } else
           await tx.sellerFreightTariffVersion.create({
             data: { ...data, id: tariffId, status: 'DRAFT' },
           });
+        await PrismaService.applyOrcaContext(tx, {
+          ...context,
+          action: 'tariff.create',
+        });
         await tx.sellerFreightTariffLine.createMany({
           data: bands.map(({ id: lineId, band: b }) => ({
             id: lineId,

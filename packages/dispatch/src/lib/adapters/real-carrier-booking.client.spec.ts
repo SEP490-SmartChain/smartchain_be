@@ -56,6 +56,46 @@ function harness() {
 }
 describe('Real carrier booking contract', () => {
   it.each(['GHN', 'GHTK'] as const)(
+    'forwards bounded delivery instructions to %s with sender-paid collection',
+    async (carrier) => {
+      const { http, client } = harness();
+      http.request.mockResolvedValue({
+        status: 200,
+        data:
+          carrier === 'GHN'
+            ? { code: 200, data: { order_code: 'TEST123' } }
+            : {
+                success: true,
+                order: { partner_id: parcel.reference, label: 'TEST123' },
+              },
+      });
+      await client.create(account(carrier), {
+        ...parcel,
+        serviceCode: carrier === 'GHN' ? '2' : 'road',
+        deliveryNote: 'Call before delivery',
+      });
+      expect(http.request).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining(
+            carrier === 'GHN'
+              ? {
+                  note: 'Call before delivery',
+                  cod_amount: 20000,
+                  payment_type_id: 1,
+                }
+              : {
+                  order: expect.objectContaining({
+                    note: 'Call before delivery',
+                    pick_money: 20000,
+                    is_freeship: 1,
+                  }),
+                },
+          ),
+        }),
+      );
+    },
+  );
+  it.each(['GHN', 'GHTK'] as const)(
     'blocks production URL for a %s sandbox account before HTTP',
     async (carrier) => {
       const { http, client } = harness();

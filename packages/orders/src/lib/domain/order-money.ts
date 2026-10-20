@@ -4,6 +4,30 @@ import { paymentIssue } from './order-import-issues';
 
 /** Merchandise COD excludes buyer freight (BR-16/54). Check both exact totals before accepting or previewing. */
 export function validateOrderMoney(input: OrderIntakeInput): void {
+  if (input.collectionAmount !== undefined) {
+    if (
+      !/^(0|[1-9]\d{0,11})$/.test(input.collectionAmount) ||
+      input.paymentBreakdown !== undefined ||
+      input.codAmount !== undefined ||
+      input.customerShippingFee !== undefined ||
+      input.shippingFeePayer !== undefined ||
+      input.items.some((item) => item.unitPrice !== undefined)
+    ) {
+      throw orderIntakeError(
+        'ORDERS.INVALID_PAYMENT_BREAKDOWN',
+        'VALIDATION',
+        'Supply one total collection amount; do not combine direct collection with payment breakdown or sale prices.',
+      );
+    }
+    return;
+  }
+  if (input.items.some((item) => !/^(0|[1-9]\d{0,11})$/.test(item.unitPrice))) {
+    throw orderIntakeError(
+      'ORDERS.INVALID_PAYMENT_BREAKDOWN',
+      'VALIDATION',
+      'Legacy payment entry requires item sale prices.',
+    );
+  }
   const goods = input.items.reduce(
     (sum, item) => sum + BigInt(item.qty) * BigInt(item.unitPrice),
     0n,

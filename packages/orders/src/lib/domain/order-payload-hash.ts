@@ -7,6 +7,12 @@ export function hashOrderPayload(input: OrderIntakeInput): string {
   return createHash('sha256')
     .update(
       JSON.stringify({
+        ...(input.collectionAmount !== undefined
+          ? { collectionAmount: input.collectionAmount }
+          : {}),
+        ...(input.deliveryNote !== undefined
+          ? { deliveryNote: input.deliveryNote }
+          : {}),
         externalOrderCode: input.externalOrderCode,
         sourceChannel: input.sourceChannel,
         recipientName: input.recipientName,

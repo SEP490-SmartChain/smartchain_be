@@ -8,6 +8,7 @@ import {
   type ManagedSheetResult,
 } from '../ports/managed-sheet-provisioner';
 import { managedSheetWorkflow } from './managed-sheet-workflow';
+import { sellerSheetFeed } from './seller-sheet-feed.generated';
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -53,7 +54,6 @@ export class N8nManagedSheetProvisioner extends ManagedSheetProvisioner {
       'ORCA_N8N_API_KEY',
       'ORCA_N8N_WEBHOOK_URL',
       'ORCA_N8N_GOOGLE_CREDENTIAL_ID',
-      'ORCA_N8N_SELLER_WORKFLOW_ID',
       'ORCA_SHEETS_INTAKE_URL',
     ].every((name) => !!this.config.get<string>(name));
   }
@@ -94,9 +94,13 @@ export class N8nManagedSheetProvisioner extends ManagedSheetProvisioner {
     return identifier((await this.api('/workflows', 'POST', body))['id']);
   }
   async provision(input: ManagedSheetRequest): Promise<ManagedSheetResult> {
+    const documentKey = input.documentKey ?? input.connectionId;
     if (
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
         input.connectionId,
+      ) ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        documentKey,
       )
     )
       throw new Error('Invalid connection');
@@ -110,12 +114,12 @@ export class N8nManagedSheetProvisioner extends ManagedSheetProvisioner {
       data: { name: 'X-Orca-Setup', value: token },
     });
     const setupBody = managedSheetWorkflow(
-      input.connectionId,
+      documentKey,
       googleId,
       identifier(webhookCredential['id']),
     );
     const setupId = await this.workflow(String(setupBody['name']), setupBody);
-    // A retry updates only the isolated preparation workflow, never a seller's active order feed.
+    // Preparation retries reuse the generation identity without modifying the old workbook.
     await this.api(`/workflows/${setupId}/deactivate`, 'POST');
     await this.api(`/workflows/${setupId}`, 'PUT', setupBody);
     await this.api(`/workflows/${setupId}/activate`, 'POST');
@@ -123,13 +127,13 @@ export class N8nManagedSheetProvisioner extends ManagedSheetProvisioner {
       this.config.getOrThrow<string>('ORCA_N8N_WEBHOOK_URL'),
     );
     const response = await fetch(
-      `${hook.href.replace(/\/$/, '')}/orca/prepare-sheet/${input.connectionId}`,
+      `${hook.href.replace(/\/$/, '')}/orca/prepare-sheet/${documentKey}`,
       {
         method: 'POST',
         redirect: 'error',
         headers: { 'Content-Type': 'application/json', 'X-Orca-Setup': token },
         body: JSON.stringify({
-          connectionId: input.connectionId,
+          connectionId: documentKey,
           ownerEmail: input.ownerEmail,
           templateBase64: input.templateBase64,
         }),
@@ -153,11 +157,7 @@ export class N8nManagedSheetProvisioner extends ManagedSheetProvisioner {
       type: 'httpHeaderAuth',
       data: { name: 'X-Api-Key', value: input.channelKey },
     });
-    const template = await this.api(
-      `/workflows/${identifier(this.config.getOrThrow<string>('ORCA_N8N_SELLER_WORKFLOW_ID'))}`,
-    );
-    if (!Array.isArray(template['nodes']))
-      throw new Error('Invalid seller workflow template');
+    const template = sellerSheetFeed;
     const intake = trustedUrl(
       this.config.getOrThrow<string>('ORCA_SHEETS_INTAKE_URL'),
     ).href;
@@ -198,7 +198,7 @@ export class N8nManagedSheetProvisioner extends ManagedSheetProvisioner {
     )
       throw new Error('Use the grouped seller workflow template');
     const name = `ORCA seller orders ${input.connectionId}`;
-    const feedId = await this.workflow(name, {
+    const feedBody = {
       name,
       nodes,
       connections: template['connections'],
@@ -209,7 +209,12 @@ export class N8nManagedSheetProvisioner extends ManagedSheetProvisioner {
         saveManualExecutions: false,
         saveExecutionProgress: false,
       },
-    });
+    };
+    const feedId = await this.workflow(name, feedBody);
+    // Switch the stable feed only after the fresh private workbook is confirmed.
+    // Reapply on retries, including retries after an unknown activation outcome.
+    await this.api(`/workflows/${feedId}/deactivate`, 'POST');
+    await this.api(`/workflows/${feedId}`, 'PUT', feedBody);
     await this.api(`/workflows/${feedId}/activate`, 'POST');
     // Cleanup cannot turn a confirmed active seller feed into a failed setup.
     await this.api(`/workflows/${setupId}/deactivate`, 'POST').catch(

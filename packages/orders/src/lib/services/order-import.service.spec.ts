@@ -285,7 +285,7 @@ describe('Excel intake through the shared pipeline', () => {
     expect(orders.ingest).not.toHaveBeenCalled();
   });
   it('provides a seller sheet with generated codes and plain product columns instead of JSON', async () => {
-    const template = await service.template(context, true);
+    const template = await service.template(context, true, true);
     expect(template.fileName).toBe('orca-google-sheet.xlsx');
     const book = new Workbook();
     await book.xlsx.load(
@@ -316,7 +316,7 @@ describe('Excel intake through the shared pipeline', () => {
     expect(orders.ingest).not.toHaveBeenCalled();
   });
   it('round trips the downloadable template with text-formatted columns', async () => {
-    const template = await service.template(context);
+    const template = await service.template(context, false, true);
     const book = new Workbook();
     await book.xlsx.load(
       Uint8Array.from(Buffer.from(template.contentBase64, 'base64')).buffer,
@@ -381,7 +381,7 @@ describe('Excel intake through the shared pipeline', () => {
   });
 
   it('exports worksheet properties in the OOXML sequence accepted by native Excel', async () => {
-    const template = await service.template(context);
+    const template = await service.template(context, false, true);
     const bytes = Buffer.from(template.contentBase64, 'base64');
     const end = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
     let offset = bytes.readUInt32LE(end + 16);
@@ -438,7 +438,7 @@ describe('Excel intake through the shared pipeline', () => {
   });
 
   async function pricedTemplate() {
-    const template = await service.template(context);
+    const template = await service.template(context, false, true);
     const book = new Workbook();
     await book.xlsx.load(
       Uint8Array.from(Buffer.from(template.contentBase64, 'base64')).buffer,

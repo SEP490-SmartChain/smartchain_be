@@ -127,7 +127,8 @@
     "SELLER_NOT_ACTIVE": "Kích hoạt dịch vụ seller trước khi gửi đơn hàng.",
     "PAYMENT_REQUIRED": "Cần thanh toán trước khi tiếp nhận đơn hàng mới.",
     "INVALID_ADDRESS": "Chọn đúng tỉnh/thành phố và phường/xã thuộc tỉnh đó.",
-    "INVALID_PAYMENT_BREAKDOWN": "Kiểm tra các khoản tiền: giảm giá không vượt tổng tiền hàng; tiền đã trả không vượt tiền hàng sau giảm hoặc phí giao hàng; tổng tiền phải nằm trong giới hạn hỗ trợ."
+    "INVALID_PAYMENT_BREAKDOWN": "Kiểm tra các khoản tiền: giảm giá không vượt tổng tiền hàng; tiền đã trả không vượt tiền hàng sau giảm hoặc phí giao hàng; tổng tiền phải nằm trong giới hạn hỗ trợ.",
+    "INVALID_DECLARED_VALUE": "Cập nhật giá trị khai báo SKU thành số nguyên VND lớn hơn 0 trước khi gửi đơn."
   },
   "common": {
     "payloadTooLarge": "Dữ liệu gửi lên vượt quá kích thước cho phép.",

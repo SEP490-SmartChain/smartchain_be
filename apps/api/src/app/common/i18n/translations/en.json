@@ -127,7 +127,8 @@
     "SELLER_NOT_ACTIVE": "Activate your seller service before submitting orders.",
     "PAYMENT_REQUIRED": "Payment is required before accepting new orders.",
     "INVALID_ADDRESS": "Choose the correct province and a ward within it.",
-    "INVALID_PAYMENT_BREAKDOWN": "Check amounts: discount cannot exceed merchandise; payments cannot exceed net merchandise or shipping; totals must stay within the supported range."
+    "INVALID_PAYMENT_BREAKDOWN": "Check amounts: discount cannot exceed merchandise; payments cannot exceed net merchandise or shipping; totals must stay within the supported range.",
+    "INVALID_DECLARED_VALUE": "Set a positive whole-VND declared SKU value before submitting the order."
   },
   "common": {
     "payloadTooLarge": "The request body exceeds the allowed size.",

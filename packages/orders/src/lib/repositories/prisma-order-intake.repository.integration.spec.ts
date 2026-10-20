@@ -19,6 +19,9 @@ import { ChannelOrderEntryService } from '../services/channel-order-entry.servic
 import { OrdersService } from '../services/orders.service';
 import { BillingFacade } from '../ports/billing-facade';
 import { Workbook } from 'exceljs';
+import { plainToInstance } from 'class-transformer';
+import { IngestOrderDto } from '../dto/ingest-order.dto';
+import { FriendlyChannelOrderDto } from '../dto/friendly-channel-order.dto';
 import { ORDER_IMPORT_COLUMNS } from '../domain/order-workbook';
 import { PrismaOrderIntakeRepository } from './prisma-order-intake.repository';
 
@@ -228,6 +231,151 @@ function url(name: string): string {
       ]);
     });
 
+    it('freezes direct collection and catalog allocation values, replays after catalog edits and protects Staff privacy', async () => {
+      const body = plainToInstance(IngestOrderDto, {
+        externalOrderCode: randomUUID(),
+        sourceChannel: 'DIRECT_TEST',
+        recipientName: 'Test',
+        recipientPhone: '0900000000',
+        recipientAddress: 'Test address',
+        toProvinceCode: province,
+        toWardCode: ward,
+        collectionAmount: '220000',
+        deliveryNote: 'Call before delivery',
+        items: [{ productId, qty: 2 }],
+      });
+      const service = new OrdersService(repository, new BillingFacade());
+      const key = randomUUID();
+      const accepted = await service.ingest(seller, key, body);
+      const stored = await owner.order.findUniqueOrThrow({
+        where: { id: accepted.orderId },
+        include: { items: true },
+      });
+      expect(stored.collectionMode).toBe('DIRECT');
+      expect(stored.codAmount.toFixed(0)).toBe('220000');
+      expect(stored.customerShippingFee.toFixed(0)).toBe('0');
+      expect(stored.declaredValue.toFixed(0)).toBe('200000');
+      expect(stored.items[0]?.unitPrice.toFixed(0)).toBe('100000');
+      expect(stored.discountAmount).toBeNull();
+      expect(stored.deliveryNote).toBe('Call before delivery');
+      await owner.product.update({
+        where: { id: productId },
+        data: { declaredValue: '150000' },
+      });
+      try {
+        expect(await service.ingest(seller, key, body)).toMatchObject({
+          orderId: accepted.orderId,
+          replayed: true,
+        });
+        await expect(
+          service.ingest(seller, key, { ...body, collectionAmount: '230000' }),
+        ).rejects.toMatchObject({ code: 'ORDERS.IDEMPOTENCY_CONFLICT' });
+        const reader = new SellerOrdersService(app, directory);
+        expect(
+          await reader.detail(
+            { ...seller, action: 'orders.read' },
+            accepted.orderId,
+            true,
+          ),
+        ).toMatchObject({
+          collectionMode: 'DIRECT',
+          codAmount: '220000',
+          totalAmount: '200000',
+        });
+        const staff = await reader.detail(
+          { ...seller, sellerUserId: staffUserId, action: 'orders.read' },
+          accepted.orderId,
+          false,
+        );
+        expect(staff).not.toHaveProperty('collectionMode');
+        expect(staff).not.toHaveProperty('deliveryNote');
+        expect(staff).not.toHaveProperty('codAmount');
+        expect(staff.items[0]).not.toHaveProperty('unitPrice');
+        await expect(
+          owner.order.update({
+            where: { id: accepted.orderId },
+            data: { customerShippingFee: '20000' },
+          }),
+        ).rejects.toBeDefined();
+      } finally {
+        await owner.product.update({
+          where: { id: productId },
+          data: { declaredValue: '100000' },
+        });
+      }
+    });
+
+    it('previews and replays the default simplified workbook and accepts direct channel intake without sale prices', async () => {
+      const service = new OrdersService(repository, new BillingFacade());
+      const importer = new OrderImportService(
+        service,
+        catalog,
+        catalogModule.get(OrderLocationsService),
+      );
+      const template = await importer.template(seller);
+      const book = new Workbook();
+      await book.xlsx.load(
+        Uint8Array.from(Buffer.from(template.contentBase64, 'base64')).buffer,
+      );
+      const sheet = book.getWorksheet('Nhap don');
+      if (!sheet) throw new Error('Expected direct collection template.');
+      const code = `DIRECT-${randomUUID()}`;
+      [
+        code,
+        'Test',
+        '0900000000',
+        'Test address',
+        'Test province',
+        'Test ward',
+        'TEST-SKU',
+        2,
+        220000,
+      ].forEach((value, index) => {
+        sheet.getCell(2, index + 1).value = value;
+      });
+      const bytes = Buffer.from(await book.xlsx.writeBuffer());
+      const before = await owner.order.count({ where: { tenantId } });
+      expect(await importer.import(seller, bytes, true)).toMatchObject({
+        ready: 1,
+        rejected: 0,
+      });
+      expect(await owner.order.count({ where: { tenantId } })).toBe(before);
+      const result = await importer.import(seller, bytes);
+      expect(result).toMatchObject({ accepted: 1, rejected: 0 });
+      expect(await importer.import(seller, bytes)).toMatchObject({
+        items: [{ existing: true, orderId: result.items[0]?.orderId }],
+      });
+      const stored = await owner.order.findUniqueOrThrow({
+        where: { id: result.items[0]?.orderId },
+      });
+      expect(stored.collectionMode).toBe('DIRECT');
+      expect(stored.codAmount.toFixed(0)).toBe('220000');
+      expect(stored.declaredValue.toFixed(0)).toBe('200000');
+      const channel = new ChannelOrderEntryService(
+        catalogModule.get(OrderLocationsService),
+        service,
+      );
+      const body = plainToInstance(FriendlyChannelOrderDto, {
+        externalOrderCode: randomUUID(),
+        sourceChannel: 'DIRECT_TEST',
+        recipientName: 'Test',
+        recipientPhone: '0900000000',
+        recipientAddress: 'Test address',
+        provinceName: 'Test province',
+        wardName: 'Test ward',
+        collectionAmount: '0',
+        items: [{ sku: 'TEST-SKU', qty: 1 }],
+      });
+      const accepted = await channel.create(principal, randomUUID(), body);
+      expect(
+        (
+          await owner.order.findUniqueOrThrow({
+            where: { id: accepted.orderId },
+          })
+        ).codAmount.toFixed(0),
+      ).toBe('0');
+    });
+
     it('freezes product identity and rejects snapshot mutation after catalog edits', async () => {
       const accepted = await repository.accept(seller, randomUUID(), input());
       const reader = new SellerOrdersService(app, directory);
@@ -401,7 +549,7 @@ function url(name: string): string {
         catalog,
         catalogModule.get(OrderLocationsService),
       );
-      const template = await importer.template(seller);
+      const template = await importer.template(seller, false, true);
       const book = new Workbook();
       await book.xlsx.load(
         Uint8Array.from(Buffer.from(template.contentBase64, 'base64')).buffer,

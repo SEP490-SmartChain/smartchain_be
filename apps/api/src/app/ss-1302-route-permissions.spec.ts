@@ -445,6 +445,7 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: PlatformTariffsController,
     methods: {
+      zoneCodes: TARIFF_STAFF,
       services: TARIFF_STAFF,
       listPurchase: TARIFF_STAFF,
       createPurchase: TARIFF_STAFF,
