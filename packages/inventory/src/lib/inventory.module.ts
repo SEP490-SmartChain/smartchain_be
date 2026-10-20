@@ -35,6 +35,7 @@ import { ReceiptNotificationService } from './services/receipt-notification.serv
 import { SalesVelocityService } from './services/sales-velocity.service';
 import { AllocationSuggestionService } from './services/allocation-suggestion.service';
 import { LowStockScanService } from './services/low-stock-scan.service';
+import { ReceiptCartonService } from './services/receipt-carton.service';
 
 /**
  * InventoryModule — public API của package `@orca/inventory`.
@@ -46,6 +47,7 @@ import { LowStockScanService } from './services/low-stock-scan.service';
   imports: [DbModule, ConfigModule],
   controllers: [],
   providers: [
+    ReceiptCartonService,
     SalesVelocityService,
     AllocationSuggestionService,
     LowStockScanService,
@@ -80,6 +82,7 @@ import { LowStockScanService } from './services/low-stock-scan.service';
     },
   ],
   exports: [
+    ReceiptCartonService,
     SalesVelocityService,
     AllocationSuggestionService,
     LowStockScanService,

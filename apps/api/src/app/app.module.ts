@@ -65,6 +65,7 @@ import { UploadsController } from './uploads/uploads.controller';
 import { WarehouseAsnsController } from './inbound/warehouse-asns.controller';
 import { ReceiptDiscrepancyController } from './inbound/receipt-discrepancy.controller';
 import { ReceiptReviewController } from './inbound/receipt-review.controller';
+import { ReceiptCartonController } from './inbound/receipt-carton.controller';
 import { BinRelocationController } from './inbound/bin-relocation.controller';
 import { PutawayController } from './inbound/putaway.controller';
 import { PutawayBinOverrideController } from './inbound/putaway-bin-override.controller';
@@ -165,6 +166,7 @@ import { createLoggerParams } from './config/logger.config';
     ReceiptInspectionController,
     ReceiptDiscrepancyController,
     ReceiptReviewController,
+    ReceiptCartonController,
     ReceiptStockController,
     PutawayController,
     PutawayBinOverrideController,

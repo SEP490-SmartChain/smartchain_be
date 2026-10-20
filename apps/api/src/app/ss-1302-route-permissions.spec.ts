@@ -44,6 +44,7 @@ import { ReceiptSessionEvidenceController } from './inbound/receipt-session-evid
 import { ReceiptEvidenceController } from './inbound/receipt-evidence.controller';
 import { ReceiptInspectionController } from './inbound/receipt-inspection.controller';
 import { ReceiptReviewController } from './inbound/receipt-review.controller';
+import { ReceiptCartonController } from './inbound/receipt-carton.controller';
 import { ReceiptStockController } from './inbound/receipt-stock.controller';
 import { WarehouseAsnsController } from './inbound/warehouse-asns.controller';
 import { InventoryDigestDeliveryController } from './inventory/inventory-digest-delivery.controller';
@@ -326,6 +327,10 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: ReceiptReviewController,
     methods: { get: RECEIVERS, decide: MANAGER },
+  },
+  {
+    controller: ReceiptCartonController,
+    methods: { get: RECEIVERS, confirm: MANAGER },
   },
   {
     controller: ReceiptStockController,
