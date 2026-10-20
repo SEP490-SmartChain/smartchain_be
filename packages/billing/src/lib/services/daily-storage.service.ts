@@ -80,38 +80,34 @@ export class DailyStorageService {
             'BUSINESS_RULE',
           );
         const runId = randomUUID();
-        const snapshotIds: string[] = [];
-        for (const row of rows) {
+        const snapshots = rows.map((row) => {
           if (row.qty > 2147483647n)
             throw commercialError(
               'BILLING_QUANTITY_RANGE',
               'Reconcile stock quantity before capturing storage.',
               'BUSINESS_RULE',
             );
-          const id = randomUUID();
-          snapshotIds.push(id);
-          await tx.inventoryDailySnapshot.create({
-            data: {
-              id,
-              tenantId,
-              businessDate: date,
-              warehouseId: row.warehouse_id,
-              productId: row.product_id,
-              accountableQty: Number(row.qty),
-              skuVolumeM3: row.volume
-                .div(row.qty.toString())
-                .toDecimalPlaces(6),
-              accountableVolumeM3: row.volume,
-              cutoffAt,
-              sourceBasis: {
-                schemaVersion: 1,
-                runId,
-                contractId: contract.id,
-                positions: row.basis,
-              },
+          return {
+            id: randomUUID(),
+            tenantId,
+            businessDate: date,
+            warehouseId: row.warehouse_id,
+            productId: row.product_id,
+            accountableQty: Number(row.qty),
+            skuVolumeM3: row.volume.div(row.qty.toString()).toDecimalPlaces(6),
+            accountableVolumeM3: row.volume,
+            cutoffAt,
+            sourceBasis: {
+              schemaVersion: 1,
+              runId,
+              contractId: contract.id,
+              positions: row.basis,
             },
-          });
-        }
+          };
+        });
+        if (snapshots.length)
+          await tx.inventoryDailySnapshot.createMany({ data: snapshots });
+        const snapshotIds = snapshots.map((snapshot) => snapshot.id);
         await tx.billingDailyRun.create({
           data: {
             id: runId,
