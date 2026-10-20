@@ -324,6 +324,8 @@
     "stockCapacityExceeded": "The selected bin has insufficient weight or volume capacity. Choose another bin or refresh its capacity.",
     "relocationConflict": "Relocation data or physical stock changed. Reload; preserve the same operation if its result is uncertain.",
     "putawayConflict": "The putaway task, scans or physical goods changed. Reload; preserve an uncertain operation.",
-    "asnServiceNotActive": "Service is not active. Complete the contract and verified initial fee and deposit before creating or submitting new ASNs."
+    "asnServiceNotActive": "Service is not active. Complete the contract and verified initial fee and deposit before creating or submitting new ASNs.",
+    "cartonsInvalid": "Enter the actual whole carton count and a reason.",
+    "cartonsConflict": "Reload the approved receipt. If the result was uncertain, retry the original confirmation."
   }
 }
