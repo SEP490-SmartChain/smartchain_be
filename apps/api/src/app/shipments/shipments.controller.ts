@@ -3,6 +3,7 @@ import {
   Get,
   Param,
   ParseUUIDPipe,
+  Post,
   Query,
   Res,
 } from '@nestjs/common';
@@ -23,6 +24,7 @@ import {
 } from '@orca/iam';
 import { DispatchRepository, ShipmentQueryDto } from '@orca/dispatch';
 import { ApplicationError, ShipmentLabelStorage } from '@orca/shared';
+import { TrackingQueryDto, TrackingService } from '@orca/tracking';
 import { RawResponse } from '../common/http/raw-response.decorator';
 
 // Sellers (TENANT) and ORCA staff (PLATFORM) share these reads: gate on the central
@@ -35,6 +37,7 @@ export class ShipmentsController {
   constructor(
     private readonly repository: DispatchRepository,
     private readonly labels: ShipmentLabelStorage,
+    private readonly tracking: TrackingService,
   ) {}
   @Get()
   @ApiOperation({
@@ -46,6 +49,23 @@ export class ShipmentsController {
       orcaDatabaseContext(actor, 'shipment.read'),
       query,
     );
+  }
+  @Post(':id/cancel')
+  @RequireRoles('ORCA_ADMIN', 'OPS_DISPATCHER')
+  @ApiOperation({
+    summary:
+      'Request carrier cancellation of a confirmed, not-yet-handed-over waybill (UC-101); the worker confirms with the carrier',
+  })
+  async cancel(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return {
+      result: await this.repository.requestCancel(
+        orcaDatabaseContext(actor, 'shipment.update'),
+        id,
+      ),
+    };
   }
   @Get(':id')
   @ApiOperation({
@@ -62,6 +82,22 @@ export class ShipmentsController {
         id,
       )
     ).view;
+  }
+  @Get(':id/timeline')
+  @ApiOperation({
+    summary:
+      'Read paginated carrier events within the authorized shipment scope; no raw payload or financial fields',
+  })
+  timeline(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: TrackingQueryDto,
+  ) {
+    return this.tracking.timeline(
+      orcaDatabaseContext(actor, 'shipment.read'),
+      id,
+      query,
+    );
   }
   @Get(':id/label')
   @RequireRoles('ORCA_ADMIN', 'OPS_DISPATCHER')

@@ -27,7 +27,11 @@ import { UploadModule } from '@orca/uploads';
 import { RulesController } from './rules/rules.controller';
 import { CommercialController } from './billing/commercial.controller';
 import { CommercialAdminController } from './billing/commercial-admin.controller';
+import { SepayWebhookController } from './billing/sepay-webhook.controller';
+import { SepayUnmatchedController } from './billing/sepay-unmatched.controller';
+import { CarrierSettlementController } from './reconciliation/carrier-settlement.controller';
 import { SignNowWebhookController } from './billing/signnow-webhook.controller';
+import { CarrierWebhookController } from './tracking/carrier-webhook.controller';
 
 import { AuthController } from './auth/auth.controller';
 import { EmailVerificationController } from './auth/email-verification.controller';
@@ -120,6 +124,10 @@ import { createLoggerParams } from './config/logger.config';
     CommercialController,
     CommercialAdminController,
     SignNowWebhookController,
+    SepayWebhookController,
+    SepayUnmatchedController,
+    CarrierSettlementController,
+    CarrierWebhookController,
     ShipmentsController,
     CarrierBreakersController,
     RulesController,

@@ -12,6 +12,7 @@ import { OnboardingInvoiceService } from './services/onboarding-invoice.service'
 import { SigningVerificationService } from './services/signing-verification.service';
 import { PlanChangeWorkerService } from './services/plan-change-worker.service';
 import { SignNowReceiptWorkerService } from './services/signnow-receipt-worker.service';
+import { SellerActivationWorkerService } from './services/seller-activation-worker.service';
 
 @Module({
   imports: [ConfigModule, DbModule, UploadModule],
@@ -24,6 +25,7 @@ import { SignNowReceiptWorkerService } from './services/signnow-receipt-worker.s
     PlanChangeWorkerService,
     SignNowReceiptWorkerService,
     CommercialOutboxService,
+    SellerActivationWorkerService,
   ],
 })
 export class BillingWorkerModule {}

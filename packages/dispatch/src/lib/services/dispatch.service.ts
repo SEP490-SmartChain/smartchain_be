@@ -248,7 +248,56 @@ export class DispatchService {
       ...(await this.directory.address(context, province, ward, district)),
     };
   }
+  /**
+   * Cancels a confirmed carrier booking (SS-1315). Only a positive carrier confirmation reaches
+   * CANCELLED; an uncertain result keeps the booking active as CANCEL_UNKNOWN and reverses nothing.
+   */
+  async cancel(
+    job: DispatchJobData,
+  ): Promise<'CANCELLED' | 'UNKNOWN' | 'REFUSED' | 'SKIPPED'> {
+    const claimed = await this.repository.claimCancel(job);
+    if (!claimed) return 'SKIPPED';
+    const { lease, attemptId } = claimed;
+    const row = lease.shipment,
+      candidate = lease.snapshot.candidates[row.candidateIndex];
+    if (
+      !candidate ||
+      !row.warehouseId ||
+      !row.bookingRef ||
+      !row.trackingNumber
+    )
+      throw dispatchFailure('INVALID_DISPATCH_SNAPSHOT');
+    try {
+      const account = await this.directory.resolve(
+        this.repository.context(job),
+        candidate.accountId,
+        row.warehouseId,
+        lease.snapshot.environment,
+      );
+      await this.client.cancel(account, row.trackingNumber, row.bookingRef);
+    } catch (error) {
+      const code = error instanceof ApplicationError ? error.code : undefined;
+      if (code === 'DISPATCH.CANCELLATION_HANDOVER_STARTED') {
+        await this.repository.cancelRefused(job, lease, attemptId, code);
+        return 'REFUSED';
+      }
+      await this.repository.cancelUnknown(
+        job,
+        lease,
+        attemptId,
+        code ?? 'DISPATCH.CANCELLATION_OUTCOME_UNCERTAIN',
+        30000,
+      );
+      return 'UNKNOWN';
+    }
+    await this.repository.cancelConfirmed(job, lease, attemptId);
+    return 'CANCELLED';
+  }
   async process(job: DispatchJobData): Promise<void> {
+    if (await this.repository.hasCancelIntent(job)) {
+      await this.cancel(job);
+      return;
+    }
     await this.prepare(job);
     const lease = await this.repository.claim(job);
     if (!lease) return;

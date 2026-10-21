@@ -25,7 +25,11 @@ import { PasswordResetController } from './auth/password-reset.controller';
 import { RegistrationController } from './auth/registration.controller';
 import { CommercialController } from './billing/commercial.controller';
 import { CommercialAdminController } from './billing/commercial-admin.controller';
+import { SepayWebhookController } from './billing/sepay-webhook.controller';
+import { SepayUnmatchedController } from './billing/sepay-unmatched.controller';
+import { CarrierSettlementController } from './reconciliation/carrier-settlement.controller';
 import { SignNowWebhookController } from './billing/signnow-webhook.controller';
+import { CarrierWebhookController } from './tracking/carrier-webhook.controller';
 import { ProductsController } from './catalog/products.controller';
 import { ProductSyncController } from './catalog/product-sync.controller';
 import { HealthController } from './health.controller';
@@ -173,6 +177,21 @@ const AUDIT: readonly ControllerAudit[] = [
     },
   },
   { controller: SignNowWebhookController, methods: { receive: 'public' } },
+  { controller: SepayWebhookController, methods: { receive: 'public' } },
+  {
+    controller: CarrierSettlementController,
+    methods: {
+      upload: ['ORCA_ACCOUNTANT'],
+      list: ['ORCA_ACCOUNTANT'],
+      records: ['ORCA_ACCOUNTANT'],
+      complete: ['ORCA_ACCOUNTANT'],
+    },
+  },
+  {
+    controller: SepayUnmatchedController,
+    methods: { list: ['ORCA_ACCOUNTANT'], match: ['ORCA_ACCOUNTANT'] },
+  },
+  { controller: CarrierWebhookController, methods: { receive: 'public' } },
   {
     controller: AuthController,
     methods: {
@@ -440,7 +459,9 @@ const AUDIT: readonly ControllerAudit[] = [
     methods: {
       list: SHIPMENT_READERS,
       detail: SHIPMENT_READERS,
+      timeline: SHIPMENT_READERS,
       label: INTEGRATION_OPERATORS,
+      cancel: INTEGRATION_OPERATORS,
     },
   },
   {

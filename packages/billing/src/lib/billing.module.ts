@@ -18,6 +18,8 @@ import { CommercialLifecycleService } from './services/commercial-lifecycle.serv
 import { CommercialUsageService } from './services/commercial-usage.service';
 import { SigningReconciliationService } from './services/signing-reconciliation.service';
 import { SignNowWebhookService } from './services/signnow-webhook.service';
+import { SepayWebhookService } from './services/sepay-webhook.service';
+import { SepayReconciliationService } from './services/sepay-reconciliation.service';
 
 @Module({
   imports: [ConfigModule, DbModule, IamModule, UploadModule],
@@ -34,6 +36,8 @@ import { SignNowWebhookService } from './services/signnow-webhook.service';
     CommercialLifecycleService,
     CommercialUsageService,
     SignNowWebhookService,
+    SepayWebhookService,
+    SepayReconciliationService,
     SigningReconciliationService,
   ],
   exports: [
@@ -47,6 +51,8 @@ import { SignNowWebhookService } from './services/signnow-webhook.service';
     CommercialLifecycleService,
     CommercialUsageService,
     SignNowWebhookService,
+    SepayWebhookService,
+    SepayReconciliationService,
     SigningReconciliationService,
   ],
 })

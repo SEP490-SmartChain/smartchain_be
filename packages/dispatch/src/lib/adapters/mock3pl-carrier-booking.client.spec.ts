@@ -135,6 +135,75 @@ describe('Mock3PL booking adapter', () => {
       kind: 'UNRESOLVED',
     });
   });
+  it('cancels by stable package reference and confirms only a matching CANCELLED body', async () => {
+    const { http, client } = harness();
+    http.request.mockResolvedValue({
+      status: 200,
+      data: { packageRef: 'pkg-1', waybill: WAYBILL, status: 'CANCELLED' },
+    });
+
+    await expect(
+      client.cancel(account(), WAYBILL, 'pkg-1'),
+    ).resolves.toBeUndefined();
+
+    const call = http.request.mock.calls[0]?.[0];
+    expect(call?.method).toBe('POST');
+    expect(call?.url).toBe(
+      'http://127.0.0.1:3100/mock3pl/v1/carriers/VIETTEL_POST/cancel',
+    );
+    expect(call?.data).toMatchObject({
+      scenarioId: 's5-demo',
+      packageRef: 'pkg-1',
+    });
+    expect(JSON.stringify(call)).not.toContain('secret-token');
+  });
+  it.each([
+    [503, 'DISPATCH.CARRIER_UNAVAILABLE'],
+    [408, 'DISPATCH.CANCELLATION_OUTCOME_UNCERTAIN'],
+    [500, 'DISPATCH.CANCELLATION_OUTCOME_UNCERTAIN'],
+    [409, 'DISPATCH.CANCELLATION_HANDOVER_STARTED'],
+    [404, 'DISPATCH.CANCELLATION_UNCONFIRMED'],
+  ])('maps simulator cancel HTTP %s to %s', async (status, code) => {
+    const { http, client } = harness();
+    http.request.mockResolvedValue({ status, data: {} });
+
+    await expect(
+      client.cancel(account(), WAYBILL, 'pkg-1'),
+    ).rejects.toMatchObject({ code });
+  });
+  it('treats a 2xx cancel with a mismatched or non-cancelled body as uncertain', async () => {
+    const { http, client } = harness();
+    http.request
+      .mockResolvedValueOnce({
+        status: 200,
+        data: { packageRef: 'pkg-1', waybill: WAYBILL, status: 'CREATED' },
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        data: { packageRef: 'other', waybill: WAYBILL, status: 'CANCELLED' },
+      });
+
+    for (let i = 0; i < 2; i++)
+      await expect(
+        client.cancel(account(), WAYBILL, 'pkg-1'),
+      ).rejects.toMatchObject({
+        code: 'DISPATCH.CANCELLATION_OUTCOME_UNCERTAIN',
+      });
+  });
+  it('refuses cancel for PRODUCTION accounts before any HTTP', async () => {
+    const { http, client } = harness();
+
+    await expect(
+      client.cancel(
+        account('VIETTEL_POST', DeploymentEnvironment.PRODUCTION),
+        WAYBILL,
+        'pkg-1',
+      ),
+    ).rejects.toMatchObject({
+      code: 'DISPATCH.SIMULATOR_FORBIDDEN_IN_PRODUCTION',
+    });
+    expect(http.request).not.toHaveBeenCalled();
+  });
   it('refuses PRODUCTION accounts and missing configuration before any HTTP', async () => {
     const { http, client } = harness();
     await expect(

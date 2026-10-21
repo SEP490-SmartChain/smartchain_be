@@ -1,0 +1,247 @@
+import { Injectable } from '@nestjs/common';
+
+import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
+import { ApplicationError } from '@orca/shared';
+
+import { parseSettlementCsv } from '../domain/settlement-file';
+
+export interface SettlementBatchView {
+  readonly id: string;
+  readonly carrierCode: string;
+  readonly fileName: string;
+  readonly status: string;
+  readonly totalRows: number;
+  readonly processedRows: number;
+  readonly matchedRows: number;
+  readonly exceptionRows: number;
+  readonly createdAt: string;
+  readonly completedAt: string | null;
+}
+
+export interface SettlementRecordView {
+  readonly rowNumber: number;
+  readonly trackingNumber: string;
+  readonly matchStatus: string;
+  readonly discrepancies: readonly string[];
+  readonly expectedFeeVnd: string;
+  readonly actualFeeVnd: string;
+  readonly expectedCodVnd: string;
+  readonly collectedCodVnd: string | null;
+  readonly remittedCodVnd: string | null;
+}
+
+export interface SettlementCompletion {
+  readonly batchId: string;
+  readonly postedCount: number;
+  readonly skippedAlreadyCredited: number;
+  readonly creditedVnd: string;
+}
+
+interface BatchRow {
+  readonly id: string;
+  readonly carrier_code: string;
+  readonly file_name: string;
+  readonly status: string;
+  readonly total_rows: number;
+  readonly processed_rows: number;
+  readonly matched: number;
+  readonly exceptions: number;
+  readonly created_at: Date;
+  readonly completed_at: Date | null;
+}
+
+interface RecordRow {
+  readonly row_number: number;
+  readonly tracking_number: string;
+  readonly match_status: string;
+  readonly discrepancies: string[];
+  readonly expected_fee_vnd: string;
+  readonly actual_fee_vnd: string;
+  readonly expected_cod_vnd: string;
+  readonly collected_cod_vnd: string | null;
+  readonly remitted_cod_vnd: string | null;
+}
+
+function failure(
+  category: ConstructorParameters<typeof ApplicationError>[0]['category'],
+  reason: string,
+  message: string,
+): ApplicationError {
+  return new ApplicationError({
+    category,
+    code: `RECONCILIATION.${reason}`,
+    message,
+  });
+}
+
+/** Translates refusals raised by the SQL functions into stable domain errors. */
+function mapDatabaseError(error: unknown): never {
+  const message = error instanceof Error ? error.message : '';
+  if (message.includes('CARRIER_NOT_FOUND'))
+    throw failure('NOT_FOUND', 'CARRIER_NOT_FOUND', 'Unknown carrier.');
+  if (message.includes('BATCH_NOT_FOUND'))
+    throw failure('NOT_FOUND', 'BATCH_NOT_FOUND', 'The batch is unavailable.');
+  if (message.includes('BATCH_ALREADY_COMPLETED'))
+    throw failure(
+      'CONFLICT',
+      'BATCH_ALREADY_COMPLETED',
+      'The batch has already been completed and locked.',
+    );
+  if (message.includes('BATCH_NOT_READY'))
+    throw failure(
+      'BUSINESS_RULE',
+      'BATCH_NOT_READY',
+      'Wait until every row has been processed before completing the batch.',
+    );
+  throw error;
+}
+
+/**
+ * UC-137/141/142 for the ORCA Accountant. Every read/write goes through SQL functions that re-check
+ * the Accountant role; this service validates input and maps results.
+ */
+@Injectable()
+export class SettlementBatchService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async upload(
+    context: OrcaDatabaseContext,
+    carrierCode: string,
+    fileName: string,
+    bytes: Uint8Array,
+  ): Promise<{ batchId: string; duplicate: boolean; totalRows: number }> {
+    const rows = parseSettlementCsv(bytes);
+    try {
+      const result = await this.prisma.withOrcaActor(
+        { ...context, action: 'reconciliation.create' },
+        (tx) =>
+          tx.$queryRaw<
+            { result: { batchId: string; duplicate: boolean } }[]
+          >`SELECT orca_recon_create_batch(${carrierCode}, ${fileName}, ${Buffer.from(bytes)}, ${rows.length}::integer) AS result`,
+      );
+      const created = result[0]?.result;
+      if (!created)
+        throw failure(
+          'DEPENDENCY_UNAVAILABLE',
+          'UPLOAD_FAILED',
+          'The settlement file could not be stored.',
+        );
+      return { ...created, totalRows: rows.length };
+    } catch (error) {
+      if (error instanceof ApplicationError) throw error;
+      return mapDatabaseError(error);
+    }
+  }
+
+  async list(
+    context: OrcaDatabaseContext,
+    limit: number,
+    before: string | undefined,
+  ): Promise<{
+    items: SettlementBatchView[];
+    pagination: { limit: number; hasNext: boolean; nextCursor: string | null };
+  }> {
+    const cursor = before ? new Date(before) : null;
+    if (cursor && !Number.isFinite(cursor.getTime()))
+      throw failure(
+        'VALIDATION',
+        'INVALID_CURSOR',
+        'The page cursor is invalid.',
+      );
+    const rows = await this.prisma.withOrcaActor(
+      { ...context, action: 'reconciliation.read' },
+      (tx) =>
+        tx.$queryRaw<
+          BatchRow[]
+        >`SELECT * FROM orca_recon_batches(${limit + 1}::integer, ${cursor}::timestamptz)`,
+    );
+    const page = rows.slice(0, limit);
+    const last = page[page.length - 1];
+    return {
+      items: page.map((row) => ({
+        id: row.id,
+        carrierCode: row.carrier_code,
+        fileName: row.file_name,
+        status: row.status,
+        totalRows: row.total_rows,
+        processedRows: row.processed_rows,
+        matchedRows: row.matched,
+        exceptionRows: row.exceptions,
+        createdAt: row.created_at.toISOString(),
+        completedAt: row.completed_at?.toISOString() ?? null,
+      })),
+      pagination: {
+        limit,
+        hasNext: rows.length > limit,
+        nextCursor:
+          rows.length > limit && last ? last.created_at.toISOString() : null,
+      },
+    };
+  }
+
+  async records(
+    context: OrcaDatabaseContext,
+    batchId: string,
+    exceptionsOnly: boolean,
+    afterRow: number,
+    limit: number,
+  ): Promise<{
+    items: SettlementRecordView[];
+    pagination: { limit: number; hasNext: boolean; nextCursor: string | null };
+  }> {
+    const rows = await this.prisma.withOrcaActor(
+      { ...context, action: 'reconciliation.read' },
+      (tx) =>
+        tx.$queryRaw<
+          RecordRow[]
+        >`SELECT * FROM orca_recon_batch_records(${batchId}::uuid, ${exceptionsOnly}, ${afterRow}::integer, ${limit + 1}::integer)`,
+    );
+    const page = rows.slice(0, limit);
+    const last = page[page.length - 1];
+    return {
+      items: page.map((row) => ({
+        rowNumber: row.row_number,
+        trackingNumber: row.tracking_number,
+        matchStatus: row.match_status,
+        discrepancies: row.discrepancies,
+        expectedFeeVnd: row.expected_fee_vnd,
+        actualFeeVnd: row.actual_fee_vnd,
+        expectedCodVnd: row.expected_cod_vnd,
+        collectedCodVnd: row.collected_cod_vnd,
+        remittedCodVnd: row.remitted_cod_vnd,
+      })),
+      pagination: {
+        limit,
+        hasNext: rows.length > limit,
+        nextCursor:
+          rows.length > limit && last ? String(last.row_number) : null,
+      },
+    };
+  }
+
+  async complete(
+    context: OrcaDatabaseContext,
+    batchId: string,
+  ): Promise<SettlementCompletion> {
+    try {
+      const rows = await this.prisma.withOrcaActor(
+        { ...context, action: 'reconciliation.update' },
+        (tx) =>
+          tx.$queryRaw<
+            { result: SettlementCompletion }[]
+          >`SELECT orca_recon_complete_batch(${batchId}::uuid) AS result`,
+      );
+      const result = rows[0]?.result;
+      if (!result)
+        throw failure(
+          'DEPENDENCY_UNAVAILABLE',
+          'COMPLETE_FAILED',
+          'The batch could not be completed.',
+        );
+      return result;
+    } catch (error) {
+      if (error instanceof ApplicationError) throw error;
+      return mapDatabaseError(error);
+    }
+  }
+}

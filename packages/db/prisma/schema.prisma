@@ -95,6 +95,30 @@ model SignNowEventReceipt {
   @@map("signnow_event_receipts")
 }
 
+model CarrierWebhookReceipt {
+  id String @id @default(uuid()) @db.Uuid
+  carrierCode String @map("carrier_code")
+  dedupeKey String @map("dedupe_key")
+  trackingNumber String @map("tracking_number")
+  clientReference String? @map("client_reference")
+  rawCode String @map("raw_code")
+  eventTime DateTime @map("event_time") @db.Timestamptz(6)
+  mappingKind String @map("mapping_kind")
+  mappedStatus String? @map("mapped_status")
+  reason String?
+  payloadHash String @map("payload_hash")
+  status String @default("RECEIVED")
+  attempts Int @default(0)
+  availableAt DateTime @default(now()) @map("available_at") @db.Timestamptz(6)
+  result String?
+  lastError String? @map("last_error")
+  receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz(6)
+  processedAt DateTime? @map("processed_at") @db.Timestamptz(6)
+  @@unique([carrierCode, dedupeKey], map: "carrier_webhook_receipt_unique")
+  @@index([status, availableAt])
+  @@map("carrier_webhook_receipts")
+}
+
 model ContractAcceptance {
   id String @id @default(uuid()) @db.Uuid
   tenantId String @map("tenant_id") @db.Uuid
@@ -908,6 +932,7 @@ model PlatformUser {
   orcaRuleSimulationLogCreatedByPlatformUserId           RuleSimulationLog[]           @relation("OrcaRuleSimulationLogCreatedByPlatformUserId")
   orcaOrderStatusHistoryChangedByPlatformUserId          OrderStatusHistory[]          @relation("OrcaOrderStatusHistoryChangedByPlatformUserId")
   orcaReconciliationBatchUploadedByPlatformUserId        ReconciliationBatch[]         @relation("OrcaReconciliationBatchUploadedByPlatformUserId")
+  orcaReconciliationBatchCompletedByPlatformUserId       ReconciliationBatch[]         @relation("OrcaReconciliationBatchCompletedByPlatformUserId")
   orcaReconciliationMatchOverrideMatchedByPlatformUserId ReconciliationMatchOverride[] @relation("OrcaReconciliationMatchOverrideMatchedByPlatformUserId")
   orcaDisputeTicketCreatedByPlatformUserId               DisputeTicket[]               @relation("OrcaDisputeTicketCreatedByPlatformUserId")
   orcaSellerContractConfirmedByPlatformUserId            SellerContract[]              @relation("OrcaSellerContractConfirmedByPlatformUserId")
@@ -2224,11 +2249,13 @@ model Shipment {
   leaseUntil                         DateTime?               @map("lease_until") @db.Timestamptz(6)
   version                            Int                     @default(1)
   failureCode                        String?                 @map("failure_code")
+  lastEventAt                        DateTime?               @map("last_event_at") @db.Timestamptz(6)
   packingRecord                      PackingRecord?          @relation(fields: [tenantId, packingRecordId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
   orcaWarehouse                       Warehouse?              @relation("OrcaShipmentWarehouseId", fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   orcaCarrierAccount                  CarrierAccount?         @relation("OrcaShipmentCarrierAccountId", fields: [carrierAccountId, warehouseId, carrierId], references: [id, warehouseId, carrierId], onDelete: Restrict, onUpdate: Restrict)
   orcaReturnOrder                     ReturnOrder?            @relation("OrcaShipmentReturnOrderId", fields: [tenantId, returnOrderId, warehouseId], references: [tenantId, id, originWarehouseId], onDelete: Restrict, onUpdate: Restrict)
   orcaManifestShipmentShipmentId      ManifestShipment[]      @relation("OrcaManifestShipmentShipmentId")
+  orcaFreightFeeReversalShipmentId    FreightFeeReversal[]    @relation("OrcaFreightFeeReversalShipmentId")
   orcaReconciliationPostingShipmentId ReconciliationPosting[] @relation("OrcaReconciliationPostingShipmentId")
 
   @@unique([id, warehouseId])
@@ -2250,6 +2277,8 @@ model TrackingEvent {
   eventTime       DateTime               @map("event_time") @db.Timestamptz(6)
   location        String?
   description     String?
+  isApplied       Boolean                @default(true) @map("is_applied")
+  ignoreReason    String?                @map("ignore_reason")
   createdAt       DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
   tenant          Tenant                 @relation(fields: [tenantId], references: [id])
@@ -2289,6 +2318,10 @@ model ReconciliationBatch {
   periodEnd                  DateTime?       @map("period_end") @db.Date
   orcaCarrierAccount         CarrierAccount? @relation("OrcaReconciliationBatchCarrierAccountId", fields: [carrierAccountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   orcaUploadedByPlatformUser PlatformUser?   @relation("OrcaReconciliationBatchUploadedByPlatformUserId", fields: [uploadedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  completedAt                DateTime?       @map("completed_at") @db.Timestamptz(6)
+  completedByPlatformUserId  String?         @map("completed_by_platform_user_id") @db.Uuid
+  orcaCompletedByPlatformUser PlatformUser?  @relation("OrcaReconciliationBatchCompletedByPlatformUserId", fields: [completedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  file                       ReconciliationBatchFile?
 
   @@unique([tenantId, id])
   @@index([tenantId, status, createdAt])
@@ -3372,6 +3405,7 @@ model BillableEvent {
   orcaServiceTariffVersion       ServiceTariffVersion?       @relation("OrcaBillableEventServiceTariffVersionId", fields: [serviceTariffVersionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   orcaFreightTariffVersion       SellerFreightTariffVersion? @relation("OrcaBillableEventFreightTariffVersionId", fields: [freightTariffVersionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   orcaInvoiceLineBillableEventId InvoiceLine[]               @relation("OrcaInvoiceLineBillableEventId")
+  orcaFreightFeeReversalBillableEventId FreightFeeReversal[] @relation("OrcaFreightFeeReversalBillableEventId")
   createdAt                      DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@unique([tenantId, id])
@@ -4145,4 +4179,33 @@ model RelocationProof {
   @@unique([sourceStockId,expectedVersion])
   @@index([warehouseId,sourceStockId])
   @@map("relocation_proofs")
+}
+
+/// Append-only correction for a FREIGHT billable event whose waybill was cancelled (UC-101).
+/// billable_events itself is append-only and non-negative, so the void is its own row.
+model FreightFeeReversal {
+  id                String        @id @default(uuid()) @db.Uuid
+  tenantId          String        @map("tenant_id") @db.Uuid
+  billableEventId   String        @map("billable_event_id") @db.Uuid
+  shipmentId        String        @map("shipment_id") @db.Uuid
+  amountVnd         Decimal       @map("amount_vnd") @db.Decimal(20, 0)
+  reason            String
+  reversedAt        DateTime      @default(now()) @map("reversed_at") @db.Timestamptz(6)
+  orcaBillableEvent BillableEvent @relation("OrcaFreightFeeReversalBillableEventId", fields: [tenantId, billableEventId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  orcaShipment      Shipment      @relation("OrcaFreightFeeReversalShipmentId", fields: [tenantId, shipmentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, billableEventId])
+  @@index([tenantId, reversedAt])
+  @@map("freight_fee_reversals")
+}
+
+/// SS-1288: immutable uploaded settlement file; written and read only through SQL functions.
+model ReconciliationBatchFile {
+  batchId   String              @id @map("batch_id") @db.Uuid
+  content   Bytes
+  sha256    String
+  createdAt DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  batch     ReconciliationBatch @relation(fields: [batchId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@map("reconciliation_batch_files")
 }

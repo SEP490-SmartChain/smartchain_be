@@ -1,5 +1,9 @@
 import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
 
+import { DbModule } from '@orca/db';
+
+import { CarrierWebhookService } from './services/carrier-webhook.service';
 import { TrackingService } from './services/tracking.service';
 
 /**
@@ -9,9 +13,9 @@ import { TrackingService } from './services/tracking.service';
  * package khác nhìn thấy. Mọi thứ còn lại là nội bộ của package.
  */
 @Module({
-  imports: [],
+  imports: [ConfigModule, DbModule],
   controllers: [],
-  providers: [TrackingService],
-  exports: [TrackingService],
+  providers: [TrackingService, CarrierWebhookService],
+  exports: [TrackingService, CarrierWebhookService],
 })
 export class TrackingModule {}

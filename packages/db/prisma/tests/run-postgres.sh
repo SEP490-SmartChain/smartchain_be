@@ -59,4 +59,12 @@ if [ -f "$repo/packages/db/prisma/tests/orca-invariants.sql" ]; then
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-sprint4.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/sprint5-dispatch.sql" >/tmp/orca-sprint5.log 2>&1 || { cat /tmp/orca-sprint5.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-sprint5.log
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/sprint6-tracking.sql" >/tmp/orca-sprint6.log 2>&1 || { cat /tmp/orca-sprint6.log; exit 1; }
+  sed -n '/NOTICE:  PASS:/p' /tmp/orca-sprint6.log
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/sprint6-sepay.sql" >/tmp/orca-sprint6-sepay.log 2>&1 || { cat /tmp/orca-sprint6-sepay.log; exit 1; }
+  sed -n '/NOTICE:  PASS:/p' /tmp/orca-sprint6-sepay.log
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/sprint6-cancel.sql" >/tmp/orca-sprint6-cancel.log 2>&1 || { cat /tmp/orca-sprint6-cancel.log; exit 1; }
+  sed -n '/NOTICE:  PASS:/p' /tmp/orca-sprint6-cancel.log
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/sprint6-recon.sql" >/tmp/orca-sprint6-recon.log 2>&1 || { cat /tmp/orca-sprint6-recon.log; exit 1; }
+  sed -n '/NOTICE:  PASS:/p' /tmp/orca-sprint6-recon.log
 fi

@@ -173,12 +173,43 @@ export class Mock3plCarrierBookingClient extends CarrierBookingClient {
   override async cancel(
     account: CarrierBookingAccount,
     trackingNumber: string,
+    reference: string,
   ): Promise<void> {
-    // Simulator cancels by stable package reference, not waybill; dispatch cancellation
-    // (UC-101) is deferred in Sprint 5 scope, so refuse instead of guessing the reference.
-    void account;
-    void trackingNumber;
-    throw bookingError('SIMULATOR_CANCEL_BY_REFERENCE_ONLY', 'VALIDATION');
+    const s = this.settings(account);
+    this.waybill(trackingNumber, reference);
+    const response = await this.http.request({
+      method: 'POST',
+      url: `${s.base}/carriers/${account.carrier}/cancel`,
+      headers: s.headers,
+      data: {
+        scenarioId: s.scenarioId,
+        accountRef: s.accountRef,
+        packageRef: reference,
+      },
+    });
+    // 503 = injected rejection before commit (still cancellable later); 408/5xx = the
+    // carrier may have cancelled, so callers must record CANCEL_UNKNOWN, not restore stock.
+    if (response.status === 503)
+      throw bookingError('CARRIER_UNAVAILABLE', 'DEPENDENCY_UNAVAILABLE');
+    if (response.status === 408 || response.status >= 500)
+      throw bookingError(
+        'CANCELLATION_OUTCOME_UNCERTAIN',
+        'DEPENDENCY_UNAVAILABLE',
+      );
+    if (response.status === 409)
+      throw bookingError('CANCELLATION_HANDOVER_STARTED', 'CONFLICT');
+    if (response.status < 200 || response.status >= 300)
+      throw bookingError('CANCELLATION_UNCONFIRMED', 'DEPENDENCY_RESPONSE');
+    const body = record(response.data);
+    if (
+      body?.['packageRef'] !== reference ||
+      body['waybill'] !== trackingNumber ||
+      body['status'] !== 'CANCELLED'
+    )
+      throw bookingError(
+        'CANCELLATION_OUTCOME_UNCERTAIN',
+        'DEPENDENCY_RESPONSE',
+      );
   }
 }
 
@@ -217,7 +248,11 @@ export class RoutingCarrierBookingClient extends CarrierBookingClient {
   override async lookup(a: CarrierBookingAccount, ref: string) {
     return this.pick(a).lookup(a, ref);
   }
-  override async cancel(a: CarrierBookingAccount, tracking: string) {
-    return this.pick(a).cancel(a, tracking);
+  override async cancel(
+    a: CarrierBookingAccount,
+    tracking: string,
+    reference: string,
+  ) {
+    return this.pick(a).cancel(a, tracking, reference);
   }
 }
