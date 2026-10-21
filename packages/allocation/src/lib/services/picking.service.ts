@@ -218,6 +218,7 @@ export class PickingService {
             if (!parcels.length) break;
             for (const parcel of parcels) {
               after = parcel;
+              if (!(await this.parentReady(tx, parcel.id))) continue;
               await tx.$queryRaw`SELECT id FROM fulfillment_orders WHERE id=${parcel.id}::uuid FOR UPDATE`;
               const current = await tx.fulfillmentOrder.findFirst({
                 where: { id: parcel.id, status: 'STOCK_RESERVED' },
@@ -359,6 +360,7 @@ export class PickingService {
         'SCAN',
         { lineId, ...input },
         async () => {
+          this.assertParentReady(line.parentReady);
           if (line.version !== input.expectedVersion)
             throw pickError(
               'STALE_VERSION',
@@ -463,6 +465,13 @@ export class PickingService {
         orcaFulfillmentItem: { select: { fulfillmentOrderId: true } },
       },
     });
+    // Parent before wave/line: serialize hold/cancel with physical stock effects.
+    const parentReady = reference
+      ? await this.parentReady(
+          tx,
+          reference.orcaFulfillmentItem.fulfillmentOrderId,
+        )
+      : false;
     if (reference?.pickWaveId)
       await tx.$queryRaw`SELECT id FROM pick_waves WHERE id=${reference.pickWaveId}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM fulfillment_item_lots WHERE id=${id}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
@@ -486,7 +495,19 @@ export class PickingService {
         'Current task assignment is required.',
         'AUTHORIZATION',
       );
-    return line;
+    return { ...line, parentReady };
+  }
+  private async parentReady(tx: Prisma.TransactionClient, parcelId: string) {
+    const [row] = await tx.$queryRaw<{ allowed: boolean }[]>`
+      SELECT public.orca_pick_parent_ready(${parcelId}::uuid) AS allowed`;
+    return row?.allowed === true;
+  }
+  private assertParentReady(allowed: boolean) {
+    if (!allowed)
+      throw pickError(
+        'ORDER_BLOCKED',
+        'The parent order is held or no longer allocated.',
+      );
   }
   private async complete(
     tx: Prisma.TransactionClient,

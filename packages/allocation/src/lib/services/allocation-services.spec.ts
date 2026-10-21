@@ -476,6 +476,17 @@ describe('picking use-case authorization, evidence and idempotency', () => {
       }),
     );
   });
+  it('rejects a newly held parent before any confirmation or consumption', async () => {
+    const f = fixture();
+    f.raw.mockResolvedValue([
+      { allowed: false, manager: true, staff: true, warehouse: true },
+    ]);
+    await expect(
+      f.picking.confirm('line', scan, context('inventory.update')),
+    ).rejects.toMatchObject({ code: 'PICK.ORDER_BLOCKED' });
+    expect(f.pickConfirmation.create).not.toHaveBeenCalled();
+    expect(f.inventory.consume).not.toHaveBeenCalled();
+  });
   it('replays an identical committed scan without consuming again', async () => {
     const f = fixture();
     await f.picking.confirm('line', scan, context('inventory.update'));
