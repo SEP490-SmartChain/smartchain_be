@@ -8,15 +8,11 @@ import type {
   OrderIntakeInput,
   OrderSellerPrincipal,
 } from '../domain/order-intake.types';
-import { BillingFacade } from '../ports/billing-facade';
 import { OrderIntakeRepository } from '../repositories/order-intake.repository';
 
 @Injectable()
 export class OrdersService {
-  constructor(
-    private readonly orders: OrderIntakeRepository,
-    private readonly billing: BillingFacade,
-  ) {}
+  constructor(private readonly orders: OrderIntakeRepository) {}
 
   findReplay(
     client: OrderSellerPrincipal,
@@ -39,14 +35,6 @@ export class OrdersService {
       );
     }
     validateOrderMoney(input);
-    if (!(await this.billing.canAcceptOrder(client.tenantId))) {
-      throw orderIntakeError(
-        'ORDERS.PAYMENT_REQUIRED',
-        'BUSINESS_RULE',
-        'Settle overdue charges on the payment page before submitting new orders.',
-        { paymentPath: '/billing' },
-      );
-    }
     return this.orders.accept(client, key, input);
   }
 }

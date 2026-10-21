@@ -109,7 +109,7 @@ function url(name: string): string {
       worker = new PrismaService({
         datasources: { db: { url: url('ORDERS_TEST_WORKER_URL') } },
       });
-      repository = new PrismaOrderIntakeRepository(app);
+      repository = new PrismaOrderIntakeRepository(app, new BillingFacade());
       normalizer = new OrderNormalizerService(worker, directory);
       // Fixture setup only: activation belongs to the contract/payment module.
       // All application assertions below run with triggers and FORCE RLS enabled.
@@ -244,7 +244,7 @@ function url(name: string): string {
         deliveryNote: 'Call before delivery',
         items: [{ productId, qty: 2 }],
       });
-      const service = new OrdersService(repository, new BillingFacade());
+      const service = new OrdersService(repository);
       const key = randomUUID();
       const accepted = await service.ingest(seller, key, body);
       const stored = await owner.order.findUniqueOrThrow({
@@ -306,7 +306,7 @@ function url(name: string): string {
     });
 
     it('previews and replays the default simplified workbook and accepts direct channel intake without sale prices', async () => {
-      const service = new OrdersService(repository, new BillingFacade());
+      const service = new OrdersService(repository);
       const importer = new OrderImportService(
         service,
         catalog,
@@ -503,7 +503,7 @@ function url(name: string): string {
       }
       const bytes = Buffer.from(await book.xlsx.writeBuffer());
       const importer = new OrderImportService(
-        new OrdersService(repository, new BillingFacade()),
+        new OrdersService(repository),
         catalog,
         catalogModule.get(OrderLocationsService),
       );
@@ -545,7 +545,7 @@ function url(name: string): string {
 
     it('friendly template previews without writes and confirms one atomic order with stable retries', async () => {
       const importer = new OrderImportService(
-        new OrdersService(repository, new BillingFacade()),
+        new OrdersService(repository),
         catalog,
         catalogModule.get(OrderLocationsService),
       );
@@ -627,7 +627,7 @@ function url(name: string): string {
       const directory = catalogModule.get(OrderLocationsService);
       const entry = new ChannelOrderEntryService(
         directory,
-        new OrdersService(repository, new BillingFacade()),
+        new OrdersService(repository),
       );
       const options = await entry.options(principal);
       expect(options.products).toContainEqual({
@@ -701,7 +701,7 @@ function url(name: string): string {
         },
       });
       const importer = new OrderImportService(
-        new OrdersService(repository, new BillingFacade()),
+        new OrdersService(repository),
         catalog,
         catalogModule.get(OrderLocationsService),
       );
@@ -918,7 +918,7 @@ function url(name: string): string {
       ).toBe('RECEIVED');
     });
     it('persists explicit financial snapshots under RLS, rejects inconsistent SQL writes and keeps legacy unknown', async () => {
-      const service = new OrdersService(repository, new BillingFacade());
+      const service = new OrdersService(repository);
       const paymentBreakdown = {
         discountAmount: '10000',
         goodsPaidAmount: '20000',
