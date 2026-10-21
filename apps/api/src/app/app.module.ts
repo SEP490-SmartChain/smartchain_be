@@ -53,6 +53,7 @@ import { InventoryDigestDeliveryController } from './inventory/inventory-digest-
 import { ReceiptNotificationController } from './inbound/receipt-notification.controller';
 import { WarehouseController } from './warehouse/warehouse.controller';
 import { AdminDivisionsController } from './warehouse/admin-divisions.controller';
+import { WarehouseVisualLayoutController } from './warehouse/warehouse-visual-layout.controller';
 import { WarehouseLayoutController } from './warehouse/warehouse-layout.controller';
 import { WebhookEndpointController } from './webhooks/webhook-endpoint.controller';
 
@@ -148,6 +149,7 @@ import { createLoggerParams } from './config/logger.config';
     WarehouseController,
     AdminDivisionsController,
     WarehouseLayoutController,
+    WarehouseVisualLayoutController,
     PasswordResetController,
     WebhookEndpointController,
     ProductsController,

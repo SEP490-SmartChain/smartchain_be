@@ -71,6 +71,7 @@ import { PlatformTenantsController } from './platform/platform-tenants.controlle
 import { RulesController } from './rules/rules.controller';
 import { UploadsController } from './uploads/uploads.controller';
 import { WarehouseController } from './warehouse/warehouse.controller';
+import { WarehouseVisualLayoutController } from './warehouse/warehouse-visual-layout.controller';
 import { WarehouseLayoutController } from './warehouse/warehouse-layout.controller';
 import { WebhookEndpointController } from './webhooks/webhook-endpoint.controller';
 
@@ -536,6 +537,10 @@ const AUDIT: readonly ControllerAudit[] = [
       downtime: ['ORCA_ADMIN', 'WAREHOUSE_MANAGER', 'OPS_DISPATCHER'],
       schedule: MANAGER,
     },
+  },
+  {
+    controller: WarehouseVisualLayoutController,
+    methods: { read: ['ORCA_ADMIN', 'WAREHOUSE_MANAGER'], save: MANAGER },
   },
   {
     controller: WarehouseLayoutController,
