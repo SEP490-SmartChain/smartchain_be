@@ -5,6 +5,8 @@ import {
 } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { DbModule } from '@orca/db';
+import { AllocationPolicyPort } from '@orca/shared';
+import { AllocationPolicyService } from './services/allocation-policy.service';
 
 import { RulesService } from './services/rules.service';
 import { RuleEngine } from './services/rule-engine.service';
@@ -27,13 +29,14 @@ import { RedisRuleSnapshotCache } from './adapters/redis-rule-snapshot-cache';
     RulesService,
     RuleEngine,
     DispatchRuleReader,
+    { provide: AllocationPolicyPort, useClass: AllocationPolicyService },
     {
       provide: RuleConfigurationRepository,
       useClass: PrismaRuleConfigurationRepository,
     },
     { provide: RuleSnapshotCache, useClass: RedisRuleSnapshotCache },
   ],
-  exports: [RulesService, RuleEngine, DispatchRuleReader],
+  exports: [RulesService, RuleEngine, DispatchRuleReader, AllocationPolicyPort],
 })
 export class RulesModule {
   static register(options: {

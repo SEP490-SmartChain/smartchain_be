@@ -1,4 +1,6 @@
 export * from './lib/orders.module';
+export { SellerWithdrawalService } from './lib/services/seller-withdrawal.service';
+export * from './lib/dto/withdrawal.dto';
 export * from './lib/services/orders.service';
 export * from './lib/orders-worker.module';
 export * from './lib/dto/ingest-order.dto';

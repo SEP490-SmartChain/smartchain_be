@@ -78,9 +78,31 @@ export class PrismaInventoryFacade extends InventoryFacade {
           select: {
             qty: true,
             parentOrderItemId: true,
-            fulfillmentOrder: { select: { status: true } },
+            fulfillmentOrder: {
+              select: {
+                status: true,
+                parentOrderId: true,
+              },
+            },
           },
         });
+        const [parent] = await client.$queryRaw<
+          { kind: string; requestedLotId: string | null }[]
+        >`SELECT * FROM public.orca_inventory_order_lot(${command.fulfillmentItemId}::uuid,${command.tenantId}::uuid,${command.warehouseId}::uuid)`;
+        if (
+          command.requestedLotId &&
+          (parent?.kind !== 'WITHDRAWAL' ||
+            parent.requestedLotId !== command.requestedLotId)
+        )
+          throw inventoryError(
+            'INVALID_ALLOCATION',
+            'Requested lot must match the persisted withdrawal order.',
+          );
+        if (parent?.kind === 'WITHDRAWAL' && !parent.requestedLotId)
+          throw inventoryError(
+            'INVALID_ALLOCATION',
+            'Withdrawal reservation must preserve the requested lot.',
+          );
         if (
           !item?.parentOrderItemId ||
           item.qty !== command.qty ||
@@ -157,6 +179,8 @@ export class PrismaInventoryFacade extends InventoryFacade {
         WHERE s.tenant_id=${command.tenantId}::uuid AND s.warehouse_id=${command.warehouseId}::uuid
           AND s.product_id=${command.productId}::uuid AND s.bin_id IN (${Prisma.join(bins.map((b) => Prisma.sql`${b.id}::uuid`))})
           AND s.position_kind='LOT_BIN' AND s.available_qty>0
+          AND (${parent?.kind === 'WITHDRAWAL' ? parent.requestedLotId : null}::uuid IS NULL OR s.lot_id=${parent?.kind === 'WITHDRAWAL' ? parent.requestedLotId : null}::uuid)
+          AND public.orca_stock_pickable(s.id,s.tenant_id,s.warehouse_id)
         ORDER BY CASE WHEN p.track_expiry THEN l.expires_on END ASC NULLS LAST,l.first_received_at,l.id,s.id
         FOR UPDATE OF s FOR SHARE OF l,p
       `);
@@ -316,6 +340,7 @@ export class PrismaInventoryFacade extends InventoryFacade {
         Prisma.sql`SELECT (p.is_active AND p.deleted_at IS NULL AND w.status='ACTIVE' AND w.deleted_at IS NULL
           AND b.is_active AND z.is_active AND z.zone_type='STORAGE' AND s.position_kind='LOT_BIN'
           AND s.stock_state='SELLABLE' AND l.status IN ('SELLABLE','NEAR_EXPIRY')
+          AND public.orca_stock_pickable(s.id,s.tenant_id,s.warehouse_id)
           AND (NOT p.track_expiry OR (l.expires_on IS NOT NULL
             AND l.expires_on>((${this.clock.now()}::timestamptz AT TIME ZONE w.time_zone)::date)
             AND l.expires_on>=(${this.clock.now()}::timestamptz AT TIME ZONE w.time_zone)::date+p.min_outbound_days))) AS eligible
@@ -1188,8 +1213,9 @@ export class PrismaInventoryFacade extends InventoryFacade {
         typeof row['lotId'] !== 'string' ||
         typeof row['binId'] !== 'string' ||
         typeof row['qty'] !== 'number' ||
-        typeof row['expiresAt'] !== 'string' ||
-        !Number.isFinite(Date.parse(row['expiresAt']))
+        (row['expiresAt'] !== null &&
+          (typeof row['expiresAt'] !== 'string' ||
+            !Number.isFinite(Date.parse(row['expiresAt']))))
       )
         throw inventoryError('INVALID_REPLAY', 'Stored hold is invalid.');
       return {
@@ -1199,7 +1225,10 @@ export class PrismaInventoryFacade extends InventoryFacade {
         lotId: row['lotId'],
         binId: row['binId'],
         qty: row['qty'],
-        expiresAt: new Date(row['expiresAt']),
+        expiresAt:
+          typeof row['expiresAt'] === 'string'
+            ? new Date(row['expiresAt'])
+            : null,
       };
     });
   };

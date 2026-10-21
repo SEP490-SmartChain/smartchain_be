@@ -14,6 +14,7 @@ import type {
 import type { OrderListQueryDto } from '../dto/order-list-query.dto';
 
 const ORDER_SELECT = {
+  kind: true,
   id: true,
   externalOrderCode: true,
   sourceChannel: true,
@@ -58,6 +59,7 @@ function summary(
     };
   }
   return {
+    kind: record.kind,
     id: record.id,
     externalOrderCode: record.externalOrderCode,
     sourceChannel: record.sourceChannel,
@@ -269,6 +271,23 @@ export class SellerOrdersService {
       const productNames = new Map(
         products.map((product) => [product.id, product]),
       );
+      const [reminder] = await tx.$queryRaw<
+        { reminder: boolean }[]
+      >`SELECT public.orca_order_backorder_reminder(${id}::uuid) AS reminder`;
+      const allocation = await tx.$queryRaw<
+        {
+          parcel_id: string;
+          reason: string | null;
+          rule_version: number | null;
+          lots: {
+            sku: string | null;
+            lotCode: string;
+            expiresOn: string | null;
+            binCode: string;
+            qty: number;
+          }[];
+        }[]
+      >`SELECT * FROM public.orca_order_allocation(${id}::uuid)`;
       const locations = includeMoney
         ? await tx.adminDivision.findMany({
             where: {
@@ -312,6 +331,7 @@ export class SellerOrdersService {
       return {
         ...summary(order, includeMoney),
         statusHistory: order.statusHistory,
+        backorderReminder: reminder?.reminder === true,
         ...(includeMoney
           ? {
               recipientName: order.recipientName,
@@ -336,9 +356,18 @@ export class SellerOrdersService {
           warehouseName: warehouseNames.get(child.warehouseId) ?? null,
           sequenceNo: child.sequenceNo,
           status: child.status,
+          allocation: {
+            reason:
+              allocation.find((a) => a.parcel_id === child.id)?.reason ?? null,
+            ruleVersion:
+              allocation.find((a) => a.parcel_id === child.id)?.rule_version ??
+              null,
+            lots: allocation.find((a) => a.parcel_id === child.id)?.lots ?? [],
+          },
           ...(includeMoney ? { codAmount: child.codAmount?.toString() } : {}),
           items: child.items.map((item) => ({
-            ...item,
+            productId: item.productId,
+            qty: item.qty,
             ...lineNames(item.productId),
           })),
           parcels: child.orcaPackingRecordFulfillmentOrderId,

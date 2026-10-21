@@ -6,6 +6,8 @@ import { TariffRepository } from './repositories/tariff.repository';
 import { RatingCache } from './adapters/rating-cache';
 
 import { RatingService } from './services/rating.service';
+import { AllocationCostPort } from '@orca/shared';
+import { AllocationCostService } from './services/allocation-cost.service';
 
 /**
  * RatingModule — public API của package `@orca/rating`.
@@ -16,7 +18,12 @@ import { RatingService } from './services/rating.service';
 @Module({
   imports: [DbModule, ConfigModule, CatalogModule],
   controllers: [],
-  providers: [RatingService, TariffRepository, RatingCache],
-  exports: [RatingService, TariffRepository],
+  providers: [
+    RatingService,
+    TariffRepository,
+    RatingCache,
+    { provide: AllocationCostPort, useClass: AllocationCostService },
+  ],
+  exports: [RatingService, TariffRepository, AllocationCostPort],
 })
 export class RatingModule {}

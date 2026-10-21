@@ -5,6 +5,7 @@ import { ConfigModule } from '@nestjs/config';
 import { DbModule } from '@orca/db';
 
 import { InventoryClock } from './adapters/inventory-clock';
+import { AllocationStockReader } from './services/allocation-stock-reader';
 import { InventoryFacade } from './domain/inventory-facade.types';
 import { PrismaInventoryFacade } from './services/prisma-inventory-facade';
 import { InventoryReservationRepository } from './repositories/inventory-reservation.repository';
@@ -46,6 +47,7 @@ import { LowStockScanService } from './services/low-stock-scan.service';
   imports: [DbModule, ConfigModule],
   controllers: [],
   providers: [
+    AllocationStockReader,
     SalesVelocityService,
     AllocationSuggestionService,
     LowStockScanService,
@@ -80,6 +82,7 @@ import { LowStockScanService } from './services/low-stock-scan.service';
     },
   ],
   exports: [
+    AllocationStockReader,
     SalesVelocityService,
     AllocationSuggestionService,
     LowStockScanService,

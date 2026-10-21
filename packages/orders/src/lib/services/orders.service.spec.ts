@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import type { OrderIntakeInput } from '../domain/order-intake.types';
 import { hashOrderPayload } from '../domain/order-payload-hash';
 import { BillingFacade } from '../ports/billing-facade';
+import type { Prisma } from '@prisma/client';
 import { OrdersService } from './orders.service';
 
 describe('OrdersService intake policy', () => {
@@ -21,11 +22,9 @@ describe('OrdersService intake policy', () => {
     items: [{ productId: 'sku', qty: 1, unitPrice: '0' }],
   };
   const orders = { accept: jest.fn(), findReplay: jest.fn() };
-  const billing = { canAcceptOrder: jest.fn() };
-  const service = new OrdersService(orders, billing);
+  const service = new OrdersService(orders);
   beforeEach(() => {
     jest.resetAllMocks();
-    billing.canAcceptOrder.mockResolvedValue(true);
     orders.accept.mockResolvedValue({ orderId: 'order', status: 'RECEIVED' });
   });
   it.each([undefined, '', 'has spaces', 'x'.repeat(129)])(
@@ -37,19 +36,26 @@ describe('OrdersService intake policy', () => {
       expect(orders.accept).not.toHaveBeenCalled();
     },
   );
-  it('blocks new acceptance when BillingFacade refuses the seller', async () => {
-    billing.canAcceptOrder.mockResolvedValue(false);
+  it('preserves a payment refusal from atomic repository admission', async () => {
+    orders.accept.mockRejectedValue({ code: 'ORDERS.PAYMENT_REQUIRED' });
     await expect(
       service.ingest(principal, 'erp-1', input),
     ).rejects.toMatchObject({ code: 'ORDERS.PAYMENT_REQUIRED' });
-    expect(billing.canAcceptOrder).toHaveBeenCalledWith(principal.tenantId);
-    expect(orders.accept).not.toHaveBeenCalled();
+    expect(orders.accept).toHaveBeenCalledWith(principal, 'erp-1', input);
   });
-  it('uses the explicit week-7 billing stub', async () => {
-    await expect(
-      new BillingFacade().canAcceptOrder(principal.tenantId),
-    ).resolves.toBe(true);
-  });
+  it.each([true, false, undefined])(
+    'uses the transaction billing verdict %s and fails closed on a missing row',
+    async (eligible) => {
+      const query = jest
+        .fn()
+        .mockResolvedValue(eligible === undefined ? [] : [{ eligible }]);
+      const tx = { $queryRaw: query } as unknown as Prisma.TransactionClient;
+      await expect(
+        new BillingFacade().canAcceptOrder(principal.tenantId, tx),
+      ).resolves.toBe(eligible === true);
+      expect(query.mock.calls[0]?.slice(1)).toContain(principal.tenantId);
+    },
+  );
   it('rejects excessive merchandise plus customer freight before persistence', async () => {
     await expect(
       service.ingest(principal, 'cod-limit', {
@@ -60,7 +66,6 @@ describe('OrdersService intake policy', () => {
       }),
     ).rejects.toMatchObject({ code: 'ORDERS.AMOUNT_OUT_OF_RANGE' });
     expect(orders.accept).not.toHaveBeenCalled();
-    expect(billing.canAcceptOrder).not.toHaveBeenCalled();
   });
   it('accepts prepaid merchandise with customer freight without adding it to merchandise', async () => {
     const prepaid = {

@@ -16,10 +16,14 @@ import {
   type OrderSellerPrincipal,
 } from '../domain/order-intake.types';
 import { OrderIntakeRepository } from './order-intake.repository';
+import { BillingFacade } from '../ports/billing-facade';
 
 @Injectable()
 export class PrismaOrderIntakeRepository extends OrderIntakeRepository {
-  constructor(private readonly db: PrismaService) {
+  constructor(
+    private readonly db: PrismaService,
+    private readonly billing: BillingFacade = new BillingFacade(),
+  ) {
     super();
   }
 
@@ -128,6 +132,13 @@ export class PrismaOrderIntakeRepository extends OrderIntakeRepository {
             'ORDERS.SELLER_NOT_ACTIVE',
             'AUTHORIZATION',
             'Activate seller service before submitting new orders.',
+          );
+        if (!(await this.billing.canAcceptOrder(client.tenantId, tx)))
+          throw orderIntakeError(
+            'ORDERS.PAYMENT_REQUIRED',
+            'BUSINESS_RULE',
+            'Settle overdue charges before submitting new orders.',
+            { paymentPath: '/billing' },
           );
         const products = await tx.product.findMany({
           where: {
