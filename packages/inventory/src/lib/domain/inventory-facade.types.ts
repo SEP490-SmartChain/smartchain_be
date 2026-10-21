@@ -24,6 +24,13 @@ export interface AdjustStockCommand extends InventoryOperation {
   readonly cycleCountLineId: string;
 }
 export interface ReserveFefoCommand extends InventoryOperation {
+  /** P4 worker only: renew the exact unassigned hold already released by TTL. */
+  readonly expiredReservationId?: string;
+  /** UC-79: must match the persisted WITHDRAWAL parent, never a caller-chosen override. */
+  readonly requestedLotId?: string;
+  /** UC-84 only: authorized Manager replaces the unpicked remainder of this hold. */
+  readonly replacementReservationId?: string;
+  readonly substitutionApprovalRef?: string;
   readonly fulfillmentOrderId: string;
   readonly fulfillmentItemId: string;
   readonly productId: string;
@@ -48,7 +55,7 @@ export interface ReservedLot extends StockEffect {
   readonly lotId: string;
   readonly binId: string;
   readonly qty: number;
-  readonly expiresAt: Date;
+  readonly expiresAt: Date | null;
 }
 
 /** A caller-owned transaction must already carry the same authenticated ORCA context.
