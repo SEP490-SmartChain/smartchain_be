@@ -2,12 +2,15 @@ import {
   Module,
   type DynamicModule,
   type ModuleMetadata,
+  type Type,
 } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { DbModule } from '@orca/db';
 import { InventoryModule } from '@orca/inventory';
 
 import { AllocationService } from './services/allocation.service';
+import { PickingService } from './services/picking.service';
+import { PickWaveRequestService } from './services/pick-wave-request.service';
 
 /**
  * AllocationModule — public API của package `@orca/allocation`.
@@ -18,10 +21,13 @@ import { AllocationService } from './services/allocation.service';
 @Module({
   imports: [DbModule, ConfigModule, InventoryModule],
   controllers: [],
-  providers: [],
-  exports: [],
+  providers: [PickingService, PickWaveRequestService],
+  exports: [PickingService, PickWaveRequestService],
 })
 export class AllocationModule {
+  static withEvidenceStorage(storageModule: Type<unknown>): DynamicModule {
+    return { module: AllocationModule, imports: [storageModule] };
+  }
   static register(
     imports: NonNullable<ModuleMetadata['imports']>,
   ): DynamicModule {

@@ -1,0 +1,215 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+} from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiPropertyOptional,
+  ApiProperty,
+  ApiTags,
+} from '@nestjs/swagger';
+import {
+  CurrentUser,
+  RequireOrcaAction,
+  RequireRoles,
+  WarehouseQueryScope,
+  orcaDatabaseContext,
+  type AuthPrincipal,
+} from '@orca/iam';
+import {
+  PickingService,
+  PickWaveRequestService,
+  PickWaveDto,
+  PickScanDto,
+} from '@orca/allocation';
+import {
+  ApiErrorEnvelope,
+  ApiOkEnvelope,
+  ApiAcceptedEnvelope,
+} from '../common/openapi/api-envelope.decorator';
+class PickResultDto {
+  @ApiPropertyOptional() requestId?: string;
+  @ApiPropertyOptional({ nullable: true }) errorCode?: string | null;
+  @ApiPropertyOptional() waveId?: string;
+  @ApiPropertyOptional() lineId?: string;
+  @ApiPropertyOptional() status?: string;
+  @ApiPropertyOptional() version?: number;
+  @ApiPropertyOptional() pickedQty?: number;
+  @ApiPropertyOptional() remainingQty?: number;
+  @ApiPropertyOptional() shortageId?: string;
+  @ApiPropertyOptional({ format: 'uuid' }) confirmationId?: string;
+  @ApiPropertyOptional({ format: 'uuid' }) spotCountId?: string;
+  @ApiPropertyOptional({ type: [String] }) replacementLineIds?: string[];
+}
+class PickRequestResultDto {
+  @ApiProperty({ format: 'uuid' }) requestId!: string;
+  @ApiProperty({ enum: ['PROCESSING', 'COMPLETED', 'FAILED'] }) status!: string;
+  @ApiProperty({ nullable: true, format: 'uuid' }) waveId!: string | null;
+  @ApiProperty({ nullable: true }) errorCode!: string | null;
+}
+class PickWaveViewDto {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty() waveCode!: string;
+  @ApiProperty({ format: 'date-time' }) cutoffAt!: string;
+  @ApiProperty({
+    enum: ['PLANNED', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED', 'EXCEPTION'],
+  })
+  status!: string;
+  @ApiProperty({ nullable: true, format: 'uuid' }) assignedToPlatformUserId!:
+    | string
+    | null;
+  @ApiProperty() version!: number;
+}
+class PickWaveListDto {
+  @ApiProperty({ type: [PickWaveViewDto] }) items!: PickWaveViewDto[];
+  @ApiProperty({ nullable: true, format: 'uuid' }) nextCursor!: string | null;
+}
+class PickLineViewDto {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty() version!: number;
+  @ApiProperty() sku!: string;
+  @ApiProperty() productName!: string;
+  @ApiProperty() binCode!: string;
+  @ApiProperty() lotCode!: string;
+  @ApiProperty() pickedQty!: number;
+  @ApiProperty() remainingQty!: number;
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: true,
+    nullable: true,
+    description:
+      'Open PICK_SHORT id, aggregateId and observed evidence; no blind expected quantity',
+  })
+  shortage!: Record<string, unknown> | null;
+}
+class PickDetailDto {
+  @ApiProperty({ nullable: true, format: 'uuid' }) nextCursor!: string | null;
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty() waveCode!: string;
+  @ApiProperty() status!: string;
+  @ApiProperty({ format: 'uuid', nullable: true }) assigneeId!: string | null;
+  @ApiProperty({ type: [PickLineViewDto] }) lines!: PickLineViewDto[];
+}
+@Controller('v1/warehouse-ops')
+@WarehouseQueryScope()
+@ApiTags('picking')
+@ApiBearerAuth()
+@ApiErrorEnvelope(403, 'Live assigned warehouse role is required')
+export class PickingController {
+  constructor(
+    private readonly picking: PickingService,
+    private readonly requests: PickWaveRequestService,
+  ) {}
+  @Get('waves')
+  @RequireRoles('WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF')
+  @RequireOrcaAction('execution.read')
+  @ApiOperation({ summary: 'UC-80/81: scoped pick waves; no monetary fields' })
+  @ApiOkEnvelope(PickWaveListDto)
+  list(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouseId: string,
+    @Query('cursor', new ParseUUIDPipe({ version: '4', optional: true }))
+    cursor?: string,
+  ) {
+    return this.picking.list(
+      orcaDatabaseContext(actor, 'execution.read', { warehouseId }),
+      cursor,
+    );
+  }
+  @Get('waves/:id')
+  @RequireRoles('WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF')
+  @RequireOrcaAction('execution.read')
+  @ApiOperation({
+    summary:
+      'UC-81/82: bin-ordered operational pick list for the assigned picker',
+  })
+  @ApiOkEnvelope(PickDetailDto)
+  lines(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouseId: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Query('cursor', new ParseUUIDPipe({ version: '4', optional: true }))
+    cursor?: string,
+  ) {
+    return this.picking.lines(
+      id,
+      orcaDatabaseContext(actor, 'execution.read', { warehouseId }),
+      cursor,
+    );
+  }
+  @Post('waves')
+  @HttpCode(202)
+  @RequireRoles('WAREHOUSE_MANAGER')
+  @RequireOrcaAction('execution.create')
+  @ApiOperation({
+    summary: 'UC-80/81: create and assign an idempotent warehouse/cut-off wave',
+  })
+  @ApiAcceptedEnvelope(
+    PickRequestResultDto,
+    'Durable q.pick.wave request; poll wave-requests/:id for completion',
+  )
+  create(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouseId: string,
+    @Body() input: PickWaveDto,
+  ) {
+    return this.requests.request(
+      input,
+      orcaDatabaseContext(actor, 'execution.create', { warehouseId }),
+    );
+  }
+  @Get('wave-requests/:id')
+  @RequireRoles('WAREHOUSE_MANAGER')
+  @RequireOrcaAction('execution.read')
+  @ApiOperation({
+    summary: 'Read the committed q.pick.wave processing reference',
+  })
+  @ApiOkEnvelope(PickRequestResultDto)
+  requestStatus(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouseId: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+  ) {
+    return this.requests.status(
+      id,
+      orcaDatabaseContext(actor, 'execution.read', { warehouseId }),
+    );
+  }
+  @Post('pick-lines/:id/confirm')
+  @HttpCode(200)
+  @RequireRoles('WAREHOUSE_STAFF')
+  @RequireOrcaAction('inventory.update')
+  @ApiOperation({
+    summary:
+      'UC-82: confirm exact bin/SKU/lot and consume once per clientScanId',
+  })
+  @ApiOkEnvelope(PickResultDto)
+  @ApiErrorEnvelope(
+    422,
+    'PICK.WRONG_BIN, PICK.WRONG_SKU, PICK.WRONG_LOT or PICK.OVER_PICK',
+  )
+  confirm(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouseId: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() input: PickScanDto,
+  ) {
+    return this.picking.confirm(
+      id,
+      input,
+      orcaDatabaseContext(actor, 'inventory.update', { warehouseId }),
+    );
+  }
+}

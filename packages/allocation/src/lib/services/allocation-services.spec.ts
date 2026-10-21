@@ -10,10 +10,37 @@ import {
 } from '@orca/shared';
 
 import { AllocationService } from './allocation.service';
+import { PickingService } from './picking.service';
+import { PickWaveRequestService } from './pick-wave-request.service';
 
 const tenantId = '00000000-0000-4000-8000-000000000001',
   warehouseId = '00000000-0000-4000-8000-000000000002',
   actor = '00000000-0000-4000-8000-000000000003';
+const context = (
+  action:
+    | 'execution.read'
+    | 'execution.create'
+    | 'execution.update'
+    | 'inventory.update',
+): OrcaRlsContext => ({
+  actorScope: 'PLATFORM',
+  platformUserId: actor,
+  warehouseId,
+  action,
+});
+const input = {
+  clientScanId: tenantId,
+  assigneeId: actor,
+  cutoffAt: '2026-10-20T02:00:00Z',
+};
+const scan = {
+  clientScanId: tenantId,
+  expectedVersion: 1,
+  binScan: 'BIN',
+  skuScan: 'SKU',
+  lotScan: 'LOT',
+  qty: 1,
+};
 const line = {
   id: 'line',
   tenantId,
@@ -174,6 +201,10 @@ function fixture() {
     signUpload: jest.fn(),
     signDownload: jest.fn(),
   };
+  const picking = new PickingService(
+    db as unknown as PrismaService,
+    inventory as unknown as InventoryFacade,
+  );
   const allocation = new AllocationService(
     db as unknown as PrismaService,
     inventory as unknown as InventoryFacade,
@@ -181,6 +212,10 @@ function fixture() {
     policy as AllocationPolicyPort,
     costs as AllocationCostPort,
     config,
+  );
+  const requests = new PickWaveRequestService(
+    db as unknown as PrismaService,
+    picking,
   );
   const order = {
     id: 'order',
@@ -224,7 +259,9 @@ function fixture() {
     policy,
     costs,
     config,
+    picking,
     allocation,
+    requests,
     orderData: order,
   };
 }
@@ -401,6 +438,278 @@ describe('allocation use-case branching and recovery', () => {
       'inventory.update',
       expect.any(Function),
       { tenantId, jobId: 'order' },
+    );
+  });
+});
+
+describe('picking use-case authorization, evidence and idempotency', () => {
+  it('denies a missing warehouse before any database work', async () => {
+    const f = fixture();
+    await expect(
+      f.picking.list({
+        actorScope: 'PLATFORM',
+        platformUserId: actor,
+        action: 'execution.read',
+      }),
+    ).rejects.toMatchObject({ code: 'PICK.FORBIDDEN' });
+    expect(f.db.withOrcaContext).not.toHaveBeenCalled();
+  });
+  it('denies revoked live assignments', async () => {
+    const f = fixture();
+    f.raw.mockResolvedValue([{ manager: true, staff: true, warehouse: false }]);
+    await expect(
+      f.picking.list(context('execution.read')),
+    ).rejects.toMatchObject({ code: 'PICK.FORBIDDEN' });
+  });
+  it('restricts Staff lists to the assigned actor and paginates', async () => {
+    const f = fixture();
+    f.raw.mockResolvedValue([{ manager: false, staff: true, warehouse: true }]);
+    f.pickWave.findMany.mockResolvedValue(
+      Array.from({ length: 51 }, (_, id) => ({ id: String(id) })),
+    );
+    const result = await f.picking.list(context('execution.read'), 'cursor');
+    expect(result.items).toHaveLength(50);
+    expect(result.nextCursor).toBe('49');
+    expect(f.pickWave.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ assignedToPlatformUserId: actor }),
+      }),
+    );
+  });
+  it('replays an identical committed scan without consuming again', async () => {
+    const f = fixture();
+    await f.picking.confirm('line', scan, context('inventory.update'));
+    const saved = f.pickOperation.create.mock.calls[0]?.[0].data;
+    f.pickOperation.findUnique.mockResolvedValue(saved);
+    const replay = await f.picking.confirm(
+      'line',
+      scan,
+      context('inventory.update'),
+    );
+    expect(replay).toMatchObject({
+      pickedQty: 1,
+      remainingQty: 1,
+      confirmationId: 'proof',
+    });
+    expect(f.inventory.consume).toHaveBeenCalledTimes(1);
+  });
+  it('rejects reused scan keys with changed intent', async () => {
+    const f = fixture();
+    f.pickOperation.findUnique.mockResolvedValue({
+      actorId: actor,
+      kind: 'SHORT',
+      requestHash: 'different',
+      result: {},
+    });
+    await expect(
+      f.picking.confirm('line', scan, context('inventory.update')),
+    ).rejects.toMatchObject({ code: 'PICK.IDEMPOTENCY_CONFLICT' });
+    expect(f.inventory.consume).not.toHaveBeenCalled();
+  });
+  it.each([
+    { expectedVersion: 2, code: 'PICK.STALE_VERSION' },
+    { binScan: 'wrong', code: 'PICK.WRONG_BIN' },
+    { qty: 3, code: 'PICK.OVER_PICK' },
+  ])(
+    'rejects an invalid scan without inventory effects: %j',
+    async ({ code, ...patch }) => {
+      const f = fixture();
+      await expect(
+        f.picking.confirm(
+          'line',
+          { ...scan, ...patch },
+          context('inventory.update'),
+        ),
+      ).rejects.toMatchObject({ code });
+      expect(f.inventory.consume).not.toHaveBeenCalled();
+    },
+  );
+  it('rejects lines assigned to another picker', async () => {
+    const f = fixture();
+    f.fulfillmentItemLot.findFirst.mockResolvedValue({
+      ...line,
+      orcaPickWave: { assignedToPlatformUserId: 'other' },
+    });
+    await expect(
+      f.picking.confirm('line', scan, context('inventory.update')),
+    ).rejects.toMatchObject({ code: 'PICK.NOT_ASSIGNED' });
+  });
+  it('rejects a future cutoff and empty eligible set', async () => {
+    const f = fixture();
+    await expect(
+      f.picking.createWave(
+        { ...input, cutoffAt: '2026-10-21T03:00:00Z' },
+        context('execution.create'),
+      ),
+    ).rejects.toMatchObject({ code: 'PICK.INVALID_CUTOFF' });
+    await expect(
+      f.picking.createWave(input, context('execution.create')),
+    ).rejects.toMatchObject({ code: 'PICK.NO_ELIGIBLE_LINES' });
+    expect(f.pickWave.create).not.toHaveBeenCalled();
+  });
+  it('continues past incomplete parcels and freezes assigned holds without TTL', async () => {
+    const f = fixture();
+    f.fulfillmentOrder.findMany
+      .mockResolvedValueOnce([
+        {
+          id: 'incomplete',
+          tenantId,
+          createdAt: new Date('2026-10-20T01:00:00Z'),
+        },
+      ])
+      .mockResolvedValueOnce([
+        { id: 'parcel', tenantId, createdAt: new Date('2026-10-20T01:30:00Z') },
+      ])
+      .mockResolvedValue([]);
+    f.inventoryReservation.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        {
+          id: 'hold',
+          qty: 2,
+          status: 'ACTIVE',
+          expiresAt: new Date('2026-10-20T03:30:00Z'),
+          fulfillmentItemLotId: 'line',
+          orcaFulfillmentItemLot: { fulfillmentItemId: 'item' },
+        },
+      ]);
+    const result = await f.picking.createWave(
+      input,
+      context('execution.create'),
+    );
+    expect(result).toMatchObject({ waveId: 'wave' });
+    expect(f.fulfillmentOrder.findMany).toHaveBeenCalledTimes(3);
+    expect(f.inventoryReservation.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'PICK_ASSIGNED',
+          expiresAt: null,
+        }),
+      }),
+    );
+  });
+});
+
+describe('durable wave request outcomes', () => {
+  it('requires Manager warehouse context before persisting a request', async () => {
+    const f = fixture();
+    await expect(
+      f.requests.request(input, {
+        actorScope: 'SYSTEM',
+        systemJob: 'test',
+        action: 'execution.create',
+      }),
+    ).rejects.toMatchObject({ code: 'PICK.FORBIDDEN' });
+    expect(f.db.withOrcaContext).not.toHaveBeenCalled();
+  });
+  it('returns processing evidence and reads status through scoped helpers', async () => {
+    const f = fixture();
+    f.raw.mockResolvedValue([
+      {
+        requestId: tenantId,
+        status: 'PROCESSING',
+        waveId: null,
+        errorCode: null,
+      },
+    ]);
+    expect(
+      await f.requests.request(input, context('execution.create')),
+    ).toMatchObject({ status: 'PROCESSING' });
+    expect(
+      await f.requests.status(tenantId, context('execution.read')),
+    ).toMatchObject({ requestId: tenantId });
+  });
+  it.each([
+    ['22023', 'PICK.INVALID_CUTOFF'],
+    ['23505', 'PICK.IDEMPOTENCY_CONFLICT'],
+    ['42501', 'PICK.FORBIDDEN'],
+  ])('maps SQL state %s without exposing SQL', async (code, expected) => {
+    const f = fixture();
+    f.raw.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('synthetic', {
+        code: 'P2010',
+        clientVersion: 'test',
+        meta: { code },
+      }),
+    );
+    await expect(
+      f.requests.request(input, context('execution.create')),
+    ).rejects.toMatchObject({ code: expected });
+  });
+  it('rejects an invisible request and missing status', async () => {
+    const f = fixture();
+    f.raw.mockResolvedValue([]);
+    await expect(
+      f.requests.request(input, context('execution.create')),
+    ).rejects.toMatchObject({ code: 'PICK.FORBIDDEN' });
+    await expect(
+      f.requests.status(tenantId, context('execution.read')),
+    ).rejects.toMatchObject({ code: 'PICK.NOT_FOUND' });
+  });
+  it('processes a committed request and records the resulting wave', async () => {
+    const f = fixture();
+    f.raw.mockResolvedValue([
+      {
+        id: tenantId,
+        warehouseId,
+        actorId: actor,
+        assigneeId: actor,
+        cutoffAt: new Date(input.cutoffAt),
+      },
+    ]);
+    jest.spyOn(f.picking, 'createWave').mockResolvedValue({ waveId: 'wave' });
+    await f.requests.process(tenantId);
+    expect(f.picking.createWave).toHaveBeenCalledWith(
+      { ...input, cutoffAt: new Date(input.cutoffAt).toISOString() },
+      expect.objectContaining({ platformUserId: actor }),
+      expect.anything(),
+    );
+    expect(
+      f.execute.mock.calls.some(([sql]) =>
+        String(sql).includes('orca_pick_wave_finish'),
+      ),
+    ).toBe(true);
+  });
+  it('leaves a revoked or already finished request without creating work', async () => {
+    const f = fixture();
+    f.raw.mockResolvedValue([]);
+    const spy = jest.spyOn(f.picking, 'createWave');
+    await f.requests.process(tenantId);
+    expect(spy).not.toHaveBeenCalled();
+  });
+  it('persists terminal business failure and propagates it to the queue', async () => {
+    const f = fixture();
+    f.raw.mockResolvedValue([
+      {
+        id: tenantId,
+        warehouseId,
+        actorId: actor,
+        assigneeId: actor,
+        cutoffAt: new Date(input.cutoffAt),
+      },
+    ]);
+    jest.spyOn(f.picking, 'createWave').mockRejectedValue(
+      new ApplicationError({
+        category: 'CONFLICT',
+        code: 'PICK.NO_ELIGIBLE_LINES',
+        message: 'empty',
+      }),
+    );
+    await expect(f.requests.process(tenantId)).rejects.toMatchObject({
+      code: 'PICK.NO_ELIGIBLE_LINES',
+    });
+    expect(f.db.withSystemJobContext).toHaveBeenCalledTimes(2);
+  });
+  it('discovers pending requests and records exhausted queue failure in the exact request scope', async () => {
+    const f = fixture();
+    f.raw.mockResolvedValue([{ id: tenantId }]);
+    expect(await f.requests.pending()).toEqual([{ id: tenantId }]);
+    await f.requests.fail(tenantId);
+    expect(f.db.withSystemJobContext).toHaveBeenLastCalledWith(
+      'pick_wave',
+      'execution.create',
+      expect.any(Function),
+      { jobId: tenantId },
     );
   });
 });
