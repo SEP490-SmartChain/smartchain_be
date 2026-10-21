@@ -4,7 +4,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { AiInferenceLogStore, type AiInferenceLogRecord } from '@orca/db';
-import { ApplicationError } from '@orca/shared';
+import { ApplicationError, PackagingAi } from '@orca/shared';
 
 import { AiDailyQuota } from './ai-daily-quota';
 import { aiEnabled, aiModel } from './ai-gateway.config';
@@ -26,15 +26,21 @@ const UUID =
  * business write API. Receiving authorization/acceptance belongs to SS-1095.
  */
 @Injectable()
-export class AiGatewayService {
+export class AiGatewayService extends PackagingAi {
   constructor(
     private readonly config: ConfigService,
     private readonly quota: AiDailyQuota,
     private readonly logs: AiInferenceLogStore,
     private readonly provider: ClaudePackagingProvider,
-  ) {}
+  ) {
+    super();
+  }
 
-  async readPackaging(
+  override isEnabled(): boolean {
+    return aiEnabled(this.config);
+  }
+
+  override async readPackaging(
     input: AuthorizedPackagingImage,
   ): Promise<AiPackagingResult> {
     if (!aiEnabled(this.config))

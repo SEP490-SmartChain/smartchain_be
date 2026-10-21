@@ -14,11 +14,10 @@ describe('QC image evidence with disposable MinIO', () => {
   const endpoint = process.env['EVIDENCE_TEST_ENDPOINT'];
   if (
     process.env['ORCA_DISPOSABLE_STORAGE'] !== '1' ||
-    endpoint !== 'http://127.0.0.1:59100'
+    !endpoint ||
+    !/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(endpoint)
   ) {
-    throw new Error(
-      'Use only the dedicated loopback MinIO fixture on port 59100.',
-    );
+    throw new Error('Use only a dedicated disposable loopback MinIO fixture.');
   }
   const client = new S3Client({
     endpoint,
@@ -88,6 +87,22 @@ describe('QC image evidence with disposable MinIO', () => {
     expect(
       (await fetch(`${endpoint}/${bucket}/${input.objectKey}`)).status,
     ).toBe(403);
+  });
+  it('reads only checksum-verified private bounded images for AI', async () => {
+    const input = object();
+    expect((await put(input, png)).status).toBe(200);
+    expect(
+      Buffer.from(await storage.readVerifiedImage(input, 4 * 1024 * 1024)),
+    ).toEqual(png);
+    await expect(
+      storage.readVerifiedImage(
+        { ...input, sha256: '0'.repeat(64) },
+        4 * 1024 * 1024,
+      ),
+    ).rejects.toMatchObject({ code: 'UPLOAD.EVIDENCE_INVALID' });
+    await expect(storage.readVerifiedImage(input, 12)).rejects.toMatchObject({
+      code: 'UPLOAD.EVIDENCE_INVALID',
+    });
   });
   it('stores checksum-bound receipt video above the photo limit and rejects changed bytes', async () => {
     const bytes = Buffer.alloc(6 * 1024 * 1024);

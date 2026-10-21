@@ -326,6 +326,8 @@
     "putawayConflict": "Task cất hàng, mã quét hoặc hàng thực tế đã thay đổi. Tải lại; giữ nguyên thao tác nếu chưa rõ kết quả.",
     "asnServiceNotActive": "Dịch vụ chưa hoạt động. Hoàn tất hợp đồng và xác minh đủ phí ban đầu, tiền cọc trước khi tạo hoặc gửi ASN mới.",
     "cartonsInvalid": "Nhập số thùng thực nhận là số nguyên và ghi rõ lý do xác nhận.",
-    "cartonsConflict": "Tải lại phiếu nhận hàng đã duyệt. Nếu chưa rõ kết quả, hãy thử lại xác nhận ban đầu."
+    "cartonsConflict": "Tải lại phiếu nhận hàng đã duyệt. Nếu chưa rõ kết quả, hãy thử lại xác nhận ban đầu.",
+    "packagingInvalid": "Dùng ảnh bao bì đã xác minh và đối chiếu các trường với bao bì thực tế.",
+    "packagingConflict": "Phiếu nhận hoặc gợi ý đã thay đổi. Tải lại và kiểm tra dữ liệu đã lưu trước khi tiếp tục."
   }
 }

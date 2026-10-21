@@ -44,6 +44,7 @@ import { ReceiptSessionEvidenceController } from './inbound/receipt-session-evid
 import { ReceiptEvidenceController } from './inbound/receipt-evidence.controller';
 import { ReceiptInspectionController } from './inbound/receipt-inspection.controller';
 import { ReceiptReviewController } from './inbound/receipt-review.controller';
+import { ReceiptPackagingAiController } from './inbound/receipt-packaging-ai.controller';
 import { ReceiptCartonController } from './inbound/receipt-carton.controller';
 import { ReceiptStockController } from './inbound/receipt-stock.controller';
 import { WarehouseAsnsController } from './inbound/warehouse-asns.controller';
@@ -131,6 +132,10 @@ interface ControllerAudit {
 // Handler/service restrictions (UC-46/47, self-profile, upload purpose) are
 // additionally exercised by their HTTP suites; this suite never invokes handlers.
 const AUDIT: readonly ControllerAudit[] = [
+  {
+    controller: ReceiptPackagingAiController,
+    methods: { availability: STAFF, request: STAFF, get: STAFF, accept: STAFF },
+  },
   {
     controller: InvoicesController,
     methods: {
