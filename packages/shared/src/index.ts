@@ -10,3 +10,4 @@ export * from './lib/ports/shipment-label-storage';
 export * from './lib/constants/redis.constants';
 
 export * from './lib/ports/routing-target-directory';
+export * from './lib/ports/packaging-ai';

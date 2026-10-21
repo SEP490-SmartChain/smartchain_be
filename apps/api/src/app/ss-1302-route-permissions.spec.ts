@@ -30,6 +30,8 @@ import { SepayUnmatchedController } from './billing/sepay-unmatched.controller';
 import { CarrierSettlementController } from './reconciliation/carrier-settlement.controller';
 import { SignNowWebhookController } from './billing/signnow-webhook.controller';
 import { CarrierWebhookController } from './tracking/carrier-webhook.controller';
+import { ServiceTariffsController } from './billing/service-tariffs.controller';
+import { InvoicesController } from './billing/invoices.controller';
 import { ProductsController } from './catalog/products.controller';
 import { ProductSyncController } from './catalog/product-sync.controller';
 import { HealthController } from './health.controller';
@@ -46,6 +48,8 @@ import { ReceiptSessionEvidenceController } from './inbound/receipt-session-evid
 import { ReceiptEvidenceController } from './inbound/receipt-evidence.controller';
 import { ReceiptInspectionController } from './inbound/receipt-inspection.controller';
 import { ReceiptReviewController } from './inbound/receipt-review.controller';
+import { ReceiptPackagingAiController } from './inbound/receipt-packaging-ai.controller';
+import { ReceiptCartonController } from './inbound/receipt-carton.controller';
 import { ReceiptStockController } from './inbound/receipt-stock.controller';
 import { WarehouseAsnsController } from './inbound/warehouse-asns.controller';
 import { InventoryDigestDeliveryController } from './inventory/inventory-digest-delivery.controller';
@@ -71,6 +75,7 @@ import { PlatformTenantsController } from './platform/platform-tenants.controlle
 import { RulesController } from './rules/rules.controller';
 import { UploadsController } from './uploads/uploads.controller';
 import { WarehouseController } from './warehouse/warehouse.controller';
+import { WarehouseVisualLayoutController } from './warehouse/warehouse-visual-layout.controller';
 import { WarehouseLayoutController } from './warehouse/warehouse-layout.controller';
 import { WebhookEndpointController } from './webhooks/webhook-endpoint.controller';
 
@@ -133,6 +138,21 @@ interface ControllerAudit {
 // additionally exercised by their HTTP suites; this suite never invokes handlers.
 const AUDIT: readonly ControllerAudit[] = [
   {
+    controller: ReceiptPackagingAiController,
+    methods: { availability: STAFF, request: STAFF, get: STAFF, accept: STAFF },
+  },
+  {
+    controller: InvoicesController,
+    methods: {
+      list: FINANCIAL,
+      detail: FINANCIAL,
+      lines: FINANCIAL,
+      pdf: FINANCIAL,
+      payment: OWNER,
+      close: ['ORCA_ACCOUNTANT'],
+    },
+  },
+  {
     controller: CommercialController,
     methods: {
       serviceStatus: CONTRACT_WRITERS,
@@ -192,6 +212,16 @@ const AUDIT: readonly ControllerAudit[] = [
     methods: { list: ['ORCA_ACCOUNTANT'], match: ['ORCA_ACCOUNTANT'] },
   },
   { controller: CarrierWebhookController, methods: { receive: 'public' } },
+  {
+    controller: ServiceTariffsController,
+    methods: {
+      list: TARIFF_STAFF,
+      create: TARIFF_STAFF,
+      update: TARIFF_STAFF,
+      publish: TARIFF_STAFF,
+      close: TARIFF_STAFF,
+    },
+  },
   {
     controller: AuthController,
     methods: {
@@ -273,6 +303,7 @@ const AUDIT: readonly ControllerAudit[] = [
     controller: AsnController,
     methods: {
       skuOptions: SELLERS,
+      allocationSuggestion: SELLERS,
       list: SELLERS,
       create: SELLERS,
       get: SELLERS,
@@ -323,6 +354,10 @@ const AUDIT: readonly ControllerAudit[] = [
     methods: { get: RECEIVERS, decide: MANAGER },
   },
   {
+    controller: ReceiptCartonController,
+    methods: { get: RECEIVERS, confirm: MANAGER },
+  },
+  {
     controller: ReceiptStockController,
     methods: { get: RECEIVERS, post: STAFF },
   },
@@ -369,7 +404,7 @@ const AUDIT: readonly ControllerAudit[] = [
   },
   {
     controller: InventoryStocksController,
-    methods: { list: SELLERS, summary: SELLERS },
+    methods: { list: SELLERS, summary: SELLERS, runningLow: SELLERS },
   },
   {
     controller: InventoryExpiryController,
@@ -440,6 +475,7 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: PlatformTariffsController,
     methods: {
+      zoneCodes: TARIFF_STAFF,
       services: TARIFF_STAFF,
       listPurchase: TARIFF_STAFF,
       createPurchase: TARIFF_STAFF,
@@ -522,6 +558,10 @@ const AUDIT: readonly ControllerAudit[] = [
       downtime: ['ORCA_ADMIN', 'WAREHOUSE_MANAGER', 'OPS_DISPATCHER'],
       schedule: MANAGER,
     },
+  },
+  {
+    controller: WarehouseVisualLayoutController,
+    methods: { read: ['ORCA_ADMIN', 'WAREHOUSE_MANAGER'], save: MANAGER },
   },
   {
     controller: WarehouseLayoutController,

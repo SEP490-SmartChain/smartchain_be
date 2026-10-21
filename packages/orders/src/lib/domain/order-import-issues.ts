@@ -50,6 +50,7 @@ export function fieldIssue(field: string): OrderImportIssue {
         : [
               'unitPrice',
               'codAmount',
+              'collectionAmount',
               'declaredValue',
               'customerShippingFee',
             ].includes(field)

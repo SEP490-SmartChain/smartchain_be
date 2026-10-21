@@ -39,7 +39,7 @@ describe('Platform tariff HTTP contract', () => {
     read: jest.fn(),
   };
   const rating = { preview: jest.fn() };
-  const catalogue = { services: jest.fn() };
+  const catalogue = { services: jest.fn(), zoneCodes: jest.fn() };
   const policy = {
     version: 1,
     divisor: 5000,
@@ -146,6 +146,41 @@ describe('Platform tariff HTTP contract', () => {
       actorScope: 'PLATFORM',
       action: 'carrier_purchase.read',
     });
+  });
+  it.each(['ORCA_ADMIN', 'ORCA_ACCOUNTANT'])(
+    'returns only configured zone codes for tariff selection to %s',
+    async (role) => {
+      iam.authenticate.mockResolvedValue({ ...actor, roles: [role] });
+      catalogue.zoneCodes.mockResolvedValue(['INTRA_PROVINCE']);
+      const response = await request(`carriers/${input.carrierId}/zone-codes`);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ data: ['INTRA_PROVINCE'] });
+      expect(catalogue.zoneCodes).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'carrier.read',
+          actorScope: 'PLATFORM',
+        }),
+        input.carrierId,
+      );
+      expect(tariffs.writePurchase).not.toHaveBeenCalled();
+    },
+  );
+  it.each([
+    'SELLER_OWNER',
+    'SELLER_STAFF',
+    'WAREHOUSE_STAFF',
+    'WAREHOUSE_MANAGER',
+    'OPS_DISPATCHER',
+  ])('denies tariff zone metadata to %s', async (role) => {
+    iam.authenticate.mockResolvedValue({ ...actor, roles: [role] });
+    expect(
+      (await request(`carriers/${input.carrierId}/zone-codes`)).status,
+    ).toBe(403);
+    expect(catalogue.zoneCodes).not.toHaveBeenCalled();
+  });
+  it('rejects malformed carrier identity before reading zones', async () => {
+    expect((await request('carriers/invalid/zone-codes')).status).toBe(400);
+    expect(catalogue.zoneCodes).not.toHaveBeenCalled();
   });
   it('rejects client tenant impersonation and invalid nested policy before writing', async () => {
     expect(

@@ -1,5 +1,18 @@
 # @orca/db
 
+SS-1094 adds the strict `ai_inference_logs` Mongo schema and lazy append-only
+store. No PostgreSQL migration. See [optional AI gateway](../../docs/SS-1094-AI-GATEWAY.md)
+and run `node scripts/run-ai-gateway-tests.mjs` for disposable Mongo/Redis checks.
+
+SS-1073 adds immutable physical carton confirmations and a source-bound worker
+outbox gate. Run `node scripts/run-receipt-carton-tests.mjs` for disposable
+receipt/billing/RLS regression; see [physical carton contract](../../docs/SS-1073-RECEIVING-BILLING.md).
+
+SS-999 adds `service_usage_meters` with seller/period/fee uniqueness and a scoped
+billing worker policy. The additive migration also protects source intents and
+service tariff windows. Run `node scripts/run-service-billing-tests.mjs` for
+isolated migration/RLS/concurrency tests; see [billing contract](../../docs/SS-999-SERVICE-BILLING.md).
+
 Nx tags: `type:infra`, `scope:db`
 
 Toàn bộ hạ tầng lưu trữ. PostgreSQL: Prisma client, schema, migration, Row-Level Security, transaction helper, transactional outbox. MongoDB: Mongoose connection và collection cho audit trail và log JSON của mọi lời gọi 3PL. Không chứa quyết định nghiệp vụ.

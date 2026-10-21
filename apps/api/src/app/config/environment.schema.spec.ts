@@ -1,6 +1,47 @@
 import { environmentSchema } from './environment.schema';
 
 describe('environmentSchema', () => {
+  it('keeps optional AI off by default and requires explicit key/model when enabled', () => {
+    const defaults = environmentSchema.validate({});
+    expect(defaults.error).toBeUndefined();
+    expect(defaults.value).toMatchObject({
+      AI_ENABLED: false,
+      AI_DAILY_REQUEST_LIMIT: 100,
+      AI_TIMEOUT_MS: 10000,
+    });
+    const missing = environmentSchema.validate(
+      { AI_ENABLED: 'true' },
+      { abortEarly: false },
+    );
+    expect(missing.error?.details.map((item) => item.path[0])).toEqual(
+      expect.arrayContaining(['ANTHROPIC_API_KEY', 'AI_MODEL']),
+    );
+    const valid = environmentSchema.validate({
+      AI_ENABLED: 'true',
+      ANTHROPIC_API_KEY: 'synthetic-test-key',
+      AI_MODEL: 'claude-test-pinned',
+      AI_DAILY_REQUEST_LIMIT: '50',
+    });
+    expect(valid.error).toBeUndefined();
+    expect(valid.value).toMatchObject({
+      AI_ENABLED: true,
+      AI_DAILY_REQUEST_LIMIT: 50,
+    });
+  });
+
+  it.each([
+    { AI_DAILY_REQUEST_LIMIT: 0 },
+    { AI_DAILY_REQUEST_LIMIT: 10001 },
+    { AI_TIMEOUT_MS: 999 },
+    { AI_TIMEOUT_MS: 30001 },
+    {
+      AI_ENABLED: 'true',
+      ANTHROPIC_API_KEY: 'synthetic-test-key',
+      AI_MODEL: 'http://foreign.example',
+    },
+  ])('rejects unsafe AI configuration %j', (value) => {
+    expect(environmentSchema.validate(value).error).toBeDefined();
+  });
   it('requires encryption key and key version in production', () => {
     const { error } = environmentSchema.validate(
       { NODE_ENV: 'production' },

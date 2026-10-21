@@ -9,3 +9,8 @@ Composition root bất đồng bộ. Tiêu thụ job BullMQ và chạy allocatio
 receipts; it creates OPEN tasks and bin occupancy, never stock or SELLABLE units.
 Its recovery scheduler, scoped worker privileges and deployment migration are
 documented in [PUTAWAY-PLANNING.md](../../packages/inventory/PUTAWAY-PLANNING.md).
+
+`ReceiptBillingWorkerModule` converts immutable physical carton confirmations into
+durable service-billing intents. Its narrowly scoped `receipt_billing` job cannot
+post stock or finance; the existing BillingWorkerModule prices them. See
+[SS-1073](../../docs/SS-1073-RECEIVING-BILLING.md) for retries and rollout.

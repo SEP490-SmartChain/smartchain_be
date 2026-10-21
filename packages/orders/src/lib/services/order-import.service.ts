@@ -20,6 +20,7 @@ import {
   type OrderImportIssue,
 } from '../domain/order-import-issues';
 import { readOrderWorkbook } from '../domain/order-workbook';
+import { simpleOrderTemplate } from '../domain/simple-order-workbook';
 import {
   friendlyOrderTemplate,
   sellerSheetTemplate,
@@ -93,15 +94,24 @@ export class OrderImportService {
   async template(
     context: OrderSellerPrincipal,
     sheet = false,
+    detailed = false,
   ): Promise<{ fileName: string; contentBase64: string }> {
     const [products, locations] = await Promise.all([
       this.catalog.orderTemplateProducts(context),
       this.directory.list(context),
     ]);
-    return (sheet ? sellerSheetTemplate : friendlyOrderTemplate)({
-      products,
-      locations,
-    });
+    if (detailed)
+      return (sheet ? sellerSheetTemplate : friendlyOrderTemplate)({
+        products,
+        locations,
+      });
+    return simpleOrderTemplate(
+      {
+        products,
+        locations,
+      },
+      sheet,
+    );
   }
 
   locations(context: OrderSellerPrincipal) {

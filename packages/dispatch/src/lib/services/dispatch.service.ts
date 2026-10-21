@@ -414,6 +414,7 @@ export class DispatchService {
           codVnd,
           declaredValueVnd,
           content: 'ORCA parcel',
+          ...(order.deliveryNote ? { deliveryNote: order.deliveryNote } : {}),
           serviceCode: candidate.serviceCode,
           sender,
           recipient: await this.party(

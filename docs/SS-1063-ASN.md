@@ -52,7 +52,8 @@ claim notification delivery or expose arbitrary worker execution.
 ## Dependencies and acceptance limits
 
 - UC-36 replenishment suggestions depend on P1 SS-1004. That integration remains
-  pending until its public API is merged; this change does not implement forecasting.
+  pending in the original SS-1063 scope. SS-1004 now provides the read-only API
+  and seller draft suggestion panel; see `packages/inventory/README.md`.
 - Arrival/receiving/QC are P2 SS-1070; putaway is SS-1076. This change reads their
   persisted results but does not claim those workflows are complete.
 - Fanout/notification delivery needs the P5 event contract and consumer. No delivery

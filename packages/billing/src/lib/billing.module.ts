@@ -20,10 +20,18 @@ import { SigningReconciliationService } from './services/signing-reconciliation.
 import { SignNowWebhookService } from './services/signnow-webhook.service';
 import { SepayWebhookService } from './services/sepay-webhook.service';
 import { SepayReconciliationService } from './services/sepay-reconciliation.service';
+import { ServiceTariffService } from './services/service-tariff.service';
+import { BillingClock } from './services/billing-clock';
+import { InvoiceQueryService } from './services/invoice-query.service';
+import { MonthlyInvoiceService } from './services/monthly-invoice.service';
 
 @Module({
   imports: [ConfigModule, DbModule, IamModule, UploadModule],
   providers: [
+    BillingClock,
+    InvoiceQueryService,
+    MonthlyInvoiceService,
+    ServiceTariffService,
     SignNowHttpClient,
     SignNowAdapter,
     { provide: SignNowPort, useExisting: SignNowAdapter },
@@ -41,6 +49,9 @@ import { SepayReconciliationService } from './services/sepay-reconciliation.serv
     SigningReconciliationService,
   ],
   exports: [
+    InvoiceQueryService,
+    MonthlyInvoiceService,
+    ServiceTariffService,
     PlanCatalogService,
     SellerContractService,
     OnboardingInvoiceService,

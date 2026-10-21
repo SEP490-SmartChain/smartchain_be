@@ -24,6 +24,7 @@ const ORDER_SELECT = {
   version: true,
 } as const satisfies Prisma.OrderSelect;
 const MONEY_SELECT = {
+  collectionMode: true,
   discountAmount: true,
   goodsPaidAmount: true,
   shippingChargeAmount: true,
@@ -68,6 +69,9 @@ function summary(
     ...(includeMoney
       ? {
           codAmount: record.codAmount.toString(),
+          ...(record.collectionMode === 'DIRECT'
+            ? { collectionMode: 'DIRECT' as const }
+            : {}),
           totalAmount: record.totalAmount.toString(),
           declaredValue: record.declaredValue.toString(),
           customerShippingFee: record.customerShippingFee.toString(),
@@ -169,6 +173,7 @@ export class SellerOrdersService {
                 recipientAddress: true,
                 toProvinceCode: true,
                 toWardCode: true,
+                deliveryNote: true,
               }
             : {}),
           items: {
@@ -312,6 +317,7 @@ export class SellerOrdersService {
               recipientName: order.recipientName,
               recipientPhone: order.recipientPhone,
               recipientAddress: order.recipientAddress,
+              deliveryNote: order.deliveryNote,
               toProvinceCode: order.toProvinceCode,
               toWardCode: order.toWardCode,
               provinceName: locationNames.get(order.toProvinceCode) ?? null,

@@ -81,7 +81,23 @@
     "SIGNNOW_UNAVAILABLE": "signNow is temporarily unavailable. Retry verification.",
     "SIGNNOW_ACCESS_DENIED": "Check signNow API access.",
     "SIGNNOW_REQUEST_REJECTED": "Check the signing request and template configuration.",
-    "CUSTOM_INQUIRY_PENDING": "A custom-plan inquiry is already awaiting ORCA review. Check your submitted requests."
+    "CUSTOM_INQUIRY_PENDING": "A custom-plan inquiry is already awaiting ORCA review. Check your submitted requests.",
+    "BILLING_WORKER_REQUIRED": "The dedicated scoped billing worker is required.",
+    "BILLING_CONTRACT_AMBIGUOUS": "Reconcile overlapping contracts before capturing storage.",
+    "BILLING_CAPTURE_LIMIT": "Storage capture exceeds the reviewed batch limit.",
+    "BILLING_QUANTITY_RANGE": "Reconcile stock quantity before capturing storage.",
+    "BILLING_PLAN_MISSING": "The agreed plan version is unavailable.",
+    "BILLING_PERIOD_OPEN": "Only a completed business month can be closed.",
+    "BILLING_ACCOUNTANT_REQUIRED": "Only the Accountant may close a seller statement.",
+    "BILLING_SOURCES_PENDING": "Complete or reconcile pending billing sources before closing.",
+    "BILLING_SOURCE_CONTRACT": "Reconcile the original contract for this financial source.",
+    "BILLING_STATEMENT_LIMIT": "Split/reconcile this statement before retrying.",
+    "INVOICE_SCOPE_DENIED": "Financial invoice permission is required.",
+    "INVOICE_OWNER_REQUIRED": "Only the Seller Owner may request payment instructions.",
+    "INVOICE_NOT_PAYABLE": "This invoice has no outstanding payable obligation.",
+    "INVOICE_PDF_NOT_ISSUED": "Only issued documents can be exported.",
+    "INVOICE_EXPORT_LIMIT": "This invoice exceeds the reviewed export size.",
+    "BILLING_PLAN_CHANGE_PENDING": "Apply the scheduled plan change before issuing this period."
   },
   "rules": {
     "invalidSnapshot": "The rule snapshot is invalid. Review its conditions and action before evaluation.",
@@ -111,7 +127,8 @@
     "SELLER_NOT_ACTIVE": "Activate your seller service before submitting orders.",
     "PAYMENT_REQUIRED": "Payment is required before accepting new orders.",
     "INVALID_ADDRESS": "Choose the correct province and a ward within it.",
-    "INVALID_PAYMENT_BREAKDOWN": "Check amounts: discount cannot exceed merchandise; payments cannot exceed net merchandise or shipping; totals must stay within the supported range."
+    "INVALID_PAYMENT_BREAKDOWN": "Check amounts: discount cannot exceed merchandise; payments cannot exceed net merchandise or shipping; totals must stay within the supported range.",
+    "INVALID_DECLARED_VALUE": "Set a positive whole-VND declared SKU value before submitting the order."
   },
   "common": {
     "payloadTooLarge": "The request body exceeds the allowed size.",
@@ -307,6 +324,10 @@
     "stockCapacityExceeded": "The selected bin has insufficient weight or volume capacity. Choose another bin or refresh its capacity.",
     "relocationConflict": "Relocation data or physical stock changed. Reload; preserve the same operation if its result is uncertain.",
     "putawayConflict": "The putaway task, scans or physical goods changed. Reload; preserve an uncertain operation.",
-    "asnServiceNotActive": "Service is not active. Complete the contract and verified initial fee and deposit before creating or submitting new ASNs."
+    "asnServiceNotActive": "Service is not active. Complete the contract and verified initial fee and deposit before creating or submitting new ASNs.",
+    "cartonsInvalid": "Enter the actual whole carton count and a reason.",
+    "cartonsConflict": "Reload the approved receipt. If the result was uncertain, retry the original confirmation.",
+    "packagingInvalid": "Use a verified packaging image and confirm the fields against the package.",
+    "packagingConflict": "The receipt or suggestion changed. Reload and check the saved evidence before continuing."
   }
 }

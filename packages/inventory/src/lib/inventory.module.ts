@@ -1,5 +1,7 @@
 import { Module, type DynamicModule, type Type } from '@nestjs/common';
 
+import { ConfigModule } from '@nestjs/config';
+
 import { DbModule } from '@orca/db';
 
 import { InventoryClock } from './adapters/inventory-clock';
@@ -30,6 +32,11 @@ import { InventoryExpiryService } from './services/inventory-expiry.service';
 import { InventoryNotificationSettingsService } from './services/inventory-notification-settings.service';
 import { InventoryDigestDeliveryService } from './services/inventory-digest-delivery.service';
 import { ReceiptNotificationService } from './services/receipt-notification.service';
+import { SalesVelocityService } from './services/sales-velocity.service';
+import { AllocationSuggestionService } from './services/allocation-suggestion.service';
+import { LowStockScanService } from './services/low-stock-scan.service';
+import { ReceiptCartonService } from './services/receipt-carton.service';
+import { ReceiptPackagingAiService } from './services/receipt-packaging-ai.service';
 
 /**
  * InventoryModule — public API của package `@orca/inventory`.
@@ -38,9 +45,13 @@ import { ReceiptNotificationService } from './services/receipt-notification.serv
  * package khác nhìn thấy. Mọi thứ còn lại là nội bộ của package.
  */
 @Module({
-  imports: [DbModule],
+  imports: [DbModule, ConfigModule],
   controllers: [],
   providers: [
+    ReceiptCartonService,
+    SalesVelocityService,
+    AllocationSuggestionService,
+    LowStockScanService,
     ExpiryScanService,
     InventoryExpiryService,
     InventoryNotificationSettingsService,
@@ -72,6 +83,10 @@ import { ReceiptNotificationService } from './services/receipt-notification.serv
     },
   ],
   exports: [
+    ReceiptCartonService,
+    SalesVelocityService,
+    AllocationSuggestionService,
+    LowStockScanService,
     InventoryExpiryService,
     InventoryNotificationSettingsService,
     InventoryDigestDeliveryService,
@@ -94,6 +109,19 @@ import { ReceiptNotificationService } from './services/receipt-notification.serv
   ],
 })
 export class InventoryModule {
+  /** Composition root supplies optional inference without inventory → platform imports. */
+  static withReceivingAssistance(
+    storageModule: Type<unknown>,
+    aiModule: Type<unknown>,
+  ): DynamicModule {
+    const evidence = this.withEvidenceStorage(storageModule);
+    return {
+      ...evidence,
+      imports: [storageModule, aiModule],
+      providers: [ReceiptEvidenceService, ReceiptPackagingAiService],
+      exports: [ReceiptEvidenceService, ReceiptPackagingAiService],
+    };
+  }
   /** Composition root supplies generic storage ports without a domain-to-uploads dependency. */
   static withEvidenceStorage(storageModule: Type<unknown>): DynamicModule {
     return {

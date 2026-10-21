@@ -23,6 +23,7 @@ export interface CarrierParty {
 }
 /** Core callers must load PACKED/verified evidence and the persisted reference from DB. */
 export interface PackedCarrierParcel {
+  readonly deliveryNote?: string;
   readonly reference: string;
   readonly status: 'PACKED';
   readonly contentsVerified: true;

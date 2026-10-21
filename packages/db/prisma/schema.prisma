@@ -717,6 +717,7 @@ model Tenant {
   restorationReason         String?                       @map("restoration_reason")
   subscriptions             TenantSubscription[]
   usageCounters             TenantUsageCounter[]
+  serviceUsageMeters        ServiceUsageMeter[]
   users                     User[]
   userTokens                UserToken[]
   userRoles                 UserRole[]
@@ -800,6 +801,8 @@ model Tenant {
   orcaPayoutDisputeTenantId           PayoutDispute[]           @relation("OrcaPayoutDisputeTenantId")
   orcaPayoutTransferTenantId          PayoutTransfer[]          @relation("OrcaPayoutTransferTenantId")
   orcaInventoryDailySnapshotTenantId  InventoryDailySnapshot[]  @relation("OrcaInventoryDailySnapshotTenantId")
+  billingDailyRuns                    BillingDailyRun[]
+  billingPeriodClosures               BillingPeriodClosure[]
   orcaReconciliationPostingTenantId   ReconciliationPosting[]   @relation("OrcaReconciliationPostingTenantId")
   orcaOperationalExceptionTenantId    OperationalException[]    @relation("OrcaOperationalExceptionTenantId")
   orcaAISuggestionTenantId            AISuggestion[]            @relation("OrcaAISuggestionTenantId")
@@ -897,6 +900,8 @@ model User {
 }
 
 model PlatformUser {
+  visualLayoutRevisions WarehouseVisualLayout[]
+  receiptCartonConfirmations ReceiptCartonConfirmation[] @relation("ReceiptCartonActor")
   phone                            String?
   avatarUrl                        String?              @map("avatar_url")
   putawayBinOverrides PutawayBinOverride[]
@@ -1244,6 +1249,7 @@ model IntegrationConnection {
 }
 
 model Warehouse {
+  visualLayouts WarehouseVisualLayout[]
   inventoryAlerts InventoryAlert[]
   inventoryNotificationSettings InventoryNotificationSetting[]
   workingDays               Int[]                        @default([1, 2, 3, 4, 5, 6, 7]) @map("working_days")
@@ -1857,6 +1863,8 @@ model FallbackChainItem {
 }
 
 model Order {
+  /// DIRECT uses total recipient collection and item declared values as allocation weights; NULL retains legacy sales pricing.
+  collectionMode String? @map("collection_mode")
   /// Explicit seller declaration at intake; null means legacy breakdown unknown.
   discountAmount       Decimal? @map("discount_amount") @db.Decimal(20, 0)
   goodsPaidAmount      Decimal? @map("goods_paid_amount") @db.Decimal(20, 0)
@@ -2529,6 +2537,7 @@ model NotificationLog {
 }
 
 model OutboxEvent {
+  receiptCartonConfirmation ReceiptCartonConfirmation? @relation("ReceiptCartonSource")
   receiptNotification ReceiptNotification?
   receiptReview ReceiptReview?
   id            String            @id @default(uuid()) @db.Uuid
@@ -2562,6 +2571,7 @@ model OutboxEvent {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model SellerContract {
+  billingDailyRuns                BillingDailyRun[]
   version                         Int                        @default(1)
   agreementId                     String?                    @map("agreement_id") @db.Uuid
   agreement                       CommercialAgreement?       @relation(fields: [agreementId], references: [id], onDelete: Restrict)
@@ -3385,6 +3395,19 @@ model Claim {
 }
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
+model ServiceUsageMeter {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  periodKey String   @map("period_key")
+  feeType   String   @map("fee_type")
+  quantity  Decimal  @db.Decimal(20, 6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, periodKey, feeType])
+  @@map("service_usage_meters")
+}
+
 model BillableEvent {
   id                             String                      @id @default(uuid()) @db.Uuid
   tenantId                       String                      @map("tenant_id") @db.Uuid
@@ -3449,6 +3472,8 @@ model InvoiceLine {
   invoiceId           String         @map("invoice_id") @db.Uuid
   lineNo              Int            @map("line_no")
   billableEventId     String?        @map("billable_event_id") @db.Uuid
+  ledgerEntryId       String?        @unique @map("ledger_entry_id") @db.Uuid
+  adjustmentEntry     SellerLedgerEntry? @relation(fields: [tenantId, ledgerEntryId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   descriptionSnapshot String         @map("description_snapshot")
   quantity            Decimal        @db.Decimal(20, 6)
   unit                String
@@ -3470,6 +3495,7 @@ model InvoiceLine {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model SellerLedgerEntry {
+  invoiceAdjustmentLines               InvoiceLine[]
   id                                   String              @id @default(uuid()) @db.Uuid
   tenantId                             String              @map("tenant_id") @db.Uuid
   accountKind                          LedgerAccountKind   @map("account_kind")
@@ -3693,6 +3719,34 @@ model PayoutTransfer {
 }
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
+model BillingPeriodClosure {
+  id         String   @id @default(uuid()) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  periodKey  String   @map("period_key")
+  invoiceIds String[] @map("invoice_ids") @db.Uuid
+  closedAt   DateTime @map("closed_at") @db.Timestamptz(6)
+  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, periodKey])
+  @@map("billing_period_closures")
+}
+
+model BillingDailyRun {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  businessDate DateTime @map("business_date") @db.Date
+  contractId   String   @map("contract_id") @db.Uuid
+  cutoffAt     DateTime @map("cutoff_at") @db.Timestamptz(6)
+  snapshotIds  String[] @map("snapshot_ids") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  contract     SellerContract @relation(fields: [tenantId, contractId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, businessDate])
+  @@map("billing_daily_runs")
+}
+
 model InventoryDailySnapshot {
   id                  String    @id @default(uuid()) @db.Uuid
   tenantId            String    @map("tenant_id") @db.Uuid
@@ -3985,6 +4039,7 @@ model ReceiptInspection {
 
 /// UC-41: immutable Manager decision over the complete physical receipt evidence.
 model ReceiptReview {
+  cartonConfirmation ReceiptCartonConfirmation?
   receivedNotification ReceiptNotification?
   id                       String         @id @default(uuid()) @db.Uuid
   tenantId                 String         @map("tenant_id") @db.Uuid
@@ -4010,6 +4065,30 @@ model ReceiptReview {
   @@unique([tenantId, id, warehouseId])
   @@index([warehouseId, reviewedAt])
   @@map("receipt_reviews")
+}
+
+/// SS-1073: immutable physical carton evidence; warehouse responses exclude billingSource.
+model ReceiptCartonConfirmation {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  warehouseId String @map("warehouse_id") @db.Uuid
+  reviewId String @unique @map("review_id") @db.Uuid
+  actualCartonCount Int @map("actual_carton_count")
+  reason String
+  operationKey String @map("operation_key") @db.Uuid
+  payloadHash String @map("payload_hash") @db.VarChar(64)
+  confirmedByPlatformUserId String @map("confirmed_by_platform_user_id") @db.Uuid
+  confirmedAt DateTime @map("confirmed_at") @db.Timestamptz(6)
+  billingSource Json @default("{}") @map("billing_source") @db.JsonB
+  sourceEventId String @unique @map("source_event_id") @db.Uuid
+  confirmedBy PlatformUser @relation("ReceiptCartonActor",fields:[confirmedByPlatformUserId],references:[id],onDelete:Restrict,onUpdate:NoAction)
+  sourceEvent OutboxEvent @relation("ReceiptCartonSource",fields:[sourceEventId],references:[id],onDelete:Restrict,onUpdate:NoAction)
+  review ReceiptReview @relation(fields:[tenantId,reviewId,warehouseId], references:[tenantId,id,warehouseId], onDelete:Restrict, onUpdate:Restrict)
+
+  @@unique([tenantId,operationKey])
+  @@unique([tenantId,reviewId,warehouseId])
+  @@index([warehouseId,confirmedAt])
+  @@map("receipt_carton_confirmations")
 }
 
 /// SS-1073: one immutable reviewed-receipt notice; uncertain delivery never auto-resends.
@@ -4208,4 +4287,17 @@ model ReconciliationBatchFile {
   batch     ReconciliationBatch @relation(fields: [batchId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@map("reconciliation_batch_files")
+}
+
+// Schematic placements only. Full immutable revisions keep their author and time.
+model WarehouseVisualLayout {
+  warehouseId String @map("warehouse_id") @db.Uuid
+  revision Int
+  plan Json
+  createdByPlatformUserId String @map("created_by_platform_user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  createdBy PlatformUser @relation(fields: [createdByPlatformUserId], references: [id], onDelete: Restrict)
+  @@id([warehouseId, revision])
+  @@map("warehouse_visual_layouts")
 }
