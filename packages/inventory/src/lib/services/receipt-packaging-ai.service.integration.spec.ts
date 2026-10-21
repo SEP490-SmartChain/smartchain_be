@@ -16,13 +16,14 @@ const enabled =
   process.env['ORCA_DISPOSABLE_DB'] === '1' &&
   Boolean(
     process.env['INVENTORY_TEST_OWNER_URL'] &&
-      process.env['INVENTORY_TEST_APP_URL'],
+      process.env['INVENTORY_TEST_APP_URL'] &&
+      process.env['INVENTORY_TEST_WORKER_URL'],
   );
 function url(name: string): string {
   const value = process.env[name];
   if (
     !value ||
-    new URL(value).hostname !== '127.0.0.1' ||
+    !['127.0.0.1', 'localhost'].includes(new URL(value).hostname) ||
     !new URL(value).pathname.endsWith('_test')
   )
     throw new Error('Dedicated loopback test DB required.');
@@ -33,6 +34,7 @@ function url(name: string): string {
   () => {
     let owner: PrismaClient,
       db: PrismaService,
+      worker: PrismaService,
       service: ReceiptPackagingAiService,
       evidence: ReceiptEvidenceService,
       arrival: AsnArrivalService,
@@ -156,6 +158,9 @@ function url(name: string): string {
       db = new PrismaService({
         datasources: { db: { url: url('INVENTORY_TEST_APP_URL') } },
       });
+      worker = new PrismaService({
+        datasources: { db: { url: url('INVENTORY_TEST_WORKER_URL') } },
+      });
       await owner.$connect();
       await db.$connect();
       expect(
@@ -227,10 +232,37 @@ function url(name: string): string {
       readImage.mockResolvedValue(png);
     });
     afterAll(async () => {
+      await worker?.$disconnect();
       await db?.$disconnect();
       await owner?.$disconnect();
     }); // Container teardown retains immutable evidence until the DB is removed.
 
+    it('denies AI helpers before protected lookups for an unrelated restricted worker', async () => {
+      expect(
+        await worker.$queryRaw`SELECT rolsuper,rolbypassrls,
+          has_table_privilege(current_user,'platform_user_warehouses','SELECT') AS assignments
+          FROM pg_roles WHERE rolname=current_user`,
+      ).toEqual([{ rolsuper: false, rolbypassrls: false, assignments: false }]);
+      const denied = [{ allowed: false, context: false, product: false }];
+      const check = (tx: Pick<PrismaClient, '$queryRaw'>) =>
+        tx.$queryRaw`SELECT
+          public.orca_receipt_ai_allowed(${warehouseId}::uuid,'read') AS allowed,
+          public.orca_receipt_ai_context(${warehouseId}::uuid) AS context,
+          public.orca_receipt_ai_product(${tenantId}::uuid,${productId}::uuid) AS product`;
+      expect(await check(worker)).toEqual(denied);
+      expect(
+        await worker.withSystemJobContext(
+          'inbound_putaway',
+          'execution.create',
+          check,
+          { jobId: randomUUID(), tenantId },
+        ),
+      ).toEqual(denied);
+      // The fix must not broaden the worker's assignment privileges.
+      await expect(
+        worker.$queryRaw`SELECT * FROM platform_user_warehouses LIMIT 1`,
+      ).rejects.toThrow(/42501|permission denied/);
+    });
     it('claims, returns only a pending projection, explicitly accepts and leaves counts/stock/QC unchanged', async () => {
       const f = await fixture();
       const first = await service.request(f.asn, f.input, ctx());

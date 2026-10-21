@@ -60,6 +60,9 @@ Migration `20261020210000_receipt_packaging_ai` reuses `AISuggestion` with purpo
 `RECEIPT_PACKAGING`, a dedicated Staff-only RLS branch and immutable source/decision evidence.
 Generic `ai.*` roles cannot read these rows. Parent locks serialize claims, acceptance and
 physical counts; the `receipt_ai` context cannot mutate the ASN or receipt metadata.
+Follow-up migration `20261021090000_receipt_packaging_ai_context_isolation` gates
+assignment/source lookups procedurally with invoker rights. Unrelated workers return
+false before planning those queries; their existing table privileges remain unchanged.
 Live source/assignment is rechecked before provider egress and after inference, outside
 external I/O transactions. A count, revoke or new receipt round invalidates late output.
 Image bytes are streamed from server-controlled private storage, bounded, signature and
@@ -79,9 +82,11 @@ approval are verified by the team. Real Claude OCR accuracy/credentials were not
 Executed locally with synthetic data:
 
 - `npm run check:local`: complete lint/build/runtime/unit gate.
-- `node scripts/run-receipt-packaging-tests.mjs`: fresh PostgreSQL replay and 16 restricted
+- `node scripts/run-receipt-packaging-tests.mjs`: fresh PostgreSQL replay and 17 restricted
   app-role integration tests for replay, concurrency, foreign images/actors, revoke/races,
-  manual fallback, explicit acceptance, quarantine and absence of count/stock side effects.
+  manual fallback, explicit acceptance, quarantine, unrelated worker isolation and absence
+  of count/stock side effects. Test URLs accept both loopback hostnames used locally and
+  in CI (`127.0.0.1`/`localhost`), with an explicit disposable database marker.
 - Upload storage integration: 8 disposable MinIO tests, including bounded private reads,
   checksum failures, uploads and public read denial.
 - Full PostgreSQL RLS runner on fresh/upgrade fixtures: 208 PASS assertions. Source SQL
