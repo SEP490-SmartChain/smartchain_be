@@ -184,6 +184,12 @@ export class AllocationRelay
           (tx) =>
             tx.$executeRaw`SELECT public.orca_allocation_ack(${id}::uuid)`,
         );
+    await this.db.withSystemJobContext(
+      'allocation_relay',
+      'outbox.read',
+      (tx) =>
+        tx.$executeRaw`SELECT public.orca_backorder_reminders(${this.reminderDays()}::integer)`,
+    );
   }
   private async tick(): Promise<void> {
     if (this.running) return;

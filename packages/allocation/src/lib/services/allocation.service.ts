@@ -65,11 +65,20 @@ export class AllocationService {
           },
         },
       });
-      if (!order || order.status !== 'VALIDATED' || order.holdReason) return;
+      if (
+        !order ||
+        !['VALIDATED', 'BACKORDER', 'ALLOCATED'].includes(order.status) ||
+        order.holdReason
+      )
+        return;
       const [gate] = await tx.$queryRaw<
         { allowed: boolean }[]
       >`SELECT public.orca_allocation_seller_eligible(${tenantId}::uuid) AS allowed`;
       if (!gate?.allowed) return;
+      if (order.status === 'ALLOCATED') {
+        await this.renewExpired(tx, context, order);
+        return;
+      }
       if (
         await tx.fulfillmentOrder.count({
           where: { tenantId, parentOrderId: orderId },
@@ -445,6 +454,104 @@ export class AllocationService {
         'VALIDATION',
       );
     return value as Record<string, string>;
+  }
+  private async renewExpired(
+    tx: Prisma.TransactionClient,
+    context: OrcaSystemRlsContext,
+    order: {
+      id: string;
+      tenantId: string;
+      status: OrderStatus;
+      backorderSince: Date | null;
+    },
+  ): Promise<void> {
+    const parcels = await tx.fulfillmentOrder.findMany({
+      where: {
+        tenantId: order.tenantId,
+        parentOrderId: order.id,
+        status: 'STOCK_RESERVED',
+      },
+      orderBy: { id: 'asc' },
+      select: { id: true, warehouseId: true },
+    });
+    await tx.$executeRawUnsafe('SAVEPOINT allocation_renewal');
+    try {
+      for (const parcel of parcels) {
+        // Same lock as wave assignment: an assigned parcel is never renewed.
+        await tx.$queryRaw`SELECT id FROM fulfillment_orders WHERE id=${parcel.id}::uuid FOR UPDATE`;
+        if (
+          !(await tx.fulfillmentOrder.findFirst({
+            where: { id: parcel.id, status: 'STOCK_RESERVED' },
+            select: { id: true },
+          }))
+        )
+          continue;
+        const expired = await tx.inventoryReservation.findMany({
+          where: {
+            tenantId: order.tenantId,
+            fulfillmentOrderId: parcel.id,
+            status: 'EXPIRED',
+            assignedAt: null,
+            consumedQty: 0,
+          },
+          include: {
+            orcaFulfillmentItemLot: { select: { fulfillmentItemId: true } },
+          },
+          orderBy: { id: 'asc' },
+        });
+        const previous = await tx.inventoryOperationRecord.findMany({
+          where: {
+            tenantId: order.tenantId,
+            operationKey: { in: expired.map((r) => `renew:${r.id}`) },
+          },
+          select: { operationKey: true },
+        });
+        const completed = new Set(previous.map((r) => r.operationKey));
+        const due = expired.filter((r) => !completed.has(`renew:${r.id}`));
+        if (!due.length) continue;
+        const [warehouse] = await tx.$queryRaw<
+          { allowed: boolean }[]
+        >`SELECT public.orca_allocation_recovery_warehouse_eligible(${parcel.warehouseId}::uuid) AS allowed`;
+        if (!warehouse?.allowed)
+          throw allocationError(
+            'RENEWAL_UNAVAILABLE',
+            'The original warehouse is unavailable for reservation recovery.',
+          );
+        for (const hold of due) {
+          if (!hold.orcaFulfillmentItemLot)
+            throw allocationError(
+              'RENEWAL_UNAVAILABLE',
+              'Expired reservation is missing item provenance.',
+            );
+          await this.inventory.reserveFefo(
+            {
+              tenantId: order.tenantId,
+              warehouseId: parcel.warehouseId,
+              fulfillmentOrderId: parcel.id,
+              fulfillmentItemId: hold.orcaFulfillmentItemLot.fulfillmentItemId,
+              productId: hold.productId,
+              qty: hold.qty,
+              expiredReservationId: hold.id,
+              operationKey: `renew:${hold.id}`,
+            },
+            context,
+            tx,
+          );
+        }
+      }
+      await tx.$executeRawUnsafe('RELEASE SAVEPOINT allocation_renewal');
+    } catch (error) {
+      if (
+        !(error instanceof ApplicationError) ||
+        ![
+          'INVENTORY.INSUFFICIENT_STOCK',
+          'ALLOCATION.RENEWAL_UNAVAILABLE',
+        ].includes(error.code)
+      )
+        throw error;
+      await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT allocation_renewal');
+      await tx.$executeRaw`SELECT public.orca_allocation_renewal_failure(${order.id}::uuid,${order.tenantId}::uuid)`;
+    }
   }
   private async transition(
     tx: Prisma.TransactionClient,

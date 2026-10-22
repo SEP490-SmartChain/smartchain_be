@@ -98,6 +98,40 @@ export class PrismaInventoryFacade extends InventoryFacade {
               },
             })
           : null;
+        const expired = command.expiredReservationId
+          ? await client.inventoryReservation.findFirst({
+              where: {
+                id: command.expiredReservationId,
+                tenantId: command.tenantId,
+                warehouseId: command.warehouseId,
+                fulfillmentOrderId: command.fulfillmentOrderId,
+                productId: command.productId,
+                status: 'EXPIRED',
+                assignedAt: null,
+                consumedQty: 0,
+                orcaFulfillmentItemLot: {
+                  fulfillmentItemId: command.fulfillmentItemId,
+                },
+              },
+            })
+          : null;
+        if (
+          command.expiredReservationId &&
+          (!expired ||
+            !item ||
+            command.replacementReservationId ||
+            context.actorScope !== 'SYSTEM' ||
+            context.systemJob !== 'order_allocation' ||
+            context.jobId !== item?.fulfillmentOrder.parentOrderId ||
+            context.tenantId !== command.tenantId ||
+            command.operationKey !== `renew:${expired.id}` ||
+            command.qty !== expired.qty ||
+            item.fulfillmentOrder.status !== 'STOCK_RESERVED')
+        )
+          throw inventoryError(
+            'FORBIDDEN',
+            'Only the scoped allocation worker may renew an expired, unassigned hold.',
+          );
         const [parent] = await client.$queryRaw<
           { kind: string; requestedLotId: string | null }[]
         >`SELECT * FROM public.orca_inventory_order_lot(${command.fulfillmentItemId}::uuid,${command.tenantId}::uuid,${command.warehouseId}::uuid)`;
@@ -154,8 +188,10 @@ export class PrismaInventoryFacade extends InventoryFacade {
         }
         if (
           !item?.parentOrderItemId ||
-          (!replacement && item.qty !== command.qty) ||
-          (!replacement && item.fulfillmentOrder.status !== 'CREATED')
+          (!replacement && !expired && item.qty !== command.qty) ||
+          (!replacement &&
+            !expired &&
+            item.fulfillmentOrder.status !== 'CREATED')
         )
           throw inventoryError(
             'INVALID_ALLOCATION',
@@ -169,11 +205,30 @@ export class PrismaInventoryFacade extends InventoryFacade {
             status: { in: ['ACTIVE', 'PICK_ASSIGNED', 'CONSUMED'] },
           },
         });
-        if (held && !replacement)
+        if (held && !replacement && !expired)
           throw inventoryError(
             'ALREADY_RESERVED',
             'This fulfillment line already has a hold.',
           );
+        if (expired) {
+          const live = await client.inventoryReservation.aggregate({
+            where: {
+              tenantId: command.tenantId,
+              fulfillmentOrderId: command.fulfillmentOrderId,
+              productId: command.productId,
+              status: { in: ['ACTIVE', 'PICK_ASSIGNED', 'CONSUMED'] },
+              orcaFulfillmentItemLot: {
+                fulfillmentItemId: command.fulfillmentItemId,
+              },
+            },
+            _sum: { qty: true },
+          });
+          if ((live._sum.qty ?? 0) + command.qty > item.qty)
+            throw inventoryError(
+              'INVALID_ALLOCATION',
+              'Renewal cannot exceed the original fulfillment quantity.',
+            );
+        }
         const product = await client.product.findFirst({
           where: {
             id: command.productId,
