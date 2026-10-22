@@ -44,7 +44,32 @@ function fixture() {
     count: jest.fn(async () => counts[key]),
   });
   const tx = {
-    $queryRaw: jest.fn(async () => []),
+    $executeRaw: jest.fn(async () => 1),
+    $queryRaw: jest.fn(async (query: TemplateStringsArray) =>
+      query.join('').includes('orca_closeout_snapshot')
+        ? [
+            {
+              has_stock: Boolean(counts.stock || counts.reservations),
+              has_work: Boolean(
+                counts.orders || counts.inbound || counts.returns,
+              ),
+              has_disputes: Boolean(
+                counts.claims || counts.disputes || counts.carrier,
+              ),
+              has_pending_finance: Boolean(
+                counts.drafts ||
+                  counts.unbilled ||
+                  counts.pending ||
+                  counts.transfers,
+              ),
+              has_unpaid_obligations: false,
+              has_open_statements: Boolean(counts.statements),
+              operating_vnd: new Prisma.Decimal(0),
+              deposit_vnd: new Prisma.Decimal(balance.value),
+            },
+          ]
+        : [],
+    ),
     tenant: {
       findUnique: jest.fn(async () => ({
         currentContractId: contractId,

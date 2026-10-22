@@ -284,6 +284,7 @@ export class BankReceiptService {
             where: { tenantId, invoiceId, status: { not: 'CANCELLED' } },
             orderBy: [{ purpose: 'asc' }, { id: 'asc' }],
             include: {
+              ledgerOffsets: { select: { amountVnd: true } },
               orcaPaymentAllocationPaymentObligationId: {
                 include: {
                   orcaPaymentTransaction: { select: { status: true } },
@@ -307,6 +308,12 @@ export class BankReceiptService {
                 .reduce(
                   (sum, allocation) => sum.plus(allocation.amountVnd),
                   new Prisma.Decimal(0),
+                )
+                .plus(
+                  (obligation.ledgerOffsets ?? []).reduce(
+                    (sum, offset) => sum.plus(offset.amountVnd),
+                    new Prisma.Decimal(0),
+                  ),
                 );
             const outstanding = Prisma.Decimal.max(
               obligation.amountDueVnd.minus(alreadyPaid),

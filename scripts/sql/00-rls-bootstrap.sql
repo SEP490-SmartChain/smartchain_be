@@ -293,6 +293,9 @@ $$;
 
 -- Only the own-seller aggregate read model; PUBLIC EXECUTE is revoked in its migration.
 DO $$ BEGIN
+ IF to_regprocedure('public.orca_closeout_snapshot(uuid)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_closeout_snapshot(uuid) TO app_user;
+ END IF;
  IF to_regprocedure('public.orca_product_outstanding(uuid)') IS NOT NULL THEN
   GRANT EXECUTE ON FUNCTION public.orca_product_outstanding(uuid) TO app_user;
  END IF;
@@ -301,7 +304,7 @@ END $$;
 -- CI provisions its restricted application role after migrations. Keep PUBLIC revoked.
 DO $$ DECLARE helper text; BEGIN
  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='orca_app') THEN
-  FOREACH helper IN ARRAY ARRAY['public.orca_product_outstanding(uuid)','public.orca_stock_storage_eligible(uuid)','public.orca_warehouse_outstanding(uuid)','public.orca_manager_assignment(uuid)','public.orca_warehouse_calendar(uuid,timestamp with time zone)','public.orca_asn_intake_available(uuid,timestamp with time zone)','public.orca_inventory_warning_days(uuid,uuid,integer)'] LOOP
+  FOREACH helper IN ARRAY ARRAY['public.orca_closeout_snapshot(uuid)','public.orca_product_outstanding(uuid)','public.orca_stock_storage_eligible(uuid)','public.orca_warehouse_outstanding(uuid)','public.orca_manager_assignment(uuid)','public.orca_warehouse_calendar(uuid,timestamp with time zone)','public.orca_asn_intake_available(uuid,timestamp with time zone)','public.orca_inventory_warning_days(uuid,uuid,integer)'] LOOP
    IF to_regprocedure(helper) IS NOT NULL THEN
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO orca_app',to_regprocedure(helper));
    END IF;
