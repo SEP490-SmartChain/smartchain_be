@@ -58,6 +58,12 @@ Kho/rule/batch legacy giữ ownership cũ; tồn chưa map giữ quantity nhưng
 Không sinh lot/hạn dùng hoặc actor giả. Migration mới chưa chạy lên DB thật.
 
 `scripts/sql/00-rls-bootstrap.sql` tạo application role và giữ các policy auth/legacy cần thiết.
+Trên database mới, tạo trước principal `app_user` bằng owner trước khi replay migration:
+`CREATE ROLE app_user NOLOGIN NOSUPERUSER NOBYPASSRLS;` (chỉ khi role chưa tồn tại).
+Migration `20261020101000_order_admission` cấp quyền function cho principal này.
+CI tạo role trước `prisma migrate deploy`, vẫn dùng `orca_app` cho integration tests;
+việc cấp quyền bảng và bật RLS tiếp tục chạy sau migration. Với runtime dùng `app_user`,
+người vận hành cần cấu hình LOGIN và mật khẩu riêng sau bootstrap, không dùng owner.
 SS-985 không tái tạo policy tenant/admin/worker kiểu cũ trên resource đã có ORCA guards;
 resource/action/seller/warehouse policy thuộc migration. Runtime connection không dùng owner
 hoặc BYPASSRLS. Dùng `withOrcaContext/withOrcaActor`; helper legacy không đáp ứng ORCA.
