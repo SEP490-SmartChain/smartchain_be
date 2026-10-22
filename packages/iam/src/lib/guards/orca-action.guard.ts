@@ -15,6 +15,10 @@ import { decideOrcaDatabaseAction } from '../domain/orca-database-access';
 import { AuthenticatedOnly, type AuthRequest } from './auth.guard';
 
 const ORCA_DATABASE_ACTIONS = 'iam.orcaDatabaseActions';
+const ORCA_WAREHOUSE_QUERY = 'iam.orcaWarehouseQuery';
+/** Explicit operational endpoints may use warehouseId as a scoped query filter. */
+export const WarehouseQueryScope = () =>
+  SetMetadata(ORCA_WAREHOUSE_QUERY, true);
 
 /** Explicitly migrated resource routes only; other session routes keep their gates. */
 @Injectable()
@@ -31,7 +35,19 @@ export class OrcaActionGuard implements CanActivate {
     const user = request.user;
     if (!user) throw unauthenticated();
     const tenantId = request.params?.['tenantId'];
-    const warehouseId = request.params?.['warehouseId'];
+    const queryScope =
+      this.reflector.getAllAndOverride<boolean>(ORCA_WAREHOUSE_QUERY, [
+        context.getHandler(),
+        context.getClass(),
+      ]) === true;
+    const queryWarehouse = (
+      request as AuthRequest & { query?: Record<string, unknown> }
+    ).query?.['warehouseId'];
+    const warehouseId =
+      request.params?.['warehouseId'] ??
+      (queryScope && typeof queryWarehouse === 'string'
+        ? queryWarehouse
+        : undefined);
     const resource = {
       ...(tenantId === undefined ? {} : { tenantId }),
       ...(warehouseId === undefined ? {} : { warehouseId }),

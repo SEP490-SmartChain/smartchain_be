@@ -5,6 +5,7 @@ import { DbModule } from '@orca/db';
 import { CatalogModule } from '@orca/catalog';
 
 import { BillingFacade } from './ports/billing-facade';
+import { SellerWithdrawalService } from './services/seller-withdrawal.service';
 import { OrderIntakeRepository } from './repositories/order-intake.repository';
 import { PrismaOrderIntakeRepository } from './repositories/prisma-order-intake.repository';
 
@@ -28,6 +29,7 @@ import { N8nManagedSheetProvisioner } from './adapters/n8n-managed-sheet-provisi
   controllers: [],
   providers: [
     OrdersService,
+    SellerWithdrawalService,
     SellerOrdersService,
     OrderImportService,
     ChannelOrderEntryService,
@@ -38,6 +40,7 @@ import { N8nManagedSheetProvisioner } from './adapters/n8n-managed-sheet-provisi
     { provide: OrderIntakeRepository, useClass: PrismaOrderIntakeRepository },
   ],
   exports: [
+    SellerWithdrawalService,
     OrdersService,
     SellerOrdersService,
     OrderImportService,

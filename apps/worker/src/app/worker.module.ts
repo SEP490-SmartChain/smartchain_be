@@ -2,7 +2,9 @@ import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 
-import { AllocationModule } from '@orca/allocation';
+import { AllocationWorkerModule } from '@orca/allocation';
+import { RulesModule } from '@orca/rules';
+import { CatalogModule } from '@orca/catalog';
 import { BillingWorkerModule } from '@orca/billing';
 import { DbModule } from '@orca/db';
 import { DispatchWorkerModule } from '@orca/dispatch';
@@ -44,8 +46,11 @@ import { workerEnvironmentSchema } from './environment.schema';
     InventoryWorkerModule,
     ExpiryWorkerModule,
     InboundPutawayWorkerModule,
+    AllocationWorkerModule.register([
+      RatingModule,
+      RulesModule.register({ imports: [CatalogModule] }),
+    ]),
     ReceiptBillingWorkerModule,
-    AllocationModule,
     RatingModule,
     DispatchWorkerModule.register({ imports: [UploadModule] }),
     TrackingModule,

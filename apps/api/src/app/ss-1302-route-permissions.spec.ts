@@ -61,6 +61,7 @@ import { InventoryReservationsController } from './inventory/inventory-reservati
 import { InventoryStocksController } from './inventory/inventory-stocks.controller';
 import { OrderIngestController } from './orders/order-ingest.controller';
 import { SellerOrdersController } from './orders/seller-orders.controller';
+import { SellerWithdrawalController } from './orders/seller-withdrawal.controller';
 import { PlatformCarrierAccountsController } from './platform/platform-carrier-accounts.controller';
 import { PlatformCarriersController } from './platform/platform-carriers.controller';
 import { PlatformTariffsController } from './platform/platform-tariffs.controller';
@@ -286,6 +287,15 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: OrderIngestController,
     methods: { ingest: 'api-key', entryOrder: 'api-key', options: 'api-key' },
+  },
+  {
+    controller: SellerWithdrawalController,
+    methods: {
+      options: OWNER,
+      locations: OWNER,
+      register: OWNER,
+      create: OWNER,
+    },
   },
   {
     controller: SellerOrdersController,
