@@ -2,6 +2,8 @@ import { PlatformStaffController } from './iam/platform-staff.controller';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_INTERCEPTOR, APP_GUARD } from '@nestjs/core';
+import { ReportsController } from './platform/reports.controller';
+import { TechnicalTelemetryInterceptor } from './common/http/technical-telemetry.interceptor';
 import { LoggerModule } from 'nestjs-pino';
 
 import { BullModule } from '@nestjs/bullmq';
@@ -123,6 +125,7 @@ import { createLoggerParams } from './config/logger.config';
     PlatformModule,
   ],
   controllers: [
+    ReportsController,
     ReceiptPackagingAiController,
     InvoicesController,
     LedgerPayoutController,
@@ -179,6 +182,7 @@ import { createLoggerParams } from './config/logger.config';
     BinRelocationController,
   ],
   providers: [
+    { provide: APP_INTERCEPTOR, useClass: TechnicalTelemetryInterceptor },
     { provide: APP_GUARD, useClass: AuthGuard },
     {
       provide: APP_INTERCEPTOR,

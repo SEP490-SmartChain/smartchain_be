@@ -10,3 +10,12 @@ change receiving data. See [gateway contract and SS-1095 boundary](../../docs/SS
 
 Ranh giới phụ thuộc của package này được khai báo trong `eslint.config.mjs` ở
 gốc repo (`@nx/enforce-module-boundaries`). Import sai chiều sẽ làm ESLint fail.
+
+SS-1029 adds role-scoped read projections for current ORCA UC-147–154 (FE-53/54).
+Controllers authenticate in `api`; this package reads only the permitted fields
+through transaction-local report actions and live PostgreSQL RLS. It does not
+import IAM, billing or operational domain packages. The introductory FE-47–52
+mapping above is historical, not the current UC authority.
+See [report contracts, metric definitions and upstream gaps](../../docs/SS-1029-ROLE-REPORTS.md).
+Run `node scripts/run-report-tests.mjs` for isolated real PostgreSQL/Mongo/Redis
+integration; `platform:reports-integration` is separate from the normal unit suite.
