@@ -1,4 +1,7 @@
 {
+  "picking": {
+    "failed": "Không thể hoàn tất thao tác soạn hàng. Tải lại trạng thái và kiểm tra bin, SKU, lô được phân công."
+  },
   "commercial": {
     "MOCK_PAYMENT_DISABLED": "Thanh toán mock chưa được bật trong môi trường này.",
     "MOCK_PAYMENT_STATE_INVALID": "Không thể dùng thanh toán mock để mở lại seller bị tạm dừng hoặc đóng.",

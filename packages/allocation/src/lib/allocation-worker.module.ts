@@ -20,9 +20,36 @@ import { PrismaService, DbModule } from '@orca/db';
 import { ApplicationError } from '@orca/shared';
 import { AllocationModule } from './allocation.module';
 import { AllocationService } from './services/allocation.service';
+import { PickWaveRequestService } from './services/pick-wave-request.service';
 
 const QUEUE = 'q.order.allocate';
-
+const WAVE_QUEUE = 'q.pick.wave';
+@Processor(WAVE_QUEUE, { concurrency: 1 })
+export class PickWaveProcessor extends WorkerHost {
+  constructor(private readonly requests: PickWaveRequestService) {
+    super();
+  }
+  override async process(job: Job<{ requestId: string }>): Promise<void> {
+    try {
+      await this.requests.process(job.data.requestId);
+    } catch (error) {
+      if (error instanceof ApplicationError && !error.retryable)
+        throw new UnrecoverableError(error.code);
+      throw error;
+    }
+  }
+  @OnWorkerEvent('failed') async failed(
+    job: Job<{ requestId: string }> | undefined,
+    error: Error,
+  ): Promise<void> {
+    if (
+      job &&
+      (error instanceof UnrecoverableError ||
+        job.attemptsMade >= (job.opts.attempts ?? 1))
+    )
+      await this.requests.fail(job.data.requestId);
+  }
+}
 interface AllocateJob {
   tenantId: string;
   orderId: string;
@@ -76,6 +103,9 @@ export class AllocationRelay
   constructor(
     private readonly db: PrismaService,
     @InjectQueue(QUEUE) private readonly queue: Queue<AllocateJob>,
+    @InjectQueue(WAVE_QUEUE)
+    private readonly waves: Queue<{ requestId: string }>,
+    private readonly requests: PickWaveRequestService,
     private readonly config: ConfigService,
   ) {}
   onApplicationBootstrap(): void {
@@ -90,6 +120,33 @@ export class AllocationRelay
     if (this.timer) clearInterval(this.timer);
   }
   async relay(): Promise<void> {
+    await this.db.withSystemJobContext(
+      'allocation_relay',
+      'outbox.read',
+      (tx) => tx.$executeRaw`SELECT public.orca_pick_billing_relay()`,
+    );
+    for (const request of await this.requests.pending()) {
+      const existing = await this.waves.getJob(request.id);
+      if (existing) {
+        const state = await existing.getState();
+        // A terminal callback may have lost its DB connection. Reconcile from
+        // durable queue evidence before attempting another delivery with this ID.
+        if (state === 'failed' || state === 'completed')
+          await this.requests.fail(request.id);
+        continue;
+      }
+      await this.waves.add(
+        'create-wave',
+        { requestId: request.id },
+        {
+          jobId: request.id,
+          attempts: 5,
+          backoff: { type: 'exponential', delay: 1000 },
+          removeOnComplete: 1000,
+          removeOnFail: false,
+        },
+      );
+    }
     const events = await this.db.withSystemJobContext(
       'allocation_relay',
       'outbox.read',
@@ -154,8 +211,11 @@ export class AllocationRelay
   }
 }
 @Module({
-  imports: [DbModule, BullModule.registerQueue({ name: QUEUE })],
-  providers: [AllocationProcessor, AllocationRelay],
+  imports: [
+    DbModule,
+    BullModule.registerQueue({ name: QUEUE }, { name: WAVE_QUEUE }),
+  ],
+  providers: [AllocationProcessor, PickWaveProcessor, AllocationRelay],
 })
 export class AllocationWorkerModule {
   static register(
