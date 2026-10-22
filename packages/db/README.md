@@ -64,6 +64,10 @@ Migration `20261020101000_order_admission` cấp quyền function cho principal 
 CI tạo role trước `prisma migrate deploy`, vẫn dùng `orca_app` cho integration tests;
 việc cấp quyền bảng và bật RLS tiếp tục chạy sau migration. Với runtime dùng `app_user`,
 người vận hành cần cấu hình LOGIN và mật khẩu riêng sau bootstrap, không dùng owner.
+Migration `20261022120000_allocation_application_grants` cấp EXECUTE cho sáu helper
+allocation/picking có kiểm tra context cho cả `app_user` và `orca_app` đã tồn tại.
+RLS bootstrap cấp lại đúng allowlist này cho role được tạo sau migration (như CI),
+không cấp PUBLIC EXECUTE hoặc quyền gọi các queue/relay helper chỉ dành cho worker.
 SS-985 không tái tạo policy tenant/admin/worker kiểu cũ trên resource đã có ORCA guards;
 resource/action/seller/warehouse policy thuộc migration. Runtime connection không dùng owner
 hoặc BYPASSRLS. Dùng `withOrcaContext/withOrcaActor`; helper legacy không đáp ứng ORCA.
