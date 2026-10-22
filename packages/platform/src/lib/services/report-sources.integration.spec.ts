@@ -201,6 +201,30 @@ const manager: OrcaDatabaseContext = {
         ),
       ).rejects.toMatchObject({ category: 'AUTHORIZATION' });
     });
+    it('matches uppercase warehouse filters to canonical UUIDs without changing report authority', async () => {
+      const warehouse = 'abcdef00-0000-4000-8000-000000000001';
+      await logs.observe({
+        actorId: '00000300-0000-0000-0000-000000000004',
+        ownerScope: 'PLATFORM',
+        tenantId: null,
+        warehouseId: warehouse,
+        kind: 'SCAN',
+        route: 'v1/inventory/counts',
+        method: 'POST',
+        outcome: 'REJECTED',
+        statusCode: 409,
+        durationMs: 1,
+        correlationId: 'synthetic-case-scope',
+        createdAt: clock.now(),
+      });
+      const filter = warehouse.toUpperCase();
+      const result = await logs.technical(
+        { ...admin('report_logs.read'), warehouseId: filter },
+        { warehouseId: filter, limit: 10 },
+      );
+      expect(result.items).toHaveLength(1);
+      expect(result.items[0]?.warehouseId).toBe(warehouse);
+    });
     it('reports real queue counts, keeps failed jobs distinct from DLQ and ignores non-expiring heartbeats', async () => {
       await redis.hset('bull:report-fixture:meta', 'version', 'synthetic');
       await redis.lpush('bull:report-fixture:wait', 'a', 'b', 'c');

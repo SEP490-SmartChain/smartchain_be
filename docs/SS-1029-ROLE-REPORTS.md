@@ -113,7 +113,8 @@ successful read.
 Technical telemetry records authenticated controller attempts after guards, from
 registered route templates, outcome/category, timing and safe correlation. It
 records only a scalar warehouse UUID from path, query or body (in that precedence),
-normalized to lowercase; malformed/array/object values stay unscoped. This is the
+normalized to lowercase on capture and technical-log filtering;
+malformed/array/object values stay unscoped. This is the
 requested resource of an attempt, not an authorization grant or proof of execution.
 All other URL/query/body/headers/IP/response payload data remains excluded.
 Requests rejected by authentication/guards are outside this interceptor's evidence.
@@ -162,7 +163,7 @@ pages. Options and data are cleared when identity changes; requests are aborted
 on unmount/filter changes. Loading, denied, empty, partial and source-error states
 are separate; no hardcoded successful KPI or operational action is supplied.
 
-Follow-up review on 22/10/2026: 38 focused API/service tests and 19 isolated
+Follow-up review on 22/10/2026: 38 focused API/service tests and 20 isolated
 PostgreSQL/MongoDB/Redis integration tests passed. They cover path/query/body
 warehouse metadata without payload leakage, concurrent queue probes and source
 failure, audit missing-versus-empty storage and metadata-query avoidance, and

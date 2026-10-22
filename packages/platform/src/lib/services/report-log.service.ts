@@ -284,7 +284,9 @@ export class ReportLogService implements OnModuleDestroy {
         .model<TechnicalRecord>('TechnicalRequestLog')
         .find({
           createdAt: { $gte: range.start, $lt: range.end },
-          ...(query.warehouseId ? { warehouseId: query.warehouseId } : {}),
+          ...(query.warehouseId
+            ? { warehouseId: query.warehouseId.toLowerCase() }
+            : {}),
           ...(query.kind ? { kind: query.kind } : {}),
           ...(query.actorId ? { actorId: query.actorId } : {}),
           ...(query.cursor
