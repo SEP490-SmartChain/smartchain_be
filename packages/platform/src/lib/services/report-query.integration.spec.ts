@@ -205,6 +205,165 @@ function safeUrl(key: string): string {
         reports.view('finance', platform('report_finance.read', 'ops'), {}),
       ).rejects.toMatchObject({ category: 'AUTHORIZATION' });
     });
+    it('pairs reconciled seller freight and actual cost on the same bookings with partial and missing prices', async () => {
+      const at = new Date('2026-09-01T00:00:00Z');
+      const fixture = await owner.$transaction(async (tx) => {
+        const carrier = await tx.carrier.create({
+          data: {
+            code: 'SS1029-FREIGHT-PAIR',
+            name: 'Synthetic report carrier',
+          },
+        });
+        const service = await tx.carrierService.create({
+          data: {
+            carrierId: carrier.id,
+            code: 'PAIR',
+            name: 'Synthetic',
+            transportMode: 'ROAD',
+            volumetricDivisor: 6000,
+          },
+        });
+        const account = await tx.carrierAccount.create({
+          data: {
+            carrierId: carrier.id,
+            warehouseId: warehouseA,
+            environment: 'PRODUCTION',
+            authType: 'API_TOKEN',
+            encryptedCredentials: {},
+            maskedPreview: 'synthetic',
+            pickupMapping: {},
+            status: 'CONNECTED',
+            keyVersion: 'TEST',
+          },
+        });
+        const order = await tx.order.create({
+          data: {
+            tenantId: sellerA,
+            externalOrderCode: 'SS1029-FREIGHT-PAIR',
+            sourceChannel: 'TEST',
+            recipientName: 'Synthetic',
+            recipientPhone: '0000000000',
+            recipientAddress: 'Synthetic',
+            toProvinceCode: 'TEST',
+            toWardCode: 'TEST',
+            declaredValue: 0,
+            codAmount: 0,
+            totalAmount: 0,
+            customerShippingFee: 0,
+            shippingFeePayer: 'SENDER',
+            createdAt: at,
+          },
+        });
+        const parcels: string[] = [];
+        for (const [index, prices] of [
+          { sell: '9007199254740993', cost: '9007199254740000' },
+          { sell: '100000', cost: null },
+          { sell: null, cost: '3000' },
+        ].entries()) {
+          const parcel = await tx.fulfillmentOrder.create({
+            data: {
+              tenantId: sellerA,
+              parentOrderId: order.id,
+              warehouseId: warehouseA,
+              sequenceNo: index + 1,
+              codAmount: 0,
+              chargeableWeightG: 10,
+              status: 'PICKED',
+              createdAt: at,
+            },
+          });
+          parcels.push(parcel.id);
+          const packing = await tx.packingRecord.create({
+            data: {
+              tenantId: sellerA,
+              fulfillmentOrderId: parcel.id,
+              warehouseId: warehouseA,
+              contentVerifiedAt: at,
+              packedAt: at,
+              actualWeightG: 10,
+              actualLengthCm: 10,
+              actualWidthCm: 10,
+              actualHeightCm: 10,
+              packedByPlatformUserId: '00000300-0000-0000-0000-000000000004',
+            },
+          });
+          await tx.fulfillmentOrder.update({
+            where: { id: parcel.id },
+            data: { status: 'PACKED' },
+          });
+          await tx.shipment.create({
+            data: {
+              tenantId: sellerA,
+              fulfillmentOrderId: parcel.id,
+              warehouseId: warehouseA,
+              carrierId: carrier.id,
+              serviceId: service.id,
+              carrierAccountId: account.id,
+              packingRecordId: packing.id,
+              chargeableWeightG: 10,
+              shippingFee: 0,
+              status: 'LABEL_CREATED',
+              bookingState: 'CONFIRMED',
+              bookingRef: `SS1029-PAIR-${index}`,
+              codAmountVnd: 0,
+              ratingSnapshot: { schemaVersion: 1 },
+              dispatchSnapshot: { schemaVersion: 1 },
+              sellerFreightSnapshotVnd: prices.sell,
+              reconciledCostVnd: prices.cost,
+              createdAt: at,
+            },
+          });
+        }
+        return {
+          carrier: carrier.id,
+          service: service.id,
+          account: account.id,
+          order: order.id,
+          parcels,
+        };
+      });
+      try {
+        const result = await reports.view(
+          'finance',
+          platform('report_finance.read', 'accountant', warehouseA),
+          { from: '2026-09-01', to: '2026-09-01', warehouseId: warehouseA },
+        );
+        expect(metric(result, 'sellerFreight')).toBe('9007199254840993');
+        expect(metric(result, 'reconciledSellerFreight')).toBe(
+          '9007199254740993',
+        );
+        expect(metric(result, 'actualCost')).toBe('9007199254740000');
+        expect(metric(result, 'actualMargin')).toBe('993');
+        expect(metric(result, 'reconciledCoverage')).toBe('1');
+        expect(
+          result.sections.find((row) => row.id === 'freight')?.status,
+        ).toBe('PARTIAL');
+        const empty = await reports.view(
+          'finance',
+          platform('report_finance.read', 'accountant', warehouseB),
+          { from: '2026-09-01', to: '2026-09-01', warehouseId: warehouseB },
+        );
+        expect(metric(empty, 'reconciledSellerFreight')).toBeNull();
+        expect(metric(empty, 'actualCost')).toBeNull();
+        expect(metric(empty, 'actualMargin')).toBeNull();
+      } finally {
+        await owner.$transaction(async (tx) => {
+          await tx.shipment.deleteMany({
+            where: { fulfillmentOrderId: { in: fixture.parcels } },
+          });
+          await tx.packingRecord.deleteMany({
+            where: { fulfillmentOrderId: { in: fixture.parcels } },
+          });
+          await tx.fulfillmentOrder.deleteMany({
+            where: { id: { in: fixture.parcels } },
+          });
+          await tx.order.delete({ where: { id: fixture.order } });
+          await tx.carrierAccount.delete({ where: { id: fixture.account } });
+          await tx.carrierService.delete({ where: { id: fixture.service } });
+          await tx.carrier.delete({ where: { id: fixture.carrier } });
+        });
+      }
+    });
     it('keeps missing SLA evidence unknown while reporting real completed-work counts', async () => {
       const result = await reports.view(
         'warehouse',

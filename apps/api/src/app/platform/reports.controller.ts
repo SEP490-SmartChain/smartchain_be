@@ -125,6 +125,8 @@ export class ReportsController {
   @ApiOperation({
     summary:
       'UC-151: accrued fees and paired freight margin, with actual-cost coverage',
+    description:
+      'sellerFreight covers the full booking cohort. reconciledSellerFreight and actualCost cover the same priced, reconciled bookings; their difference is actualMargin. Missing measurements remain null.',
   })
   finance(@CurrentUser() actor: AuthPrincipal, @Query() query: ReportQueryDto) {
     return this.reports.view(

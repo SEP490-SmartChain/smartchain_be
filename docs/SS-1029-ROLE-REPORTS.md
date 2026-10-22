@@ -72,11 +72,20 @@ There are no report export or audit update/delete endpoints in this change.
 - Freight margins pair each recorded seller price with expected/reconciled cost
   on the same booking. Actual-cost coverage is explicit. Unreconciled records do
   not get a fabricated zero cost. Fees are accrual, not cash receipts.
+  `sellerFreight` covers the full priced booking cohort. The additive VND metric
+  `reconciledSellerFreight` covers only seller prices paired with a reconciled cost,
+  so `reconciledSellerFreight - actualCost = actualMargin` for that same cohort.
+  Missing seller prices are excluded from both paired sums; no paired rows yields
+  null, while a recorded zero stays zero. Existing totals and field meanings stay
+  unchanged.
 - Health reads Redis queue metadata and counts waiting/active/delayed/**failed**
   jobs; failed jobs are not labelled a dedicated DLQ. Only expiring live worker
-  heartbeats count. Discovery is bounded; Redis errors return unavailable. Historic
-  uptime remains unavailable. A bounded operational projection shows dispatch
-  outcomes from the last 24 hours and current failed/retrying outbox work, with
+  heartbeats count. Discovery is bounded; Redis errors return unavailable.
+  Queue-count probes run concurrently within the existing 100-queue discovery cap;
+  a failed probe does not publish a partly collected queue list as complete.
+  Historic uptime remains unavailable. A bounded operational projection shows
+  dispatch outcomes from the last 24 hours and current failed/retrying outbox work,
+  with
   business UUIDs, attempt numbers and recorded retry schedule. Validation rejection,
   timeout, circuit-open and unknown outcomes are distinct. No raw exception text,
   payload or credential is returned. This screen cannot resolve parcels.
@@ -95,11 +104,20 @@ User audit reads the existing `audit_logs` Mongo collection; arbitrary before/af
 snapshots are never returned. Only status, activation, version, role/warehouse IDs
 and reason are projected, with bounded values and secret/contact masking.
 Collection absence or storage failure is distinguishable from no matching records.
+A nonempty audit search skips collection metadata. An empty search still checks
+collection existence: MongoDB `find()` on a missing collection would otherwise
+conceal an unprovisioned audit source as empty success. This preserves the missing
+source versus no-matching-records distinction without probing metadata on every
+successful read.
 
 Technical telemetry records authenticated controller attempts after guards, from
 registered route templates, outcome/category, timing and safe correlation. It
-does not record URL/query/body/headers/IP/response payload. Requests rejected by
-authentication/guards are outside this interceptor's evidence. Report polling is
+records only a scalar warehouse UUID from path, query or body (in that precedence),
+normalized to lowercase; malformed/array/object values stay unscoped. This is the
+requested resource of an attempt, not an authorization grant or proof of execution.
+All other URL/query/body/headers/IP/response payload data remains excluded.
+Requests rejected by authentication/guards are outside this interceptor's evidence.
+Report polling is
 excluded. Telemetry is best effort, 90-day TTL, and logs an operational gap on
 failure; it does not replace canonical transactional audit/outbox. No historical
 attempts are backfilled and no missing log proves an operation succeeded.
@@ -143,3 +161,10 @@ Frontend uses the same report API in Dashboard, Analytics, Admin Audit and healt
 pages. Options and data are cleared when identity changes; requests are aborted
 on unmount/filter changes. Loading, denied, empty, partial and source-error states
 are separate; no hardcoded successful KPI or operational action is supplied.
+
+Follow-up review on 22/10/2026: 38 focused API/service tests and 19 isolated
+PostgreSQL/MongoDB/Redis integration tests passed. They cover path/query/body
+warehouse metadata without payload leakage, concurrent queue probes and source
+failure, audit missing-versus-empty storage and metadata-query avoidance, and
+exact reconciled freight pairs including missing prices and warehouse isolation.
+No schema, RLS permission or business write flow changes are part of this follow-up.

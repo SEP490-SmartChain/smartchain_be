@@ -167,4 +167,68 @@ describe('Scoped reporting invariants', () => {
       expect.arrayContaining(['warehouse', 'inventory', 'audit', 'logs']),
     );
   });
+  it.each([
+    {
+      sell: '9007199254840993',
+      reconciled_sell: '9007199254740993',
+      actual: '9007199254740000',
+      actual_margin: '993',
+      actual_count: '1',
+      total: '2',
+    },
+    {
+      sell: '100000',
+      reconciled_sell: null,
+      actual: null,
+      actual_margin: null,
+      actual_count: '0',
+      total: '1',
+    },
+    {
+      sell: '0',
+      reconciled_sell: '0',
+      actual: '0',
+      actual_margin: '0',
+      actual_count: '1',
+      total: '1',
+    },
+  ])(
+    'exposes an exact paired seller total for the reconciled freight cohort: $actual_count/$total',
+    async (freight) => {
+      raw
+        .mockResolvedValueOnce([{ allowed: true, owner: false }])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([freight]);
+      const result = await service.view(
+        'finance',
+        {
+          actorScope: 'PLATFORM',
+          platformUserId: '00000000-0000-4000-8000-000000000001',
+          action: 'report_finance.read',
+        },
+        {},
+      );
+      const metrics = result.sections.find(
+        (row) => row.id === 'freight',
+      )?.metrics;
+      expect(metrics?.find((row) => row.key === 'sellerFreight')?.value).toBe(
+        freight.sell,
+      );
+      expect(
+        metrics?.find((row) => row.key === 'reconciledSellerFreight'),
+      ).toEqual({
+        key: 'reconciledSellerFreight',
+        value: freight.reconciled_sell,
+        unit: 'VND',
+        basis: 'matched_seller_and_reconciled_cost_rows',
+      });
+      if (freight.reconciled_sell !== null && freight.actual !== null)
+        expect(BigInt(freight.reconciled_sell) - BigInt(freight.actual)).toBe(
+          BigInt(freight.actual_margin ?? '0'),
+        );
+      expect(result.sections.find((row) => row.id === 'freight')?.status).toBe(
+        freight.actual_count === freight.total ? 'AVAILABLE' : 'PARTIAL',
+      );
+    },
+  );
 });

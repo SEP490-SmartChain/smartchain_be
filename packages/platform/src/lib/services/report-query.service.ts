@@ -578,6 +578,7 @@ export class ReportQueryService {
           const [freight] = await tx.$queryRaw<
             {
               sell: string | null;
+              reconciled_sell: string | null;
               expected: string | null;
               actual: string | null;
               estimate_margin: string | null;
@@ -586,7 +587,7 @@ export class ReportQueryService {
               actual_count: string;
               total: string;
             }[]
-          >`SELECT sum(seller_freight_snapshot_vnd)::text sell,sum(purchase_expected_fee_vnd) FILTER(WHERE seller_freight_snapshot_vnd IS NOT NULL)::text expected,sum(reconciled_cost_vnd) FILTER(WHERE seller_freight_snapshot_vnd IS NOT NULL)::text actual,sum(seller_freight_snapshot_vnd-purchase_expected_fee_vnd)::text estimate_margin,sum(seller_freight_snapshot_vnd-reconciled_cost_vnd)::text actual_margin,count(*) FILTER(WHERE seller_freight_snapshot_vnd IS NOT NULL AND purchase_expected_fee_vnd IS NOT NULL)::text expected_count,count(*) FILTER(WHERE seller_freight_snapshot_vnd IS NOT NULL AND reconciled_cost_vnd IS NOT NULL)::text actual_count,count(*)::text total FROM shipments WHERE ${period} ${warehouse} AND active AND direction='OUTBOUND' AND booking_state IN ('CONFIRMED','COMPLETED')`;
+          >`SELECT sum(seller_freight_snapshot_vnd)::text sell,sum(seller_freight_snapshot_vnd) FILTER(WHERE reconciled_cost_vnd IS NOT NULL)::text reconciled_sell,sum(purchase_expected_fee_vnd) FILTER(WHERE seller_freight_snapshot_vnd IS NOT NULL)::text expected,sum(reconciled_cost_vnd) FILTER(WHERE seller_freight_snapshot_vnd IS NOT NULL)::text actual,sum(seller_freight_snapshot_vnd-purchase_expected_fee_vnd)::text estimate_margin,sum(seller_freight_snapshot_vnd-reconciled_cost_vnd)::text actual_margin,count(*) FILTER(WHERE seller_freight_snapshot_vnd IS NOT NULL AND purchase_expected_fee_vnd IS NOT NULL)::text expected_count,count(*) FILTER(WHERE seller_freight_snapshot_vnd IS NOT NULL AND reconciled_cost_vnd IS NOT NULL)::text actual_count,count(*)::text total FROM shipments WHERE ${period} ${warehouse} AND active AND direction='OUTBOUND' AND booking_state IN ('CONFIRMED','COMPLETED')`;
           sections.push({
             id: 'freight',
             status:
@@ -598,6 +599,11 @@ export class ReportQueryService {
                 'sellerFreight',
                 freight?.sell ?? null,
                 'seller_freight_snapshot_booked_cohort',
+              ),
+              money(
+                'reconciledSellerFreight',
+                freight?.reconciled_sell ?? null,
+                'matched_seller_and_reconciled_cost_rows',
               ),
               money(
                 'expectedCost',
