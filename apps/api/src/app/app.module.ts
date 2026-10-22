@@ -112,7 +112,7 @@ import { createLoggerParams } from './config/logger.config';
     RulesModule.register({ imports: [CatalogModule] }),
     RatingModule,
     OrdersModule,
-    AllocationModule,
+    AllocationModule.withEvidenceStorage(UploadModule),
     DispatchModule.register({ imports: [UploadModule] }),
     TrackingModule,
     FanoutModule,

@@ -73,6 +73,51 @@ describe('PickingController HTTP authorization and retry contract', () => {
   afterAll(async () => {
     await app.close();
   });
+  it('allows only Staff image upload with bounded MIME, size and checksum metadata', async () => {
+    const url = `${base}/pick-lines/${id}/evidence/presign?warehouseId=${warehouseId}`;
+    const body = {
+      contentType: 'image/png',
+      fileSizeBytes: 68,
+      sha256: 'a'.repeat(64),
+    };
+    const send = (value: unknown) =>
+      fetch(url, {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer synthetic',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(value),
+      });
+    iam.authenticate.mockResolvedValue(manager);
+    expect((await send(body)).status).toBe(403);
+    expect(picking.presignEvidence).not.toHaveBeenCalled();
+    iam.authenticate.mockResolvedValue({
+      ...manager,
+      roles: ['WAREHOUSE_STAFF'],
+    });
+    for (const patch of [
+      { contentType: 'image/svg+xml' },
+      { fileSizeBytes: 5242881 },
+      { sha256: 'bad' },
+      { objectKey: 'forged' },
+    ])
+      expect((await send({ ...body, ...patch })).status).toBe(400);
+    picking.presignEvidence.mockResolvedValue({
+      evidenceKey: 'scoped-key',
+      upload: {},
+    });
+    expect((await send(body)).status).toBe(200);
+    expect(picking.presignEvidence).toHaveBeenCalledWith(
+      id,
+      body,
+      expect.objectContaining({
+        platformUserId: id,
+        warehouseId,
+        action: 'inventory.update',
+      }),
+    );
+  });
   beforeEach(() => {
     jest.resetAllMocks();
     iam.authenticate.mockResolvedValue(manager);

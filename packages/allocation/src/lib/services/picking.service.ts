@@ -1,16 +1,21 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
-
+import { Injectable, Optional } from '@nestjs/common';
+import { EvidenceStorage, UploadRateLimiter } from '@orca/shared';
 import { Prisma } from '@prisma/client';
 import {
   PrismaService,
   type OrcaPlatformRlsContext,
   type OrcaRlsContext,
 } from '@orca/db';
-import { InventoryFacade } from '@orca/inventory';
+import { InventoryFacade, PickShortageInventoryService } from '@orca/inventory';
 import { pickError, validatePickScan } from '../domain/pick-scan';
-
-import type { PickWaveDto, PickScanDto } from '../dto/picking.dto';
+import { newPickEvidence, pickEvidenceObject } from '../domain/pick-evidence';
+import type {
+  PickWaveDto,
+  PickScanDto,
+  PickShortDto,
+  PickReplacementDto,
+} from '../dto/picking.dto';
 
 const LINE_SELECT = {
   id: true,
@@ -48,7 +53,113 @@ export class PickingService {
   constructor(
     private readonly db: PrismaService,
     private readonly inventory: InventoryFacade,
+    private readonly shortInventory: PickShortageInventoryService,
+    @Optional() private readonly evidenceStorage?: EvidenceStorage,
+    @Optional() private readonly evidenceLimiter?: UploadRateLimiter,
   ) {}
+
+  private async evidenceScope(
+    lineId: string,
+    context: OrcaRlsContext,
+    read = false,
+  ) {
+    this.scope(context, read ? 'execution.read' : 'inventory.update');
+    return this.db.withOrcaContext(context, async (tx) => {
+      const manager = await this.role(tx, context, false, !read);
+      const line = await this.line(tx, lineId, context, read && manager);
+      if (
+        !read &&
+        !line.orcaInventoryReservationFulfillmentItemLotId.some(
+          (r) => r.status === 'PICK_ASSIGNED' && r.qty > r.consumedQty,
+        )
+      )
+        throw pickError(
+          'NOT_ASSIGNED',
+          'An unpicked assigned quantity is required.',
+        );
+      return {
+        tenantId: line.tenantId,
+        warehouseId: context.warehouseId,
+        lineId,
+        actorId: context.platformUserId,
+      };
+    });
+  }
+  async presignEvidence(
+    lineId: string,
+    input: { contentType: string; fileSizeBytes: number; sha256: string },
+    context: OrcaRlsContext,
+  ) {
+    const scope = await this.evidenceScope(lineId, context);
+    if (!this.evidenceStorage || !this.evidenceLimiter)
+      throw pickError(
+        'EVIDENCE_UNAVAILABLE',
+        'Evidence storage is unavailable.',
+      );
+    const object = newPickEvidence(scope, input);
+    if (
+      !(await this.evidenceLimiter.consume(scope.tenantId, scope.actorId))
+        .isAllowed
+    )
+      throw pickError(
+        'EVIDENCE_RATE_LIMITED',
+        'Wait before uploading another image.',
+      );
+    return {
+      evidenceKey: object.objectKey,
+      upload: await this.evidenceStorage.signUpload(object),
+    };
+  }
+  async confirmEvidence(lineId: string, key: string, context: OrcaRlsContext) {
+    const scope = await this.evidenceScope(lineId, context);
+    if (!this.evidenceStorage)
+      throw pickError(
+        'EVIDENCE_UNAVAILABLE',
+        'Evidence storage is unavailable.',
+      );
+    await this.evidenceStorage.verify(pickEvidenceObject(key, scope));
+    return { evidenceKey: key, verified: true };
+  }
+  async downloadEvidence(lineId: string, key: string, context: OrcaRlsContext) {
+    const scope = await this.evidenceScope(lineId, context, true);
+    if (!this.evidenceStorage)
+      throw pickError(
+        'EVIDENCE_UNAVAILABLE',
+        'Evidence storage is unavailable.',
+      );
+    pickEvidenceObject(key, scope, false);
+    const allowed = await this.db.withOrcaContext(context, async (tx) => {
+      const rows = await tx.operationalException.findMany({
+        where: {
+          aggregateId: lineId,
+          warehouseId: scope.warehouseId,
+          reasonCode: 'PICK_SHORT',
+        },
+        select: { evidenceRefs: true },
+        take: 100,
+      });
+      return rows.some((row) => {
+        const value = row.evidenceRefs;
+        if (!value || typeof value !== 'object' || Array.isArray(value))
+          return false;
+        const reported = value['reported'];
+        return (
+          value['evidenceKey'] === key ||
+          (reported &&
+            typeof reported === 'object' &&
+            !Array.isArray(reported) &&
+            reported['evidenceKey'] === key)
+        );
+      });
+    });
+    if (!allowed)
+      throw pickError(
+        'INVALID_EVIDENCE',
+        'This image is not attached to this pick shortage.',
+        'AUTHORIZATION',
+      );
+    return this.evidenceStorage.signDownload(key);
+  }
 
   async list(context: OrcaRlsContext, cursor?: string) {
     this.scope(context, 'execution.read');
@@ -446,6 +557,234 @@ export class PickingService {
             pickedQty: line.pickedQty + input.qty,
             remainingQty: reservation.qty - reservation.consumedQty - input.qty,
             version: line.version + 1,
+          };
+        },
+      );
+    });
+  }
+  async short(lineId: string, input: PickShortDto, context: OrcaRlsContext) {
+    this.scope(context, 'inventory.update');
+    // Object I/O is outside the effect transaction. Live role/assignment and durable
+    // replay are checked again below; a completed replay never depends on storage.
+    const preflight = await this.db.withOrcaContext(context, async (tx) => {
+      await this.role(tx, context, false, true);
+      const line = await this.line(tx, lineId, context);
+      const prior = await tx.pickOperation.findUnique({
+        where: {
+          warehouseId_operationKey: {
+            warehouseId: context.warehouseId,
+            operationKey: input.clientScanId,
+          },
+        },
+      });
+      return { tenantId: line.tenantId, replay: !!prior };
+    });
+    if (!preflight.replay) {
+      if (!this.evidenceStorage)
+        throw pickError(
+          'EVIDENCE_UNAVAILABLE',
+          'Upload storage is unavailable.',
+        );
+      await this.evidenceStorage.verify(
+        pickEvidenceObject(input.evidenceKey, {
+          tenantId: preflight.tenantId,
+          warehouseId: context.warehouseId,
+          lineId,
+          actorId: context.platformUserId,
+        }),
+      );
+    }
+    return this.db.withOrcaContext(context, async (tx) => {
+      await this.role(tx, context, false, true);
+      const line = await this.line(tx, lineId, context);
+      return this.operation(
+        tx,
+        context,
+        input.clientScanId,
+        'SHORT',
+        { lineId, ...input },
+        async () => {
+          this.assertParentReady(line.parentReady);
+          const remaining =
+            line.orcaInventoryReservationFulfillmentItemLotId.reduce(
+              (sum, r) => sum + r.qty - r.consumedQty,
+              0,
+            );
+          if (
+            line.version !== input.expectedVersion ||
+            input.observedQty >= remaining ||
+            !input.reason.trim() ||
+            !input.evidenceKey.trim()
+          )
+            throw pickError(
+              'INVALID_SHORTAGE',
+              'Record evidence and an observed quantity below the remaining hold.',
+              'VALIDATION',
+            );
+          if (
+            await tx.operationalException.count({
+              where: {
+                aggregateId: line.id,
+                reasonCode: 'PICK_SHORT',
+                status: 'OPEN',
+              },
+            })
+          )
+            throw pickError(
+              'PICK_SHORT',
+              'This line already has an unresolved shortage.',
+            );
+          const countId = randomUUID(),
+            id = randomUUID();
+          await tx.operationalException.create({
+            data: {
+              id,
+              tenantId: line.tenantId,
+              warehouseId: line.warehouseId,
+              aggregateType: 'pick_line',
+              aggregateId: line.id,
+              reasonCode: 'PICK_SHORT',
+              status: 'OPEN',
+              correlationId: input.clientScanId,
+              evidenceRefs: {
+                observedQty: input.observedQty,
+                remainingQty: remaining,
+                pickedQty: line.pickedQty,
+                reason: input.reason,
+                evidenceKey: input.evidenceKey,
+                spotCountId: countId,
+                actorId: context.platformUserId,
+              },
+            },
+          });
+          await this.shortInventory.request(id, context, tx);
+          await tx.fulfillmentItemLot.update({
+            where: { id: line.id },
+            data: { version: { increment: 1 } },
+          });
+          if (line.pickWaveId)
+            await tx.pickWave.update({
+              where: { id: line.pickWaveId },
+              data: { status: 'EXCEPTION', version: { increment: 1 } },
+            });
+          await tx.outboxEvent.createMany({
+            data: [
+              {
+                id: randomUUID(),
+                tenantId: line.tenantId,
+                warehouseId: line.warehouseId,
+                aggregateType: 'pick_line',
+                aggregateId: line.id,
+                type: 'pick.short_reported',
+                payload: { version: 1, shortageId: id, spotCountId: countId },
+              },
+            ],
+          });
+          return {
+            shortageId: id,
+            status: 'PICK_SHORT',
+            spotCountId: countId,
+            pickedQty: line.pickedQty,
+            version: line.version + 1,
+          };
+        },
+      );
+    });
+  }
+  async replace(
+    shortageId: string,
+    input: PickReplacementDto,
+    context: OrcaRlsContext,
+  ) {
+    this.scope(context, 'execution.update');
+    // UC-84 explicitly authorizes Manager's reservation correction, never physical consumption.
+    const inventoryContext = {
+      ...context,
+      action: 'inventory.update' as const,
+    };
+    return this.db.withOrcaContext(inventoryContext, async (tx) => {
+      await this.role(tx, context, true);
+      return this.operation(
+        tx,
+        inventoryContext,
+        input.clientScanId,
+        'REPLACE',
+        { shortageId, ...input },
+        async () => {
+          await tx.$queryRaw`SELECT id FROM operational_exceptions WHERE id=${shortageId}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
+          const shortage = await tx.operationalException.findFirst({
+            where: {
+              id: shortageId,
+              warehouseId: context.warehouseId,
+              reasonCode: 'PICK_SHORT',
+              status: 'OPEN',
+              aggregateType: 'pick_line',
+            },
+          });
+          if (!shortage || !input.reason.trim())
+            throw pickError(
+              'NOT_FOUND',
+              'Open shortage and approval reason are required.',
+              'NOT_FOUND',
+            );
+          const line = await this.line(tx, shortage.aggregateId, context, true);
+          this.assertParentReady(line.parentReady);
+          const reservation =
+            line.orcaInventoryReservationFulfillmentItemLotId.find(
+              (r) => r.status === 'PICK_ASSIGNED',
+            );
+          if (!reservation)
+            throw pickError(
+              'NO_REPLACEMENT',
+              'The source reservation is no longer assigned.',
+            );
+          const holds = await this.inventory.reserveFefo(
+            {
+              tenantId: line.tenantId,
+              warehouseId: line.warehouseId,
+              fulfillmentOrderId: line.orcaFulfillmentItem.fulfillmentOrderId,
+              fulfillmentItemId: line.orcaFulfillmentItem.id,
+              productId: line.productId,
+              qty: reservation.qty - reservation.consumedQty,
+              operationKey: `replace:${input.clientScanId}`,
+              replacementReservationId: reservation.id,
+              substitutionApprovalRef: shortage.id,
+            },
+            inventoryContext,
+            tx,
+          );
+          await tx.fulfillmentItemLot.updateMany({
+            where: { id: { in: holds.map((h) => h.fulfillmentItemLotId) } },
+            data: { pickWaveId: line.pickWaveId, version: { increment: 1 } },
+          });
+          await tx.operationalException.update({
+            where: { id: shortage.id },
+            data: {
+              status: 'RESOLVED',
+              resolutionRef: input.clientScanId,
+              evidenceRefs: {
+                reported: shortage.evidenceRefs,
+                approvedBy: context.platformUserId,
+                approvedAt: new Date().toISOString(),
+                reason: input.reason,
+                replacements: holds.map((h) => ({
+                  lotId: h.lotId,
+                  binId: h.binId,
+                  qty: h.qty,
+                })),
+                replacementLineIds: holds.map((h) => h.fulfillmentItemLotId),
+              },
+            },
+          });
+          if (line.pickWaveId)
+            await tx.pickWave.update({
+              where: { id: line.pickWaveId },
+              data: { status: 'IN_PROGRESS', version: { increment: 1 } },
+            });
+          return {
+            shortageId: shortage.id,
+            status: 'RESOLVED',
+            replacementLineIds: holds.map((h) => h.fulfillmentItemLotId),
           };
         },
       );
