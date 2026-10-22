@@ -82,15 +82,14 @@ export class ReportHealthService implements OnModuleDestroy {
       ],
     });
     try {
-      if (!this.redis) throw new Error('Redis is not configured.');
-      if (this.redis.status === 'wait') await this.redis.connect();
+      const redis = this.redis;
+      if (!redis) throw new Error('Redis is not configured.');
+      if (redis.status === 'wait') await redis.connect();
       const start = performance.now();
-      await this.redis.ping();
+      await redis.ping();
       const latency = (performance.now() - start).toFixed(2);
       const heartbeats = await this.keys(`${WORKER_HEARTBEAT_KEY_PREFIX}*`);
-      const ttls = await Promise.all(
-        heartbeats.map((key) => this.redis?.ttl(key)),
-      );
+      const ttls = await Promise.all(heartbeats.map((key) => redis.ttl(key)));
       const activeWorkers = ttls.filter(
         (ttl) => typeof ttl === 'number' && ttl > 0,
       ).length;
@@ -111,29 +110,37 @@ export class ReportHealthService implements OnModuleDestroy {
         .map((key) => key.slice(5, -5))
         .sort();
       if (names.length > 100) throw new Error('Queue limit.');
-      for (const name of names) {
-        const [waiting, active, delayed, failed] = await Promise.all([
-          this.redis.llen(`bull:${name}:wait`),
-          this.redis.llen(`bull:${name}:active`),
-          this.redis.zcard(`bull:${name}:delayed`),
-          this.redis.zcard(`bull:${name}:failed`),
-        ]);
-        sections.push({
-          id: `queue:${name}`,
-          status: 'AVAILABLE',
-          metrics: [
-            metric('waiting', String(waiting), 'count', 'bullmq_waiting_list'),
-            metric('active', String(active), 'count', 'bullmq_active_list'),
-            metric('delayed', String(delayed), 'count', 'bullmq_delayed_set'),
-            metric(
-              'failedJobs',
-              String(failed),
-              'count',
-              'retained_failed_jobs_not_claimed_as_dedicated_dlq',
-            ),
-          ],
-        });
-      }
+      const queues = await Promise.all(
+        names.map(async (name): Promise<ReportSectionDto> => {
+          const [waiting, active, delayed, failed] = await Promise.all([
+            redis.llen(`bull:${name}:wait`),
+            redis.llen(`bull:${name}:active`),
+            redis.zcard(`bull:${name}:delayed`),
+            redis.zcard(`bull:${name}:failed`),
+          ]);
+          return {
+            id: `queue:${name}`,
+            status: 'AVAILABLE',
+            metrics: [
+              metric(
+                'waiting',
+                String(waiting),
+                'count',
+                'bullmq_waiting_list',
+              ),
+              metric('active', String(active), 'count', 'bullmq_active_list'),
+              metric('delayed', String(delayed), 'count', 'bullmq_delayed_set'),
+              metric(
+                'failedJobs',
+                String(failed),
+                'count',
+                'retained_failed_jobs_not_claimed_as_dedicated_dlq',
+              ),
+            ],
+          };
+        }),
+      );
+      sections.push(...queues);
       if (!names.length)
         sections.push({
           id: 'queues',
