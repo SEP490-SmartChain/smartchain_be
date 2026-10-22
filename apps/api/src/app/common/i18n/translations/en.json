@@ -357,5 +357,12 @@
     "cartonsConflict": "Reload the approved receipt. If the result was uncertain, retry the original confirmation.",
     "packagingInvalid": "Use a verified packaging image and confirm the fields against the package.",
     "packagingConflict": "The receipt or suggestion changed. Reload and check the saved evidence before continuing."
+  },
+  "reports": {
+    "REPORT_FILTER_INVALID": "Choose filters that apply to this report.",
+    "REPORT_LOGS_UNAVAILABLE": "Log search is unavailable. Retry later.",
+    "REPORT_RANGE_INVALID": "Choose valid Vietnam business dates spanning at most 92 days.",
+    "REPORT_SCOPE_DENIED": "Your current role or warehouse scope does not allow this report.",
+    "REPORT_UNAVAILABLE": "Report data is unavailable. Retry later."
   }
 }
