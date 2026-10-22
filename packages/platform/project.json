@@ -5,6 +5,14 @@
   "projectType": "library",
   "tags": ["type:feature", "scope:platform"],
   "targets": {
+    "reports-integration": {
+      "executor": "@nx/jest:jest",
+      "parallelism": false,
+      "options": {
+        "jestConfig": "packages/platform/jest.reports.config.cts",
+        "passWithNoTests": false
+      }
+    },
     "build": {
       "executor": "@nx/js:tsc",
       "outputs": ["{options.outputPath}"],

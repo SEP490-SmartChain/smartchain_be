@@ -70,6 +70,7 @@ import { CarrierBreakersController } from './shipments/carrier-breakers.controll
 import { ShipmentsController } from './shipments/shipments.controller';
 import { AdminDivisionsController } from './warehouse/admin-divisions.controller';
 import { PlatformDashboardController } from './platform/platform-dashboard.controller';
+import { ReportsController } from './platform/reports.controller';
 import { PlatformTenantsController } from './platform/platform-tenants.controller';
 import { RulesController } from './rules/rules.controller';
 import { UploadsController } from './uploads/uploads.controller';
@@ -144,6 +145,27 @@ const AUDIT: readonly ControllerAudit[] = [
       create: MANAGER,
       requestStatus: MANAGER,
       confirm: STAFF,
+    },
+  },
+  {
+    controller: ReportsController,
+    methods: {
+      options: [
+        'SELLER_OWNER',
+        'SELLER_STAFF',
+        'WAREHOUSE_MANAGER',
+        'OPS_DISPATCHER',
+        'ORCA_ADMIN',
+        'ORCA_ACCOUNTANT',
+      ],
+      seller: SELLERS,
+      warehouse: ['WAREHOUSE_MANAGER', 'OPS_DISPATCHER'],
+      inventory: ['SELLER_OWNER', 'WAREHOUSE_MANAGER'],
+      carriers: INTEGRATION_OPERATORS,
+      finance: ['ORCA_ADMIN', 'ORCA_ACCOUNTANT'],
+      audit: ADMIN,
+      technical: ['ORCA_ADMIN', 'WAREHOUSE_MANAGER'],
+      observability: INTEGRATION_OPERATORS,
     },
   },
   {
