@@ -15,6 +15,13 @@ class ScanController {
     return undefined;
   }
 }
+@Controller('v1/inventory')
+class BodyScanController {
+  @Post('counts')
+  confirm(): void {
+    return undefined;
+  }
+}
 @Controller('v1/reports')
 class ViewerController {
   @Post('health')
@@ -51,6 +58,12 @@ describe('SS-1029 technical telemetry privacy and outcome', () => {
   });
   function context(
     user: AuthPrincipal | null = principal,
+    resource: {
+      params?: Record<string, string>;
+      query?: Record<string, unknown>;
+      body?: unknown;
+    } = {},
+    controller: typeof ScanController = ScanController,
   ): ExecutionContextHost {
     return new ExecutionContextHost(
       [
@@ -65,11 +78,12 @@ describe('SS-1029 technical telemetry privacy and outcome', () => {
           body: { password: 'private', recipientPhone: '+84912345678' },
           params: { warehouseId: id },
           route: { path: '/api/v1/warehouses/:warehouseId/scans/confirm' },
+          ...resource,
         },
         { statusCode: 201 },
       ],
-      ScanController,
-      ScanController.prototype.confirm,
+      controller,
+      controller.prototype.confirm,
     );
   }
   it('records only a registered route template once, including when a global prefix exists', async () => {
@@ -89,6 +103,107 @@ describe('SS-1029 technical telemetry privacy and outcome', () => {
     );
     expect(JSON.stringify(logs.observe.mock.calls)).not.toMatch(
       /secret|private|84912345678|email@example/,
+    );
+  });
+  it.each(['query', 'body'] as const)(
+    'records a warehouse supplied in %s without retaining other request data',
+    async (source) => {
+      await lastValueFrom(
+        interceptor.intercept(
+          context(
+            principal,
+            {
+              params: {},
+              [source]: {
+                warehouseId: id,
+                token: 'private-token',
+                recipientPhone: '+84912345678',
+              },
+            },
+            BodyScanController,
+          ),
+          { handle: () => of(null) },
+        ),
+      );
+      expect(logs.observe).toHaveBeenCalledWith(
+        expect.objectContaining({
+          warehouseId: id,
+          kind: 'SCAN',
+          route: 'v1/inventory/counts',
+        }),
+      );
+      expect(JSON.stringify(logs.observe.mock.calls)).not.toMatch(
+        /private-token|84912345678/,
+      );
+    },
+  );
+  it('keeps path precedence and does not use lower-priority input to replace an invalid explicit scope', async () => {
+    const foreign = '00000000-0000-4000-8000-000000000002';
+    await lastValueFrom(
+      interceptor.intercept(
+        context(principal, {
+          query: { warehouseId: foreign },
+          body: { warehouseId: foreign },
+        }),
+        { handle: () => of(null) },
+      ),
+    );
+    expect(logs.observe).toHaveBeenLastCalledWith(
+      expect.objectContaining({ warehouseId: id }),
+    );
+    await lastValueFrom(
+      interceptor.intercept(
+        context(principal, {
+          params: { warehouseId: 'invalid' },
+          query: { warehouseId: id },
+        }),
+        { handle: () => of(null) },
+      ),
+    );
+    expect(logs.observe).toHaveBeenLastCalledWith(
+      expect.objectContaining({ warehouseId: null }),
+    );
+  });
+  it.each([
+    ['repeated query', { query: { warehouseId: [id, id] } }],
+    ['nested query', { query: { warehouseId: { $eq: id } } }],
+    ['array body', { body: [{ warehouseId: id }] }],
+    [
+      'invalid body',
+      { body: { warehouseId: '------------------------------------' } },
+    ],
+    ['missing scope', { body: null }],
+  ] as const)(
+    'does not coerce %s into a warehouse scope',
+    async (_name, resource) => {
+      await lastValueFrom(
+        interceptor.intercept(context(principal, { params: {}, ...resource }), {
+          handle: () => of(null),
+        }),
+      );
+      expect(logs.observe).toHaveBeenCalledWith(
+        expect.objectContaining({ warehouseId: null }),
+      );
+    },
+  );
+  it('normalizes a valid UUID without changing the authenticated actor or tenant', async () => {
+    const warehouse = 'ABCDEF00-0000-4000-8000-000000000001';
+    await lastValueFrom(
+      interceptor.intercept(
+        context(principal, {
+          params: {},
+          query: { warehouseId: warehouse, tenantId: 'forged' },
+        }),
+        { handle: () => of(null) },
+      ),
+    );
+    expect(logs.observe).toHaveBeenCalledWith(
+      expect.objectContaining({
+        warehouseId: warehouse.toLowerCase(),
+        actorId: principal.userId,
+        tenantId: null,
+        ownerScope: 'PLATFORM',
+      }),
     );
   });
   it('uses the same application-error HTTP category mapping as the response filter', async () => {

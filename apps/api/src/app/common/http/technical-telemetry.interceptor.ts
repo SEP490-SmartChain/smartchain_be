@@ -17,8 +17,10 @@ interface TelemetryRequest extends HttpRequestContext {
   user?: AuthPrincipal;
   route?: { path?: unknown };
   params?: Record<string, string>;
+  query?: Record<string, unknown>;
+  body?: unknown;
 }
-/** Deliberately records route templates and outcomes only: no URL/query/body/headers/IP/response payload. */
+/** Records route/outcome and the requested warehouse UUID, never arbitrary request payloads. */
 @Injectable()
 export class TechnicalTelemetryInterceptor implements NestInterceptor {
   constructor(private readonly logs: ReportLogService) {}
@@ -55,7 +57,17 @@ export class TechnicalTelemetryInterceptor implements NestInterceptor {
       else if (error instanceof ApplicationError)
         status = CATEGORY_STATUS[error.category];
       else if (error) status = 500;
-      const warehouse = request.params?.['warehouseId'];
+      // This is an attempted resource scope, never an authorization grant or proof of a stock change.
+      const body =
+        typeof request.body === 'object' &&
+        request.body !== null &&
+        !Array.isArray(request.body)
+          ? (request.body as Record<string, unknown>)
+          : undefined;
+      const warehouse =
+        request.params?.['warehouseId'] ??
+        request.query?.['warehouseId'] ??
+        body?.['warehouseId'];
       const uuid =
         /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
       const requestId = getRequestId(request);
@@ -64,7 +76,10 @@ export class TechnicalTelemetryInterceptor implements NestInterceptor {
           actorId: actor.userId,
           ownerScope: actor.actorScope,
           tenantId: actor.tenantId,
-          warehouseId: warehouse && uuid.test(warehouse) ? warehouse : null,
+          warehouseId:
+            typeof warehouse === 'string' && uuid.test(warehouse)
+              ? warehouse.toLowerCase()
+              : null,
           kind:
             request.method === 'POST' &&
             /\/(arrivals|arrival|scans|counts|inspections|confirm|stock)(\/|$)/.test(
