@@ -105,6 +105,12 @@ SS-1077 queued inbound task planning and its scoped worker privileges are docume
 in [PUTAWAY-PLANNING.md](PUTAWAY-PLANNING.md). Planning reserves eligible bin capacity;
 Staff confirmation remains a separate physical command.
 
+The putaway recovery integration suite creates its own loopback PostgreSQL 15 container
+when `ORCA_DISPOSABLE_DB=1`, replays migrations and RLS, and removes it afterwards.
+Recovery discovery therefore cannot consume fixtures from other CI suites. It still
+uses the explicit disposable Redis port and verifies real BullMQ redelivery, restricted
+roles, one task and one event; the job completion deadline remains 20 seconds.
+
 Assigned inbound task confirmation and its RLS/scan/ledger contract are documented
 in [PUTAWAY-CONFIRMATION.md](PUTAWAY-CONFIRMATION.md) (SS-1078 / FU-22 / UC-42/43).
 
