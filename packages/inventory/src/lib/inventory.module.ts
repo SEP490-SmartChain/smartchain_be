@@ -52,7 +52,6 @@ import { ReceiptPackagingAiService } from './services/receipt-packaging-ai.servi
   providers: [
     AllocationStockReader,
     PickShortageInventoryService,
-
     ReceiptCartonService,
     SalesVelocityService,
     AllocationSuggestionService,
@@ -90,7 +89,6 @@ import { ReceiptPackagingAiService } from './services/receipt-packaging-ai.servi
   exports: [
     PickShortageInventoryService,
     AllocationStockReader,
-
     ReceiptCartonService,
     SalesVelocityService,
     AllocationSuggestionService,

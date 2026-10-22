@@ -29,7 +29,9 @@ interface NormalizedException extends ApiErrorBody {
   logStack?: string;
 }
 
-const CATEGORY_STATUS: Record<ApplicationErrorCategory, number> = {
+export const CATEGORY_STATUS: Readonly<
+  Record<ApplicationErrorCategory, number>
+> = {
   VALIDATION: HttpStatus.BAD_REQUEST,
   AUTHENTICATION: HttpStatus.UNAUTHORIZED,
   AUTHORIZATION: HttpStatus.FORBIDDEN,

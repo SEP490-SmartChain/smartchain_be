@@ -360,5 +360,12 @@
     "cartonsConflict": "Tải lại phiếu nhận hàng đã duyệt. Nếu chưa rõ kết quả, hãy thử lại xác nhận ban đầu.",
     "packagingInvalid": "Dùng ảnh bao bì đã xác minh và đối chiếu các trường với bao bì thực tế.",
     "packagingConflict": "Phiếu nhận hoặc gợi ý đã thay đổi. Tải lại và kiểm tra dữ liệu đã lưu trước khi tiếp tục."
+  },
+  "reports": {
+    "REPORT_FILTER_INVALID": "Chọn bộ lọc phù hợp với báo cáo này.",
+    "REPORT_LOGS_UNAVAILABLE": "Chưa thể tra cứu nhật ký. Vui lòng thử lại sau.",
+    "REPORT_RANGE_INVALID": "Chọn khoảng ngày hợp lệ theo giờ Việt Nam, tối đa 92 ngày.",
+    "REPORT_SCOPE_DENIED": "Vai trò hoặc phạm vi kho hiện tại không cho phép xem báo cáo này.",
+    "REPORT_UNAVAILABLE": "Chưa thể đọc dữ liệu báo cáo. Vui lòng thử lại sau."
   }
 }
