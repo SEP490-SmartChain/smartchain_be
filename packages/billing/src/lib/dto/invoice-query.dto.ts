@@ -10,11 +10,14 @@ import {
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
-export class InvoiceQueryDto {
+export class InvoiceTargetQueryDto {
   @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()
   @IsUUID('4')
   tenantId?: string;
+}
+
+export class InvoiceQueryDto extends InvoiceTargetQueryDto {
   @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()
   @IsUUID('4')

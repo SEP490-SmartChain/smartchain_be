@@ -23,6 +23,7 @@ import {
   InvoiceLineViewDto,
   InvoicePaymentInstructionsDto,
   InvoiceQueryDto,
+  InvoiceTargetQueryDto,
   InvoiceQueryService,
   InvoiceSummaryDto,
   MonthlyInvoiceService,
@@ -74,7 +75,7 @@ export class InvoicesController {
   detail(
     @CurrentUser() actor: AuthPrincipal,
     @Param('id', ParseUUIDPipe) id: string,
-    @Query() query: InvoiceQueryDto,
+    @Query() query: InvoiceTargetQueryDto,
   ) {
     return this.invoices.detail(actor, id, query.tenantId);
   }
@@ -105,7 +106,7 @@ export class InvoicesController {
   async pdf(
     @CurrentUser() actor: AuthPrincipal,
     @Param('id', ParseUUIDPipe) id: string,
-    @Query() query: InvoiceQueryDto,
+    @Query() query: InvoiceTargetQueryDto,
     @Res() response: Response,
   ): Promise<void> {
     const bytes = await this.invoices.pdf(actor, id, query.tenantId);

@@ -42,6 +42,30 @@ const invoiceRead = {
 } satisfies Prisma.InvoiceSelect;
 type InvoiceRow = Prisma.InvoiceGetPayload<{ select: typeof invoiceRead }>;
 
+const invoiceLineRead = {
+  id: true,
+  lineNo: true,
+  descriptionSnapshot: true,
+  quantity: true,
+  unit: true,
+  unitPriceVnd: true,
+  amountVnd: true,
+  billableEventId: true,
+  ledgerEntryId: true,
+  orcaBillableEvent: {
+    select: {
+      feeType: true,
+      refType: true,
+      refId: true,
+      eventAt: true,
+      tariffVersionRef: true,
+    },
+  },
+} satisfies Prisma.InvoiceLineSelect;
+type InvoiceLineRow = Prisma.InvoiceLineGetPayload<{
+  select: typeof invoiceLineRead;
+}>;
+
 @Injectable()
 export class InvoiceQueryService {
   constructor(
@@ -163,45 +187,11 @@ export class InvoiceQueryService {
           orderBy: { lineNo: 'asc' },
           take: query.limit + 1,
           ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
-          select: {
-            id: true,
-            lineNo: true,
-            descriptionSnapshot: true,
-            quantity: true,
-            unit: true,
-            unitPriceVnd: true,
-            amountVnd: true,
-            billableEventId: true,
-            ledgerEntryId: true,
-            orcaBillableEvent: {
-              select: {
-                feeType: true,
-                refType: true,
-                refId: true,
-                eventAt: true,
-                tariffVersionRef: true,
-              },
-            },
-          },
+          select: invoiceLineRead,
         });
         const items = rows.slice(0, query.limit);
         return {
-          items: items.map((row) => ({
-            id: row.id,
-            lineNo: row.lineNo,
-            description: row.descriptionSnapshot,
-            quantity: row.quantity.toString(),
-            unit: row.unit,
-            unitPriceVnd: row.unitPriceVnd.toFixed(0),
-            amountVnd: row.amountVnd.toFixed(0),
-            billableEventId: row.billableEventId,
-            ledgerEntryId: row.ledgerEntryId,
-            feeType: row.orcaBillableEvent?.feeType ?? null,
-            refType: row.orcaBillableEvent?.refType ?? null,
-            refId: row.orcaBillableEvent?.refId ?? null,
-            eventAt: row.orcaBillableEvent?.eventAt.toISOString() ?? null,
-            tariffVersionRef: row.orcaBillableEvent?.tariffVersionRef ?? null,
-          })),
+          items: items.map((row) => this.line(row)),
           pagination: {
             limit: query.limit,
             hasNext: rows.length > query.limit,
@@ -245,30 +235,45 @@ export class InvoiceQueryService {
     id: string,
     target?: string,
   ): Promise<Buffer> {
-    const invoice = await this.detail(actor, id, target);
-    if (invoice.documentStatus !== 'ISSUED')
-      throw commercialError(
-        'INVOICE_PDF_NOT_ISSUED',
-        'Only issued documents can be exported.',
-        'BUSINESS_RULE',
-      );
-    const rows: InvoiceLineViewDto[] = [];
-    let cursor: string | undefined;
-    do {
-      const page = await this.lines(actor, id, {
-        tenantId: target,
-        limit: 100,
-        cursor,
-      });
-      rows.push(...page.items);
-      cursor = page.pagination.nextCursor ?? undefined;
-      if (rows.length > 10000)
-        throw commercialError(
-          'INVOICE_EXPORT_LIMIT',
-          'This invoice exceeds the reviewed export limit.',
-          'BUSINESS_RULE',
-        );
-    } while (cursor);
+    const tenantId = this.seller(actor, target);
+    const { invoice, rows } = await this.db.withOrcaActor(
+      orcaDatabaseContext(actor, 'finance.read', { tenantId }),
+      async (tx) => {
+        const row = await tx.invoice.findFirst({
+          where: { id, tenantId },
+          select: invoiceRead,
+        });
+        if (!row)
+          throw commercialError(
+            'INVOICE_NOT_FOUND',
+            'The invoice is unavailable in this seller scope.',
+            'NOT_FOUND',
+          );
+        if (row.status !== 'ISSUED')
+          throw commercialError(
+            'INVOICE_PDF_NOT_ISSUED',
+            'Only issued documents can be exported.',
+            'BUSINESS_RULE',
+          );
+        const lines = await tx.invoiceLine.findMany({
+          where: { tenantId, invoiceId: id },
+          orderBy: { lineNo: 'asc' },
+          take: 10001,
+          select: invoiceLineRead,
+        });
+        if (lines.length > 10000)
+          throw commercialError(
+            'INVOICE_EXPORT_LIMIT',
+            'This invoice exceeds the reviewed export limit.',
+            'BUSINESS_RULE',
+          );
+        return {
+          invoice: this.summary(row),
+          rows: lines.map((line) => this.line(line)),
+        };
+      },
+    );
+    // Rendering does not need to hold a database connection or RLS transaction.
     const bytes = invoicePdf(invoice, rows);
     if (bytes.length > 4 * 1024 * 1024)
       throw commercialError(
@@ -277,6 +282,25 @@ export class InvoiceQueryService {
         'BUSINESS_RULE',
       );
     return bytes;
+  }
+
+  private line(row: InvoiceLineRow): InvoiceLineViewDto {
+    return {
+      id: row.id,
+      lineNo: row.lineNo,
+      description: row.descriptionSnapshot,
+      quantity: row.quantity.toString(),
+      unit: row.unit,
+      unitPriceVnd: row.unitPriceVnd.toFixed(0),
+      amountVnd: row.amountVnd.toFixed(0),
+      billableEventId: row.billableEventId,
+      ledgerEntryId: row.ledgerEntryId,
+      feeType: row.orcaBillableEvent?.feeType ?? null,
+      refType: row.orcaBillableEvent?.refType ?? null,
+      refId: row.orcaBillableEvent?.refId ?? null,
+      eventAt: row.orcaBillableEvent?.eventAt.toISOString() ?? null,
+      tariffVersionRef: row.orcaBillableEvent?.tariffVersionRef ?? null,
+    };
   }
 
   private summary(row: InvoiceRow): InvoiceSummaryDto {

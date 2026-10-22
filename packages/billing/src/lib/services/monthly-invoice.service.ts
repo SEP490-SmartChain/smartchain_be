@@ -4,6 +4,7 @@ import { Prisma, type InvoiceDocumentType } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
 import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
+import { ApplicationError } from '@orca/shared';
 
 import {
   billingDate,
@@ -86,10 +87,14 @@ export class MonthlyInvoiceService {
           },
         });
         if (waiting)
-          throw commercialError(
-            'BILLING_PLAN_CHANGE_PENDING',
-            'Apply the scheduled plan change before issuing this period.',
-          );
+          throw new ApplicationError({
+            category: 'CONFLICT',
+            code: 'COMMERCIAL.BILLING_PLAN_CHANGE_PENDING',
+            message:
+              'Apply the scheduled plan change before issuing this period.',
+            messageKey: 'commercial.BILLING_PLAN_CHANGE_PENDING',
+            retryable: true,
+          });
         // Read APPLIED after the pending barrier: a concurrent transition must
         // never make this issuance fall back to the contract's older plan.
         const change = await tx.sellerPlanChange.findFirst({

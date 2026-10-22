@@ -19,6 +19,13 @@ export interface EvidenceUploadUrl {
 }
 
 export abstract class EvidenceStorage {
+  /** Server-only bounded bytes for optional packaging OCR; never signs a URL.
+   * Caller must authorize the current receipt/line/evidence before and after I/O.
+   */
+  readVerifiedImage?(
+    input: EvidenceObject,
+    maximumBytes: number,
+  ): Promise<Uint8Array>;
   /** The signature binds the checksum, so a still-valid URL cannot change evidence. */
   abstract signUpload(input: EvidenceObject): Promise<EvidenceUploadUrl>;
   /** Verify stored bytes, type and size before the caller records confirmation. */
