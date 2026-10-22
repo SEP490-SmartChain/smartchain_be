@@ -1,10 +1,15 @@
 import { Injectable } from '@nestjs/common';
 
 import { PrismaService } from '@orca/db';
+import { BillingClock } from './billing-clock';
+import { planChangeEffectiveAt } from '../domain/commercial.rules';
 
 @Injectable()
 export class PlanChangeWorkerService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly clock: BillingClock,
+  ) {}
 
   async applyDue(
     tenantId: string,
@@ -20,7 +25,8 @@ export class PlanChangeWorkerService {
           orderBy: { effectiveOn: 'asc' },
         });
         if (!change) return 'COMPLETED';
-        if (change.effectiveOn > new Date()) return 'WAITING';
+        const now = this.clock.now();
+        if (planChangeEffectiveAt(change.effectiveOn) > now) return 'WAITING';
         const tenant = await tx.tenant.findUnique({
           where: { id: tenantId },
           select: { currentContractId: true },
@@ -65,7 +71,8 @@ export class PlanChangeWorkerService {
             (role) => role !== 'SELLER_OWNER' && role !== 'SELLER_STAFF',
           ) ||
           !plan ||
-          (plan.effectiveTo && plan.effectiveTo <= new Date()) ||
+          plan.effectiveFrom > now ||
+          (plan.effectiveTo && plan.effectiveTo <= now) ||
           occupancy.length > plan.warehouseAllowance
         ) {
           await tx.sellerPlanChange.update({
