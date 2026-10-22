@@ -19,6 +19,37 @@ interface DatabaseActionGrant {
 const DATABASE_ACTION_GRANTS: Readonly<
   Partial<Record<OrcaDatabaseAction, DatabaseActionGrant>>
 > = {
+  // SS-1029 / UC-147–154: read-only projections, never operational writes.
+  'report_options.read': {
+    roles: [
+      'SELLER_OWNER',
+      'SELLER_STAFF',
+      'WAREHOUSE_MANAGER',
+      'OPS_DISPATCHER',
+      'ORCA_ADMIN',
+      'ORCA_ACCOUNTANT',
+    ],
+  },
+  'report_seller.read': { roles: ['SELLER_OWNER', 'SELLER_STAFF'] },
+  'report_inventory.read': {
+    roles: ['SELLER_OWNER', 'WAREHOUSE_MANAGER'],
+    // Query warehouse is bound by the service; SQL additionally requires it for Manager.
+  },
+  'report_warehouse.read': {
+    roles: ['WAREHOUSE_MANAGER', 'OPS_DISPATCHER'],
+    requiresWarehouse: true,
+  },
+  'report_carriers.read': {
+    roles: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
+    requiresWarehouse: true,
+  },
+  'report_finance.read': { roles: ['ORCA_ADMIN', 'ORCA_ACCOUNTANT'] },
+  'report_audit.read': { roles: ['ORCA_ADMIN'] },
+  'report_logs.read': {
+    roles: ['ORCA_ADMIN', 'WAREHOUSE_MANAGER'],
+    requiresWarehouse: true,
+  },
+  'report_health.read': { roles: ['ORCA_ADMIN', 'OPS_DISPATCHER'] },
   // SS-990 / UC-08, UC-122/124/127. State-specific actions are narrowed by use cases.
   'contract.read': { roles: ['SELLER_OWNER', 'ORCA_ADMIN', 'ORCA_ACCOUNTANT'] },
   'contract.create': { roles: ['SELLER_OWNER', 'ORCA_ADMIN'] },

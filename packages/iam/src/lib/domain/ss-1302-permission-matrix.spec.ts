@@ -78,6 +78,22 @@ const CORE: Readonly<Record<AuthzAction, readonly OrcaRole[]>> = {
 const RESOURCE: Readonly<
   Partial<Record<OrcaDatabaseAction, readonly OrcaRole[]>>
 > = {
+  'report_options.read': [
+    'SELLER_OWNER',
+    'SELLER_STAFF',
+    'WAREHOUSE_MANAGER',
+    'OPS_DISPATCHER',
+    'ORCA_ADMIN',
+    'ORCA_ACCOUNTANT',
+  ],
+  'report_seller.read': ['SELLER_OWNER', 'SELLER_STAFF'],
+  'report_inventory.read': ['SELLER_OWNER', 'WAREHOUSE_MANAGER'],
+  'report_warehouse.read': ['WAREHOUSE_MANAGER', 'OPS_DISPATCHER'],
+  'report_carriers.read': ['ORCA_ADMIN', 'OPS_DISPATCHER'],
+  'report_finance.read': ['ORCA_ADMIN', 'ORCA_ACCOUNTANT'],
+  'report_audit.read': ['ORCA_ADMIN'],
+  'report_logs.read': ['ORCA_ADMIN', 'WAREHOUSE_MANAGER'],
+  'report_health.read': ['ORCA_ADMIN', 'OPS_DISPATCHER'],
   'contract.read': ['SELLER_OWNER', 'ORCA_ADMIN', 'ORCA_ACCOUNTANT'],
   'contract.create': ['SELLER_OWNER', 'ORCA_ADMIN'],
   'contract.update': ['SELLER_OWNER', 'ORCA_ADMIN'],
