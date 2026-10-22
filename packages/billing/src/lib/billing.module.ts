@@ -22,10 +22,18 @@ import { ServiceTariffService } from './services/service-tariff.service';
 import { BillingClock } from './services/billing-clock';
 import { InvoiceQueryService } from './services/invoice-query.service';
 import { MonthlyInvoiceService } from './services/monthly-invoice.service';
+import { LedgerQueryService } from './services/ledger-query.service';
+import { PayoutQueryService } from './services/payout-query.service';
+import { PayoutCommandService } from './services/payout-command.service';
+import { CloseoutSettlementService } from './services/closeout-settlement.service';
 
 @Module({
   imports: [ConfigModule, DbModule, IamModule, UploadModule],
   providers: [
+    LedgerQueryService,
+    PayoutQueryService,
+    PayoutCommandService,
+    CloseoutSettlementService,
     BillingClock,
     InvoiceQueryService,
     MonthlyInvoiceService,
@@ -45,6 +53,10 @@ import { MonthlyInvoiceService } from './services/monthly-invoice.service';
     SigningReconciliationService,
   ],
   exports: [
+    CloseoutSettlementService,
+    LedgerQueryService,
+    PayoutQueryService,
+    PayoutCommandService,
     InvoiceQueryService,
     MonthlyInvoiceService,
     ServiceTariffService,

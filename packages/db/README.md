@@ -1,5 +1,7 @@
 # @orca/db
 
+SS-1012 adds immutable weekly review operations and approved closeout obligation offsets with scoped RLS. See [ledger/payout contract](../../docs/SS-1012-PAYOUT-REVIEW.md); run `node scripts/run-service-billing-tests.mjs --payout` against its automatically created disposable database.
+
 SS-1094 adds the strict `ai_inference_logs` Mongo schema and lazy append-only
 store. No PostgreSQL migration. See [optional AI gateway](../../docs/SS-1094-AI-GATEWAY.md)
 and run `node scripts/run-ai-gateway-tests.mjs` for disposable Mongo/Redis checks.

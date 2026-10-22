@@ -28,6 +28,7 @@ import { CommercialAdminController } from './billing/commercial-admin.controller
 import { SignNowWebhookController } from './billing/signnow-webhook.controller';
 import { ServiceTariffsController } from './billing/service-tariffs.controller';
 import { InvoicesController } from './billing/invoices.controller';
+import { LedgerPayoutController } from './billing/ledger-payout.controller';
 import { ProductsController } from './catalog/products.controller';
 import { ProductSyncController } from './catalog/product-sync.controller';
 import { HealthController } from './health.controller';
@@ -136,6 +137,27 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: ReceiptPackagingAiController,
     methods: { availability: STAFF, request: STAFF, get: STAFF, accept: STAFF },
+  },
+  {
+    controller: LedgerPayoutController,
+    methods: {
+      closeoutSummary: FINANCIAL,
+      closeoutEvidence: ['ORCA_ACCOUNTANT'],
+      offset: ['ORCA_ACCOUNTANT'],
+      refund: ['ORCA_ACCOUNTANT'],
+      summary: FINANCIAL,
+      entries: FINANCIAL,
+      list: FINANCIAL,
+      detail: FINANCIAL,
+      lines: FINANCIAL,
+      send: ['ORCA_ACCOUNTANT'],
+      confirm: OWNER,
+      dispute: OWNER,
+      resolve: ['ORCA_ACCOUNTANT'],
+      approve: ['ORCA_ACCOUNTANT'],
+      evidence: ['ORCA_ACCOUNTANT'],
+      pay: ['ORCA_ACCOUNTANT'],
+    },
   },
   {
     controller: InvoicesController,

@@ -7,6 +7,7 @@ import { PrismaService } from '@orca/db';
 
 import { orderIntakeError } from '../domain/order-intake.errors';
 import { hashOrderPayload } from '../domain/order-payload-hash';
+import { BillingFacade } from '../ports/billing-facade';
 import {
   ORDER_INGEST_SCOPE,
   ORDER_RECEIVED_EVENT,
@@ -19,7 +20,10 @@ import { OrderIntakeRepository } from './order-intake.repository';
 
 @Injectable()
 export class PrismaOrderIntakeRepository extends OrderIntakeRepository {
-  constructor(private readonly db: PrismaService) {
+  constructor(
+    private readonly db: PrismaService,
+    private readonly billing: BillingFacade,
+  ) {
     super();
   }
 
@@ -119,6 +123,9 @@ export class PrismaOrderIntakeRepository extends OrderIntakeRepository {
             'The stored request is not complete.',
           );
         }
+        // Lifecycle/receipts take the seller row before the finance lock. Keep
+        // that order so concurrent closure cannot deadlock with intake FK checks.
+        await tx.$queryRaw`SELECT id FROM tenants WHERE id=${client.tenantId}::uuid FOR KEY SHARE`;
         const seller = await tx.tenant.findFirst({
           where: { id: client.tenantId, status: 'ACTIVE', deletedAt: null },
           select: { serviceStatus: true },
@@ -128,6 +135,13 @@ export class PrismaOrderIntakeRepository extends OrderIntakeRepository {
             'ORDERS.SELLER_NOT_ACTIVE',
             'AUTHORIZATION',
             'Activate seller service before submitting new orders.',
+          );
+        if (!(await this.billing.canAcceptOrder(client.tenantId, tx)))
+          throw orderIntakeError(
+            'ORDERS.PAYMENT_REQUIRED',
+            'BUSINESS_RULE',
+            'Settle overdue charges on the payment page before submitting new orders.',
+            { paymentPath: '/billing' },
           );
         const products = await tx.product.findMany({
           where: {

@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
 import {
@@ -18,6 +17,10 @@ import type {
   ServiceStatusCommandDto,
 } from '../dto/commercial.dto';
 import { currentContractFunded } from './commercial-activation';
+import {
+  assertFinalObligations,
+  closeoutReadiness,
+} from './closeout-readiness';
 
 @Injectable()
 export class CommercialLifecycleService {
@@ -57,113 +60,16 @@ export class CommercialLifecycleService {
             'CLOSURE_STALE',
             'Refresh the current terminating contract before finalization.',
           );
-        const stock = await tx.inventoryStock.count({
-          where: {
-            tenantId,
-            OR: [{ onHandQty: { gt: 0 } }, { reservedQty: { gt: 0 } }],
-          },
-        });
-        const reservations = await tx.inventoryReservation.count({
-          where: { tenantId, status: { in: ['ACTIVE', 'PICK_ASSIGNED'] } },
-        });
-        if (stock || reservations)
-          throw commercialError(
-            'CLOSURE_STOCK_REMAINS',
-            'Withdraw all physical stock and resolve active reservations before closure.',
-            'BUSINESS_RULE',
-          );
-        const orders = await tx.order.count({
-          where: {
-            tenantId,
-            status: { notIn: ['DELIVERED', 'RETURNED', 'CANCELLED', 'FAILED'] },
-          },
-        });
-        const inbound = await tx.inboundShipment.count({
-          where: { tenantId, status: { notIn: ['COMPLETED', 'CANCELLED'] } },
-        });
-        const returns = await tx.returnOrder.count({
-          where: { tenantId, status: { not: 'COMPLETED' } },
-        });
-        if (orders || inbound || returns)
-          throw commercialError(
-            'CLOSURE_WORK_REMAINS',
-            'Complete accepted orders, inbound shipments and returns before closure.',
-            'BUSINESS_RULE',
-          );
-        const claims = await tx.claim.count({
-          where: {
-            tenantId,
-            status: { in: ['OPEN', 'INVESTIGATING', 'APPROVED'] },
-          },
-        });
-        const disputes = await tx.payoutDispute.count({
-          where: { tenantId, status: 'OPEN' },
-        });
-        const carrierDisputes = await tx.disputeTicket.count({
-          where: { tenantId, status: { in: ['OPEN', 'IN_PROGRESS'] } },
-        });
-        if (claims || disputes || carrierDisputes)
-          throw commercialError(
-            'CLOSURE_DISPUTES_REMAIN',
-            'Resolve pending claims and disputes before closure.',
-            'BUSINESS_RULE',
-          );
-        const drafts = await tx.invoice.count({
-          where: { tenantId, status: 'DRAFT' },
-        });
-        const unbilled = await tx.billableEvent.count({
-          where: { tenantId, orcaInvoiceLineBillableEventId: { none: {} } },
-        });
-        const obligations = await tx.paymentObligation.findMany({
-          where: { tenantId, status: { not: 'CANCELLED' } },
-          include: {
-            orcaPaymentAllocationPaymentObligationId: {
-              include: { orcaPaymentTransaction: { select: { status: true } } },
-            },
-          },
-        });
-        const unpaid = obligations.some((item) =>
-          item.orcaPaymentAllocationPaymentObligationId
-            .filter(
-              (allocation) =>
-                allocation.orcaPaymentTransaction.status === 'VERIFIED',
-            )
-            .reduce(
-              (sum, allocation) => sum.plus(allocation.amountVnd),
-              new Prisma.Decimal(0),
-            )
-            .lessThan(item.amountDueVnd),
-        );
-        const pendingReceipts = await tx.paymentTransaction.count({
-          where: { tenantId, status: { in: ['PENDING', 'VERIFYING'] } },
-        });
-        const transfers = await tx.payoutTransfer.count({
-          where: { tenantId, status: 'PREPARED' },
-        });
-        const statements = await tx.payoutStatement.count({
-          where: { tenantId, status: { not: 'PAID' } },
-        });
-        const balances = await tx.sellerLedgerEntry.groupBy({
-          by: ['accountKind'],
-          where: { tenantId },
-          _sum: { signedAmountVnd: true },
-        });
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'seller-finance:' + tenantId},0))`;
+        const readiness = await closeoutReadiness(tx, tenantId);
+        assertFinalObligations(readiness);
         if (
-          drafts ||
-          unbilled ||
-          unpaid ||
-          pendingReceipts ||
-          transfers ||
-          statements ||
-          balances.some(
-            (balance) =>
-              balance._sum.signedAmountVnd &&
-              !balance._sum.signedAmountVnd.isZero(),
-          )
+          !readiness.operating_vnd.isZero() ||
+          !readiness.deposit_vnd.isZero()
         )
           throw commercialError(
             'CLOSURE_SETTLEMENT_REMAINS',
-            'Issue final charges and complete evidenced settlement, deposit refund and operating payout before closure.',
+            'Complete the evidenced final settlement before closure.',
             'BUSINESS_RULE',
           );
         await tx.sellerContract.update({

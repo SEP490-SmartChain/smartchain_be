@@ -621,6 +621,7 @@ enum PayoutStatementStatus {
   AUTO_CONFIRMED
   APPROVED
   PAID
+  CLOSED
 }
 
 enum PayoutLineStatus {
@@ -640,6 +641,7 @@ enum PayoutDisputeStatus {
 enum PayoutTransferKind {
   WEEKLY
   DEPOSIT_REFUND
+  CLOSEOUT
 }
 
 enum PayoutTransferStatus {
@@ -667,6 +669,7 @@ enum AISuggestionStatus {
 }
 
 model Tenant {
+  obligationOffsets LedgerObligationOffset[]
   inventoryAlerts InventoryAlert[]
   inventoryNotificationSettings InventoryNotificationSetting[]
   inventoryDigests InventoryNotificationDigest[]
@@ -779,6 +782,7 @@ model Tenant {
   orcaInventoryDailySnapshotTenantId  InventoryDailySnapshot[]  @relation("OrcaInventoryDailySnapshotTenantId")
   billingDailyRuns                    BillingDailyRun[]
   billingPeriodClosures               BillingPeriodClosure[]
+  payoutOperations                    PayoutOperation[]
   orcaReconciliationPostingTenantId   ReconciliationPosting[]   @relation("OrcaReconciliationPostingTenantId")
   orcaOperationalExceptionTenantId    OperationalException[]    @relation("OrcaOperationalExceptionTenantId")
   orcaAISuggestionTenantId            AISuggestion[]            @relation("OrcaAISuggestionTenantId")
@@ -3461,6 +3465,7 @@ model InvoiceLine {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model SellerLedgerEntry {
+  obligationOffsets LedgerObligationOffset[]
   invoiceAdjustmentLines               InvoiceLine[]
   id                                   String              @id @default(uuid()) @db.Uuid
   tenantId                             String              @map("tenant_id") @db.Uuid
@@ -3489,6 +3494,7 @@ model SellerLedgerEntry {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model PaymentObligation {
+  ledgerOffsets LedgerObligationOffset[]
   id                                       String                  @id @default(uuid()) @db.Uuid
   tenantId                                 String                  @map("tenant_id") @db.Uuid
   contractId                               String?                 @map("contract_id") @db.Uuid
@@ -3564,6 +3570,22 @@ model PaymentAllocation {
 }
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
+model LedgerObligationOffset {
+  id String @id @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  paymentObligationId String @map("payment_obligation_id") @db.Uuid
+  ledgerEntryId String @map("ledger_entry_id") @db.Uuid
+  amountVnd Decimal @map("amount_vnd") @db.Decimal(20, 0)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  obligation PaymentObligation @relation(fields: [tenantId, paymentObligationId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  ledgerEntry SellerLedgerEntry @relation(fields: [tenantId, ledgerEntryId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, paymentObligationId, ledgerEntryId])
+  @@index([tenantId, ledgerEntryId])
+  @@map("ledger_obligation_offsets")
+}
+
 model PaymentNotification {
   id                      String                   @id @default(uuid()) @db.Uuid
   provider                String
@@ -3593,6 +3615,13 @@ model PayoutStatement {
   status                        PayoutStatementStatus
   reviewDeadlineAt              DateTime              @map("review_deadline_at") @db.Timestamptz(6)
   eligibleAmountVnd             Decimal               @map("eligible_amount_vnd") @db.Decimal(20, 0)
+  version                       Int                   @default(1)
+  cutoffAt                      DateTime?             @map("cutoff_at") @db.Timestamptz(6)
+  openingBalanceVnd             Decimal               @default(0) @map("opening_balance_vnd") @db.Decimal(20, 0)
+  closingBalanceVnd             Decimal               @default(0) @map("closing_balance_vnd") @db.Decimal(20, 0)
+  approvedAmountVnd             Decimal?              @map("approved_amount_vnd") @db.Decimal(20, 0)
+  sentAt                        DateTime?             @map("sent_at") @db.Timestamptz(6)
+  closedAt                      DateTime?             @map("closed_at") @db.Timestamptz(6)
   confirmedByUserId             String?               @map("confirmed_by_user_id") @db.Uuid
   confirmedAt                   DateTime?             @map("confirmed_at") @db.Timestamptz(6)
   approvedByPlatformUserId      String?               @map("approved_by_platform_user_id") @db.Uuid
@@ -3647,6 +3676,7 @@ model PayoutDispute {
   resolvedByPlatformUserId   String?             @map("resolved_by_platform_user_id") @db.Uuid
   adjustmentEntryId          String?             @map("adjustment_entry_id") @db.Uuid
   resolvedAt                 DateTime?           @map("resolved_at") @db.Timestamptz(6)
+  resolutionReason           String?             @map("resolution_reason")
   orcaTenant                 Tenant              @relation("OrcaPayoutDisputeTenantId", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   orcaPayoutLine             PayoutLine          @relation("OrcaPayoutDisputePayoutLineId", fields: [tenantId, payoutLineId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   orcaAdjustmentEntry        SellerLedgerEntry?  @relation("OrcaPayoutDisputeAdjustmentEntryId", fields: [tenantId, adjustmentEntryId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
@@ -3672,6 +3702,7 @@ model PayoutTransfer {
   confirmedByPlatformUserId   String?              @map("confirmed_by_platform_user_id") @db.Uuid
   confirmedAt                 DateTime?            @map("confirmed_at") @db.Timestamptz(6)
   evidenceKey                 String?              @map("evidence_key")
+  requestHash                 String?              @map("request_hash")
   orcaTenant                  Tenant               @relation("OrcaPayoutTransferTenantId", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   orcaStatement               PayoutStatement?     @relation("OrcaPayoutTransferStatementId", fields: [tenantId, statementId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
   orcaConfirmedByPlatformUser PlatformUser?        @relation("OrcaPayoutTransferConfirmedByPlatformUserId", fields: [confirmedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -3682,6 +3713,21 @@ model PayoutTransfer {
   @@unique([bankSourceNamespace, bankReference])
   @@index([tenantId, createdAt])
   @@map("payout_transfers")
+}
+
+/// Durable human payout command receipt; no client-authored money or permissions.
+model PayoutOperation {
+  id          String   @id @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  reference   String   @db.Uuid
+  kind        String
+  requestHash String   @map("request_hash")
+  result      Json
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, reference])
+  @@map("payout_operations")
 }
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.

@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import type { OrderIntakeInput } from '../domain/order-intake.types';
 import { hashOrderPayload } from '../domain/order-payload-hash';
-import { BillingFacade } from '../ports/billing-facade';
+import { orderIntakeError } from '../domain/order-intake.errors';
 import { OrdersService } from './orders.service';
 
 describe('OrdersService intake policy', () => {
@@ -21,11 +21,9 @@ describe('OrdersService intake policy', () => {
     items: [{ productId: 'sku', qty: 1, unitPrice: '0' }],
   };
   const orders = { accept: jest.fn(), findReplay: jest.fn() };
-  const billing = { canAcceptOrder: jest.fn() };
-  const service = new OrdersService(orders, billing);
+  const service = new OrdersService(orders);
   beforeEach(() => {
     jest.resetAllMocks();
-    billing.canAcceptOrder.mockResolvedValue(true);
     orders.accept.mockResolvedValue({ orderId: 'order', status: 'RECEIVED' });
   });
   it.each([undefined, '', 'has spaces', 'x'.repeat(129)])(
@@ -37,18 +35,18 @@ describe('OrdersService intake policy', () => {
       expect(orders.accept).not.toHaveBeenCalled();
     },
   );
-  it('blocks new acceptance when BillingFacade refuses the seller', async () => {
-    billing.canAcceptOrder.mockResolvedValue(false);
+  it('propagates the atomic repository debt rejection to the payment-required boundary', async () => {
+    orders.accept.mockRejectedValue(
+      orderIntakeError(
+        'ORDERS.PAYMENT_REQUIRED',
+        'BUSINESS_RULE',
+        'Settle outstanding debt.',
+      ),
+    );
     await expect(
       service.ingest(principal, 'erp-1', input),
     ).rejects.toMatchObject({ code: 'ORDERS.PAYMENT_REQUIRED' });
-    expect(billing.canAcceptOrder).toHaveBeenCalledWith(principal.tenantId);
-    expect(orders.accept).not.toHaveBeenCalled();
-  });
-  it('uses the explicit week-7 billing stub', async () => {
-    await expect(
-      new BillingFacade().canAcceptOrder(principal.tenantId),
-    ).resolves.toBe(true);
+    expect(orders.accept).toHaveBeenCalledWith(principal, 'erp-1', input);
   });
   it('rejects excessive merchandise plus customer freight before persistence', async () => {
     await expect(
@@ -60,7 +58,6 @@ describe('OrdersService intake policy', () => {
       }),
     ).rejects.toMatchObject({ code: 'ORDERS.AMOUNT_OUT_OF_RANGE' });
     expect(orders.accept).not.toHaveBeenCalled();
-    expect(billing.canAcceptOrder).not.toHaveBeenCalled();
   });
   it('accepts prepaid merchandise with customer freight without adding it to merchandise', async () => {
     const prepaid = {
