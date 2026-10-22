@@ -14,27 +14,15 @@ import {
   PutawayPlanningService,
   PUTAWAY_QUEUE,
 } from './putaway-planning.service';
-import { Queue, Worker } from 'bullmq';
+import { Queue, QueueEvents, Worker } from 'bullmq';
 import { PutawayPlanningProcessor } from '../putaway-worker.module';
 import { recordReceiptSessionEvidence } from './receipt-session-evidence.fixture';
+import {
+  startPutawayTestDatabase,
+  type PutawayTestDatabase,
+} from './putaway-database.fixture';
 
-function testUrl(name: string): string {
-  const value = process.env[name];
-  if (!value || process.env['ORCA_DISPOSABLE_DB'] !== '1')
-    throw new Error('Explicit disposable DB required');
-  const url = new URL(value);
-  if (
-    !url.pathname.endsWith('_test') ||
-    !['localhost', '127.0.0.1'].includes(url.hostname)
-  )
-    throw new Error('Only loopback *_test database');
-  return value;
-}
-const enabled = Boolean(
-  process.env['INVENTORY_TEST_OWNER_URL'] &&
-    process.env['INVENTORY_TEST_APP_URL'] &&
-    process.env['INVENTORY_TEST_WORKER_URL'],
-);
+const enabled = process.env['ORCA_DISPOSABLE_DB'] === '1';
 (enabled ? describe : describe.skip)(
   'SS-1077 putaway planning with restricted PostgreSQL and Redis',
   () => {
@@ -43,6 +31,7 @@ const enabled = Boolean(
       worker: PrismaService,
       principals: IntegrationPrincipals,
       planner: PutawayPlanningService;
+    let database: PutawayTestDatabase | undefined;
     let staff: string, manager: string;
     const clock: InventoryClock = {
       now: () => new Date('2026-10-12T10:00:00Z'),
@@ -262,14 +251,15 @@ const enabled = Boolean(
       };
     }
     beforeAll(async () => {
+      database = await startPutawayTestDatabase();
       owner = new PrismaClient({
-        datasources: { db: { url: testUrl('INVENTORY_TEST_OWNER_URL') } },
+        datasources: { db: { url: database.ownerUrl } },
       });
       app = new PrismaService({
-        datasources: { db: { url: testUrl('INVENTORY_TEST_APP_URL') } },
+        datasources: { db: { url: database.appUrl } },
       });
       worker = new PrismaService({
-        datasources: { db: { url: testUrl('INVENTORY_TEST_WORKER_URL') } },
+        datasources: { db: { url: database.workerUrl } },
       });
       for (const client of [app, worker]) {
         const [role] = await client.$queryRaw<
@@ -281,11 +271,17 @@ const enabled = Boolean(
       staff = await principals.platformUser('WAREHOUSE_STAFF');
       manager = await principals.platformUser('WAREHOUSE_MANAGER');
       planner = new PutawayPlanningService(worker, clock);
-    });
+    }, 90000); // Container startup and full migration replay; job deadline below stays 20s.
     afterAll(async () => {
-      await app?.$disconnect();
-      await worker?.$disconnect();
-      await owner?.$disconnect();
+      try {
+        await Promise.all([
+          app?.$disconnect(),
+          worker?.$disconnect(),
+          owner?.$disconnect(),
+        ]);
+      } finally {
+        database?.stop();
+      }
     });
 
     it('creates source-bound OPEN tasks and exclusive occupancy without changing physical stock/evidence', async () => {
@@ -704,7 +700,8 @@ const enabled = Boolean(
         maxRetriesPerRequest: null,
       };
       const queue = new Queue(PUTAWAY_QUEUE, { connection, prefix }),
-        processor = new PutawayPlanningProcessor(planner);
+        processor = new PutawayPlanningProcessor(planner),
+        events = new QueueEvents(PUTAWAY_QUEUE, { connection, prefix });
       let dropped = false;
       const consumer = new Worker(
         PUTAWAY_QUEUE,
@@ -719,25 +716,15 @@ const enabled = Boolean(
         { connection, prefix },
       );
       try {
-        await queue.add(
+        await Promise.all([consumer.waitUntilReady(), events.waitUntilReady()]);
+        const job = await queue.add(
           'plan',
           {},
           { attempts: 2, backoff: { type: 'exponential', delay: 10 } },
         );
-        const result = await new Promise<unknown>((resolve, reject) => {
-          const timer = setTimeout(
-            () => reject(new Error('Putaway recovery job did not complete')),
-            20000,
-          );
-          consumer.on('completed', (_job, data) => {
-            clearTimeout(timer);
-            resolve(data);
-          });
-          consumer.on('error', (error) => {
-            clearTimeout(timer);
-            reject(error);
-          });
-        });
+        const result = await job.waitUntilFinished(events, 20000);
+        expect(dropped).toBe(true);
+        expect((await queue.getJob(job.id ?? ''))?.attemptsMade).toBe(2);
         expect(result).toMatchObject({
           planned: expect.any(Number),
           capacityRequired: expect.any(Number),
@@ -757,6 +744,7 @@ const enabled = Boolean(
         ).toBe(1);
       } finally {
         await consumer.close();
+        await events.close();
         await queue.obliterate({ force: true });
         await queue.close();
       }
