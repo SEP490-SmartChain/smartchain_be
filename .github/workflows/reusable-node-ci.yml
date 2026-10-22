@@ -182,7 +182,20 @@ jobs:
         run: npx prisma generate --schema=packages/db/prisma/schema.prisma
 
       - name: Apply migrations to CI PostgreSQL
-        run: npx prisma migrate deploy --schema=packages/db/prisma/schema.prisma
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        # Immutable migrations grant functions to app_user. Create that principal
+        # before replay; CI connects as orca_app, so app_user needs no login.
+        run: |
+          docker exec -i "$POSTGRES_CONTAINER" \
+            psql -v ON_ERROR_STOP=1 -q -U orca -d orca_test <<'SQL'
+          DO $$ BEGIN
+            IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_user') THEN
+              CREATE ROLE app_user NOLOGIN NOSUPERUSER NOBYPASSRLS;
+            END IF;
+          END $$;
+          SQL
+          npx prisma migrate deploy --schema=packages/db/prisma/schema.prisma
 
       # orca_app KHÔNG phải owner và không có BYPASSRLS, nên RLS policy áp
       # dụng đầy đủ — cần thiết để integration test (packages/iam, packages/catalog)
