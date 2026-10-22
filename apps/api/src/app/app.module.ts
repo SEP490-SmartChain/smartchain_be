@@ -10,6 +10,7 @@ import { AllocationModule } from '@orca/allocation';
 import { BillingModule } from '@orca/billing';
 import { ServiceTariffsController } from './billing/service-tariffs.controller';
 import { InvoicesController } from './billing/invoices.controller';
+import { LedgerPayoutController } from './billing/ledger-payout.controller';
 import { CatalogModule } from '@orca/catalog';
 import { DbModule } from '@orca/db';
 import { DispatchModule } from '@orca/dispatch';
@@ -128,6 +129,7 @@ import { createLoggerParams } from './config/logger.config';
 
     ReceiptPackagingAiController,
     InvoicesController,
+    LedgerPayoutController,
     ServiceTariffsController,
     CommercialController,
     CommercialAdminController,

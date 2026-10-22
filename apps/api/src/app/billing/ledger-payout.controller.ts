@@ -1,0 +1,306 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiConsumes,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+
+import {
+  CloseoutSettlementService,
+  CloseoutSummaryDto,
+  CloseoutOffsetCommandDto,
+  CloseoutRefundCommandDto,
+  CloseoutMutationDto,
+  InvoiceTargetQueryDto,
+  LedgerEntryViewDto,
+  LedgerQueryDto,
+  LedgerQueryService,
+  LedgerSummaryDto,
+  PayoutCommandDto,
+  PayoutCommandService,
+  PayoutDisputeCommandDto,
+  PayoutLineViewDto,
+  PayoutMutationDto,
+  PayoutQueryDto,
+  PayoutQueryService,
+  PayoutResolveCommandDto,
+  PayoutStatementViewDto,
+  PayoutTransferCommandDto,
+} from '@orca/billing';
+import {
+  CurrentUser,
+  RequireOrcaAction,
+  RequireRoles,
+  type AuthPrincipal,
+} from '@orca/iam';
+
+import {
+  ApiCreatedEnvelope,
+  ApiErrorEnvelope,
+  ApiOkEnvelope,
+  ApiPaginatedEnvelope,
+} from '../common/openapi/api-envelope.decorator';
+import { BankEvidenceResponseDto } from './commercial-response.dto';
+
+@Controller('v1/billing')
+@ApiTags('seller-ledger-payouts')
+@ApiBearerAuth()
+@ApiErrorEnvelope(401, 'Authentication required')
+@ApiErrorEnvelope(403, 'Live financial role and seller resource required')
+export class LedgerPayoutController {
+  constructor(
+    private readonly ledger: LedgerQueryService,
+    private readonly payouts: PayoutQueryService,
+    private readonly commands: PayoutCommandService,
+    private readonly closeout: CloseoutSettlementService,
+  ) {}
+
+  @Get('closeout')
+  @RequireOrcaAction('finance.read')
+  @ApiOkEnvelope(CloseoutSummaryDto)
+  closeoutSummary(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query() query: InvoiceTargetQueryDto,
+  ) {
+    return this.closeout.summary(actor, query.tenantId);
+  }
+
+  @Post('closeout/evidence')
+  @RequireRoles('ORCA_ACCOUNTANT')
+  @RequireOrcaAction('finance.create')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 20 * 1024 * 1024, files: 1, fields: 0 },
+    }),
+  )
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file'],
+      properties: { file: { type: 'string', format: 'binary' } },
+    },
+  })
+  @ApiCreatedEnvelope(BankEvidenceResponseDto)
+  closeoutEvidence(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query() query: InvoiceTargetQueryDto,
+    @UploadedFile() file: { buffer: Uint8Array } | undefined,
+  ) {
+    return this.closeout.uploadEvidence(
+      actor,
+      query.tenantId,
+      file?.buffer ?? new Uint8Array(),
+    );
+  }
+
+  @Post('closeout/offsets')
+  @RequireRoles('ORCA_ACCOUNTANT')
+  @RequireOrcaAction('finance.create')
+  @ApiCreatedEnvelope(CloseoutMutationDto)
+  offset(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query() query: InvoiceTargetQueryDto,
+    @Body() command: CloseoutOffsetCommandDto,
+  ) {
+    return this.closeout.offset(actor, query.tenantId, command);
+  }
+
+  @Post('closeout/refunds')
+  @RequireRoles('ORCA_ACCOUNTANT')
+  @RequireOrcaAction('finance.create')
+  @ApiCreatedEnvelope(CloseoutMutationDto)
+  refund(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query() query: InvoiceTargetQueryDto,
+    @Body() command: CloseoutRefundCommandDto,
+  ) {
+    return this.closeout.refund(actor, query.tenantId, command);
+  }
+
+  @Get('ledger/summary')
+  @RequireOrcaAction('finance.read')
+  @ApiOkEnvelope(LedgerSummaryDto)
+  @ApiOperation({
+    summary:
+      'Own or authorized seller operating/deposit balance, FIFO debt age and credit-limit state',
+  })
+  summary(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query() query: InvoiceTargetQueryDto,
+  ) {
+    return this.ledger.summary(actor, query.tenantId);
+  }
+
+  @Get('ledger')
+  @RequireOrcaAction('finance.read')
+  @ApiPaginatedEnvelope(LedgerEntryViewDto)
+  @ApiOperation({
+    summary:
+      'Immutable seller money entries; page totals are not ledger balances',
+  })
+  entries(@CurrentUser() actor: AuthPrincipal, @Query() query: LedgerQueryDto) {
+    return this.ledger.entries(actor, query);
+  }
+
+  @Get('statements')
+  @RequireOrcaAction('finance.read')
+  @ApiPaginatedEnvelope(PayoutStatementViewDto)
+  list(@CurrentUser() actor: AuthPrincipal, @Query() query: PayoutQueryDto) {
+    return this.payouts.list(actor, query);
+  }
+
+  @Get('statements/:id')
+  @RequireOrcaAction('finance.read')
+  @ApiOkEnvelope(PayoutStatementViewDto)
+  detail(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: InvoiceTargetQueryDto,
+  ) {
+    return this.payouts.detail(actor, id, query.tenantId);
+  }
+
+  @Get('statements/:id/lines')
+  @RequireOrcaAction('finance.read')
+  @ApiPaginatedEnvelope(PayoutLineViewDto)
+  @ApiOperation({
+    summary:
+      'Source-traceable statement lines and disputes; no carrier purchase margin or private evidence keys',
+  })
+  lines(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: PayoutQueryDto,
+  ) {
+    return this.payouts.lines(actor, id, query);
+  }
+
+  @Post('statements/:id/send')
+  @RequireRoles('ORCA_ACCOUNTANT')
+  @RequireOrcaAction('finance.create')
+  @ApiCreatedEnvelope(PayoutMutationDto)
+  send(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: InvoiceTargetQueryDto,
+    @Body() command: PayoutCommandDto,
+  ) {
+    return this.commands.send(actor, id, query.tenantId, command);
+  }
+
+  @Post('statements/:id/confirm')
+  @RequireRoles('SELLER_OWNER')
+  @RequireOrcaAction('statement_review.update')
+  @ApiCreatedEnvelope(PayoutMutationDto)
+  confirm(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: InvoiceTargetQueryDto,
+    @Body() command: PayoutCommandDto,
+  ) {
+    return this.commands.confirm(actor, id, query.tenantId, command);
+  }
+
+  @Post('statements/:id/lines/:lineId/disputes')
+  @RequireRoles('SELLER_OWNER')
+  @RequireOrcaAction('payout_review.create')
+  @ApiCreatedEnvelope(PayoutMutationDto)
+  dispute(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('lineId', ParseUUIDPipe) lineId: string,
+    @Query() query: InvoiceTargetQueryDto,
+    @Body() command: PayoutDisputeCommandDto,
+  ) {
+    return this.commands.dispute(actor, id, lineId, query.tenantId, command);
+  }
+
+  @Post('statements/:id/disputes/:disputeId/resolve')
+  @RequireRoles('ORCA_ACCOUNTANT')
+  @RequireOrcaAction('finance.create')
+  @ApiCreatedEnvelope(PayoutMutationDto)
+  resolve(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('disputeId', ParseUUIDPipe) disputeId: string,
+    @Query() query: InvoiceTargetQueryDto,
+    @Body() command: PayoutResolveCommandDto,
+  ) {
+    return this.commands.resolve(actor, id, disputeId, query.tenantId, command);
+  }
+
+  @Post('statements/:id/approve')
+  @RequireRoles('ORCA_ACCOUNTANT')
+  @RequireOrcaAction('finance.create')
+  @ApiCreatedEnvelope(PayoutMutationDto)
+  approve(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: InvoiceTargetQueryDto,
+    @Body() command: PayoutCommandDto,
+  ) {
+    return this.commands.approve(actor, id, query.tenantId, command);
+  }
+
+  @Post('statements/:id/transfer-evidence')
+  @RequireRoles('ORCA_ACCOUNTANT')
+  @RequireOrcaAction('finance.create')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 20 * 1024 * 1024, files: 1, fields: 0 },
+    }),
+  )
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file'],
+      properties: { file: { type: 'string', format: 'binary' } },
+    },
+  })
+  @ApiCreatedEnvelope(BankEvidenceResponseDto)
+  evidence(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: InvoiceTargetQueryDto,
+    @UploadedFile() file: { buffer: Uint8Array } | undefined,
+  ) {
+    return this.commands.uploadEvidence(
+      actor,
+      id,
+      query.tenantId,
+      file?.buffer ?? new Uint8Array(),
+    );
+  }
+
+  @Post('statements/:id/transfers')
+  @RequireRoles('ORCA_ACCOUNTANT')
+  @RequireOrcaAction('finance.create')
+  @ApiCreatedEnvelope(PayoutMutationDto)
+  @ApiOperation({
+    summary:
+      'Record actual evidenced manual transfer, one payout debit and PAID atomically; approval alone never posts money',
+  })
+  pay(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: InvoiceTargetQueryDto,
+    @Body() command: PayoutTransferCommandDto,
+  ) {
+    return this.commands.pay(actor, id, query.tenantId, command);
+  }
+}
