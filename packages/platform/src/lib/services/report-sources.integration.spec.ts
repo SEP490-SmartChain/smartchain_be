@@ -1,7 +1,11 @@
 import 'reflect-metadata';
 import { ConfigService } from '@nestjs/config';
 import { PrismaClient } from '@prisma/client';
-import { createConnection, type Connection } from 'mongoose';
+import {
+  createConnection,
+  mongo as mongoDriver,
+  type Connection,
+} from 'mongoose';
 import Redis from 'ioredis';
 import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import { WORKER_HEARTBEAT_KEY_PREFIX } from '@orca/shared';
@@ -152,6 +156,39 @@ const manager: OrcaDatabaseContext = {
       await expect(
         logs.technical(manager, { warehouseId: warehouseB, limit: 10 }),
       ).rejects.toMatchObject({ category: 'AUTHORIZATION' });
+    });
+    it('distinguishes an unprovisioned audit source from an existing empty collection', async () => {
+      // Both collections belong only to this runner's disposable MongoDB.
+      await mongo
+        .collection('audit_logs')
+        .rename('audit_logs_provisioning_fixture');
+      try {
+        await expect(
+          logs.audit(admin('report_audit.read'), { limit: 10 }),
+        ).rejects.toMatchObject({ code: 'PLATFORM.REPORT_LOGS_UNAVAILABLE' });
+        await mongo.createCollection('audit_logs');
+        const result = await logs.audit(admin('report_audit.read'), {
+          limit: 10,
+        });
+        expect(result.items).toEqual([]);
+        expect(result.pagination.hasNext).toBe(false);
+      } finally {
+        await mongo
+          .collection('audit_logs_provisioning_fixture')
+          .rename('audit_logs', { dropTarget: true });
+      }
+    });
+    it('does not query collection metadata when the audit search already found evidence', async () => {
+      const metadata = jest.spyOn(mongoDriver.Db.prototype, 'listCollections');
+      try {
+        const result = await logs.audit(admin('report_audit.read'), {
+          limit: 10,
+        });
+        expect(result.items).toHaveLength(2);
+        expect(metadata).not.toHaveBeenCalled();
+      } finally {
+        metadata.mockRestore();
+      }
     });
     it('verifies live report authority before reading MongoDB', async () => {
       await expect(

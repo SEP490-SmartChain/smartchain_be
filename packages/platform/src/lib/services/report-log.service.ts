@@ -183,16 +183,6 @@ export class ReportLogService implements OnModuleDestroy {
       );
     try {
       const connection = await this.connect();
-      if (
-        !(await connection.db
-          ?.listCollections({ name: 'audit_logs' }, { nameOnly: true })
-          .hasNext())
-      )
-        throw reportError(
-          'REPORT_LOGS_UNAVAILABLE',
-          'Audit source has not been provisioned.',
-          'DEPENDENCY_UNAVAILABLE',
-        );
       const records = await connection
         .collection('audit_logs')
         .find(
@@ -222,6 +212,19 @@ export class ReportLogService implements OnModuleDestroy {
         .sort({ _id: -1 })
         .limit(query.limit + 1)
         .toArray();
+      // A nonempty result proves the source exists. Only empty reads need a
+      // metadata probe to distinguish no matches from unprovisioned storage.
+      if (
+        records.length === 0 &&
+        !(await connection.db
+          ?.listCollections({ name: 'audit_logs' }, { nameOnly: true })
+          .hasNext())
+      )
+        throw reportError(
+          'REPORT_LOGS_UNAVAILABLE',
+          'Audit source has not been provisioned.',
+          'DEPENDENCY_UNAVAILABLE',
+        );
       const items = records.slice(0, query.limit).map((row) => ({
         id: String(row['_id']),
         at: new Date(row['created_at']).toISOString(),
