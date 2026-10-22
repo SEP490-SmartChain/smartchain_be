@@ -50,7 +50,6 @@ import { workerEnvironmentSchema } from './environment.schema';
       RatingModule,
       RulesModule.register({ imports: [CatalogModule] }),
     ]),
-
     ReceiptBillingWorkerModule,
     RatingModule,
     DispatchWorkerModule.register({ imports: [UploadModule] }),
