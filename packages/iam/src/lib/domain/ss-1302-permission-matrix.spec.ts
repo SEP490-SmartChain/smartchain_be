@@ -88,6 +88,8 @@ const RESOURCE: Readonly<
   'demo_payment.create': ['SELLER_OWNER'],
   'finance.create': ['ORCA_ACCOUNTANT'],
   'finance.update': ['ORCA_ACCOUNTANT'],
+  'statement_review.update': ['SELLER_OWNER'],
+  'payout_review.create': ['SELLER_OWNER'],
   'catalog.read': ['SELLER_OWNER'],
   'catalog.update': ['SELLER_OWNER'],
   'inventory.read': [

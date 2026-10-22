@@ -31,6 +31,7 @@ const invoiceRead = {
     where: { status: { not: 'CANCELLED' } },
     select: {
       amountDueVnd: true,
+      ledgerOffsets: { select: { amountVnd: true } },
       orcaPaymentAllocationPaymentObligationId: {
         select: {
           amountVnd: true,
@@ -313,7 +314,13 @@ export class InvoiceQueryService {
         sum.plus(
           o.orcaPaymentAllocationPaymentObligationId
             .filter((a) => a.orcaPaymentTransaction.status === 'VERIFIED')
-            .reduce((s, a) => s.plus(a.amountVnd), new Prisma.Decimal(0)),
+            .reduce((s, a) => s.plus(a.amountVnd), new Prisma.Decimal(0))
+            .plus(
+              (o.ledgerOffsets ?? []).reduce(
+                (s, a) => s.plus(a.amountVnd),
+                new Prisma.Decimal(0),
+              ),
+            ),
         ),
       new Prisma.Decimal(0),
     );

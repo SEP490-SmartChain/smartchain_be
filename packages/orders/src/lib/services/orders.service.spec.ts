@@ -3,6 +3,7 @@ import type { OrderIntakeInput } from '../domain/order-intake.types';
 import { hashOrderPayload } from '../domain/order-payload-hash';
 import { BillingFacade } from '../ports/billing-facade';
 import type { Prisma } from '@prisma/client';
+import { orderIntakeError } from '../domain/order-intake.errors';
 import { OrdersService } from './orders.service';
 
 describe('OrdersService intake policy', () => {
@@ -36,8 +37,14 @@ describe('OrdersService intake policy', () => {
       expect(orders.accept).not.toHaveBeenCalled();
     },
   );
-  it('preserves a payment refusal from atomic repository admission', async () => {
-    orders.accept.mockRejectedValue({ code: 'ORDERS.PAYMENT_REQUIRED' });
+  it('propagates the atomic repository debt rejection to the payment-required boundary', async () => {
+    orders.accept.mockRejectedValue(
+      orderIntakeError(
+        'ORDERS.PAYMENT_REQUIRED',
+        'BUSINESS_RULE',
+        'Settle outstanding debt.',
+      ),
+    );
     await expect(
       service.ingest(principal, 'erp-1', input),
     ).rejects.toMatchObject({ code: 'ORDERS.PAYMENT_REQUIRED' });
@@ -45,14 +52,24 @@ describe('OrdersService intake policy', () => {
   });
   it.each([true, false, undefined])(
     'uses the transaction billing verdict %s and fails closed on a missing row',
-    async (eligible) => {
+    async (allowed) => {
       const query = jest
         .fn()
-        .mockResolvedValue(eligible === undefined ? [] : [{ eligible }]);
-      const tx = { $queryRaw: query } as unknown as Prisma.TransactionClient;
+        .mockResolvedValue(allowed === undefined ? [] : [{ allowed }]);
+      const lock = jest.fn().mockResolvedValue(1);
+      const tx = {
+        $queryRaw: query,
+        $executeRaw: lock,
+      } as unknown as Prisma.TransactionClient;
       await expect(
         new BillingFacade().canAcceptOrder(principal.tenantId, tx),
-      ).resolves.toBe(eligible === true);
+      ).resolves.toBe(allowed === true);
+      expect(lock.mock.calls[0]?.slice(1)).toContain(
+        `seller-finance:${principal.tenantId}`,
+      );
+      expect(lock.mock.invocationCallOrder[0]).toBeLessThan(
+        query.mock.invocationCallOrder[0] ?? 0,
+      );
       expect(query.mock.calls[0]?.slice(1)).toContain(principal.tenantId);
     },
   );

@@ -98,6 +98,10 @@ try {
     windowsHide: true,
   });
   sql(readFileSync('scripts/sql/00-rls-bootstrap.sql', 'utf8'));
+  if (process.argv.includes('--orders'))
+    sql(
+      "ALTER ROLE app_user LOGIN PASSWORD 'orca_intake_ci_test_only' NOSUPERUSER NOBYPASSRLS",
+    );
   sql(readFileSync('packages/db/prisma/tests/orca-invariants.sql', 'utf8'));
   const env = {
     ...process.env,
@@ -108,6 +112,13 @@ try {
     BILLING_TEST_OWNER_URL: ownerUrl,
     BILLING_TEST_APP_URL: `postgresql://orca_app:orca_app@127.0.0.1:${port}/orca_test`,
     BILLING_TEST_WORKER_URL: `postgresql://orca_worker_app:orca_worker_ci_test_only@127.0.0.1:${port}/orca_test`,
+    ...(process.argv.includes('--orders')
+      ? {
+          ORDERS_TEST_OWNER_URL: ownerUrl,
+          ORDERS_TEST_APP_URL: `postgresql://app_user:orca_intake_ci_test_only@127.0.0.1:${port}/orca_test`,
+          ORDERS_TEST_WORKER_URL: `postgresql://orca_worker_app:orca_worker_ci_test_only@127.0.0.1:${port}/orca_test`,
+        }
+      : {}),
   };
   // Call the repository-local Nx CLI without cmd.exe argument composition.
   execFileSync(
@@ -115,10 +126,14 @@ try {
     [
       'node_modules/nx/dist/bin/nx.js',
       'run',
-      'billing:test',
-      process.argv.includes('--cycles')
-        ? '--testPathPatterns=billing-cycle.integration'
-        : '--testPathPatterns=service-billing.integration',
+      process.argv.includes('--orders') ? 'orders:test' : 'billing:test',
+      process.argv.includes('--orders')
+        ? '--testPathPatterns=prisma-order-intake.repository.integration'
+        : process.argv.includes('--payout')
+          ? '--testPathPatterns=ledger-payout.integration'
+          : process.argv.includes('--cycles')
+            ? '--testPathPatterns=billing-cycle.integration'
+            : '--testPathPatterns=service-billing.integration',
       '--runInBand',
       '--skipNxCache',
       ...(process.env['BILLING_TEST_COVERAGE'] === '1'

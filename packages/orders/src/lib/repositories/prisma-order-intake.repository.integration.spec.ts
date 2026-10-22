@@ -23,6 +23,7 @@ import { IngestOrderDto } from '../dto/ingest-order.dto';
 import { FriendlyChannelOrderDto } from '../dto/friendly-channel-order.dto';
 import { ORDER_IMPORT_COLUMNS } from '../domain/order-workbook';
 import { PrismaOrderIntakeRepository } from './prisma-order-intake.repository';
+import { BillingFacade } from '../ports/billing-facade';
 
 // A 50-order import and retry performs real transactions with restricted roles.
 // Allow it to finish under the full Nx gate before later tests compare row counts.
@@ -108,7 +109,7 @@ function url(name: string): string {
       worker = new PrismaService({
         datasources: { db: { url: url('ORDERS_TEST_WORKER_URL') } },
       });
-      repository = new PrismaOrderIntakeRepository(app);
+      repository = new PrismaOrderIntakeRepository(app, new BillingFacade());
       normalizer = new OrderNormalizerService(worker, directory);
       // Fixture setup only: activation belongs to the contract/payment module.
       // All application assertions below run with triggers and FORCE RLS enabled.

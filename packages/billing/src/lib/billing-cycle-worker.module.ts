@@ -136,5 +136,6 @@ export class InvoiceBillingProcessor extends WorkerHost {
     DailyBillingProcessor,
     InvoiceBillingProcessor,
   ],
+  exports: [BillingSellerDiscovery],
 })
 export class BillingCycleWorkerModule {}
