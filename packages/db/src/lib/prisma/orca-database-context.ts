@@ -15,6 +15,7 @@ const ORCA_RESOURCES = [
   'asn_arrival',
   'asn_count',
   'asn_evidence',
+  'receipt_ai',
   'asn_qc',
   'asn_discrepancy',
   'asn_review',

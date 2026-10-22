@@ -98,7 +98,8 @@ SS-1072 reviewed actual-stock recognition through the P3 facade is documented in
 
 SS-1073 reviewed-receipt `asn.received`, immutable Owner delivery claims and WF-05 are
 documented in [receiving notification](../../docs/SS-1073-RECEIVING-NOTIFICATION.md).
-Receiving billing/quota remains dependent on P1.
+SS-999/SS-1300 now support [actual carton receiving billing](../../docs/SS-1073-RECEIVING-BILLING.md).
+Manager physical carton confirmation is separate from seller declarations, QC and stock recognition.
 
 SS-1077 queued inbound task planning and its scoped worker privileges are documented
 in [PUTAWAY-PLANNING.md](PUTAWAY-PLANNING.md). Planning reserves eligible bin capacity;
@@ -143,3 +144,11 @@ all items. Writing an outbox event is not proof of external delivery.
 Run `node scripts/run-replenishment-tests.mjs` for fresh PostgreSQL 16 integration
 coverage, including app/worker RLS, concurrent retries and source-backed digests.
 The script never reads project database URLs and removes its container on exit.
+
+## UC-158 packaging assistance (SS-1095)
+
+`ReceiptPackagingAiService` scopes an optional image suggestion to the assigned Staff,
+current receipt/line/round and own verified session photo. Explicit review only fills an
+unsaved form row; counting, shelf-life quarantine, QC and stock remain separate commands.
+The API supplies shared storage/AI ports through `InventoryModule.withReceivingAssistance`.
+See [the contract and verification notes](../../docs/SS-1095-RECEIVING-PACKAGING-AI.md).

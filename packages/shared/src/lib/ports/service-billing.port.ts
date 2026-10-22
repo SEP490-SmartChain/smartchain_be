@@ -12,11 +12,14 @@ export type ServiceFeeType = keyof typeof SERVICE_FEE_UNITS;
 export type ServiceFeeUnit = (typeof SERVICE_FEE_UNITS)[ServiceFeeType];
 
 export interface RecordServiceFee {
+  /** Seller from the committed source; part of every financial business key. */
   readonly tenantId: string;
   readonly type: ServiceFeeType;
   /** Exact positive decimal quantity, at most six fractional digits. */
   readonly qty: string;
+  /** Stable source-operation kind; renaming an existing reference is a conflict. */
   readonly refType: string;
+  /** Original business operation, never the delivery/queue attempt UUID. */
   readonly refId: string;
 }
 

@@ -13,6 +13,7 @@ import { FanoutWorkerModule } from '@orca/fanout';
 import { IamWorkerModule } from '@orca/iam';
 import {
   InboundPutawayWorkerModule,
+  ReceiptBillingWorkerModule,
   InventoryWorkerModule,
   ExpiryWorkerModule,
 } from '@orca/inventory';
@@ -49,6 +50,7 @@ import { workerEnvironmentSchema } from './environment.schema';
       RatingModule,
       RulesModule.register({ imports: [CatalogModule] }),
     ]),
+    ReceiptBillingWorkerModule,
     RatingModule,
     DispatchWorkerModule.register({ imports: [UploadModule] }),
     TrackingModule,

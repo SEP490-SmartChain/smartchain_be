@@ -130,6 +130,48 @@ describe('SS-1022 invoice HTTP contract', () => {
     expect(r.headers.get('cache-control')).toContain('no-store');
     expect(await r.text()).toBe('%PDF-1.4\nsynthetic invoice');
   });
+  it.each(['', '/pdf'])(
+    'rejects list-only parameters on invoice target %s',
+    async (suffix) => {
+      for (const query of [
+        'limit=20',
+        `cursor=${id}`,
+        'month=2026-10',
+        'documentType=SERVICE',
+      ]) {
+        expect(
+          (await fetch(`${base}/invoices/${id}${suffix}?${query}`, { headers }))
+            .status,
+        ).toBe(400);
+      }
+      expect(invoices.detail).not.toHaveBeenCalled();
+      expect(invoices.pdf).not.toHaveBeenCalled();
+    },
+  );
+  it('keeps the validated seller target on detail and PDF', async () => {
+    iam.authenticate.mockResolvedValue(actor('ORCA_ACCOUNTANT'));
+    invoices.detail.mockResolvedValue({ id });
+    invoices.pdf.mockResolvedValue(Buffer.from('%PDF-1.4\nsynthetic invoice'));
+    for (const suffix of ['', '/pdf']) {
+      expect(
+        (
+          await fetch(`${base}/invoices/${id}${suffix}?tenantId=${id}`, {
+            headers,
+          })
+        ).status,
+      ).toBe(200);
+    }
+    expect(invoices.detail).toHaveBeenCalledWith(
+      expect.objectContaining({ roles: ['ORCA_ACCOUNTANT'] }),
+      id,
+      id,
+    );
+    expect(invoices.pdf).toHaveBeenCalledWith(
+      expect.objectContaining({ roles: ['ORCA_ACCOUNTANT'] }),
+      id,
+      id,
+    );
+  });
   it('allows only Owner payment instructions and never calls a posting service', async () => {
     invoices.paymentInstructions.mockResolvedValue({
       invoiceId: id,
@@ -199,5 +241,21 @@ describe('SS-1022 invoice HTTP contract', () => {
       },
     });
     expect(docs.paths['/v1/billing/invoices/{id}/lines']?.get).toBeDefined();
+    for (const suffix of ['', '/pdf']) {
+      expect(
+        docs.paths[`/v1/billing/invoices/{id}${suffix}`]?.get?.parameters,
+      ).toEqual([
+        expect.objectContaining({ in: 'path', name: 'id' }),
+        expect.objectContaining({ in: 'query', name: 'tenantId' }),
+      ]);
+    }
+    expect(docs.paths['/v1/billing/invoices']?.get?.parameters).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ in: 'query', name: 'cursor' }),
+        expect.objectContaining({ in: 'query', name: 'limit' }),
+        expect.objectContaining({ in: 'query', name: 'month' }),
+        expect.objectContaining({ in: 'query', name: 'documentType' }),
+      ]),
+    );
   });
 });

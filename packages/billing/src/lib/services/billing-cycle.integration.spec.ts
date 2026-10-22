@@ -604,6 +604,7 @@ const accountant: AuthPrincipal = {
       );
       await expect(f.monthly.subscribe(f.tenantId)).rejects.toMatchObject({
         code: 'COMMERCIAL.BILLING_PLAN_CHANGE_PENDING',
+        retryable: true,
       });
       await expect(f.price()).rejects.toMatchObject({
         code: 'COMMERCIAL.BILLING_PLAN_CHANGE_PENDING',
