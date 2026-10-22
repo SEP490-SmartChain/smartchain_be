@@ -31,6 +31,19 @@ DO $$ BEGIN
   GRANT EXECUTE ON FUNCTION orca_dispatch_health_directory() TO app_user;
  END IF;
 END $$;
+
+-- SS-1029: bootstrap may provision request roles after migrations on a fresh DB.
+-- Rebind these read-only policies to the complete request-role list, never workers.
+DO $$ DECLARE roles text; BEGIN
+ IF to_regprocedure('public.orca_report_authorized(text)') IS NULL THEN RETURN; END IF;
+ SELECT string_agg(format('%I',rolname),',') INTO roles FROM pg_roles WHERE rolname IN ('app_user','orca_app');
+ IF roles IS NOT NULL THEN
+  DROP POLICY IF EXISTS ss1029_health_delivery_read ON webhook_deliveries;
+  DROP POLICY IF EXISTS ss1029_health_job_read ON job_executions;
+  EXECUTE format('CREATE POLICY ss1029_health_delivery_read ON webhook_deliveries FOR SELECT TO %s USING (public.orca_report_authorized(''report_health.read'') AND EXISTS(SELECT 1 FROM public.outbox_events e WHERE e.id=event_id AND e.tenant_id=webhook_deliveries.tenant_id))',roles);
+  EXECUTE format('CREATE POLICY ss1029_health_job_read ON job_executions FOR SELECT TO %s USING (public.orca_report_authorized(''report_health.read''))',roles);
+ END IF;
+END $$;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_user;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_user;
 
@@ -334,6 +347,12 @@ DO $$ BEGIN
  END IF;
  IF to_regprocedure('public.orca_asn_intake_available(uuid,timestamp with time zone)') IS NOT NULL THEN
   GRANT EXECUTE ON FUNCTION public.orca_asn_intake_available(uuid,timestamptz) TO app_user;
+ END IF;
+ IF to_regprocedure('public.orca_report_authorized(text)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_report_authorized(text) TO app_user;
+  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='orca_app') THEN
+   GRANT EXECUTE ON FUNCTION public.orca_report_authorized(text) TO orca_app;
+  END IF;
  END IF;
  IF to_regprocedure('public.orca_inventory_warning_days(uuid,uuid,integer)') IS NOT NULL THEN
   GRANT EXECUTE ON FUNCTION public.orca_inventory_warning_days(uuid,uuid,integer) TO app_user;
