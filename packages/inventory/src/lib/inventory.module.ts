@@ -36,6 +36,8 @@ import { ReceiptNotificationService } from './services/receipt-notification.serv
 import { SalesVelocityService } from './services/sales-velocity.service';
 import { AllocationSuggestionService } from './services/allocation-suggestion.service';
 import { LowStockScanService } from './services/low-stock-scan.service';
+import { ReceiptCartonService } from './services/receipt-carton.service';
+import { ReceiptPackagingAiService } from './services/receipt-packaging-ai.service';
 
 /**
  * InventoryModule — public API của package `@orca/inventory`.
@@ -48,6 +50,8 @@ import { LowStockScanService } from './services/low-stock-scan.service';
   controllers: [],
   providers: [
     AllocationStockReader,
+
+    ReceiptCartonService,
     SalesVelocityService,
     AllocationSuggestionService,
     LowStockScanService,
@@ -83,6 +87,8 @@ import { LowStockScanService } from './services/low-stock-scan.service';
   ],
   exports: [
     AllocationStockReader,
+
+    ReceiptCartonService,
     SalesVelocityService,
     AllocationSuggestionService,
     LowStockScanService,
@@ -108,6 +114,19 @@ import { LowStockScanService } from './services/low-stock-scan.service';
   ],
 })
 export class InventoryModule {
+  /** Composition root supplies optional inference without inventory → platform imports. */
+  static withReceivingAssistance(
+    storageModule: Type<unknown>,
+    aiModule: Type<unknown>,
+  ): DynamicModule {
+    const evidence = this.withEvidenceStorage(storageModule);
+    return {
+      ...evidence,
+      imports: [storageModule, aiModule],
+      providers: [ReceiptEvidenceService, ReceiptPackagingAiService],
+      exports: [ReceiptEvidenceService, ReceiptPackagingAiService],
+    };
+  }
   /** Composition root supplies generic storage ports without a domain-to-uploads dependency. */
   static withEvidenceStorage(storageModule: Type<unknown>): DynamicModule {
     return {

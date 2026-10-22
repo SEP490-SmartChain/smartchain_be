@@ -44,6 +44,8 @@ import { ReceiptSessionEvidenceController } from './inbound/receipt-session-evid
 import { ReceiptEvidenceController } from './inbound/receipt-evidence.controller';
 import { ReceiptInspectionController } from './inbound/receipt-inspection.controller';
 import { ReceiptReviewController } from './inbound/receipt-review.controller';
+import { ReceiptPackagingAiController } from './inbound/receipt-packaging-ai.controller';
+import { ReceiptCartonController } from './inbound/receipt-carton.controller';
 import { ReceiptStockController } from './inbound/receipt-stock.controller';
 import { WarehouseAsnsController } from './inbound/warehouse-asns.controller';
 import { InventoryDigestDeliveryController } from './inventory/inventory-digest-delivery.controller';
@@ -71,6 +73,7 @@ import { PlatformTenantsController } from './platform/platform-tenants.controlle
 import { RulesController } from './rules/rules.controller';
 import { UploadsController } from './uploads/uploads.controller';
 import { WarehouseController } from './warehouse/warehouse.controller';
+import { WarehouseVisualLayoutController } from './warehouse/warehouse-visual-layout.controller';
 import { WarehouseLayoutController } from './warehouse/warehouse-layout.controller';
 import { WebhookEndpointController } from './webhooks/webhook-endpoint.controller';
 
@@ -141,6 +144,10 @@ const AUDIT: readonly ControllerAudit[] = [
       requestStatus: MANAGER,
       confirm: STAFF,
     },
+  },
+  {
+    controller: ReceiptPackagingAiController,
+    methods: { availability: STAFF, request: STAFF, get: STAFF, accept: STAFF },
   },
   {
     controller: InvoicesController,
@@ -349,6 +356,10 @@ const AUDIT: readonly ControllerAudit[] = [
     methods: { get: RECEIVERS, decide: MANAGER },
   },
   {
+    controller: ReceiptCartonController,
+    methods: { get: RECEIVERS, confirm: MANAGER },
+  },
+  {
     controller: ReceiptStockController,
     methods: { get: RECEIVERS, post: STAFF },
   },
@@ -547,6 +558,10 @@ const AUDIT: readonly ControllerAudit[] = [
       downtime: ['ORCA_ADMIN', 'WAREHOUSE_MANAGER', 'OPS_DISPATCHER'],
       schedule: MANAGER,
     },
+  },
+  {
+    controller: WarehouseVisualLayoutController,
+    methods: { read: ['ORCA_ADMIN', 'WAREHOUSE_MANAGER'], save: MANAGER },
   },
   {
     controller: WarehouseLayoutController,

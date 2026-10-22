@@ -7,7 +7,6 @@ import {
 } from '@prisma/client/runtime/library';
 
 import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
-import { ApplicationError } from '@orca/shared';
 
 import {
   generateBinCodes,
@@ -25,21 +24,9 @@ import type {
 } from '../dto/warehouse-layout.dto';
 import { WarehouseLayoutRepository } from './warehouse-layout.repository';
 
-export function layoutError(
-  reason: 'NOT_FOUND' | 'STALE' | 'INVALID' | 'DUPLICATE' | 'IN_USE',
-): ApplicationError {
-  return new ApplicationError({
-    category:
-      reason === 'NOT_FOUND'
-        ? 'NOT_FOUND'
-        : reason === 'INVALID'
-          ? 'VALIDATION'
-          : 'CONFLICT',
-    code: `WAREHOUSE.LAYOUT_${reason}`,
-    message: `Warehouse layout operation rejected: ${reason}.`,
-    messageKey: `warehouse.layout${reason}`,
-  });
-}
+import { layoutError } from '../domain/warehouse-layout.error';
+
+export { layoutError } from '../domain/warehouse-layout.error';
 const ZONE_SELECT = {
   id: true,
   warehouseId: true,

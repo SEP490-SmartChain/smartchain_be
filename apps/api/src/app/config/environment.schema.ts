@@ -33,6 +33,25 @@ export const environmentSchema = Joi.object({
   DIRECT_DATABASE_URL: requiredInProduction,
   REDIS_URL: requiredInProduction,
   MONGO_URL: requiredInProduction,
+  AI_ENABLED: Joi.boolean().truthy('true').falsy('false').default(false),
+  ANTHROPIC_API_KEY: Joi.when('AI_ENABLED', {
+    is: true,
+    then: Joi.string().min(16).required(),
+    otherwise: Joi.string().allow('').optional(),
+  }),
+  AI_MODEL: Joi.when('AI_ENABLED', {
+    is: true,
+    then: Joi.string()
+      .pattern(/^claude-[A-Za-z0-9._-]{1,120}$/)
+      .required(),
+    otherwise: Joi.string().allow('').optional(),
+  }),
+  AI_DAILY_REQUEST_LIMIT: Joi.number()
+    .integer()
+    .min(1)
+    .max(10_000)
+    .default(100),
+  AI_TIMEOUT_MS: Joi.number().integer().min(1000).max(30_000).default(10_000),
   AUTH_WEB_ORIGIN: Joi.string()
     .uri({ scheme: ['http', 'https'] })
     .default('http://localhost:2324'),

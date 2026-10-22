@@ -7,6 +7,7 @@ import { PrismaWarehouseRepository } from './repositories/prisma-warehouse.repos
 import { WarehouseLayoutRepository } from './repositories/warehouse-layout.repository';
 import { WarehouseRepository } from './repositories/warehouse.repository';
 import { WarehouseLayoutService } from './services/warehouse-layout.service';
+import { WarehouseVisualLayoutService } from './services/warehouse-visual-layout.service';
 import { WarehouseService } from './services/warehouse.service';
 import { AdminDivisionService } from './services/admin-division.service';
 
@@ -14,6 +15,7 @@ import { AdminDivisionService } from './services/admin-division.service';
 @Module({
   imports: [DbModule],
   providers: [
+    WarehouseVisualLayoutService,
     WarehouseService,
     WarehouseLayoutService,
     AdminDivisionService,
@@ -23,6 +25,11 @@ import { AdminDivisionService } from './services/admin-division.service';
       useClass: PrismaWarehouseLayoutRepository,
     },
   ],
-  exports: [WarehouseService, WarehouseLayoutService, AdminDivisionService],
+  exports: [
+    WarehouseVisualLayoutService,
+    WarehouseService,
+    WarehouseLayoutService,
+    AdminDivisionService,
+  ],
 })
 export class WarehouseModule {}
