@@ -1,5 +1,7 @@
 # ORCA commercial onboarding (SS-990)
 
+SS-1012 seller ledger, weekly payout and approved closeout: see [business contract, API and verification](../../docs/SS-1012-PAYOUT-REVIEW.md).
+
 SS-1300 freezes service-effect keys and versioned pricing evidence: see [billable-event contract](../../docs/SS-1300-BILLABLE-EVENT-CONTRACT.md).
 
 SS-1022 storage/subscription/monthly invoices: see [business contract and acceptance](../../docs/SS-1022-BILLING-CYCLES.md).
