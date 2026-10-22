@@ -2,13 +2,17 @@ import 'reflect-metadata';
 import { Prisma } from '@prisma/client';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
-import { InventoryFacade, AllocationStockReader } from '@orca/inventory';
+import {
+  InventoryFacade,
+  AllocationStockReader,
+  PickShortageInventoryService,
+} from '@orca/inventory';
 import {
   AllocationCostPort,
   AllocationPolicyPort,
   ApplicationError,
 } from '@orca/shared';
-
+import { newPickEvidence } from '../domain/pick-evidence';
 import { AllocationService } from './allocation.service';
 import { PickingService } from './picking.service';
 import { PickWaveRequestService } from './pick-wave-request.service';
@@ -204,6 +208,8 @@ function fixture() {
   const picking = new PickingService(
     db as unknown as PrismaService,
     inventory as unknown as InventoryFacade,
+    shortInventory as PickShortageInventoryService,
+    evidenceStorage,
   );
   const allocation = new AllocationService(
     db as unknown as PrismaService,
@@ -476,6 +482,57 @@ describe('picking use-case authorization, evidence and idempotency', () => {
       }),
     );
   });
+  it('returns only operational pick fields and matching open shortage evidence', async () => {
+    const f = fixture();
+    f.fulfillmentItemLot.findMany.mockResolvedValue([line]);
+    f.operationalException.findMany.mockResolvedValue([
+      { id: 'short', aggregateId: 'line', evidenceRefs: { reason: 'missing' } },
+    ]);
+    const result = await f.picking.lines('wave', context('execution.read'));
+    expect(result.lines[0]).toMatchObject({
+      sku: 'SKU',
+      remainingQty: 2,
+      pickedQty: 0,
+      shortage: { id: 'short' },
+    });
+    expect(result.lines[0]).not.toHaveProperty('tenantId');
+    expect(result.lines[0]).not.toHaveProperty('codAmount');
+  });
+  it('rejects absent waves and pages replacement history beyond 500 lines', async () => {
+    const f = fixture();
+    f.pickWave.findFirst.mockResolvedValue(null);
+    await expect(
+      f.picking.lines('wave', context('execution.read')),
+    ).rejects.toMatchObject({ code: 'PICK.NOT_FOUND' });
+    f.pickWave.findFirst.mockResolvedValue({ id: 'wave' });
+    f.fulfillmentItemLot.findMany.mockResolvedValue(Array(501).fill(line));
+    const first = await f.picking.lines('wave', context('execution.read'));
+    expect(first.lines).toHaveLength(500);
+    expect(first.nextCursor).toBe('line');
+    if (!first.nextCursor) throw new Error('Missing cursor');
+    f.fulfillmentItemLot.findMany.mockResolvedValue([line]);
+    const second = await f.picking.lines(
+      'wave',
+      context('execution.read'),
+      first.nextCursor,
+    );
+    expect(second.lines).toHaveLength(1);
+    expect(second.nextCursor).toBeNull();
+    expect(f.fulfillmentItemLot.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          OR: [
+            { orcaBin: { code: { gt: 'BIN' } } },
+            { orcaBin: { code: 'BIN' }, id: { gt: 'line' } },
+          ],
+        }),
+      }),
+    );
+    f.fulfillmentItemLot.findFirst.mockResolvedValue(null);
+    await expect(
+      f.picking.lines('wave', context('execution.read'), 'foreign'),
+    ).rejects.toMatchObject({ code: 'PICK.NOT_FOUND' });
+  });
   it('rejects a newly held parent before any confirmation or consumption', async () => {
     const f = fixture();
     f.raw.mockResolvedValue([
@@ -535,6 +592,14 @@ describe('picking use-case authorization, evidence and idempotency', () => {
       expect(f.inventory.consume).not.toHaveBeenCalled();
     },
   );
+  it('blocks scanning an open shortage', async () => {
+    const f = fixture();
+    f.operationalException.count.mockResolvedValue(1);
+    await expect(
+      f.picking.confirm('line', scan, context('inventory.update')),
+    ).rejects.toMatchObject({ code: 'PICK.PICK_SHORT' });
+    expect(f.pickConfirmation.create).not.toHaveBeenCalled();
+  });
   it('rejects lines assigned to another picker', async () => {
     const f = fixture();
     f.fulfillmentItemLot.findFirst.mockResolvedValue({
@@ -544,6 +609,152 @@ describe('picking use-case authorization, evidence and idempotency', () => {
     await expect(
       f.picking.confirm('line', scan, context('inventory.update')),
     ).rejects.toMatchObject({ code: 'PICK.NOT_ASSIGNED' });
+  });
+  it('records a partial short pick and requests a blind count without consuming stock', async () => {
+    const f = fixture();
+    const result = await f.picking.short(
+      'line',
+      {
+        clientScanId: tenantId,
+        expectedVersion: 1,
+        observedQty: 0,
+        reason: 'Missing goods',
+        evidenceKey: newPickEvidence(
+          { tenantId, warehouseId, lineId: 'line', actorId: actor },
+          {
+            contentType: 'image/png',
+            fileSizeBytes: 68,
+            sha256: 'a'.repeat(64),
+          },
+        ).objectKey,
+      },
+      context('inventory.update'),
+    );
+    expect(result).toMatchObject({
+      status: 'PICK_SHORT',
+      pickedQty: 0,
+      version: 2,
+    });
+    expect(f.shortInventory.request).toHaveBeenCalled();
+    expect(f.inventory.consume).not.toHaveBeenCalled();
+    expect(f.pickWave.update).toHaveBeenCalledWith({
+      where: { id: 'wave' },
+      data: expect.objectContaining({ status: 'EXCEPTION' }),
+    });
+  });
+  it('rejects fabricated or missing uploaded evidence before any shortage effects', async () => {
+    const input = {
+      clientScanId: tenantId,
+      expectedVersion: 1,
+      observedQty: 0,
+      reason: 'Missing',
+      evidenceKey: '1',
+    };
+    const forged = fixture();
+    await expect(
+      forged.picking.short('line', input, context('inventory.update')),
+    ).rejects.toMatchObject({ code: 'PICK.INVALID_EVIDENCE' });
+    expect(forged.evidenceStorage.verify).not.toHaveBeenCalled();
+    expect(forged.shortInventory.request).not.toHaveBeenCalled();
+    expect(forged.operationalException.create).not.toHaveBeenCalled();
+    const missing = fixture();
+    missing.evidenceStorage.verify.mockRejectedValue(
+      new Error('Object missing'),
+    );
+    input.evidenceKey = newPickEvidence(
+      { tenantId, warehouseId, lineId: 'line', actorId: actor },
+      { contentType: 'image/png', fileSizeBytes: 68, sha256: 'a'.repeat(64) },
+    ).objectKey;
+    await expect(
+      missing.picking.short('line', input, context('inventory.update')),
+    ).rejects.toThrow('Object missing');
+    expect(missing.shortInventory.request).not.toHaveBeenCalled();
+    expect(missing.operationalException.create).not.toHaveBeenCalled();
+    expect(missing.pickOperation.create).not.toHaveBeenCalled();
+    expect(missing.inventory.consume).not.toHaveBeenCalled();
+  });
+  it('only signs download links for evidence attached to the scoped shortage', async () => {
+    const f = fixture();
+    const key = newPickEvidence(
+      { tenantId, warehouseId, lineId: 'line', actorId: actor },
+      { contentType: 'image/png', fileSizeBytes: 68, sha256: 'a'.repeat(64) },
+    ).objectKey;
+    await expect(
+      f.picking.downloadEvidence('line', key, context('execution.read')),
+    ).rejects.toMatchObject({ code: 'PICK.INVALID_EVIDENCE' });
+    expect(f.evidenceStorage.signDownload).not.toHaveBeenCalled();
+    f.operationalException.findMany.mockResolvedValue([
+      { evidenceRefs: { evidenceKey: key } },
+    ]);
+    await f.picking.downloadEvidence('line', key, context('execution.read'));
+    expect(f.evidenceStorage.signDownload).toHaveBeenCalledWith(key);
+  });
+  it('rejects a shortage that does not describe a shortage', async () => {
+    const f = fixture();
+    await expect(
+      f.picking.short(
+        'line',
+        {
+          clientScanId: tenantId,
+          expectedVersion: 1,
+          observedQty: 2,
+          reason: 'Missing',
+          evidenceKey: newPickEvidence(
+            { tenantId, warehouseId, lineId: 'line', actorId: actor },
+            {
+              contentType: 'image/png',
+              fileSizeBytes: 68,
+              sha256: 'a'.repeat(64),
+            },
+          ).objectKey,
+        },
+        context('inventory.update'),
+      ),
+    ).rejects.toMatchObject({ code: 'PICK.INVALID_SHORTAGE' });
+    expect(f.shortInventory.request).not.toHaveBeenCalled();
+  });
+  it('requires Manager authority and an open shortage for replacement', async () => {
+    const f = fixture();
+    await expect(
+      f.picking.replace(
+        'short',
+        { clientScanId: tenantId, reason: 'approve' },
+        context('execution.update'),
+      ),
+    ).rejects.toMatchObject({ code: 'PICK.NOT_FOUND' });
+    expect(f.inventory.reserveFefo).not.toHaveBeenCalled();
+  });
+  it('replaces only unpicked quantity and audits the approving actor', async () => {
+    const f = fixture();
+    f.operationalException.findFirst.mockResolvedValue({
+      id: 'short',
+      aggregateId: 'line',
+      evidenceRefs: { observedQty: 0 },
+    });
+    const result = await f.picking.replace(
+      'short',
+      { clientScanId: tenantId, reason: 'verified alternate lot' },
+      context('execution.update'),
+    );
+    expect(result).toMatchObject({
+      status: 'RESOLVED',
+      replacementLineIds: ['new-line'],
+    });
+    expect(f.inventory.reserveFefo).toHaveBeenCalledWith(
+      expect.objectContaining({
+        qty: 2,
+        replacementReservationId: 'hold',
+        substitutionApprovalRef: 'short',
+      }),
+      expect.objectContaining({ action: 'inventory.update' }),
+      expect.anything(),
+    );
+    expect(f.operationalException.update).toHaveBeenCalledWith({
+      where: { id: 'short' },
+      data: expect.objectContaining({
+        evidenceRefs: expect.objectContaining({ approvedBy: actor }),
+      }),
+    });
   });
   it('rejects a future cutoff and empty eligible set', async () => {
     const f = fixture();

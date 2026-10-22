@@ -28,12 +28,32 @@ import {
   PickWaveRequestService,
   PickWaveDto,
   PickScanDto,
+  PickShortDto,
+  PickReplacementDto,
+  PickEvidenceUploadDto,
+  PickEvidenceKeyDto,
 } from '@orca/allocation';
 import {
   ApiErrorEnvelope,
   ApiOkEnvelope,
   ApiAcceptedEnvelope,
 } from '../common/openapi/api-envelope.decorator';
+
+class EvidenceUploadView {
+  @ApiProperty() evidenceKey!: string;
+  @ApiProperty({ type: 'object', additionalProperties: true }) upload!: Record<
+    string,
+    unknown
+  >;
+}
+class EvidenceConfirmedView {
+  @ApiProperty() evidenceKey!: string;
+  @ApiProperty() verified!: boolean;
+}
+class EvidenceDownloadView {
+  @ApiProperty() downloadUrl!: string;
+  @ApiProperty() expiresInSeconds!: number;
+}
 class PickResultDto {
   @ApiPropertyOptional() requestId?: string;
   @ApiPropertyOptional({ nullable: true }) errorCode?: string | null;
@@ -210,6 +230,118 @@ export class PickingController {
       id,
       input,
       orcaDatabaseContext(actor, 'inventory.update', { warehouseId }),
+    );
+  }
+  @Post('pick-lines/:id/evidence/presign')
+  @HttpCode(200)
+  @RequireRoles('WAREHOUSE_STAFF')
+  @RequireOrcaAction('inventory.update')
+  @ApiOperation({
+    summary:
+      'Create a checksum-bound private image upload for the assigned pick line',
+  })
+  @ApiOkEnvelope(EvidenceUploadView)
+  presignEvidence(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouseId: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() input: PickEvidenceUploadDto,
+  ) {
+    return this.picking.presignEvidence(
+      id,
+      input,
+      orcaDatabaseContext(actor, 'inventory.update', { warehouseId }),
+    );
+  }
+
+  @Post('pick-lines/:id/evidence/confirm')
+  @HttpCode(200)
+  @RequireRoles('WAREHOUSE_STAFF')
+  @RequireOrcaAction('inventory.update')
+  @ApiOperation({
+    summary: 'Verify stored image bytes for an assigned pick line',
+  })
+  @ApiOkEnvelope(EvidenceConfirmedView)
+  confirmEvidence(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouseId: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() input: PickEvidenceKeyDto,
+  ) {
+    return this.picking.confirmEvidence(
+      id,
+      input.evidenceKey,
+      orcaDatabaseContext(actor, 'inventory.update', { warehouseId }),
+    );
+  }
+
+  @Post('pick-lines/:id/evidence/download')
+  @HttpCode(200)
+  @RequireRoles('WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER')
+  @RequireOrcaAction('execution.read')
+  @ApiOperation({
+    summary:
+      'Read a private image already attached to an authorized pick shortage',
+  })
+  @ApiOkEnvelope(EvidenceDownloadView)
+  downloadEvidence(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouseId: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() input: PickEvidenceKeyDto,
+  ) {
+    return this.picking.downloadEvidence(
+      id,
+      input.evidenceKey,
+      orcaDatabaseContext(actor, 'execution.read', { warehouseId }),
+    );
+  }
+
+  @Post('pick-lines/:id/shortages')
+  @HttpCode(200)
+  @RequireRoles('WAREHOUSE_STAFF')
+  @RequireOrcaAction('inventory.update')
+  @ApiOperation({
+    summary:
+      'UC-83: evidence PICK_SHORT, preserve picks and request blind spot count',
+  })
+  @ApiOkEnvelope(PickResultDto)
+  short(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouseId: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() input: PickShortDto,
+  ) {
+    return this.picking.short(
+      id,
+      input,
+      orcaDatabaseContext(actor, 'inventory.update', { warehouseId }),
+    );
+  }
+  @Post('pick-shortages/:id/replacement')
+  @HttpCode(200)
+  @RequireRoles('WAREHOUSE_MANAGER')
+  @RequireOrcaAction('execution.update')
+  @ApiOperation({
+    summary:
+      'UC-84: Manager approves FEFO replacement of only the unpicked remainder',
+  })
+  @ApiOkEnvelope(PickResultDto)
+  replace(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouseId: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() input: PickReplacementDto,
+  ) {
+    return this.picking.replace(
+      id,
+      input,
+      orcaDatabaseContext(actor, 'execution.update', { warehouseId }),
     );
   }
 }

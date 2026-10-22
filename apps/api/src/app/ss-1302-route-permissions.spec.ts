@@ -145,6 +145,11 @@ const AUDIT: readonly ControllerAudit[] = [
       create: MANAGER,
       requestStatus: MANAGER,
       confirm: STAFF,
+      short: STAFF,
+      presignEvidence: STAFF,
+      confirmEvidence: STAFF,
+      downloadEvidence: RECEIVERS,
+      replace: MANAGER,
     },
   },
   {

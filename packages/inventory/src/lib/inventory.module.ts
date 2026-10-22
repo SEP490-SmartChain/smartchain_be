@@ -6,6 +6,7 @@ import { DbModule } from '@orca/db';
 
 import { InventoryClock } from './adapters/inventory-clock';
 import { AllocationStockReader } from './services/allocation-stock-reader';
+import { PickShortageInventoryService } from './services/pick-shortage-inventory.service';
 import { InventoryFacade } from './domain/inventory-facade.types';
 import { PrismaInventoryFacade } from './services/prisma-inventory-facade';
 import { InventoryReservationRepository } from './repositories/inventory-reservation.repository';
@@ -50,6 +51,7 @@ import { ReceiptPackagingAiService } from './services/receipt-packaging-ai.servi
   controllers: [],
   providers: [
     AllocationStockReader,
+    PickShortageInventoryService,
     ReceiptCartonService,
     SalesVelocityService,
     AllocationSuggestionService,
@@ -85,6 +87,7 @@ import { ReceiptPackagingAiService } from './services/receipt-packaging-ai.servi
     },
   ],
   exports: [
+    PickShortageInventoryService,
     AllocationStockReader,
     ReceiptCartonService,
     SalesVelocityService,

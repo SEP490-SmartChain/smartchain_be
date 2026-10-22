@@ -86,6 +86,18 @@ export class PrismaInventoryFacade extends InventoryFacade {
             },
           },
         });
+        const replacement = command.replacementReservationId
+          ? await client.inventoryReservation.findFirst({
+              where: {
+                id: command.replacementReservationId,
+                tenantId: command.tenantId,
+                warehouseId: command.warehouseId,
+                fulfillmentOrderId: command.fulfillmentOrderId,
+                productId: command.productId,
+                status: 'PICK_ASSIGNED',
+              },
+            })
+          : null;
         const [parent] = await client.$queryRaw<
           { kind: string; requestedLotId: string | null }[]
         >`SELECT * FROM public.orca_inventory_order_lot(${command.fulfillmentItemId}::uuid,${command.tenantId}::uuid,${command.warehouseId}::uuid)`;
@@ -103,10 +115,47 @@ export class PrismaInventoryFacade extends InventoryFacade {
             'INVALID_ALLOCATION',
             'Withdrawal reservation must preserve the requested lot.',
           );
+        if (command.replacementReservationId) {
+          if (
+            !replacement?.fulfillmentItemLotId ||
+            !command.substitutionApprovalRef
+          )
+            throw inventoryError(
+              'FORBIDDEN',
+              'A mapped short reservation and approval are required.',
+            );
+          const [manager] = await client.$queryRaw<
+            { allowed: boolean }[]
+          >`SELECT public.orca_has_platform_role(ARRAY['WAREHOUSE_MANAGER']) AS allowed`;
+          const approval = await client.operationalException.findFirst({
+            where: {
+              id: command.substitutionApprovalRef,
+              tenantId: command.tenantId,
+              warehouseId: command.warehouseId,
+              aggregateType: 'pick_line',
+              aggregateId: replacement.fulfillmentItemLotId,
+              reasonCode: 'PICK_SHORT',
+              status: 'OPEN',
+            },
+          });
+          if (
+            context.actorScope !== 'PLATFORM' ||
+            !manager?.allowed ||
+            !replacement ||
+            !approval ||
+            !replacement.stockId ||
+            command.qty !== replacement.qty - replacement.consumedQty ||
+            command.qty < 1
+          )
+            throw inventoryError(
+              'FORBIDDEN',
+              'Manager approval of the exact short reservation is required.',
+            );
+        }
         if (
           !item?.parentOrderItemId ||
-          item.qty !== command.qty ||
-          item.fulfillmentOrder.status !== 'CREATED'
+          (!replacement && item.qty !== command.qty) ||
+          (!replacement && item.fulfillmentOrder.status !== 'CREATED')
         )
           throw inventoryError(
             'INVALID_ALLOCATION',
@@ -120,7 +169,7 @@ export class PrismaInventoryFacade extends InventoryFacade {
             status: { in: ['ACTIVE', 'PICK_ASSIGNED', 'CONSUMED'] },
           },
         });
-        if (held)
+        if (held && !replacement)
           throw inventoryError(
             'ALREADY_RESERVED',
             'This fulfillment line already has a hold.',
@@ -163,6 +212,44 @@ export class PrismaInventoryFacade extends InventoryFacade {
             'No active storage positions.',
           );
         const now = this.clock.now();
+        if (replacement?.stockId) {
+          const changed = await client.inventoryStock.updateMany({
+            where: {
+              id: replacement.stockId,
+              tenantId: command.tenantId,
+              warehouseId: command.warehouseId,
+              reservedQty: { gte: command.qty },
+            },
+            data: {
+              reservedQty: { decrement: command.qty },
+              version: { increment: 1 },
+            },
+          });
+          if (changed.count !== 1)
+            throw inventoryError(
+              'SOURCE_MISMATCH',
+              'The short source reservation changed.',
+            );
+          await client.inventoryReservation.update({
+            where: { id: replacement.id },
+            data: { status: 'RELEASED', version: { increment: 1 } },
+          });
+          const after = await client.inventoryStock.findUniqueOrThrow({
+            where: { id: replacement.stockId },
+          });
+          await this.ledger(
+            client,
+            command,
+            context,
+            after,
+            'RELEASE',
+            0,
+            -command.qty,
+            'inventory_reservation',
+            replacement.id,
+            'substitute',
+          );
+        }
         const candidates = await client.$queryRaw<
           AllocationCandidate[]
         >(Prisma.sql`
@@ -181,6 +268,7 @@ export class PrismaInventoryFacade extends InventoryFacade {
           AND s.position_kind='LOT_BIN' AND s.available_qty>0
           AND (${parent?.kind === 'WITHDRAWAL' ? parent.requestedLotId : null}::uuid IS NULL OR s.lot_id=${parent?.kind === 'WITHDRAWAL' ? parent.requestedLotId : null}::uuid)
           AND public.orca_stock_pickable(s.id,s.tenant_id,s.warehouse_id)
+          AND (${replacement?.stockId ?? null}::uuid IS NULL OR s.id<>${replacement?.stockId ?? null}::uuid)
         ORDER BY CASE WHEN p.track_expiry THEN l.expires_on END ASC NULLS LAST,l.first_received_at,l.id,s.id
         FOR UPDATE OF s FOR SHARE OF l,p
       `);
@@ -236,8 +324,9 @@ export class PrismaInventoryFacade extends InventoryFacade {
               stockId: row.id,
               fulfillmentItemLotId: allocated.id,
               qty: row.qty,
-              status: 'ACTIVE',
-              expiresAt,
+              status: replacement ? 'PICK_ASSIGNED' : 'ACTIVE',
+              assignedAt: replacement ? now : null,
+              expiresAt: replacement ? null : expiresAt,
               operationKey: `${command.operationKey}:${row.id}`,
             },
           });
@@ -260,7 +349,7 @@ export class PrismaInventoryFacade extends InventoryFacade {
             lotId: row.lotId,
             binId: row.binId,
             qty: row.qty,
-            expiresAt,
+            expiresAt: replacement ? null : expiresAt,
           });
         }
         return result;
