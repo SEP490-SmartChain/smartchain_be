@@ -68,6 +68,12 @@ const line = {
     fulfillmentOrder: { status: 'PICK_ASSIGNED', parentOrderId: 'order' },
   },
 };
+const expired = {
+  id: 'expired',
+  productId: 'product',
+  qty: 1,
+  orcaFulfillmentItemLot: { fulfillmentItemId: 'item' },
+};
 function fixture() {
   const tables = {
     order: { findFirst: jest.fn(), update: jest.fn() },
@@ -368,6 +374,17 @@ describe('allocation use-case branching and recovery', () => {
       data: expect.objectContaining({ status: 'BACKORDER' }),
     });
   });
+  it('does not reset backorder entry time on an unsuccessful retry', async () => {
+    const f = fixture();
+    f.order.findFirst.mockResolvedValue({
+      ...f.orderData,
+      status: 'BACKORDER',
+      backorderSince: new Date('2026-10-01'),
+    });
+    f.stock.read.mockResolvedValue([]);
+    await f.allocation.allocate(tenantId, 'order');
+    expect(f.order.update).not.toHaveBeenCalled();
+  });
   it('rolls back all parcel effects when FEFO loses a stock race', async () => {
     const f = fixture();
     f.inventory.reserveFefo.mockRejectedValue(
@@ -436,6 +453,65 @@ describe('allocation use-case branching and recovery', () => {
     ).rejects.toMatchObject({ code: 'ALLOCATION.INVALID_REGION_CONFIG' });
     expect(f.inventory.reserveFefo).not.toHaveBeenCalled();
   });
+  it('renews the exact expired hold and skips already journaled renewals', async () => {
+    const f = fixture();
+    f.order.findFirst.mockResolvedValue({
+      ...f.orderData,
+      status: 'ALLOCATED',
+    });
+    f.fulfillmentOrder.findMany.mockResolvedValue([
+      { id: 'parcel', warehouseId },
+    ]);
+    f.inventoryReservation.findMany.mockResolvedValue([
+      expired,
+      { ...expired, id: 'done' },
+    ]);
+    f.inventoryOperationRecord.findMany.mockResolvedValue([
+      { operationKey: 'renew:done' },
+    ]);
+    await f.allocation.allocate(tenantId, 'order');
+    expect(f.inventory.reserveFefo).toHaveBeenCalledTimes(1);
+    expect(f.inventory.reserveFefo).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expiredReservationId: 'expired',
+        operationKey: 'renew:expired',
+        qty: 1,
+      }),
+      expect.objectContaining({ jobId: 'order' }),
+      expect.anything(),
+    );
+    expect(f.fulfillmentOrder.create).not.toHaveBeenCalled();
+  });
+  it.each(['INVENTORY.INSUFFICIENT_STOCK', 'ALLOCATION.RENEWAL_UNAVAILABLE'])(
+    'rolls back renewal and records review for %s',
+    async (code) => {
+      const f = fixture();
+      f.order.findFirst.mockResolvedValue({
+        ...f.orderData,
+        status: 'ALLOCATED',
+      });
+      f.fulfillmentOrder.findMany.mockResolvedValue([
+        { id: 'parcel', warehouseId },
+      ]);
+      f.inventoryReservation.findMany.mockResolvedValue([expired]);
+      f.inventory.reserveFefo.mockRejectedValue(
+        new ApplicationError({
+          category: 'CONFLICT',
+          code,
+          message: 'test renewal failure',
+        }),
+      );
+      await f.allocation.allocate(tenantId, 'order');
+      expect(f.unsafe).toHaveBeenCalledWith(
+        'ROLLBACK TO SAVEPOINT allocation_renewal',
+      );
+      expect(
+        f.execute.mock.calls.some(([sql]) =>
+          String(sql).includes('orca_allocation_renewal_failure'),
+        ),
+      ).toBe(true);
+    },
+  );
   it('persists exhausted worker failure using the exact parent scope', async () => {
     const f = fixture();
     await f.allocation.fail(tenantId, 'order');
