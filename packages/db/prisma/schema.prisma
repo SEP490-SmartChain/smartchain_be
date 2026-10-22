@@ -880,6 +880,7 @@ model User {
 }
 
 model PlatformUser {
+  visualLayoutRevisions WarehouseVisualLayout[]
   receiptCartonConfirmations ReceiptCartonConfirmation[] @relation("ReceiptCartonActor")
   phone                            String?
   avatarUrl                        String?              @map("avatar_url")
@@ -1227,6 +1228,7 @@ model IntegrationConnection {
 }
 
 model Warehouse {
+  visualLayouts WarehouseVisualLayout[]
   inventoryAlerts InventoryAlert[]
   inventoryNotificationSettings InventoryNotificationSetting[]
   workingDays               Int[]                        @default([1, 2, 3, 4, 5, 6, 7]) @map("working_days")
@@ -4268,4 +4270,17 @@ model RelocationProof {
   @@unique([sourceStockId,expectedVersion])
   @@index([warehouseId,sourceStockId])
   @@map("relocation_proofs")
+}
+
+// Schematic placements only. Full immutable revisions keep their author and time.
+model WarehouseVisualLayout {
+  warehouseId String @map("warehouse_id") @db.Uuid
+  revision Int
+  plan Json
+  createdByPlatformUserId String @map("created_by_platform_user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  createdBy PlatformUser @relation(fields: [createdByPlatformUserId], references: [id], onDelete: Restrict)
+  @@id([warehouseId, revision])
+  @@map("warehouse_visual_layouts")
 }
