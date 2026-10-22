@@ -190,7 +190,7 @@ export class PickingService {
       };
     });
   }
-  async lines(waveId: string, context: OrcaRlsContext, _cursor?: string) {
+  async lines(waveId: string, context: OrcaRlsContext, cursor?: string) {
     this.scope(context, 'execution.read');
     return this.db.withOrcaContext(context, async (tx) => {
       const manager = await this.role(tx, context, false);
@@ -209,18 +209,43 @@ export class PickingService {
           'Wave is outside this assignment.',
           'NOT_FOUND',
         );
+      const anchor = cursor
+        ? await tx.fulfillmentItemLot.findFirst({
+            where: {
+              id: cursor,
+              pickWaveId: wave.id,
+              warehouseId: context.warehouseId,
+            },
+            select: { id: true, orcaBin: { select: { code: true } } },
+          })
+        : null;
+      if (cursor && !anchor)
+        throw pickError(
+          'NOT_FOUND',
+          'Cursor is outside this wave.',
+          'NOT_FOUND',
+        );
       const page = await tx.fulfillmentItemLot.findMany({
-        where: { pickWaveId: wave.id, warehouseId: context.warehouseId },
+        where: {
+          pickWaveId: wave.id,
+          warehouseId: context.warehouseId,
+          ...(anchor
+            ? {
+                OR: [
+                  { orcaBin: { code: { gt: anchor.orcaBin.code } } },
+                  {
+                    orcaBin: { code: anchor.orcaBin.code },
+                    id: { gt: anchor.id },
+                  },
+                ],
+              }
+            : {}),
+        },
         select: LINE_SELECT,
         orderBy: [{ orcaBin: { code: 'asc' } }, { id: 'asc' }],
         take: 501,
       });
-      if (page.length > 500)
-        throw pickError(
-          'WAVE_TOO_LARGE',
-          'Wave exceeds the configured pick-list limit.',
-        );
-      const rows = page;
+      const rows = page.slice(0, 500);
       const shorts = await tx.operationalException.findMany({
         where: {
           warehouseId: context.warehouseId,
@@ -236,7 +261,7 @@ export class PickingService {
         waveCode: wave.waveCode,
         status: wave.status,
         assigneeId: wave.assignedToPlatformUserId,
-        nextCursor: null,
+        nextCursor: page.length > 500 ? (rows[499]?.id ?? null) : null,
         lines: rows.map((row) => ({
           id: row.id,
           version: row.version,

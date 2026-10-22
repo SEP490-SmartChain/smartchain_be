@@ -498,6 +498,41 @@ describe('picking use-case authorization, evidence and idempotency', () => {
     expect(result.lines[0]).not.toHaveProperty('tenantId');
     expect(result.lines[0]).not.toHaveProperty('codAmount');
   });
+  it('rejects absent waves and pages replacement history beyond 500 lines', async () => {
+    const f = fixture();
+    f.pickWave.findFirst.mockResolvedValue(null);
+    await expect(
+      f.picking.lines('wave', context('execution.read')),
+    ).rejects.toMatchObject({ code: 'PICK.NOT_FOUND' });
+    f.pickWave.findFirst.mockResolvedValue({ id: 'wave' });
+    f.fulfillmentItemLot.findMany.mockResolvedValue(Array(501).fill(line));
+    const first = await f.picking.lines('wave', context('execution.read'));
+    expect(first.lines).toHaveLength(500);
+    expect(first.nextCursor).toBe('line');
+    if (!first.nextCursor) throw new Error('Missing cursor');
+    f.fulfillmentItemLot.findMany.mockResolvedValue([line]);
+    const second = await f.picking.lines(
+      'wave',
+      context('execution.read'),
+      first.nextCursor,
+    );
+    expect(second.lines).toHaveLength(1);
+    expect(second.nextCursor).toBeNull();
+    expect(f.fulfillmentItemLot.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          OR: [
+            { orcaBin: { code: { gt: 'BIN' } } },
+            { orcaBin: { code: 'BIN' }, id: { gt: 'line' } },
+          ],
+        }),
+      }),
+    );
+    f.fulfillmentItemLot.findFirst.mockResolvedValue(null);
+    await expect(
+      f.picking.lines('wave', context('execution.read'), 'foreign'),
+    ).rejects.toMatchObject({ code: 'PICK.NOT_FOUND' });
+  });
   it('rejects a newly held parent before any confirmation or consumption', async () => {
     const f = fixture();
     f.raw.mockResolvedValue([
