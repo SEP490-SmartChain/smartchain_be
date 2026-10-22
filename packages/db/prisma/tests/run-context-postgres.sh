@@ -75,3 +75,5 @@ npm exec nx -- run-many -t test --projects=db,catalog,inventory,platform,iam --s
 # Exercise the separate CI integration targets as well as suites in the unit target.
 npm exec nx -- run-many -t integration --projects=catalog,inventory --parallel=1
 npm exec nx -- run iam:integration --testPathPatterns=prisma-api-key --testPathPatterns=tenant-management --testPathPatterns=prisma-staff-account --testPathPatterns=worker-privileges
+# Cross-package receipt/carton billing uses only the disposable URLs above.
+npm exec nx -- run api:test --testPathPatterns=receipt-carton.integration --runInBand --skipNxCache --passWithNoTests=false

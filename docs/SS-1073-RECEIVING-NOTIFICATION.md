@@ -44,6 +44,6 @@ node --test infrastructure/n8n/asn-notification-workflow.test.mjs
 
 Runtime regression executes the actual business nodes in pinned n8n 2.38.7, network-none, with synthetic HTTP/SMTP/Crypto credentials. Trigger/response transport is replaced by a manual test fixture; production webhook activation and external SMTP delivery are separate deployment acceptance. Runtime covers signature/timestamp/projection rejection, matching authoritative data, duplicate/poll recovery, multiple notices, lost claim/outcome and uncertain SMTP. HTTP and PostgreSQL tests separately verify real API contracts, roles, source guards and immutable claims.
 
-**Not delivered by this change:** receiving fees, quota/price snapshots and BillingFacade.record. These remain the P1 SS-999 prerequisite of SS-1073. Do not mark all SS-1073/SS-1070 Done from this notification implementation.
+**Scope of this notification milestone:** it did not implement receiving fees. After SS-999/SS-1300, the separate [actual-carton billing implementation](SS-1073-RECEIVING-BILLING.md) adds physical confirmation, quota and immutable pricing. Notification delivery acceptance and whole-parent SS-1070 remain separate.
 
 Sources: [n8n Crypto credentials](https://docs.n8n.io/integrations/builtin/credentials/crypto), [Crypto raw-file HMAC](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.crypto), [Webhook raw body](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.webhook).

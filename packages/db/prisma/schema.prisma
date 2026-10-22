@@ -882,6 +882,9 @@ model PlatformUser {
   pickOperations PickOperation[]
   pickWaveRequestsCreated PickWaveRequest[] @relation("PickWaveRequestActor")
   pickWaveRequestsAssigned PickWaveRequest[] @relation("PickWaveRequestAssignee")
+
+  visualLayoutRevisions WarehouseVisualLayout[]
+  receiptCartonConfirmations ReceiptCartonConfirmation[] @relation("ReceiptCartonActor")
   phone                            String?
   avatarUrl                        String?              @map("avatar_url")
   putawayBinOverrides PutawayBinOverride[]
@@ -1245,6 +1248,8 @@ model IntegrationConnection {
 model Warehouse {
   pickOperations PickOperation[]
   pickWaveRequests PickWaveRequest[]
+
+  visualLayouts WarehouseVisualLayout[]
   inventoryAlerts InventoryAlert[]
   inventoryNotificationSettings InventoryNotificationSetting[]
   workingDays               Int[]                        @default([1, 2, 3, 4, 5, 6, 7]) @map("working_days")
@@ -2527,6 +2532,8 @@ model NotificationLog {
 
 model OutboxEvent {
   allocationEventTargets AllocationEventTarget[]
+
+  receiptCartonConfirmation ReceiptCartonConfirmation? @relation("ReceiptCartonSource")
   receiptNotification ReceiptNotification?
   receiptReview ReceiptReview?
   id            String            @id @default(uuid()) @db.Uuid
@@ -4074,6 +4081,7 @@ model ReceiptInspection {
 
 /// UC-41: immutable Manager decision over the complete physical receipt evidence.
 model ReceiptReview {
+  cartonConfirmation ReceiptCartonConfirmation?
   receivedNotification ReceiptNotification?
   id                       String         @id @default(uuid()) @db.Uuid
   tenantId                 String         @map("tenant_id") @db.Uuid
@@ -4099,6 +4107,30 @@ model ReceiptReview {
   @@unique([tenantId, id, warehouseId])
   @@index([warehouseId, reviewedAt])
   @@map("receipt_reviews")
+}
+
+/// SS-1073: immutable physical carton evidence; warehouse responses exclude billingSource.
+model ReceiptCartonConfirmation {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  warehouseId String @map("warehouse_id") @db.Uuid
+  reviewId String @unique @map("review_id") @db.Uuid
+  actualCartonCount Int @map("actual_carton_count")
+  reason String
+  operationKey String @map("operation_key") @db.Uuid
+  payloadHash String @map("payload_hash") @db.VarChar(64)
+  confirmedByPlatformUserId String @map("confirmed_by_platform_user_id") @db.Uuid
+  confirmedAt DateTime @map("confirmed_at") @db.Timestamptz(6)
+  billingSource Json @default("{}") @map("billing_source") @db.JsonB
+  sourceEventId String @unique @map("source_event_id") @db.Uuid
+  confirmedBy PlatformUser @relation("ReceiptCartonActor",fields:[confirmedByPlatformUserId],references:[id],onDelete:Restrict,onUpdate:NoAction)
+  sourceEvent OutboxEvent @relation("ReceiptCartonSource",fields:[sourceEventId],references:[id],onDelete:Restrict,onUpdate:NoAction)
+  review ReceiptReview @relation(fields:[tenantId,reviewId,warehouseId], references:[tenantId,id,warehouseId], onDelete:Restrict, onUpdate:Restrict)
+
+  @@unique([tenantId,operationKey])
+  @@unique([tenantId,reviewId,warehouseId])
+  @@index([warehouseId,confirmedAt])
+  @@map("receipt_carton_confirmations")
 }
 
 /// SS-1073: one immutable reviewed-receipt notice; uncertain delivery never auto-resends.
@@ -4268,4 +4300,17 @@ model RelocationProof {
   @@unique([sourceStockId,expectedVersion])
   @@index([warehouseId,sourceStockId])
   @@map("relocation_proofs")
+}
+
+// Schematic placements only. Full immutable revisions keep their author and time.
+model WarehouseVisualLayout {
+  warehouseId String @map("warehouse_id") @db.Uuid
+  revision Int
+  plan Json
+  createdByPlatformUserId String @map("created_by_platform_user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  createdBy PlatformUser @relation(fields: [createdByPlatformUserId], references: [id], onDelete: Restrict)
+  @@id([warehouseId, revision])
+  @@map("warehouse_visual_layouts")
 }

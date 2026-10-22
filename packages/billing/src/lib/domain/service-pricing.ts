@@ -77,6 +77,7 @@ export function priceServiceQuantity(
   chargeableQty: string;
   unitPriceVnd: string;
   amountVnd: string;
+  appliedRate: ServicePriceLine;
 } {
   const qty = serviceQuantity(quantity);
   const included = Prisma.Decimal.min(
@@ -104,6 +105,15 @@ export function priceServiceQuantity(
     chargeableQty: chargeable.toString(),
     unitPriceVnd: line.unitPriceVnd,
     amountVnd: amount.toFixed(0),
+    // Included work still needs its configured rate, separate from its zero charge.
+    appliedRate: {
+      feeType: line.feeType,
+      unit: line.unit,
+      lowerBound: line.lowerBound,
+      upperBound: line.upperBound,
+      unitPriceVnd: line.unitPriceVnd,
+      rounding: line.rounding,
+    },
   };
 }
 

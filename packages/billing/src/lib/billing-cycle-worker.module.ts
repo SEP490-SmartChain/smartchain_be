@@ -42,7 +42,7 @@ export class BillingCycleSchedule implements OnModuleInit {
 @Injectable()
 export class BillingSellerDiscovery {
   constructor(private readonly db: PrismaService) {}
-  async enqueue(queue: Queue): Promise<number> {
+  async enqueue(queue: Pick<Queue, 'addBulk'>): Promise<number> {
     let after: string | null = null,
       count = 0;
     for (;;) {
@@ -53,19 +53,19 @@ export class BillingSellerDiscovery {
           tx.$queryRaw`SELECT * FROM orca_billing_sellers(${after}::uuid)`,
       );
       if (!rows.length) return count;
-      for (const row of rows) {
-        await queue.add(
-          'seller',
-          { tenantId: row.id },
-          {
+      await queue.addBulk(
+        rows.map((row) => ({
+          name: 'seller',
+          data: { tenantId: row.id },
+          opts: {
             attempts: 5,
             backoff: { type: 'exponential', delay: 5000 },
             removeOnComplete: 500,
             removeOnFail: 500,
           },
-        );
-        count++;
-      }
+        })),
+      );
+      count += rows.length;
       after = rows.at(-1)?.id ?? null;
       if (!after) return count;
     }
@@ -77,8 +77,10 @@ type BillingJob = Pick<Job<{ tenantId?: unknown }>, 'name' | 'data'>;
 function seller(job: BillingJob): string {
   if (
     job.name !== 'seller' ||
-    typeof job.data.tenantId !== 'string' ||
-    !/^[a-f0-9-]{36}$/i.test(job.data.tenantId)
+    typeof job.data?.tenantId !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      job.data.tenantId,
+    )
   )
     throw new UnrecoverableError('COMMERCIAL.BILLING_JOB_INVALID');
   return job.data.tenantId;

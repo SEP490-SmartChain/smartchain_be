@@ -10,6 +10,7 @@ import type { RecordServiceFee } from '@orca/shared';
 import { BillingFacade } from './billing-facade.service';
 import { ServiceTariffService } from './service-tariff.service';
 import { ServiceBillingOutboxService } from './service-billing-outbox.service';
+import { canonicalJson, sha256 } from '../domain/commercial.rules';
 
 const enabled = Boolean(process.env['BILLING_TEST_WORKER_URL']);
 function testUrl(name: string): string {
@@ -240,6 +241,178 @@ const at = '2026-10-17T00:00:00.000Z';
         ).quantity.toString(),
       ).toBe('2');
     });
+    it('replays the business effect across delivery IDs and ignores transport metadata and caller prices', async () => {
+      const f = await fixture();
+      const first = await f.intent();
+      const decorated = {
+        ...first.input,
+        deliveryAttempt: 1,
+        unitPriceVnd: '1',
+      };
+      const original = await billing.record(decorated, first.evidence);
+      const retry = await f.intent(first.input);
+      const redelivered = {
+        ...retry.input,
+        deliveryAttempt: 2,
+        unitPriceVnd: '9',
+      };
+
+      expect(original.amountVnd).toBe('8000');
+      expect(await billing.record(redelivered, retry.evidence)).toEqual({
+        ...original,
+        isReplay: true,
+      });
+      expect(
+        await owner.billableEvent.count({ where: { tenantId: f.tenantId } }),
+      ).toBe(1);
+      expect(
+        await owner.sellerLedgerEntry.count({
+          where: { tenantId: f.tenantId },
+        }),
+      ).toBe(1);
+      expect(
+        (
+          await owner.serviceUsageMeter.findFirstOrThrow({
+            where: { tenantId: f.tenantId },
+          })
+        ).quantity.toString(),
+      ).toBe('1');
+    });
+    it('keeps distinct fee types separate when they share a business reference UUID', async () => {
+      const f = await fixture();
+      const order = await f.intent();
+      const receipt = await f.intent({
+        type: 'INBOUND_CARTON',
+        refType: 'RECEIPT',
+        refId: order.input.refId,
+      });
+
+      expect(
+        (await billing.record(order.input, order.evidence)).amountVnd,
+      ).toBe('8000');
+      expect(
+        (await billing.record(receipt.input, receipt.evidence)).amountVnd,
+      ).toBe('20000');
+      expect(
+        await owner.billableEvent.count({ where: { tenantId: f.tenantId } }),
+      ).toBe(2);
+    });
+    it('replays a version-1 event without repricing or rewriting historical evidence', async () => {
+      const f = await fixture(1);
+      const source = await f.intent();
+      const legacy = await owner.billableEvent.create({
+        data: {
+          tenantId: f.tenantId,
+          feeType: source.input.type,
+          refType: source.input.refType,
+          refId: source.input.refId,
+          componentKey: 'service-included-v1',
+          eventAt: new Date(at),
+          tariffVersionRef: f.tariff.id,
+          serviceTariffVersionId: f.tariff.id,
+          quantity: '1',
+          unit: 'ORDER',
+          unitPriceVnd: '0',
+          amountVnd: '0',
+          calculationSnapshot: {
+            schemaVersion: 1,
+            payloadHash: sha256(
+              canonicalJson({
+                ...source.input,
+                eventAt: at,
+                contractId: f.contract.id,
+                orderKind: 'SALES',
+              }),
+            ),
+          },
+        },
+      });
+      await owner.serviceUsageMeter.create({
+        data: {
+          tenantId: f.tenantId,
+          periodKey: '2026-10',
+          feeType: source.input.type,
+          quantity: '1',
+        },
+      });
+
+      expect(await billing.record(source.input, source.evidence)).toEqual({
+        eventIds: [legacy.id],
+        amountVnd: '0',
+        isReplay: true,
+      });
+      expect(
+        (
+          await owner.billableEvent.findUniqueOrThrow({
+            where: { id: legacy.id },
+          })
+        ).calculationSnapshot,
+      ).toEqual(legacy.calculationSnapshot);
+      expect(
+        (
+          await owner.serviceUsageMeter.findFirstOrThrow({
+            where: { tenantId: f.tenantId },
+          })
+        ).quantity.toString(),
+      ).toBe('1');
+      expect(
+        await owner.sellerLedgerEntry.count({
+          where: { tenantId: f.tenantId },
+        }),
+      ).toBe(0);
+    });
+    it('freezes the configured tariff rate for both included and chargeable components', async () => {
+      const f = await fixture();
+      const source = await f.intent({
+        type: 'STORAGE_M3_DAY',
+        refType: 'DAILY_STOCK',
+        qty: '2',
+      });
+      const original = await billing.record(source.input, source.evidence);
+      expect(await billing.record(source.input, source.evidence)).toEqual({
+        ...original,
+        isReplay: true,
+      });
+      const events = await owner.billableEvent.findMany({
+        where: { tenantId: f.tenantId },
+      });
+
+      expect(events).toHaveLength(2);
+      for (const event of events) {
+        expect(event.calculationSnapshot).toMatchObject({
+          schemaVersion: 2,
+          tariff: {
+            id: f.tariff.id,
+            code: f.tariff.code,
+            versionNo: 1,
+            effectiveFrom: '2026-01-01T00:00:00.000Z',
+            effectiveTo: null,
+            rate: {
+              feeType: 'STORAGE_M3_DAY',
+              unit: 'M3_DAY',
+              lowerBound: '0',
+              upperBound: null,
+              unitPriceVnd: '1000',
+              rounding: 'CEIL_VND',
+            },
+          },
+        });
+      }
+      expect(
+        events.map((event) => event.unitPriceVnd.toFixed(0)).sort(),
+      ).toEqual(['0', '1000']);
+      const firstEvent = events[0];
+      if (!firstEvent) throw new Error('Missing frozen billing evidence');
+      await expect(
+        owner.billableEvent.update({
+          where: { id: firstEvent.id },
+          data: { amountVnd: '1' },
+        }),
+      ).rejects.toThrow(/append-only/);
+      await expect(
+        owner.billableEvent.deleteMany({ where: { tenantId: f.tenantId } }),
+      ).rejects.toThrow(/append-only/);
+    });
     it('rejects changed quantity or reference kind under the same fee/ref ID without another debit', async () => {
       const f = await fixture();
       const source = await f.intent({
@@ -318,6 +491,9 @@ const at = '2026-10-17T00:00:00.000Z';
       const f = await fixture();
       const source = await f.intent();
       const original = await billing.record(source.input, source.evidence);
+      const frozen = await owner.billableEvent.findMany({
+        where: { tenantId: f.tenantId },
+      });
       await owner.serviceTariffVersion.update({
         where: { id: f.tariff.id },
         data: { effectiveTo: new Date('2026-11-01') },
@@ -335,6 +511,9 @@ const at = '2026-10-17T00:00:00.000Z';
         ...original,
         isReplay: true,
       });
+      expect(
+        await owner.billableEvent.findMany({ where: { tenantId: f.tenantId } }),
+      ).toEqual(frozen);
       await expect(
         owner.serviceTariffLine.updateMany({
           where: { tariffVersionId: f.tariff.id },

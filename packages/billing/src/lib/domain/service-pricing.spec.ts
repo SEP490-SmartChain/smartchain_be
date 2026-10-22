@@ -20,6 +20,7 @@ describe('service pricing', () => {
       chargeableQty: '1',
       unitPriceVnd: '8000',
       amountVnd: '8000',
+      appliedRate: order,
     });
   });
   it('returns zero amount when the entire operation is included', () => {
@@ -74,6 +75,20 @@ describe('service pricing', () => {
     expect(
       priceServiceQuantity('PICK_PACK_ORDER', '10', '0', lines).amountVnd,
     ).toBe('70000');
+  });
+  it('copies the selected rate so later catalog changes cannot rewrite its pricing evidence', () => {
+    const selected = { ...order, lowerBound: '10', unitPriceVnd: '7000' };
+    const result = priceServiceQuantity('PICK_PACK_ORDER', '10', '0', [
+      { ...order, upperBound: '10' },
+      selected,
+    ]);
+
+    expect(result).toMatchObject({ appliedRate: selected });
+    selected.unitPriceVnd = '1';
+    expect(result).toMatchObject({
+      amountVnd: '70000',
+      appliedRate: { lowerBound: '10', unitPriceVnd: '7000' },
+    });
   });
   it.each([
     [{ ...order, lowerBound: '1' }],
