@@ -20,3 +20,6 @@ export type {
   SellerOrderDetail,
   SellerOrderPage,
 } from './lib/domain/seller-order.types';
+
+export { OrderLifecycleService } from './lib/services/order-lifecycle.service';
+export * from './lib/dto/order-lifecycle.dto';
