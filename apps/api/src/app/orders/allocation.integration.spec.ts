@@ -18,7 +18,9 @@ import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import { RulesModule } from '@orca/rules';
 import { RatingModule } from '@orca/rating';
 import { BillingFacade } from '@orca/billing';
-import { InventoryFacade } from '@orca/inventory';
+import { InventoryFacade, CancellationPutbackService } from '@orca/inventory';
+import { OrderCancellationService, CarrierBookingClient } from '@orca/dispatch';
+import type { DispatchCarrierDirectory } from '@orca/catalog';
 import {
   AllocationPolicyPort,
   EvidenceStorage,
@@ -602,7 +604,36 @@ const admin = '00000300-0000-0000-0000-000000000001',
       });
       return { ...f, shipment, account, packing };
     }
-    it('Sprint6 signs immutable handover with live Staff authority and immutable membership', async () => {
+    function cancellationWorker() {
+      const service = new OrderCancellationService(
+        worker,
+        workerModule.get(InventoryFacade),
+        {} as DispatchCarrierDirectory,
+        {} as CarrierBookingClient,
+      );
+      return {
+        sweep: async () => {
+          const jobs = await worker.withSystemJobContext(
+            'cancellation_relay',
+            'outbox.read',
+            (tx) =>
+              tx.$queryRaw<
+                { order_id: string; tenant_id: string; lease_token: string }[]
+              >`SELECT * FROM public.orca_claim_cancellations()`,
+          );
+          for (const job of jobs) await service.process(job);
+        },
+      };
+    }
+    const sellerContext = (
+      action: 'orders.update' | 'order_cancel.read' | 'order_cancel.create',
+    ) => ({
+      actorScope: 'TENANT' as const,
+      sellerUserId: sellerOwner,
+      tenantId,
+      action,
+    });
+    it('Sprint6 signs immutable handover with live Staff authority and rejects subsequent whole-order cancellation', async () => {
       const f = await bookedFixture();
       const command = {
         operationId: randomUUID(),
@@ -657,6 +688,280 @@ const admin = '00000300-0000-0000-0000-000000000001',
           where: { manifestId: manifest.id },
         }),
       ).rejects.toThrow();
+      const cancellation = new OrderCancellationService(
+        app,
+        appModule.get(InventoryFacade),
+        {} as DispatchCarrierDirectory,
+        {} as CarrierBookingClient,
+      );
+      const parent = await owner.order.findUniqueOrThrow({
+        where: { id: f.order.id },
+      });
+      await expect(
+        cancellation.request(sellerContext('order_cancel.create'), f.order.id, {
+          operationId: randomUUID(),
+          expectedVersion: parent.version,
+          reason: 'Too late',
+        }),
+      ).rejects.toMatchObject({ code: 'ORDERS.ALREADY_HANDED_OVER' });
+    });
+    it('Sprint6 cancellation blocks draft handover and retains picked stock on carrier uncertainty until confirmed retry', async () => {
+      const f = await bookedFixture();
+      const manifest = (await f.packing.manifest(
+        f.context(manager, 'handover.create'),
+        { operationId: randomUUID(), shipmentIds: [f.shipment.id] },
+      )) as { id: string };
+      const client = {
+        resolve: jest.fn().mockResolvedValue({ kind: 'UNRESOLVED' }),
+        cancel: jest.fn().mockResolvedValue(undefined),
+      };
+      const directory = {
+        resolve: jest.fn().mockResolvedValue({
+          carrier: 'GHN',
+          environment: 'SANDBOX',
+          baseUrl: 'http://synthetic.invalid',
+          apiToken: 'synthetic',
+        }),
+      };
+      const cancellation = new OrderCancellationService(
+        app,
+        appModule.get(InventoryFacade),
+        directory as unknown as DispatchCarrierDirectory,
+        client as unknown as CarrierBookingClient,
+      );
+      const current = await owner.order.findUniqueOrThrow({
+        where: { id: f.order.id },
+      });
+      await cancellation.request(
+        sellerContext('order_cancel.create'),
+        f.order.id,
+        {
+          operationId: randomUUID(),
+          expectedVersion: current.version,
+          reason: 'Synthetic carrier retry',
+        },
+      );
+      await expect(
+        f.packing.sign(f.context(staff, 'handover.update'), manifest.id, {
+          operationId: randomUUID(),
+          carrierSignerName: 'Driver',
+          carrierAckRef: 'ACK',
+        }),
+      ).rejects.toMatchObject({ code: 'PACK.ORDER_BLOCKED' });
+      const runner = new OrderCancellationService(
+        worker,
+        workerModule.get(InventoryFacade),
+        directory as unknown as DispatchCarrierDirectory,
+        client as unknown as CarrierBookingClient,
+      );
+      await runner.sweep();
+      expect(
+        await cancellation.status(
+          sellerContext('order_cancel.read'),
+          f.order.id,
+        ),
+      ).toMatchObject({
+        status: 'EXCEPTION',
+        code: 'ORDERS.CARRIER_CANCEL_UNVERIFIED',
+      });
+      expect(
+        await owner.shipment.findUniqueOrThrow({
+          where: { id: f.shipment.id },
+        }),
+      ).toMatchObject({ active: true, bookingState: 'CANCEL_UNKNOWN' });
+      expect(
+        await owner.putawayTask.count({
+          where: { lotId: f.lot.id, taskKind: 'PUTBACK' },
+        }),
+      ).toBe(0);
+      client.resolve.mockResolvedValue({
+        kind: 'FOUND',
+        trackingNumber: f.shipment.trackingNumber,
+      });
+      client.cancel.mockRejectedValueOnce(new Error('Synthetic refusal'));
+      await owner.$executeRaw`UPDATE order_cancellations SET next_attempt_at=now() WHERE order_id=${f.order.id}::uuid`;
+      await runner.sweep();
+      expect(
+        await cancellation.status(
+          sellerContext('order_cancel.read'),
+          f.order.id,
+        ),
+      ).toMatchObject({ status: 'EXCEPTION' });
+      await owner.$executeRaw`UPDATE order_cancellations SET next_attempt_at=now() WHERE order_id=${f.order.id}::uuid`;
+      await runner.sweep();
+      expect(
+        await cancellation.status(
+          sellerContext('order_cancel.read'),
+          f.order.id,
+        ),
+      ).toMatchObject({ status: 'CANCELLED' });
+      expect(
+        await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: f.stock.id },
+        }),
+      ).toMatchObject({ onHandQty: 2, reservedQty: 0 });
+      expect(
+        await owner.putawayTask.count({
+          where: { lotId: f.lot.id, taskKind: 'PUTBACK' },
+        }),
+      ).toBe(1);
+    });
+    it('Sprint6 serializes a simultaneous physical handover and whole-parent cancellation', async () => {
+      const f = await bookedFixture();
+      const manifest = (await f.packing.manifest(
+        f.context(manager, 'handover.create'),
+        { operationId: randomUUID(), shipmentIds: [f.shipment.id] },
+      )) as { id: string };
+      const directory = {
+        resolve: async () => ({
+          carrier: 'GHN',
+          environment: 'SANDBOX',
+          baseUrl: 'http://synthetic.invalid',
+          apiToken: 'synthetic',
+        }),
+      } as unknown as DispatchCarrierDirectory;
+      const client = {
+        resolve: async () => ({
+          kind: 'FOUND',
+          trackingNumber: f.shipment.trackingNumber,
+        }),
+        cancel: async () => undefined,
+      } as unknown as CarrierBookingClient;
+      const service = new OrderCancellationService(
+          app,
+          appModule.get(InventoryFacade),
+          directory,
+          client,
+        ),
+        parent = await owner.order.findUniqueOrThrow({
+          where: { id: f.order.id },
+        });
+      const outcomes = await Promise.allSettled([
+        service.request(sellerContext('order_cancel.create'), parent.id, {
+          operationId: randomUUID(),
+          expectedVersion: parent.version,
+          reason: 'Synthetic simultaneous cancellation',
+        }),
+        f.packing.sign(f.context(staff, 'handover.update'), manifest.id, {
+          operationId: randomUUID(),
+          carrierAckRef: 'RACE-ACK',
+          carrierSignerName: 'Synthetic driver',
+        }),
+      ]);
+      expect(outcomes.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      const signed = await owner.manifest.findUniqueOrThrow({
+        where: { id: manifest.id },
+      });
+      if (signed.status === 'SIGNED') {
+        expect(
+          await owner.orderCancellation.count({
+            where: { orderId: parent.id },
+          }),
+        ).toBe(0);
+      } else {
+        await new OrderCancellationService(
+          worker,
+          workerModule.get(InventoryFacade),
+          directory,
+          client,
+        ).sweep();
+        expect(
+          await service.status(sellerContext('order_cancel.read'), parent.id),
+        ).toMatchObject({ status: 'CANCELLED' });
+        expect(
+          await owner.fulfillmentOrder.findUniqueOrThrow({
+            where: { id: f.parcel.id },
+          }),
+        ).toMatchObject({ status: 'CANCELLED', handedOverAt: null });
+      }
+    });
+    it('Sprint6 cancels all warehouses after a partial pick without restoring physically picked stock', async () => {
+      const a = await fixture(),
+        b = await fixture(),
+        parent = await a.order(2);
+      await owner.orderItem.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          orderId: parent.id,
+          productId: b.product.id,
+          qty: 1,
+          unitPrice: '100000',
+        },
+      });
+      await allocation.allocate(tenantId, parent.id);
+      expect(
+        await owner.fulfillmentOrder.count({
+          where: { parentOrderId: parent.id },
+        }),
+      ).toBe(2);
+      const wave = await picking.createWave(
+        {
+          clientScanId: randomUUID(),
+          assigneeId: staff,
+          cutoffAt: (await databaseNow()).toISOString(),
+        },
+        a.context(manager, 'execution.create'),
+      );
+      if (
+        !wave ||
+        typeof wave !== 'object' ||
+        Array.isArray(wave) ||
+        typeof wave['waveId'] !== 'string'
+      )
+        throw new Error('Wave missing');
+      const line = (
+        await picking.lines(wave['waveId'], a.context(staff, 'execution.read'))
+      ).lines[0];
+      if (!line) throw new Error('Pick line missing');
+      await picking.confirm(
+        line.id,
+        {
+          clientScanId: randomUUID(),
+          expectedVersion: line.version,
+          binScan: line.binCode,
+          skuScan: line.sku,
+          lotScan: line.lotCode,
+          qty: 1,
+        },
+        a.context(staff, 'inventory.update'),
+      );
+      const service = new OrderCancellationService(
+          app,
+          appModule.get(InventoryFacade),
+          {} as DispatchCarrierDirectory,
+          {} as CarrierBookingClient,
+        ),
+        current = await owner.order.findUniqueOrThrow({
+          where: { id: parent.id },
+        });
+      await service.request(sellerContext('order_cancel.create'), parent.id, {
+        operationId: randomUUID(),
+        expectedVersion: current.version,
+        reason: 'Synthetic multiwarehouse cancellation',
+      });
+      await cancellationWorker().sweep();
+      expect(
+        await owner.fulfillmentOrder.count({
+          where: { parentOrderId: parent.id, status: 'CANCELLED' },
+        }),
+      ).toBe(2);
+      expect(
+        await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: a.stock.id },
+        }),
+      ).toMatchObject({ onHandQty: 3, reservedQty: 0 });
+      expect(
+        await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: b.stock.id },
+        }),
+      ).toMatchObject({ onHandQty: 4, reservedQty: 0 });
+      expect(
+        await owner.putawayTask.findMany({
+          where: { lotId: { in: [a.lot.id, b.lot.id] }, taskKind: 'PUTBACK' },
+          select: { qty: true, warehouseId: true },
+        }),
+      ).toEqual([{ qty: 1, warehouseId: a.warehouse.id }]);
     });
     it('Sprint6 verifies packed contents, measurements, live role, replay and operational field privacy', async () => {
       const f = await pickedFixture(),
@@ -752,6 +1057,204 @@ const admin = '00000300-0000-0000-0000-000000000001',
       await expect(
         packing.pack(f.context(staff, 'packing.create'), f.parcel.id, input),
       ).rejects.toMatchObject({ code: 'PACK.FORBIDDEN' });
+    });
+    it('Sprint6 cancellation releases only unpicked reservations after confirmation, with durable replay', async () => {
+      const f = await fixture(4),
+        order = await f.order(2);
+      await allocation.allocate(tenantId, order.id);
+      const current = await owner.order.findUniqueOrThrow({
+          where: { id: order.id },
+        }),
+        service = new OrderCancellationService(
+          app,
+          appModule.get(InventoryFacade),
+          {} as DispatchCarrierDirectory,
+          {} as CarrierBookingClient,
+        );
+      const input = {
+        operationId: randomUUID(),
+        expectedVersion: current.version,
+        reason: 'Synthetic cancellation',
+      };
+      expect(
+        await service.request(
+          sellerContext('order_cancel.create'),
+          order.id,
+          input,
+        ),
+      ).toMatchObject({ status: 'PENDING' });
+      expect(
+        await service.request(
+          sellerContext('order_cancel.create'),
+          order.id,
+          input,
+        ),
+      ).toMatchObject({ status: 'PENDING' });
+      expect(
+        await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: f.stock.id },
+        }),
+      ).toMatchObject({ onHandQty: 4, reservedQty: 2 });
+      await cancellationWorker().sweep();
+      expect(
+        await service.status(sellerContext('order_cancel.read'), order.id),
+      ).toMatchObject({ status: 'CANCELLED', code: null });
+      expect(
+        await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: f.stock.id },
+        }),
+      ).toMatchObject({ onHandQty: 4, reservedQty: 0 });
+      expect(
+        await owner.putawayTask.count({
+          where: { tenantId, taskKind: 'PUTBACK', lotId: f.lot.id },
+        }),
+      ).toBe(0);
+    });
+    it('Sprint6 picked cancellation creates one putback and restores no stock until an exact physical scan', async () => {
+      const f = await pickedFixture(),
+        service = new OrderCancellationService(
+          app,
+          appModule.get(InventoryFacade),
+          {} as DispatchCarrierDirectory,
+          {} as CarrierBookingClient,
+        );
+      const current = await owner.order.findUniqueOrThrow({
+        where: { id: f.order.id },
+      });
+      await service.request(sellerContext('order_cancel.create'), f.order.id, {
+        operationId: randomUUID(),
+        expectedVersion: current.version,
+        reason: 'Synthetic picked cancellation',
+      });
+      await cancellationWorker().sweep();
+      expect(
+        await service.status(sellerContext('order_cancel.read'), f.order.id),
+      ).toMatchObject({ status: 'CANCELLED' });
+      expect(
+        await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: f.stock.id },
+        }),
+      ).toMatchObject({ onHandQty: 2, reservedQty: 0 });
+      const task = await owner.putawayTask.findFirstOrThrow({
+          where: { tenantId, taskKind: 'PUTBACK', lotId: f.lot.id },
+        }),
+        putback = appModule.get(CancellationPutbackService);
+      const input = {
+        operationId: randomUUID(),
+        expectedVersion: task.version,
+        binCode: f.bin.code,
+        sku: f.product.sku,
+        lotCode: f.lot.lotCode,
+        qty: 2,
+      };
+      await expect(
+        putback.confirm(f.context(staff, 'inventory.update'), task.id, {
+          ...input,
+          lotCode: 'WRONG',
+        }),
+      ).rejects.toMatchObject({ code: 'INVENTORY.SCAN_MISMATCH' });
+      const first = await putback.confirm(
+        f.context(staff, 'inventory.update'),
+        task.id,
+        input,
+      );
+      expect(
+        await putback.confirm(
+          f.context(staff, 'inventory.update'),
+          task.id,
+          input,
+        ),
+      ).toEqual(first);
+      expect(
+        await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: f.stock.id },
+        }),
+      ).toMatchObject({ onHandQty: 4, reservedQty: 0 });
+      expect(
+        await owner.inventoryTransaction.count({
+          where: { tenantId, refId: task.id, type: 'PUTBACK' },
+        }),
+      ).toBe(1);
+    });
+    it('Sprint6 sends blocked picked goods to quarantine on physical cancellation putback', async () => {
+      const f = await pickedFixture(),
+        service = new OrderCancellationService(
+          app,
+          appModule.get(InventoryFacade),
+          {} as DispatchCarrierDirectory,
+          {} as CarrierBookingClient,
+        ),
+        parent = await owner.order.findUniqueOrThrow({
+          where: { id: f.order.id },
+        });
+      await service.request(sellerContext('order_cancel.create'), parent.id, {
+        operationId: randomUUID(),
+        expectedVersion: parent.version,
+        reason: 'Synthetic blocked putback',
+      });
+      await cancellationWorker().sweep();
+      const task = await owner.putawayTask.findFirstOrThrow({
+        where: { lotId: f.lot.id, taskKind: 'PUTBACK' },
+      });
+      const zone = await owner.warehouseZone.create({
+        data: {
+          warehouseId: f.warehouse.id,
+          code: 'QUARANTINE',
+          isActive: true,
+          zoneType: 'QUARANTINE',
+        },
+      });
+      const bin = await owner.binLocation.create({
+        data: {
+          warehouseId: f.warehouse.id,
+          zoneId: zone.id,
+          code: 'QUARANTINE-1',
+          barcode: randomUUID(),
+          isActive: true,
+          maxWeightG: 100000,
+          maxVolumeM3: '10',
+        },
+      });
+      await owner.productLot.update({
+        where: { id: f.lot.id },
+        data: { status: 'RECALLED' },
+      });
+      const putback = appModule.get(CancellationPutbackService),
+        input = {
+          operationId: randomUUID(),
+          expectedVersion: task.version,
+          sku: f.product.sku,
+          lotCode: f.lot.lotCode,
+          binCode: f.bin.code,
+          qty: 2,
+        };
+      await expect(
+        putback.confirm(f.context(staff, 'inventory.update'), task.id, input),
+      ).rejects.toMatchObject({ code: 'INVENTORY.INVALID_BIN' });
+      await expect(
+        putback.confirm(f.context(manager, 'inventory.update'), task.id, {
+          ...input,
+          binCode: bin.code,
+        }),
+      ).rejects.toMatchObject({ code: 'INVENTORY.FORBIDDEN' });
+      await putback.confirm(f.context(staff, 'inventory.update'), task.id, {
+        ...input,
+        binCode: bin.code,
+      });
+      expect(
+        await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: f.stock.id },
+        }),
+      ).toMatchObject({ onHandQty: 2, reservedQty: 0 });
+      expect(
+        await owner.inventoryStock.findFirstOrThrow({
+          where: { lotId: f.lot.id, binId: bin.id },
+        }),
+      ).toMatchObject({
+        stockState: 'QUARANTINE',
+        onHandQty: 2,
+        reservedQty: 0,
+      });
     });
     it.each(['STANDARD', 'CUSTOM'] as const)(
       'requires the correct acceptance path for an ACCEPTED %s contract',

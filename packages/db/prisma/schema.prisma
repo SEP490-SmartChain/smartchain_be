@@ -669,6 +669,7 @@ enum AISuggestionStatus {
 }
 
 model Tenant {
+  orderCancellations OrderCancellation[]
   withdrawalAddress SellerWithdrawalAddress?
   pickOperations PickOperation[]
   obligationOffsets LedgerObligationOffset[]
@@ -1151,6 +1152,28 @@ model FulfillmentOperation {
   @@map("fulfillment_operations")
 }
 
+/// Carrier uncertainty is retained here; CANCELLED never implies a putback stock effect.
+model OrderCancellation {
+  orderId String @id @map("order_id") @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  operationId String @map("operation_id") @db.Uuid
+  actorId String @map("actor_id") @db.Uuid
+  actorScope String @map("actor_scope")
+  reason String
+  expectedVersion Int @map("expected_version")
+  status String @default("PENDING")
+  code String?
+  leaseToken String? @map("lease_token") @db.Uuid
+  leaseUntil DateTime? @map("lease_until") @db.Timestamptz(6)
+  nextAttemptAt DateTime @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+  order Order @relation(fields:[tenantId,orderId],references:[tenantId,id],onDelete:NoAction,onUpdate:NoAction)
+  tenant Tenant @relation(fields:[tenantId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  @@unique([tenantId,operationId])
+  @@unique([tenantId,orderId])
+  @@map("order_cancellations")
+}
 
 
 model TenantSetting {
@@ -1884,6 +1907,7 @@ model FallbackChainItem {
 }
 
 model Order {
+  cancellation OrderCancellation?
   withdrawalAddressVersion Int? @map("withdrawal_address_version")
   allocationEventTargets AllocationEventTarget[]
   /// DIRECT uses total recipient collection and item declared values as allocation weights; NULL retains legacy sales pricing.
