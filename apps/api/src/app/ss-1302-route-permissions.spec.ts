@@ -222,6 +222,8 @@ const AUDIT: readonly ControllerAudit[] = [
       terms: ADMIN,
       requestChange: CONTRACT_WRITERS,
       scheduleChange: CONTRACT_WRITERS,
+      // contract.update is the transport gate; the lifecycle service additionally requires Admin.
+      rejectChange: CONTRACT_WRITERS,
       requestClosure: CONTRACT_WRITERS,
       createPlan: ADMIN,
       publish: ADMIN,

@@ -547,16 +547,27 @@ const accountant: AuthPrincipal = {
         userId: '00000300-0000-0000-0000-000000000001',
         roles: ['ORCA_ADMIN'] as AuthPrincipal['roles'],
       };
+      const lifecycle = new CommercialLifecycleService(app, {
+        now: () => monday,
+      });
+      const finalCommand = {
+        expectedVersion: 1,
+        reason: 'Final evidence and zero balances verified',
+      };
+      const finalized = await lifecycle.finalizeClosure(
+        admin,
+        f.tenantId,
+        finalCommand,
+      );
+      expect(finalized).toMatchObject({ status: 'TERMINATED' });
       expect(
-        await new CommercialLifecycleService(app).finalizeClosure(
-          admin,
-          f.tenantId,
-          {
-            expectedVersion: 1,
-            reason: 'Final evidence and zero balances verified',
-          },
-        ),
-      ).toMatchObject({ status: 'TERMINATED' });
+        await lifecycle.finalizeClosure(admin, f.tenantId, finalCommand),
+      ).toEqual(finalized);
+      expect(
+        await ownerDb.outboxEvent.count({
+          where: { tenantId: f.tenantId, type: 'commercial.contract_closed' },
+        }),
+      ).toBe(1);
       expect(
         (await ownerDb.tenant.findUniqueOrThrow({ where: { id: f.tenantId } }))
           .serviceStatus,

@@ -5,6 +5,7 @@ import {
   canonicalJson,
   dueOn,
   nextCycleDate,
+  planChangeEffectiveAt,
   vnd,
 } from './commercial.rules';
 
@@ -72,6 +73,17 @@ describe('commercial money and activation projection', () => {
     );
     expect(nextCycleDate(new Date('2026-12-29T23:00:00Z')).toISOString()).toBe(
       '2027-01-01T00:00:00.000Z',
+    );
+  });
+  it('chooses the next cycle by Vietnam date and applies at its local midnight', () => {
+    expect(nextCycleDate(new Date('2026-09-30T16:59:59Z')).toISOString()).toBe(
+      '2026-10-01T00:00:00.000Z',
+    );
+    expect(nextCycleDate(new Date('2026-09-30T17:00:00Z')).toISOString()).toBe(
+      '2026-11-01T00:00:00.000Z',
+    );
+    expect(planChangeEffectiveAt(new Date('2026-10-01')).toISOString()).toBe(
+      '2026-09-30T17:00:00.000Z',
     );
   });
 });

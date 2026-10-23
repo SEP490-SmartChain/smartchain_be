@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 
 import { commercialError } from './commercial.errors';
+import { billingDate } from './billing-calendar';
 
 export const DEFAULT_CREDIT_LIMIT_VND = '5000000';
 export const DEFAULT_DEPOSIT_VND = '3000000';
@@ -58,7 +59,13 @@ export function dueOn(issuedAt: Date): Date {
 }
 
 export function nextCycleDate(now: Date): Date {
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+  const date = new Date(`${billingDate(now)}T00:00:00Z`);
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1));
+}
+
+/** Plan changes store a business date, not the UTC instant at which it starts. */
+export function planChangeEffectiveAt(date: Date): Date {
+  return new Date(`${date.toISOString().slice(0, 10)}T00:00:00+07:00`);
 }
 
 export function allocationState(
