@@ -304,6 +304,7 @@ export class PackingService {
       const manifests = await tx.manifest.findMany({
         where: {
           warehouseId: context.warehouseId,
+          parcelCount: { gt: 0 },
           ...(manifestCursor ? { id: { gt: manifestCursor } } : {}),
         },
         select: {

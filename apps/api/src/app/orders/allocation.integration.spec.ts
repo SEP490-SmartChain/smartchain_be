@@ -3,7 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { Queue, QueueEvents, Worker } from 'bullmq';
-import { PrismaClient } from '@prisma/client';
+import {
+  PrismaClient,
+  type Carrier,
+  type CarrierService,
+  type CarrierAccount,
+} from '@prisma/client';
 import {
   AllocationModule,
   AllocationService,
@@ -19,7 +24,14 @@ import { RulesModule } from '@orca/rules';
 import { RatingModule } from '@orca/rating';
 import { BillingFacade } from '@orca/billing';
 import { InventoryFacade, CancellationPutbackService } from '@orca/inventory';
-import { OrderCancellationService, CarrierBookingClient } from '@orca/dispatch';
+import {
+  OrderCancellationService,
+  CarrierBookingClient,
+  Mock3plCarrierBookingClient,
+  RoutingCarrierBookingClient,
+  RealCarrierBookingClient,
+  type CarrierBookingHttpClient,
+} from '@orca/dispatch';
 import type { DispatchCarrierDirectory } from '@orca/catalog';
 import {
   AllocationPolicyPort,
@@ -48,6 +60,7 @@ import {
 import { PickingController } from './picking.controller';
 import { SellerOrdersController } from './seller-orders.controller';
 import { SellerWithdrawalController } from './seller-withdrawal.controller';
+import { OrderCancellationController } from './order-cancellation.controller';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
 import { I18nMessageService } from '../common/i18n/i18n-message.service';
@@ -461,8 +474,8 @@ const admin = '00000300-0000-0000-0000-000000000001',
       });
       return { warehouse, product, zone, bin, lot, stock, order, context };
     }
-    async function pickedFixture() {
-      const f = await fixture(4),
+    async function pickedFixture(shared?: Awaited<ReturnType<typeof fixture>>) {
+      const f = shared ?? (await fixture(4)),
         order = await f.order(2);
       await allocation.allocate(tenantId, order.id);
       const wave = await picking.createWave(
@@ -500,10 +513,15 @@ const admin = '00000300-0000-0000-0000-000000000001',
       const parcel = await owner.fulfillmentOrder.findFirstOrThrow({
         where: { parentOrderId: order.id },
       });
-      return { ...f, order, parcel };
+      return { ...f, order, parcel, sourceFixture: f };
     }
-    async function bookedFixture() {
-      const f = await pickedFixture();
+    async function bookedFixture(shared?: {
+      inventory: Awaited<ReturnType<typeof fixture>>;
+      carrier: Carrier;
+      service: CarrierService;
+      account: CarrierAccount;
+    }) {
+      const f = await pickedFixture(shared?.inventory);
       const packing = appModule.get(PackingService);
       const detail = await packing.detail(
         f.context(staff, 'packing.read'),
@@ -523,31 +541,37 @@ const admin = '00000300-0000-0000-0000-000000000001',
           materials: [],
         },
       )) as { id: string };
-      const carrier = await owner.carrier.create({
-        data: { code: randomUUID(), name: 'Synthetic carrier' },
-      });
-      const service = await owner.carrierService.create({
-        data: {
-          carrierId: carrier.id,
-          code: 'ROAD',
-          name: 'Synthetic road',
-          transportMode: 'ROAD',
-          volumetricDivisor: 6000,
-        },
-      });
-      const account = await owner.carrierAccount.create({
-        data: {
-          warehouseId: f.warehouse.id,
-          carrierId: carrier.id,
-          environment: 'SANDBOX',
-          authType: 'API_TOKEN',
-          encryptedCredentials: { synthetic: true },
-          maskedPreview: 'synthetic',
-          pickupMapping: {},
-          status: 'CONNECTED',
-          keyVersion: 'synthetic',
-        },
-      });
+      const carrier =
+        shared?.carrier ??
+        (await owner.carrier.create({
+          data: { code: randomUUID(), name: 'Synthetic carrier' },
+        }));
+      const service =
+        shared?.service ??
+        (await owner.carrierService.create({
+          data: {
+            carrierId: carrier.id,
+            code: 'ROAD',
+            name: 'Synthetic road',
+            transportMode: 'ROAD',
+            volumetricDivisor: 6000,
+          },
+        }));
+      const account =
+        shared?.account ??
+        (await owner.carrierAccount.create({
+          data: {
+            warehouseId: f.warehouse.id,
+            carrierId: carrier.id,
+            environment: 'SANDBOX',
+            authType: 'API_TOKEN',
+            encryptedCredentials: { synthetic: true },
+            maskedPreview: 'synthetic',
+            pickupMapping: {},
+            status: 'CONNECTED',
+            keyVersion: 'synthetic',
+          },
+        }));
       await owner.standardShipmentStatus.upsert({
         where: { code: 'CREATED' },
         create: { code: 'CREATED', name: 'Created' },
@@ -562,7 +586,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
           carrierId: carrier.id,
           serviceId: service.id,
           carrierAccountId: account.id,
-          trackingNumber: randomUUID(),
+          trackingNumber: `GHN-${randomUUID().replaceAll('-', '').slice(0, 20)}`,
           chargeableWeightG: 100,
           shippingFee: '10000',
           status: 'CREATED',
@@ -602,7 +626,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
         where: { id: f.parcel.id },
         data: { status: 'LABEL_CREATED' },
       });
-      return { ...f, shipment, account, packing };
+      return { ...f, shipment, account, packing, carrier, service };
     }
     function cancellationWorker() {
       const service = new OrderCancellationService(
@@ -632,6 +656,320 @@ const admin = '00000300-0000-0000-0000-000000000001',
       sellerUserId: sellerOwner,
       tenantId,
       action,
+    });
+    it('Sprint6 cancellation uses the routed simulator reference and leaves other draft manifest orders handover-ready', async () => {
+      const first = await bookedFixture();
+      const second = await bookedFixture({
+        inventory: first.sourceFixture,
+        carrier: first.carrier,
+        service: first.service,
+        account: first.account,
+      });
+      const manifest = (await first.packing.manifest(
+        first.context(manager, 'handover.create'),
+        {
+          operationId: randomUUID(),
+          shipmentIds: [first.shipment.id, second.shipment.id],
+        },
+      )) as { id: string };
+      const http = {
+        request: jest.fn(async (input: { method: string }) =>
+          input.method === 'GET'
+            ? {
+                status: 200,
+                data: {
+                  found: true,
+                  shipment: {
+                    packageRef: first.shipment.bookingRef,
+                    waybill: first.shipment.trackingNumber,
+                  },
+                },
+              }
+            : {
+                status: 200,
+                data: {
+                  packageRef: first.shipment.bookingRef,
+                  waybill: first.shipment.trackingNumber,
+                  status: 'CANCELLED',
+                },
+              },
+        ),
+      };
+      const config = {
+        get: (key: string) =>
+          (
+            ({
+              DISPATCH_CARRIER_TRANSPORT: 'MOCK3PL',
+              DISPATCH_MOCK3PL_URL: 'http://synthetic.invalid',
+              DISPATCH_MOCK3PL_TOKEN: 'test-only',
+              DISPATCH_MOCK3PL_SCENARIO: 'cancellation',
+            }) as Record<string, string>
+          )[key],
+      } as unknown as ConfigService;
+      const adapter = new RoutingCarrierBookingClient(
+        new RealCarrierBookingClient(http as CarrierBookingHttpClient),
+        new Mock3plCarrierBookingClient(
+          http as CarrierBookingHttpClient,
+          config,
+        ),
+        config,
+      );
+      const directory = {
+        resolve: jest.fn().mockResolvedValue({
+          carrier: 'GHN',
+          environment: 'SANDBOX',
+          baseUrl: 'http://synthetic.invalid',
+          apiToken: 'synthetic',
+        }),
+      } as unknown as DispatchCarrierDirectory;
+      const request = new OrderCancellationService(
+        app,
+        appModule.get(InventoryFacade),
+        directory,
+        adapter,
+      );
+      const current = await owner.order.findUniqueOrThrow({
+        where: { id: first.order.id },
+      });
+      await request.request(
+        sellerContext('order_cancel.create'),
+        first.order.id,
+        {
+          operationId: randomUUID(),
+          expectedVersion: current.version,
+          reason: 'Cancel only the first order',
+        },
+      );
+      await expect(
+        app.withOrcaContext(
+          first.context(staff, 'handover.update'),
+          (tx) =>
+            tx.$executeRaw`SELECT public.orca_detach_cancellation_manifests(${first.order.id}::uuid,${randomUUID()}::uuid)`,
+        ),
+      ).rejects.toThrow();
+      await new OrderCancellationService(
+        worker,
+        workerModule.get(InventoryFacade),
+        directory,
+        adapter,
+      ).sweep();
+      expect(
+        await request.status(
+          sellerContext('order_cancel.read'),
+          first.order.id,
+        ),
+      ).toMatchObject({ status: 'CANCELLED' });
+      expect(http.request).toHaveBeenCalledWith(
+        expect.objectContaining({
+          method: 'POST',
+          data: expect.objectContaining({
+            packageRef: first.shipment.bookingRef,
+          }),
+        }),
+      );
+      expect(
+        await owner.manifest.findUniqueOrThrow({ where: { id: manifest.id } }),
+      ).toMatchObject({ parcelCount: 1, status: 'DRAFT' });
+      expect(
+        await owner.manifestShipment.findMany({
+          where: { manifestId: manifest.id },
+          select: { shipmentId: true },
+        }),
+      ).toEqual([{ shipmentId: second.shipment.id }]);
+      expect(
+        await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: first.stock.id },
+        }),
+      ).toMatchObject({ onHandQty: 0 });
+      await expect(
+        first.packing.sign(
+          first.context(staff, 'handover.update'),
+          manifest.id,
+          {
+            operationId: randomUUID(),
+            carrierSignerName: 'Driver',
+            carrierAckRef: 'Remaining parcel',
+          },
+        ),
+      ).resolves.toMatchObject({ status: 'SIGNED' });
+      await expect(
+        owner.manifestShipment.deleteMany({
+          where: { manifestId: manifest.id },
+        }),
+      ).rejects.toThrow();
+    });
+    it('Sprint6 Ops cancellation candidates require every live warehouse assignment and hide financial fields', async () => {
+      const first = await fixture(4),
+        second = await fixture(0),
+        order = await first.order(1);
+      await allocation.allocate(tenantId, order.id);
+      await owner.fulfillmentOrder.create({
+        data: {
+          tenantId,
+          parentOrderId: order.id,
+          warehouseId: second.warehouse.id,
+          sequenceNo: 2,
+          codAmount: '0',
+          chargeableWeightG: 1,
+        },
+      });
+      const ops = await owner.platformUser.create({
+        data: {
+          email: `${randomUUID()}@example.test`,
+          passwordHash: 'synthetic-only',
+          fullName: 'Synthetic Ops',
+        },
+      });
+      const role = await owner.role.findUniqueOrThrow({
+        where: { code: 'OPS_DISPATCHER' },
+      });
+      await owner.platformUserRole.create({
+        data: { platformUserId: ops.id, roleId: role.id },
+      });
+      const context = {
+        actorScope: 'PLATFORM' as const,
+        platformUserId: ops.id,
+        action: 'order_cancel.read' as const,
+      };
+      const service = new OrderCancellationService(
+        app,
+        appModule.get(InventoryFacade),
+        {} as DispatchCarrierDirectory,
+        {} as CarrierBookingClient,
+      );
+      const search = { search: order.externalOrderCode };
+      expect((await service.candidates(context, search)).items).toEqual([]);
+      await owner.platformUserWarehouse.create({
+        data: { platformUserId: ops.id, warehouseId: first.warehouse.id },
+      });
+      expect((await service.candidates(context, search)).items).toEqual([]);
+      const assignment = await owner.platformUserWarehouse.create({
+        data: { platformUserId: ops.id, warehouseId: second.warehouse.id },
+      });
+      const page = await service.candidates(context, search);
+      expect(page.items).toHaveLength(1);
+      expect(Object.keys(page.items[0] ?? {}).sort()).toEqual([
+        'holdReason',
+        'id',
+        'orderCode',
+        'sellerName',
+        'status',
+        'version',
+        'warehouses',
+      ]);
+      await expect(
+        service.candidates(sellerContext('order_cancel.read'), search),
+      ).rejects.toThrow();
+      const httpModule = await Test.createTestingModule({
+        controllers: [OrderCancellationController],
+        providers: [
+          { provide: OrderCancellationService, useValue: service },
+          {
+            provide: IamService,
+            useValue: {
+              authenticate: async (token: string): Promise<AuthPrincipal> => ({
+                userId: token === 'ops' ? ops.id : sellerOwner,
+                tenantId: token === 'ops' ? null : tenantId,
+                actorScope: token === 'ops' ? 'PLATFORM' : 'TENANT',
+                sessionId: randomUUID(),
+                email: 'qa@example.test',
+                fullName: 'Synthetic QA',
+                phone: null,
+                avatarUrl: null,
+                permissions: [],
+                warehouseIds: [first.warehouse.id, second.warehouse.id],
+                roles: [token === 'ops' ? 'OPS_DISPATCHER' : 'SELLER_OWNER'],
+              }),
+            },
+          },
+          { provide: ApiKeyManagementService, useValue: {} },
+          I18nMessageService,
+          { provide: APP_GUARD, useClass: AuthGuard },
+          { provide: APP_GUARD, useClass: OrcaActionGuard },
+          { provide: APP_FILTER, useClass: HttpExceptionFilter },
+          { provide: APP_INTERCEPTOR, useClass: TransformInterceptor },
+        ],
+      }).compile();
+      const http = httpModule.createNestApplication();
+      http.useGlobalPipes(
+        new ValidationPipe({
+          transform: true,
+          whitelist: true,
+          forbidNonWhitelisted: true,
+        }),
+      );
+      try {
+        await http.listen(0, '127.0.0.1');
+        const base = `http://127.0.0.1:${(http.getHttpServer().address() as AddressInfo).port}/v1/orders`;
+        const candidatesUrl = `${base}/operations/cancellation-candidates?search=${encodeURIComponent(order.externalOrderCode)}`;
+        const response = await fetch(candidatesUrl, {
+          headers: { authorization: 'Bearer ops' },
+        });
+        expect(response.status).toBe(200);
+        const envelope = (await response.json()) as {
+          data: { items: { id: string }[] };
+        };
+        expect(envelope.data.items.map((row) => row.id)).toEqual([order.id]);
+        expect(
+          (
+            await fetch(candidatesUrl, {
+              headers: { authorization: 'Bearer owner' },
+            })
+          ).status,
+        ).toBe(403);
+        expect(
+          (
+            await fetch(candidatesUrl + '&tenantId=' + tenantId, {
+              headers: { authorization: 'Bearer ops' },
+            })
+          ).status,
+        ).toBe(400);
+        await owner.platformUserWarehouse.update({
+          where: { id: assignment.id },
+          data: { revokedAt: await databaseNow() },
+        });
+        const revoked = await fetch(candidatesUrl, {
+          headers: { authorization: 'Bearer ops' },
+        });
+        expect(revoked.status).toBe(200);
+        expect(
+          ((await revoked.json()) as { data: { items: unknown[] } }).data.items,
+        ).toEqual([]);
+        expect(
+          (
+            await fetch(`${base}/${order.id}/cancel`, {
+              method: 'POST',
+              headers: {
+                authorization: 'Bearer ops',
+                'content-type': 'application/json',
+              },
+              body: JSON.stringify({
+                operationId: randomUUID(),
+                expectedVersion: page.items[0]?.version ?? 0,
+                reason: 'Assignment revoked',
+              }),
+            })
+          ).status,
+        ).toBe(403);
+      } finally {
+        await http.close();
+      }
+      await owner.platformUserWarehouse.update({
+        where: { id: assignment.id },
+        data: { revokedAt: await databaseNow() },
+      });
+      expect((await service.candidates(context, search)).items).toEqual([]);
+      await expect(
+        service.request(
+          { ...context, action: 'order_cancel.create' },
+          order.id,
+          {
+            operationId: randomUUID(),
+            expectedVersion: page.items[0]?.version ?? 0,
+            reason: 'Assignment revoked',
+          },
+        ),
+      ).rejects.toMatchObject({ code: 'ORDERS.FORBIDDEN' });
     });
     it('Sprint6 signs immutable handover with live Staff authority and rejects subsequent whole-order cancellation', async () => {
       const f = await bookedFixture();

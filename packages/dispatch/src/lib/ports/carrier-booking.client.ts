@@ -62,6 +62,7 @@ export abstract class CarrierBookingClient {
   abstract cancel(
     account: CarrierBookingAccount,
     trackingNumber: string,
+    reference?: string,
   ): Promise<void>;
 }
 export interface BookingHttpRequest {

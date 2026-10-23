@@ -13,7 +13,12 @@ import { InventoryFacade } from '@orca/inventory';
 import { ApplicationError } from '@orca/shared';
 
 import { parseDispatchSnapshot } from '../domain/dispatch-snapshot';
-import type { CancelOrderDto, CancellationView } from '../dto/order-cancel.dto';
+import type {
+  CancelOrderDto,
+  CancellationView,
+  CancellationCandidatesQueryDto,
+  CancellationCandidatesView,
+} from '../dto/order-cancel.dto';
 import { CarrierBookingClient } from '../ports/carrier-booking.client';
 
 interface CancelJob {
@@ -54,6 +59,18 @@ export class OrderCancellationService {
       >`SELECT public.orca_request_order_cancel(${id}::uuid,${input.operationId}::uuid,${input.expectedVersion}::integer,${input.reason.trim()}) AS result`;
       if (!r || r.result.error) throw failure(r?.result.error ?? 'NOT_FOUND');
       return r.result;
+    });
+  }
+  async candidates(
+    context: OrcaDatabaseContext,
+    query: CancellationCandidatesQueryDto,
+  ): Promise<CancellationCandidatesView> {
+    return this.db.withOrcaActor(context, async (tx) => {
+      const [row] = await tx.$queryRaw<
+        { result: CancellationCandidatesView }[]
+      >`SELECT public.orca_cancellation_candidates(${query.search?.trim() ?? null},${query.cursor ?? null}::uuid) AS result`;
+      if (!row) throw failure('FORBIDDEN');
+      return row.result;
     });
   }
   async status(
@@ -157,7 +174,11 @@ export class OrderCancellationService {
         if (resolution.kind === 'UNRESOLVED') confirmed = false;
         else if (resolution.kind === 'FOUND') {
           try {
-            await this.client.cancel(account, resolution.trackingNumber);
+            await this.client.cancel(
+              account,
+              resolution.trackingNumber,
+              shipment.bookingRef,
+            );
           } catch {
             confirmed = false;
           }
@@ -209,6 +230,7 @@ export class OrderCancellationService {
         })
       )
         throw failure('CARRIER_CANCEL_UNVERIFIED');
+      await tx.$executeRaw`SELECT public.orca_detach_cancellation_manifests(${job.order_id}::uuid,${job.lease_token}::uuid)`;
       for (const parcel of parcels) {
         await tx.fulfillmentOrder.update({
           where: { id: parcel.id },

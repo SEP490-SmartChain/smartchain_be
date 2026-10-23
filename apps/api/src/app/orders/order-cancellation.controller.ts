@@ -6,17 +6,21 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import {
   CancelOrderDto,
   CancellationView,
+  CancellationCandidatesQueryDto,
+  CancellationCandidatesView,
   OrderCancellationService,
 } from '@orca/dispatch';
 import {
   CurrentUser,
   RequireOrcaAction,
+  RequireRoles,
   orcaDatabaseContext,
   type AuthPrincipal,
 } from '@orca/iam';
@@ -31,6 +35,23 @@ import {
 @Controller('v1/orders')
 export class OrderCancellationController {
   constructor(private readonly cancellation: OrderCancellationService) {}
+  @Get('operations/cancellation-candidates')
+  @RequireRoles('OPS_DISPATCHER')
+  @RequireOrcaAction('order_cancel.read')
+  @ApiOperation({
+    summary:
+      'UC-50: cancellable orders within all live Ops warehouse assignments',
+  })
+  @ApiOkEnvelope(CancellationCandidatesView)
+  candidates(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query() query: CancellationCandidatesQueryDto,
+  ) {
+    return this.cancellation.candidates(
+      orcaDatabaseContext(actor, 'order_cancel.read'),
+      query,
+    );
+  }
   @Post(':id/cancel')
   @HttpCode(202)
   @RequireOrcaAction('order_cancel.create')

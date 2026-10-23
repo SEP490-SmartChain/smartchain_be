@@ -154,6 +154,7 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: OrderCancellationController,
     methods: {
+      candidates: ['OPS_DISPATCHER'],
       request: ['SELLER_OWNER', 'OPS_DISPATCHER'],
       status: ['SELLER_OWNER', 'OPS_DISPATCHER'],
     },
