@@ -14,11 +14,7 @@ import {
   AllocationProcessor,
   PickWaveProcessor,
 } from '@orca/allocation';
-import {
-  PrismaService,
-  type OrcaPlatformRlsContext,
-  type OrcaDatabaseContext,
-} from '@orca/db';
+import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import { RulesModule } from '@orca/rules';
 import { RatingModule } from '@orca/rating';
 import { BillingFacade } from '@orca/billing';
@@ -606,7 +602,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
       });
       return { ...f, shipment, account, packing };
     }
-    it('Sprint6 signs immutable handover with live Staff authority and rejects subsequent whole-order cancellation', async () => {
+    it('Sprint6 signs immutable handover with live Staff authority and immutable membership', async () => {
       const f = await bookedFixture();
       const command = {
         operationId: randomUUID(),
