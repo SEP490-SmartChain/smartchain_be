@@ -17,13 +17,13 @@ import { SellerOrdersService } from '../services/seller-orders.service';
 import { OrderImportService } from '../services/order-import.service';
 import { ChannelOrderEntryService } from '../services/channel-order-entry.service';
 import { OrdersService } from '../services/orders.service';
-import { BillingFacade } from '../ports/billing-facade';
 import { Workbook } from 'exceljs';
 import { plainToInstance } from 'class-transformer';
 import { IngestOrderDto } from '../dto/ingest-order.dto';
 import { FriendlyChannelOrderDto } from '../dto/friendly-channel-order.dto';
 import { ORDER_IMPORT_COLUMNS } from '../domain/order-workbook';
 import { PrismaOrderIntakeRepository } from './prisma-order-intake.repository';
+import { BillingFacade } from '../ports/billing-facade';
 
 // A 50-order import and retry performs real transactions with restricted roles.
 // Allow it to finish under the full Nx gate before later tests compare row counts.

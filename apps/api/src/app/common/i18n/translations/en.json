@@ -1,4 +1,7 @@
 {
+  "picking": {
+    "failed": "The picking operation could not be completed. Refresh the current state and check the assigned bin, SKU and lot."
+  },
   "commercial": {
     "MOCK_PAYMENT_DISABLED": "Mock payments are disabled in this environment.",
     "MOCK_PAYMENT_STATE_INVALID": "Mock payment cannot reopen a suspended or closed seller.",

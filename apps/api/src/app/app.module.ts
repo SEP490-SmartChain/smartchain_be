@@ -1,4 +1,5 @@
 import { PlatformStaffController } from './iam/platform-staff.controller';
+import { PickingController } from './orders/picking.controller';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_INTERCEPTOR, APP_GUARD } from '@nestjs/core';
@@ -44,6 +45,7 @@ import { ProductsController } from './catalog/products.controller';
 import { ApiKeysController } from './iam/api-keys.controller';
 import { OrderIngestController } from './orders/order-ingest.controller';
 import { SellerOrdersController } from './orders/seller-orders.controller';
+import { SellerWithdrawalController } from './orders/seller-withdrawal.controller';
 import { StaffAccountsController } from './iam/staff-accounts.controller';
 import { WorkspaceSettingsController } from './iam/workspace-settings.controller';
 import { InventoryReservationsController } from './inventory/inventory-reservations.controller';
@@ -116,7 +118,7 @@ import { createLoggerParams } from './config/logger.config';
     RulesModule.register({ imports: [CatalogModule] }),
     RatingModule,
     OrdersModule,
-    AllocationModule,
+    AllocationModule.withEvidenceStorage(UploadModule),
     DispatchModule.register({ imports: [UploadModule] }),
     TrackingModule,
     FanoutModule,
@@ -125,6 +127,7 @@ import { createLoggerParams } from './config/logger.config';
     PlatformModule,
   ],
   controllers: [
+    PickingController,
     ReportsController,
     ReceiptPackagingAiController,
     InvoicesController,
@@ -150,6 +153,7 @@ import { createLoggerParams } from './config/logger.config';
     ApiKeysController,
     OrderIngestController,
     SellerOrdersController,
+    SellerWithdrawalController,
     WorkspaceSettingsController,
     WarehouseController,
     AdminDivisionsController,

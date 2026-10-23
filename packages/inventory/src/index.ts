@@ -1,4 +1,6 @@
 export * from './lib/inventory.module';
+export * from './lib/services/allocation-stock-reader';
+export * from './lib/services/pick-shortage-inventory.service';
 export * from './lib/services/inventory.service';
 export * from './lib/domain/inventory-stock.types';
 export * from './lib/dto/inventory-stock-list-query.dto';

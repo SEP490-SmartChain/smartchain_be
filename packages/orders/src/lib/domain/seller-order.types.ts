@@ -1,6 +1,7 @@
 import type { OrderPaymentBreakdown } from './order-intake.types';
 
 export interface SellerOrderSummary {
+  kind?: 'SALES' | 'WITHDRAWAL';
   collectionMode?: 'DIRECT';
   paymentBreakdown?: OrderPaymentBreakdown | null;
   id: string;
@@ -24,6 +25,7 @@ export interface SellerOrderPage {
 }
 
 export interface SellerOrderDetail extends SellerOrderSummary {
+  backorderReminder?: boolean;
   deliveryNote?: string | null;
   recipientName?: string;
   recipientPhone?: string;
@@ -47,6 +49,17 @@ export interface SellerOrderDetail extends SellerOrderSummary {
     changedAt: Date;
   }[];
   fulfillmentOrders: {
+    allocation?: {
+      reason: string | null;
+      ruleVersion: number | null;
+      lots: {
+        sku: string | null;
+        lotCode: string;
+        expiresOn: string | null;
+        binCode: string;
+        qty: number;
+      }[];
+    };
     id: string;
     warehouseId: string;
     warehouseName?: string | null;

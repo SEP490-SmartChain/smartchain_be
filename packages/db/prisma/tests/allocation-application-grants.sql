@@ -1,0 +1,46 @@
+-- Run after migrations and bootstrap, including a principal created after replay.
+BEGIN;
+DO $$ DECLARE principal text; helper text; BEGIN
+ FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal AND (rolsuper OR rolbypassrls)) THEN
+   RAISE EXCEPTION 'Application principal % bypasses RLS',principal;
+  END IF;
+  FOREACH helper IN ARRAY ARRAY[
+   'public.orca_inventory_order_lot(uuid,uuid,uuid)',
+   'public.orca_order_allocation(uuid)',
+   'public.orca_order_backorder_reminder(uuid)',
+   'public.orca_pick_billing_intent(uuid)',
+   'public.orca_pick_wave_request_create(uuid,uuid,uuid,uuid,timestamptz,text)',
+   'public.orca_pick_wave_request_status(uuid)'
+  ] LOOP
+   IF NOT has_function_privilege(principal,helper,'EXECUTE') THEN
+    RAISE EXCEPTION 'Missing application grant: % / %',principal,helper;
+   END IF;
+   IF EXISTS(SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) a
+    WHERE p.oid=helper::regprocedure AND a.grantee=0 AND a.privilege_type='EXECUTE') THEN
+    RAISE EXCEPTION 'Application helper is executable by PUBLIC: %',helper;
+   END IF;
+  END LOOP;
+  FOREACH helper IN ARRAY ARRAY[
+   'public.orca_allocation_events()',
+   'public.orca_pick_wave_pending()',
+   'public.orca_pick_wave_job(uuid)',
+   'public.orca_pick_wave_finish(uuid,uuid,text)',
+   'public.orca_pick_billing_relay()'
+  ] LOOP
+   IF has_function_privilege(principal,helper,'EXECUTE') THEN
+    RAISE EXCEPTION 'Worker-only helper granted to API principal: % / %',principal,helper;
+   END IF;
+  END LOOP;
+  EXECUTE format('SET LOCAL ROLE %I',principal);
+  IF EXISTS(SELECT 1 FROM public.orca_inventory_order_lot(
+   '00000000-0000-0000-0000-000000000001',
+   '00000000-0000-0000-0000-000000000002',
+   '00000000-0000-0000-0000-000000000003')) THEN
+   RAISE EXCEPTION 'Missing context exposed an order lot to %',principal;
+  END IF;
+  EXECUTE 'RESET ROLE';
+ END LOOP;
+ RAISE NOTICE 'PASS: allocation application grants preserve context and worker boundaries';
+END $$;
+ROLLBACK;

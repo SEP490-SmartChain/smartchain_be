@@ -58,6 +58,7 @@ import {
 } from '../common/openapi/api-envelope.decorator';
 
 class SellerOrderDto {
+  @ApiPropertyOptional({ enum: ['SALES', 'WITHDRAWAL'] }) kind?: string;
   @ApiPropertyOptional({
     enum: ['DIRECT'],
     description:
@@ -134,7 +135,21 @@ class OrderShipmentDto {
   @ApiProperty() active!: boolean;
   @ApiProperty() direction!: string;
 }
+class OrderAllocationLotDto {
+  @ApiProperty({ nullable: true }) sku!: string | null;
+  @ApiProperty() lotCode!: string;
+  @ApiProperty({ nullable: true, format: 'date' }) expiresOn!: string | null;
+  @ApiProperty() binCode!: string;
+  @ApiProperty({ minimum: 1 }) qty!: number;
+}
+class OrderAllocationDto {
+  @ApiProperty({ nullable: true }) reason!: string | null;
+  @ApiProperty({ nullable: true }) ruleVersion!: number | null;
+  @ApiProperty({ type: [OrderAllocationLotDto] })
+  lots!: OrderAllocationLotDto[];
+}
 class OrderFulfillmentDto {
+  @ApiProperty({ type: OrderAllocationDto }) allocation!: OrderAllocationDto;
   @ApiPropertyOptional({ nullable: true }) warehouseName?: string | null;
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty({ format: 'uuid' }) warehouseId!: string;
@@ -147,6 +162,11 @@ class OrderFulfillmentDto {
   @ApiProperty({ type: [OrderShipmentDto] }) shipments!: OrderShipmentDto[];
 }
 class SellerOrderDetailDto extends SellerOrderDto {
+  @ApiPropertyOptional({
+    description:
+      'Scheduled BACKORDER reminder visible while the order is still waiting',
+  })
+  backorderReminder?: boolean;
   @ApiPropertyOptional({ nullable: true }) provinceName?: string | null;
   @ApiPropertyOptional({ nullable: true }) wardName?: string | null;
   @ApiPropertyOptional({ description: 'Owner only' }) recipientName?: string;

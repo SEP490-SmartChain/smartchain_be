@@ -1,6 +1,8 @@
 import 'reflect-metadata';
 import type { OrderIntakeInput } from '../domain/order-intake.types';
 import { hashOrderPayload } from '../domain/order-payload-hash';
+import { BillingFacade } from '../ports/billing-facade';
+import type { Prisma } from '@prisma/client';
 import { orderIntakeError } from '../domain/order-intake.errors';
 import { OrdersService } from './orders.service';
 
@@ -48,6 +50,29 @@ describe('OrdersService intake policy', () => {
     ).rejects.toMatchObject({ code: 'ORDERS.PAYMENT_REQUIRED' });
     expect(orders.accept).toHaveBeenCalledWith(principal, 'erp-1', input);
   });
+  it.each([true, false, undefined])(
+    'uses the transaction billing verdict %s and fails closed on a missing row',
+    async (allowed) => {
+      const query = jest
+        .fn()
+        .mockResolvedValue(allowed === undefined ? [] : [{ allowed }]);
+      const lock = jest.fn().mockResolvedValue(1);
+      const tx = {
+        $queryRaw: query,
+        $executeRaw: lock,
+      } as unknown as Prisma.TransactionClient;
+      await expect(
+        new BillingFacade().canAcceptOrder(principal.tenantId, tx),
+      ).resolves.toBe(allowed === true);
+      expect(lock.mock.calls[0]?.slice(1)).toContain(
+        `seller-finance:${principal.tenantId}`,
+      );
+      expect(lock.mock.invocationCallOrder[0]).toBeLessThan(
+        query.mock.invocationCallOrder[0] ?? 0,
+      );
+      expect(query.mock.calls[0]?.slice(1)).toContain(principal.tenantId);
+    },
+  );
   it('rejects excessive merchandise plus customer freight before persistence', async () => {
     await expect(
       service.ingest(principal, 'cod-limit', {

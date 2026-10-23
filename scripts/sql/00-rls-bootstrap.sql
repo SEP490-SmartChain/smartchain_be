@@ -326,6 +326,17 @@ DO $$ DECLARE helper text; BEGIN
 END $$;
 
 -- Scoped warehouse aggregates and boolean eligibility/assignment helpers; PUBLIC EXECUTE is revoked.
+-- Application principals may be provisioned after migrations (including orca_app in CI).
+-- Keep this allowlist aligned with 20261022120000_allocation_application_grants;
+-- granting EXECUTE does not replace the helpers' seller/warehouse/action checks.
+DO $$ DECLARE principal text; BEGIN
+ FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+   EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_inventory_order_lot(uuid,uuid,uuid),public.orca_order_allocation(uuid),public.orca_order_backorder_reminder(uuid),public.orca_pick_billing_intent(uuid),public.orca_pick_wave_request_create(uuid,uuid,uuid,uuid,timestamptz,text),public.orca_pick_wave_request_status(uuid) TO %I',principal);
+  END IF;
+ END LOOP;
+END $$;
+
 DO $$ BEGIN
  IF to_regprocedure('public.orca_warehouse_outbox_evidence_allowed(text,text,uuid,uuid,jsonb,text)') IS NOT NULL THEN
   GRANT EXECUTE ON FUNCTION public.orca_warehouse_outbox_evidence_allowed(text,text,uuid,uuid,jsonb,text) TO app_user;
