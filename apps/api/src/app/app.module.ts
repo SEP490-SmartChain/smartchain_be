@@ -1,3 +1,4 @@
+import { OrderPolicyController } from './orders/order-policy.controller';
 import { PlatformStaffController } from './iam/platform-staff.controller';
 import { PickingController } from './orders/picking.controller';
 import { Module } from '@nestjs/common';
@@ -127,6 +128,7 @@ import { createLoggerParams } from './config/logger.config';
     PlatformModule,
   ],
   controllers: [
+    OrderPolicyController,
     PickingController,
     ReportsController,
     ReceiptPackagingAiController,

@@ -1,3 +1,4 @@
+import { OrderPolicyService } from './services/order-policy.service';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 
@@ -28,6 +29,7 @@ import { N8nManagedSheetProvisioner } from './adapters/n8n-managed-sheet-provisi
   imports: [DbModule, CatalogModule, ConfigModule],
   controllers: [],
   providers: [
+    OrderPolicyService,
     OrdersService,
     SellerWithdrawalService,
     SellerOrdersService,
@@ -40,6 +42,7 @@ import { N8nManagedSheetProvisioner } from './adapters/n8n-managed-sheet-provisi
     { provide: OrderIntakeRepository, useClass: PrismaOrderIntakeRepository },
   ],
   exports: [
+    OrderPolicyService,
     SellerWithdrawalService,
     OrdersService,
     SellerOrdersService,

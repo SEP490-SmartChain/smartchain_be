@@ -20,6 +20,7 @@ describe('OrderNormalizerService external address validation', () => {
   );
   beforeEach(() => {
     jest.clearAllMocks();
+    tx.$queryRaw.mockResolvedValue([{ held: false }]);
     get.mockResolvedValue([
       { code: '01', type: 'PROVINCE', parentCode: null },
       { code: '00008', type: 'WARD', parentCode: '01' },
@@ -58,6 +59,23 @@ describe('OrderNormalizerService external address validation', () => {
     expect(tx.order.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ status: 'FAILED' }),
+      }),
+    );
+  });
+  it('holds risky COD without emitting an allocation event', async () => {
+    tx.$queryRaw.mockResolvedValue([{ held: true }]);
+    await service.normalize(job);
+    expect(tx.order.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'ON_HOLD',
+          holdReason: 'HOLD_RISKY_COD',
+        }),
+      }),
+    );
+    expect(tx.outboxEvent.createMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: [expect.objectContaining({ type: 'order.on_hold' })],
       }),
     );
   });

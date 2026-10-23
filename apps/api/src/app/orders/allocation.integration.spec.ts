@@ -13,7 +13,7 @@ import {
   AllocationProcessor,
   PickWaveProcessor,
 } from '@orca/allocation';
-import { PrismaService, type OrcaPlatformRlsContext } from '@orca/db';
+import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import { RulesModule } from '@orca/rules';
 import { RatingModule } from '@orca/rating';
 import { BillingFacade } from '@orca/billing';
@@ -32,6 +32,8 @@ import {
   OrdersModule,
   OrdersWorkerModule,
   OrdersService,
+  OrderPolicyService,
+  OrderNormalizerService,
   SellerWithdrawalService,
   ORDER_NORMALIZE_QUEUE,
 } from '@orca/orders';
@@ -449,8 +451,8 @@ const admin = '00000300-0000-0000-0000-000000000001',
       }
       const context = (
         actor: string,
-        action: OrcaPlatformRlsContext['action'],
-      ): OrcaPlatformRlsContext => ({
+        action: OrcaDatabaseContext['action'],
+      ): Extract<OrcaDatabaseContext, { actorScope: 'PLATFORM' }> => ({
         actorScope: 'PLATFORM',
         platformUserId: actor,
         warehouseId: warehouse.id,
@@ -458,6 +460,310 @@ const admin = '00000300-0000-0000-0000-000000000001',
       });
       return { warehouse, product, zone, bin, lot, stock, order, context };
     }
+    async function pickedFixture() {
+      const f = await fixture(4),
+        order = await f.order(2);
+      await allocation.allocate(tenantId, order.id);
+      const wave = await picking.createWave(
+        {
+          clientScanId: randomUUID(),
+          assigneeId: staff,
+          cutoffAt: (await databaseNow()).toISOString(),
+        },
+        f.context(manager, 'execution.create'),
+      );
+      if (
+        !wave ||
+        typeof wave !== 'object' ||
+        Array.isArray(wave) ||
+        typeof wave['waveId'] !== 'string'
+      )
+        throw new Error('Wave missing');
+      const detail = await picking.lines(
+        wave['waveId'],
+        f.context(staff, 'execution.read'),
+      );
+      for (const line of detail.lines)
+        await picking.confirm(
+          line.id,
+          {
+            clientScanId: randomUUID(),
+            expectedVersion: line.version,
+            binScan: line.binCode,
+            skuScan: line.sku,
+            lotScan: line.lotCode,
+            qty: line.remainingQty,
+          },
+          f.context(staff, 'inventory.update'),
+        );
+      const parcel = await owner.fulfillmentOrder.findFirstOrThrow({
+        where: { parentOrderId: order.id },
+      });
+      return { ...f, order, parcel };
+    }
+    async function bookedFixture() {
+      const f = await pickedFixture();
+      const packed = await owner.packingRecord.create({
+        data: {
+          tenantId,
+          warehouseId: f.warehouse.id,
+          fulfillmentOrderId: f.parcel.id,
+          actualWeightG: 100,
+          actualLengthCm: '10',
+          actualWidthCm: '8',
+          actualHeightCm: '5',
+          contentVerifiedAt: await databaseNow(),
+          packedAt: await databaseNow(),
+          packedByPlatformUserId: staff,
+        },
+      });
+      await owner.fulfillmentOrder.update({
+        where: { id: f.parcel.id },
+        data: { status: 'PACKED' },
+      });
+      const carrier = await owner.carrier.create({
+        data: { code: randomUUID(), name: 'Synthetic carrier' },
+      });
+      const service = await owner.carrierService.create({
+        data: {
+          carrierId: carrier.id,
+          code: 'ROAD',
+          name: 'Synthetic road',
+          transportMode: 'ROAD',
+          volumetricDivisor: 6000,
+        },
+      });
+      const account = await owner.carrierAccount.create({
+        data: {
+          warehouseId: f.warehouse.id,
+          carrierId: carrier.id,
+          environment: 'SANDBOX',
+          authType: 'API_TOKEN',
+          encryptedCredentials: { synthetic: true },
+          maskedPreview: 'synthetic',
+          pickupMapping: {},
+          status: 'CONNECTED',
+          keyVersion: 'synthetic',
+        },
+      });
+      await owner.standardShipmentStatus.upsert({
+        where: { code: 'CREATED' },
+        create: { code: 'CREATED', name: 'Created' },
+        update: {},
+      });
+      const shipment = await owner.shipment.create({
+        data: {
+          tenantId,
+          warehouseId: f.warehouse.id,
+          fulfillmentOrderId: f.parcel.id,
+          packingRecordId: packed.id,
+          carrierId: carrier.id,
+          serviceId: service.id,
+          carrierAccountId: account.id,
+          trackingNumber: randomUUID(),
+          chargeableWeightG: 100,
+          shippingFee: '10000',
+          status: 'CREATED',
+          bookingState: 'CONFIRMED',
+          bookingRef: randomUUID(),
+          codAmountVnd: '200000',
+          ratingSnapshot: { synthetic: true },
+          dispatchSnapshot: {
+            version: 1,
+            packingVersion: 1,
+            contractId: randomUUID(),
+            freightTariffId: randomUUID(),
+            freightLineId: randomUUID(),
+            sellerFeeVnd: '10000',
+            codVnd: '200000',
+            declaredValueVnd: '200000',
+            environment: 'SANDBOX',
+            ruleId: null,
+            ruleVersion: null,
+            candidates: [
+              {
+                accountId: account.id,
+                carrierId: carrier.id,
+                carrierCode: 'GHN',
+                serviceId: service.id,
+                serviceCode: 'ROAD',
+                purchaseVnd: '10000',
+                rateCardId: randomUUID(),
+                rateCardVersion: 1,
+                chargeableWeightG: 100,
+              },
+            ],
+          },
+        },
+      });
+      await owner.fulfillmentOrder.update({
+        where: { id: f.parcel.id },
+        data: { status: 'LABEL_CREATED' },
+      });
+      return { ...f, shipment, account };
+    }
+    const sellerContext = (
+      action: 'orders.update' | 'order_policy.read' | 'order_policy.update',
+    ) => ({
+      actorScope: 'TENANT' as const,
+      sellerUserId: sellerOwner,
+      tenantId,
+      action,
+    });
+    it('Sprint6 holds repeat refusals below threshold only within the same seller', async () => {
+      const f = await bookedFixture(),
+        candidate = await (await fixture()).order(1);
+      await owner.trackingEvent.create({
+        data: {
+          tenantId,
+          shipmentId: f.shipment.id,
+          externalEventId: randomUUID(),
+          eventCode: 'RECIPIENT_REFUSED',
+          standardStatus: 'CREATED',
+          eventTime: await databaseNow(),
+        },
+      });
+      const policy = new OrderPolicyService(app, {} as OrderAddressDirectory),
+        before = await policy.policy(sellerContext('order_policy.read'));
+      const saved = await policy.savePolicy(
+        sellerContext('order_policy.update'),
+        {
+          expectedVersion: before.version,
+          holdRiskyCod: true,
+          holdCodMinAmount: '1000000',
+        },
+      );
+      const decision = (tenant: string, id: string) =>
+        worker.withOrcaContext(
+          {
+            actorScope: 'SYSTEM',
+            systemJob: 'order_normalize',
+            jobId: id,
+            tenantId: tenant,
+            action: 'orders.update',
+          },
+          (tx) =>
+            tx.$queryRaw<
+              { held: boolean }[]
+            >`SELECT public.orca_order_requires_cod_hold(${id}::uuid) AS held`,
+        );
+      try {
+        expect(await decision(tenantId, candidate.id)).toEqual([
+          { held: true },
+        ]);
+        const stranger = await owner.tenant.create({
+          data: {
+            id: randomUUID(),
+            name: 'Synthetic unrelated seller',
+            slug: randomUUID(),
+          },
+        });
+        const foreign = await owner.order.create({
+          data: {
+            tenantId: stranger.id,
+            id: randomUUID(),
+            externalOrderCode: randomUUID(),
+            sourceChannel: 'synthetic',
+            recipientName: 'Synthetic recipient',
+            recipientPhone: candidate.recipientPhone,
+            recipientAddress: 'Synthetic address',
+            toProvinceCode: '01',
+            toWardCode: '00001',
+            declaredValue: '200000',
+            codAmount: '200000',
+            totalAmount: '200000',
+            customerShippingFee: '0',
+            shippingFeePayer: 'RECIPIENT',
+            status: 'RECEIVED',
+          },
+        });
+        await owner.tenantSetting.create({
+          data: {
+            id: randomUUID(),
+            tenantId: stranger.id,
+            key: 'HOLD_RISKY_COD',
+            value: 'true',
+          },
+        });
+        expect(await decision(stranger.id, foreign.id)).toEqual([
+          { held: false },
+        ]);
+        expect(await decision(stranger.id, candidate.id)).toEqual([
+          { held: false },
+        ]);
+      } finally {
+        await policy.savePolicy(sellerContext('order_policy.update'), {
+          expectedVersion: saved.version,
+          holdRiskyCod: before.holdRiskyCod,
+          holdCodMinAmount: before.holdCodMinAmount,
+        });
+      }
+    });
+    it('Sprint6 configures owner-only versioned COD policy and resumes held orders without stock reservation', async () => {
+      const f = await fixture(),
+        order = await f.order(1);
+      const directory = {
+        get: async () => [
+          { code: '01', type: 'PROVINCE', parentCode: null },
+          { code: '00001', type: 'WARD', parentCode: '01' },
+        ],
+      } as unknown as OrderAddressDirectory;
+      const policy = new OrderPolicyService(app, directory),
+        before = await policy.policy(sellerContext('order_policy.read'));
+      const saved = await policy.savePolicy(
+        sellerContext('order_policy.update'),
+        {
+          expectedVersion: before.version,
+          holdRiskyCod: true,
+          holdCodMinAmount: '200000',
+        },
+      );
+      try {
+        await owner.order.update({
+          where: { id: order.id },
+          data: { status: 'RECEIVED' },
+        });
+        await new OrderNormalizerService(worker, directory).normalize({
+          orderId: order.id,
+          tenantId,
+          eventId: randomUUID(),
+        });
+        const held = await owner.order.findUniqueOrThrow({
+          where: { id: order.id },
+        });
+        expect(held).toMatchObject({
+          status: 'ON_HOLD',
+          holdReason: 'HOLD_RISKY_COD',
+        });
+        expect(
+          await owner.fulfillmentOrder.count({
+            where: { parentOrderId: order.id },
+          }),
+        ).toBe(0);
+        await expect(
+          policy.transition(
+            sellerContext('orders.update'),
+            order.id,
+            held.version - 1,
+            'CONFIRM_HOLD',
+          ),
+        ).rejects.toMatchObject({ code: 'ORDERS.STALE_VERSION' });
+        expect(
+          await policy.transition(
+            sellerContext('orders.update'),
+            order.id,
+            held.version,
+            'CONFIRM_HOLD',
+          ),
+        ).toMatchObject({ status: 'VALIDATED' });
+      } finally {
+        await policy.savePolicy(sellerContext('order_policy.update'), {
+          expectedVersion: saved.version,
+          holdRiskyCod: false,
+          holdCodMinAmount: before.holdCodMinAmount,
+        });
+      }
+    });
     it.each(['STANDARD', 'CUSTOM'] as const)(
       'requires the correct acceptance path for an ACCEPTED %s contract',
       async (contractKind) => {

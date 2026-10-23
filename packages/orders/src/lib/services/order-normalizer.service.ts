@@ -49,13 +49,23 @@ export class OrderNormalizerService {
             division.parentCode === province?.code,
         );
         const isValid = Boolean(province && ward);
-        const status = isValid ? 'VALIDATED' : 'FAILED';
+        const [risk] = isValid
+          ? await tx.$queryRaw<
+              { held: boolean }[]
+            >`SELECT public.orca_order_requires_cod_hold(${order.id}::uuid) AS held`
+          : [];
+        const held = risk?.held === true;
+        const status = !isValid ? 'FAILED' : held ? 'ON_HOLD' : 'VALIDATED';
         const now = new Date();
         await tx.order.updateMany({
           where: { id: order.id, tenantId: job.tenantId, status: 'RECEIVED' },
           data: {
             status,
-            holdReason: isValid ? null : 'VALIDATION_FAILED',
+            holdReason: !isValid
+              ? 'VALIDATION_FAILED'
+              : held
+                ? 'HOLD_RISKY_COD'
+                : null,
             ...(isValid
               ? {
                   addressNormalizedAt: now,
@@ -76,7 +86,11 @@ export class OrderNormalizerService {
               toStatus: status,
               actorScope: 'SYSTEM',
               systemReference: job.eventId,
-              reason: isValid ? 'ADDRESS_NORMALIZED' : 'VALIDATION_FAILED',
+              reason: !isValid
+                ? 'VALIDATION_FAILED'
+                : held
+                  ? 'HOLD_RISKY_COD'
+                  : 'ADDRESS_NORMALIZED',
             },
           ],
         });
@@ -87,7 +101,11 @@ export class OrderNormalizerService {
               tenantId: job.tenantId,
               aggregateType: 'order',
               aggregateId: order.id,
-              type: isValid ? 'order.validated' : 'order.validation_failed',
+              type: !isValid
+                ? 'order.validation_failed'
+                : held
+                  ? 'order.on_hold'
+                  : 'order.validated',
               payload: {
                 version: 1,
                 orderId: order.id,

@@ -1,3 +1,4 @@
+import { OrderPolicyController } from './orders/order-policy.controller';
 import 'reflect-metadata';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -137,6 +138,10 @@ interface ControllerAudit {
 // Handler/service restrictions (UC-46/47, self-profile, upload purpose) are
 // additionally exercised by their HTTP suites; this suite never invokes handlers.
 const AUDIT: readonly ControllerAudit[] = [
+  {
+    controller: OrderPolicyController,
+    methods: { policy: OWNER, savePolicy: OWNER, confirm: OWNER },
+  },
   {
     controller: PickingController,
     methods: {
