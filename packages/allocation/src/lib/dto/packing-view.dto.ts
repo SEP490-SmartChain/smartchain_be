@@ -1,0 +1,75 @@
+import { ApiProperty } from '@nestjs/swagger';
+
+class ParcelQueueItemView {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty() status!: string;
+  @ApiProperty() version!: number;
+  @ApiProperty() sequenceNo!: number;
+}
+export class PackingQueueView {
+  @ApiProperty({ type: [ParcelQueueItemView] }) items!: ParcelQueueItemView[];
+  @ApiProperty({ type: String, nullable: true }) nextCursor!: string | null;
+}
+class PackedItemView {
+  @ApiProperty() id!: string;
+  @ApiProperty() qty!: number;
+  @ApiProperty() pickedQty!: number;
+  @ApiProperty({ type: String, nullable: true }) sku!: string | null;
+  @ApiProperty({ type: String, nullable: true }) name!: string | null;
+}
+class PackedMeasurementView {
+  @ApiProperty() id!: string;
+  @ApiProperty() actualWeightG!: number;
+  @ApiProperty() actualLengthCm!: string;
+  @ApiProperty() actualWidthCm!: string;
+  @ApiProperty() actualHeightCm!: string;
+}
+class ParcelWaybillView {
+  @ApiProperty() id!: string;
+  @ApiProperty({ type: String, nullable: true }) trackingNumber!: string | null;
+  @ApiProperty() bookingState!: string;
+  @ApiProperty({ type: String, nullable: true }) carrierAccountId!:
+    | string
+    | null;
+}
+export class PackingDetailView extends ParcelQueueItemView {
+  @ApiProperty() orderCode!: string;
+  @ApiProperty() recipientName!: string;
+  @ApiProperty() recipientPhone!: string;
+  @ApiProperty() recipientAddress!: string;
+  @ApiProperty({ type: [PackedItemView] }) items!: PackedItemView[];
+  @ApiProperty({ type: [PackedMeasurementView] })
+  packing!: PackedMeasurementView[];
+  @ApiProperty({ type: [ParcelWaybillView] }) shipments!: ParcelWaybillView[];
+}
+class ManifestWaybillView {
+  @ApiProperty() id!: string;
+  @ApiProperty({ type: String, nullable: true }) trackingNumber!: string | null;
+}
+class HandoverWaybillView extends ManifestWaybillView {
+  @ApiProperty({ type: String, nullable: true }) carrierAccountId!:
+    | string
+    | null;
+  @ApiProperty() fulfillmentOrderId!: string;
+}
+class ManifestView {
+  @ApiProperty() id!: string;
+  @ApiProperty() manifestCode!: string;
+  @ApiProperty() status!: string;
+  @ApiProperty() parcelCount!: number;
+  @ApiProperty() carrierAccountId!: string;
+  @ApiProperty({ type: String, nullable: true }) carrierAckRef!: string | null;
+  @ApiProperty({ type: [ManifestWaybillView] })
+  shipments!: ManifestWaybillView[];
+}
+export class HandoverOptionsView {
+  @ApiProperty({ type: [HandoverWaybillView] })
+  shipments!: HandoverWaybillView[];
+  @ApiProperty({ type: [ManifestView] }) manifests!: ManifestView[];
+  @ApiProperty({ type: String, nullable: true }) nextShipmentCursor!:
+    | string
+    | null;
+  @ApiProperty({ type: String, nullable: true }) nextManifestCursor!:
+    | string
+    | null;
+}

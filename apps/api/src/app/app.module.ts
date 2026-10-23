@@ -1,5 +1,6 @@
 import { PlatformStaffController } from './iam/platform-staff.controller';
 import { PickingController } from './orders/picking.controller';
+import { PackingController } from './orders/packing.controller';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_INTERCEPTOR, APP_GUARD } from '@nestjs/core';
@@ -127,6 +128,7 @@ import { createLoggerParams } from './config/logger.config';
     PlatformModule,
   ],
   controllers: [
+    PackingController,
     PickingController,
     ReportsController,
     ReceiptPackagingAiController,

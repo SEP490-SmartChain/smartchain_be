@@ -67,6 +67,20 @@ const DATABASE_ACTION_GRANTS: Readonly<
   'payout_review.create': { roles: ['SELLER_OWNER'] },
   // UC-66/67: Owner intake; seller screen read is scoped and field-projected.
   'orders.create': { roles: ['SELLER_OWNER'] },
+  'packing.read': {
+    roles: ['WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'],
+    requiresWarehouse: true,
+  },
+  'packing.create': { roles: ['WAREHOUSE_STAFF'], requiresWarehouse: true },
+  'handover.read': {
+    roles: ['WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'],
+    requiresWarehouse: true,
+  },
+  'handover.create': {
+    roles: ['WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'],
+    requiresWarehouse: true,
+  },
+  'handover.update': { roles: ['WAREHOUSE_STAFF'], requiresWarehouse: true },
   'withdrawal.create': { roles: ['SELLER_OWNER'] },
   'withdrawal.update': { roles: ['SELLER_OWNER'] },
   'orders.read': { roles: ['SELLER_OWNER', 'SELLER_STAFF'] },

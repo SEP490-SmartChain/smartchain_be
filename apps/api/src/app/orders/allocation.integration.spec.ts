@@ -8,12 +8,17 @@ import {
   AllocationModule,
   AllocationService,
   PickingService,
+  PackingService,
   PickWaveRequestService,
   AllocationRelay,
   AllocationProcessor,
   PickWaveProcessor,
 } from '@orca/allocation';
-import { PrismaService, type OrcaPlatformRlsContext } from '@orca/db';
+import {
+  PrismaService,
+  type OrcaPlatformRlsContext,
+  type OrcaDatabaseContext,
+} from '@orca/db';
 import { RulesModule } from '@orca/rules';
 import { RatingModule } from '@orca/rating';
 import { BillingFacade } from '@orca/billing';
@@ -449,8 +454,8 @@ const admin = '00000300-0000-0000-0000-000000000001',
       }
       const context = (
         actor: string,
-        action: OrcaPlatformRlsContext['action'],
-      ): OrcaPlatformRlsContext => ({
+        action: OrcaDatabaseContext['action'],
+      ): Extract<OrcaDatabaseContext, { actorScope: 'PLATFORM' }> => ({
         actorScope: 'PLATFORM',
         platformUserId: actor,
         warehouseId: warehouse.id,
@@ -458,6 +463,300 @@ const admin = '00000300-0000-0000-0000-000000000001',
       });
       return { warehouse, product, zone, bin, lot, stock, order, context };
     }
+    async function pickedFixture() {
+      const f = await fixture(4),
+        order = await f.order(2);
+      await allocation.allocate(tenantId, order.id);
+      const wave = await picking.createWave(
+        {
+          clientScanId: randomUUID(),
+          assigneeId: staff,
+          cutoffAt: (await databaseNow()).toISOString(),
+        },
+        f.context(manager, 'execution.create'),
+      );
+      if (
+        !wave ||
+        typeof wave !== 'object' ||
+        Array.isArray(wave) ||
+        typeof wave['waveId'] !== 'string'
+      )
+        throw new Error('Wave missing');
+      const detail = await picking.lines(
+        wave['waveId'],
+        f.context(staff, 'execution.read'),
+      );
+      for (const line of detail.lines)
+        await picking.confirm(
+          line.id,
+          {
+            clientScanId: randomUUID(),
+            expectedVersion: line.version,
+            binScan: line.binCode,
+            skuScan: line.sku,
+            lotScan: line.lotCode,
+            qty: line.remainingQty,
+          },
+          f.context(staff, 'inventory.update'),
+        );
+      const parcel = await owner.fulfillmentOrder.findFirstOrThrow({
+        where: { parentOrderId: order.id },
+      });
+      return { ...f, order, parcel };
+    }
+    async function bookedFixture() {
+      const f = await pickedFixture();
+      const packing = appModule.get(PackingService);
+      const detail = await packing.detail(
+        f.context(staff, 'packing.read'),
+        f.parcel.id,
+      );
+      const packed = (await packing.pack(
+        f.context(staff, 'packing.create'),
+        f.parcel.id,
+        {
+          operationId: randomUUID(),
+          expectedVersion: f.parcel.version,
+          actualWeightG: 100,
+          actualLengthCm: '10',
+          actualWidthCm: '8',
+          actualHeightCm: '5',
+          contents: detail.items.map((i) => ({ itemId: i.id, qty: i.qty })),
+          materials: [],
+        },
+      )) as { id: string };
+      const carrier = await owner.carrier.create({
+        data: { code: randomUUID(), name: 'Synthetic carrier' },
+      });
+      const service = await owner.carrierService.create({
+        data: {
+          carrierId: carrier.id,
+          code: 'ROAD',
+          name: 'Synthetic road',
+          transportMode: 'ROAD',
+          volumetricDivisor: 6000,
+        },
+      });
+      const account = await owner.carrierAccount.create({
+        data: {
+          warehouseId: f.warehouse.id,
+          carrierId: carrier.id,
+          environment: 'SANDBOX',
+          authType: 'API_TOKEN',
+          encryptedCredentials: { synthetic: true },
+          maskedPreview: 'synthetic',
+          pickupMapping: {},
+          status: 'CONNECTED',
+          keyVersion: 'synthetic',
+        },
+      });
+      await owner.standardShipmentStatus.upsert({
+        where: { code: 'CREATED' },
+        create: { code: 'CREATED', name: 'Created' },
+        update: {},
+      });
+      const shipment = await owner.shipment.create({
+        data: {
+          tenantId,
+          warehouseId: f.warehouse.id,
+          fulfillmentOrderId: f.parcel.id,
+          packingRecordId: packed.id,
+          carrierId: carrier.id,
+          serviceId: service.id,
+          carrierAccountId: account.id,
+          trackingNumber: randomUUID(),
+          chargeableWeightG: 100,
+          shippingFee: '10000',
+          status: 'CREATED',
+          bookingState: 'CONFIRMED',
+          bookingRef: randomUUID(),
+          codAmountVnd: '200000',
+          ratingSnapshot: { synthetic: true },
+          dispatchSnapshot: {
+            version: 1,
+            packingVersion: 1,
+            contractId: randomUUID(),
+            freightTariffId: randomUUID(),
+            freightLineId: randomUUID(),
+            sellerFeeVnd: '10000',
+            codVnd: '200000',
+            declaredValueVnd: '200000',
+            environment: 'SANDBOX',
+            ruleId: null,
+            ruleVersion: null,
+            candidates: [
+              {
+                accountId: account.id,
+                carrierId: carrier.id,
+                carrierCode: 'GHN',
+                serviceId: service.id,
+                serviceCode: 'ROAD',
+                purchaseVnd: '10000',
+                rateCardId: randomUUID(),
+                rateCardVersion: 1,
+                chargeableWeightG: 100,
+              },
+            ],
+          },
+        },
+      });
+      await owner.fulfillmentOrder.update({
+        where: { id: f.parcel.id },
+        data: { status: 'LABEL_CREATED' },
+      });
+      return { ...f, shipment, account, packing };
+    }
+    it('Sprint6 signs immutable handover with live Staff authority and rejects subsequent whole-order cancellation', async () => {
+      const f = await bookedFixture();
+      const command = {
+        operationId: randomUUID(),
+        shipmentIds: [f.shipment.id],
+      };
+      const manifest = (await f.packing.manifest(
+        f.context(manager, 'handover.create'),
+        command,
+      )) as { id: string };
+      expect(
+        await f.packing.manifest(
+          f.context(manager, 'handover.create'),
+          command,
+        ),
+      ).toEqual(manifest);
+      const input = {
+        operationId: randomUUID(),
+        carrierSignerName: 'Synthetic driver',
+        carrierAckRef: 'SYNTHETIC-ACK',
+      };
+      await expect(
+        f.packing.sign(
+          f.context(manager, 'handover.update'),
+          manifest.id,
+          input,
+        ),
+      ).rejects.toMatchObject({ code: 'PACK.FORBIDDEN' });
+      expect(
+        await f.packing.sign(
+          f.context(staff, 'handover.update'),
+          manifest.id,
+          input,
+        ),
+      ).toMatchObject({ status: 'SIGNED' });
+      expect(
+        await f.packing.sign(
+          f.context(staff, 'handover.update'),
+          manifest.id,
+          input,
+        ),
+      ).toMatchObject({ status: 'SIGNED' });
+      const evidence = await owner.outboxEvent.findFirstOrThrow({
+        where: { aggregateId: f.parcel.id, type: 'parcel.handed_over' },
+      });
+      expect(evidence.payload).toMatchObject({
+        carrierSignerName: input.carrierSignerName,
+        carrierAckRef: input.carrierAckRef,
+        actorId: staff,
+      });
+      await expect(
+        owner.manifestShipment.deleteMany({
+          where: { manifestId: manifest.id },
+        }),
+      ).rejects.toThrow();
+    });
+    it('Sprint6 verifies packed contents, measurements, live role, replay and operational field privacy', async () => {
+      const f = await pickedFixture(),
+        packing = appModule.get(PackingService);
+      const detail = await packing.detail(
+        f.context(staff, 'packing.read'),
+        f.parcel.id,
+      );
+      expect(detail.items[0]).toMatchObject({
+        qty: 2,
+        pickedQty: 2,
+        sku: f.product.sku,
+      });
+      expect(detail).not.toHaveProperty('codAmount');
+      expect(JSON.stringify(detail)).not.toContain('unitPrice');
+      const input = {
+        operationId: randomUUID(),
+        expectedVersion: f.parcel.version,
+        actualWeightG: 100,
+        actualLengthCm: '10',
+        actualWidthCm: '8',
+        actualHeightCm: '5',
+        contents: detail.items.map((i) => ({ itemId: i.id, qty: i.qty })),
+        materials: [{ materialCode: 'BOX', qty: '1', unit: 'UNIT' }],
+      };
+      await expect(
+        packing.pack(f.context(manager, 'packing.create'), f.parcel.id, input),
+      ).rejects.toMatchObject({ code: 'PACK.FORBIDDEN' });
+      await expect(
+        packing.pack(f.context(staff, 'packing.create'), f.parcel.id, {
+          ...input,
+          contents: input.contents.map((i) => ({ ...i, qty: 1 })),
+        }),
+      ).rejects.toMatchObject({ code: 'PACK.CONTENTS_MISMATCH' });
+      expect(
+        await owner.packingRecord.count({
+          where: { fulfillmentOrderId: f.parcel.id },
+        }),
+      ).toBe(0);
+      const first = await packing.pack(
+        f.context(staff, 'packing.create'),
+        f.parcel.id,
+        input,
+      );
+      expect(first).toMatchObject({ status: 'PACKED' });
+      expect(
+        await packing.pack(
+          f.context(staff, 'packing.create'),
+          f.parcel.id,
+          input,
+        ),
+      ).toEqual(first);
+      await expect(
+        packing.pack(f.context(staff, 'packing.create'), f.parcel.id, {
+          ...input,
+          actualWeightG: 101,
+        }),
+      ).rejects.toMatchObject({ code: 'PACK.IDEMPOTENCY_CONFLICT' });
+      expect(
+        await owner.outboxEvent.count({
+          where: {
+            type: 'package.packed',
+            tenantId,
+            aggregateId: (first as { id: string }).id,
+          },
+        }),
+      ).toBe(1);
+      await worker.withSystemJobContext(
+        'allocation_relay',
+        'outbox.read',
+        (tx) => tx.$executeRaw`SELECT public.orca_pack_billing_relay()`,
+      );
+      await worker.withSystemJobContext(
+        'allocation_relay',
+        'outbox.read',
+        (tx) => tx.$executeRaw`SELECT public.orca_pack_billing_relay()`,
+      );
+      const material = await owner.packingMaterialUsage.findFirstOrThrow({
+        where: { packingRecordId: (first as { id: string }).id },
+      });
+      expect(
+        await owner.outboxEvent.count({
+          where: {
+            type: 'billing.service_requested',
+            aggregateId: material.id,
+          },
+        }),
+      ).toBe(1);
+      await owner.platformUserWarehouse.updateMany({
+        where: { platformUserId: staff, warehouseId: f.warehouse.id },
+        data: { revokedAt: await databaseNow() },
+      });
+      await expect(
+        packing.pack(f.context(staff, 'packing.create'), f.parcel.id, input),
+      ).rejects.toMatchObject({ code: 'PACK.FORBIDDEN' });
+    });
     it.each(['STANDARD', 'CUSTOM'] as const)(
       'requires the correct acceptance path for an ACCEPTED %s contract',
       async (contractKind) => {

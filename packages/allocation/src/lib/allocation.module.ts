@@ -10,6 +10,7 @@ import { InventoryModule } from '@orca/inventory';
 
 import { AllocationService } from './services/allocation.service';
 import { PickingService } from './services/picking.service';
+import { PackingService } from './services/packing.service';
 import { PickWaveRequestService } from './services/pick-wave-request.service';
 
 /**
@@ -21,8 +22,8 @@ import { PickWaveRequestService } from './services/pick-wave-request.service';
 @Module({
   imports: [DbModule, ConfigModule, InventoryModule],
   controllers: [],
-  providers: [PickingService, PickWaveRequestService],
-  exports: [PickingService, PickWaveRequestService],
+  providers: [PickingService, PickWaveRequestService, PackingService],
+  exports: [PickingService, PickWaveRequestService, PackingService],
 })
 export class AllocationModule {
   static withEvidenceStorage(storageModule: Type<unknown>): DynamicModule {
