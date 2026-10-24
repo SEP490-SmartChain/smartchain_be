@@ -39,7 +39,10 @@ if (!process.argv.includes('--compiled')) {
   }
 } else {
   const require = createRequire(import.meta.url);
-  const { RuleEngine } = require('../../../dist/packages/rules/src/index.js');
+  // Keep this pure evaluator benchmark independent of the Nest composition root.
+  const {
+    RuleEngine,
+  } = require('../../../dist/packages/rules/src/lib/services/rule-engine.service.js');
   const engine = new RuleEngine();
   const samples = 5000;
   const facts = {
