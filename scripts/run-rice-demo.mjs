@@ -8,8 +8,14 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const keep = process.argv.slice(2).includes('--keep');
-if (process.argv.slice(2).some((arg) => arg !== '--keep'))
-  throw new Error('Usage: node scripts/run-rice-demo.mjs [--keep]');
+const rehearse = process.argv.slice(2).includes('--rehearse');
+if (
+  (keep && rehearse) ||
+  process.argv.slice(2).some((arg) => !['--keep', '--rehearse'].includes(arg))
+)
+  throw new Error(
+    'Usage: node scripts/run-rice-demo.mjs [--keep | --rehearse]',
+  );
 const database = 'orca_ss1099_test';
 const password = randomBytes(24).toString('hex');
 const docker = (args, input) =>
@@ -221,7 +227,7 @@ try {
         path.join(root, 'node_modules/nx/dist/bin/nx.js'),
         'run',
         'inventory:integration',
-        '--testPathPatterns=rice-demo.integration',
+        `--testPathPatterns=${rehearse ? 'rice-rehearsal' : 'rice-demo'}.integration`,
         '--skipNxCache',
       ],
       {
@@ -234,6 +240,8 @@ try {
           SS1099_CONTAINER: container,
           SS1099_OWNER_URL: url('postgres'),
           SS1099_APP_URL: url('app_user'),
+          SS1100_REHEARSE: rehearse ? '1' : '0',
+          NX_LOAD_DOT_ENV_FILES: 'false',
           DATABASE_URL: url('app_user'),
           DIRECT_DATABASE_URL: url('postgres'),
           WORKER_DATABASE_URL: url('orca_worker_app'),
