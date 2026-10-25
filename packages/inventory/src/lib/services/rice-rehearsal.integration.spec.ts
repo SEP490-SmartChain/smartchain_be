@@ -1,11 +1,14 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
+import { ConfigService } from '@nestjs/config';
 import { PrismaClient } from '@prisma/client';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
 
 import { InventoryClock } from '../adapters/inventory-clock';
 import { PrismaAsnRepository } from '../repositories/prisma-asn.repository';
 import { AsnService } from './asn.service';
+import { AllocationSuggestionService } from './allocation-suggestion.service';
+import { SalesVelocityService } from './sales-velocity.service';
 import { AsnArrivalService } from './asn-arrival.service';
 import { ReceiptCountService } from './receipt-count.service';
 import { ReceiptEvidenceService } from './receipt-evidence.service';
@@ -74,6 +77,135 @@ function target(name: string): string {
     await app?.$disconnect();
     await worker?.$disconnect();
     await owner?.$disconnect();
+  });
+
+  it('suggests HN 60 / DN 50 / HCM 90 from sales history without committing the Seller decision', async () => {
+    const regions = [
+      { code: 'SS1099-HN', region: 'NORTH', province: '01', soldPerParcel: 6 },
+      {
+        code: 'SS1100-DN',
+        region: 'CENTRAL',
+        province: '48',
+        soldPerParcel: 5,
+      },
+      { code: 'SS1100-HCM', region: 'SOUTH', province: '79', soldPerParcel: 9 },
+    ] as const;
+    for (const region of regions) {
+      if (region.code !== 'SS1099-HN') {
+        await owner.warehouse.create({
+          data: {
+            id: randomUUID(),
+            ownershipScope: 'PLATFORM',
+            code: region.code,
+            name: `SYNTHETIC — ${region.code}`,
+            address: 'Synthetic regional suggestion fixture',
+            provinceCode: region.province,
+            wardCode: '001',
+            latitude: 16,
+            longitude: 108,
+            dailyCapacity: 1000,
+            status: 'ACTIVE',
+            region: region.region,
+            operatingStartMinute: 0,
+            operatingEndMinute: 1440,
+          },
+        });
+      }
+      for (let day = 1; day <= 5; day++) {
+        // Historical read-model evidence only. Destination, not source, sets
+        // regional demand; all parcels deliberately use the original HN source.
+        const order = await owner.order.create({
+          data: {
+            id: randomUUID(),
+            tenantId: id(1),
+            externalOrderCode: randomUUID(),
+            sourceChannel: 'SS1100-SYNTHETIC',
+            kind: 'SALES',
+            recipientName: 'Synthetic recipient',
+            recipientPhone: '0000000000',
+            recipientAddress: 'Synthetic destination',
+            toProvinceCode: region.province,
+            toWardCode: '001',
+            declaredValue: 0,
+            codAmount: 0,
+            totalAmount: 0,
+            shippingFeePayer: 'SENDER',
+            customerShippingFee: 0,
+          },
+        });
+        const fulfillment = await owner.fulfillmentOrder.create({
+          data: {
+            id: randomUUID(),
+            tenantId: id(1),
+            parentOrderId: order.id,
+            warehouseId: id(20),
+            sequenceNo: 1,
+            codAmount: 0,
+            chargeableWeightG: region.soldPerParcel * 5000,
+            handedOverAt: new Date(clock.now().getTime() - day * 86400000),
+          },
+        });
+        await owner.fulfillmentOrderItem.create({
+          data: {
+            id: randomUUID(),
+            tenantId: id(1),
+            fulfillmentOrderId: fulfillment.id,
+            productId: id(50),
+            qty: region.soldPerParcel,
+          },
+        });
+      }
+    }
+    const input = {
+      tenantId: id(1),
+      productId: id(50),
+      totalQuantity: 200,
+      declaredExpiryOn: (
+        await owner.inboundLine.findUniqueOrThrow({ where: { id: id(61) } })
+      ).declaredExpiryOn,
+    };
+    const suggestions = new AllocationSuggestionService(
+      new SalesVelocityService(app, clock, new ConfigService({})),
+      app,
+      clock,
+    );
+    const result = await suggestions.getSuggestion(
+      input,
+      seller('inventory.read'),
+    );
+    expect(result).toMatchObject({
+      basis: 'HISTORICAL_VELOCITY_30D',
+      hasSufficientHistory: true,
+      totalQuantity: 200,
+      unallocatedQuantity: 0,
+      warnings: [],
+    });
+    expect(
+      result.allocations.map((row) => [row.warehouseCode, row.suggestedQty]),
+    ).toEqual([
+      ['SS1099-HN', 60],
+      ['SS1100-DN', 50],
+      ['SS1100-HCM', 90],
+    ]);
+    expect(
+      result.allocations.reduce((sum, row) => sum + row.suggestedQty, 0),
+    ).toBe(200);
+    expect(
+      await suggestions.getSuggestion(input, seller('inventory.read')),
+    ).toEqual(result);
+    expect(
+      await owner.inboundShipment.findUniqueOrThrow({ where: { id: id(60) } }),
+    ).toMatchObject({ status: 'DRAFT', version: 1, warehouseId: id(20) });
+    expect(
+      await owner.inboundLine.findUniqueOrThrow({ where: { id: id(61) } }),
+    ).toMatchObject({ declaredQty: 200, warehouseId: id(20) });
+    for (const count of await Promise.all([
+      owner.inventoryStock.count({ where: { tenantId: id(1) } }),
+      owner.inventoryReservation.count({ where: { tenantId: id(1) } }),
+      owner.inventoryTransaction.count({ where: { tenantId: id(1) } }),
+      owner.forecast.count({ where: { tenantId: id(1) } }),
+    ]))
+      expect(count).toBe(0);
   });
 
   it('conserves 200 bags through damaged-carton QC, approval and replay-safe physical putaway', async () => {
