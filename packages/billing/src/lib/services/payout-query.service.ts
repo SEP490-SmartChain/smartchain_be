@@ -1,4 +1,3 @@
-import { financialTextPdf } from '../domain/invoice-pdf';
 import { Injectable } from '@nestjs/common';
 import { Prisma, type PayoutStatement } from '@prisma/client';
 
@@ -7,6 +6,7 @@ import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
 import type { CursorPaginatedData } from '@orca/shared';
 
 import { commercialError } from '../domain/commercial.errors';
+import { payoutStatementPdf } from '../domain/payout-statement-pdf';
 import type {
   PayoutLineViewDto,
   PayoutQueryDto,
@@ -53,6 +53,7 @@ export class PayoutQueryService {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${'seller-finance:' + tenantId},0))`;
         const row = await tx.payoutStatement.findFirst({
           where: { id, tenantId },
+          include: { orcaTenant: { select: { name: true } } },
         });
         if (!row)
           throw commercialError(
@@ -76,6 +77,7 @@ export class PayoutQueryService {
             includedAmountVnd: true,
             lineStatus: true,
             carryForwardFromLineId: true,
+            orcaLedgerEntry: { select: { entryType: true } },
           },
         });
         if (lines.length > 10000)
@@ -84,31 +86,34 @@ export class PayoutQueryService {
             'This statement exceeds the reviewed export limit.',
             'BUSINESS_RULE',
           );
-        return [
-          'ORCA / PAYOUT STATEMENT',
-          `Statement: ${row.id}`,
-          `Revision: ${row.revision} / Review version: ${row.version}`,
-          `Period: ${row.periodStart.toISOString().slice(0, 10)} - ${row.periodEnd.toISOString().slice(0, 10)}`,
-          `Status at export: ${row.status}`,
-          `Review deadline: ${row.reviewDeadlineAt.toISOString()}`,
-          `Opening: ${row.openingBalanceVnd.toFixed(0)} VND`,
-          `Closing: ${row.closingBalanceVnd.toFixed(0)} VND`,
-          `Eligible: ${row.eligibleAmountVnd.toFixed(0)} VND`,
-          `Approved: ${row.approvedAmountVnd?.toFixed(0) ?? 'NOT APPROVED'} VND`,
-          'Approval is not proof of payment. Check recorded transfer in the authenticated portal.',
-          'Frozen line amounts below; current disputes and review actions remain in the portal.',
-          '',
-          ...lines.flatMap((line) => [
-            `Line: ${line.id}`,
-            `Ledger: ${line.ledgerEntryId}`,
-            `Amount: ${line.includedAmountVnd.toFixed(0)} VND / ${line.lineStatus}`,
-            `Carry-forward source: ${line.carryForwardFromLineId ?? ''}`,
-            '',
-          ]),
-        ];
+        return {
+          statement: {
+            id: row.id,
+            tenantId: row.tenantId,
+            sellerName: row.orcaTenant.name,
+            revision: row.revision,
+            version: row.version,
+            status: row.status,
+            periodStart: row.periodStart,
+            periodEnd: row.periodEnd,
+            reviewDeadlineAt: row.reviewDeadlineAt,
+            openingBalanceVnd: row.openingBalanceVnd.toFixed(0),
+            closingBalanceVnd: row.closingBalanceVnd.toFixed(0),
+            eligibleAmountVnd: row.eligibleAmountVnd.toFixed(0),
+            approvedAmountVnd: row.approvedAmountVnd?.toFixed(0) ?? null,
+          },
+          lines: lines.map((line) => ({
+            id: line.id,
+            ledgerEntryId: line.ledgerEntryId,
+            entryType: line.orcaLedgerEntry.entryType,
+            amountVnd: line.includedAmountVnd.toFixed(0),
+            lineStatus: line.lineStatus,
+            carryForwardFromLineId: line.carryForwardFromLineId,
+          })),
+        };
       },
     );
-    const bytes = financialTextPdf(content);
+    const bytes = await payoutStatementPdf(content.statement, content.lines);
     if (bytes.length > 4 * 1024 * 1024)
       throw commercialError(
         'PAYOUT_EXPORT_LIMIT',
