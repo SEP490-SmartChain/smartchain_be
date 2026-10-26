@@ -23,6 +23,9 @@ import { PutawayConfirmationService } from './putaway-confirmation.service';
 import type { ReceiptReviewInput } from '../domain/receipt-review';
 
 const enabled = process.env['SS1100_REHEARSE'] === '1';
+const site = process.env['SS1099_SITE'] ?? 'HN';
+if (!['HN', 'DN'].includes(site))
+  throw new Error('Unsupported rice fixture site.');
 const id = (n: number): string =>
   `10990000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 function target(name: string): string {
@@ -66,6 +69,13 @@ function target(name: string): string {
       SELECT shobj_description(oid, 'pg_database') AS marker
       FROM pg_database WHERE datname=current_database()`;
     expect(marker?.marker).toBe('orca:ss1099:disposable');
+    expect(
+      await owner.warehouse.findUniqueOrThrow({ where: { id: id(20) } }),
+    ).toMatchObject({
+      code: `SS1099-${site}`,
+      region: site === 'DN' ? 'CENTRAL' : 'NORTH',
+      provinceCode: site === 'DN' ? '48' : '01',
+    });
     for (const client of [app, worker]) {
       const [role] = await client.$queryRaw<
         { rolsuper: boolean; rolbypassrls: boolean }[]
@@ -83,15 +93,15 @@ function target(name: string): string {
     const regions = [
       { code: 'SS1099-HN', region: 'NORTH', province: '01', soldPerParcel: 6 },
       {
-        code: 'SS1100-DN',
+        code: 'SS1099-DN',
         region: 'CENTRAL',
         province: '48',
         soldPerParcel: 5,
       },
-      { code: 'SS1100-HCM', region: 'SOUTH', province: '79', soldPerParcel: 9 },
+      { code: 'SS1099-HCM', region: 'SOUTH', province: '79', soldPerParcel: 9 },
     ] as const;
     for (const region of regions) {
-      if (region.code !== 'SS1099-HN') {
+      if (region.code !== `SS1099-${site}`) {
         await owner.warehouse.create({
           data: {
             id: randomUUID(),
@@ -113,7 +123,7 @@ function target(name: string): string {
       }
       for (let day = 1; day <= 5; day++) {
         // Historical read-model evidence only. Destination, not source, sets
-        // regional demand; all parcels deliberately use the original HN source.
+        // regional demand; every parcel deliberately uses the receiving site.
         const order = await owner.order.create({
           data: {
             id: randomUUID(),
@@ -181,12 +191,10 @@ function target(name: string): string {
       warnings: [],
     });
     expect(
-      result.allocations.map((row) => [row.warehouseCode, row.suggestedQty]),
-    ).toEqual([
-      ['SS1099-HN', 60],
-      ['SS1100-DN', 50],
-      ['SS1100-HCM', 90],
-    ]);
+      Object.fromEntries(
+        result.allocations.map((row) => [row.warehouseCode, row.suggestedQty]),
+      ),
+    ).toEqual({ 'SS1099-HN': 60, 'SS1099-DN': 50, 'SS1099-HCM': 90 });
     expect(
       result.allocations.reduce((sum, row) => sum + row.suggestedQty, 0),
     ).toBe(200);
@@ -211,6 +219,7 @@ function target(name: string): string {
   it('conserves 200 bags through damaged-carton QC, approval and replay-safe physical putaway', async () => {
     const asns = new AsnService(new PrismaAsnRepository(app));
     const submitted = await asns.submit(id(60), 1, seller('asn.update'));
+    expect(submitted.warehouseId).toBe(id(20));
     expect(submitted.cartonLabelRefs).toHaveLength(20);
     await new AsnArrivalService(app, clock).checkIn(
       id(60),
@@ -443,6 +452,7 @@ function target(name: string): string {
       await owner.putawayTask.count({ where: { receivingRecordId: recordId } }),
     ).toBe(1);
     const final = await positions();
+    expect(final.every((row) => row.warehouseId === id(20))).toBe(true);
     expect(final.reduce((sum, row) => sum + row.onHandQty, 0)).toBe(200);
     expect(
       final

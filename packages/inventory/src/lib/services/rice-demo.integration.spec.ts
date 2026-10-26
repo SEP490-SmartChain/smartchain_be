@@ -17,6 +17,9 @@ import { AsnService } from './asn.service';
 const enabled = Boolean(
   process.env['SS1099_OWNER_URL'] && process.env['SS1099_APP_URL'],
 );
+const site = process.env['SS1099_SITE'] ?? 'HN';
+if (!['HN', 'DN'].includes(site))
+  throw new Error('Unsupported rice fixture site.');
 const id = (n: number): string =>
   `10990000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 function fixtureUrl(name: string): string {
@@ -89,6 +92,13 @@ function fixtureUrl(name: string): string {
             rejectedQty: 0,
           },
         ],
+      });
+      expect(
+        await owner.warehouse.findUniqueOrThrow({ where: { id: id(20) } }),
+      ).toMatchObject({
+        code: `SS1099-${site}`,
+        region: site === 'DN' ? 'CENTRAL' : 'NORTH',
+        provinceCode: site === 'DN' ? '48' : '01',
       });
       const product = await owner.product.findUniqueOrThrow({
         where: { id: id(50) },
@@ -235,7 +245,10 @@ function fixtureUrl(name: string): string {
           '-v',
           'ON_ERROR_STOP=1',
         ],
-        { input: seed, stdio: ['pipe', 'pipe', 'pipe'] },
+        {
+          input: `SET orca.ss1099_site='${site}';\n${seed}`,
+          stdio: ['pipe', 'pipe', 'pipe'],
+        },
       );
       const current = await service.get(id(60), seller('asn.read'));
       expect(current).toMatchObject({
