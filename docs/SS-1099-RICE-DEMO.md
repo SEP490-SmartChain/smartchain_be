@@ -33,6 +33,8 @@ From the BE root with Node and Docker available:
 
 ```sh
 node scripts/run-rice-demo.mjs
+# Da Nang on a new disposable database:
+node scripts/run-rice-demo.mjs --site=DN
 ```
 
 The runner creates a new memory-limited PostgreSQL 16 container on an ephemeral
@@ -47,12 +49,18 @@ the draft. It writes a mode-0600 local connection manifest under `.nx/` and prin
 its path. Use its restricted application/worker connections for the API/worker;
 never use the owner connection as runtime. Remove only the printed disposable
 container after the rehearsal. No existing container or project DB is reset.
+Add `--site=DN` to retain a Da Nang draft. `HN` is the default; other values,
+duplicate site arguments and `--keep --rehearse` are rejected. A retained fixture
+cannot be moved to another site by reseeding. If manually applying the SQL to a
+DN fixture, set `orca.ss1099_site='DN'` in the same psql session first. The
+site/code/region/province assertions must use the same setting.
 
 ## Sample to present
 
 - Seller `ss1099-rice-demo`; Owner `rice-owner@ss1099.example.test`;
   Seller Staff `rice-seller-staff@ss1099.example.test`.
-- Warehouse `SS1099-HN`; Manager `rice-manager@ss1099.example.test`;
+- Warehouse `SS1099-HN` (default) or `SS1099-DN` (`--site=DN`);
+  Manager `rice-manager@ss1099.example.test`;
   Warehouse Staff `rice-whstaff@ss1099.example.test`.
 - Local-only account password: `Demo@123456`.
 - SKU/barcode `SS1099-RICE-5KG`; ASN `SS1099-RICE-200` (DRAFT).

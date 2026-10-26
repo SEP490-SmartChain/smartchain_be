@@ -1,8 +1,15 @@
 -- Post-seed assertions. The runner owns the new database; no application bypass.
 DO $$
 DECLARE seller uuid:='10990000-0000-4000-8000-000000000001';
+  site text:=coalesce(nullif(current_setting('orca.ss1099_site',true),''),'HN');
 BEGIN
   IF current_database()<>'orca_ss1099_test' THEN RAISE EXCEPTION 'Wrong test database'; END IF;
+  IF NOT EXISTS(SELECT 1 FROM warehouses WHERE id='10990000-0000-4000-8000-000000000020'
+    AND code='SS1099-'||site
+    AND region=CASE WHEN site='DN' THEN 'CENTRAL' ELSE 'NORTH' END
+    AND province_code=CASE WHEN site='DN' THEN '48' ELSE '01' END) THEN
+    RAISE EXCEPTION 'Rice receiving site incorrect';
+  END IF;
   IF (SELECT count(*) FROM tenants WHERE slug='ss1099-rice-demo' AND service_status='ACTIVE')<>1
     OR (SELECT count(*) FROM users WHERE tenant_id=seller AND status='ACTIVE')<>2
     OR (SELECT count(*) FROM platform_users WHERE email LIKE '%@ss1099.example.test' AND status='ACTIVE')<>3

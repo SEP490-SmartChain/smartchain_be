@@ -7,14 +7,19 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const keep = process.argv.slice(2).includes('--keep');
-const rehearse = process.argv.slice(2).includes('--rehearse');
+const args = process.argv.slice(2);
+const keep = args.includes('--keep');
+const rehearse = args.includes('--rehearse');
+const siteArgs = args.filter((arg) => arg.startsWith('--site='));
+const site = siteArgs[0]?.slice('--site='.length) ?? 'HN';
 if (
   (keep && rehearse) ||
-  process.argv.slice(2).some((arg) => !['--keep', '--rehearse'].includes(arg))
+  siteArgs.length > 1 ||
+  !['HN', 'DN'].includes(site) ||
+  args.some((arg) => !['--keep', '--rehearse', `--site=${site}`].includes(arg))
 )
   throw new Error(
-    'Usage: node scripts/run-rice-demo.mjs [--keep | --rehearse]',
+    'Usage: node scripts/run-rice-demo.mjs [--keep | --rehearse] [--site=HN|DN]',
   );
 const database = 'orca_ss1099_test';
 const password = randomBytes(24).toString('hex');
@@ -117,10 +122,13 @@ try {
   );
   sql(`ALTER ROLE app_user LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS;
     ALTER ROLE orca_worker_app LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS;`);
-  const seed = readFileSync(
+  const seedSource = readFileSync(
     path.join(root, 'scripts/sql/16-screen1-rice-demo.sql'),
     'utf8',
   );
+  // site is allowlisted before Docker starts; it is not an arbitrary SQL input.
+  const siteSetting = `SET orca.ss1099_site='${site}';\n`;
+  const seed = siteSetting + seedSource;
   let refused = false;
   try {
     sql(seed);
@@ -178,11 +186,23 @@ try {
   sql(`COMMENT ON DATABASE ${database} IS 'orca:ss1099:disposable';`);
   sql(seed);
   sql(seed);
+  let siteConflictRefused = false;
+  try {
+    sql(
+      `SET orca.ss1099_site='${site === 'HN' ? 'DN' : 'HN'}';\n${seedSource}`,
+    );
+  } catch {
+    siteConflictRefused = true;
+  }
+  if (!siteConflictRefused)
+    throw new Error('SS1099.SITE_CONFLICT_NOT_REJECTED');
+  console.log('PASS: reseeding cannot move the fixture to another site.');
   sql(
-    readFileSync(
-      path.join(root, 'packages/db/prisma/tests/ss1099-rice.sql'),
-      'utf8',
-    ),
+    siteSetting +
+      readFileSync(
+        path.join(root, 'packages/db/prisma/tests/ss1099-rice.sql'),
+        'utf8',
+      ),
   );
   console.log(
     'PASS: 200-bag fixture seeded and repeated with constraints enabled.',
@@ -206,6 +226,8 @@ try {
         {
           container,
           database,
+          site,
+          warehouseCode: `SS1099-${site}`,
           ownerUrl: url('postgres'),
           applicationUrl: url('app_user'),
           workerUrl: url('orca_worker_app'),
@@ -238,6 +260,7 @@ try {
           ...process.env,
           ORCA_DISPOSABLE_DB: '1',
           SS1099_CONTAINER: container,
+          SS1099_SITE: site,
           SS1099_OWNER_URL: url('postgres'),
           SS1099_APP_URL: url('app_user'),
           SS1100_REHEARSE: rehearse ? '1' : '0',

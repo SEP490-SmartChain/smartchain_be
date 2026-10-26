@@ -34,6 +34,15 @@ restricted application and worker roles.
 node scripts/run-rice-demo.mjs --rehearse
 ```
 
+The Da Nang acceptance scenario uses `--site=DN` on a newly created database:
+the assigned warehouse, ASN, receipt, bins and physical movements must belong
+to the Da Nang fixture. The regional formula must still return HN 60 / DN 50 /
+HCM 90, independently of the receiving site. The Seller's 200-bag declaration is
+its explicit final choice; the suggestion must not silently replace it with 50.
+Default `HN` behavior remains available. Invalid or conflicting site selections
+must be refused before fixture writes; reseeding cannot move a progressed ASN
+to another city.
+
 The runner creates and disposes its own database. `--keep` retains a fresh draft
 for manual UI work and cannot be combined with `--rehearse`. Existing database
 URLs and project `.env` files are not used to select the test database.
@@ -48,12 +57,12 @@ marked as test material, never physical shipment evidence.
 ORCA_SRS_v1.2 section 14.5 also specifies optional AI reading packaging and actual
 delivery through n8n. The regional scenario verifies the real read model and
 historical formula; the historical parcel rows are synthetic fixture inputs,
-not proof of outbound fulfillment. The physical scenario still receives all
-200 bags at the original HN fixture warehouse. It does not implement the full
-three-warehouse Seller decision or the section's DN receiving narrative.
-External notification delivery, live AI, the complete browser journey and
-cross-owner review remain separate acceptance. Do not close SS-1098, SS-1100 or
-final UAT solely because these integration tests pass.
+not proof of outbound fulfillment. The physical scenario can now receive all
+200 bags at HN or DN, selected when creating the fixture. It does not submit
+three physical ASNs automatically; the Seller still owns the final choice.
+External mailbox delivery, live AI, browser file-picker verification and
+cross-owner review remain separate acceptance. Do not close final UAT solely
+because these local tests pass.
 
 ## Verification recorded on 2026-10-25
 
@@ -65,3 +74,40 @@ reservation, forecast or inventory movement was created. The subsequent
 approval/QC/putaway scenario still conserved 190 SELLABLE + 10 QUARANTINE bags.
 The unmarked and wrong-database seed guards also passed. No project database or
 runtime business logic was changed.
+
+## Verification recorded on 2026-10-26
+
+- DN fixture: all three restricted-role fixture/RLS/reseed tests passed.
+  DN and default HN connected rehearsals each passed both scenarios. The SQL
+  rejects changing an existing fixture's site before writing any fixture data.
+- A fresh DN database was exercised through FE develop `1c3bd90` and the real
+  API on the SS-1100 branch. Owner viewed the actual 60/50/90 suggestion, kept
+  its explicit 200-bag DN declaration and submitted it. Staff checked in,
+  counted 200, entered packaging lot/manufacture/expiry dates, recorded 190
+  accepted + 10 damaged/quarantined and submitted the discrepancy. Manager
+  approved and confirmed 20 physical cartons.
+- Synthetic session/lot images passed real MinIO presign, PUT and SHA-256
+  confirmation through the local HTTP API. Browser selection of a local file
+  was not exercised because extension file access is unavailable; this is not
+  a claim that the file-picker path passed.
+- Staff recognized 190 RECEIVING + 10 QUARANTINE, the restricted planning
+  service created one task, a wrong destination scan was denied, and correct
+  source/destination/SKU/lot scans moved 190 to SELLABLE in DN. Ten remained in
+  QUARANTINE. No stock was injected to prepare this journey.
+- `asn-notification.public-api.spec.mjs` passed on the actual n8n 2.38.7
+  runtime using the real API and database notice, not the fake API used by the
+  isolated runtime regression suite. SMTP accepted exactly one message at a
+  local sink; the notice became DELIVERED. Re-executing the poll sent no second
+  email, left its payload unchanged and did not change inventory. This proves
+  local SMTP acknowledgement, not arrival in an external mailbox.
+- `npm run check:local` passed without Nx cache: formatting, lint/build/runtime
+  checks for 20 projects and tests for 19 projects. DB-dependent suites in that
+  generic gate were skipped because no DB URL was supplied; the DN 3-test and
+  HN/DN 2-test PostgreSQL runs above were executed separately. Four workflow
+  regression tests passed. The opt-in edge guard also refused absent tokens
+  and database credentials before HTTP access. No FE source change was needed;
+  browser console recorded no errors during the demonstrated journey.
+
+The public-API edge test is explicitly opt-in and skipped by ordinary Node test
+discovery. See the n8n README for its isolated launch conditions. It must never
+be pointed at a project or production database/API.

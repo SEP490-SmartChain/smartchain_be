@@ -9,6 +9,7 @@ DECLARE
   product uuid := '10990000-0000-4000-8000-000000000050';
   asn uuid := '10990000-0000-4000-8000-000000000060';
   fixture_date date;
+  fixture_site text := coalesce(nullif(current_setting('orca.ss1099_site',true),''),'HN');
   local_password_hash text := '$argon2id$v=19$m=65536,p=4,t=3$tbxUp3fct6znYwqbZ4+4Yw$WsflekkVKKAuZgt3pzWy77ZQqOsVoC3gwE3YNSnh/9Q';
 BEGIN
   IF current_database() <> 'orca_ss1099_test'
@@ -17,6 +18,10 @@ BEGIN
     RAISE EXCEPTION 'SS1099.UNSAFE_DATABASE';
   END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('ss1099-rice-demo',0));
+  IF fixture_site NOT IN ('HN','DN') THEN RAISE EXCEPTION 'SS1099.INVALID_SITE'; END IF;
+  IF EXISTS(SELECT 1 FROM warehouses WHERE id=warehouse AND code<>'SS1099-'||fixture_site) THEN
+    RAISE EXCEPTION 'SS1099.SITE_CONFLICT';
+  END IF;
 
   INSERT INTO tenants(id,name,slug,status,updated_at)
     VALUES(seller,'SYNTHETIC — Rice Screen 1','ss1099-rice-demo','ACTIVE',now())
@@ -82,8 +87,13 @@ BEGIN
 
   INSERT INTO warehouses(id,tenant_id,ownership_scope,code,name,address,province_code,ward_code,
     latitude,longitude,daily_capacity,region,time_zone,operating_start_minute,operating_end_minute,cutoff_minute,updated_at)
-    VALUES(warehouse,NULL,'PLATFORM','SS1099-HN','SYNTHETIC — Rice demo warehouse',
-      'Synthetic Hanoi warehouse','01','00004',21.0285,105.8542,1000,'NORTH','Asia/Ho_Chi_Minh',0,1440,1439,now())
+    VALUES(warehouse,NULL,'PLATFORM','SS1099-'||fixture_site,'SYNTHETIC — Rice demo '||fixture_site,
+      CASE WHEN fixture_site='DN' THEN 'Synthetic Da Nang warehouse' ELSE 'Synthetic Hanoi warehouse' END,
+      CASE WHEN fixture_site='DN' THEN '48' ELSE '01' END,
+      CASE WHEN fixture_site='DN' THEN '20194' ELSE '00004' END,
+      CASE WHEN fixture_site='DN' THEN 16.0544 ELSE 21.0285 END,
+      CASE WHEN fixture_site='DN' THEN 108.2022 ELSE 105.8542 END,
+      1000,CASE WHEN fixture_site='DN' THEN 'CENTRAL' ELSE 'NORTH' END,'Asia/Ho_Chi_Minh',0,1440,1439,now())
     ON CONFLICT(id) DO NOTHING;
   INSERT INTO platform_user_warehouses(id,platform_user_id,warehouse_id,assigned_at,updated_at)
     SELECT ('10990000-0000-4000-8000-'||lpad((200+n)::text,12,'0'))::uuid,
