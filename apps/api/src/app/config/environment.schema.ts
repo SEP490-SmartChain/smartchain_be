@@ -28,6 +28,9 @@ export const environmentSchema = Joi.object({
   LOG_LEVEL: Joi.string()
     .valid('fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent')
     .default('info'),
+  SELLER_PORTAL_URL: Joi.string()
+    .uri({ scheme: ['https', 'http'] })
+    .optional(),
   SWAGGER_ENABLED: Joi.boolean().truthy('true').falsy('false').default(true),
   DATABASE_URL: requiredInProduction,
   DIRECT_DATABASE_URL: requiredInProduction,

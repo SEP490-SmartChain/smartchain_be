@@ -139,3 +139,10 @@ so use it only when that demo activation is intended for the account.
 
 Coverage: `mock-onboarding-payment.service.spec.ts`, commercial HTTP tests, and
 `packages/db/prisma/tests/demo-onboarding-payment.sql` in the disposable PostgreSQL harness.
+
+## SS-1035 seller notifications
+
+Owner-scoped delivery intents and WF-11/WF-13 use the existing fanout and scoped
+public APIs. Business eligibility remains in Billing/Orders; no notification
+posts money or changes orders/stock. Contract, release order, recovery and tests:
+[SS-1035](../../docs/SS-1035-SELLER-NOTIFICATIONS.md).

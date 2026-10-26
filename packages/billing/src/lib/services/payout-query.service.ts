@@ -1,3 +1,4 @@
+import { financialTextPdf } from '../domain/invoice-pdf';
 import { Injectable } from '@nestjs/common';
 import { Prisma, type PayoutStatement } from '@prisma/client';
 
@@ -39,6 +40,83 @@ function view(row: PayoutStatement): PayoutStatementViewDto {
 @Injectable()
 export class PayoutQueryService {
   constructor(private readonly db: PrismaService) {}
+
+  async pdf(
+    actor: AuthPrincipal,
+    id: string,
+    target?: string,
+  ): Promise<Buffer> {
+    const tenantId = ledgerSeller(actor, target);
+    const content = await this.db.withOrcaActor(
+      orcaDatabaseContext(actor, 'finance.read', { tenantId }),
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${'seller-finance:' + tenantId},0))`;
+        const row = await tx.payoutStatement.findFirst({
+          where: { id, tenantId },
+        });
+        if (!row)
+          throw commercialError(
+            'PAYOUT_NOT_FOUND',
+            'The statement is unavailable in this seller scope.',
+            'NOT_FOUND',
+          );
+        if (!row.cutoffAt || row.status === 'DRAFT')
+          throw commercialError(
+            'PAYOUT_PDF_NOT_SENT',
+            'Only a sent current-baseline statement can be exported.',
+            'BUSINESS_RULE',
+          );
+        const lines = await tx.payoutLine.findMany({
+          where: { tenantId, statementId: id },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          take: 10001,
+          select: {
+            id: true,
+            ledgerEntryId: true,
+            includedAmountVnd: true,
+            lineStatus: true,
+            carryForwardFromLineId: true,
+          },
+        });
+        if (lines.length > 10000)
+          throw commercialError(
+            'PAYOUT_EXPORT_LIMIT',
+            'This statement exceeds the reviewed export limit.',
+            'BUSINESS_RULE',
+          );
+        return [
+          'ORCA / PAYOUT STATEMENT',
+          `Statement: ${row.id}`,
+          `Revision: ${row.revision} / Review version: ${row.version}`,
+          `Period: ${row.periodStart.toISOString().slice(0, 10)} - ${row.periodEnd.toISOString().slice(0, 10)}`,
+          `Status at export: ${row.status}`,
+          `Review deadline: ${row.reviewDeadlineAt.toISOString()}`,
+          `Opening: ${row.openingBalanceVnd.toFixed(0)} VND`,
+          `Closing: ${row.closingBalanceVnd.toFixed(0)} VND`,
+          `Eligible: ${row.eligibleAmountVnd.toFixed(0)} VND`,
+          `Approved: ${row.approvedAmountVnd?.toFixed(0) ?? 'NOT APPROVED'} VND`,
+          'Approval is not proof of payment. Check recorded transfer in the authenticated portal.',
+          'Frozen line amounts below; current disputes and review actions remain in the portal.',
+          '',
+          ...lines.flatMap((line) => [
+            `Line: ${line.id}`,
+            `Ledger: ${line.ledgerEntryId}`,
+            `Amount: ${line.includedAmountVnd.toFixed(0)} VND / ${line.lineStatus}`,
+            `Carry-forward source: ${line.carryForwardFromLineId ?? ''}`,
+            '',
+          ]),
+        ];
+      },
+    );
+    const bytes = financialTextPdf(content);
+    if (bytes.length > 4 * 1024 * 1024)
+      throw commercialError(
+        'PAYOUT_EXPORT_LIMIT',
+        'This statement exceeds the reviewed export size.',
+        'BUSINESS_RULE',
+      );
+    return bytes;
+  }
 
   async list(
     actor: AuthPrincipal,

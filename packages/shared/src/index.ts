@@ -13,3 +13,5 @@ export * from './lib/ports/routing-target-directory';
 export * from './lib/ports/allocation-policy.port';
 export * from './lib/ports/allocation-cost.port';
 export * from './lib/ports/packaging-ai';
+
+export * from './lib/ports/seller-notification-source';
