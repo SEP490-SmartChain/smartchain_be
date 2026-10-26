@@ -207,6 +207,16 @@ export class ServiceStatusCommandDto extends CommercialVersionCommandDto {
   status!: 'ACTIVE' | 'SUSPENDED';
 }
 
+export class RejectPlanChangeDto {
+  @ApiProperty() @IsInt() @Min(1) expectedVersion!: number;
+  @ApiProperty()
+  @IsString()
+  @MinLength(3)
+  @MaxLength(500)
+  @Matches(/\S/)
+  reason!: string;
+}
+
 export class ContractViewDto {
   @ApiProperty() id!: string;
   @ApiProperty() tenantId!: string;

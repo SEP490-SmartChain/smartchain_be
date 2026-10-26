@@ -11,16 +11,25 @@ import { CommercialOutboxService } from './services/commercial-outbox.service';
 import { OnboardingInvoiceService } from './services/onboarding-invoice.service';
 import { SigningVerificationService } from './services/signing-verification.service';
 import { PlanChangeWorkerService } from './services/plan-change-worker.service';
+import { BillingClock } from './services/billing-clock';
 import { SignNowReceiptWorkerService } from './services/signnow-receipt-worker.service';
 import { SellerActivationWorkerService } from './services/seller-activation-worker.service';
 import { ServiceBillingPort } from '@orca/shared';
 import { BillingFacade } from './services/billing-facade.service';
 import { ServiceBillingOutboxService } from './services/service-billing-outbox.service';
 import { BillingCycleWorkerModule } from './billing-cycle-worker.module';
+import { PayoutWorkerModule } from './payout-worker.module';
 
 @Module({
-  imports: [ConfigModule, DbModule, UploadModule, BillingCycleWorkerModule],
+  imports: [
+    ConfigModule,
+    DbModule,
+    UploadModule,
+    BillingCycleWorkerModule,
+    PayoutWorkerModule,
+  ],
   providers: [
+    BillingClock,
     BillingFacade,
     { provide: ServiceBillingPort, useExisting: BillingFacade },
     ServiceBillingOutboxService,
@@ -34,6 +43,6 @@ import { BillingCycleWorkerModule } from './billing-cycle-worker.module';
     CommercialOutboxService,
     SellerActivationWorkerService,
   ],
-  exports: [ServiceBillingPort, BillingFacade],
+  exports: [ServiceBillingPort, BillingFacade, PayoutWorkerModule],
 })
 export class BillingWorkerModule {}

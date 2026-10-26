@@ -1,6 +1,15 @@
 import { ApplicationError } from '@orca/shared';
 
 const ORCA_RESOURCES = [
+  'report_options',
+  'report_seller',
+  'report_warehouse',
+  'report_inventory',
+  'report_carriers',
+  'report_finance',
+  'report_audit',
+  'report_logs',
+  'report_health',
   'identity',
   'catalog',
   'warehouse',
@@ -37,6 +46,7 @@ const ORCA_RESOURCES = [
   'carrier_purchase',
   'rule',
   'orders',
+  'withdrawal',
   'shipment',
   'integration_health',
   'reconciliation',

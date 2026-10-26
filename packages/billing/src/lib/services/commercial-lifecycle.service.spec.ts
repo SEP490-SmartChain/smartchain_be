@@ -37,6 +37,11 @@ function fixture() {
   };
   const balance = { value: '0' };
   const contract = { id: contractId, status: 'TERMINATING', version: 2 };
+  const tenant = {
+    currentContractId: contractId,
+    serviceStatus: 'SUSPENDED',
+    serviceVersion: 2,
+  };
   const updateContract = jest.fn(async () => ({})),
     updateTenant = jest.fn(async () => ({})),
     outbox = jest.fn(async () => ({ count: 1 }));
@@ -44,13 +49,34 @@ function fixture() {
     count: jest.fn(async () => counts[key]),
   });
   const tx = {
-    $queryRaw: jest.fn(async () => []),
+    $executeRaw: jest.fn(async () => 1),
+    $queryRaw: jest.fn(async (query: TemplateStringsArray) =>
+      query.join('').includes('orca_closeout_snapshot')
+        ? [
+            {
+              has_stock: Boolean(counts.stock || counts.reservations),
+              has_work: Boolean(
+                counts.orders || counts.inbound || counts.returns,
+              ),
+              has_disputes: Boolean(
+                counts.claims || counts.disputes || counts.carrier,
+              ),
+              has_pending_finance: Boolean(
+                counts.drafts ||
+                  counts.unbilled ||
+                  counts.pending ||
+                  counts.transfers,
+              ),
+              has_unpaid_obligations: false,
+              has_open_statements: Boolean(counts.statements),
+              operating_vnd: new Prisma.Decimal(0),
+              deposit_vnd: new Prisma.Decimal(balance.value),
+            },
+          ]
+        : [],
+    ),
     tenant: {
-      findUnique: jest.fn(async () => ({
-        currentContractId: contractId,
-        serviceStatus: 'SUSPENDED',
-        serviceVersion: 2,
-      })),
+      findUnique: jest.fn(async () => tenant),
       update: updateTenant,
     },
     sellerContract: {
@@ -90,10 +116,14 @@ function fixture() {
     ),
   };
   return {
-    service: new CommercialLifecycleService(prisma as unknown as PrismaService),
+    service: new CommercialLifecycleService(
+      prisma as unknown as PrismaService,
+      { now: () => new Date('2026-10-15T03:00:00Z') },
+    ),
     counts,
     balance,
     contract,
+    tenant,
     updateContract,
     updateTenant,
     outbox,
@@ -102,6 +132,27 @@ function fixture() {
 }
 
 describe('commercial closeout', () => {
+  it('replays a completed closure without another state update or audit event', async () => {
+    const f = fixture();
+    f.contract.status = 'TERMINATED';
+    f.contract.version = 3;
+    f.tenant.serviceStatus = 'CLOSED';
+    await expect(
+      f.service.finalizeClosure(actor, tenantId, {
+        expectedVersion: 2,
+        reason: 'All settlement evidence verified',
+      }),
+    ).resolves.toEqual({ contractId, status: 'TERMINATED' });
+    expect(f.updateContract).not.toHaveBeenCalled();
+    expect(f.updateTenant).not.toHaveBeenCalled();
+    expect(f.outbox).not.toHaveBeenCalled();
+    await expect(
+      f.service.finalizeClosure(actor, tenantId, {
+        expectedVersion: 1,
+        reason: 'Stale operation',
+      }),
+    ).rejects.toMatchObject({ code: 'COMMERCIAL.CLOSURE_STALE' });
+  });
   it('closes only the current fully settled terminating agreement and appends an audit event', async () => {
     const f = fixture();
     await expect(

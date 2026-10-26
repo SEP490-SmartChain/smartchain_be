@@ -1,7 +1,10 @@
 import { PlatformStaffController } from './iam/platform-staff.controller';
+import { PickingController } from './orders/picking.controller';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_INTERCEPTOR, APP_GUARD } from '@nestjs/core';
+import { ReportsController } from './platform/reports.controller';
+import { TechnicalTelemetryInterceptor } from './common/http/technical-telemetry.interceptor';
 import { LoggerModule } from 'nestjs-pino';
 
 import { BullModule } from '@nestjs/bullmq';
@@ -9,6 +12,7 @@ import { AllocationModule } from '@orca/allocation';
 import { BillingModule } from '@orca/billing';
 import { ServiceTariffsController } from './billing/service-tariffs.controller';
 import { InvoicesController } from './billing/invoices.controller';
+import { LedgerPayoutController } from './billing/ledger-payout.controller';
 import { CatalogModule } from '@orca/catalog';
 import { DbModule } from '@orca/db';
 import { DispatchModule } from '@orca/dispatch';
@@ -45,6 +49,7 @@ import { ProductsController } from './catalog/products.controller';
 import { ApiKeysController } from './iam/api-keys.controller';
 import { OrderIngestController } from './orders/order-ingest.controller';
 import { SellerOrdersController } from './orders/seller-orders.controller';
+import { SellerWithdrawalController } from './orders/seller-withdrawal.controller';
 import { StaffAccountsController } from './iam/staff-accounts.controller';
 import { WorkspaceSettingsController } from './iam/workspace-settings.controller';
 import { InventoryReservationsController } from './inventory/inventory-reservations.controller';
@@ -117,7 +122,7 @@ import { createLoggerParams } from './config/logger.config';
     RulesModule.register({ imports: [CatalogModule] }),
     RatingModule,
     OrdersModule,
-    AllocationModule,
+    AllocationModule.withEvidenceStorage(UploadModule),
     DispatchModule.register({ imports: [UploadModule] }),
     TrackingModule,
     FanoutModule,
@@ -126,8 +131,11 @@ import { createLoggerParams } from './config/logger.config';
     PlatformModule,
   ],
   controllers: [
+    PickingController,
+    ReportsController,
     ReceiptPackagingAiController,
     InvoicesController,
+    LedgerPayoutController,
     ServiceTariffsController,
     CommercialController,
     CommercialAdminController,
@@ -153,6 +161,7 @@ import { createLoggerParams } from './config/logger.config';
     ApiKeysController,
     OrderIngestController,
     SellerOrdersController,
+    SellerWithdrawalController,
     WorkspaceSettingsController,
     WarehouseController,
     AdminDivisionsController,
@@ -185,6 +194,7 @@ import { createLoggerParams } from './config/logger.config';
     BinRelocationController,
   ],
   providers: [
+    { provide: APP_INTERCEPTOR, useClass: TechnicalTelemetryInterceptor },
     { provide: APP_GUARD, useClass: AuthGuard },
     {
       provide: APP_INTERCEPTOR,

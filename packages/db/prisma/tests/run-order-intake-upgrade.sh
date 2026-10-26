@@ -15,6 +15,8 @@ apply() {
 createdb orca_develop_upgrade
 for migration in "$migrations"/2026*/migration.sql; do
   case "$migration" in
+    # Exercise the historical bridge before newer migrations consume its schema.
+    */2026102*/*) continue ;;
     */20261008011000_*/*|*/20261009010000_*/*|*/20261011010000_*/*|*/20261014105900_*/*|*/20261019100000_*/*) continue ;;
   esac
   apply orca_develop_upgrade "$migration"
@@ -45,6 +47,7 @@ echo 'PASS: develop upgrade preserves commercial and intake permission functions
 createdb orca_prototype_upgrade
 for migration in "$migrations"/2026*/migration.sql; do
   case "$migration" in
+    */2026102*/*) continue ;;
     */20261008011000_*/*) apply orca_prototype_upgrade "$archived" ;;
     */20261014105900_*/*)
       psql -X -q -v ON_ERROR_STOP=1 -d orca_prototype_upgrade <<'SQL'
@@ -124,3 +127,11 @@ DO $$ BEGIN
 END $$;
 SQL
 echo 'PASS: archived prototype upgrade restores intake once and bridge replay is a no-op'
+
+# Both historical upgrades must also reach the current schema in migration order.
+for db in orca_develop_upgrade orca_prototype_upgrade; do
+  for migration in "$migrations"/2026102*/migration.sql; do
+    apply "$db" "$migration"
+  done
+  echo "PASS: current migrations after intake upgrade $db"
+done

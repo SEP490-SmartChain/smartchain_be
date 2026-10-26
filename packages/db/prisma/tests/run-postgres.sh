@@ -13,6 +13,8 @@ su-exec postgres initdb -D "$pgdata" -A trust >/tmp/orca-init.log
 su-exec postgres pg_ctl -D "$pgdata" -l /tmp/orca-postgres.log -o "-k /tmp/orca-postgres-socket -c listen_addresses='' -c max_connections=160" -w start >/dev/null
 trap 'su-exec postgres pg_ctl -D "$pgdata" -m immediate -w stop >/dev/null' EXIT
 export PGHOST=/tmp/orca-postgres-socket PGUSER=postgres
+# Historical migrations grant functions to this principal before RLS bootstrap.
+psql -X -v ON_ERROR_STOP=1 -q -d postgres -c 'CREATE ROLE app_user NOLOGIN NOSUPERUSER NOBYPASSRLS;'
 migrations="$repo/packages/db/prisma/migrations"
 for db in orca_fresh orca_upgrade; do
   createdb "$db"
@@ -33,9 +35,13 @@ for db in orca_fresh orca_upgrade; do
 done
 sh "$repo/packages/db/prisma/tests/run-order-intake-upgrade.sh"
 psql -X -v ON_ERROR_STOP=1 -q -d orca_upgrade -f "$repo/packages/db/prisma/tests/legacy-preservation.sql"
+# Match CI: provision the alternate restricted API role only after migrations.
+psql -X -v ON_ERROR_STOP=1 -q -d postgres -c 'CREATE ROLE orca_app NOLOGIN NOSUPERUSER NOBYPASSRLS;'
 psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/scripts/sql/00-rls-bootstrap.sql" >/tmp/orca-bootstrap.log 2>&1 || { cat /tmp/orca-bootstrap.log; exit 1; }
 # SS-985: bootstrap is idempotent and must preserve restrictive ORCA policies.
 psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/scripts/sql/00-rls-bootstrap.sql" >/tmp/orca-bootstrap.log 2>&1 || { cat /tmp/orca-bootstrap.log; exit 1; }
+psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/allocation-application-grants.sql"
+psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -c "ALTER ROLE app_user WITH LOGIN PASSWORD 'app_password';"
 psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -c "ALTER ROLE orca_worker_app WITH LOGIN PASSWORD 'change_me_local_only';"
 if [ -f "$repo/packages/db/prisma/tests/orca-invariants.sql" ]; then
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/orca-invariants.sql" >/tmp/orca-invariants.log 2>&1 || { cat /tmp/orca-invariants.log; exit 1; }

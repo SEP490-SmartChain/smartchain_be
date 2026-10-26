@@ -1,6 +1,16 @@
-import { Module } from '@nestjs/common';
+import {
+  Module,
+  type DynamicModule,
+  type ModuleMetadata,
+  type Type,
+} from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { DbModule } from '@orca/db';
+import { InventoryModule } from '@orca/inventory';
 
 import { AllocationService } from './services/allocation.service';
+import { PickingService } from './services/picking.service';
+import { PickWaveRequestService } from './services/pick-wave-request.service';
 
 /**
  * AllocationModule — public API của package `@orca/allocation`.
@@ -9,9 +19,23 @@ import { AllocationService } from './services/allocation.service';
  * package khác nhìn thấy. Mọi thứ còn lại là nội bộ của package.
  */
 @Module({
-  imports: [],
+  imports: [DbModule, ConfigModule, InventoryModule],
   controllers: [],
-  providers: [AllocationService],
-  exports: [AllocationService],
+  providers: [PickingService, PickWaveRequestService],
+  exports: [PickingService, PickWaveRequestService],
 })
-export class AllocationModule {}
+export class AllocationModule {
+  static withEvidenceStorage(storageModule: Type<unknown>): DynamicModule {
+    return { module: AllocationModule, imports: [storageModule] };
+  }
+  static register(
+    imports: NonNullable<ModuleMetadata['imports']>,
+  ): DynamicModule {
+    return {
+      module: AllocationModule,
+      imports,
+      providers: [AllocationService],
+      exports: [AllocationService],
+    };
+  }
+}

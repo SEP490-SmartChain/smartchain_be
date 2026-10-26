@@ -28,6 +28,7 @@ import {
   OnboardingInvoiceService,
   CommercialLifecycleService,
   RequestPlanChangeDto,
+  RejectPlanChangeDto,
   CommercialVersionCommandDto,
   CommercialUsageService,
   ServiceStatusCommandDto,
@@ -218,6 +219,22 @@ export class CommercialController {
     @Body() body: CommercialVersionCommandDto,
   ) {
     return this.lifecycle.requestClosure(actor, body);
+  }
+
+  @Post('tenants/:tenantId/plan-changes/:id/reject')
+  @RequireOrcaAction('contract.update')
+  @ApiOperation({
+    summary:
+      'Admin rejects an unapproved request, including an expired one, with version and audit reason',
+  })
+  @ApiCreatedEnvelope(PlanChangeStateDto)
+  rejectChange(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: RejectPlanChangeDto,
+  ) {
+    return this.lifecycle.rejectPlanChange(actor, tenantId, id, body);
   }
 
   @Post('plan-versions')

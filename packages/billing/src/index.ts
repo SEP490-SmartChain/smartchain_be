@@ -24,3 +24,11 @@ export { SepayReconciliationService } from './lib/services/sepay-reconciliation.
 export { SigningReconciliationService } from './lib/services/signing-reconciliation.service';
 
 export { MockOnboardingPaymentService } from './lib/services/mock-onboarding-payment.service';
+export { LedgerQueryService } from './lib/services/ledger-query.service';
+export { PayoutQueryService } from './lib/services/payout-query.service';
+export { PayoutCommandService } from './lib/services/payout-command.service';
+export { LedgerFacade } from './lib/services/ledger-facade.service';
+export * from './lib/dto/ledger-query.dto';
+export * from './lib/dto/payout.dto';
+export * from './lib/dto/closeout.dto';
+export { CloseoutSettlementService } from './lib/services/closeout-settlement.service';

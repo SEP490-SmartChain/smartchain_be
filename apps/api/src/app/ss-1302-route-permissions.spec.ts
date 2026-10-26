@@ -32,6 +32,7 @@ import { SignNowWebhookController } from './billing/signnow-webhook.controller';
 import { CarrierWebhookController } from './tracking/carrier-webhook.controller';
 import { ServiceTariffsController } from './billing/service-tariffs.controller';
 import { InvoicesController } from './billing/invoices.controller';
+import { LedgerPayoutController } from './billing/ledger-payout.controller';
 import { ProductsController } from './catalog/products.controller';
 import { ProductSyncController } from './catalog/product-sync.controller';
 import { HealthController } from './health.controller';
@@ -64,6 +65,8 @@ import { InventoryReservationsController } from './inventory/inventory-reservati
 import { InventoryStocksController } from './inventory/inventory-stocks.controller';
 import { OrderIngestController } from './orders/order-ingest.controller';
 import { SellerOrdersController } from './orders/seller-orders.controller';
+import { SellerWithdrawalController } from './orders/seller-withdrawal.controller';
+import { PickingController } from './orders/picking.controller';
 import { PlatformCarrierAccountsController } from './platform/platform-carrier-accounts.controller';
 import { PlatformCarriersController } from './platform/platform-carriers.controller';
 import { PlatformTariffsController } from './platform/platform-tariffs.controller';
@@ -71,6 +74,7 @@ import { CarrierBreakersController } from './shipments/carrier-breakers.controll
 import { ShipmentsController } from './shipments/shipments.controller';
 import { AdminDivisionsController } from './warehouse/admin-divisions.controller';
 import { PlatformDashboardController } from './platform/platform-dashboard.controller';
+import { ReportsController } from './platform/reports.controller';
 import { PlatformTenantsController } from './platform/platform-tenants.controller';
 import { RulesController } from './rules/rules.controller';
 import { UploadsController } from './uploads/uploads.controller';
@@ -138,8 +142,65 @@ interface ControllerAudit {
 // additionally exercised by their HTTP suites; this suite never invokes handlers.
 const AUDIT: readonly ControllerAudit[] = [
   {
+    controller: PickingController,
+    methods: {
+      list: RECEIVERS,
+      lines: RECEIVERS,
+      create: MANAGER,
+      requestStatus: MANAGER,
+      confirm: STAFF,
+      short: STAFF,
+      presignEvidence: STAFF,
+      confirmEvidence: STAFF,
+      downloadEvidence: RECEIVERS,
+      replace: MANAGER,
+    },
+  },
+  {
+    controller: ReportsController,
+    methods: {
+      options: [
+        'SELLER_OWNER',
+        'SELLER_STAFF',
+        'WAREHOUSE_MANAGER',
+        'OPS_DISPATCHER',
+        'ORCA_ADMIN',
+        'ORCA_ACCOUNTANT',
+      ],
+      seller: SELLERS,
+      warehouse: ['WAREHOUSE_MANAGER', 'OPS_DISPATCHER'],
+      inventory: ['SELLER_OWNER', 'WAREHOUSE_MANAGER'],
+      carriers: INTEGRATION_OPERATORS,
+      finance: ['ORCA_ADMIN', 'ORCA_ACCOUNTANT'],
+      audit: ADMIN,
+      technical: ['ORCA_ADMIN', 'WAREHOUSE_MANAGER'],
+      observability: INTEGRATION_OPERATORS,
+    },
+  },
+  {
     controller: ReceiptPackagingAiController,
     methods: { availability: STAFF, request: STAFF, get: STAFF, accept: STAFF },
+  },
+  {
+    controller: LedgerPayoutController,
+    methods: {
+      closeoutSummary: FINANCIAL,
+      closeoutEvidence: ['ORCA_ACCOUNTANT'],
+      offset: ['ORCA_ACCOUNTANT'],
+      refund: ['ORCA_ACCOUNTANT'],
+      summary: FINANCIAL,
+      entries: FINANCIAL,
+      list: FINANCIAL,
+      detail: FINANCIAL,
+      lines: FINANCIAL,
+      send: ['ORCA_ACCOUNTANT'],
+      confirm: OWNER,
+      dispute: OWNER,
+      resolve: ['ORCA_ACCOUNTANT'],
+      approve: ['ORCA_ACCOUNTANT'],
+      evidence: ['ORCA_ACCOUNTANT'],
+      pay: ['ORCA_ACCOUNTANT'],
+    },
   },
   {
     controller: InvoicesController,
@@ -165,6 +226,8 @@ const AUDIT: readonly ControllerAudit[] = [
       terms: ADMIN,
       requestChange: CONTRACT_WRITERS,
       scheduleChange: CONTRACT_WRITERS,
+      // contract.update is the transport gate; the lifecycle service additionally requires Admin.
+      rejectChange: CONTRACT_WRITERS,
       requestClosure: CONTRACT_WRITERS,
       createPlan: ADMIN,
       publish: ADMIN,
@@ -261,6 +324,15 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: OrderIngestController,
     methods: { ingest: 'api-key', entryOrder: 'api-key', options: 'api-key' },
+  },
+  {
+    controller: SellerWithdrawalController,
+    methods: {
+      options: OWNER,
+      locations: OWNER,
+      register: OWNER,
+      create: OWNER,
+    },
   },
   {
     controller: SellerOrdersController,

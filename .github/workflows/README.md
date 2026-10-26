@@ -20,7 +20,7 @@ as a force-rebuild path.
 | `reusable-vps-deploy.yml` | Verify artifacts, sync files, backup, deploy, and rollback         |
 | `bootstrap-vps.yml`       | One-time `/srv/orca` and Docker-network bootstrap                  |
 
-All jobs use GitHub-hosted `ubuntu-latest` runners. Each job receives a fresh VM; there is no
+All jobs use GitHub-hosted `self-hosted` runners. Each job receives a fresh VM; there is no
 persistent runner to register on the VPS. See [GitHub-hosted runners](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners).
 Nx uses one parallel task, CodeQL uses one thread with a 3 GiB total memory budget, and Docker
 builds one image at a time. The quality gate still generates the native Prisma client and verifies

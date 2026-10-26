@@ -28,7 +28,7 @@ permissions:
 jobs:
   build:
     name: Build ${{ matrix.app }}
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 60
     permissions:
       actions: read
@@ -227,7 +227,7 @@ jobs:
   collect:
     name: Collect image digests
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 5
     outputs:
       images: ${{ steps.merge.outputs.images }}
