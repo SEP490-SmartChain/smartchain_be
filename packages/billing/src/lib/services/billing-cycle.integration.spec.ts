@@ -869,6 +869,60 @@ const accountant: AuthPrincipal = {
       });
     });
 
+    it('rejects header and line mutations of an issued invoice under the real Accountant role', async () => {
+      const f = await fixture();
+      f.setTime('2026-11-01T00:00:00+07:00');
+      const id = (await f.monthly.subscribe(f.tenantId)) ?? '';
+      const before = await owner.invoice.findUniqueOrThrow({
+        where: { id },
+        include: { orcaInvoiceLineInvoiceId: true },
+      });
+      const line = before.orcaInvoiceLineInvoiceId[0];
+      if (!line) throw new Error('Expected issued subscription line');
+      const operations: ((tx: Prisma.TransactionClient) => Promise<unknown>)[] =
+        [
+          (tx: Prisma.TransactionClient) =>
+            tx.invoice.update({ where: { id }, data: { status: 'DRAFT' } }),
+          (tx: Prisma.TransactionClient) =>
+            tx.invoice.delete({ where: { id } }),
+          (tx: Prisma.TransactionClient) =>
+            tx.invoiceLine.update({
+              where: { id: line.id },
+              data: { amountVnd: '1' },
+            }),
+          (tx: Prisma.TransactionClient) =>
+            tx.invoiceLine.delete({ where: { id: line.id } }),
+          (tx: Prisma.TransactionClient) =>
+            tx.invoiceLine.create({
+              data: {
+                tenantId: f.tenantId,
+                invoiceId: id,
+                lineNo: 9999,
+                descriptionSnapshot: 'Forbidden post-issue insertion',
+                quantity: '1',
+                unit: 'TEST',
+                unitPriceVnd: '1',
+                amountVnd: '1',
+              },
+            }),
+        ];
+      for (const operation of operations) {
+        await expect(
+          app.withOrcaActor(
+            orcaDatabaseContext(accountant, 'finance.create', {
+              tenantId: f.tenantId,
+            }),
+            operation,
+          ),
+        ).rejects.toThrow();
+      }
+      expect(
+        await owner.invoice.findUniqueOrThrow({
+          where: { id },
+          include: { orcaInvoiceLineInvoiceId: true },
+        }),
+      ).toEqual(before);
+    });
     it('carries a late explicit adjustment forward without rewriting an issued statement', async () => {
       const f = await fixture();
       await f.storage.capture(f.tenantId);

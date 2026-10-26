@@ -31,7 +31,11 @@ export class PayoutQueryDto extends InvoiceTargetQueryDto {
 
 export class PayoutCommandDto {
   @ApiProperty({ format: 'uuid' }) @IsUUID('4') operationKey!: string;
-  @ApiProperty({ minimum: 1 })
+  @ApiProperty({
+    minimum: 1,
+    description:
+      'Current statement revision. A newly opened dispute also advances this revision; reload after a version conflict.',
+  })
   @Type(() => Number)
   @IsInt()
   @Min(1)
@@ -101,6 +105,31 @@ export class PayoutDisputeViewDto {
   @ApiProperty({ nullable: true, type: String }) adjustmentEntryId!:
     | string
     | null;
+}
+export class PayoutReviewSummaryDto {
+  @ApiProperty() openDisputeCount!: number;
+  @ApiProperty({
+    description:
+      'Open disputed credits; exact VND, not deducted twice from frozen eligibility.',
+  })
+  disputedCreditsVnd!: string;
+  @ApiProperty({
+    description:
+      'Absolute open disputed debits; the posted ledger is unchanged.',
+  })
+  disputedDebitsVnd!: string;
+}
+export class PayoutTransferViewDto {
+  @ApiProperty() id!: string;
+  @ApiProperty() bankReference!: string;
+  @ApiProperty() amountVnd!: string;
+  @ApiProperty({ format: 'date-time' }) confirmedAt!: string;
+}
+export class PayoutStatementDetailDto extends PayoutStatementViewDto {
+  @ApiProperty({ type: PayoutReviewSummaryDto })
+  review!: PayoutReviewSummaryDto;
+  @ApiProperty({ type: PayoutTransferViewDto, nullable: true })
+  transfer!: PayoutTransferViewDto | null;
 }
 export class PayoutLineViewDto {
   @ApiProperty() id!: string;

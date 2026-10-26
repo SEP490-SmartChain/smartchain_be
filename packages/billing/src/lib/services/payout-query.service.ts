@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { PayoutStatement } from '@prisma/client';
+import { Prisma, type PayoutStatement } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
 import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
@@ -10,6 +10,7 @@ import type {
   PayoutLineViewDto,
   PayoutQueryDto,
   PayoutStatementViewDto,
+  PayoutStatementDetailDto,
 } from '../dto/payout.dto';
 import { ledgerSeller } from './ledger-query.service';
 
@@ -71,11 +72,14 @@ export class PayoutQueryService {
     actor: AuthPrincipal,
     id: string,
     target?: string,
-  ): Promise<PayoutStatementViewDto> {
+  ): Promise<PayoutStatementDetailDto> {
     const tenantId = ledgerSeller(actor, target);
     return this.db.withOrcaActor(
       orcaDatabaseContext(actor, 'finance.read', { tenantId }),
       async (tx) => {
+        // Read one coherent review revision while finance commands take the
+        // exclusive seller lock; concurrent readers can still share this lock.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${'seller-finance:' + tenantId},0))`;
         const row = await tx.payoutStatement.findFirst({
           where: { id, tenantId },
         });
@@ -85,7 +89,51 @@ export class PayoutQueryService {
             'The statement is unavailable in this seller scope.',
             'NOT_FOUND',
           );
-        return view(row);
+        const disputes = await tx.payoutDispute.findMany({
+          where: {
+            tenantId,
+            status: 'OPEN',
+            orcaPayoutLine: { statementId: id },
+          },
+          select: { orcaPayoutLine: { select: { includedAmountVnd: true } } },
+        });
+        let credits = new Prisma.Decimal(0);
+        let debits = new Prisma.Decimal(0);
+        for (const { orcaPayoutLine: line } of disputes) {
+          if (line.includedAmountVnd.gt(0))
+            credits = credits.plus(line.includedAmountVnd);
+          else debits = debits.plus(line.includedAmountVnd.abs());
+        }
+        const transfer = await tx.payoutTransfer.findFirst({
+          where: {
+            tenantId,
+            statementId: id,
+            transferKind: 'WEEKLY',
+            status: 'CONFIRMED',
+          },
+          select: {
+            id: true,
+            bankReference: true,
+            amountVnd: true,
+            confirmedAt: true,
+          },
+        });
+        return {
+          ...view(row),
+          review: {
+            openDisputeCount: disputes.length,
+            disputedCreditsVnd: credits.toFixed(0),
+            disputedDebitsVnd: debits.toFixed(0),
+          },
+          transfer: transfer?.confirmedAt
+            ? {
+                id: transfer.id,
+                bankReference: transfer.bankReference,
+                amountVnd: transfer.amountVnd.toFixed(0),
+                confirmedAt: transfer.confirmedAt.toISOString(),
+              }
+            : null,
+        };
       },
     );
   }
