@@ -65,11 +65,29 @@ function fixture() {
       },
     ]);
   const tx = {
+    $executeRaw: jest.fn(),
     payoutStatement: {
       findFirst: detail,
       findMany: jest.fn(async () => [row, row]),
     },
     payoutLine: { findMany: lines },
+    payoutDispute: {
+      findMany: jest
+        .fn()
+        .mockResolvedValue([
+          { orcaPayoutLine: { includedAmountVnd: amount } },
+          { orcaPayoutLine: { includedAmountVnd: new Prisma.Decimal('-100') } },
+        ]),
+    },
+    payoutTransfer: {
+      findFirst: jest.fn().mockResolvedValue({
+        id,
+        bankReference: 'SYNTHETIC-REF',
+        amountVnd: amount,
+        confirmedAt: now,
+        evidenceKey: 'private-marker',
+      }),
+    },
   };
   const db = {
     withOrcaActor: jest.fn(
@@ -83,6 +101,7 @@ function fixture() {
     detail,
     lines,
     db,
+    lock: tx.$executeRaw,
   };
 }
 describe('PayoutQueryService', () => {
@@ -100,7 +119,24 @@ describe('PayoutQueryService', () => {
       id,
       isLegacy: false,
       status: 'SENT',
+      review: {
+        openDisputeCount: 2,
+        disputedCreditsVnd: '9007199254740993',
+        disputedDebitsVnd: '100',
+      },
+      transfer: {
+        bankReference: 'SYNTHETIC-REF',
+        amountVnd: '9007199254740993',
+        confirmedAt: now.toISOString(),
+      },
     });
+    expect(JSON.stringify(await f.service.detail(actor, id))).not.toContain(
+      'private-marker',
+    );
+    expect(f.lock).toHaveBeenCalledTimes(2);
+    expect(f.lock.mock.invocationCallOrder[0]).toBeLessThan(
+      f.detail.mock.invocationCallOrder[0] ?? 0,
+    );
   });
   it('projects open disputes immediately without requiring Owner financial line writes', async () => {
     const f = fixture();
