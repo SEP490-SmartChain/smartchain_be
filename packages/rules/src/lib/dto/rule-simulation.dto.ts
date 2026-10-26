@@ -41,6 +41,14 @@ export class RuleSimulationDto {
   @IsOptional()
   @IsObject()
   candidate?: Record<string, unknown>;
+  @ApiPropertyOptional({
+    type: Object,
+    description:
+      'UC-77 mock order/stock snapshot or UC-98 mock parcel/tariff snapshot. Never reads operational stock or tariffs; results are labelled SIMULATED_INPUT. See SS-1089-RULE-SIMULATOR.md for the bounded schema.',
+  })
+  @IsOptional()
+  @IsObject()
+  projection?: Record<string, unknown>;
 }
 class SimulationTraceDto {
   @ApiProperty({ format: 'uuid' }) ruleId!: string;
@@ -85,4 +93,16 @@ export class RuleSimulationResponseDto {
       'Unavailable downstream projections. No warehouse selection, FEFO split or price is fabricated.',
   })
   pending!: string[];
+  @ApiPropertyOptional({
+    type: Object,
+    description:
+      'Synthetic allocation plan, FEFO eligibility and COD split; basis=SIMULATED_INPUT. Never a reservation.',
+  })
+  allocation?: object;
+  @ApiPropertyOptional({
+    type: Object,
+    description:
+      'Synthetic tariff calculation and ordered fallback; basis=SIMULATED_INPUT. No private tariff read or booking.',
+  })
+  carrierQuote?: object;
 }

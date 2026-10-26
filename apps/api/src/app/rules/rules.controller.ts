@@ -97,7 +97,7 @@ export class RulesController {
   @HttpCode(200)
   @ApiOperation({
     summary:
-      'UC-77/98: read-only synthetic rule preview; exact saved versions and pending allocation/quote dependencies',
+      'UC-77/98: read-only rule preview with optional synthetic stock/tariff projections',
   })
   @ApiOkEnvelope(RuleSimulationResponseDto)
   @ApiErrorEnvelope(400, 'RULES.INVALID_FACTS or RULES.INVALID_DEPENDENCY')
@@ -109,6 +109,9 @@ export class RulesController {
       kind: input.kind,
       sample: input.sample,
       ...(input.candidate !== undefined ? { candidate: input.candidate } : {}),
+      ...(input.projection !== undefined
+        ? { projection: input.projection }
+        : {}),
     });
   }
 

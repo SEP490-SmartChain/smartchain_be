@@ -77,8 +77,9 @@ Response data:
 - `carrierServices`: active primary/fallback ID/name metadata in policy order.
   Metadata resolution is bounded to five 100-entry pages. Unavailable/inactive
   targets fail safely; the simulator never silently selects another service.
-- `pending`: ALLOCATION_PREVIEW for selected allocation policy, or CARRIER_QUOTE
-  for selected carrier policy. No match has an empty dependency list.
+- `pending`: ALLOCATION_PREVIEW or CARRIER_QUOTE when the corresponding synthetic
+  `projection` was not supplied. Supplied snapshot results resolve that pending
+  field. No match has an empty dependency list and no fabricated projection.
 
 Invalid input is 400 (`RULES.INVALID_FACTS`); unauthenticated/forbidden is 401/403;
 inaccessible saved versions are 404; invalid current target metadata is 400;
@@ -88,17 +89,20 @@ repeating a preview creates no business effect and recomputes current policy.
 
 ## Delivery boundary
 
-This delivery implements policy matching, exact saved-version preview and the
-ordered carrier metadata preview. Full UC-77 warehouse candidates, FEFO eligibility
-and split rationale require P4's verified read-only planning port. UC-98 monetary
-quote/tariff snapshot requires P5's rating port. These projections are explicitly
-pending; no selected warehouse, price, reservation or waybill is fabricated.
-Full SS-1088 acceptance remains pending those owner integrations.
+RP3 FU-42/UC-77 takes a mock order and stock snapshot; FU-35/UC-98 takes a mock
+parcel and tariff snapshot. Optional projections now implement that mode with
+allocation/rating-owned pure ports. They reuse the operational subset, FEFO, COD
+and freight arithmetic, and label results `SIMULATED_INPUT`. The API binds the
+ports without adding an allocation/rating dependency to rules or bypassing RLS.
+Full schema, limitations and verification are in
+[synthetic projections](SS-1089-SYNTHETIC-PROJECTIONS.md).
 
 No stock, ledger, reservation, order, rate quote, billing, booking, configuration
 history or outbox write is performed. No provider request, queue job or privileged
 database context is introduced. Nx rules dependencies stay shared/db/iam;
-catalog metadata uses the existing `RoutingTargetDirectory` port. No migration,
+catalog metadata uses the existing `RoutingTargetDirectory` port. Projection
+ports accept supplied data only; no operational inventory/tariff reads are added.
+No migration,
 new dependency or environment variable is needed.
 
 ## Validation
