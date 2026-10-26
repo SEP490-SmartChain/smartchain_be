@@ -9,6 +9,7 @@ import { PrivateArtifactStorage } from '@orca/uploads';
 import { billingDate } from '../domain/billing-calendar';
 import { commercialError } from '../domain/commercial.errors';
 import { canonicalJson, sha256, vnd } from '../domain/commercial.rules';
+import { isPayoutProceeds } from '../domain/payout-proceeds';
 import type {
   PayoutCommandDto,
   PayoutDisputeCommandDto,
@@ -327,12 +328,16 @@ export class PayoutCommandService {
             createdAt: now,
           },
         });
-        // Owner cannot edit amounts or financial lines. Open disputes are authoritative
-        // immediately; the deadline/approval worker applies the deferred line state.
+        // A dispute changes what is being reviewed. Invalidate stale tabs without
+        // granting Owner any financial-field or line-update authority.
+        await tx.payoutStatement.update({
+          where: { id },
+          data: { version: { increment: 1 } },
+        });
         return {
           statementId: id,
           status: row.status,
-          version: row.version,
+          version: row.version + 1,
           disputeId,
         };
       },
@@ -454,11 +459,31 @@ export class PayoutCommandService {
         const lines = await tx.payoutLine.findMany({
           where: { tenantId, statementId: id },
           include: {
+            orcaLedgerEntry: { select: { entryType: true, sourceType: true } },
             orcaPayoutDisputePayoutLineId: {
               where: { status: 'OPEN' },
               select: { id: true },
             },
           },
+        });
+        const undisputedProceeds = lines
+          .filter(
+            (line) =>
+              !line.orcaPayoutDisputePayoutLineId.length &&
+              line.lineStatus !== 'DEFERRED' &&
+              line.includedAmountVnd.gt(0) &&
+              isPayoutProceeds(
+                line.orcaLedgerEntry.entryType,
+                line.orcaLedgerEntry.sourceType,
+              ),
+          )
+          .reduce(
+            (sum, line) => sum.plus(line.includedAmountVnd),
+            new Prisma.Decimal(0),
+          );
+        const balance = await tx.sellerLedgerEntry.aggregate({
+          where: { tenantId, accountKind: 'OPERATING' },
+          _sum: { signedAmountVnd: true },
         });
         const disputedCredits = lines
           .filter(
@@ -470,10 +495,18 @@ export class PayoutCommandService {
             (sum, line) => sum.plus(line.includedAmountVnd),
             new Prisma.Decimal(0),
           );
-        const balance = await tx.sellerLedgerEntry.aggregate({
-          where: { tenantId, accountKind: 'OPERATING' },
-          _sum: { signedAmountVnd: true },
+        // Current balance still contains unresolved credits from earlier periods.
+        // They cannot fund another statement's fees or transfer while held.
+        const openDisputes = await tx.payoutDispute.aggregate({
+          where: {
+            tenantId,
+            status: 'OPEN',
+            orcaPayoutLine: { includedAmountVnd: { gt: 0 } },
+          },
+          _sum: { disputedAmountVnd: true },
         });
+        const heldCredits =
+          openDisputes._sum.disputedAmountVnd ?? new Prisma.Decimal(0);
         const reserved = await tx.payoutStatement.aggregate({
           where: { tenantId, status: 'APPROVED', id: { not: id } },
           _sum: { approvedAmountVnd: true },
@@ -482,15 +515,18 @@ export class PayoutCommandService {
           0,
           Prisma.Decimal.min(
             row.eligibleAmountVnd.minus(disputedCredits),
-            (balance._sum.signedAmountVnd ?? new Prisma.Decimal(0)).minus(
-              reserved._sum.approvedAmountVnd ?? 0,
-            ),
+            undisputedProceeds,
+            (balance._sum.signedAmountVnd ?? new Prisma.Decimal(0))
+              .minus(reserved._sum.approvedAmountVnd ?? 0)
+              .minus(heldCredits),
           ),
         );
         const status = amount.gt(0) ? 'APPROVED' : 'CLOSED';
         for (const line of lines) {
           const next =
-            amount.isZero() || line.orcaPayoutDisputePayoutLineId.length
+            amount.isZero() ||
+            line.lineStatus === 'DEFERRED' ||
+            line.orcaPayoutDisputePayoutLineId.length
               ? 'DEFERRED'
               : 'CONFIRMED';
           if (line.lineStatus !== next)

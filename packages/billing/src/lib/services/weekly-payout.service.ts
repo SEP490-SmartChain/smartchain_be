@@ -7,6 +7,7 @@ import { ApplicationError } from '@orca/shared';
 
 import { commercialError } from '../domain/commercial.errors';
 import { payoutWeek } from '../domain/payout-calendar';
+import { isPayoutProceeds } from '../domain/payout-proceeds';
 import { BillingClock } from './billing-clock';
 
 const PAYOUT_CAPTURE_LIMIT = 10000;
@@ -70,7 +71,14 @@ export class WeeklyPayoutService {
                 OR: [
                   { lineStatus: { not: 'DEFERRED' } },
                   {
-                    orcaPayoutDisputePayoutLineId: { some: { status: 'OPEN' } },
+                    orcaPayoutDisputePayoutLineId: {
+                      some: {
+                        OR: [
+                          { status: 'OPEN' },
+                          { resolvedAt: { gte: week.cutoffAt } },
+                        ],
+                      },
+                    },
                   },
                 ],
               },
@@ -116,11 +124,7 @@ export class WeeklyPayoutService {
           .filter(
             (row) =>
               row.signedAmountVnd.gt(0) &&
-              (['COD_CREDIT', 'CLAIM_CREDIT'].includes(row.entryType) ||
-                (row.entryType === 'ADJUST' &&
-                  ['PAYOUT_DISPUTE', 'APPROVED_FEE_CORRECTION'].includes(
-                    row.sourceType,
-                  ))),
+              isPayoutProceeds(row.entryType, row.sourceType),
           )
           .reduce(
             (sum, row) => sum.plus(row.signedAmountVnd),
@@ -241,8 +245,26 @@ export class WeeklyPayoutService {
               },
             });
           } else {
-            // Disputes remain explicit. Accounting confirms/defer statuses during
-            // approval, using the same authoritative open-dispute relation.
+            // Freeze only undisputed lines as confirmed. Disputes remain open
+            // and carry to a later cutoff after Accountant resolution.
+            await tx.payoutLine.updateMany({
+              where: {
+                tenantId,
+                statementId: id,
+                lineStatus: 'ELIGIBLE',
+                orcaPayoutDisputePayoutLineId: { some: { status: 'OPEN' } },
+              },
+              data: { lineStatus: 'DEFERRED' },
+            });
+            await tx.payoutLine.updateMany({
+              where: {
+                tenantId,
+                statementId: id,
+                lineStatus: 'ELIGIBLE',
+                orcaPayoutDisputePayoutLineId: { none: { status: 'OPEN' } },
+              },
+              data: { lineStatus: 'CONFIRMED' },
+            });
             await tx.payoutStatement.update({
               where: { id },
               data: {
