@@ -20,6 +20,15 @@ orca về đồng bộ tồn từ ERP, giữ chỗ pessimistic lock và cập nh
 Ranh giới phụ thuộc của package này được khai báo trong `eslint.config.mjs` ở
 gốc repo (`@nx/enforce-module-boundaries`). Import sai chiều sẽ làm ESLint fail.
 
+SS-1321 current acceptance: `node scripts/run-p2-acceptance.mjs` creates fresh
+loopback PostgreSQL16 and Redis on Docker-assigned ports, measures all inventory
+and rules `src/lib/**/*.ts` (except specs), and merges unit/integration Istanbul
+coverage with a 70% line threshold. The TTL test keeps its real BullMQ scheduler,
+restricted worker and ledger assertions; its disposable Redis port need not be 16379. Explicit disposable marker, loopback worker `*_test` URL and valid Redis
+port are required. This runner never reuses a project database or Redis. Separate
+rice seed/connected-rehearsal suites retain their own dedicated runner and evidence.
+See [current acceptance](../../docs/SS-1321-CURRENT-ACCEPTANCE.md).
+
 ## Seller ASN (SS-1063)
 
 `AsnService` owns seller draft/create/edit/submit/cancel and the read projection of
