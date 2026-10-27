@@ -116,7 +116,9 @@ import { createLoggerParams } from './config/logger.config';
     BillingModule,
     CatalogModule,
     InventoryModule.withReceivingAssistance(UploadModule, AiGatewayModule),
-    RulesModule.register({ imports: [CatalogModule] }),
+    RulesModule.register({
+      imports: [CatalogModule, AllocationModule, RatingModule],
+    }),
     RatingModule,
     OrdersModule,
     AllocationModule.withEvidenceStorage(UploadModule),
