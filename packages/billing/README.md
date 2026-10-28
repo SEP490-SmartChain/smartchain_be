@@ -3,6 +3,22 @@
 SS-1301 completes line-dispute review revisions, eligible payout and immutable
 invoice regression: see [statement disputes](../../docs/SS-1301-STATEMENT-DISPUTES.md).
 
+Statement PDF downloads use PDFKit with embedded Be Vietnam Pro fonts, Vietnamese
+labels, a white accounting layout, subtle gray table rules and a settlement summary
+(UC-130 / BR-60). Full ledger/line IDs and carry-forward references remain intact.
+Review deadlines display in Asia/Ho_Chi_Minh. Amounts remain exact frozen snapshots;
+approval is never labelled as received money. Current disputes and recorded
+transfers remain in the authenticated portal. Existing finance scope, 10,000-line
+and 4 MiB export limits apply. Pages flush incrementally (`bufferPages: false`),
+with an event-loop yield between pages and a bounded compressed output buffer;
+no browser process or page-image rasterization is used at runtime.
+
+PDFKit 0.20.2 is MIT-licensed. The two embedded Be Vietnam Pro fonts are distributed
+under SIL OFL 1.1; their source, checksums and license are in
+`src/lib/domain/assets/payout-fonts/`. Billing's tsc build and API/worker bundles
+copy these assets beside the compiled renderer. Both production app manifests
+declare PDFKit so pruned installations retain it. No database migration is needed.
+
 SS-1299 contract lifecycle: see [plan change, termination and deposit settlement](../../docs/SS-1299-CONTRACT-LIFECYCLE.md).
 
 SS-1012 seller ledger, weekly payout and approved closeout: see [business contract, API and verification](../../docs/SS-1012-PAYOUT-REVIEW.md).
@@ -144,3 +160,10 @@ Coverage: `mock-onboarding-payment.service.spec.ts`, commercial HTTP tests, and
 
 See [screen-six rehearsal and synthetic money evidence](../../docs/SS-1041-FINANCE-REHEARSAL.md).
 Run `node scripts/run-service-billing-tests.mjs --rehearsal` for the isolated PostgreSQL/HTTP scenario; no project database is used.
+
+## SS-1035 seller notifications
+
+Owner-scoped delivery intents and WF-11/WF-13 use the existing fanout and scoped
+public APIs. Business eligibility remains in Billing/Orders; no notification
+posts money or changes orders/stock. Contract, release order, recovery and tests:
+[SS-1035](../../docs/SS-1035-SELLER-NOTIFICATIONS.md).

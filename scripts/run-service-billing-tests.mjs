@@ -145,24 +145,26 @@ try {
     [
       'node_modules/nx/dist/bin/nx.js',
       'run',
-      process.argv.includes('--rehearsal')
+      rehearsal || process.argv.includes('--notifications')
         ? 'api:test'
         : process.argv.includes('--reports')
           ? 'platform:reports-integration'
           : process.argv.includes('--orders')
             ? 'orders:test'
             : 'billing:test',
-      process.argv.includes('--rehearsal')
+      rehearsal
         ? '--testPathPatterns=finance-rehearsal.integration'
-        : process.argv.includes('--reports')
-          ? '--testPathPatterns=report-.*.integration'
-          : process.argv.includes('--orders')
-            ? '--testPathPatterns=prisma-order-intake.repository.integration'
-            : process.argv.includes('--payout')
-              ? '--testPathPatterns=ledger-payout.integration'
-              : process.argv.includes('--cycles')
-                ? '--testPathPatterns=billing-cycle.integration'
-                : '--testPathPatterns=service-billing.integration',
+        : process.argv.includes('--notifications')
+          ? '--testPathPatterns=seller-notifications.integration'
+          : process.argv.includes('--reports')
+            ? '--testPathPatterns=report-.*.integration'
+            : process.argv.includes('--orders')
+              ? '--testPathPatterns=prisma-order-intake.repository.integration'
+              : process.argv.includes('--payout')
+                ? '--testPathPatterns=ledger-payout.integration'
+                : process.argv.includes('--cycles')
+                  ? '--testPathPatterns=billing-cycle.integration'
+                  : '--testPathPatterns=service-billing.integration',
       '--runInBand',
       '--skipNxCache',
       ...(process.env['BILLING_TEST_COVERAGE'] === '1'

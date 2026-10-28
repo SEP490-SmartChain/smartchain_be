@@ -201,3 +201,22 @@ Mẫu mới có bốn cột Giảm giá đơn, Tiền hàng khách đã trả, P
 Mẫu v4 dùng Tổng thu hộ (bắt buộc, nhập 0 nếu đã thanh toán), Giá trị khai báo và Ghi chú giao hàng tùy chọn; không cần đơn giá hay người trả ship. Các mẫu v2/v3 ở trên vẫn được đọc theo nghĩa cũ. Không thay tiêu đề hoặc tự chuyển dữ liệu tiền của bảng cũ sang v4. Owner dùng Cập nhật mẫu nhập đơn trong ORCA để tạo bảng mới và chuyển feed duy nhất của kết nối sang bảng mới. Tài liệu cũ giữ nguyên, ngừng lịch đồng bộ sau chuyển đổi; các lượt xử lý đã bắt đầu trước đó có thể hoàn tất.
 
 Generator đồng thời tạo `packages/orders/src/lib/adapters/seller-sheet-feed.generated.ts`. API-managed setup dùng artifact này, không phụ thuộc `ORCA_N8N_SELLER_WORKFLOW_ID` để chọn mapping. Không cần import lại template trung gian cho managed setup; các feed do operator quản lý riêng vẫn cần triển khai export mới.
+
+## SS-1035 — WF-11 and WF-13
+
+Exports: `workflows/orca-wf11-seller-notifications.json` and
+`workflows/orca-wf13-seller-notifications.json`. Regenerate with
+`node infrastructure/n8n/build-seller-notification-workflows.mjs`.
+
+WF-11 emails scoped invoice/statement PDFs and authenticated review/payment
+links; WF-13 emails held/backordered order notices and a still-current 24-hour
+follow-up. Both are inactive, use separate webhook HMAC credentials, Owner-only
+API credentials and durable single-claim delivery receipts. No Zalo gateway is
+claimed. SMTP uncertainty never triggers a blind resend or a financial decision.
+
+Read the [SS-1035 contract, migration-first release order and credential binding](../../docs/SS-1035-SELLER-NOTIFICATIONS.md)
+before activation. Unit/contract tests:
+`node --test infrastructure/n8n/seller-notification-workflows.test.mjs`.
+Actual n8n runtime fixture: `tests/seller-notifications.runtime.spec.mjs`, using
+only a loopback API and SMTP sink inside a disposable network-disabled container.
+Backend acceptance: `node scripts/run-service-billing-tests.mjs --notifications`.
