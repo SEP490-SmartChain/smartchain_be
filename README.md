@@ -407,6 +407,18 @@ npm run check:local
 git diff --check
 ```
 
+Hook commit/push và `check:local` mặc định dùng chế độ ít RAM, kể cả khi commit từ IDE:
+Nx chạy một tác vụ mỗi lần (`CHECK_LOCAL_PARALLEL=1`), Jest dùng một worker
+(`CHECK_LOCAL_JEST_WORKERS=1`), và `ORCA_LOW_MEMORY=1` bật chia nhỏ lint-staged cùng
+ngưỡng tái tạo worker Jest sau test khi bộ nhớ vượt 512 MB. Ngưỡng này không phải giới hạn
+cứng cho tổng RAM. Toàn bộ lint, typecheck, test, build và runtime-check vẫn được giữ.
+
+Máy dư RAM có thể tăng `CHECK_LOCAL_PARALLEL` (1–3) và `CHECK_LOCAL_JEST_WORKERS`
+(số nguyên dương). `ORCA_LOW_MEMORY=0` tắt chia nhỏ lint-staged và ngưỡng tái tạo worker;
+hai giới hạn concurrency vẫn cần override riêng. Các biến này được đọc từ môi trường
+tiến trình, không tự nạp từ `.env`. Các lệnh `npm run lint|test|build` chạy riêng bên dưới
+không đi qua cấu hình mặc định của `check:local`.
+
 `check:local` hiện dùng Bash. Nếu chỉ dùng Windows PowerShell, chạy các bước đa nền tảng tương
 đương sau:
 

@@ -5,6 +5,7 @@ class ParcelQueueItemView {
   @ApiProperty() status!: string;
   @ApiProperty() version!: number;
   @ApiProperty() sequenceNo!: number;
+  @ApiProperty() orderCode!: string;
 }
 export class PackingQueueView {
   @ApiProperty({ type: [ParcelQueueItemView] }) items!: ParcelQueueItemView[];
@@ -33,7 +34,6 @@ class ParcelWaybillView {
     | null;
 }
 export class PackingDetailView extends ParcelQueueItemView {
-  @ApiProperty() orderCode!: string;
   @ApiProperty() recipientName!: string;
   @ApiProperty() recipientPhone!: string;
   @ApiProperty() recipientAddress!: string;
@@ -45,6 +45,11 @@ export class PackingDetailView extends ParcelQueueItemView {
 class ManifestWaybillView {
   @ApiProperty() id!: string;
   @ApiProperty({ type: String, nullable: true }) trackingNumber!: string | null;
+}
+class ManifestTrackedWaybillView extends ManifestWaybillView {
+  @ApiProperty() status!: string;
+  @ApiProperty({ type: String, nullable: true, format: 'date-time' })
+  pickedUpAt!: Date | null;
 }
 class HandoverWaybillView extends ManifestWaybillView {
   @ApiProperty({ type: String, nullable: true }) carrierAccountId!:
@@ -59,8 +64,11 @@ class ManifestView {
   @ApiProperty() parcelCount!: number;
   @ApiProperty() carrierAccountId!: string;
   @ApiProperty({ type: String, nullable: true }) carrierAckRef!: string | null;
-  @ApiProperty({ type: [ManifestWaybillView] })
-  shipments!: ManifestWaybillView[];
+  @ApiProperty({ type: String, nullable: true, format: 'date-time' })
+  signedAt!: Date | null;
+  @ApiProperty() hasHandoverPhoto!: boolean;
+  @ApiProperty({ type: [ManifestTrackedWaybillView] })
+  shipments!: ManifestTrackedWaybillView[];
 }
 export class HandoverOptionsView {
   @ApiProperty({ type: [HandoverWaybillView] })
@@ -72,4 +80,19 @@ export class HandoverOptionsView {
   @ApiProperty({ type: String, nullable: true }) nextManifestCursor!:
     | string
     | null;
+}
+export class HandoverEvidenceUploadView {
+  @ApiProperty() evidenceKey!: string;
+  @ApiProperty({ type: 'object', additionalProperties: true }) upload!: Record<
+    string,
+    unknown
+  >;
+}
+export class HandoverEvidenceConfirmedView {
+  @ApiProperty() evidenceKey!: string;
+  @ApiProperty() verified!: boolean;
+}
+export class HandoverEvidenceDownloadView {
+  @ApiProperty() downloadUrl!: string;
+  @ApiProperty() expiresInSeconds!: number;
 }

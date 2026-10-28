@@ -218,8 +218,28 @@ describe('WeeklyPayoutService', () => {
         }),
       });
       expect(f.tx.payoutLine.updateMany).toHaveBeenCalledTimes(
-        status === 'DRAFT' ? 1 : 0,
+        status === 'DRAFT' ? 1 : 2,
       );
+      if (status === 'SENT') {
+        expect(f.tx.payoutLine.updateMany).toHaveBeenCalledWith({
+          where: {
+            tenantId,
+            statementId: id,
+            lineStatus: 'ELIGIBLE',
+            orcaPayoutDisputePayoutLineId: { some: { status: 'OPEN' } },
+          },
+          data: { lineStatus: 'DEFERRED' },
+        });
+        expect(f.tx.payoutLine.updateMany).toHaveBeenCalledWith({
+          where: {
+            tenantId,
+            statementId: id,
+            lineStatus: 'ELIGIBLE',
+            orcaPayoutDisputePayoutLineId: { none: { status: 'OPEN' } },
+          },
+          data: { lineStatus: 'CONFIRMED' },
+        });
+      }
       expect(f.tx.outboxEvent.createMany).toHaveBeenCalledWith({
         data: [
           expect.objectContaining({

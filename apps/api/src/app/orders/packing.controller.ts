@@ -19,6 +19,12 @@ import {
   PackingQueueView,
   PackingDetailView,
   HandoverOptionsView,
+  PickEvidenceUploadDto,
+  PickEvidenceKeyDto,
+  RemoveManifestShipmentDto,
+  HandoverEvidenceUploadView,
+  HandoverEvidenceConfirmedView,
+  HandoverEvidenceDownloadView,
 } from '@orca/allocation';
 import {
   CurrentUser,
@@ -167,6 +173,91 @@ export class PackingController {
       orcaDatabaseContext(actor, 'handover.update', { warehouseId }),
       id,
       input,
+    );
+  }
+  @Post('manifests/:id/remove-parcel')
+  @HttpCode(200)
+  @RequireRoles('WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF')
+  @RequireOrcaAction('handover.create')
+  @ApiOkEnvelope(WarehouseOperationView)
+  @ApiOperation({
+    summary:
+      'Remove a parcel not physically handed over from an unsigned draft',
+  })
+  remove(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouseId: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() input: RemoveManifestShipmentDto,
+  ) {
+    return this.packing.removeDraftShipment(
+      orcaDatabaseContext(actor, 'handover.create', { warehouseId }),
+      id,
+      input,
+    );
+  }
+  @Post('manifests/:id/evidence/presign')
+  @HttpCode(200)
+  @RequireRoles('WAREHOUSE_STAFF')
+  @RequireOrcaAction('handover.update')
+  @ApiOperation({
+    summary: 'Upload a private photograph of the signed handover document',
+  })
+  @ApiOkEnvelope(HandoverEvidenceUploadView)
+  presignEvidence(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouseId: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() input: PickEvidenceUploadDto,
+  ) {
+    return this.packing.presignEvidence(
+      orcaDatabaseContext(actor, 'handover.update', { warehouseId }),
+      id,
+      input,
+    );
+  }
+  @Post('manifests/:id/evidence/confirm')
+  @HttpCode(200)
+  @RequireRoles('WAREHOUSE_STAFF')
+  @RequireOrcaAction('handover.update')
+  @ApiOperation({
+    summary:
+      'Verify the stored photograph bytes, checksum, ownership and current draft',
+  })
+  @ApiOkEnvelope(HandoverEvidenceConfirmedView)
+  confirmEvidence(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouseId: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() input: PickEvidenceKeyDto,
+  ) {
+    return this.packing.confirmEvidence(
+      orcaDatabaseContext(actor, 'handover.update', { warehouseId }),
+      id,
+      input.evidenceKey,
+    );
+  }
+  @Post('manifests/:id/evidence/download')
+  @HttpCode(200)
+  @RequireRoles('WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF')
+  @RequireOrcaAction('handover.read')
+  @ApiOperation({
+    summary:
+      'Read the attached signed handover photograph in the assigned warehouse',
+  })
+  @ApiOkEnvelope(HandoverEvidenceDownloadView)
+  downloadEvidence(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouseId: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+  ) {
+    return this.packing.downloadEvidence(
+      orcaDatabaseContext(actor, 'handover.read', { warehouseId }),
+      id,
     );
   }
 }

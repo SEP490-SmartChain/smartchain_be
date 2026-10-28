@@ -101,12 +101,43 @@ function fixture() {
       return work(tx as unknown as PrismaTypes.TransactionClient);
     },
   );
-  const service = new CommercialUsageService({
-    withOrcaActor,
-  } as unknown as PrismaService);
+  const service = new CommercialUsageService(
+    {
+      withOrcaActor,
+    } as unknown as PrismaService,
+    { now: () => new Date('2026-09-30T17:00:00Z') },
+  );
   return { service, orders, tx, withOrcaActor };
 }
 describe('CommercialUsageService', () => {
+  it('uses the same Vietnam month for usage and applied plan at the cycle boundary', async () => {
+    const { service, tx, orders } = fixture();
+    const result = await service.get(actor('SELLER_OWNER'));
+    expect(result.usage).toMatchObject({
+      periodFrom: '2026-10-01',
+      periodToExclusive: '2026-11-01',
+    });
+    expect(orders).toHaveBeenCalledWith({
+      where: {
+        tenantId,
+        kind: 'SALES',
+        createdAt: {
+          gte: new Date('2026-09-30T17:00:00Z'),
+          lt: new Date('2026-10-31T17:00:00Z'),
+        },
+      },
+    });
+    expect(tx.sellerPlanChange.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          tenantId,
+          contractId,
+          status: 'APPLIED',
+          effectiveOn: { lte: new Date('2026-10-01') },
+        },
+      }),
+    );
+  });
   it('keeps the effective applied plan even when it falls outside the latest 20 history entries', async () => {
     const { service, tx } = fixture();
     const effectivePlanId = '00000009-0000-4000-8000-000000000001';

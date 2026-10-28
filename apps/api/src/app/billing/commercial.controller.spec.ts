@@ -65,7 +65,11 @@ describe('SS-990 HTTP security and envelope', () => {
   const mockPayments = { pay: jest.fn() };
   const bank = { post: jest.fn() };
   const customs = { inquiries: jest.fn(), inquire: jest.fn() };
-  const lifecycle = { setService: jest.fn(), finalizeClosure: jest.fn() };
+  const lifecycle = {
+    setService: jest.fn(),
+    finalizeClosure: jest.fn(),
+    rejectPlanChange: jest.fn(),
+  };
   const authorization = {
     authorization: 'Bearer synthetic-test-token',
     'content-type': 'application/json',
@@ -126,6 +130,55 @@ describe('SS-990 HTTP security and envelope', () => {
       completedAt: null,
       hasEvidence: false,
     });
+  });
+  it('validates and routes the Admin rejection with seller resource scope', async () => {
+    iam.authenticate.mockResolvedValue(principal('ORCA_ADMIN'));
+    lifecycle.rejectPlanChange.mockResolvedValue({
+      id,
+      status: 'REJECTED',
+      effectiveOn: '2026-11-01',
+    });
+    const response = await fetch(
+      `${baseUrl}/tenants/${tenantId}/plan-changes/${id}/reject`,
+      {
+        method: 'POST',
+        headers: authorization,
+        body: JSON.stringify({
+          expectedVersion: 2,
+          reason: 'Missed approval cutoff',
+        }),
+      },
+    );
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({
+      success: true,
+      data: { id, status: 'REJECTED' },
+    });
+    expect(lifecycle.rejectPlanChange).toHaveBeenCalledWith(
+      principal('ORCA_ADMIN'),
+      tenantId,
+      id,
+      { expectedVersion: 2, reason: 'Missed approval cutoff' },
+    );
+    const invalid = await fetch(
+      `${baseUrl}/tenants/${tenantId}/plan-changes/${id}/reject`,
+      {
+        method: 'POST',
+        headers: authorization,
+        body: JSON.stringify({ expectedVersion: 0, reason: 'x' }),
+      },
+    );
+    expect(invalid.status).toBe(400);
+    const blank = await fetch(
+      `${baseUrl}/tenants/${tenantId}/plan-changes/${id}/reject`,
+      {
+        method: 'POST',
+        headers: authorization,
+        body: JSON.stringify({ expectedVersion: 2, reason: '     ' }),
+      },
+    );
+    expect(blank.status).toBe(400);
+    expect(lifecycle.rejectPlanChange).toHaveBeenCalledTimes(1);
   });
   it('requires authentication before exposing commercial state', async () => {
     const response = await fetch(`${baseUrl}/contracts`);
