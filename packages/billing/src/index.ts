@@ -35,3 +35,4 @@ export * from './lib/services/billing-notification-source';
 
 export { BillingClock } from './lib/services/billing-clock';
 export { WeeklyPayoutService } from './lib/services/weekly-payout.service';
+export { ServiceBillingOutboxService } from './lib/services/service-billing-outbox.service';
