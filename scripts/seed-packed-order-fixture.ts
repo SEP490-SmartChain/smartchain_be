@@ -69,6 +69,16 @@ export async function seedPackedFixture(
             }))
           )
             throw new Error('PACKED_FIXTURE.BOOKING_HISTORY_EXISTS');
+          if (
+            await tx.packingRecord.count({
+              where: {
+                tenantId,
+                orcaFulfillmentOrder: { parentOrderId: { in: orderIds } },
+                packedAt: { not: null },
+              },
+            })
+          )
+            throw new Error('PACKED_FIXTURE.PACKING_EVIDENCE_EXISTS');
           await tx.packingRecord.deleteMany({
             where: {
               tenantId,
