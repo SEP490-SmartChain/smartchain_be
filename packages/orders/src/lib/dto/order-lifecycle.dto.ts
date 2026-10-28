@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import {
   IsInt,
   IsString,
@@ -17,6 +18,9 @@ export class OrderVersionDto {
 
 export class OrderCorrectionDto extends OrderVersionDto {
   @ApiProperty()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
   @IsString()
   @MinLength(1)
   @MaxLength(150)
@@ -27,6 +31,9 @@ export class OrderCorrectionDto extends OrderVersionDto {
   recipientPhone!: string;
 
   @ApiProperty()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
   @IsString()
   @MinLength(5)
   @MaxLength(500)

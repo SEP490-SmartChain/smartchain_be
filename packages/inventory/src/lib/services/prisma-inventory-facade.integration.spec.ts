@@ -808,9 +808,24 @@ integration(
 
     it('SS-1125 runs the actual scheduled BullMQ TTL processor against restricted worker PostgreSQL', async () => {
       const port = Number(process.env['INVENTORY_TEST_REDIS_PORT']);
-      if (!workerUrl || !Number.isInteger(port) || port !== 16379)
+      if (
+        process.env['ORCA_DISPOSABLE_DB'] !== '1' ||
+        !workerUrl ||
+        !Number.isInteger(port) ||
+        port < 1 ||
+        port > 65535
+      )
         throw new Error(
-          'Dedicated INVENTORY_TEST_WORKER_URL and disposable Redis port 16379 are required.',
+          'Explicit disposable database, worker URL and loopback Redis port are required.',
+        );
+      const workerTarget = new URL(workerUrl);
+      if (
+        !['postgres:', 'postgresql:'].includes(workerTarget.protocol) ||
+        !['127.0.0.1', 'localhost'].includes(workerTarget.hostname) ||
+        !workerTarget.pathname.endsWith('_test')
+      )
+        throw new Error(
+          'Worker must use a loopback disposable *_test database.',
         );
       const f = await fixture(1);
       const [hold] = await facade.reserveFefo(

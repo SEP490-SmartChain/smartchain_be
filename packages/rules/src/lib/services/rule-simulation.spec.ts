@@ -1,5 +1,9 @@
 import 'reflect-metadata';
 import type { AuthzPrincipal } from '@orca/iam';
+import type {
+  AllocationSimulationPort,
+  CarrierSimulationPort,
+} from '@orca/shared';
 
 import {
   parseRuleDefinition,
@@ -52,6 +56,8 @@ describe('SS-1089 read-only rule simulation', () => {
   let repository: jest.Mocked<ConstructorParameters<typeof RulesService>[0]>;
   let cache: jest.Mocked<ConstructorParameters<typeof RulesService>[1]>;
   let targets: { verify: jest.Mock; list: jest.Mock };
+  let allocation: jest.Mocked<AllocationSimulationPort>;
+  let carrier: jest.Mocked<CarrierSimulationPort>;
   let service: RulesService;
   beforeEach(() => {
     repository = {
@@ -67,7 +73,34 @@ describe('SS-1089 read-only rule simulation', () => {
     };
     cache = { get: jest.fn(), put: jest.fn() };
     targets = { verify: jest.fn().mockResolvedValue(true), list: jest.fn() };
-    service = new RulesService(repository, cache, new RuleEngine(), targets);
+    allocation = {
+      preview: jest.fn().mockReturnValue({
+        basis: 'SIMULATED_INPUT',
+        strategy: 'NEAREST_WAREHOUSE',
+        status: 'BACKORDER',
+        reason: 'INSUFFICIENT_STOCK',
+        candidates: [],
+        lots: [],
+        parcels: [],
+        estimatedTotalVnd: null,
+        globalOptimum: false,
+      }),
+    };
+    carrier = {
+      preview: jest.fn().mockReturnValue({
+        basis: 'SIMULATED_INPUT',
+        selectedServiceId: fallbackId,
+        candidates: [],
+      }),
+    };
+    service = new RulesService(
+      repository,
+      cache,
+      new RuleEngine(),
+      targets,
+      allocation,
+      carrier,
+    );
     repository.effective.mockResolvedValue([{ id, version: 2 }]);
     repository.definitionAt.mockResolvedValue(definition());
     repository.get.mockResolvedValue({
@@ -92,6 +125,253 @@ describe('SS-1089 read-only rule simulation', () => {
     expect(repository.change).not.toHaveBeenCalled();
     expect(repository.reorder).not.toHaveBeenCalled();
     expect(cache.put).not.toHaveBeenCalled();
+  });
+  const allocationRequest = () => ({
+    kind: 'ALLOCATION',
+    sample: {
+      sellerId,
+      provinceCode: '01',
+      itemCount: 2,
+      codAmountVnd: '10000',
+      isCod: true,
+    },
+    projection: {
+      asOf: '2026-10-26',
+      destinationProvince: '01',
+      destinationRegion: 'NORTH',
+      items: [
+        {
+          productId: 'SKU',
+          qty: 2,
+          unitValueVnd: '5000',
+          trackExpiry: false,
+          minOutboundDays: 0,
+          active: true,
+        },
+      ],
+      warehouses: [],
+      stock: [],
+      codVnd: '12000',
+      buyerFreightVnd: '2000',
+      splitPenaltyVnd: '0',
+      expiryRiskVnd: '0',
+    },
+  });
+  const carrierRequest = () => ({
+    kind: 'CARRIER',
+    sample: { sellerId, provinceCode: '01', weightG: 1500 },
+    projection: {
+      measurements: {
+        weightGram: 1500,
+        lengthCm: 10,
+        widthCm: 10,
+        heightCm: 10,
+      },
+      tariffs: [{ serviceId }, { serviceId: fallbackId }],
+    },
+  });
+  const carrierPolicy = () => {
+    repository.definitionAt.mockResolvedValue(
+      definition({
+        kind: 'CARRIER',
+        action: {
+          carrierServiceId: serviceId,
+          fallbackServiceIds: [fallbackId],
+        },
+      }),
+    );
+    targets.list.mockResolvedValue({
+      items: [
+        { id: fallbackId, name: 'Fallback' },
+        { id: serviceId, name: 'Primary' },
+      ],
+      pagination: { limit: 100, hasNext: false, nextCursor: null },
+    });
+  };
+  it('projects using the selected immutable policy strategy and clears the pending marker', async () => {
+    repository.definitionAt.mockResolvedValue(
+      definition({ action: { strategy: 'EXPIRY_FIRST' } }),
+    );
+    const request = allocationRequest();
+    const before = JSON.stringify(request);
+    const result = await service.simulate(actor, request);
+    expect(allocation.preview).toHaveBeenCalledWith(
+      request.projection,
+      'EXPIRY_FIRST',
+    );
+    expect(result.allocation).toEqual({
+      basis: 'SIMULATED_INPUT',
+      strategy: 'NEAREST_WAREHOUSE',
+      status: 'BACKORDER',
+      reason: 'INSUFFICIENT_STOCK',
+      candidates: [],
+      lots: [],
+      parcels: [],
+      estimatedTotalVnd: null,
+      globalOptimum: false,
+    });
+    expect(result.pending).toEqual([]);
+    expect(carrier.preview).not.toHaveBeenCalled();
+    expect(JSON.stringify(request)).toBe(before);
+  });
+  it('validates the snapshot even without a matching policy but never returns a default plan', async () => {
+    repository.effective.mockResolvedValue([]);
+    const request = allocationRequest();
+    const result = await service.simulate(actor, request);
+    expect(allocation.preview).toHaveBeenCalledWith(
+      request.projection,
+      'NEAREST_WAREHOUSE',
+    );
+    expect(result).toMatchObject({ match: null, pending: [] });
+    expect(result).not.toHaveProperty('allocation');
+  });
+  it.each([
+    { provinceCode: '79' },
+    { itemCount: 3 },
+    { codAmountVnd: '12000' },
+    { isCod: false },
+  ])(
+    'rejects policy facts inconsistent with the snapshot: %j',
+    async (changed) => {
+      const request = allocationRequest();
+      await expect(
+        service.simulate(actor, {
+          ...request,
+          sample: { ...request.sample, ...changed },
+        }),
+      ).rejects.toMatchObject({ code: 'RULES.INVALID_FACTS' });
+      expect(allocation.preview).not.toHaveBeenCalled();
+    },
+  );
+  it.each([null, {}, [{}], [{ qty: '2' }]])(
+    'rejects invalid item counts before invoking the owner projection: %j',
+    async (items) => {
+      const request = allocationRequest();
+      await expect(
+        service.simulate(actor, {
+          ...request,
+          projection: { ...request.projection, items },
+        }),
+      ).rejects.toMatchObject({ code: 'RULES.INVALID_FACTS' });
+      expect(allocation.preview).not.toHaveBeenCalled();
+    },
+  );
+  it('accepts a non-COD snapshot whose collection contains only buyer freight', async () => {
+    const request = allocationRequest();
+    await service.simulate(actor, {
+      ...request,
+      sample: { ...request.sample, codAmountVnd: '0', isCod: false },
+      projection: { ...request.projection, codVnd: '2000' },
+    });
+    expect(allocation.preview).toHaveBeenCalledTimes(1);
+  });
+  it('passes an exact saved strategy to the owner rather than the published strategy', async () => {
+    const result = await service.simulate(actor, {
+      ...allocationRequest(),
+      sample: { sellerId, provinceCode: '79' },
+      projection: {
+        ...allocationRequest().projection,
+        destinationProvince: '79',
+      },
+      candidate: { ruleId: id, version: 3 },
+    });
+    expect(result.match?.ruleVersion).toBe(3);
+    expect(allocation.preview).toHaveBeenCalledWith(
+      expect.anything(),
+      'NEAREST_WAREHOUSE',
+    );
+  });
+  it('fails closed when the allocation projection port is not wired', async () => {
+    const unwired = new RulesService(
+      repository,
+      cache,
+      new RuleEngine(),
+      targets,
+    );
+    await expect(
+      unwired.simulate(actor, allocationRequest()),
+    ).rejects.toMatchObject({ code: 'RULES.DEPENDENCY_UNAVAILABLE' });
+  });
+  it('passes only the verified primary/fallback chain to rating in policy order', async () => {
+    carrierPolicy();
+    const request = carrierRequest();
+    const result = await service.simulate(
+      { ...actor, roles: ['ORCA_ADMIN'] },
+      request,
+    );
+    expect(carrier.preview).toHaveBeenCalledWith(request.projection, [
+      serviceId,
+      fallbackId,
+    ]);
+    expect(result.carrierQuote).toEqual({
+      basis: 'SIMULATED_INPUT',
+      selectedServiceId: fallbackId,
+      candidates: [],
+    });
+    expect(result.pending).toEqual([]);
+    expect(allocation.preview).not.toHaveBeenCalled();
+  });
+  it.each([null, [], {}, { weightGram: '1500' }, { weightGram: 1499 }])(
+    'rejects a carrier snapshot whose measurements do not bind to the policy facts: %j',
+    async (measurements) => {
+      carrierPolicy();
+      const request = carrierRequest();
+      await expect(
+        service.simulate(actor, {
+          ...request,
+          projection: { ...request.projection, measurements },
+        }),
+      ).rejects.toMatchObject({ code: 'RULES.INVALID_FACTS' });
+      expect(carrier.preview).not.toHaveBeenCalled();
+    },
+  );
+  it('validates unmatched carrier input locally without catalog discovery or a selected quote', async () => {
+    repository.effective.mockResolvedValue([]);
+    const request = carrierRequest();
+    const result = await service.simulate(actor, request);
+    expect(carrier.preview).toHaveBeenCalledWith(request.projection, [
+      serviceId,
+      fallbackId,
+    ]);
+    expect(result).toMatchObject({
+      match: null,
+      pending: [],
+      carrierServices: [],
+    });
+    expect(result).not.toHaveProperty('carrierQuote');
+    expect(targets.list).not.toHaveBeenCalled();
+  });
+  it('propagates owner validation failure instead of reporting unmatched data as valid', async () => {
+    repository.effective.mockResolvedValue([]);
+    const error = new Error('Synthetic owner rejects the snapshot');
+    carrier.preview.mockImplementation(() => {
+      throw error;
+    });
+    await expect(service.simulate(actor, carrierRequest())).rejects.toBe(error);
+    expect(targets.list).not.toHaveBeenCalled();
+  });
+  it('fails closed when the carrier projection port is not wired', async () => {
+    carrierPolicy();
+    const unwired = new RulesService(
+      repository,
+      cache,
+      new RuleEngine(),
+      targets,
+    );
+    await expect(
+      unwired.simulate(actor, carrierRequest()),
+    ).rejects.toMatchObject({ code: 'RULES.DEPENDENCY_UNAVAILABLE' });
+  });
+  it('denies Admin-only allocation before any projection or policy read', async () => {
+    await expect(
+      service.simulate(
+        { ...actor, roles: ['ORCA_ADMIN'] },
+        allocationRequest(),
+      ),
+    ).rejects.toMatchObject({ code: 'AUTH.FORBIDDEN' });
+    expect(repository.effective).not.toHaveBeenCalled();
+    expect(targets.verify).not.toHaveBeenCalled();
+    expect(allocation.preview).not.toHaveBeenCalled();
   });
   it('uses exact published versions and reports pending allocation rather than a fake chosen warehouse', async () => {
     const result = await service.simulate(actor, sample());

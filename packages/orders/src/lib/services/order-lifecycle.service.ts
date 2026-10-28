@@ -29,6 +29,15 @@ export class OrderLifecycleService {
         'Seller Owner scope is required.',
       );
     if (correction) {
+      if (
+        !correction.recipientName.trim() ||
+        correction.recipientAddress.trim().length < 5
+      )
+        throw orderIntakeError(
+          'ORDERS.INVALID_CORRECTION',
+          'VALIDATION',
+          'Provide a recipient name and a complete delivery address.',
+        );
       const divisions = await this.directory.get();
       if (
         !divisions.some(

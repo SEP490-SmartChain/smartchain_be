@@ -6,6 +6,10 @@ import type {
   RoutingRuleAction,
 } from './rule-engine.types';
 import { isDataObject, isFieldValue, isRuleField } from './rule-snapshot';
+import type {
+  AllocationSimulationProjection,
+  CarrierSimulationProjection,
+} from '@orca/shared';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export interface SimulationInput {
@@ -14,6 +18,7 @@ export interface SimulationInput {
     readonly sellerId: string;
   };
   readonly candidate?: { readonly ruleId: string; readonly version: number };
+  readonly projection?: Record<string, unknown>;
 }
 export interface SimulationRule {
   readonly id: string;
@@ -52,13 +57,15 @@ export interface SimulationResult {
     readonly role: 'PRIMARY' | 'FALLBACK';
   }[];
   readonly pending: readonly ('ALLOCATION_PREVIEW' | 'CARRIER_QUOTE')[];
+  readonly allocation?: AllocationSimulationProjection;
+  readonly carrierQuote?: CarrierSimulationProjection;
 }
 
 export function parseSimulationInput(value: unknown): SimulationInput {
   if (
     !isDataObject(value) ||
     Object.keys(value).some(
-      (key) => !['kind', 'sample', 'candidate'].includes(key),
+      (key) => !['kind', 'sample', 'candidate', 'projection'].includes(key),
     ) ||
     (value.kind !== 'ALLOCATION' && value.kind !== 'CARRIER') ||
     !isDataObject(value.sample)
@@ -89,6 +96,8 @@ export function parseSimulationInput(value: unknown): SimulationInput {
   }
   const sellerId = sample['sellerId'];
   if (typeof sellerId !== 'string' || !sellerId) throw invalidRuleFacts();
+  if (Object.hasOwn(value, 'projection') && !isDataObject(value['projection']))
+    throw invalidRuleFacts();
   let candidate: SimulationInput['candidate'];
   if (Object.hasOwn(value, 'candidate')) {
     const input = value.candidate;
@@ -112,6 +121,9 @@ export function parseSimulationInput(value: unknown): SimulationInput {
     kind: value.kind,
     sample: { ...sample, sellerId },
     ...(candidate ? { candidate } : {}),
+    ...(isDataObject(value['projection'])
+      ? { projection: value['projection'] }
+      : {}),
   };
 }
 

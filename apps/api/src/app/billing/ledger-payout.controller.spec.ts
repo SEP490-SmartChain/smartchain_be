@@ -390,6 +390,22 @@ describe('LedgerPayoutController HTTP contract', () => {
       /"name":"(limit|cursor)"/,
     );
     expect(
+      document.components?.schemas?.['PayoutStatementDetailDto'],
+    ).toMatchObject({
+      properties: { review: expect.anything(), transfer: expect.anything() },
+    });
+    expect(
+      document.components?.schemas?.['PayoutReviewSummaryDto'],
+    ).toMatchObject({
+      properties: { disputedCreditsVnd: { type: 'string' } },
+    });
+    expect(
+      document.components?.schemas?.['PayoutTransferViewDto'],
+    ).toBeDefined();
+    expect(
+      JSON.stringify(document.components?.schemas?.['PayoutTransferViewDto']),
+    ).not.toContain('evidenceKey');
+    expect(
       document.paths['/v1/billing/statements/{id}/confirm']?.post?.responses,
     ).toHaveProperty('201');
     expect(

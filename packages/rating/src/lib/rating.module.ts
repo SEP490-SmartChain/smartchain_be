@@ -6,8 +6,9 @@ import { TariffRepository } from './repositories/tariff.repository';
 import { RatingCache } from './adapters/rating-cache';
 
 import { RatingService } from './services/rating.service';
-import { AllocationCostPort } from '@orca/shared';
+import { AllocationCostPort, CarrierSimulationPort } from '@orca/shared';
 import { AllocationCostService } from './services/allocation-cost.service';
+import { CarrierSimulationService } from './services/carrier-simulation.service';
 
 /**
  * RatingModule — public API của package `@orca/rating`.
@@ -23,7 +24,13 @@ import { AllocationCostService } from './services/allocation-cost.service';
     TariffRepository,
     RatingCache,
     { provide: AllocationCostPort, useClass: AllocationCostService },
+    { provide: CarrierSimulationPort, useClass: CarrierSimulationService },
   ],
-  exports: [RatingService, TariffRepository, AllocationCostPort],
+  exports: [
+    RatingService,
+    TariffRepository,
+    AllocationCostPort,
+    CarrierSimulationPort,
+  ],
 })
 export class RatingModule {}

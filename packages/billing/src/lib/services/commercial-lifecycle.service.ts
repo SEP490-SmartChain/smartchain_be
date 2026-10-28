@@ -10,7 +10,11 @@ import {
 } from '@orca/iam';
 
 import { commercialError } from '../domain/commercial.errors';
-import { nextCycleDate } from '../domain/commercial.rules';
+import {
+  nextCycleDate,
+  planChangeEffectiveAt,
+} from '../domain/commercial.rules';
+import { BillingClock } from './billing-clock';
 import type {
   CommercialVersionCommandDto,
   RequestPlanChangeDto,
@@ -24,7 +28,10 @@ import {
 
 @Injectable()
 export class CommercialLifecycleService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly clock: BillingClock,
+  ) {}
 
   async finalizeClosure(
     actor: AuthPrincipal,
@@ -50,6 +57,12 @@ export class CommercialLifecycleService {
               where: { id: tenant.currentContractId },
             })
           : null;
+        if (
+          contract?.status === 'TERMINATED' &&
+          tenant?.serviceStatus === 'CLOSED' &&
+          contract.version === command.expectedVersion + 1
+        )
+          return { contractId: contract.id, status: 'TERMINATED' };
         if (
           !contract ||
           contract.version !== command.expectedVersion ||
@@ -150,7 +163,11 @@ export class CommercialLifecycleService {
             orcaDatabaseContext(actor, 'finance.read', { tenantId }),
           );
           // Payment posting never reactivates an Admin suspension.
-          const ready = await currentContractFunded(tx, tenantId, new Date());
+          const ready = await currentContractFunded(
+            tx,
+            tenantId,
+            this.clock.now(),
+          );
           if (!ready)
             throw commercialError(
               'ACTIVATION_REQUIREMENTS_UNMET',
@@ -216,6 +233,30 @@ export class CommercialLifecycleService {
       orcaDatabaseContext(actor, 'contract.create'),
       async (tx) => {
         await tx.$queryRaw`SELECT id FROM tenants WHERE id=${tenantId}::uuid FOR UPDATE`;
+        const replay = await tx.sellerPlanChange.findUnique({
+          where: {
+            tenantId_operationKey: {
+              tenantId,
+              operationKey: input.operationKey,
+            },
+          },
+        });
+        if (replay) {
+          if (
+            replay.planVersionId !== input.planVersionId ||
+            replay.requestedByUserId !== actor.userId
+          )
+            throw commercialError(
+              'IDEMPOTENCY_CONFLICT',
+              'This plan-change reference has different content.',
+            );
+          return {
+            id: replay.id,
+            status: replay.status,
+            effectiveOn: replay.effectiveOn.toISOString().slice(0, 10),
+          };
+        }
+        const now = this.clock.now();
         const tenant = await tx.tenant.findUnique({
           where: { id: tenantId },
           select: { currentContractId: true, serviceStatus: true },
@@ -234,41 +275,21 @@ export class CommercialLifecycleService {
             'ACTIVE_CONTRACT_REQUIRED',
             'Plan changes require the current active contract.',
           );
-        const replay = await tx.sellerPlanChange.findUnique({
-          where: {
-            tenantId_operationKey: {
-              tenantId,
-              operationKey: input.operationKey,
-            },
-          },
-        });
-        if (replay) {
-          if (
-            replay.contractId !== contract.id ||
-            replay.planVersionId !== input.planVersionId ||
-            replay.requestedByUserId !== actor.userId
-          )
-            throw commercialError(
-              'IDEMPOTENCY_CONFLICT',
-              'This plan-change reference has different content.',
-            );
-          return {
-            id: replay.id,
-            status: replay.status,
-            effectiveOn: replay.effectiveOn.toISOString().slice(0, 10),
-          };
-        }
         if (contract.version !== input.expectedVersion)
           throw commercialError(
             'CONTRACT_STALE',
             'Refresh the contract before changing its plan.',
           );
+        await PrismaService.applyOrcaContext(
+          tx,
+          orcaDatabaseContext(actor, 'tariff.read'),
+        );
         const plan = await tx.servicePlanVersion.findFirst({
           where: {
             id: input.planVersionId,
             orcaPlan: { code: { in: ['BASIC', 'STANDARD'] } },
-            effectiveFrom: { lte: new Date() },
-            OR: [{ effectiveTo: null }, { effectiveTo: { gt: new Date() } }],
+            effectiveFrom: { lte: now },
+            OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }],
           },
         });
         if (!plan)
@@ -277,6 +298,10 @@ export class CommercialLifecycleService {
             'Choose a published effective plan.',
             'NOT_FOUND',
           );
+        await PrismaService.applyOrcaContext(
+          tx,
+          orcaDatabaseContext(actor, 'contract.create'),
+        );
         if (
           await tx.sellerPlanChange.findFirst({
             where: {
@@ -315,7 +340,7 @@ export class CommercialLifecycleService {
             contractId: contract.id,
             planVersionId: plan.id,
             requestedByUserId: actor.userId,
-            effectiveOn: nextCycleDate(new Date()),
+            effectiveOn: nextCycleDate(now),
             operationKey: input.operationKey,
             status: 'REQUESTED',
           },
@@ -368,7 +393,7 @@ export class CommercialLifecycleService {
         });
         const tenant = await tx.tenant.findUnique({
           where: { id: tenantId },
-          select: { currentContractId: true },
+          select: { currentContractId: true, serviceStatus: true },
         });
         if (!change || change.contractId !== tenant?.currentContractId)
           throw commercialError(
@@ -381,7 +406,16 @@ export class CommercialLifecycleService {
             status: change.status,
             effectiveOn: change.effectiveOn.toISOString().slice(0, 10),
           };
-        if (change.status !== 'REQUESTED' || change.effectiveOn <= new Date())
+        const contract = await tx.sellerContract.findUnique({
+          where: { id: change.contractId },
+        });
+        if (
+          change.status !== 'REQUESTED' ||
+          planChangeEffectiveAt(change.effectiveOn) <= this.clock.now() ||
+          tenant?.serviceStatus !== 'ACTIVE' ||
+          !contract ||
+          !['ACCEPTED', 'CONFIRMED'].includes(contract.status)
+        )
           throw commercialError(
             'PLAN_CHANGE_STALE',
             'Submit a new request for the next billing period.',
@@ -399,7 +433,7 @@ export class CommercialLifecycleService {
               aggregateType: 'contract',
               aggregateId: change.contractId,
               type: 'commercial.plan_change_due',
-              availableAt: change.effectiveOn,
+              availableAt: planChangeEffectiveAt(change.effectiveOn),
               payload: {
                 version: '1.0',
                 tenantId,
@@ -414,6 +448,80 @@ export class CommercialLifecycleService {
           status: 'SCHEDULED',
           effectiveOn: change.effectiveOn.toISOString().slice(0, 10),
         };
+      },
+    );
+  }
+
+  async rejectPlanChange(
+    actor: AuthPrincipal,
+    tenantId: string,
+    id: string,
+    command: CommercialVersionCommandDto,
+  ): Promise<{ id: string; status: string; effectiveOn: string }> {
+    if (actor.actorScope !== 'PLATFORM' || !actor.roles.includes('ORCA_ADMIN'))
+      throw commercialError(
+        'ADMIN_REQUIRED',
+        'Only Admin may reject a plan change.',
+        'AUTHORIZATION',
+      );
+    return this.prisma.withOrcaActor(
+      orcaDatabaseContext(actor, 'contract.update', { tenantId }),
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM tenants WHERE id=${tenantId}::uuid FOR UPDATE`;
+        const change = await tx.sellerPlanChange.findFirst({
+          where: { id, tenantId },
+        });
+        const tenant = await tx.tenant.findUnique({
+          where: { id: tenantId },
+          select: { currentContractId: true },
+        });
+        if (!change || change.contractId !== tenant?.currentContractId)
+          throw commercialError(
+            'PLAN_CHANGE_NOT_CURRENT',
+            'This request is not for the current contract.',
+          );
+        const result = {
+          id,
+          status: 'REJECTED',
+          effectiveOn: change.effectiveOn.toISOString().slice(0, 10),
+        };
+        if (change.status === 'REJECTED') return result;
+        const contract = await tx.sellerContract.findUnique({
+          where: { id: change.contractId },
+        });
+        if (
+          change.status !== 'REQUESTED' ||
+          contract?.version !== command.expectedVersion
+        )
+          throw commercialError(
+            'PLAN_CHANGE_STALE',
+            'Refresh the current request before rejecting it.',
+          );
+        await tx.sellerPlanChange.update({
+          where: { id },
+          data: { status: 'REJECTED' },
+        });
+        await tx.outboxEvent.createMany({
+          data: [
+            {
+              id: randomUUID(),
+              tenantId,
+              ownerScope: 'TENANT',
+              aggregateType: 'contract',
+              aggregateId: change.contractId,
+              type: 'commercial.plan_change_rejected',
+              payload: {
+                version: '1.0',
+                tenantId,
+                contractId: change.contractId,
+                changeId: id,
+                actorPlatformUserId: actor.userId,
+                reason: command.reason,
+              },
+            },
+          ],
+        });
+        return result;
       },
     );
   }
@@ -466,7 +574,7 @@ export class CommercialLifecycleService {
           where: { id: contract.id },
           data: {
             status: 'TERMINATING',
-            closureRequestedAt: new Date(),
+            closureRequestedAt: this.clock.now(),
             version: { increment: 1 },
           },
         });

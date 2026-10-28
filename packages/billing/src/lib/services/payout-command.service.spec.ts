@@ -67,6 +67,7 @@ function line(amount = '1000', disputed = false) {
     statementId: id,
     includedAmountVnd: money(amount),
     lineStatus: 'ELIGIBLE',
+    orcaLedgerEntry: { entryType: 'COD_CREDIT', sourceType: 'SYNTHETIC' },
     orcaPayoutDisputePayoutLineId: disputed ? [{ id: disputeId }] : [],
   };
 }
@@ -91,6 +92,9 @@ async function fixture(row = statement(), now = monday) {
       updateMany: jest.fn(),
     },
     payoutDispute: {
+      aggregate: jest
+        .fn()
+        .mockResolvedValue({ _sum: { disputedAmountVnd: money('0') } }),
       findFirst: jest.fn().mockResolvedValue({
         id: disputeId,
         status: 'OPEN',
@@ -316,7 +320,7 @@ describe('PayoutCommandService', () => {
       }),
     ).resolves.toMatchObject({
       status: 'SENT',
-      version: 1,
+      version: 2,
       disputeId: expect.any(String),
     });
     expect(f.tx.payoutDispute.create).toHaveBeenCalledWith({
@@ -328,6 +332,10 @@ describe('PayoutCommandService', () => {
       }),
     });
     expect(f.tx.payoutLine.update).not.toHaveBeenCalled();
+    expect(f.tx.payoutStatement.update).toHaveBeenCalledWith({
+      where: { id },
+      data: { version: { increment: 1 } },
+    });
     expect(f.tx.sellerLedgerEntry.create).not.toHaveBeenCalled();
   });
   it.each(['short', 'missing', 'open', 'late'] as const)(
@@ -392,13 +400,16 @@ describe('PayoutCommandService', () => {
     f.tx.payoutStatement.aggregate.mockResolvedValue({
       _sum: { approvedAmountVnd: money('200') },
     });
+    f.tx.payoutDispute.aggregate.mockResolvedValue({
+      _sum: { disputedAmountVnd: money('100') },
+    });
 
     await expect(
       f.service.approve(accountant, id, tenantId, command),
     ).resolves.toMatchObject({ status: 'APPROVED', version: 2 });
     expect(f.tx.payoutStatement.update).toHaveBeenCalledWith({
       where: { id },
-      data: expect.objectContaining({ approvedAmountVnd: money('700') }),
+      data: expect.objectContaining({ approvedAmountVnd: money('600') }),
     });
     expect(f.tx.payoutLine.update).toHaveBeenCalledWith({
       where: { id: lineId },
@@ -409,6 +420,66 @@ describe('PayoutCommandService', () => {
       data: { lineStatus: 'CONFIRMED' },
     });
     expect(f.tx.sellerLedgerEntry.create).not.toHaveBeenCalled();
+  });
+  it('does not use disputed COD to fund fees when it is the only remaining balance', async () => {
+    const f = await fixture(
+      statement({ status: 'CONFIRMED', eligibleAmountVnd: money('100') }),
+      wednesday,
+    );
+    f.tx.payoutLine.findMany.mockResolvedValue([
+      line('100', true),
+      { ...line('900'), id: disputeId },
+      { ...line('-900'), id },
+    ]);
+    f.tx.sellerLedgerEntry.aggregate.mockResolvedValue({
+      _sum: { signedAmountVnd: money('100') },
+    });
+    await f.service.approve(accountant, id, tenantId, command);
+    expect(f.tx.payoutStatement.update).toHaveBeenCalledWith({
+      where: { id },
+      data: expect.objectContaining({
+        status: 'CLOSED',
+        approvedAmountVnd: money('0'),
+      }),
+    });
+    expect(f.tx.payoutLine.update).toHaveBeenCalledWith({
+      where: { id: lineId },
+      data: { lineStatus: 'DEFERRED' },
+    });
+  });
+  it('reserves unresolved credits from earlier statements before approving a new payout', async () => {
+    const f = await fixture(statement({ status: 'CONFIRMED' }), wednesday);
+    f.tx.payoutDispute.aggregate.mockResolvedValue({
+      _sum: { disputedAmountVnd: money('100') },
+    });
+    f.tx.sellerLedgerEntry.aggregate.mockResolvedValue({
+      _sum: { signedAmountVnd: money('150') },
+    });
+    await f.service.approve(accountant, id, tenantId, command);
+    expect(f.tx.payoutStatement.update).toHaveBeenCalledWith({
+      where: { id },
+      data: expect.objectContaining({ approvedAmountVnd: money('50') }),
+    });
+  });
+  it('cannot substitute a bank overpayment for disputed COD proceeds', async () => {
+    const f = await fixture(statement({ status: 'AUTO_CONFIRMED' }), wednesday);
+    f.tx.payoutLine.findMany.mockResolvedValue([
+      line('1000', true),
+      {
+        ...line('1000'),
+        id,
+        orcaLedgerEntry: { entryType: 'PAYMENT', sourceType: 'BANK_RECEIPT' },
+      },
+    ]);
+    await f.service.approve(accountant, id, tenantId, command);
+    expect(f.tx.payoutStatement.update).toHaveBeenCalledWith({
+      where: { id },
+      data: expect.objectContaining({
+        status: 'CLOSED',
+        approvedAmountVnd: money('0'),
+      }),
+    });
+    expect(f.tx.payoutTransfer.create).not.toHaveBeenCalled();
   });
   it('closes a nonpositive payout and defers lines without making a transfer', async () => {
     const f = await fixture(statement({ status: 'CONFIRMED' }), wednesday);

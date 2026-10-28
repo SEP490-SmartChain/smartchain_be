@@ -41,3 +41,9 @@ Managed feeds dùng `seller-sheet-feed.generated.ts` được sinh cùng export 
 ## Sprint 5 admission and seller withdrawal
 
 Order admission now checks the billing verdict inside the intake transaction after durable replay, including CHANNEL authentication. The former permissive billing adapter is removed. Owner withdrawal intake registers a versioned return address and accepts a named warehouse/product/lot request with a stable clientRequestId. The server owns the address snapshot, zero COD, eligibility checks and transactional outbox. Retry after an unknown response returns the committed order without consuming stock twice. See [Sprint 5 contracts and verification](../../docs/SPRINT5-ALLOCATION-PICKING.md).
+
+## Sprint 6 correction and terminal rollup
+
+Correction accepts only validation-failed orders without fulfillment work. Name and address are trimmed before validation; blank names and addresses shorter than five characters are rejected without persistence. Redispatch preserves the original order identity.
+
+UC-102 closes all-terminal mixed parcel outcomes as `COMPLETED_WITH_EXCEPTION`; all delivered and all returned retain their dedicated statuses. Current committed child shipment state is authoritative, with durable event deduplication and terminal parent protection. Deploy the additive enum migration `20261024091000` before the rollup migration `20261024091100`, and release the FE status label/schema with it.
