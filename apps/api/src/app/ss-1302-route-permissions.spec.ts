@@ -64,6 +64,7 @@ import { OrderIngestController } from './orders/order-ingest.controller';
 import { SellerOrdersController } from './orders/seller-orders.controller';
 import { SellerWithdrawalController } from './orders/seller-withdrawal.controller';
 import { PickingController } from './orders/picking.controller';
+import { PackingController } from './orders/packing.controller';
 import { PlatformCarrierAccountsController } from './platform/platform-carrier-accounts.controller';
 import { PlatformCarriersController } from './platform/platform-carriers.controller';
 import { PlatformTariffsController } from './platform/platform-tariffs.controller';
@@ -78,6 +79,7 @@ import { UploadsController } from './uploads/uploads.controller';
 import { WarehouseController } from './warehouse/warehouse.controller';
 import { WarehouseVisualLayoutController } from './warehouse/warehouse-visual-layout.controller';
 import { WarehouseLayoutController } from './warehouse/warehouse-layout.controller';
+import { SellerNotificationsController } from './webhooks/seller-notifications.controller';
 import { WebhookEndpointController } from './webhooks/webhook-endpoint.controller';
 
 const ROLES: readonly OrcaRole[] = [
@@ -143,6 +145,21 @@ const AUDIT: readonly ControllerAudit[] = [
     methods: { correct: OWNER, redispatch: OWNER },
   },
   {
+    controller: PackingController,
+    methods: {
+      list: RECEIVERS,
+      detail: RECEIVERS,
+      pack: STAFF,
+      options: RECEIVERS,
+      create: RECEIVERS,
+      sign: STAFF,
+      remove: RECEIVERS,
+      presignEvidence: STAFF,
+      confirmEvidence: STAFF,
+      downloadEvidence: RECEIVERS,
+    },
+  },
+  {
     controller: PickingController,
     methods: {
       list: RECEIVERS,
@@ -193,6 +210,7 @@ const AUDIT: readonly ControllerAudit[] = [
       entries: FINANCIAL,
       list: FINANCIAL,
       detail: FINANCIAL,
+      pdf: FINANCIAL,
       lines: FINANCIAL,
       send: ['ORCA_ACCOUNTANT'],
       confirm: OWNER,
@@ -629,6 +647,17 @@ const AUDIT: readonly ControllerAudit[] = [
       createBin: MANAGER,
       bulk: MANAGER,
       updateBin: MANAGER,
+    },
+  },
+  {
+    // SS-1035 delivery is Owner-only, not an Accountant posting or Staff read.
+    controller: SellerNotificationsController,
+    methods: {
+      refresh: OWNER,
+      pending: OWNER,
+      get: OWNER,
+      claim: OWNER,
+      outcome: OWNER,
     },
   },
   {

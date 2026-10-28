@@ -17,6 +17,15 @@ isolated migration/RLS/concurrency tests; see [billing contract](../../docs/SS-9
 
 Nx tags: `type:infra`, `scope:db`
 
+Interactive transactions have a finite 10-second execution budget and a 2-second
+connection-acquisition budget. Explicit Prisma transaction options still override
+these defaults. This accommodates the authorization, stock locks, ledger and outbox
+steps that exceeded Prisma's five-second default during local UAT; it is not a latency
+SLO. Keep network calls outside transactions. Context helpers classify expired or
+unavailable transactions as retryable `DATABASE.TRANSACTION_UNAVAILABLE` (HTTP 503),
+preserve the original cause and never replay transaction callbacks automatically.
+Clients must check the result and retain the same operation reference when retrying.
+
 Toàn bộ hạ tầng lưu trữ. PostgreSQL: Prisma client, schema, migration, Row-Level Security, transaction helper, transactional outbox. MongoDB: Mongoose connection và collection cho audit trail và log JSON của mọi lời gọi 3PL. Không chứa quyết định nghiệp vụ.
 
 Ranh giới phụ thuộc của package này được khai báo trong `eslint.config.mjs` ở
@@ -101,3 +110,10 @@ Chạy từ root BE; đổi image sang `postgres:15-alpine` để kiểm phiên 
 port, repo read-only, toàn bộ DB nằm trong container rồi tự xóa. Script replay cả lịch sử migration
 trên DB mới và DB có legacy fixtures, kiểm FK/CHECK/RLS/financial/booking/provenance và concurrency.
 Không dùng URL trong `.env`. Kết quả và giới hạn ở [verification](../../docs/ORCA-SRS-VERIFICATION.md).
+
+## SS-1035 seller notifications
+
+Owner-scoped delivery intents and WF-11/WF-13 use the existing fanout and scoped
+public APIs. Business eligibility remains in Billing/Orders; no notification
+posts money or changes orders/stock. Contract, release order, recovery and tests:
+[SS-1035](../../docs/SS-1035-SELLER-NOTIFICATIONS.md).

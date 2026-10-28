@@ -49,6 +49,22 @@ function fixture() {
         },
       ]),
     },
+    billableEvent: {
+      findMany: jest.fn(
+        async () =>
+          [] as {
+            id: string;
+            feeType: string;
+            refType: string;
+            refId: string;
+          }[],
+      ),
+    },
+    order: {
+      findMany: jest.fn(
+        async () => [] as { id: string; kind: 'SALES' | 'WITHDRAWAL' }[],
+      ),
+    },
   };
   const db = {
     withOrcaActor: jest.fn(
@@ -65,9 +81,53 @@ function fixture() {
     policy,
     balance,
     tx,
+    row,
   };
 }
 describe('LedgerQueryService', () => {
+  it('labels posted handling from its fee source and authorized parent kind without exposing source evidence', async () => {
+    const f = fixture();
+    f.row.sourceType = 'BILLABLE_EVENT';
+    f.tx.billableEvent.findMany.mockResolvedValue([
+      { id, feeType: 'PICK_PACK_ORDER', refType: 'ORDER', refId: id },
+    ]);
+    f.tx.order.findMany.mockResolvedValue([{ id, kind: 'WITHDRAWAL' }]);
+    const result = await f.service.entries(actor, { limit: 1 });
+    expect(result.items[0]).toMatchObject({
+      feeType: 'PICK_PACK_ORDER',
+      orderKind: 'WITHDRAWAL',
+    });
+    expect(f.tx.billableEvent.findMany).toHaveBeenCalledWith({
+      where: { tenantId: id, id: { in: [id] } },
+      select: { id: true, feeType: true, refType: true, refId: true },
+    });
+    expect(f.db.withOrcaActor).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'orders.read', tenantId: id }),
+      expect.any(Function),
+    );
+    expect(JSON.stringify(result)).not.toContain('private-marker');
+  });
+  it('does not load order metadata for finance-only Accountant authority', async () => {
+    const f = fixture();
+    f.row.sourceType = 'BILLABLE_EVENT';
+    f.tx.billableEvent.findMany.mockResolvedValue([
+      { id, feeType: 'PICK_PACK_ORDER', refType: 'ORDER', refId: id },
+    ]);
+    const result = await f.service.entries(
+      {
+        ...actor,
+        actorScope: 'PLATFORM',
+        tenantId: null,
+        roles: ['ORCA_ACCOUNTANT'],
+      },
+      { limit: 1, tenantId: id },
+    );
+    expect(result.items[0]).toMatchObject({
+      feeType: 'PICK_PACK_ORDER',
+      orderKind: null,
+    });
+    expect(f.tx.order.findMany).not.toHaveBeenCalled();
+  });
   it('returns exact money and a cursor while excluding private evidence', async () => {
     const f = fixture();
     const result = await f.service.entries(actor, {

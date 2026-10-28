@@ -23,3 +23,4 @@ export type {
 
 export { OrderLifecycleService } from './lib/services/order-lifecycle.service';
 export * from './lib/dto/order-lifecycle.dto';
+export * from './lib/services/order-notification-source';

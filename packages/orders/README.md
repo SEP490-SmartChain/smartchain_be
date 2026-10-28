@@ -47,3 +47,10 @@ Order admission now checks the billing verdict inside the intake transaction aft
 Correction accepts only validation-failed orders without fulfillment work. Name and address are trimmed before validation; blank names and addresses shorter than five characters are rejected without persistence. Redispatch preserves the original order identity.
 
 UC-102 closes all-terminal mixed parcel outcomes as `COMPLETED_WITH_EXCEPTION`; all delivered and all returned retain their dedicated statuses. Current committed child shipment state is authoritative, with durable event deduplication and terminal parent protection. Deploy the additive enum migration `20261024091000` before the rollup migration `20261024091100`, and release the FE status label/schema with it.
+
+## SS-1035 seller notifications
+
+Owner-scoped delivery intents and WF-11/WF-13 use the existing fanout and scoped
+public APIs. Business eligibility remains in Billing/Orders; no notification
+posts money or changes orders/stock. Contract, release order, recovery and tests:
+[SS-1035](../../docs/SS-1035-SELLER-NOTIFICATIONS.md).

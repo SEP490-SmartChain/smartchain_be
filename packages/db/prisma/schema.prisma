@@ -670,6 +670,7 @@ enum AISuggestionStatus {
 }
 
 model Tenant {
+  sellerNotifications SellerNotification[]
   withdrawalAddress SellerWithdrawalAddress?
   pickOperations PickOperation[]
   obligationOffsets LedgerObligationOffset[]
@@ -844,6 +845,7 @@ model TenantUsageCounter {
 }
 
 model User {
+  sellerNotificationClaims SellerNotification[] @relation("SellerNotificationClaimant")
   withdrawalAddresses SellerWithdrawalAddress[]
   receiptNotificationClaims ReceiptNotification[] @relation("ReceiptNotificationClaimant")
   deactivatedProducts     Product[]                     @relation("ProductDeactivatedBy")
@@ -884,6 +886,7 @@ model User {
 }
 
 model PlatformUser {
+  fulfillmentOperations FulfillmentOperation[]
   pickOperations PickOperation[]
   pickWaveRequestsCreated PickWaveRequest[] @relation("PickWaveRequestActor")
   pickWaveRequestsAssigned PickWaveRequest[] @relation("PickWaveRequestAssignee")
@@ -1148,6 +1151,23 @@ model OrderAggregateTarget {
   @@map("order_aggregate_targets")
 }
 
+/// Durable warehouse command journal; role/warehouse policies live in Sprint 6 SQL.
+model FulfillmentOperation {
+  warehouseId String @map("warehouse_id") @db.Uuid
+  operationKey String @map("operation_key") @db.Uuid
+  actorId String @map("actor_id") @db.Uuid
+  kind String
+  requestHash String @map("request_hash")
+  result Json @db.JsonB
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  warehouse Warehouse @relation(fields:[warehouseId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  actor PlatformUser @relation(fields:[actorId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  @@id([warehouseId,operationKey])
+  @@map("fulfillment_operations")
+}
+
+
+
 model TenantSetting {
   id        String    @id @default(uuid()) @db.Uuid
   tenantId  String    @map("tenant_id") @db.Uuid
@@ -1262,6 +1282,7 @@ model IntegrationConnection {
 }
 
 model Warehouse {
+  fulfillmentOperations FulfillmentOperation[]
   pickOperations PickOperation[]
   pickWaveRequests PickWaveRequest[]
   visualLayouts WarehouseVisualLayout[]
@@ -2548,6 +2569,7 @@ model NotificationLog {
 
 model OutboxEvent {
   orderAggregateTargets OrderAggregateTarget[]
+  sellerNotification SellerNotification?
   allocationEventTargets AllocationEventTarget[]
   receiptCartonConfirmation ReceiptCartonConfirmation? @relation("ReceiptCartonSource")
   receiptNotification ReceiptNotification?
@@ -4371,4 +4393,27 @@ model WarehouseVisualLayout {
   createdBy PlatformUser @relation(fields: [createdByPlatformUserId], references: [id], onDelete: Restrict)
   @@id([warehouseId, revision])
   @@map("warehouse_visual_layouts")
+}
+
+/// SS-1035 delivery receipts. These never change an order, invoice or payout.
+model SellerNotification {
+  id String @id @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  dedupKey String @map("dedup_key")
+  family String
+  payload Json @db.JsonB
+  status String @default("PENDING")
+  claimRef String? @map("claim_ref") @db.Uuid
+  claimedByUserId String? @map("claimed_by_user_id") @db.Uuid
+  recipient String?
+  claimedAt DateTime? @map("claimed_at") @db.Timestamptz(6)
+  completedAt DateTime? @map("completed_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant Tenant @relation(fields:[tenantId], references:[id], onDelete:Restrict, onUpdate:Restrict)
+  event OutboxEvent @relation(fields:[id], references:[id], onDelete:Restrict, onUpdate:Restrict)
+  claimant User? @relation("SellerNotificationClaimant", fields:[tenantId,claimedByUserId], references:[tenantId,id], onDelete:Restrict, onUpdate:Restrict)
+  @@unique([tenantId,dedupKey])
+  @@index([tenantId,family,status,createdAt,id])
+  @@map("seller_notifications")
 }

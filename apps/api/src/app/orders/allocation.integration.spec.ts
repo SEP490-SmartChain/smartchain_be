@@ -8,6 +8,7 @@ import {
   AllocationModule,
   AllocationService,
   PickingService,
+  PackingService,
   PickWaveRequestService,
   AllocationRelay,
   AllocationProcessor,
@@ -502,24 +503,25 @@ const admin = '00000300-0000-0000-0000-000000000001',
     }
     async function bookedFixture() {
       const f = await pickedFixture();
-      const packed = await owner.packingRecord.create({
-        data: {
-          tenantId,
-          warehouseId: f.warehouse.id,
-          fulfillmentOrderId: f.parcel.id,
+      const packing = appModule.get(PackingService);
+      const detail = await packing.detail(
+        f.context(staff, 'packing.read'),
+        f.parcel.id,
+      );
+      const packed = (await packing.pack(
+        f.context(staff, 'packing.create'),
+        f.parcel.id,
+        {
+          operationId: randomUUID(),
+          expectedVersion: f.parcel.version,
           actualWeightG: 100,
           actualLengthCm: '10',
           actualWidthCm: '8',
           actualHeightCm: '5',
-          contentVerifiedAt: await databaseNow(),
-          packedAt: await databaseNow(),
-          packedByPlatformUserId: staff,
+          contents: detail.items.map((i) => ({ itemId: i.id, qty: i.qty })),
+          materials: [],
         },
-      });
-      await owner.fulfillmentOrder.update({
-        where: { id: f.parcel.id },
-        data: { status: 'PACKED' },
-      });
+      )) as { id: string };
       const carrier = await owner.carrier.create({
         data: { code: randomUUID(), name: 'Synthetic carrier' },
       });
@@ -599,8 +601,419 @@ const admin = '00000300-0000-0000-0000-000000000001',
         where: { id: f.parcel.id },
         data: { status: 'LABEL_CREATED' },
       });
-      return { ...f, shipment, account };
+      return { ...f, shipment, account, packing };
     }
+
+    async function handoverPhoto(
+      packing: PackingService,
+      context: OrcaDatabaseContext,
+      id: string,
+    ) {
+      const signed = await packing.presignEvidence(context, id, {
+        contentType: 'image/png',
+        fileSizeBytes: 68,
+        sha256: 'a'.repeat(64),
+      });
+      return signed.evidenceKey;
+    }
+    it('QA records photo evidence without a carrier receipt and preserves exact signed retries', async () => {
+      const f = await bookedFixture();
+      const manifest = (await f.packing.manifest(
+        f.context(manager, 'handover.create'),
+        { operationId: randomUUID(), shipmentIds: [f.shipment.id] },
+      )) as { id: string };
+      const evidenceKey = await handoverPhoto(
+        f.packing,
+        f.context(staff, 'handover.update'),
+        manifest.id,
+      );
+      const input = {
+        operationId: randomUUID(),
+        confirmedParcelCount: 1,
+        carrierSignerName: 'Synthetic QA carrier representative',
+        evidenceKey,
+      };
+      await expect(
+        f.packing.sign(f.context(staff, 'handover.update'), manifest.id, {
+          ...input,
+          evidenceKey: 'QA-invented-reference',
+        }),
+      ).rejects.toMatchObject({ code: 'PACK.INVALID_EVIDENCE' });
+      expect(
+        await owner.manifest.findUniqueOrThrow({ where: { id: manifest.id } }),
+      ).toMatchObject({ status: 'DRAFT', evidenceKey: null });
+      await expect(
+        f.packing.sign(f.context(staff, 'handover.update'), manifest.id, input),
+      ).resolves.toMatchObject({ status: 'SIGNED' });
+      await expect(
+        f.packing.sign(f.context(staff, 'handover.update'), manifest.id, input),
+      ).resolves.toMatchObject({ status: 'SIGNED' });
+      await expect(
+        f.packing.sign(f.context(staff, 'handover.update'), manifest.id, {
+          ...input,
+          carrierAckRef: 'changed',
+        }),
+      ).rejects.toMatchObject({ code: 'PACK.IDEMPOTENCY_CONFLICT' });
+      const saved = await owner.manifest.findUniqueOrThrow({
+        where: { id: manifest.id },
+      });
+      expect(saved).toMatchObject({
+        status: 'SIGNED',
+        carrierAckRef: null,
+        evidenceKey,
+      });
+      expect(saved.manifestCode).toMatch(/^BG-\d{8}-[A-F0-9]{12}$/);
+      expect(
+        await owner.outboxEvent.count({
+          where: { aggregateId: f.parcel.id, type: 'parcel.handed_over' },
+        }),
+      ).toBe(1);
+      expect(
+        await owner.shipment.findUniqueOrThrow({
+          where: { id: f.shipment.id },
+        }),
+      ).toMatchObject({ pickedUpAt: null });
+      await expect(
+        f.packing.downloadEvidence(
+          f.context(manager, 'handover.read'),
+          manifest.id,
+        ),
+      ).resolves.toMatchObject({ expiresInSeconds: 60 });
+      await expect(
+        f.packing.presignEvidence(
+          f.context(staff, 'handover.update'),
+          manifest.id,
+          {
+            contentType: 'image/png',
+            fileSizeBytes: 68,
+            sha256: 'a'.repeat(64),
+          },
+        ),
+      ).rejects.toMatchObject({ code: 'PACK.MANIFEST_CHANGED' });
+      await expect(
+        f.packing.removeDraftShipment(
+          f.context(manager, 'handover.create'),
+          manifest.id,
+          { operationId: randomUUID(), shipmentId: f.shipment.id },
+        ),
+      ).rejects.toMatchObject({ code: 'PACK.MANIFEST_CHANGED' });
+    });
+    it('QA removes an unhanded parcel from a draft and rejects old membership evidence', async () => {
+      const f = await bookedFixture();
+      const manifest = (await f.packing.manifest(
+        f.context(manager, 'handover.create'),
+        { operationId: randomUUID(), shipmentIds: [f.shipment.id] },
+      )) as { id: string };
+      const oldPhoto = await handoverPhoto(
+        f.packing,
+        f.context(staff, 'handover.update'),
+        manifest.id,
+      );
+      const remove = { operationId: randomUUID(), shipmentId: f.shipment.id };
+      await expect(
+        f.packing.removeDraftShipment(
+          f.context(manager, 'handover.create'),
+          manifest.id,
+          remove,
+        ),
+      ).resolves.toMatchObject({ status: 'DRAFT' });
+      await expect(
+        f.packing.removeDraftShipment(
+          f.context(manager, 'handover.create'),
+          manifest.id,
+          remove,
+        ),
+      ).resolves.toMatchObject({ status: 'DRAFT' });
+      expect(
+        await owner.manifest.findUniqueOrThrow({ where: { id: manifest.id } }),
+      ).toMatchObject({ status: 'DRAFT', parcelCount: 0 });
+      const options = await f.packing.handoverOptions(
+        f.context(staff, 'handover.read'),
+      );
+      expect(options.shipments.map((s) => s.id)).toContain(f.shipment.id);
+      expect(options.manifests.map((m) => m.id)).not.toContain(manifest.id);
+      await expect(
+        f.packing.confirmEvidence(
+          f.context(staff, 'handover.update'),
+          manifest.id,
+          oldPhoto,
+        ),
+      ).rejects.toMatchObject({ code: 'PACK.INVALID_EVIDENCE' });
+      const outside = await fixture();
+      await expect(
+        f.packing.downloadEvidence(
+          outside.context(staff, 'handover.read'),
+          manifest.id,
+        ),
+      ).rejects.toMatchObject({ code: 'PACK.NOT_FOUND' });
+      expect(
+        await owner.outboxEvent.count({
+          where: { aggregateId: f.parcel.id, type: 'parcel.handed_over' },
+        }),
+      ).toBe(0);
+    });
+    it('QA replays concurrent handover even when the other request signs during photo verification', async () => {
+      const f = await bookedFixture();
+      const manifest = (await f.packing.manifest(
+        f.context(manager, 'handover.create'),
+        { operationId: randomUUID(), shipmentIds: [f.shipment.id] },
+      )) as { id: string };
+      const input = {
+        operationId: randomUUID(),
+        confirmedParcelCount: 1,
+        carrierSignerName: 'Synthetic QA representative',
+        evidenceKey: await handoverPhoto(
+          f.packing,
+          f.context(staff, 'handover.update'),
+          manifest.id,
+        ),
+      };
+      let release: () => void = () => undefined;
+      let started: () => void = () => undefined;
+      const verifying = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      const blocked = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const spy = jest
+        .spyOn(appModule.get(EvidenceStorage), 'verify')
+        .mockImplementationOnce(async () => {
+          started();
+          await blocked;
+        });
+      const slow = f.packing.sign(
+        f.context(staff, 'handover.update'),
+        manifest.id,
+        input,
+      );
+      try {
+        await verifying;
+        const first = await f.packing.sign(
+          f.context(staff, 'handover.update'),
+          manifest.id,
+          input,
+        );
+        release();
+        await expect(slow).resolves.toEqual(first);
+        expect(
+          await owner.outboxEvent.count({
+            where: { aggregateId: f.parcel.id, type: 'parcel.handed_over' },
+          }),
+        ).toBe(1);
+      } finally {
+        release();
+        await slow.catch(() => undefined);
+        spy.mockRestore();
+      }
+    });
+    it('QA requires the actual physical parcel count before signing a manifest', async () => {
+      const f = await bookedFixture();
+      const manifest = (await f.packing.manifest(
+        f.context(manager, 'handover.create'),
+        { operationId: randomUUID(), shipmentIds: [f.shipment.id] },
+      )) as { id: string };
+      const input = {
+        operationId: randomUUID(),
+        carrierAckRef: 'QA-COUNT',
+        carrierSignerName: 'QA driver',
+        evidenceKey: await handoverPhoto(
+          f.packing,
+          f.context(staff, 'handover.update'),
+          manifest.id,
+        ),
+        confirmedParcelCount: 2,
+      };
+      await expect(
+        f.packing.sign(f.context(staff, 'handover.update'), manifest.id, input),
+      ).rejects.toMatchObject({ code: 'PACK.PARCEL_COUNT_MISMATCH' });
+      expect(
+        await owner.manifest.findUniqueOrThrow({ where: { id: manifest.id } }),
+      ).toMatchObject({ status: 'DRAFT', parcelCount: 1 });
+      expect(
+        await owner.fulfillmentOrder.findUniqueOrThrow({
+          where: { id: f.parcel.id },
+        }),
+      ).toMatchObject({ status: 'LABEL_CREATED', handedOverAt: null });
+      expect(
+        await owner.outboxEvent.count({
+          where: { aggregateId: f.parcel.id, type: 'parcel.handed_over' },
+        }),
+      ).toBe(0);
+      const corrected = {
+        ...input,
+        operationId: randomUUID(),
+        confirmedParcelCount: 1,
+      };
+      await expect(
+        f.packing.sign(
+          f.context(staff, 'handover.update'),
+          manifest.id,
+          corrected,
+        ),
+      ).resolves.toMatchObject({ status: 'SIGNED' });
+      const evidence = await owner.outboxEvent.findFirstOrThrow({
+        where: { aggregateId: f.parcel.id, type: 'parcel.handed_over' },
+      });
+      expect(evidence.payload).toMatchObject({ confirmedParcelCount: 1 });
+    });
+    it('Sprint6 signs immutable handover with live Staff authority and immutable membership', async () => {
+      const f = await bookedFixture();
+      const command = {
+        operationId: randomUUID(),
+        shipmentIds: [f.shipment.id],
+      };
+      const manifest = (await f.packing.manifest(
+        f.context(manager, 'handover.create'),
+        command,
+      )) as { id: string };
+      expect(
+        await f.packing.manifest(
+          f.context(manager, 'handover.create'),
+          command,
+        ),
+      ).toEqual(manifest);
+      const input = {
+        confirmedParcelCount: 1,
+        operationId: randomUUID(),
+        carrierSignerName: 'Synthetic driver',
+        carrierAckRef: 'SYNTHETIC-ACK',
+        evidenceKey: await handoverPhoto(
+          f.packing,
+          f.context(staff, 'handover.update'),
+          manifest.id,
+        ),
+      };
+      await expect(
+        f.packing.sign(
+          f.context(manager, 'handover.update'),
+          manifest.id,
+          input,
+        ),
+      ).rejects.toMatchObject({ code: 'PACK.FORBIDDEN' });
+      expect(
+        await f.packing.sign(
+          f.context(staff, 'handover.update'),
+          manifest.id,
+          input,
+        ),
+      ).toMatchObject({ status: 'SIGNED' });
+      expect(
+        await f.packing.sign(
+          f.context(staff, 'handover.update'),
+          manifest.id,
+          input,
+        ),
+      ).toMatchObject({ status: 'SIGNED' });
+      const evidence = await owner.outboxEvent.findFirstOrThrow({
+        where: { aggregateId: f.parcel.id, type: 'parcel.handed_over' },
+      });
+      expect(evidence.payload).toMatchObject({
+        carrierSignerName: input.carrierSignerName,
+        carrierAckRef: input.carrierAckRef,
+        actorId: staff,
+      });
+      await expect(
+        owner.manifestShipment.deleteMany({
+          where: { manifestId: manifest.id },
+        }),
+      ).rejects.toThrow();
+    });
+    it('Sprint6 verifies packed contents, measurements, live role, replay and operational field privacy', async () => {
+      const f = await pickedFixture(),
+        packing = appModule.get(PackingService);
+      const detail = await packing.detail(
+        f.context(staff, 'packing.read'),
+        f.parcel.id,
+      );
+      expect(detail.items[0]).toMatchObject({
+        qty: 2,
+        pickedQty: 2,
+        sku: f.product.sku,
+      });
+      expect(detail).not.toHaveProperty('codAmount');
+      expect(JSON.stringify(detail)).not.toContain('unitPrice');
+      const input = {
+        operationId: randomUUID(),
+        expectedVersion: f.parcel.version,
+        actualWeightG: 100,
+        actualLengthCm: '10',
+        actualWidthCm: '8',
+        actualHeightCm: '5',
+        contents: detail.items.map((i) => ({ itemId: i.id, qty: i.qty })),
+        materials: [{ materialCode: 'BOX', qty: '1', unit: 'UNIT' }],
+      };
+      await expect(
+        packing.pack(f.context(manager, 'packing.create'), f.parcel.id, input),
+      ).rejects.toMatchObject({ code: 'PACK.FORBIDDEN' });
+      await expect(
+        packing.pack(f.context(staff, 'packing.create'), f.parcel.id, {
+          ...input,
+          contents: input.contents.map((i) => ({ ...i, qty: 1 })),
+        }),
+      ).rejects.toMatchObject({ code: 'PACK.CONTENTS_MISMATCH' });
+      expect(
+        await owner.packingRecord.count({
+          where: { fulfillmentOrderId: f.parcel.id },
+        }),
+      ).toBe(0);
+      const first = await packing.pack(
+        f.context(staff, 'packing.create'),
+        f.parcel.id,
+        input,
+      );
+      expect(first).toMatchObject({ status: 'PACKED' });
+      expect(
+        await packing.pack(
+          f.context(staff, 'packing.create'),
+          f.parcel.id,
+          input,
+        ),
+      ).toEqual(first);
+      await expect(
+        packing.pack(f.context(staff, 'packing.create'), f.parcel.id, {
+          ...input,
+          actualWeightG: 101,
+        }),
+      ).rejects.toMatchObject({ code: 'PACK.IDEMPOTENCY_CONFLICT' });
+      expect(
+        await owner.outboxEvent.count({
+          where: {
+            type: 'package.packed',
+            tenantId,
+            aggregateId: (first as { id: string }).id,
+          },
+        }),
+      ).toBe(1);
+      await worker.withSystemJobContext(
+        'allocation_relay',
+        'outbox.read',
+        (tx) => tx.$executeRaw`SELECT public.orca_pack_billing_relay()`,
+      );
+      await worker.withSystemJobContext(
+        'allocation_relay',
+        'outbox.read',
+        (tx) => tx.$executeRaw`SELECT public.orca_pack_billing_relay()`,
+      );
+      const material = await owner.packingMaterialUsage.findFirstOrThrow({
+        where: { packingRecordId: (first as { id: string }).id },
+      });
+      expect(
+        await owner.outboxEvent.count({
+          where: {
+            type: 'billing.service_requested',
+            aggregateId: material.id,
+          },
+        }),
+      ).toBe(1);
+      await owner.platformUserWarehouse.updateMany({
+        where: { platformUserId: staff, warehouseId: f.warehouse.id },
+        data: { revokedAt: await databaseNow() },
+      });
+      await expect(
+        packing.pack(f.context(staff, 'packing.create'), f.parcel.id, input),
+      ).rejects.toMatchObject({ code: 'PACK.FORBIDDEN' });
+    });
     const sellerContext = (action: 'orders.update') => ({
       actorScope: 'TENANT' as const,
       sellerUserId: sellerOwner,
