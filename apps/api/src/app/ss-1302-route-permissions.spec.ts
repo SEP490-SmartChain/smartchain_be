@@ -63,6 +63,7 @@ import { OrderIngestController } from './orders/order-ingest.controller';
 import { SellerOrdersController } from './orders/seller-orders.controller';
 import { SellerWithdrawalController } from './orders/seller-withdrawal.controller';
 import { PickingController } from './orders/picking.controller';
+import { PackingController } from './orders/packing.controller';
 import { PlatformCarrierAccountsController } from './platform/platform-carrier-accounts.controller';
 import { PlatformCarriersController } from './platform/platform-carriers.controller';
 import { PlatformTariffsController } from './platform/platform-tariffs.controller';
@@ -138,6 +139,21 @@ interface ControllerAudit {
 // Handler/service restrictions (UC-46/47, self-profile, upload purpose) are
 // additionally exercised by their HTTP suites; this suite never invokes handlers.
 const AUDIT: readonly ControllerAudit[] = [
+  {
+    controller: PackingController,
+    methods: {
+      list: RECEIVERS,
+      detail: RECEIVERS,
+      pack: STAFF,
+      options: RECEIVERS,
+      create: RECEIVERS,
+      sign: STAFF,
+      remove: RECEIVERS,
+      presignEvidence: STAFF,
+      confirmEvidence: STAFF,
+      downloadEvidence: RECEIVERS,
+    },
+  },
   {
     controller: PickingController,
     methods: {

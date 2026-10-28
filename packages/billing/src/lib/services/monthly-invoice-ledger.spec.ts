@@ -193,23 +193,27 @@ describe('MonthlyInvoiceService ledger compatibility for weekly payouts', () => 
     });
     expect(f.invoice).not.toHaveBeenCalled();
   });
-  it('closes source-traceable service fees without debiting or requesting payment twice', async () => {
-    const f = fixture();
-    const result = await f.service.close(tenantId, '2026-10', actor);
-    expect(result.invoiceIds).toHaveLength(1);
-    expect(f.lines).toHaveBeenCalledWith({
-      data: [
-        expect.objectContaining({
-          billableEventId: contractId,
-          amountVnd: new Prisma.Decimal(100),
-          obligationPurpose: null,
-        }),
-      ],
-    });
-    expect(f.debit).not.toHaveBeenCalled();
-    expect(f.obligation).not.toHaveBeenCalled();
-    expect(f.tx.billingPeriodClosure.create).toHaveBeenCalledTimes(1);
-  });
+  it.each(['PICK_PACK_ORDER', 'FREIGHT'])(
+    'closes %s without debiting or requesting payment twice',
+    async (feeType) => {
+      const f = fixture();
+      f.events[0]!.feeType = feeType;
+      const result = await f.service.close(tenantId, '2026-10', actor);
+      expect(result.invoiceIds).toHaveLength(1);
+      expect(f.lines).toHaveBeenCalledWith({
+        data: [
+          expect.objectContaining({
+            billableEventId: contractId,
+            amountVnd: new Prisma.Decimal(100),
+            obligationPurpose: null,
+          }),
+        ],
+      });
+      expect(f.debit).not.toHaveBeenCalled();
+      expect(f.obligation).not.toHaveBeenCalled();
+      expect(f.tx.billingPeriodClosure.create).toHaveBeenCalledTimes(1);
+    },
+  );
   it('replays a closed financial period without new source allocation or invoice', async () => {
     const f = fixture();
     f.closure.mockResolvedValue({ invoiceIds: [contractId] });
