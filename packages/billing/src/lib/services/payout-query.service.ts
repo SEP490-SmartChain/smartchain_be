@@ -6,6 +6,7 @@ import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
 import type { CursorPaginatedData } from '@orca/shared';
 
 import { commercialError } from '../domain/commercial.errors';
+import { payoutStatementPdf } from '../domain/payout-statement-pdf';
 import type {
   PayoutLineViewDto,
   PayoutQueryDto,
@@ -39,6 +40,88 @@ function view(row: PayoutStatement): PayoutStatementViewDto {
 @Injectable()
 export class PayoutQueryService {
   constructor(private readonly db: PrismaService) {}
+
+  async pdf(
+    actor: AuthPrincipal,
+    id: string,
+    target?: string,
+  ): Promise<Buffer> {
+    const tenantId = ledgerSeller(actor, target);
+    const content = await this.db.withOrcaActor(
+      orcaDatabaseContext(actor, 'finance.read', { tenantId }),
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${'seller-finance:' + tenantId},0))`;
+        const row = await tx.payoutStatement.findFirst({
+          where: { id, tenantId },
+          include: { orcaTenant: { select: { name: true } } },
+        });
+        if (!row)
+          throw commercialError(
+            'PAYOUT_NOT_FOUND',
+            'The statement is unavailable in this seller scope.',
+            'NOT_FOUND',
+          );
+        if (!row.cutoffAt || row.status === 'DRAFT')
+          throw commercialError(
+            'PAYOUT_PDF_NOT_SENT',
+            'Only a sent current-baseline statement can be exported.',
+            'BUSINESS_RULE',
+          );
+        const lines = await tx.payoutLine.findMany({
+          where: { tenantId, statementId: id },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          take: 10001,
+          select: {
+            id: true,
+            ledgerEntryId: true,
+            includedAmountVnd: true,
+            lineStatus: true,
+            carryForwardFromLineId: true,
+            orcaLedgerEntry: { select: { entryType: true } },
+          },
+        });
+        if (lines.length > 10000)
+          throw commercialError(
+            'PAYOUT_EXPORT_LIMIT',
+            'This statement exceeds the reviewed export limit.',
+            'BUSINESS_RULE',
+          );
+        return {
+          statement: {
+            id: row.id,
+            tenantId: row.tenantId,
+            sellerName: row.orcaTenant.name,
+            revision: row.revision,
+            version: row.version,
+            status: row.status,
+            periodStart: row.periodStart,
+            periodEnd: row.periodEnd,
+            reviewDeadlineAt: row.reviewDeadlineAt,
+            openingBalanceVnd: row.openingBalanceVnd.toFixed(0),
+            closingBalanceVnd: row.closingBalanceVnd.toFixed(0),
+            eligibleAmountVnd: row.eligibleAmountVnd.toFixed(0),
+            approvedAmountVnd: row.approvedAmountVnd?.toFixed(0) ?? null,
+          },
+          lines: lines.map((line) => ({
+            id: line.id,
+            ledgerEntryId: line.ledgerEntryId,
+            entryType: line.orcaLedgerEntry.entryType,
+            amountVnd: line.includedAmountVnd.toFixed(0),
+            lineStatus: line.lineStatus,
+            carryForwardFromLineId: line.carryForwardFromLineId,
+          })),
+        };
+      },
+    );
+    const bytes = await payoutStatementPdf(content.statement, content.lines);
+    if (bytes.length > 4 * 1024 * 1024)
+      throw commercialError(
+        'PAYOUT_EXPORT_LIMIT',
+        'This statement exceeds the reviewed export size.',
+        'BUSINESS_RULE',
+      );
+    return bytes;
+  }
 
   async list(
     actor: AuthPrincipal,

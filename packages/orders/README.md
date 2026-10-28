@@ -41,3 +41,10 @@ Managed feeds dùng `seller-sheet-feed.generated.ts` được sinh cùng export 
 ## Sprint 5 admission and seller withdrawal
 
 Order admission now checks the billing verdict inside the intake transaction after durable replay, including CHANNEL authentication. The former permissive billing adapter is removed. Owner withdrawal intake registers a versioned return address and accepts a named warehouse/product/lot request with a stable clientRequestId. The server owns the address snapshot, zero COD, eligibility checks and transactional outbox. Retry after an unknown response returns the committed order without consuming stock twice. See [Sprint 5 contracts and verification](../../docs/SPRINT5-ALLOCATION-PICKING.md).
+
+## SS-1035 seller notifications
+
+Owner-scoped delivery intents and WF-11/WF-13 use the existing fanout and scoped
+public APIs. Business eligibility remains in Billing/Orders; no notification
+posts money or changes orders/stock. Contract, release order, recovery and tests:
+[SS-1035](../../docs/SS-1035-SELLER-NOTIFICATIONS.md).
