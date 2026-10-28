@@ -139,3 +139,8 @@ so use it only when that demo activation is intended for the account.
 
 Coverage: `mock-onboarding-payment.service.spec.ts`, commercial HTTP tests, and
 `packages/db/prisma/tests/demo-onboarding-payment.sql` in the disposable PostgreSQL harness.
+
+## SS-1041 finance rehearsal
+
+See [screen-six rehearsal and synthetic money evidence](../../docs/SS-1041-FINANCE-REHEARSAL.md).
+Run `node scripts/run-service-billing-tests.mjs --rehearsal` for the isolated PostgreSQL/HTTP scenario; no project database is used.
