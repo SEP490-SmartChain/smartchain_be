@@ -63,6 +63,9 @@ const DATABASE_ACTION_GRANTS: Readonly<
   'finance.create': { roles: ['ORCA_ACCOUNTANT'] },
   'finance.update': { roles: ['ORCA_ACCOUNTANT'] },
   // SS-1012 / UC-131–132: Owner review never grants financial posting.
+  'seller_notification.read': { roles: ['SELLER_OWNER'] },
+  'seller_notification.create': { roles: ['SELLER_OWNER'] },
+  'seller_notification.update': { roles: ['SELLER_OWNER'] },
   'statement_review.update': { roles: ['SELLER_OWNER'] },
   'payout_review.create': { roles: ['SELLER_OWNER'] },
   // UC-66/67: Owner intake; seller screen read is scoped and field-projected.
