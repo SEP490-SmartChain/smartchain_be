@@ -6,6 +6,8 @@ import {
 } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 
+import { ApplicationError } from '@orca/shared';
+
 import {
   type OrcaDatabaseContext,
   validateOrcaDatabaseContext,
@@ -35,6 +37,24 @@ function resolveWorkerDatasourceUrl(): string | undefined {
   return workerUrl;
 }
 
+function transactionFailure(error: unknown): never {
+  if (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    ['P2028', 'P2024', 'P1001', 'P1002', 'P1017'].includes(error.code)
+  ) {
+    throw new ApplicationError({
+      category: 'DEPENDENCY_UNAVAILABLE',
+      code: 'DATABASE.TRANSACTION_UNAVAILABLE',
+      message:
+        'Database operation is temporarily unavailable. Check the result before retrying the same operation.',
+      messageKey: 'common.dependencyUnavailable',
+      retryable: true,
+      cause: error,
+    });
+  }
+  throw error;
+}
+
 @Injectable()
 export class PrismaService
   extends PrismaClient
@@ -46,6 +66,13 @@ export class PrismaService
 
     super({
       ...options,
+      // Pick/putback include authorization, locks, ledger and outbox in one atomic unit.
+      // Keep a finite budget above the observed 5–8s local work; never replay callbacks here.
+      transactionOptions: {
+        maxWait: 2000,
+        timeout: 10000,
+        ...options?.transactionOptions,
+      },
       ...(workerUrl ? { datasources: { db: { url: workerUrl } } } : {}),
     });
   }
@@ -104,7 +131,7 @@ export class PrismaService
     return this.$transaction(async (transaction) => {
       await PrismaService.applyOrcaContext(transaction, ctx);
       return operation(transaction);
-    });
+    }).catch(transactionFailure);
   }
 
   /** Strict human-actor entry point; shares transaction settings with the worker-aware helper. */
@@ -148,7 +175,7 @@ export class PrismaService
       await transaction.$queryRaw`SELECT set_config('app.current_tenant', ${tenantId}, true)`;
 
       return operation(transaction);
-    });
+    }).catch(transactionFailure);
   }
 
   /**
@@ -161,7 +188,7 @@ export class PrismaService
       await transaction.$queryRaw`SELECT set_config('app.is_platform_admin', 'true', true)`;
 
       return operation(transaction);
-    });
+    }).catch(transactionFailure);
   }
 
   /**
@@ -175,6 +202,6 @@ export class PrismaService
       await transaction.$queryRaw`SELECT set_config('app.platform_user', ${platformUserId}, true)`;
 
       return operation(transaction);
-    });
+    }).catch(transactionFailure);
   }
 }

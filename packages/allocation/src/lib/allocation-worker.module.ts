@@ -123,6 +123,11 @@ export class AllocationRelay
     await this.db.withSystemJobContext(
       'allocation_relay',
       'outbox.read',
+      (tx) => tx.$executeRaw`SELECT public.orca_pack_billing_relay()`,
+    );
+    await this.db.withSystemJobContext(
+      'allocation_relay',
+      'outbox.read',
       (tx) => tx.$executeRaw`SELECT public.orca_pick_billing_relay()`,
     );
     for (const request of await this.requests.pending()) {

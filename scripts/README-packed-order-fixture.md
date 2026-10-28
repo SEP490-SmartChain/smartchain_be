@@ -29,8 +29,13 @@ Namespace mặc định giữ giá trị cũ để cleanup tìm đúng dữ li�
 qua PACKED_FIXTURE_NAMESPACE. Giữ cùng namespace khi seed lại hoặc cleanup.
 Test sai tenant/warehouse/account dùng INSERT bị từ chối; không lưu fixture phá FK.
 
-Reset: giữ nguyên biến, `npm run fixture:packed-orders -- --cleanup`. Cleanup chỉ họ fixture namespace này;
-nếu đã có shipment lịch sử thì dừng với lỗi, không xóa lịch sử booking. Không dùng trên DB làm việc chung.
+`npm run fixture:packed-orders -- --cleanup` chỉ dọn dữ liệu chưa chốt trong namespace này.
+Nếu đã có shipment, script từ chối với `PACKED_FIXTURE.BOOKING_HISTORY_EXISTS`;
+nếu đã có xác nhận đóng gói, từ chối với `PACKED_FIXTURE.PACKING_EVIDENCE_EXISTS`.
+Bằng chứng đóng gói và các tham chiếu actor/kho được giữ nguyên. Fixture hoàn chỉnh có bằng chứng
+đã chốt nên chạy lại cùng namespace để tái sử dụng, hoặc dùng DB disposable mới cho lần test mới.
+Integration suite chỉ đóng kết nối khi teardown; runner hủy cả DB/container test riêng khi kết thúc.
+Không tắt trigger, không xóa bằng chứng và không dùng cleanup trên DB làm việc chung.
 
 ## Dựng acceptance riêng
 

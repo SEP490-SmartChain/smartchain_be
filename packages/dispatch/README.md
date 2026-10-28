@@ -8,3 +8,7 @@ GHN/GHTK có `CarrierBookingClient` gọi API thật tạo/tra cứu/hủy và c
 
 Ranh giới phụ thuộc của package này được khai báo trong `eslint.config.mjs` ở
 gốc repo (`@nx/enforce-module-boundaries`). Import sai chiều sẽ làm ESLint fail.
+
+## Sprint 6 cancellation replenishment
+
+Cancellation keeps booking uncertainty pending and requires physical putback for picked stock. The additive `20261024092000` migration includes committed release/putback events in durable BACKORDER wakeups. The existing seller/SKU/stock matching and SELLABLE/available checks still apply; duplicate event delivery cannot create duplicate allocations. A cancellation request alone does not replenish picked goods.

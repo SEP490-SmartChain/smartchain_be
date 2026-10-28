@@ -5,7 +5,9 @@ import {
   ApplicationError,
   isEventUuid,
   isOutboundEventV1,
+  outboundWebhookTopic,
   ASN_RECEIVED_TOPIC,
+  SELLER_NOTIFICATION_REQUESTED,
 } from '@orca/shared';
 
 import { WebhookDeliveryTransport } from '../adapters/webhook-delivery.transport';
@@ -55,6 +57,9 @@ export class WebhookDeliveryProcessor extends WorkerHost {
     const context = await this.repository.load(job.data);
     if (!context) return;
     const { endpoint, event } = context;
+    const topic = isOutboundEventV1(event.payload)
+      ? outboundWebhookTopic(event.payload)
+      : event.type;
     let failure: string | null = null;
     let shouldRetry = false;
     let didPost = false;
@@ -62,7 +67,7 @@ export class WebhookDeliveryProcessor extends WorkerHost {
     if (
       !endpoint.isActive ||
       endpoint.deletedAt ||
-      !endpoint.eventTypes.includes(event.type)
+      !endpoint.eventTypes.includes(topic)
     ) {
       failure = 'FANOUT.ENDPOINT_DISABLED';
     } else if (
@@ -89,12 +94,13 @@ export class WebhookDeliveryProcessor extends WorkerHost {
         if (!secret) throw new UnrecoverableError('FANOUT.INVALID_SECRET');
         body = JSON.stringify({
           eventId: event.id,
-          topic: event.type,
+          topic,
           schemaVersion: 1,
           occurredAt: event.payload.occurredAt,
           tenantId: event.tenantId,
           // Replays sign the current delivery time, not the potentially old business event time.
-          ...(event.type === ASN_RECEIVED_TOPIC
+          ...(event.type === ASN_RECEIVED_TOPIC ||
+          event.type === SELLER_NOTIFICATION_REQUESTED
             ? { sentAt: new Date().toISOString() }
             : {}),
           data: event.payload.payload,
