@@ -5,6 +5,8 @@ import { PrismaService } from '@orca/db';
 import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
 
 import { commercialError } from '../domain/commercial.errors';
+import { billingDate, billingPeriod } from '../domain/billing-calendar';
+import { BillingClock } from './billing-clock';
 
 interface Occupancy {
   readonly warehouses: bigint;
@@ -43,7 +45,10 @@ interface CommercialUsageView {
 
 @Injectable()
 export class CommercialUsageService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly clock: BillingClock,
+  ) {}
 
   async get(
     actor: AuthPrincipal,
@@ -82,7 +87,8 @@ export class CommercialUsageService {
             usage: null,
             changes: [],
           };
-        const now = new Date();
+        const now = this.clock.now();
+        const businessDate = new Date(`${billingDate(now)}T00:00:00Z`);
         const changes = await tx.sellerPlanChange.findMany({
           where: { tenantId, contractId: contract.id },
           orderBy: { createdAt: 'desc' },
@@ -94,7 +100,7 @@ export class CommercialUsageService {
             tenantId,
             contractId: contract.id,
             status: 'APPLIED',
-            effectiveOn: { lte: now },
+            effectiveOn: { lte: businessDate },
           },
           orderBy: [{ effectiveOn: 'desc' }, { createdAt: 'desc' }],
           select: { planVersionId: true },
@@ -118,11 +124,8 @@ export class CommercialUsageService {
           tx,
           orcaDatabaseContext(actor, 'contract.read', { tenantId }),
         );
-        const monthFrom = new Date(
-          Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1),
-        );
-        const monthTo = new Date(
-          Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1),
+        const { start: monthFrom, end: monthTo } = billingPeriod(
+          billingDate(now).slice(0, 7),
         );
         const salesOrdersCreated = await tx.order.count({
           where: {
@@ -152,8 +155,8 @@ export class CommercialUsageService {
             storageAllowanceM3: plan.storageAllowanceM3.toString(),
           },
           usage: {
-            periodFrom: monthFrom.toISOString().slice(0, 10),
-            periodToExclusive: monthTo.toISOString().slice(0, 10),
+            periodFrom: billingDate(monthFrom),
+            periodToExclusive: billingDate(monthTo),
             salesOrdersCreated,
             occupiedWarehouses: Number(stock?.warehouses ?? 0),
             knownStockVolumeM3: stock?.known_volume_m3.toString() ?? '0',

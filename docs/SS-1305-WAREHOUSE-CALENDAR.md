@@ -61,6 +61,16 @@ two concurrent transactions from consuming the last slot. Calendar edits,
 downtime and status changes serialize on that same warehouse row. Established
 work is retained for inspection and explicit rescheduling.
 
+The allocation worker's scoped `orca_allocation_warehouse_eligible` boolean now
+delegates to the same private calendar facts as the fulfillment write guard.
+Migration `20261027090000_allocation_calendar_eligibility` closes an operating-hours
+gap: the earlier worker predicate could choose a warehouse outside opening hours,
+then fail when inserting its child instead of considering another warehouse or
+leaving BACKORDER. The replacement preserves its worker/job/seller gate and
+existing EXECUTE grants; callers gain no access to private calendar aggregates.
+After cutoff, allocation remains eligible during opening hours while same-day
+handover is false. Migration must precede acceptance of the corrected behavior.
+
 ASN create, draft arrival changes and submission recheck eligibility inside the
 transaction. A provided arrival slot must be within operating hours on a working
 day outside downtime. An ASN without an arrival slot can be drafted outside
@@ -84,6 +94,14 @@ Frontend tests verify parsing, date forms, identity-free requests, stale edits
 and production build; browser checks exercise the Manager form against the real
 local API. Inventory regression fixtures explicitly use a full-day warehouse
 so their physical-effects assertions are independent of the wall-clock hour.
+
+Cross-package regression in `apps/api/src/app/orders/allocation.integration.spec.ts`
+exercises the real worker, restricted PostgreSQL and InventoryFacade. It compares
+the worker/public calendar at opening, cutoff and closing boundaries; denies an
+unbound job and direct private-helper reads; checks BACKORDER without holds for
+closed hours/days, non-working days and downtime; and selects an open alternate
+warehouse without duplicating holds on retry. Later calendar edits preserve the
+committed parcel and reservations. See [acceptance record](SS-1304-1305-ACCEPTANCE-20261027.md).
 
 CI explicitly sets `ORCA_DISPOSABLE_DB=1` for its job-owned PostgreSQL service,
 preserving the ASN suite's safety gate. Release-reservation fixtures retain legacy

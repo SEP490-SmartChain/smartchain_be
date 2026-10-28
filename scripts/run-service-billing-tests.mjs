@@ -70,6 +70,8 @@ try {
       ],
       text,
     );
+  // Immutable migrations grant helpers to this principal before app login setup.
+  sql('CREATE ROLE app_user NOLOGIN NOSUPERUSER NOBYPASSRLS');
   const migrations = 'packages/db/prisma/migrations';
   for (const migration of readdirSync(migrations).sort()) {
     if (!migration.match(/^\d/)) continue;

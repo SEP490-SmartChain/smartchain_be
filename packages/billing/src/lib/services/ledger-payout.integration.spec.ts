@@ -9,6 +9,7 @@ import { Test } from '@nestjs/testing';
 
 import { BillingClock } from './billing-clock';
 import { PayoutCommandService } from './payout-command.service';
+import { PayoutQueryService } from './payout-query.service';
 import { WeeklyPayoutService } from './weekly-payout.service';
 import { LedgerFacade } from './ledger-facade.service';
 import { CloseoutSettlementService } from './closeout-settlement.service';
@@ -196,6 +197,22 @@ const accountant: AuthPrincipal = {
         )._sum.signedAmountVnd?.toFixed(0),
       ).toBe('0');
       expect(artifacts.evidenceHash).toHaveBeenCalledTimes(1);
+      const detail = await new PayoutQueryService(app).detail(f.actor, f.id);
+      expect(detail).toMatchObject({
+        status: 'PAID',
+        review: {
+          openDisputeCount: 0,
+          disputedCreditsVnd: '0',
+          disputedDebitsVnd: '0',
+        },
+        transfer: {
+          id: paid.transferId,
+          bankReference: payload.bankReference,
+          amountVnd: '900',
+          confirmedAt: wednesday.toISOString(),
+        },
+      });
+      expect(JSON.stringify(detail)).not.toContain(payload.evidenceKey);
     });
     it('isolates another seller and enforces Owner-only review with actual RLS', async () => {
       const f = await sent(),
@@ -306,18 +323,24 @@ const accountant: AuthPrincipal = {
         },
       );
       if (!disputed.disputeId) throw new Error('Expected dispute');
+      await expect(
+        commands.confirm(f.actor, f.id, undefined, {
+          operationKey: randomUUID(),
+          version: 2,
+        }),
+      ).rejects.toMatchObject({ code: 'COMMERCIAL.PAYOUT_VERSION_CONFLICT' });
       await commands.confirm(f.actor, f.id, undefined, {
         operationKey: randomUUID(),
-        version: 2,
+        version: 3,
       });
       clock.now.mockReturnValue(wednesday);
       await commands.approve(accountant, f.id, f.tenantId, {
         operationKey: randomUUID(),
-        version: 3,
+        version: 4,
       });
       await commands.pay(accountant, f.id, f.tenantId, {
         operationKey: randomUUID(),
-        version: 4,
+        version: 5,
         amountVnd: '900',
         bankReference: randomUUID(),
         evidenceKey: `tenants/${f.tenantId}/contracts/${randomUUID()}/payout-${f.id}-${randomUUID()}.pdf`,
@@ -329,7 +352,7 @@ const accountant: AuthPrincipal = {
       ).toBe('DEFERRED');
       await commands.resolve(accountant, f.id, disputed.disputeId, f.tenantId, {
         operationKey: randomUUID(),
-        version: 5,
+        version: 6,
         adjustmentVnd: '100',
         reason: 'Evidenced fee correction accepted',
       });
@@ -356,6 +379,321 @@ const accountant: AuthPrincipal = {
           where: { tenantId: f.tenantId, sourceType: 'PAYOUT_DISPUTE' },
         }),
       ).toBe(1);
+    });
+    it('reserves disputed COD while paying the eligible undisputed remainder', async () => {
+      const f = await fixture();
+      for (const [entryType, amount] of [
+        ['COD_CREDIT', '100'],
+        ['FEE', '-800'],
+      ] as const) {
+        await ownerDb.sellerLedgerEntry.create({
+          data: {
+            tenantId: f.tenantId,
+            accountKind: 'OPERATING',
+            entryType,
+            signedAmountVnd: amount,
+            sourceType: 'SYNTHETIC_HISTORICAL_SOURCE',
+            sourceId: randomUUID(),
+            componentKey: 'MIXED',
+            evidenceRef: 'synthetic historical source',
+            effectiveAt: new Date('2026-10-30'),
+            postedAt: new Date('2026-10-30'),
+          },
+        });
+      }
+      const generated = await weekly.generate(f.tenantId);
+      const id = generated?.statementId ?? '';
+      await commands.send(accountant, id, f.tenantId, {
+        operationKey: randomUUID(),
+        version: 1,
+      });
+      const disputedLine = await ownerDb.payoutLine.findFirstOrThrow({
+        where: { statementId: id, includedAmountVnd: '100' },
+      });
+      await commands.dispute(f.actor, id, disputedLine.id, undefined, {
+        operationKey: randomUUID(),
+        version: 2,
+        reason: 'Investigate this COD source',
+      });
+      expect(
+        await new PayoutQueryService(app).detail(f.actor, id),
+      ).toMatchObject({
+        version: 3,
+        eligibleAmountVnd: '200',
+        review: {
+          openDisputeCount: 1,
+          disputedCreditsVnd: '100',
+          disputedDebitsVnd: '0',
+        },
+        transfer: null,
+      });
+      await expect(
+        app.withOrcaActor(
+          orcaDatabaseContext(f.actor, 'payout_review.create'),
+          (tx) =>
+            tx.payoutStatement.update({
+              where: { id },
+              data: { version: { increment: 1 }, approvedAmountVnd: '100' },
+            }),
+        ),
+      ).rejects.toThrow();
+      await expect(
+        app.withOrcaActor(
+          orcaDatabaseContext(f.actor, 'payout_review.create'),
+          (tx) =>
+            tx.payoutStatement.update({
+              where: { id },
+              data: { version: { increment: 1 }, eligibleAmountVnd: '999' },
+            }),
+        ),
+      ).rejects.toThrow();
+      expect(
+        (await ownerDb.payoutStatement.findUniqueOrThrow({ where: { id } }))
+          .version,
+      ).toBe(3);
+      clock.now.mockReturnValue(wednesday);
+      await weekly.review(f.tenantId);
+      const lines = await ownerDb.payoutLine.findMany({
+        where: { statementId: id },
+      });
+      expect(lines.find((l) => l.id === disputedLine.id)?.lineStatus).toBe(
+        'DEFERRED',
+      );
+      expect(
+        lines
+          .filter((l) => l.id !== disputedLine.id)
+          .every((l) => l.lineStatus === 'CONFIRMED'),
+      ).toBe(true);
+      await commands.approve(accountant, id, f.tenantId, {
+        operationKey: randomUUID(),
+        version: 4,
+      });
+      const approved = await ownerDb.payoutStatement.findUniqueOrThrow({
+        where: { id },
+      });
+      expect(approved.approvedAmountVnd?.toFixed(0)).toBe('100');
+      const command = {
+        operationKey: randomUUID(),
+        version: 5,
+        amountVnd: '100',
+        bankReference: randomUUID(),
+        evidenceKey: `tenants/${f.tenantId}/contracts/${randomUUID()}/payout-${id}-${randomUUID()}.pdf`,
+        transferredAt: wednesday.toISOString(),
+      };
+      const results = await Promise.all([
+        commands.pay(accountant, id, f.tenantId, command),
+        commands.pay(accountant, id, f.tenantId, command),
+      ]);
+      expect(results[0]).toEqual(results[1]);
+      expect(
+        await ownerDb.payoutTransfer.count({ where: { statementId: id } }),
+      ).toBe(1);
+      const before = await ownerDb.payoutStatement.findUniqueOrThrow({
+        where: { id },
+      });
+      await expect(
+        app.withOrcaActor(
+          orcaDatabaseContext(accountant, 'finance.create', {
+            tenantId: f.tenantId,
+          }),
+          (tx) =>
+            tx.payoutStatement.update({
+              where: { id },
+              data: { eligibleAmountVnd: '999' },
+            }),
+        ),
+      ).rejects.toThrow();
+      await expect(
+        app.withOrcaActor(
+          orcaDatabaseContext(accountant, 'finance.create', {
+            tenantId: f.tenantId,
+          }),
+          (tx) => tx.payoutLine.delete({ where: { id: disputedLine.id } }),
+        ),
+      ).rejects.toThrow();
+      expect(
+        await ownerDb.payoutStatement.findUniqueOrThrow({ where: { id } }),
+      ).toEqual(before);
+    });
+    it('cannot spend an earlier unresolved credit on a later statement, and releases it only after evidenced resolution', async () => {
+      const f = await sent();
+      const credit = await ownerDb.payoutLine.findFirstOrThrow({
+        where: { statementId: f.id, includedAmountVnd: { gt: 0 } },
+      });
+      const disputed = await commands.dispute(
+        f.actor,
+        f.id,
+        credit.id,
+        undefined,
+        {
+          operationKey: randomUUID(),
+          version: 2,
+          reason: 'Verify this remittance before release',
+        },
+      );
+      clock.now.mockReturnValue(wednesday);
+      await weekly.review(f.tenantId);
+      await commands.approve(accountant, f.id, f.tenantId, {
+        operationKey: randomUUID(),
+        version: 4,
+      });
+      for (const [entryType, amount] of [
+        ['COD_CREDIT', '1000'],
+        ['FEE', '-900'],
+      ] as const) {
+        await ownerDb.sellerLedgerEntry.create({
+          data: {
+            tenantId: f.tenantId,
+            accountKind: 'OPERATING',
+            entryType,
+            signedAmountVnd: amount,
+            sourceType: 'SYNTHETIC_HISTORICAL_SOURCE',
+            sourceId: randomUUID(),
+            componentKey: 'NEXT_PERIOD',
+            evidenceRef: 'synthetic source',
+            effectiveAt: new Date('2026-11-06'),
+            postedAt: new Date('2026-11-06'),
+          },
+        });
+      }
+      clock.now.mockReturnValue(new Date('2026-11-08T23:00:00Z'));
+      const next = await weekly.generate(f.tenantId);
+      const id = next?.statementId ?? '';
+      await commands.send(accountant, id, f.tenantId, {
+        operationKey: randomUUID(),
+        version: 1,
+      });
+      await commands.confirm(f.actor, id, undefined, {
+        operationKey: randomUUID(),
+        version: 2,
+      });
+      clock.now.mockReturnValue(new Date('2026-11-11T02:00:00Z'));
+      await commands.approve(accountant, id, f.tenantId, {
+        operationKey: randomUUID(),
+        version: 3,
+      });
+      const closed = await ownerDb.payoutStatement.findUniqueOrThrow({
+        where: { id },
+      });
+      expect(closed.status).toBe('CLOSED');
+      expect(closed.approvedAmountVnd?.toFixed(0)).toBe('0');
+      expect(
+        await ownerDb.payoutTransfer.count({ where: { tenantId: f.tenantId } }),
+      ).toBe(0);
+      clock.now.mockReturnValue(new Date('2026-11-12T02:00:00Z'));
+      await commands.resolve(
+        accountant,
+        f.id,
+        disputed.disputeId ?? '',
+        f.tenantId,
+        {
+          operationKey: randomUUID(),
+          version: 5,
+          adjustmentVnd: '-100',
+          reason: 'Evidenced correction releases remaining COD',
+        },
+      );
+      clock.now.mockReturnValue(new Date('2026-11-15T23:00:00Z'));
+      const released = await weekly.generate(f.tenantId);
+      const releasedId = released?.statementId ?? '';
+      await commands.send(accountant, releasedId, f.tenantId, {
+        operationKey: randomUUID(),
+        version: 1,
+      });
+      await commands.confirm(f.actor, releasedId, undefined, {
+        operationKey: randomUUID(),
+        version: 2,
+      });
+      clock.now.mockReturnValue(new Date('2026-11-18T02:00:00Z'));
+      await commands.approve(accountant, releasedId, f.tenantId, {
+        operationKey: randomUUID(),
+        version: 3,
+      });
+      expect(
+        (
+          await ownerDb.payoutStatement.findUniqueOrThrow({
+            where: { id: releasedId },
+          })
+        ).approvedAmountVnd?.toFixed(0),
+      ).toBe('900');
+    });
+    it('carries a resolved source with its correction only after the resolution cutoff', async () => {
+      const f = await sent();
+      const credit = await ownerDb.payoutLine.findFirstOrThrow({
+        where: { statementId: f.id, includedAmountVnd: { gt: 0 } },
+      });
+      const dispute = await commands.dispute(
+        f.actor,
+        f.id,
+        credit.id,
+        undefined,
+        {
+          operationKey: randomUUID(),
+          version: 2,
+          reason: 'Investigate disputed remittance',
+        },
+      );
+      clock.now.mockReturnValue(wednesday);
+      await weekly.review(f.tenantId);
+      await commands.approve(accountant, f.id, f.tenantId, {
+        operationKey: randomUUID(),
+        version: 4,
+      });
+      expect(
+        (
+          await ownerDb.payoutStatement.findUniqueOrThrow({
+            where: { id: f.id },
+          })
+        ).status,
+      ).toBe('CLOSED');
+      clock.now.mockReturnValue(new Date('2026-11-09T02:00:00Z'));
+      await commands.resolve(
+        accountant,
+        f.id,
+        dispute.disputeId ?? '',
+        f.tenantId,
+        {
+          operationKey: randomUUID(),
+          version: 5,
+          adjustmentVnd: '-100',
+          reason: 'Verified COD correction after cutoff',
+        },
+      );
+      const current = await weekly.generate(f.tenantId);
+      expect(
+        await ownerDb.payoutLine.count({
+          where: {
+            statementId: current?.statementId,
+            ledgerEntryId: credit.ledgerEntryId,
+          },
+        }),
+      ).toBe(0);
+      clock.now.mockReturnValue(new Date('2026-11-15T23:00:00Z'));
+      const next = await weekly.generate(f.tenantId);
+      const carried = await ownerDb.payoutLine.findMany({
+        where: { statementId: next?.statementId },
+        include: { orcaLedgerEntry: true },
+      });
+      expect(carried).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            ledgerEntryId: credit.ledgerEntryId,
+            carryForwardFromLineId: credit.id,
+          }),
+          expect.objectContaining({
+            includedAmountVnd: expect.anything(),
+            orcaLedgerEntry: expect.objectContaining({
+              sourceType: 'PAYOUT_DISPUTE',
+              signedAmountVnd: expect.anything(),
+            }),
+          }),
+        ]),
+      );
+      expect(
+        carried
+          .find((l) => l.orcaLedgerEntry.sourceType === 'PAYOUT_DISPUTE')
+          ?.includedAmountVnd.toFixed(0),
+      ).toBe('-100');
     });
     it('auto-confirms only sent statements after the deadline and closes unsent drafts without money', async () => {
       const sentStatement = await sent(),
@@ -547,16 +885,27 @@ const accountant: AuthPrincipal = {
         userId: '00000300-0000-0000-0000-000000000001',
         roles: ['ORCA_ADMIN'] as AuthPrincipal['roles'],
       };
+      const lifecycle = new CommercialLifecycleService(app, {
+        now: () => monday,
+      });
+      const finalCommand = {
+        expectedVersion: 1,
+        reason: 'Final evidence and zero balances verified',
+      };
+      const finalized = await lifecycle.finalizeClosure(
+        admin,
+        f.tenantId,
+        finalCommand,
+      );
+      expect(finalized).toMatchObject({ status: 'TERMINATED' });
       expect(
-        await new CommercialLifecycleService(app).finalizeClosure(
-          admin,
-          f.tenantId,
-          {
-            expectedVersion: 1,
-            reason: 'Final evidence and zero balances verified',
-          },
-        ),
-      ).toMatchObject({ status: 'TERMINATED' });
+        await lifecycle.finalizeClosure(admin, f.tenantId, finalCommand),
+      ).toEqual(finalized);
+      expect(
+        await ownerDb.outboxEvent.count({
+          where: { tenantId: f.tenantId, type: 'commercial.contract_closed' },
+        }),
+      ).toBe(1);
       expect(
         (await ownerDb.tenant.findUniqueOrThrow({ where: { id: f.tenantId } }))
           .serviceStatus,
