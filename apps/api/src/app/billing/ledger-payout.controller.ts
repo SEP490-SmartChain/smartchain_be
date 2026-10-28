@@ -38,6 +38,7 @@ import {
   PayoutQueryService,
   PayoutResolveCommandDto,
   PayoutStatementViewDto,
+  PayoutStatementDetailDto,
   PayoutTransferCommandDto,
 } from '@orca/billing';
 import {
@@ -165,7 +166,11 @@ export class LedgerPayoutController {
 
   @Get('statements/:id')
   @RequireOrcaAction('finance.read')
-  @ApiOkEnvelope(PayoutStatementViewDto)
+  @ApiOkEnvelope(PayoutStatementDetailDto)
+  @ApiOperation({
+    summary:
+      'Frozen statement with full-statement open-dispute totals and recorded manual transfer; no private evidence URL.',
+  })
   detail(
     @CurrentUser() actor: AuthPrincipal,
     @Param('id', ParseUUIDPipe) id: string,

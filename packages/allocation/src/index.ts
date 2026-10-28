@@ -6,6 +6,7 @@ export * from './lib/services/picking.service';
 export * from './lib/services/pick-wave-request.service';
 export * from './lib/dto/picking.dto';
 export * from './lib/services/allocation.service';
+export { AllocationSimulationService } from './lib/services/allocation-simulation.service';
 export {
   PickEvidenceUploadDto,
   PickEvidenceKeyDto,

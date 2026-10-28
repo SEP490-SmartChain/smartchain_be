@@ -808,9 +808,24 @@ integration(
 
     it('SS-1125 runs the actual scheduled BullMQ TTL processor against restricted worker PostgreSQL', async () => {
       const port = Number(process.env['INVENTORY_TEST_REDIS_PORT']);
-      if (!workerUrl || !Number.isInteger(port) || port !== 16379)
+      if (
+        process.env['ORCA_DISPOSABLE_DB'] !== '1' ||
+        !workerUrl ||
+        !Number.isInteger(port) ||
+        port < 1 ||
+        port > 65535
+      )
         throw new Error(
-          'Dedicated INVENTORY_TEST_WORKER_URL and disposable Redis port 16379 are required.',
+          'Explicit disposable database, worker URL and loopback Redis port are required.',
+        );
+      const workerTarget = new URL(workerUrl);
+      if (
+        !['postgres:', 'postgresql:'].includes(workerTarget.protocol) ||
+        !['127.0.0.1', 'localhost'].includes(workerTarget.hostname) ||
+        !workerTarget.pathname.endsWith('_test')
+      )
+        throw new Error(
+          'Worker must use a loopback disposable *_test database.',
         );
       const f = await fixture(1);
       const [hold] = await facade.reserveFefo(
@@ -1482,6 +1497,85 @@ integration(
       await expect(
         facade.receive({ ...command, operationKey: randomUUID() }, context),
       ).rejects.toMatchObject({ code: 'INVENTORY.ALREADY_RECEIVED' });
+    });
+    it('returns newest ledger movements first across cursor pages with timestamp ties and hidden cursors', async () => {
+      const f = await fixture();
+      const ids = Array.from({ length: 4 }, () => randomUUID()).sort();
+      const times = [
+        '2026-10-20T00:00:00Z',
+        '2026-10-27T00:00:00Z',
+        '2026-10-27T00:00:00Z',
+        '2026-10-25T00:00:00Z',
+      ];
+      await owner.inventoryTransaction.createMany({
+        data: ids.map((id, index) => ({
+          id,
+          tenantId,
+          productId: f.product.id,
+          warehouseId,
+          type: 'ADJUST',
+          onHandDelta: 0,
+          reservedDelta: 0,
+          onHandAfter: 10,
+          reservedAfter: 0,
+          refType: 'ordering_fixture',
+          refId: f.stock.id,
+          createdAt: new Date(times[index] ?? ''),
+        })),
+      });
+      const reader: OrcaRlsContext = {
+        actorScope: 'TENANT',
+        tenantId,
+        sellerUserId: sellerId,
+        action: 'inventory.read',
+      };
+      const detail = new InventoryDetailService(app);
+      const query = { limit: 1, search: f.product.sku };
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < 4; page++) {
+        const result = await detail.ledger({ ...query, cursor }, reader);
+        expect(result.items).toHaveLength(1);
+        seen.push(result.items[0]?.id ?? '');
+        expect(result.pagination.hasNext).toBe(page < 3);
+        cursor = result.pagination.nextCursor ?? undefined;
+      }
+      expect(seen).toEqual([ids[2], ids[1], ids[3], ids[0]]);
+      expect(
+        (
+          await detail.ledger(
+            { ...query, limit: 50, from: '2026-10-26' },
+            reader,
+          )
+        ).items.map((row) => row.id),
+      ).toEqual([ids[2], ids[1]]);
+      expect(
+        (await detail.ledger({ ...query, cursor: randomUUID() }, reader)).items,
+      ).toEqual([]);
+      const other = await owner.tenant.create({
+        data: {
+          id: randomUUID(),
+          name: 'Cursor isolation',
+          slug: randomUUID(),
+        },
+      });
+      const foreignActor = await principals.sellerUser(
+        other.id,
+        'SELLER_OWNER',
+      );
+      expect(
+        (
+          await detail.ledger(
+            { ...query, cursor: ids[2] },
+            {
+              actorScope: 'TENANT',
+              tenantId: other.id,
+              sellerUserId: foreignActor,
+              action: 'inventory.read',
+            },
+          )
+        ).items,
+      ).toEqual([]);
     });
     it('keeps scoped SKU/lot/bin/state filtering and cursor pages with a large unrelated catalog', async () => {
       const f = await fixture();

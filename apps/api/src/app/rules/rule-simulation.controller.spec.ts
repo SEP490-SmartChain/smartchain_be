@@ -6,6 +6,8 @@ import { Test } from '@nestjs/testing';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AuthGuard, IamService, type AuthPrincipal } from '@orca/iam';
 import { RuleEngine, RulesService, parseRuleDefinition } from '@orca/rules';
+import { AllocationSimulationService } from '@orca/allocation';
+import { CarrierSimulationService } from '@orca/rating';
 
 import { RulesController } from './rules.controller';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
@@ -64,6 +66,8 @@ describe('SS-1089 / SS-1091 simulator HTTP and Swagger', () => {
             cache,
             new RuleEngine(),
             targets,
+            new AllocationSimulationService(),
+            new CarrierSimulationService(),
           ),
         },
         I18nMessageService,
@@ -103,6 +107,186 @@ describe('SS-1089 / SS-1091 simulator HTTP and Swagger', () => {
         action: { strategy: 'EXPIRY_FIRST' },
       }),
     );
+  });
+  it('previews a synthetic split over HTTP with the real planning, FEFO and COD algorithms', async () => {
+    const projection = {
+      asOf: '2026-10-26',
+      destinationProvince: '01',
+      destinationRegion: 'NORTH',
+      items: [
+        {
+          productId: 'SKU',
+          qty: 10,
+          unitValueVnd: '10000',
+          trackExpiry: true,
+          minOutboundDays: 7,
+          active: true,
+        },
+      ],
+      warehouses: [
+        {
+          id: 'HN',
+          province: '01',
+          region: 'NORTH',
+          eligible: true,
+          estimatedFreightVnd: '25000',
+        },
+        {
+          id: 'DN',
+          province: '48',
+          region: 'CENTRAL',
+          eligible: true,
+          estimatedFreightVnd: '35000',
+        },
+      ],
+      stock: ['HN', 'DN'].map((warehouseId, index) => ({
+        id: 'S' + index,
+        warehouseId,
+        productId: 'SKU',
+        lotId: 'L' + index,
+        binId: 'B' + index,
+        availableQty: index === 0 ? 6 : 4,
+        expiresOn: '2026-12-01',
+        receivedOn: '2026-10-01',
+        lotStatus: 'SELLABLE',
+        stockState: 'SELLABLE',
+        activePosition: true,
+        storageZone: true,
+      })),
+      codVnd: '120000',
+      buyerFreightVnd: '20000',
+      splitPenaltyVnd: '0',
+      expiryRiskVndPerUnitDay: '0',
+    };
+    const request = {
+      ...input,
+      sample: { ...input.sample, codAmountVnd: '100000', isCod: true },
+      projection,
+    };
+    const response = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(request),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      success: true,
+      data: {
+        pending: [],
+        allocation: {
+          basis: 'SIMULATED_INPUT',
+          status: 'PLANNED',
+          parcels: [
+            { warehouseId: 'HN', codVnd: '80000' },
+            { warehouseId: 'DN', codVnd: '40000' },
+          ],
+        },
+      },
+    });
+    expect(repository.create).not.toHaveBeenCalled();
+    expect(repository.change).not.toHaveBeenCalled();
+    expect(cache.put).not.toHaveBeenCalled();
+    for (const invalid of [
+      { ...projection, tenantId: sellerId },
+      { ...projection, asOf: '2026-02-30' },
+      { ...projection, items: [{ ...projection.items[0], qty: 0 }] },
+    ]) {
+      const rejected = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ ...request, projection: invalid }),
+      });
+      expect(rejected.status).toBe(400);
+      expect(await rejected.json()).toMatchObject({
+        success: false,
+        error: { code: 'RULES.INVALID_FACTS' },
+      });
+    }
+  });
+  it('previews supplied carrier tariffs through the same authorized endpoint without finance or provider access', async () => {
+    const serviceId = '00000000-0000-4000-8000-000000000040';
+    repository.definitionAt.mockResolvedValue(
+      parseRuleDefinition({
+        name: 'Synthetic carrier',
+        kind: 'CARRIER',
+        priority: 1,
+        warehouseId: null,
+        exceptionTenantId: null,
+        condition: { kind: 'ALL', conditions: [] },
+        action: { carrierServiceId: serviceId, fallbackServiceIds: [] },
+      }),
+    );
+    targets.list.mockResolvedValue({
+      items: [{ id: serviceId, name: 'Synthetic service' }],
+      pagination: { hasNext: false, nextCursor: null, limit: 100 },
+    });
+    const projection = {
+      measurements: {
+        weightGram: 1200,
+        lengthCm: '10',
+        widthCm: '10',
+        heightCm: '10',
+      },
+      direction: 'OUTBOUND',
+      declaredValueVnd: '100000',
+      tariffs: [
+        {
+          serviceId,
+          version: 'synthetic-v1',
+          eligible: true,
+          policy: {
+            version: 1,
+            divisor: 5000,
+            roundingGram: 500,
+            returnFeeVnd: '0',
+            declaredValuePpm: 0,
+          },
+          bands: [
+            {
+              minWeightG: 0,
+              maxWeightG: null,
+              includedWeightG: 1000,
+              stepWeightG: 500,
+              basePriceVnd: '20000',
+              stepPriceVnd: '5000',
+            },
+          ],
+        },
+      ],
+    };
+    const response = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        kind: 'CARRIER',
+        sample: { sellerId, weightG: 1200 },
+        projection,
+      }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      success: true,
+      data: {
+        pending: [],
+        carrierQuote: {
+          basis: 'SIMULATED_INPUT',
+          selectedServiceId: serviceId,
+          candidates: [{ totalVnd: '25000', roundedWeightG: 1500 }],
+        },
+      },
+    });
+    const rejected = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        kind: 'CARRIER',
+        sample: { sellerId, weightG: 0 },
+        projection,
+      }),
+    });
+    expect(rejected.status).toBe(400);
+    expect(repository.create).not.toHaveBeenCalled();
+    expect(repository.change).not.toHaveBeenCalled();
   });
   afterEach(() => {
     expect(repository.create).not.toHaveBeenCalled();

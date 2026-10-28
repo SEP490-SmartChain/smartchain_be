@@ -1,5 +1,10 @@
 # ORCA commercial onboarding (SS-990)
 
+SS-1301 completes line-dispute review revisions, eligible payout and immutable
+invoice regression: see [statement disputes](../../docs/SS-1301-STATEMENT-DISPUTES.md).
+
+SS-1299 contract lifecycle: see [plan change, termination and deposit settlement](../../docs/SS-1299-CONTRACT-LIFECYCLE.md).
+
 SS-1012 seller ledger, weekly payout and approved closeout: see [business contract, API and verification](../../docs/SS-1012-PAYOUT-REVIEW.md).
 
 SS-1300 freezes service-effect keys and versioned pricing evidence: see [billable-event contract](../../docs/SS-1300-BILLABLE-EVENT-CONTRACT.md).

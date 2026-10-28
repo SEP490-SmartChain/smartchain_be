@@ -1,22 +1,37 @@
 import { createHash, randomUUID } from 'node:crypto';
 
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
-import { ApplicationError } from '@orca/shared';
+import {
+  ApplicationError,
+  EvidenceStorage,
+  UploadRateLimiter,
+} from '@orca/shared';
 
 import { verifyPackedContents } from '../domain/packed-contents';
+import {
+  handoverEvidenceObject,
+  newHandoverEvidence,
+  manifestCode,
+} from '../domain/handover-evidence';
 import type {
   CreateManifestDto,
   PackParcelDto,
   SignManifestDto,
+  RemoveManifestShipmentDto,
 } from '../dto/packing.dto';
+import type { PackingQueueView } from '../dto/packing-view.dto';
 
 function failure(
   code: string,
   message: string,
-  category: 'CONFLICT' | 'AUTHORIZATION' | 'NOT_FOUND' = 'CONFLICT',
+  category:
+    | 'CONFLICT'
+    | 'AUTHORIZATION'
+    | 'NOT_FOUND'
+    | 'BUSINESS_RULE' = 'CONFLICT',
 ): ApplicationError {
   return new ApplicationError({
     category,
@@ -38,9 +53,106 @@ interface ParentView {
 
 @Injectable()
 export class PackingService {
-  constructor(private readonly db: PrismaService) {}
+  constructor(
+    private readonly db: PrismaService,
+    @Optional() private readonly evidenceStorage?: EvidenceStorage,
+    @Optional() private readonly evidenceLimiter?: UploadRateLimiter,
+  ) {}
 
-  async list(context: OrcaDatabaseContext, cursor?: string) {
+  private async evidenceScope(
+    context: OrcaDatabaseContext,
+    id: string,
+    read = false,
+  ) {
+    return this.db.withOrcaActor(context, async (tx) => {
+      await this.authorize(tx, context);
+      if (
+        context.actorScope !== 'PLATFORM' ||
+        !context.warehouseId ||
+        context.action !== (read ? 'handover.read' : 'handover.update')
+      )
+        throw failure(
+          'FORBIDDEN',
+          'Assigned warehouse handover authority required.',
+          'AUTHORIZATION',
+        );
+      const manifest = await tx.manifest.findFirst({
+        where: { id, warehouseId: context.warehouseId },
+        select: { status: true, evidenceKey: true },
+      });
+      if (!manifest)
+        throw failure('NOT_FOUND', 'Manifest not found.', 'NOT_FOUND');
+      if (!read && manifest.status !== 'DRAFT')
+        throw failure(
+          'MANIFEST_CHANGED',
+          'Only a draft can receive handover evidence.',
+        );
+      const members = await tx.manifestShipment.findMany({
+        where: { manifestId: id, warehouseId: context.warehouseId },
+        select: { shipmentId: true },
+        orderBy: { shipmentId: 'asc' },
+      });
+      const membershipHash = createHash('sha256')
+        .update(members.map((m) => m.shipmentId).join(','))
+        .digest('hex');
+      return {
+        warehouseId: context.warehouseId,
+        manifestId: id,
+        actorId: context.platformUserId,
+        membershipHash,
+        manifest,
+      };
+    });
+  }
+  async presignEvidence(
+    context: OrcaDatabaseContext,
+    id: string,
+    input: { contentType: string; fileSizeBytes: number; sha256: string },
+  ) {
+    const scope = await this.evidenceScope(context, id);
+    if (!this.evidenceStorage || !this.evidenceLimiter)
+      throw failure('EVIDENCE_UNAVAILABLE', 'Evidence storage is unavailable.');
+    const object = newHandoverEvidence(scope, input);
+    if (
+      !(await this.evidenceLimiter.consume(scope.warehouseId, scope.actorId))
+        .isAllowed
+    )
+      throw failure(
+        'EVIDENCE_RATE_LIMITED',
+        'Wait before uploading another image.',
+      );
+    const upload = await this.evidenceStorage.signUpload(object);
+    await this.evidenceScope(context, id);
+    return { evidenceKey: object.objectKey, upload };
+  }
+  async confirmEvidence(context: OrcaDatabaseContext, id: string, key: string) {
+    const scope = await this.evidenceScope(context, id);
+    if (!this.evidenceStorage)
+      throw failure('EVIDENCE_UNAVAILABLE', 'Evidence storage is unavailable.');
+    await this.evidenceStorage.verify(handoverEvidenceObject(key, scope));
+    await this.evidenceScope(context, id);
+    return { evidenceKey: key, verified: true };
+  }
+  async downloadEvidence(context: OrcaDatabaseContext, id: string) {
+    const scope = await this.evidenceScope(context, id, true);
+    const key = scope.manifest.evidenceKey;
+    if (!key || scope.manifest.status !== 'SIGNED')
+      throw failure(
+        'INVALID_EVIDENCE',
+        'No signed handover photograph is attached.',
+      );
+    handoverEvidenceObject(key, scope, false);
+    if (!this.evidenceStorage)
+      throw failure('EVIDENCE_UNAVAILABLE', 'Evidence storage is unavailable.');
+    const download = await this.evidenceStorage.signDownload(key);
+    await this.evidenceScope(context, id, true);
+    return download;
+  }
+
+  async list(
+    context: OrcaDatabaseContext,
+    cursor?: string,
+  ): Promise<PackingQueueView> {
     return this.db.withOrcaActor(context, async (tx) => {
       await this.authorize(tx, context);
       const rows = await tx.fulfillmentOrder.findMany({
@@ -62,8 +174,19 @@ export class PackingService {
         orderBy: { id: 'asc' },
         take: 51,
       });
+      const items: PackingQueueView['items'] = [];
+      for (const row of rows.slice(0, 50)) {
+        const parent = await this.parent(tx, row.id, false);
+        items.push({
+          id: row.id,
+          status: row.status,
+          version: row.version,
+          sequenceNo: row.sequenceNo,
+          orderCode: parent.code,
+        });
+      }
       return {
-        items: rows.slice(0, 50),
+        items,
         nextCursor: rows.length > 50 ? (rows[49]?.id ?? null) : null,
       };
     });
@@ -314,9 +437,18 @@ export class PackingService {
           parcelCount: true,
           carrierAccountId: true,
           carrierAckRef: true,
+          signedAt: true,
+          evidenceKey: true,
           orcaManifestShipmentManifestId: {
             select: {
-              orcaShipment: { select: { id: true, trackingNumber: true } },
+              orcaShipment: {
+                select: {
+                  id: true,
+                  trackingNumber: true,
+                  status: true,
+                  pickedUpAt: true,
+                },
+              },
             },
           },
         },
@@ -327,8 +459,11 @@ export class PackingService {
         shipments: shipments.slice(0, 100),
         manifests: manifests
           .slice(0, 100)
-          .map(({ orcaManifestShipmentManifestId, ...m }) => ({
+          .map(({ orcaManifestShipmentManifestId, evidenceKey, ...m }) => ({
             ...m,
+            hasHandoverPhoto: !!evidenceKey?.startsWith(
+              `warehouses/${context.warehouseId}/manifests/${m.id}/`,
+            ),
             shipments: orcaManifestShipmentManifestId.map(
               (s) => s.orcaShipment,
             ),
@@ -422,7 +557,7 @@ export class PackingService {
               id,
               warehouseId: context.warehouseId,
               carrierAccountId: shipments[0].carrierAccountId,
-              manifestCode: `M-${input.operationId}`,
+              manifestCode: manifestCode(new Date()),
               status: 'DRAFT',
               parcelCount: shipments.length,
             },
@@ -446,6 +581,17 @@ export class PackingService {
     id: string,
     input: SignManifestDto,
   ): Promise<Prisma.JsonValue> {
+    // Network I/O precedes row locks. Existing exact retries remain readable even if storage is down.
+    const prior = await this.handoverReplay(context, id, input);
+    if (prior !== undefined) return prior;
+    try {
+      await this.confirmEvidence(context, id, input.evidenceKey);
+    } catch (error: unknown) {
+      // Another exact request may have committed while the photo was being verified.
+      const committed = await this.handoverReplay(context, id, input);
+      if (committed !== undefined) return committed;
+      throw error;
+    }
     return this.db.withOrcaActor(context, async (tx) => {
       await this.authorize(tx, context);
       return this.operation(
@@ -511,6 +657,31 @@ export class PackingService {
               'MANIFEST_CHANGED',
               'Manifest membership changed. Reload before signing.',
             );
+          if (input.confirmedParcelCount !== manifest.parcelCount)
+            throw failure(
+              'PARCEL_COUNT_MISMATCH',
+              'The physical parcel count must match every parcel on the current manifest.',
+              'BUSINESS_RULE',
+            );
+          if (context.actorScope !== 'PLATFORM' || !context.warehouseId)
+            throw failure(
+              'FORBIDDEN',
+              'Warehouse authority required.',
+              'AUTHORIZATION',
+            );
+          handoverEvidenceObject(input.evidenceKey, {
+            warehouseId: context.warehouseId,
+            manifestId: id,
+            actorId: context.platformUserId,
+            membershipHash: createHash('sha256')
+              .update(
+                liveMembership
+                  .map((m) => m.shipmentId)
+                  .sort()
+                  .join(','),
+              )
+              .digest('hex'),
+          });
           const now = new Date();
           for (const m of membership) {
             const shipment = await tx.shipment.findFirst({
@@ -562,7 +733,10 @@ export class PackingService {
                     tenantId: m.tenantId,
                     orderId: m.orcaShipment.fulfillmentOrder.parentOrderId,
                     carrierSignerName: input.carrierSignerName,
-                    carrierAckRef: input.carrierAckRef,
+                    carrierAckRef: input.carrierAckRef ?? null,
+                    evidenceKey: input.evidenceKey,
+                    confirmationSource: 'WAREHOUSE_PHYSICAL_HANDOVER',
+                    confirmedParcelCount: input.confirmedParcelCount,
                     actorId:
                       context.actorScope === 'PLATFORM'
                         ? context.platformUserId
@@ -584,11 +758,58 @@ export class PackingService {
               status: 'SIGNED',
               signedAt: now,
               signedByPlatformUserId: context.platformUserId,
-              carrierAckRef: input.carrierAckRef,
-              evidenceKey: `carrier-ack/${id}/${input.operationId}`,
+              carrierAckRef: input.carrierAckRef ?? null,
+              evidenceKey: input.evidenceKey,
             },
           });
           return { id, status: 'SIGNED' };
+        },
+      );
+    });
+  }
+
+  async removeDraftShipment(
+    context: OrcaDatabaseContext,
+    id: string,
+    input: RemoveManifestShipmentDto,
+  ): Promise<Prisma.JsonValue> {
+    return this.db.withOrcaActor(context, async (tx) => {
+      await this.authorize(tx, context);
+      if (context.action !== 'handover.create')
+        throw failure(
+          'FORBIDDEN',
+          'Draft editing authority required.',
+          'AUTHORIZATION',
+        );
+      return this.operation(
+        tx,
+        context,
+        input.operationId,
+        'MANIFEST',
+        { id, ...input },
+        async () => {
+          const member = await tx.manifestShipment.findFirst({
+            where: {
+              manifestId: id,
+              shipmentId: input.shipmentId,
+              warehouseId: context.warehouseId,
+            },
+            select: { orcaShipment: { select: { fulfillmentOrderId: true } } },
+          });
+          if (!member)
+            throw failure('NOT_FOUND', 'Draft parcel not found.', 'NOT_FOUND');
+          await this.parent(tx, member.orcaShipment.fulfillmentOrderId, true);
+          await tx.$queryRaw`SELECT id FROM fulfillment_orders WHERE id=${member.orcaShipment.fulfillmentOrderId}::uuid FOR UPDATE`;
+          await tx.$queryRaw`SELECT id FROM shipments WHERE id=${input.shipmentId}::uuid FOR UPDATE`;
+          const [result] = await tx.$queryRaw<
+            { removed: boolean }[]
+          >`SELECT public.orca_remove_draft_manifest_shipment(${context.warehouseId}::uuid,${id}::uuid,${input.shipmentId}::uuid) AS removed`;
+          if (!result?.removed)
+            throw failure(
+              'MANIFEST_CHANGED',
+              'Only an unchanged draft can have parcels removed.',
+            );
+          return { id, status: 'DRAFT' };
         },
       );
     });
@@ -625,6 +846,47 @@ export class PackingService {
         'AUTHORIZATION',
       );
   }
+  private async handoverReplay(
+    context: OrcaDatabaseContext,
+    id: string,
+    input: SignManifestDto,
+  ): Promise<Prisma.JsonValue | undefined> {
+    return this.db.withOrcaActor(context, async (tx) => {
+      await this.authorize(tx, context);
+      if (
+        context.actorScope !== 'PLATFORM' ||
+        context.action !== 'handover.update'
+      )
+        throw failure(
+          'FORBIDDEN',
+          'Physical handover authority required.',
+          'AUTHORIZATION',
+        );
+      const [prior] = await tx.$queryRaw<
+        {
+          actor_id: string;
+          kind: string;
+          request_hash: string;
+          result: Prisma.JsonValue;
+        }[]
+      >`SELECT actor_id,kind,request_hash,result FROM fulfillment_operations WHERE warehouse_id=${context.warehouseId}::uuid AND operation_key=${input.operationId}::uuid`;
+      if (!prior) return undefined;
+      const hash = createHash('sha256')
+        .update(JSON.stringify({ id, ...input }))
+        .digest('hex');
+      if (
+        prior.actor_id !== context.platformUserId ||
+        prior.kind !== 'HANDOVER' ||
+        prior.request_hash !== hash
+      )
+        throw failure(
+          'IDEMPOTENCY_CONFLICT',
+          'Operation reference has different content.',
+        );
+      return prior.result;
+    });
+  }
+
   private async operation(
     tx: Prisma.TransactionClient,
     context: OrcaDatabaseContext,

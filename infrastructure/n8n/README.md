@@ -16,6 +16,43 @@ node --test infrastructure/n8n/asn-notification-workflow.test.mjs
 Runtime synthetic: execute `node --test /fixture/tests/asn-notification.runtime.spec.mjs`
 trong image n8n 2.38.7, network-none, copy thư mục này vào `/fixture`. Test không gửi email thật.
 
+### SS-1100 public-API acceptance, local only
+
+`tests/asn-notification.public-api.spec.mjs` runs the exported WF-05 claim,
+SMTP and outcome nodes against a real, disposable SS-1099 API at
+`http://host.docker.internal:33369`. It is opt-in; normal discovery skips it.
+First prepare a fresh `--keep --site=DN` fixture and finish its 200-bag receipt
+with 190 accepted / 10 quarantined. Run API/worker using the restricted local
+connections, never the owner connection. The fixture must have exactly one
+PENDING notice for `SS1099-RICE-200`.
+
+Log in through this local API as `rice-owner@ss1099.example.test`. In a temporary
+mode-0600 env file, put `SS1100_LOCAL_EDGE=1`, `SS1100_FIXTURE_TOKEN` (the short
+lived fixture Owner token) and `SS1100_FIXTURE_EVENT_ID` (that pending notice).
+Do not reuse project `.env`, pass database credentials to n8n, print tokens or
+commit the env file. With the file path in `SS1100_ENV_FILE`:
+
+```sh
+docker create --name ss1100-local-edge --memory 768m --cpus 1 \
+  --env-file "$SS1100_ENV_FILE" --entrypoint node \
+  docker.n8n.io/n8nio/n8n:2.38.7 \
+  --test /fixture/tests/asn-notification.public-api.spec.mjs
+docker cp infrastructure/n8n ss1100-local-edge:/fixture
+docker start -a ss1100-local-edge
+docker rm -f ss1100-local-edge
+```
+
+Use a new unused container name if that name already exists; do not remove
+someone else's container. The test changes only trigger, local API origin and
+synthetic sender; delivery nodes/connections are taken from the export. It
+checks fixture identity/quantities before claiming, accepts SMTP only at its
+in-container loopback sink for the fixture recipient, requires DELIVERED, then
+replays the poll and proves one email and unchanged stock. No SMTP port is
+published. It needs host API networking, unlike the fake-API network-none test.
+Remove the temporary env file, own container and disposable fixture afterwards.
+Rerunning needs a new receipt/fixture, not resetting a delivered notice.
+This verifies local SMTP acknowledgement, not external mailbox delivery.
+
 n8n là integration edge: chỉ gọi public APIs hoặc nhận signed outbound events qua contract của P5.
 Container không nhận DATABASE_URL, WORKER_DATABASE_URL hoặc credential PostgreSQL của ORCA;
 không ghi stock/ledger trực tiếp. Core API/worker không có `depends_on: n8n`.

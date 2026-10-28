@@ -7,6 +7,8 @@ import {
 import { ConfigModule } from '@nestjs/config';
 import { DbModule } from '@orca/db';
 import { InventoryModule } from '@orca/inventory';
+import { AllocationSimulationPort } from '@orca/shared';
+import { AllocationSimulationService } from './services/allocation-simulation.service';
 
 import { AllocationService } from './services/allocation.service';
 import { PickingService } from './services/picking.service';
@@ -22,8 +24,21 @@ import { PickWaveRequestService } from './services/pick-wave-request.service';
 @Module({
   imports: [DbModule, ConfigModule, InventoryModule],
   controllers: [],
-  providers: [PickingService, PickWaveRequestService, PackingService],
-  exports: [PickingService, PickWaveRequestService, PackingService],
+  providers: [
+    PickingService,
+    PickWaveRequestService,
+    PackingService,
+    {
+      provide: AllocationSimulationPort,
+      useClass: AllocationSimulationService,
+    },
+  ],
+  exports: [
+    PickingService,
+    PickWaveRequestService,
+    PackingService,
+    AllocationSimulationPort,
+  ],
 })
 export class AllocationModule {
   static withEvidenceStorage(storageModule: Type<unknown>): DynamicModule {

@@ -2,6 +2,10 @@ import { Injectable, Optional } from '@nestjs/common';
 import { decide, type AuthzPrincipal } from '@orca/iam';
 import {
   ApplicationError,
+  AllocationSimulationPort,
+  CarrierSimulationPort,
+  invalidSimulationInput,
+  simulationMoney,
   RoutingTargetDirectory,
   type CursorPaginatedData,
   type RoutingTargetKind,
@@ -48,6 +52,9 @@ export class RulesService {
     private readonly cache: RuleSnapshotCache,
     private readonly engine: RuleEngine,
     @Optional() private readonly targets?: RoutingTargetDirectory,
+    @Optional()
+    private readonly allocationSimulation?: AllocationSimulationPort,
+    @Optional() private readonly carrierSimulation?: CarrierSimulationPort,
   ) {}
 
   targetsList(
@@ -416,19 +423,103 @@ export class RulesService {
             ...match.action.fallbackServiceIds,
           ])
         : [];
+    let allocation: SimulationResult['allocation'];
+    let carrierQuote: SimulationResult['carrierQuote'];
+    if (request.projection !== undefined) {
+      const projection = request.projection;
+      if (request.kind === 'ALLOCATION') {
+        const items = projection['items'];
+        const count = Array.isArray(items)
+          ? items.reduce((sum: number, item: unknown) => {
+              if (
+                !item ||
+                typeof item !== 'object' ||
+                !('qty' in item) ||
+                typeof item.qty !== 'number'
+              )
+                return NaN;
+              return sum + item.qty;
+            }, 0)
+          : NaN;
+        if (
+          (request.sample['provinceCode'] !== undefined &&
+            request.sample['provinceCode'] !==
+              projection['destinationProvince']) ||
+          (request.sample['itemCount'] !== undefined &&
+            request.sample['itemCount'] !== count)
+        )
+          invalidSimulationInput();
+        if (
+          request.sample['codAmountVnd'] !== undefined &&
+          BigInt(simulationMoney(projection['codVnd'])) -
+            BigInt(simulationMoney(projection['buyerFreightVnd'])) !==
+            BigInt(simulationMoney(request.sample['codAmountVnd']))
+        )
+          invalidSimulationInput();
+        if (
+          request.sample['isCod'] !== undefined &&
+          request.sample['isCod'] !==
+            BigInt(simulationMoney(projection['codVnd'])) >
+              BigInt(simulationMoney(projection['buyerFreightVnd']))
+        )
+          invalidSimulationInput();
+      } else if (request.sample['weightG'] !== undefined) {
+        const measurements = projection['measurements'];
+        if (
+          !measurements ||
+          typeof measurements !== 'object' ||
+          !('weightGram' in measurements) ||
+          measurements.weightGram !== request.sample['weightG']
+        )
+          invalidSimulationInput();
+      }
+      if (request.kind === 'ALLOCATION') {
+        if (!this.allocationSimulation)
+          throw ruleError('DEPENDENCY_UNAVAILABLE');
+        const value = this.allocationSimulation.preview(
+          request.projection,
+          match && 'strategy' in match.action
+            ? match.action.strategy
+            : 'NEAREST_WAREHOUSE',
+        );
+        if (match) allocation = value;
+      } else {
+        if (!this.carrierSimulation) throw ruleError('DEPENDENCY_UNAVAILABLE');
+        const value = this.carrierSimulation.preview(
+          request.projection,
+          match
+            ? carrierServices.map((row) => row.id)
+            : (Array.isArray(projection['tariffs'])
+                ? projection['tariffs']
+                : []
+              ).flatMap((row: unknown) =>
+                row &&
+                typeof row === 'object' &&
+                'serviceId' in row &&
+                typeof row.serviceId === 'string'
+                  ? [row.serviceId.toLowerCase()]
+                  : [],
+              ),
+        );
+        if (match) carrierQuote = value;
+      }
+    }
     return {
       kind: request.kind,
       mode: request.candidate ? 'SAVED_VERSION' : 'PUBLISHED',
       match,
       trace,
       carrierServices,
-      pending: match
-        ? [
-            request.kind === 'ALLOCATION'
-              ? 'ALLOCATION_PREVIEW'
-              : 'CARRIER_QUOTE',
-          ]
-        : [],
+      ...(allocation ? { allocation } : {}),
+      ...(carrierQuote ? { carrierQuote } : {}),
+      pending:
+        match && !allocation && !carrierQuote
+          ? [
+              request.kind === 'ALLOCATION'
+                ? 'ALLOCATION_PREVIEW'
+                : 'CARRIER_QUOTE',
+            ]
+          : [],
     };
   }
 

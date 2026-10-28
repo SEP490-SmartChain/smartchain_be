@@ -10,7 +10,7 @@ const container = `orca-s4-redis-${randomUUID()}`;
 const token = 'test-mock-control-token',
   secret = 'test-callback-signing-secret';
 const callbacks = [];
-let child;
+let child, manualChild;
 const receiver = createServer(async (req, res) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
@@ -71,6 +71,7 @@ try {
       PORT: String(port),
       MOCK_REDIS_URL: `redis://127.0.0.1:${redisPort}/0`,
       MOCK_CONTROL_TOKEN: token,
+      MOCK_AUTO_TRACKING: 'true',
       MOCK_CALLBACK_SECRET: secret,
       MOCK_CALLBACK_URL: callbackOrigin,
       MOCK_CALLBACK_ALLOWED_ORIGINS: callbackOrigin,
@@ -165,11 +166,77 @@ try {
   );
   await call('reset', 'POST', { scenarioId });
   assert.equal((await lookup()).data.found, false);
+  const manualPort = await freePort();
+  manualChild = spawn(
+    process.execPath,
+    [resolve('dist/apps/mock3pl/main.cjs')],
+    {
+      env: {
+        ...process.env,
+        PORT: String(manualPort),
+        MOCK_REDIS_URL: `redis://127.0.0.1:${redisPort}/0`,
+        MOCK_CONTROL_TOKEN: token,
+        MOCK_AUTO_TRACKING: 'false',
+      },
+      windowsHide: true,
+      stdio: 'pipe',
+    },
+  );
+  const manualInput = { ...input, scenarioId: `${scenarioId}-manual` };
+  async function manualCall(path, method = 'GET', body) {
+    const response = await fetch(
+      `http://127.0.0.1:${manualPort}/mock3pl/v1/${path}`,
+      {
+        method,
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+      },
+    );
+    return { status: response.status, data: await response.json() };
+  }
+  await wait(async () => {
+    try {
+      return (
+        (await manualCall(`counters?scenarioId=${manualInput.scenarioId}`))
+          .status === 200
+      );
+    } catch {
+      return false;
+    }
+  }, 'manual simulator startup');
+  const manualCreated = await manualCall(
+    'carriers/GHN/shipments',
+    'POST',
+    manualInput,
+  );
+  assert.equal(manualCreated.status, 201);
+  // Both automatic transitions would have elapsed with the default 1000ms interval.
+  await new Promise((r) => setTimeout(r, 2600));
+  const held = await manualCall(
+    `carriers/GHN/shipments?scenarioId=${manualInput.scenarioId}&accountRef=account&packageRef=parcel`,
+  );
+  assert.equal(held.data.shipment.status, 'CREATED');
+  const cancelInput = {
+    scenarioId: manualInput.scenarioId,
+    accountRef: 'account',
+    packageRef: 'parcel',
+  };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const cancelled = await manualCall(
+      'carriers/GHN/cancel',
+      'POST',
+      cancelInput,
+    );
+    assert.equal(cancelled.status, 200);
+    assert.equal(cancelled.data.status, 'CANCELLED');
+    assert.equal(cancelled.data.waybill, manualCreated.data.waybill);
+  }
   console.log(
-    'PASS: real Redis atomic booking, conflict, signed tracking, exact COD, fault and reset',
+    'PASS: real Redis atomic booking, conflict, signed tracking, exact COD, fault, reset, manual hold and idempotent cancellation',
   );
 } finally {
   child?.kill();
+  manualChild?.kill();
   await new Promise((r) => receiver.close(() => r()));
   try {
     execFileSync('docker', ['stop', container], { stdio: 'pipe' });

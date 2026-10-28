@@ -614,6 +614,15 @@ export class DispatchRepository {
           },
           skipDuplicates: true,
         });
+        await tx.$queryRaw`SELECT * FROM public.orca_dispatch_post_freight()`;
+      },
+    );
+  }
+  async postFreight(job: DispatchJobData): Promise<void> {
+    await this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        await tx.$queryRaw`SELECT * FROM public.orca_dispatch_post_freight()`;
       },
     );
   }

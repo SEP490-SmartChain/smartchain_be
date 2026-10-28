@@ -241,7 +241,20 @@ export class PickingService {
               }
             : {}),
         },
-        select: LINE_SELECT,
+        // A read page needs no write-side parcel/wave graph. Loading it per line
+        // repeats RLS checks and can exhaust the transaction on a 500-line wave.
+        select: {
+          id: true,
+          version: true,
+          pickedQty: true,
+          orcaBin: { select: { code: true } },
+          orcaProduct: { select: { sku: true, name: true } },
+          orcaLot: { select: { lotCode: true } },
+          orcaInventoryReservationFulfillmentItemLotId: {
+            where: { status: { in: ['PICK_ASSIGNED', 'CONSUMED'] } },
+            select: { qty: true, consumedQty: true },
+          },
+        },
         orderBy: [{ orcaBin: { code: 'asc' } }, { id: 'asc' }],
         take: 501,
       });

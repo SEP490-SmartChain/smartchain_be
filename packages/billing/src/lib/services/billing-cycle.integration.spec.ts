@@ -11,6 +11,7 @@ import { MonthlyInvoiceService } from './monthly-invoice.service';
 import { InvoiceQueryService } from './invoice-query.service';
 import { BillingFacade } from './billing-facade.service';
 import { PlanChangeWorkerService } from './plan-change-worker.service';
+import { CommercialLifecycleService } from './commercial-lifecycle.service';
 
 const enabled = Boolean(process.env['BILLING_TEST_WORKER_URL']);
 function url(name: string): string {
@@ -357,6 +358,101 @@ const accountant: AuthPrincipal = {
       };
     }
 
+    it('requests, rejects, resubmits and applies a plan through real Owner/Admin/worker RLS', async () => {
+      const f = await fixture();
+      f.setTime('2026-09-20T08:00:00Z');
+      const parent = await owner.subscriptionPlan.upsert({
+        where: { code: 'BASIC' },
+        update: {},
+        create: {
+          code: 'BASIC',
+          name: 'Synthetic Basic',
+          orderQuota: 0,
+          apiCallQuota: 0,
+        },
+      });
+      const latest = await owner.servicePlanVersion.findFirst({
+        where: { planId: parent.id },
+        orderBy: { versionNo: 'desc' },
+      });
+      const target = await owner.servicePlanVersion.create({
+        data: {
+          planId: parent.id,
+          versionNo: (latest?.versionNo ?? 0) + 1,
+          monthlyFeeVnd: '8000000',
+          salesOrderAllowance: 500,
+          warehouseAllowance: 3,
+          storageAllowanceM3: '2',
+          includedServices: {},
+          effectiveFrom: new Date('2026-01-01'),
+          publishedByPlatformUserId: adminId,
+        },
+      });
+      const lifecycle = new CommercialLifecycleService(app, f.clock);
+      const admin = {
+        ...accountant,
+        userId: adminId,
+        roles: ['ORCA_ADMIN'] as AuthPrincipal['roles'],
+      };
+      const payload = {
+        planVersionId: target.id,
+        operationKey: randomUUID(),
+        expectedVersion: f.contract.version,
+      };
+      const first = await lifecycle.requestPlanChange(f.seller, payload);
+      expect(await lifecycle.requestPlanChange(f.seller, payload)).toEqual(
+        first,
+      );
+      await expect(
+        lifecycle.requestPlanChange(f.seller, {
+          ...payload,
+          operationKey: randomUUID(),
+        }),
+      ).rejects.toMatchObject({ code: 'COMMERCIAL.PLAN_CHANGE_PENDING' });
+      await expect(
+        lifecycle.rejectPlanChange(f.seller, f.tenantId, first.id, {
+          expectedVersion: f.contract.version,
+          reason: 'Not authorized',
+        }),
+      ).rejects.toMatchObject({ category: 'AUTHORIZATION' });
+      await lifecycle.rejectPlanChange(admin, f.tenantId, first.id, {
+        expectedVersion: f.contract.version,
+        reason: 'Review before resubmitting',
+      });
+      const next = await lifecycle.requestPlanChange(f.seller, {
+        ...payload,
+        operationKey: randomUUID(),
+      });
+      await lifecycle.schedulePlanChange(admin, f.tenantId, next.id);
+      const event = await owner.outboxEvent.findFirstOrThrow({
+        where: { tenantId: f.tenantId, type: 'commercial.plan_change_due' },
+      });
+      expect(event.availableAt.toISOString()).toBe('2026-09-30T17:00:00.000Z');
+      const processor = new PlanChangeWorkerService(worker, f.clock);
+      expect(await processor.applyDue(f.tenantId, f.contract.id)).toBe(
+        'WAITING',
+      );
+      f.setTime('2026-09-30T17:00:00Z');
+      expect(await processor.applyDue(f.tenantId, f.contract.id)).toBe(
+        'COMPLETED',
+      );
+      expect(await processor.applyDue(f.tenantId, f.contract.id)).toBe(
+        'COMPLETED',
+      );
+      expect(
+        (
+          await owner.sellerContract.findUniqueOrThrow({
+            where: { id: f.contract.id },
+          })
+        ).planVersionId,
+      ).toBe(f.plan.id);
+      expect(
+        await owner.sellerPlanChange.findUniqueOrThrow({
+          where: { id: next.id },
+        }),
+      ).toMatchObject({ status: 'APPLIED', planVersionId: target.id });
+    });
+
     it('captures reserved and quarantine volume once across warehouses and prices only excess', async () => {
       const f = await fixture();
       const runs = await Promise.all([
@@ -614,10 +710,9 @@ const accountant: AuthPrincipal = {
         await owner.invoice.count({ where: { tenantId: f.tenantId } }),
       ).toBe(0);
       expect(
-        await new PlanChangeWorkerService(worker).applyDue(
-          f.tenantId,
-          f.contract.id,
-        ),
+        await new PlanChangeWorkerService(worker, {
+          now: () => new Date('2026-09-30T17:00:00Z'),
+        }).applyDue(f.tenantId, f.contract.id),
       ).toBe('COMPLETED');
       await f.price();
       const charges = await owner.billableEvent.findMany({
@@ -774,6 +869,60 @@ const accountant: AuthPrincipal = {
       });
     });
 
+    it('rejects header and line mutations of an issued invoice under the real Accountant role', async () => {
+      const f = await fixture();
+      f.setTime('2026-11-01T00:00:00+07:00');
+      const id = (await f.monthly.subscribe(f.tenantId)) ?? '';
+      const before = await owner.invoice.findUniqueOrThrow({
+        where: { id },
+        include: { orcaInvoiceLineInvoiceId: true },
+      });
+      const line = before.orcaInvoiceLineInvoiceId[0];
+      if (!line) throw new Error('Expected issued subscription line');
+      const operations: ((tx: Prisma.TransactionClient) => Promise<unknown>)[] =
+        [
+          (tx: Prisma.TransactionClient) =>
+            tx.invoice.update({ where: { id }, data: { status: 'DRAFT' } }),
+          (tx: Prisma.TransactionClient) =>
+            tx.invoice.delete({ where: { id } }),
+          (tx: Prisma.TransactionClient) =>
+            tx.invoiceLine.update({
+              where: { id: line.id },
+              data: { amountVnd: '1' },
+            }),
+          (tx: Prisma.TransactionClient) =>
+            tx.invoiceLine.delete({ where: { id: line.id } }),
+          (tx: Prisma.TransactionClient) =>
+            tx.invoiceLine.create({
+              data: {
+                tenantId: f.tenantId,
+                invoiceId: id,
+                lineNo: 9999,
+                descriptionSnapshot: 'Forbidden post-issue insertion',
+                quantity: '1',
+                unit: 'TEST',
+                unitPriceVnd: '1',
+                amountVnd: '1',
+              },
+            }),
+        ];
+      for (const operation of operations) {
+        await expect(
+          app.withOrcaActor(
+            orcaDatabaseContext(accountant, 'finance.create', {
+              tenantId: f.tenantId,
+            }),
+            operation,
+          ),
+        ).rejects.toThrow();
+      }
+      expect(
+        await owner.invoice.findUniqueOrThrow({
+          where: { id },
+          include: { orcaInvoiceLineInvoiceId: true },
+        }),
+      ).toEqual(before);
+    });
     it('carries a late explicit adjustment forward without rewriting an issued statement', async () => {
       const f = await fixture();
       await f.storage.capture(f.tenantId);

@@ -17,6 +17,15 @@ isolated migration/RLS/concurrency tests; see [billing contract](../../docs/SS-9
 
 Nx tags: `type:infra`, `scope:db`
 
+Interactive transactions have a finite 10-second execution budget and a 2-second
+connection-acquisition budget. Explicit Prisma transaction options still override
+these defaults. This accommodates the authorization, stock locks, ledger and outbox
+steps that exceeded Prisma's five-second default during local UAT; it is not a latency
+SLO. Keep network calls outside transactions. Context helpers classify expired or
+unavailable transactions as retryable `DATABASE.TRANSACTION_UNAVAILABLE` (HTTP 503),
+preserve the original cause and never replay transaction callbacks automatically.
+Clients must check the result and retain the same operation reference when retrying.
+
 Toàn bộ hạ tầng lưu trữ. PostgreSQL: Prisma client, schema, migration, Row-Level Security, transaction helper, transactional outbox. MongoDB: Mongoose connection và collection cho audit trail và log JSON của mọi lời gọi 3PL. Không chứa quyết định nghiệp vụ.
 
 Ranh giới phụ thuộc của package này được khai báo trong `eslint.config.mjs` ở

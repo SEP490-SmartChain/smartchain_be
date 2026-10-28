@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { Prisma } from '@prisma/client';
 
 import { ApplicationError } from '@orca/shared';
 
@@ -255,6 +256,48 @@ describe('OrcaRlsContext & PrismaService', () => {
 
     afterEach(() => {
       jest.restoreAllMocks();
+    });
+
+    it('reports an expired transaction as a temporary dependency failure without replaying work', async () => {
+      const cause = new Prisma.PrismaClientKnownRequestError(
+        'expired transaction',
+        {
+          code: 'P2028',
+          clientVersion: '6.12.0',
+        },
+      );
+      jest.spyOn(prismaService, '$transaction').mockRejectedValueOnce(cause);
+      await expect(
+        prismaService.withOrcaContext(
+          {
+            actorScope: 'PLATFORM',
+            platformUserId: PLATFORM_USER_ID,
+            warehouseId: WAREHOUSE_ID,
+            action: 'inventory.update',
+          },
+          async () => 'written',
+        ),
+      ).rejects.toMatchObject({
+        code: 'DATABASE.TRANSACTION_UNAVAILABLE',
+        category: 'DEPENDENCY_UNAVAILABLE',
+        retryable: true,
+        cause,
+      });
+      expect(prismaService.$transaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not reclassify an integrity violation as a temporary database failure', async () => {
+      const cause = new Prisma.PrismaClientKnownRequestError(
+        'unique constraint',
+        {
+          code: 'P2002',
+          clientVersion: '6.12.0',
+        },
+      );
+      jest.spyOn(prismaService, '$transaction').mockRejectedValueOnce(cause);
+      await expect(
+        prismaService.withPlatformUser(PLATFORM_USER_ID, async () => 'result'),
+      ).rejects.toBe(cause);
     });
 
     it('rejects without opening transaction if context is invalid', async () => {

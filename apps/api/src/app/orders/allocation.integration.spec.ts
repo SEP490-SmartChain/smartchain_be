@@ -628,6 +628,209 @@ const admin = '00000300-0000-0000-0000-000000000001',
       });
       return { ...f, shipment, account, packing, carrier, service };
     }
+    async function handoverPhoto(
+      packing: PackingService,
+      context: OrcaDatabaseContext,
+      id: string,
+    ) {
+      const signed = await packing.presignEvidence(context, id, {
+        contentType: 'image/png',
+        fileSizeBytes: 68,
+        sha256: 'a'.repeat(64),
+      });
+      return signed.evidenceKey;
+    }
+    it('QA records photo evidence without a carrier receipt and preserves exact signed retries', async () => {
+      const f = await bookedFixture();
+      const manifest = (await f.packing.manifest(
+        f.context(manager, 'handover.create'),
+        { operationId: randomUUID(), shipmentIds: [f.shipment.id] },
+      )) as { id: string };
+      const evidenceKey = await handoverPhoto(
+        f.packing,
+        f.context(staff, 'handover.update'),
+        manifest.id,
+      );
+      const input = {
+        operationId: randomUUID(),
+        confirmedParcelCount: 1,
+        carrierSignerName: 'Synthetic QA carrier representative',
+        evidenceKey,
+      };
+      await expect(
+        f.packing.sign(f.context(staff, 'handover.update'), manifest.id, {
+          ...input,
+          evidenceKey: 'QA-invented-reference',
+        }),
+      ).rejects.toMatchObject({ code: 'PACK.INVALID_EVIDENCE' });
+      expect(
+        await owner.manifest.findUniqueOrThrow({ where: { id: manifest.id } }),
+      ).toMatchObject({ status: 'DRAFT', evidenceKey: null });
+      await expect(
+        f.packing.sign(f.context(staff, 'handover.update'), manifest.id, input),
+      ).resolves.toMatchObject({ status: 'SIGNED' });
+      await expect(
+        f.packing.sign(f.context(staff, 'handover.update'), manifest.id, input),
+      ).resolves.toMatchObject({ status: 'SIGNED' });
+      await expect(
+        f.packing.sign(f.context(staff, 'handover.update'), manifest.id, {
+          ...input,
+          carrierAckRef: 'changed',
+        }),
+      ).rejects.toMatchObject({ code: 'PACK.IDEMPOTENCY_CONFLICT' });
+      const saved = await owner.manifest.findUniqueOrThrow({
+        where: { id: manifest.id },
+      });
+      expect(saved).toMatchObject({
+        status: 'SIGNED',
+        carrierAckRef: null,
+        evidenceKey,
+      });
+      expect(saved.manifestCode).toMatch(/^BG-\d{8}-[A-F0-9]{12}$/);
+      expect(
+        await owner.outboxEvent.count({
+          where: { aggregateId: f.parcel.id, type: 'parcel.handed_over' },
+        }),
+      ).toBe(1);
+      expect(
+        await owner.shipment.findUniqueOrThrow({
+          where: { id: f.shipment.id },
+        }),
+      ).toMatchObject({ pickedUpAt: null });
+      await expect(
+        f.packing.downloadEvidence(
+          f.context(manager, 'handover.read'),
+          manifest.id,
+        ),
+      ).resolves.toMatchObject({ expiresInSeconds: 60 });
+      await expect(
+        f.packing.presignEvidence(
+          f.context(staff, 'handover.update'),
+          manifest.id,
+          {
+            contentType: 'image/png',
+            fileSizeBytes: 68,
+            sha256: 'a'.repeat(64),
+          },
+        ),
+      ).rejects.toMatchObject({ code: 'PACK.MANIFEST_CHANGED' });
+      await expect(
+        f.packing.removeDraftShipment(
+          f.context(manager, 'handover.create'),
+          manifest.id,
+          { operationId: randomUUID(), shipmentId: f.shipment.id },
+        ),
+      ).rejects.toMatchObject({ code: 'PACK.MANIFEST_CHANGED' });
+    });
+    it('QA removes an unhanded parcel from a draft and rejects old membership evidence', async () => {
+      const f = await bookedFixture();
+      const manifest = (await f.packing.manifest(
+        f.context(manager, 'handover.create'),
+        { operationId: randomUUID(), shipmentIds: [f.shipment.id] },
+      )) as { id: string };
+      const oldPhoto = await handoverPhoto(
+        f.packing,
+        f.context(staff, 'handover.update'),
+        manifest.id,
+      );
+      const remove = { operationId: randomUUID(), shipmentId: f.shipment.id };
+      await expect(
+        f.packing.removeDraftShipment(
+          f.context(manager, 'handover.create'),
+          manifest.id,
+          remove,
+        ),
+      ).resolves.toMatchObject({ status: 'DRAFT' });
+      await expect(
+        f.packing.removeDraftShipment(
+          f.context(manager, 'handover.create'),
+          manifest.id,
+          remove,
+        ),
+      ).resolves.toMatchObject({ status: 'DRAFT' });
+      expect(
+        await owner.manifest.findUniqueOrThrow({ where: { id: manifest.id } }),
+      ).toMatchObject({ status: 'DRAFT', parcelCount: 0 });
+      const options = await f.packing.handoverOptions(
+        f.context(staff, 'handover.read'),
+      );
+      expect(options.shipments.map((s) => s.id)).toContain(f.shipment.id);
+      expect(options.manifests.map((m) => m.id)).not.toContain(manifest.id);
+      await expect(
+        f.packing.confirmEvidence(
+          f.context(staff, 'handover.update'),
+          manifest.id,
+          oldPhoto,
+        ),
+      ).rejects.toMatchObject({ code: 'PACK.INVALID_EVIDENCE' });
+      const outside = await fixture();
+      await expect(
+        f.packing.downloadEvidence(
+          outside.context(staff, 'handover.read'),
+          manifest.id,
+        ),
+      ).rejects.toMatchObject({ code: 'PACK.NOT_FOUND' });
+      expect(
+        await owner.outboxEvent.count({
+          where: { aggregateId: f.parcel.id, type: 'parcel.handed_over' },
+        }),
+      ).toBe(0);
+    });
+    it('QA replays concurrent handover even when the other request signs during photo verification', async () => {
+      const f = await bookedFixture();
+      const manifest = (await f.packing.manifest(
+        f.context(manager, 'handover.create'),
+        { operationId: randomUUID(), shipmentIds: [f.shipment.id] },
+      )) as { id: string };
+      const input = {
+        operationId: randomUUID(),
+        confirmedParcelCount: 1,
+        carrierSignerName: 'Synthetic QA representative',
+        evidenceKey: await handoverPhoto(
+          f.packing,
+          f.context(staff, 'handover.update'),
+          manifest.id,
+        ),
+      };
+      let release: () => void = () => undefined;
+      let started: () => void = () => undefined;
+      const verifying = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      const blocked = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const spy = jest
+        .spyOn(appModule.get(EvidenceStorage), 'verify')
+        .mockImplementationOnce(async () => {
+          started();
+          await blocked;
+        });
+      const slow = f.packing.sign(
+        f.context(staff, 'handover.update'),
+        manifest.id,
+        input,
+      );
+      try {
+        await verifying;
+        const first = await f.packing.sign(
+          f.context(staff, 'handover.update'),
+          manifest.id,
+          input,
+        );
+        release();
+        await expect(slow).resolves.toEqual(first);
+        expect(
+          await owner.outboxEvent.count({
+            where: { aggregateId: f.parcel.id, type: 'parcel.handed_over' },
+          }),
+        ).toBe(1);
+      } finally {
+        release();
+        await slow.catch(() => undefined);
+        spy.mockRestore();
+      }
+    });
     function cancellationWorker() {
       const service = new OrderCancellationService(
         worker,
@@ -656,6 +859,147 @@ const admin = '00000300-0000-0000-0000-000000000001',
       sellerUserId: sellerOwner,
       tenantId,
       action,
+    });
+
+    async function assertBackorderWakeup(waiting: { id: string }) {
+      const targets = await worker.withSystemJobContext(
+        'allocation_relay',
+        'outbox.read',
+        (tx) =>
+          tx.$queryRaw<
+            { id: string; order_id: string }[]
+          >`SELECT * FROM public.orca_allocation_events()`,
+      );
+      const target = targets.find((t) => t.order_id === waiting.id);
+      expect(target).toBeDefined();
+      if (!target) throw new Error('Missing durable replenishment wakeup');
+      const redisUrl = process.env['ALLOCATION_TEST_REDIS_URL'];
+      if (process.env['ORCA_DISPOSABLE_DB'] !== '1' || !redisUrl)
+        throw new Error('Disposable Redis is required.');
+      const endpoint = new URL(redisUrl);
+      if (
+        endpoint.protocol !== 'redis:' ||
+        !['127.0.0.1', 'localhost'].includes(endpoint.hostname)
+      )
+        throw new Error('Disposable Redis must use loopback.');
+      const connection = {
+        host: endpoint.hostname,
+        port: Number(endpoint.port),
+      };
+      const name = 'qa-replenish-' + randomUUID();
+      const queue = new Queue<{ tenantId: string; orderId: string }>(name, {
+        connection,
+      });
+      const waves = new Queue<{ requestId: string }>(name + '-waves', {
+        connection,
+      });
+      const events = new QueueEvents(name, { connection });
+      const consumer = new Worker<{ tenantId: string; orderId: string }>(
+        name,
+        (job) => allocation.allocate(job.data.tenantId, job.data.orderId),
+        { connection },
+      );
+      try {
+        await events.waitUntilReady();
+        const relay = new AllocationRelay(
+          worker,
+          queue,
+          waves,
+          workerWaves,
+          new ConfigService({ BACKORDER_MAX_DAYS: '7' }),
+        );
+        await relay.relay();
+        const job = await queue.getJob(target.id + '-' + waiting.id);
+        if (!job) throw new Error('Replenishment was not enqueued');
+        await job.waitUntilFinished(events, 15000);
+        await relay.relay();
+        expect(
+          await owner.order.findUniqueOrThrow({ where: { id: waiting.id } }),
+        ).toMatchObject({ status: 'ALLOCATED', holdReason: null });
+        expect(
+          await owner.fulfillmentOrder.count({
+            where: { parentOrderId: waiting.id },
+          }),
+        ).toBe(1);
+      } finally {
+        await consumer.close();
+        await events.close();
+        await queue.close();
+        await waves.close();
+      }
+    }
+    it('QA requeues waiting orders when unpicked cancellation releases eligible stock', async () => {
+      const f = await fixture(2),
+        first = await f.order(2),
+        waiting = await f.order(2);
+      await allocation.allocate(tenantId, first.id);
+      await allocation.allocate(tenantId, waiting.id);
+      expect(
+        await owner.order.findUniqueOrThrow({ where: { id: waiting.id } }),
+      ).toMatchObject({ status: 'BACKORDER' });
+      const current = await owner.order.findUniqueOrThrow({
+        where: { id: first.id },
+      });
+      await new OrderCancellationService(
+        app,
+        appModule.get(InventoryFacade),
+        {} as DispatchCarrierDirectory,
+        {} as CarrierBookingClient,
+      ).request(sellerContext('order_cancel.create'), first.id, {
+        operationId: randomUUID(),
+        expectedVersion: current.version,
+        reason: 'QA release stock',
+      });
+      await cancellationWorker().sweep();
+      await assertBackorderWakeup(waiting);
+      expect(
+        await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: f.stock.id },
+        }),
+      ).toMatchObject({ onHandQty: 2, reservedQty: 2 });
+    });
+    it('QA requeues waiting orders only after physical cancellation putback', async () => {
+      const f = await pickedFixture(await fixture(2));
+      const waiting = await f.sourceFixture.order(2);
+      await allocation.allocate(tenantId, waiting.id);
+      const current = await owner.order.findUniqueOrThrow({
+        where: { id: f.order.id },
+      });
+      await new OrderCancellationService(
+        app,
+        appModule.get(InventoryFacade),
+        {} as DispatchCarrierDirectory,
+        {} as CarrierBookingClient,
+      ).request(sellerContext('order_cancel.create'), f.order.id, {
+        operationId: randomUUID(),
+        expectedVersion: current.version,
+        reason: 'QA physical putback',
+      });
+      await cancellationWorker().sweep();
+      expect(
+        await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: f.stock.id },
+        }),
+      ).toMatchObject({ onHandQty: 0, reservedQty: 0 });
+      const task = await owner.putawayTask.findFirstOrThrow({
+        where: { sourceStockId: f.stock.id, taskKind: 'PUTBACK' },
+      });
+      await appModule
+        .get(CancellationPutbackService)
+        .confirm(f.context(staff, 'inventory.update'), task.id, {
+          operationId: randomUUID(),
+          expectedVersion: task.version,
+          binCode: f.bin.code,
+          sku: f.product.sku,
+          lotCode: f.lot.lotCode,
+          qty: 2,
+        });
+      await assertBackorderWakeup(waiting);
+      expect(
+        await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: f.stock.id },
+        }),
+      ).toMatchObject({ onHandQty: 2, reservedQty: 2 });
     });
     it('Sprint6 cancellation uses the routed simulator reference and leaves other draft manifest orders handover-ready', async () => {
       const first = await bookedFixture();
@@ -786,9 +1130,15 @@ const admin = '00000300-0000-0000-0000-000000000001',
           first.context(staff, 'handover.update'),
           manifest.id,
           {
+            confirmedParcelCount: 1,
             operationId: randomUUID(),
             carrierSignerName: 'Driver',
             carrierAckRef: 'Remaining parcel',
+            evidenceKey: await handoverPhoto(
+              first.packing,
+              first.context(staff, 'handover.update'),
+              manifest.id,
+            ),
           },
         ),
       ).resolves.toMatchObject({ status: 'SIGNED' });
@@ -988,9 +1338,15 @@ const admin = '00000300-0000-0000-0000-000000000001',
         ),
       ).toEqual(manifest);
       const input = {
+        confirmedParcelCount: 1,
         operationId: randomUUID(),
         carrierSignerName: 'Synthetic driver',
         carrierAckRef: 'SYNTHETIC-ACK',
+        evidenceKey: await handoverPhoto(
+          f.packing,
+          f.context(staff, 'handover.update'),
+          manifest.id,
+        ),
       };
       await expect(
         f.packing.sign(
@@ -1081,9 +1437,15 @@ const admin = '00000300-0000-0000-0000-000000000001',
       );
       await expect(
         f.packing.sign(f.context(staff, 'handover.update'), manifest.id, {
+          confirmedParcelCount: 1,
           operationId: randomUUID(),
           carrierSignerName: 'Driver',
           carrierAckRef: 'ACK',
+          evidenceKey: await handoverPhoto(
+            f.packing,
+            f.context(staff, 'handover.update'),
+            manifest.id,
+          ),
         }),
       ).rejects.toMatchObject({ code: 'PACK.ORDER_BLOCKED' });
       const runner = new OrderCancellationService(
@@ -1174,6 +1536,11 @@ const admin = '00000300-0000-0000-0000-000000000001',
         parent = await owner.order.findUniqueOrThrow({
           where: { id: f.order.id },
         });
+      const racePhoto = await handoverPhoto(
+        f.packing,
+        f.context(staff, 'handover.update'),
+        manifest.id,
+      );
       const outcomes = await Promise.allSettled([
         service.request(sellerContext('order_cancel.create'), parent.id, {
           operationId: randomUUID(),
@@ -1181,8 +1548,10 @@ const admin = '00000300-0000-0000-0000-000000000001',
           reason: 'Synthetic simultaneous cancellation',
         }),
         f.packing.sign(f.context(staff, 'handover.update'), manifest.id, {
+          confirmedParcelCount: 1,
           operationId: randomUUID(),
           carrierAckRef: 'RACE-ACK',
+          evidenceKey: racePhoto,
           carrierSignerName: 'Synthetic driver',
         }),
       ]);
@@ -1531,6 +1900,11 @@ const admin = '00000300-0000-0000-0000-000000000001',
         reason: 'Synthetic blocked putback',
       });
       await cancellationWorker().sweep();
+      const waiting = await f.sourceFixture.order(3);
+      await allocation.allocate(tenantId, waiting.id);
+      expect(
+        await owner.order.findUniqueOrThrow({ where: { id: waiting.id } }),
+      ).toMatchObject({ status: 'BACKORDER' });
       const task = await owner.putawayTask.findFirstOrThrow({
         where: { lotId: f.lot.id, taskKind: 'PUTBACK' },
       });
@@ -1593,6 +1967,18 @@ const admin = '00000300-0000-0000-0000-000000000001',
         onHandQty: 2,
         reservedQty: 0,
       });
+      const wakeups = await worker.withSystemJobContext(
+        'allocation_relay',
+        'outbox.read',
+        (tx) =>
+          tx.$queryRaw<
+            { order_id: string }[]
+          >`SELECT * FROM public.orca_allocation_events()`,
+      );
+      expect(wakeups.some((row) => row.order_id === waiting.id)).toBe(false);
+      expect(
+        await owner.order.findUniqueOrThrow({ where: { id: waiting.id } }),
+      ).toMatchObject({ status: 'BACKORDER' });
     });
     it.each(['STANDARD', 'CUSTOM'] as const)(
       'requires the correct acceptance path for an ACCEPTED %s contract',
@@ -4314,6 +4700,251 @@ const admin = '00000300-0000-0000-0000-000000000001',
         });
         await module.close();
       }
+    });
+
+    it.each([
+      ['07:59', false, false],
+      ['08:00', true, true],
+      ['13:59', true, true],
+      ['14:00', true, false],
+      ['17:59', true, false],
+      ['18:00', false, false],
+    ] as const)(
+      'SS-1305 keeps allocator and public calendar aligned at %s Vietnam time',
+      async (time, eligible, sameDay) => {
+        const f = await fixture(),
+          order = await f.order(),
+          at = new Date(`2026-10-20T${time}:00+07:00`);
+        await owner.warehouse.update({
+          where: { id: f.warehouse.id },
+          data: {
+            operatingStartMinute: 480,
+            operatingEndMinute: 1080,
+            cutoffMinute: 840,
+          },
+        });
+
+        const [calendar] = await app.withOrcaContext(
+          f.context(manager, 'warehouse.read'),
+          (tx) => tx.$queryRaw<
+            {
+              value: {
+                allocationEligible: boolean;
+                sameDayHandoverEligible: boolean;
+              };
+            }[]
+          >`
+            SELECT public.orca_warehouse_calendar(${f.warehouse.id}::uuid, ${at}::timestamptz) AS value`,
+        );
+        const [allocationGate] = await worker.withSystemJobContext(
+          'order_allocation',
+          'inventory.update',
+          (tx) => tx.$queryRaw<{ allowed: boolean }[]>`
+            SELECT public.orca_allocation_warehouse_eligible(${f.warehouse.id}::uuid, ${at}::timestamptz) AS allowed`,
+          { tenantId, jobId: order.id },
+        );
+
+        expect(calendar?.value).toMatchObject({
+          allocationEligible: eligible,
+          sameDayHandoverEligible: sameDay,
+        });
+        expect(allocationGate?.allowed).toBe(eligible);
+        expect(
+          await owner.fulfillmentOrder.count({
+            where: { parentOrderId: order.id },
+          }),
+        ).toBe(0);
+        expect(
+          await owner.inventoryStock.findUniqueOrThrow({
+            where: { id: f.stock.id },
+          }),
+        ).toMatchObject({ onHandQty: 4, reservedQty: 0 });
+      },
+    );
+
+    it('SS-1305 denies an unbound allocation job and keeps private calendar facts inaccessible', async () => {
+      const f = await fixture();
+      const [result] = await worker.withSystemJobContext(
+        'order_allocation',
+        'inventory.update',
+        (tx) => tx.$queryRaw<{ allowed: boolean }[]>`
+          SELECT public.orca_allocation_warehouse_eligible(${f.warehouse.id}::uuid, ${new Date('2026-10-20T10:00:00+07:00')}::timestamptz) AS allowed`,
+        { tenantId, jobId: randomUUID() },
+      );
+      expect(result?.allowed).toBe(false);
+      await expect(
+        worker.$queryRaw`SELECT public.orca_warehouse_calendar_facts(${f.warehouse.id}::uuid,now())`,
+      ).rejects.toThrow();
+      await expect(
+        app.$queryRaw`SELECT public.orca_allocation_warehouse_eligible(${f.warehouse.id}::uuid,now())`,
+      ).rejects.toThrow();
+    });
+
+    it.each([
+      'OUTSIDE_HOURS',
+      'CLOSED_DAY',
+      'NON_WORKING_DAY',
+      'DOWNTIME',
+    ] as const)(
+      'SS-1305 leaves BACKORDER without physical effects when the only stocked warehouse has %s',
+      async (reason) => {
+        const f = await fixture(),
+          order = await f.order(2),
+          now = await databaseNow();
+        const local = new Intl.DateTimeFormat('en-CA', {
+          timeZone: f.warehouse.timeZone,
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          hourCycle: 'h23',
+        }).formatToParts(now);
+        const part = (type: Intl.DateTimeFormatPartTypes) =>
+          local.find((value) => value.type === type)?.value ?? '';
+        const date = `${part('year')}-${part('month')}-${part('day')}`,
+          minute = Number(part('hour')) * 60 + Number(part('minute'));
+        if (reason === 'OUTSIDE_HOURS') {
+          // Stay far from the actual minute, including tests around midnight.
+          const opening = minute < 720 ? 1000 : 100;
+          await owner.warehouse.update({
+            where: { id: f.warehouse.id },
+            data: {
+              operatingStartMinute: opening,
+              operatingEndMinute: opening + 30,
+              cutoffMinute: opening + 15,
+            },
+          });
+        } else if (reason === 'CLOSED_DAY') {
+          await owner.warehouse.update({
+            where: { id: f.warehouse.id },
+            data: { closedDates: [date] },
+          });
+        } else if (reason === 'NON_WORKING_DAY') {
+          const weekday = new Date(`${date}T12:00:00Z`).getUTCDay() || 7;
+          await owner.warehouse.update({
+            where: { id: f.warehouse.id },
+            data: { workingDays: [weekday === 7 ? 1 : weekday + 1] },
+          });
+        } else {
+          await owner.warehouseBlackout.create({
+            data: {
+              id: randomUUID(),
+              warehouseId: f.warehouse.id,
+              startAt: new Date(now.getTime() - 60_000),
+              endAt: new Date(now.getTime() + 3_600_000),
+              reason: 'Synthetic SS-1305 downtime',
+            },
+          });
+        }
+
+        await allocation.allocate(tenantId, order.id);
+
+        expect(
+          await owner.order.findUniqueOrThrow({ where: { id: order.id } }),
+        ).toMatchObject({ status: 'BACKORDER' });
+        expect(
+          await owner.fulfillmentOrder.count({
+            where: { parentOrderId: order.id },
+          }),
+        ).toBe(0);
+        expect(
+          await owner.inventoryReservation.count({
+            where: { stockId: f.stock.id },
+          }),
+        ).toBe(0);
+        expect(
+          await owner.inventoryStock.findUniqueOrThrow({
+            where: { id: f.stock.id },
+          }),
+        ).toMatchObject({ onHandQty: 4, reservedQty: 0 });
+      },
+    );
+
+    it('SS-1305 chooses an open alternate warehouse and retains its committed work after a calendar edit', async () => {
+      const closed = await fixture(),
+        open = await fixture(),
+        order = await closed.order(2),
+        now = await databaseNow();
+      const hour = Number(
+        new Intl.DateTimeFormat('en-GB', {
+          timeZone: closed.warehouse.timeZone,
+          hour: '2-digit',
+          hourCycle: 'h23',
+        }).format(now),
+      );
+      const opening = hour < 12 ? 1000 : 100;
+      await owner.warehouse.update({
+        where: { id: closed.warehouse.id },
+        data: {
+          operatingStartMinute: opening,
+          operatingEndMinute: opening + 30,
+          cutoffMinute: opening + 15,
+        },
+      });
+      await owner.warehouse.update({
+        where: { id: open.warehouse.id },
+        data: { provinceCode: '79', wardCode: '26734', region: 'SOUTH' },
+      });
+      const alternate = await owner.inventoryStock.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          warehouseId: open.warehouse.id,
+          productId: closed.product.id,
+          lotId: closed.lot.id,
+          binId: open.bin.id,
+          onHandQty: 4,
+          stockState: 'SELLABLE',
+          unitWeightG: 10,
+          unitVolumeM3: '0.000001',
+        },
+      });
+
+      await allocation.allocate(tenantId, order.id);
+      await allocation.allocate(tenantId, order.id);
+
+      const parcels = await owner.fulfillmentOrder.findMany({
+        where: { parentOrderId: order.id },
+      });
+      expect(parcels).toHaveLength(1);
+      expect(parcels[0]).toMatchObject({ warehouseId: open.warehouse.id });
+      expect(
+        await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: closed.stock.id },
+        }),
+      ).toMatchObject({ onHandQty: 4, reservedQty: 0 });
+      expect(
+        await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: alternate.id },
+        }),
+      ).toMatchObject({ onHandQty: 4, reservedQty: 2 });
+
+      const localDate = new Intl.DateTimeFormat('en-CA', {
+        timeZone: open.warehouse.timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(now);
+      await owner.warehouse.update({
+        where: { id: open.warehouse.id },
+        data: { closedDates: [localDate] },
+      });
+      expect(
+        await owner.fulfillmentOrder.findMany({
+          where: { parentOrderId: order.id },
+        }),
+      ).toEqual(parcels);
+      expect(
+        await owner.inventoryReservation.count({
+          where: { stockId: alternate.id, status: 'ACTIVE' },
+        }),
+      ).toBe(1);
+      expect(
+        await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: alternate.id },
+        }),
+      ).toMatchObject({ onHandQty: 4, reservedQty: 2 });
     });
 
     it('raises review instead of renewing stock at a warehouse on a closed date', async () => {
