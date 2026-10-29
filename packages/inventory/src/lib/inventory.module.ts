@@ -5,6 +5,7 @@ import { ConfigModule } from '@nestjs/config';
 import { DbModule } from '@orca/db';
 
 import { InventoryClock } from './adapters/inventory-clock';
+import { CancellationPutbackService } from './services/cancellation-putback.service';
 import { AllocationStockReader } from './services/allocation-stock-reader';
 import { PickShortageInventoryService } from './services/pick-shortage-inventory.service';
 import { InventoryFacade } from './domain/inventory-facade.types';
@@ -50,6 +51,7 @@ import { ReceiptPackagingAiService } from './services/receipt-packaging-ai.servi
   imports: [DbModule, ConfigModule],
   controllers: [],
   providers: [
+    CancellationPutbackService,
     AllocationStockReader,
     PickShortageInventoryService,
     ReceiptCartonService,
@@ -87,6 +89,7 @@ import { ReceiptPackagingAiService } from './services/receipt-packaging-ai.servi
     },
   ],
   exports: [
+    CancellationPutbackService,
     PickShortageInventoryService,
     AllocationStockReader,
     ReceiptCartonService,

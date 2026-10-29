@@ -162,4 +162,25 @@ run('Failover acceptance: GHTK 100% error → breaker OPEN → VTP', () => {
       2000, 4000, 8000,
     ]);
   });
+  it('Sprint6 cancels the exact simulator booking over HTTP and safely replays cancellation', async () => {
+    const reference = 's6-cancel-' + Date.now();
+    const booked = await client.create(vtp, parcel(reference));
+    await expect(client.resolve(vtp, reference)).resolves.toEqual({
+      kind: 'FOUND',
+      trackingNumber: booked.trackingNumber,
+    });
+    await expect(
+      client.cancel(vtp, booked.trackingNumber, reference + '-wrong'),
+    ).rejects.toThrow();
+    await expect(client.resolve(vtp, reference)).resolves.toEqual({
+      kind: 'FOUND',
+      trackingNumber: booked.trackingNumber,
+    });
+    await expect(
+      client.cancel(vtp, booked.trackingNumber, reference),
+    ).resolves.toBeUndefined();
+    await expect(
+      client.cancel(vtp, booked.trackingNumber, reference),
+    ).resolves.toBeUndefined();
+  });
 });

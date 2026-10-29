@@ -1,3 +1,8 @@
+import { OrderLifecycleController } from './orders/order-lifecycle.controller';
+import { OrderPolicyController } from './orders/order-policy.controller';
+import { PackingController } from './orders/packing.controller';
+import { OrderCancellationController } from './orders/order-cancellation.controller';
+import { CancellationPutbackController } from './orders/cancellation-putback.controller';
 import 'reflect-metadata';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -63,7 +68,6 @@ import { OrderIngestController } from './orders/order-ingest.controller';
 import { SellerOrdersController } from './orders/seller-orders.controller';
 import { SellerWithdrawalController } from './orders/seller-withdrawal.controller';
 import { PickingController } from './orders/picking.controller';
-import { PackingController } from './orders/packing.controller';
 import { PlatformCarrierAccountsController } from './platform/platform-carrier-accounts.controller';
 import { PlatformCarriersController } from './platform/platform-carriers.controller';
 import { PlatformTariffsController } from './platform/platform-tariffs.controller';
@@ -140,6 +144,14 @@ interface ControllerAudit {
 // additionally exercised by their HTTP suites; this suite never invokes handlers.
 const AUDIT: readonly ControllerAudit[] = [
   {
+    controller: OrderLifecycleController,
+    methods: { correct: OWNER, redispatch: OWNER },
+  },
+  {
+    controller: OrderPolicyController,
+    methods: { policy: OWNER, savePolicy: OWNER, confirm: OWNER },
+  },
+  {
     controller: PackingController,
     methods: {
       list: RECEIVERS,
@@ -153,6 +165,18 @@ const AUDIT: readonly ControllerAudit[] = [
       confirmEvidence: STAFF,
       downloadEvidence: RECEIVERS,
     },
+  },
+  {
+    controller: OrderCancellationController,
+    methods: {
+      candidates: ['OPS_DISPATCHER'],
+      request: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+      status: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+    },
+  },
+  {
+    controller: CancellationPutbackController,
+    methods: { list: RECEIVERS, confirm: STAFF },
   },
   {
     controller: PickingController,

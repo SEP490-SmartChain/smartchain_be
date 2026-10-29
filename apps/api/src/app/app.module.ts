@@ -1,7 +1,11 @@
+import { OrderLifecycleController } from './orders/order-lifecycle.controller';
+import { OrderPolicyController } from './orders/order-policy.controller';
+import { PackingController } from './orders/packing.controller';
+import { OrderCancellationController } from './orders/order-cancellation.controller';
+import { CancellationPutbackController } from './orders/cancellation-putback.controller';
 import { SellerNotificationsController } from './webhooks/seller-notifications.controller';
 import { PlatformStaffController } from './iam/platform-staff.controller';
 import { PickingController } from './orders/picking.controller';
-import { PackingController } from './orders/packing.controller';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_INTERCEPTOR, APP_GUARD } from '@nestjs/core';
@@ -131,7 +135,11 @@ import { createLoggerParams } from './config/logger.config';
     PlatformModule,
   ],
   controllers: [
+    OrderLifecycleController,
+    OrderPolicyController,
     PackingController,
+    OrderCancellationController,
+    CancellationPutbackController,
     SellerNotificationsController,
     PickingController,
     ReportsController,

@@ -173,12 +173,30 @@ export class Mock3plCarrierBookingClient extends CarrierBookingClient {
   override async cancel(
     account: CarrierBookingAccount,
     trackingNumber: string,
+    reference?: string,
   ): Promise<void> {
-    // Simulator cancels by stable package reference, not waybill; dispatch cancellation
-    // (UC-101) is deferred in Sprint 5 scope, so refuse instead of guessing the reference.
-    void account;
-    void trackingNumber;
-    throw bookingError('SIMULATOR_CANCEL_BY_REFERENCE_ONLY', 'VALIDATION');
+    const s = this.settings(account);
+    this.waybill(trackingNumber, reference ?? '');
+    if (!reference || !/^[a-zA-Z0-9_-]{1,64}$/.test(reference))
+      throw bookingError('CANCELLATION_REFERENCE_REQUIRED', 'VALIDATION');
+    const response = await this.http.request({
+      method: 'POST',
+      url: `${s.base}/carriers/${account.carrier}/cancel`,
+      headers: s.headers,
+      data: {
+        scenarioId: s.scenarioId,
+        accountRef: s.accountRef,
+        packageRef: reference,
+      },
+    });
+    const body = record(response.data);
+    if (
+      response.status !== 200 ||
+      body?.['packageRef'] !== reference ||
+      body['waybill'] !== trackingNumber ||
+      body['status'] !== 'CANCELLED'
+    )
+      throw bookingError('CANCELLATION_UNCONFIRMED', 'DEPENDENCY_RESPONSE');
   }
 }
 
@@ -217,7 +235,11 @@ export class RoutingCarrierBookingClient extends CarrierBookingClient {
   override async lookup(a: CarrierBookingAccount, ref: string) {
     return this.pick(a).lookup(a, ref);
   }
-  override async cancel(a: CarrierBookingAccount, tracking: string) {
-    return this.pick(a).cancel(a, tracking);
+  override async cancel(
+    a: CarrierBookingAccount,
+    tracking: string,
+    reference?: string,
+  ) {
+    return this.pick(a).cancel(a, tracking, reference);
   }
 }

@@ -46,6 +46,12 @@ Order admission now checks the billing verdict inside the intake transaction aft
 
 The additive `20261024093000` migration installs a bounded withdrawal stock projection. It verifies a live Seller Owner grant and matching seller/action inside the function, returns at most 201 choices for cursor pagination, and excludes recalled, expired, quarantined and pick-short-count-blocked positions. Apply this migration before deploying the service call. The projection exposes operational SKU/lot/warehouse fields only; order creation still rechecks eligibility and uses InventoryFacade for stock effects.
 
+## Sprint 6 correction and terminal rollup
+
+Correction accepts only validation-failed orders without fulfillment work. Name and address are trimmed before validation; blank names and addresses shorter than five characters are rejected without persistence. Redispatch preserves the original order identity.
+
+UC-102 closes all-terminal mixed parcel outcomes as `COMPLETED_WITH_EXCEPTION`; all delivered and all returned retain their dedicated statuses. Current committed child shipment state is authoritative, with durable event deduplication and terminal parent protection. Deploy the additive enum migration `20261024091000` before the rollup migration `20261024091100`, and release the FE status label/schema with it.
+
 ## SS-1035 seller notifications
 
 Owner-scoped delivery intents and WF-11/WF-13 use the existing fanout and scoped
