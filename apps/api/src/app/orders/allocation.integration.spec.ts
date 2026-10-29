@@ -47,6 +47,7 @@ import {
   OrdersModule,
   OrdersWorkerModule,
   OrdersService,
+  OrderLifecycleService,
   OrderPolicyService,
   OrderNormalizerService,
   SellerWithdrawalService,
@@ -2140,6 +2141,307 @@ const admin = '00000300-0000-0000-0000-000000000001',
       expect(
         await owner.order.findUniqueOrThrow({ where: { id: waiting.id } }),
       ).toMatchObject({ status: 'BACKORDER' });
+    });
+    it.each(['recipientName', 'recipientAddress'] as const)(
+      'QA rejects blank correction %s without persisting invalid recipient data',
+      async (field) => {
+        const f = await fixture(),
+          created = await f.order(1);
+        const invalid = await owner.order.update({
+          where: { id: created.id },
+          data: { status: 'FAILED', holdReason: 'VALIDATION_FAILED' },
+        });
+        const lifecycle = new OrderLifecycleService(app, {
+          get: async () => [
+            { code: '01', type: 'PROVINCE', parentCode: null },
+            { code: '00001', type: 'WARD', parentCode: '01' },
+          ],
+        } as unknown as OrderAddressDirectory);
+        const input = {
+          expectedVersion: invalid.version,
+          recipientName: 'QA recipient',
+          recipientPhone: '0900000001',
+          recipientAddress: 'QA corrected address',
+          toProvinceCode: '01',
+          toWardCode: '00001',
+          [field]: '     ',
+        };
+        await expect(
+          lifecycle.transition(
+            {
+              actorScope: 'TENANT',
+              sellerUserId: sellerOwner,
+              tenantId,
+              action: 'orders.update',
+            },
+            created.id,
+            invalid.version,
+            'CORRECTION',
+            input,
+          ),
+        ).rejects.toMatchObject({ code: 'ORDERS.INVALID_CORRECTION' });
+        expect(
+          await owner.order.findUniqueOrThrow({ where: { id: created.id } }),
+        ).toMatchObject({
+          recipientName: invalid.recipientName,
+          recipientAddress: invalid.recipientAddress,
+          version: invalid.version,
+        });
+        expect(
+          await owner.orderStatusHistory.count({
+            where: { orderId: created.id },
+          }),
+        ).toBe(0);
+      },
+    );
+    it('QA finishes mixed delivered and returned parcels with an explicit terminal exception', async () => {
+      const f = await bookedFixture();
+      for (const code of ['DELIVERED', 'RETURNED'])
+        await owner.standardShipmentStatus.upsert({
+          where: { code },
+          create: { code, name: code, isTerminal: true },
+          update: { isTerminal: true },
+        });
+      const child = await owner.fulfillmentOrder.create({
+        data: {
+          tenantId,
+          parentOrderId: f.order.id,
+          warehouseId: f.warehouse.id,
+          sequenceNo: 2,
+          codAmount: '0',
+          chargeableWeightG: 100,
+          status: 'PACKED',
+        },
+      });
+      await owner.packingRecord.create({
+        data: {
+          tenantId,
+          warehouseId: f.warehouse.id,
+          fulfillmentOrderId: child.id,
+          actualWeightG: 100,
+          actualLengthCm: '10',
+          actualWidthCm: '8',
+          actualHeightCm: '5',
+          contentVerifiedAt: await databaseNow(),
+          packedAt: await databaseNow(),
+          packedByPlatformUserId: staff,
+        },
+      });
+      await owner.shipment.update({
+        where: { id: f.shipment.id },
+        data: { status: 'DELIVERED' },
+      });
+      await owner.shipment.create({
+        data: {
+          tenantId,
+          warehouseId: f.warehouse.id,
+          fulfillmentOrderId: child.id,
+          carrierId: f.shipment.carrierId,
+          serviceId: f.shipment.serviceId,
+          carrierAccountId: f.account.id,
+          trackingNumber: randomUUID(),
+          chargeableWeightG: 100,
+          shippingFee: '0',
+          status: 'RETURNED',
+          bookingState: 'CONFIRMED',
+        },
+      });
+      const emit = () =>
+        owner.outboxEvent.create({
+          data: {
+            tenantId,
+            aggregateType: 'shipment',
+            aggregateId: f.shipment.id,
+            type: 'shipment.status_changed',
+            payload: { status: 'IN_TRANSIT' },
+          },
+        });
+      const rollup = () =>
+        worker.withSystemJobContext(
+          'order_aggregate',
+          'orders.update',
+          (tx) => tx.$executeRaw`SELECT public.orca_rollup_order_events()`,
+        );
+      await emit();
+      await rollup();
+      await emit();
+      await rollup();
+      expect(
+        await owner.order.findUniqueOrThrow({ where: { id: f.order.id } }),
+      ).toMatchObject({ status: 'COMPLETED_WITH_EXCEPTION' });
+      expect(
+        await owner.orderStatusHistory.count({
+          where: { orderId: f.order.id, reason: 'ALL_CHILD_STATUS_ROLLUP' },
+        }),
+      ).toBe(1);
+      expect(
+        await owner.outboxEvent.count({
+          where: { aggregateId: f.order.id, type: 'order.status_changed' },
+        }),
+      ).toBe(1);
+    });
+    it('Sprint6 rolls up every child from committed shipment state and ignores duplicate or late wakeups', async () => {
+      const f = await bookedFixture();
+      const other = await owner.fulfillmentOrder.create({
+        data: {
+          tenantId,
+          parentOrderId: f.order.id,
+          warehouseId: f.warehouse.id,
+          sequenceNo: 2,
+          codAmount: '0',
+          chargeableWeightG: 100,
+          status: 'PACKED',
+        },
+      });
+      await owner.packingRecord.create({
+        data: {
+          tenantId,
+          warehouseId: f.warehouse.id,
+          fulfillmentOrderId: other.id,
+          actualWeightG: 100,
+          actualLengthCm: '10',
+          actualWidthCm: '8',
+          actualHeightCm: '5',
+          contentVerifiedAt: await databaseNow(),
+          packedAt: await databaseNow(),
+          packedByPlatformUserId: staff,
+        },
+      });
+      await owner.standardShipmentStatus.upsert({
+        where: { code: 'DELIVERED' },
+        create: { code: 'DELIVERED', name: 'Delivered', isTerminal: true },
+        update: {},
+      });
+      await owner.shipment.update({
+        where: { id: f.shipment.id },
+        data: { status: 'DELIVERED' },
+      });
+      const second = await owner.shipment.create({
+        data: {
+          tenantId,
+          warehouseId: f.warehouse.id,
+          fulfillmentOrderId: other.id,
+          carrierId: f.shipment.carrierId,
+          serviceId: f.shipment.serviceId,
+          carrierAccountId: f.account.id,
+          trackingNumber: randomUUID(),
+          chargeableWeightG: 100,
+          shippingFee: '0',
+          status: 'CREATED',
+          bookingState: 'CONFIRMED',
+        },
+      });
+      const emit = () =>
+        owner.outboxEvent.create({
+          data: {
+            tenantId,
+            aggregateType: 'shipment',
+            aggregateId: f.shipment.id,
+            type: 'shipment.status_changed',
+            payload: { status: 'IN_TRANSIT' },
+          },
+        });
+      const rollup = () =>
+        worker.withSystemJobContext(
+          'order_aggregate',
+          'orders.update',
+          (tx) => tx.$executeRaw`SELECT public.orca_rollup_order_events()`,
+        );
+      await emit();
+      await rollup();
+      expect(
+        await owner.order.findUniqueOrThrow({ where: { id: f.order.id } }),
+      ).toMatchObject({ status: 'PARTIALLY_DELIVERED' });
+      await rollup();
+      expect(
+        await owner.orderStatusHistory.count({
+          where: { orderId: f.order.id, toStatus: 'PARTIALLY_DELIVERED' },
+        }),
+      ).toBe(1);
+      await owner.shipment.update({
+        where: { id: second.id },
+        data: { status: 'DELIVERED' },
+      });
+      await emit();
+      await rollup();
+      await emit();
+      await rollup();
+      expect(
+        await owner.order.findUniqueOrThrow({ where: { id: f.order.id } }),
+      ).toMatchObject({ status: 'DELIVERED' });
+      expect(
+        await owner.orderStatusHistory.count({
+          where: { orderId: f.order.id, toStatus: 'DELIVERED' },
+        }),
+      ).toBe(1);
+    });
+    it('Sprint6 corrects only validation failures and redispatches the same parent once', async () => {
+      const f = await fixture(),
+        order = await f.order(1);
+      const invalid = await owner.order.update({
+        where: { id: order.id },
+        data: { status: 'FAILED', holdReason: 'VALIDATION_FAILED' },
+      });
+      const lifecycle = new OrderLifecycleService(app, {
+        get: async () => [
+          { code: '01', type: 'PROVINCE', parentCode: null },
+          { code: '00001', type: 'WARD', parentCode: '01' },
+        ],
+      } as unknown as OrderAddressDirectory);
+      const correction = {
+        expectedVersion: invalid.version,
+        recipientName: 'Corrected recipient',
+        recipientPhone: '0900000001',
+        recipientAddress: 'Corrected address',
+        toProvinceCode: '01',
+        toWardCode: '00001',
+      };
+      const corrected = await lifecycle.transition(
+        sellerContext('orders.update'),
+        order.id,
+        invalid.version,
+        'CORRECTION',
+        correction,
+      );
+      expect(corrected).toMatchObject({
+        id: order.id,
+        status: 'FAILED',
+        version: invalid.version + 1,
+      });
+      await expect(
+        lifecycle.transition(
+          sellerContext('orders.update'),
+          order.id,
+          invalid.version,
+          'REDISPATCH',
+        ),
+      ).rejects.toMatchObject({ code: 'ORDERS.STALE_VERSION' });
+      const resumed = await lifecycle.transition(
+        sellerContext('orders.update'),
+        order.id,
+        corrected.version,
+        'REDISPATCH',
+      );
+      expect(resumed).toMatchObject({ id: order.id, status: 'RECEIVED' });
+      await expect(
+        lifecycle.transition(
+          sellerContext('orders.update'),
+          order.id,
+          resumed.version,
+          'CORRECTION',
+          correction,
+        ),
+      ).rejects.toMatchObject({ code: 'ORDERS.INVALID_STATE' });
+      expect(
+        await owner.outboxEvent.count({
+          where: { aggregateId: order.id, type: 'order.received' },
+        }),
+      ).toBe(1);
+      expect(
+        await owner.fulfillmentOrder.count({
+          where: { parentOrderId: order.id },
+        }),
+      ).toBe(0);
     });
     it.each(['STANDARD', 'CUSTOM'] as const)(
       'requires the correct acceptance path for an ACCEPTED %s contract',

@@ -259,6 +259,7 @@ enum OrderStatus {
   DISPATCHED
   IN_TRANSIT
   PARTIALLY_DELIVERED
+  COMPLETED_WITH_EXCEPTION
   DELIVERED
   RETURNED
   CANCELLED
@@ -1139,6 +1140,18 @@ model SellerWithdrawalAddress {
   @@map("seller_withdrawal_addresses")
 }
 
+
+
+model OrderAggregateTarget {
+  eventId String @map("event_id") @db.Uuid
+  orderId String @map("order_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  event OutboxEvent @relation(fields:[eventId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  order Order @relation(fields:[orderId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  @@id([eventId,orderId])
+  @@map("order_aggregate_targets")
+}
+
 /// Durable warehouse command journal; role/warehouse policies live in Sprint 6 SQL.
 model FulfillmentOperation {
   warehouseId String @map("warehouse_id") @db.Uuid
@@ -1909,6 +1922,7 @@ model FallbackChainItem {
 }
 
 model Order {
+  aggregateTargets OrderAggregateTarget[]
   cancellation OrderCancellation?
   withdrawalAddressVersion Int? @map("withdrawal_address_version")
   allocationEventTargets AllocationEventTarget[]
@@ -2578,6 +2592,7 @@ model NotificationLog {
 }
 
 model OutboxEvent {
+  orderAggregateTargets OrderAggregateTarget[]
   sellerNotification SellerNotification?
   allocationEventTargets AllocationEventTarget[]
   receiptCartonConfirmation ReceiptCartonConfirmation? @relation("ReceiptCartonSource")
