@@ -6,6 +6,7 @@ import {
   validateSellerNotification,
   matchSellerNotification,
   sellerNotificationMessage,
+  sellerNotificationSession,
 } from './seller-notification-mapping.mjs';
 
 const now = Date.parse('2026-11-03T00:00:00.000Z');
@@ -196,7 +197,19 @@ for (const number of ['11', '13'])
       false,
     );
     for (const n of wf.nodes.filter((n) => n.type.endsWith('.httpRequest'))) {
-      assert.equal(n.credentials.httpHeaderAuth.name, 'ORCA Seller Owner JWT');
+      if (n.name === 'Authenticate Seller Owner') {
+        assert.equal(n.credentials.httpCustomAuth.name, 'ORCA Seller Login');
+        assert.deepEqual(JSON.parse(n.parameters.jsonBody), {
+          shortSession: true,
+        });
+        assert.equal(n.retryOnFail, false);
+      } else {
+        assert.equal(n.credentials, undefined);
+        assert.match(
+          n.parameters.headerParameters.parameters[0].value,
+          /Owner API session/,
+        );
+      }
       assert.equal(
         n.parameters.options.redirect.redirect.followRedirects,
         false,
@@ -207,3 +220,49 @@ for (const number of ['11', '13'])
     assert.equal(body.includes('DATABASE_URL'), false);
     assert.equal(body.includes('operationKey'), false);
   });
+
+test('fresh session projection rejects Staff, platform, mixed roles and invalid tokens without leaking credentials', () => {
+  const response = {
+    success: true,
+    data: {
+      accessToken: 'synthetic-owner-only',
+      expiresIn: 900,
+      user: {
+        tenantId: '10350000-0000-4000-8000-000000000001',
+        actorScope: 'TENANT',
+        roles: ['SELLER_OWNER'],
+        password: 'never-forward',
+      },
+    },
+  };
+  assert.deepEqual(sellerNotificationSession(response), {
+    accessToken: 'synthetic-owner-only',
+  });
+  for (const user of [
+    { ...response.data.user, roles: ['SELLER_STAFF'] },
+    { ...response.data.user, actorScope: 'PLATFORM' },
+    { ...response.data.user, roles: ['SELLER_OWNER', 'ORCA_ADMIN'] },
+    { ...response.data.user, tenantId: null },
+  ])
+    assert.throws(
+      () =>
+        sellerNotificationSession({
+          ...response,
+          data: { ...response.data, user },
+        }),
+      /OWNER_SESSION_REQUIRED/,
+    );
+  for (const data of [
+    { ...response.data, accessToken: 'invalid token' },
+    { ...response.data, expiresIn: 120 },
+    { ...response.data, expiresIn: 3600 },
+  ])
+    assert.throws(
+      () => sellerNotificationSession({ ...response, data }),
+      /OWNER_SESSION_REQUIRED/,
+    );
+  assert.throws(
+    () => sellerNotificationSession({ success: false }),
+    /OWNER_SESSION_REQUIRED/,
+  );
+});

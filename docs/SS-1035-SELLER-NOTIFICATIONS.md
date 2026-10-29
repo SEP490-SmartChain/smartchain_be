@@ -119,11 +119,38 @@ the input/output DTOs and binary endpoint.
    `node infrastructure/n8n/build-seller-notification-workflows.mjs`.
    Import `orca-wf11-seller-notifications.json` and
    `orca-wf13-seller-notifications.json`. Both are inactive by default.
-4. Bind a scoped **Seller Owner** API header credential to each seller's workflow
-   copies. Use the existing authenticated API lifecycle/credential rotation;
-   expired credentials fail closed. Never use platform/admin or database credentials.
-   Replace the API origin in all HTTP nodes when using another deployment.
-5. Configure one HTTPS webhook endpoint per workflow/seller. Subscribe WF-11 to
+4. Deploy the API version supporting `LoginDto.shortSession` **before executing
+   or publishing** the new exports. Inactive drafts may be imported beforehand.
+   Create one **HTTP Request / Custom Auth** credential named `ORCA Seller Login`
+   per seller. Configure its JSON in the encrypted credential editor:
+
+   ```json
+   {
+     "body": {
+       "email": "seller@example.test",
+       "password": "<configured-in-credential-store>",
+       "workspaceSlug": "<if-required>"
+     }
+   }
+   ```
+
+   Omit `workspaceSlug` when the account is unambiguous. Bind it only to
+   **Authenticate Seller Owner**, never put its contents in workflow JSON or nodes.
+   The workflow POSTs `/api/v1/auth/login` with `shortSession:true` on every run,
+   validates live TENANT/SELLER_OWNER identity, and passes only the returned access
+   token to subsequent HTTP nodes. Access and refresh session expire after 900
+   seconds; default browser login remains seven days. No manual JWT refresh is
+   needed. A revoked role, suspended seller or invalid login fails closed before
+   capture/claim/SMTP. Rotate the account password in the credential store using
+   the normal account process. Never use platform/admin or database credentials.
+   Replace the API origin in **all** HTTP nodes when using another deployment.
+   Use HTTPS outside isolated loopback QA; redirects remain disabled.
+
+5. Duplicate the template for additional sellers and assign a unique webhook
+   path to each copy (for example `orca/wf11-seller-notices-<seller-alias>`), so
+   publishing another seller never replaces or collides with an existing route.
+   Bind that copy to its own Seller Login and endpoint HMAC credentials.
+   Configure one HTTPS webhook endpoint per workflow/seller. Subscribe WF-11 to
    the five invoice/payout topics and WF-13 to the four order topics above. Bind
    each endpoint's distinct secret to that workflow's own Crypto credential
    (`ORCA WF-11 Webhook HMAC` / `ORCA WF-13 Webhook HMAC`).
@@ -151,6 +178,7 @@ SMTP UNKNOWN, no automatic business effects, and core operation without n8n.
 
 ```bash
 node scripts/run-service-billing-tests.mjs --notifications
+node scripts/run-service-billing-tests.mjs --notifications-edge
 npm exec nx -- run fanout:test --testPathPatterns=seller-notification --runInBand
 npm exec nx -- run api:test --testPathPatterns=seller-notifications.controller --runInBand
 node --test infrastructure/n8n/seller-notification-workflows.test.mjs
@@ -180,3 +208,65 @@ handoff; an export/import alone is not end-to-end evidence.
 - Real providers/credentials, production deployment, external-runner execution
   and remote CI for this new branch were not verified. The runtime fixture uses
   actual n8n nodes with its isolated CLI executor and a synthetic SMTP/API sink.
+
+## Connected local acceptance and DevOps handoff
+
+`node scripts/run-service-billing-tests.mjs --notifications-edge` creates and
+migrates its own PostgreSQL, then starts disposable Redis and Mailpit. The real
+NestJS controllers use the real IAM module (Argon2, JWT, session repository and
+Redis blacklist), restricted app/worker roles and transaction-local RLS. Actual
+n8n 2.38.7 executes the generated WF-11/13 nodes against that API and Mailpit SMTP.
+This local acceptance uses Docker Desktop host forwarding (`host.docker.internal`);
+it is separate from the server activation procedure.
+No project `.env`, project database or existing inbox is used. The edge receives
+only synthetic Owner/Staff login credentials, API/SMTP addresses and test HMAC
+keys; it has no database credentials. Containers have memory limits and clean up.
+
+The acceptance checks two PDFs (invoice and SENT statement), held/backordered
+order links, one recipient from the authenticated Owner, durable DELIVERED receipts,
+replay without another email, a denied expired session followed by fresh login,
+Staff denial and cross-seller isolation. Ledger entries and order statuses must
+remain unchanged. It writes `.nx/ss1035-connected/status.json` only after assertions
+pass. `--edge-preview` keeps the isolated Mailpit inbox available for up to three
+minutes; its URL is in that evidence file. Create
+`.nx/ss1035-connected/stop-preview` to finish early (remove it before the next preview).
+
+Mailpit receives real SMTP messages but does not deliver to Internet inboxes.
+The same workflow can use a server-reachable Mailpit SMTP credential on the n8n
+host for staging. A laptop `localhost:1025` refers to that laptop only; on remote
+n8n, `localhost` refers to its own runtime/container. DevOps must bind an accessible
+SMTP hostname/port, not expose the developer laptop inbox publicly.
+
+For production, DevOps binds the per-seller login, separate WF-11/WF-13 HMAC and
+real SMTP credentials; sets a verified From address; configures API/portal origins
+and signed endpoint subscriptions; tests in a sink; then publishes the workflows.
+Domain drafts alone are not production acceptance. External email/Zalo delivery,
+production credentials, the server task-runner topology and remote CI require
+separate verification on that environment. No financial mutation or approval is
+performed by these workflows.
+
+### Local verification on 29 October 2026
+
+- IAM session unit regression: 13/13, including unchanged default seven-day
+  sessions and expiry of both tokens in the optional 900-second session.
+- Mapping/export contracts: 7/7; actual pinned n8n regression: 14/14, including
+  valid/tampered/stale signed entry, duplicate delivery, PDF failure, lost claim
+  and uncertain SMTP acknowledgement.
+- Connected acceptance: passed with four Mailpit messages, two real API PDFs and
+  four durable DELIVERED receipts. Replay kept four messages. Expired sessions
+  were denied and the next execution authenticated afresh. HTTP Staff and
+  foreign-seller financial reads were denied; invoice remained ISSUED, statement
+  remained SENT, ledger entries and order states were unchanged.
+- WF-11/WF-13 were saved as inactive drafts on the n8n domain. Real server
+  credentials, remote API connectivity, provider delivery and server activation
+  have not been verified. The local evidence does not claim those checks.
+
+- Full `npm run check:local`: passed in the repository's existing serial
+  low-memory mode; all 19 test targets passed (18 valid cache hits). The API
+  target executed 62 passing suites / 1,861 passing tests. Disposable suites are
+  opt-in; the connected SS-1035 acceptance above was separately executed with
+  no skipped scenario. An initial 1,536 MiB non-recycling run exhausted the API
+  test heap; no assertions, CI rules or hooks were relaxed to resolve it.
+- ShellCheck and all five CI Compose configurations passed with synthetic CI
+  values; service env-file resolution was disabled to avoid reading project
+  secrets. Remote CI remains unverified until a pull request runs.

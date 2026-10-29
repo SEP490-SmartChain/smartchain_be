@@ -104,6 +104,31 @@ describe('IamService', () => {
     expect(JSON.stringify(result.user)).not.toContain('test-hash');
   });
 
+  it('bounds an explicitly short automation session to the existing 15-minute access lifetime', async () => {
+    const h = harness();
+    const result = await h.service.login({
+      email: user.email,
+      password: 'TestOnly!42',
+      rememberSession: false,
+      shortSession: true,
+    });
+    expect(result.expiresIn).toBe(900);
+    expect(result.expiresAt.getTime() - now.getTime()).toBe(900000);
+    expect(h.tokens.verify(result.refreshToken, 'refresh').sessionId).toBe(
+      h.tokens.verify(result.accessToken, 'access').sessionId,
+    );
+    expect(h.repository.createSession).toHaveBeenCalledWith(
+      expect.objectContaining(owner),
+      expect.objectContaining({ expiresAt: result.expiresAt }),
+      now,
+    );
+    jest
+      .spyOn(h.clock, 'now')
+      .mockReturnValue(new Date(now.getTime() + 900001));
+    expect(() => h.tokens.verify(result.accessToken, 'access')).toThrow();
+    expect(() => h.tokens.verify(result.refreshToken, 'refresh')).toThrow();
+  });
+
   it('rejects with AUTH.INVALID_CREDENTIALS when the password is incorrect without creating a session', async () => {
     const h = harness();
     h.passwords.verify = jest.fn().mockResolvedValue(false);

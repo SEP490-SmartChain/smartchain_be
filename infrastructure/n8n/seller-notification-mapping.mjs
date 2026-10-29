@@ -153,3 +153,32 @@ export function sellerNotificationMessage(claim, family) {
   const text = `${titles[row.payload.topic]}\nMã chứng từ/đơn: ${row.payload.resourceId}\n${row.payload.topic.startsWith('payout.') ? 'Duyệt bảng kê chưa phải bằng chứng chuyển tiền. Xác nhận hoặc khiếu nại từng dòng trong tài khoản ORCA.\n' : row.payload.topic.startsWith('order.') ? 'Kiểm tra lý do và thao tác được phép trong ORCA. Thông báo không tự hủy đơn, giữ hàng hay bỏ qua kiểm tra COD/công nợ.\n' : 'Thông tin thanh toán hiện hành nằm trong tài khoản ORCA. Email không xác nhận đã thanh toán.\n'}Đăng nhập ORCA: ${row.link}`;
   return { recipient: row.recipient, subject: titles[row.payload.topic], text };
 }
+
+// Each execution receives a fresh, bounded Owner session through native HTTP credentials.
+// Never returns the password, refresh cookie or full user profile to downstream nodes.
+export function sellerNotificationSession(response) {
+  const data = response?.data,
+    user = data?.user;
+  if (
+    response?.success !== true ||
+    user?.actorScope !== 'TENANT' ||
+    typeof user.tenantId !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      user.tenantId,
+    ) ||
+    !Array.isArray(user.roles) ||
+    !user.roles.includes('SELLER_OWNER') ||
+    user.roles.some(
+      (role) => !['SELLER_OWNER', 'SELLER_STAFF'].includes(role),
+    ) ||
+    typeof data.accessToken !== 'string' ||
+    data.accessToken.length < 16 ||
+    data.accessToken.length > 4096 ||
+    /\s/.test(data.accessToken) ||
+    !Number.isInteger(data.expiresIn) ||
+    data.expiresIn < 180 ||
+    data.expiresIn > 900
+  )
+    throw new Error('SS1035.OWNER_SESSION_REQUIRED');
+  return { accessToken: data.accessToken };
+}

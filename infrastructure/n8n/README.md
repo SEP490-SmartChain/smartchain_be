@@ -220,3 +220,14 @@ before activation. Unit/contract tests:
 Actual n8n runtime fixture: `tests/seller-notifications.runtime.spec.mjs`, using
 only a loopback API and SMTP sink inside a disposable network-disabled container.
 Backend acceptance: `node scripts/run-service-billing-tests.mjs --notifications`.
+Connected acceptance (real API/IAM + restricted disposable PostgreSQL + n8n + Mailpit):
+`node scripts/run-service-billing-tests.mjs --notifications-edge`.
+Add `--edge-preview` to inspect its short-lived Mailpit UI; read
+`.nx/ss1035-connected/status.json` for the URL and verified counts.
+
+WF-11/13 now authenticate every execution via the **ORCA Seller Login** HTTP
+Custom Auth credential (`body.email`, `body.password`, optional `body.workspaceSlug`).
+Deploy API support for `shortSession:true` first. Login produces a 900-second
+Owner session; downstream nodes use its access token, and execution payloads are
+not saved. No manual JWT renewal is required. This change applies to WF-11/13;
+credentials for other workflows retain their existing contracts.

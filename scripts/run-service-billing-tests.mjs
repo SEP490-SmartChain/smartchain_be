@@ -6,6 +6,13 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 if (process.argv.includes('--preview') && !process.argv.includes('--rehearsal'))
   throw new Error('--preview requires --rehearsal and its disposable database');
+if (
+  process.argv.includes('--edge-preview') &&
+  !process.argv.includes('--notifications-edge')
+)
+  throw new Error(
+    '--edge-preview requires --notifications-edge and its disposable services',
+  );
 const rehearsal = process.argv.includes('--rehearsal');
 const startedAt = new Date().toISOString();
 if (rehearsal) {
@@ -125,6 +132,14 @@ try {
           SS1041_PREVIEW: process.argv.includes('--preview') ? '1' : '0',
         }
       : {}),
+    ...(process.argv.includes('--notifications-edge')
+      ? {
+          SS1035_EDGE: '1',
+          SS1035_EDGE_PREVIEW: process.argv.includes('--edge-preview')
+            ? '1'
+            : '0',
+        }
+      : {}),
     NX_DAEMON: 'false',
     NX_ISOLATE_PLUGINS: 'false',
     NODE_OPTIONS: '--max-old-space-size=2048',
@@ -145,7 +160,9 @@ try {
     [
       'node_modules/nx/dist/bin/nx.js',
       'run',
-      rehearsal || process.argv.includes('--notifications')
+      rehearsal ||
+      process.argv.includes('--notifications') ||
+      process.argv.includes('--notifications-edge')
         ? 'api:test'
         : process.argv.includes('--reports')
           ? 'platform:reports-integration'
@@ -154,17 +171,19 @@ try {
             : 'billing:test',
       rehearsal
         ? '--testPathPatterns=finance-rehearsal.integration'
-        : process.argv.includes('--notifications')
-          ? '--testPathPatterns=seller-notifications.integration'
-          : process.argv.includes('--reports')
-            ? '--testPathPatterns=report-.*.integration'
-            : process.argv.includes('--orders')
-              ? '--testPathPatterns=prisma-order-intake.repository.integration'
-              : process.argv.includes('--payout')
-                ? '--testPathPatterns=ledger-payout.integration'
-                : process.argv.includes('--cycles')
-                  ? '--testPathPatterns=billing-cycle.integration'
-                  : '--testPathPatterns=service-billing.integration',
+        : process.argv.includes('--notifications-edge')
+          ? '--testPathPatterns=seller-notifications.edge.integration'
+          : process.argv.includes('--notifications')
+            ? '--testPathPatterns=seller-notifications.integration'
+            : process.argv.includes('--reports')
+              ? '--testPathPatterns=report-.*.integration'
+              : process.argv.includes('--orders')
+                ? '--testPathPatterns=prisma-order-intake.repository.integration'
+                : process.argv.includes('--payout')
+                  ? '--testPathPatterns=ledger-payout.integration'
+                  : process.argv.includes('--cycles')
+                    ? '--testPathPatterns=billing-cycle.integration'
+                    : '--testPathPatterns=service-billing.integration',
       '--runInBand',
       '--skipNxCache',
       ...(process.env['BILLING_TEST_COVERAGE'] === '1'

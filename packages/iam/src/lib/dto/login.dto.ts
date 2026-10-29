@@ -31,6 +31,15 @@ export class LoginDto {
   rememberSession = false;
 
   @ApiPropertyOptional({
+    default: false,
+    description:
+      'Optional short automation session: refresh expires with the existing access-token lifetime. Default browser sessions remain unchanged.',
+  })
+  @IsOptional()
+  @IsBoolean({ message: i18nMessage('auth.boolean') })
+  shortSession?: boolean;
+
+  @ApiPropertyOptional({
     description:
       'Optional account disambiguation; never an authenticated tenant context',
   })

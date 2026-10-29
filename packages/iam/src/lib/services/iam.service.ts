@@ -55,7 +55,10 @@ export class IamService {
       throw accountSuspended();
     }
     const now = this.clock.now();
-    const expiresAt = new Date(now.getTime() + REFRESH_TTL_SECONDS * 1000);
+    const sessionTtl = input.shortSession
+      ? ACCESS_TTL_SECONDS
+      : REFRESH_TTL_SECONDS;
+    const expiresAt = new Date(now.getTime() + sessionTtl * 1000);
     const sessionId = randomUUID();
     const refreshToken = this.tokens.issue(
       { ...owner, sessionId },

@@ -4,6 +4,76 @@
   "active": false,
   "nodes": [
     {
+      "id": "login",
+      "name": "Authenticate Seller Owner",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [500, 220],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.orcaaxis.tech/api/v1/auth/login",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"shortSession\":true}",
+        "options": {
+          "timeout": 10000,
+          "redirect": { "redirect": { "followRedirects": false } },
+          "response": { "response": { "neverError": true } }
+        }
+      },
+      "credentials": {
+        "httpCustomAuth": {
+          "id": "orca-seller-login",
+          "name": "ORCA Seller Login"
+        }
+      },
+      "retryOnFail": false,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "owner-session",
+      "name": "Owner API session",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [700, 220],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function sellerNotificationSession(response) {\n  const data = response?.data,\n    user = data?.user;\n  if (\n    response?.success !== true ||\n    user?.actorScope !== 'TENANT' ||\n    typeof user.tenantId !== 'string' ||\n    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(\n      user.tenantId,\n    ) ||\n    !Array.isArray(user.roles) ||\n    !user.roles.includes('SELLER_OWNER') ||\n    user.roles.some(\n      (role) => !['SELLER_OWNER', 'SELLER_STAFF'].includes(role),\n    ) ||\n    typeof data.accessToken !== 'string' ||\n    data.accessToken.length < 16 ||\n    data.accessToken.length > 4096 ||\n    /\\s/.test(data.accessToken) ||\n    !Number.isInteger(data.expiresIn) ||\n    data.expiresIn < 180 ||\n    data.expiresIn > 900\n  )\n    throw new Error('SS1035.OWNER_SESSION_REQUIRED');\n  return { accessToken: data.accessToken };\n}\nconst auth=sellerNotificationSession($input.first().json);const signed=$('Verify signed notice').isExecuted;const source=signed?$('Verify signed notice').first().json:{};return [{json:{...source,...auth,signedEntry:signed}}];"
+      }
+    },
+    {
+      "id": "entry-kind",
+      "name": "Signed entry?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [900, 220],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "entry-kind-test",
+              "leftValue": "={{ $json.signedEntry === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
       "id": "webhook",
       "name": "Signed seller notice",
       "type": "n8n-nodes-base.webhook",
@@ -111,18 +181,20 @@
       "parameters": {
         "method": "GET",
         "url": "=https://api.orcaaxis.tech/api/v1/seller-notifications/{{ $json.id }}",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $('Owner API session').first().json.accessToken }}"
+            }
+          ]
+        },
         "options": {
           "timeout": 10000,
           "redirect": { "redirect": { "followRedirects": false } },
           "response": { "response": { "neverError": true } }
-        }
-      },
-      "credentials": {
-        "httpHeaderAuth": {
-          "id": "orca-seller-owner-jwt",
-          "name": "ORCA Seller Owner JWT"
         }
       },
       "retryOnFail": true,
@@ -172,8 +244,16 @@
       "parameters": {
         "method": "POST",
         "url": "https://api.orcaaxis.tech/api/v1/seller-notifications/refresh",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $('Owner API session').first().json.accessToken }}"
+            }
+          ]
+        },
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "{\"family\":\"BILLING\"}",
@@ -181,12 +261,6 @@
           "timeout": 10000,
           "redirect": { "redirect": { "followRedirects": false } },
           "response": { "response": { "neverError": true } }
-        }
-      },
-      "credentials": {
-        "httpHeaderAuth": {
-          "id": "orca-seller-owner-jwt",
-          "name": "ORCA Seller Owner JWT"
         }
       },
       "retryOnFail": true,
@@ -214,18 +288,20 @@
       "parameters": {
         "method": "GET",
         "url": "https://api.orcaaxis.tech/api/v1/seller-notifications?family=BILLING",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $('Owner API session').first().json.accessToken }}"
+            }
+          ]
+        },
         "options": {
           "timeout": 10000,
           "redirect": { "redirect": { "followRedirects": false } },
           "response": { "response": { "neverError": true } }
-        }
-      },
-      "credentials": {
-        "httpHeaderAuth": {
-          "id": "orca-seller-owner-jwt",
-          "name": "ORCA Seller Owner JWT"
         }
       },
       "retryOnFail": true,
@@ -294,8 +370,16 @@
       "parameters": {
         "method": "GET",
         "url": "=https://api.orcaaxis.tech{{ $json.pdfPath }}",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $('Owner API session').first().json.accessToken }}"
+            }
+          ]
+        },
         "options": {
           "timeout": 10000,
           "redirect": { "redirect": { "followRedirects": false } },
@@ -306,12 +390,6 @@
               "outputPropertyName": "document"
             }
           }
-        }
-      },
-      "credentials": {
-        "httpHeaderAuth": {
-          "id": "orca-seller-owner-jwt",
-          "name": "ORCA Seller Owner JWT"
         }
       },
       "retryOnFail": true,
@@ -351,8 +429,16 @@
       "parameters": {
         "method": "POST",
         "url": "=https://api.orcaaxis.tech/api/v1/seller-notifications/{{ $json.id }}/claim",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $('Owner API session').first().json.accessToken }}"
+            }
+          ]
+        },
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({claimRef:$json.claimRef}) }}",
@@ -360,12 +446,6 @@
           "timeout": 10000,
           "redirect": { "redirect": { "followRedirects": false } },
           "response": { "response": { "neverError": true } }
-        }
-      },
-      "credentials": {
-        "httpHeaderAuth": {
-          "id": "orca-seller-owner-jwt",
-          "name": "ORCA Seller Owner JWT"
         }
       },
       "retryOnFail": true,
@@ -454,8 +534,16 @@
       "parameters": {
         "method": "POST",
         "url": "=https://api.orcaaxis.tech/api/v1/seller-notifications/{{ $('Claim seller delivery').item.json.data.id }}/outcome",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $('Owner API session').first().json.accessToken }}"
+            }
+          ]
+        },
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({claimRef:$('Claim seller delivery').item.json.data.claimRef,status:'DELIVERED'}) }}",
@@ -463,12 +551,6 @@
           "timeout": 10000,
           "redirect": { "redirect": { "followRedirects": false } },
           "response": { "response": { "neverError": true } }
-        }
-      },
-      "credentials": {
-        "httpHeaderAuth": {
-          "id": "orca-seller-owner-jwt",
-          "name": "ORCA Seller Owner JWT"
         }
       },
       "retryOnFail": true,
@@ -485,8 +567,16 @@
       "parameters": {
         "method": "POST",
         "url": "=https://api.orcaaxis.tech/api/v1/seller-notifications/{{ $('Claim seller delivery').item.json.data.id }}/outcome",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $('Owner API session').first().json.accessToken }}"
+            }
+          ]
+        },
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({claimRef:$('Claim seller delivery').item.json.data.claimRef,status:'UNKNOWN'}) }}",
@@ -494,12 +584,6 @@
           "timeout": 10000,
           "redirect": { "redirect": { "followRedirects": false } },
           "response": { "response": { "neverError": true } }
-        }
-      },
-      "credentials": {
-        "httpHeaderAuth": {
-          "id": "orca-seller-owner-jwt",
-          "name": "ORCA Seller Owner JWT"
         }
       },
       "retryOnFail": true,
@@ -536,7 +620,7 @@
     },
     "Valid signed notice?": {
       "main": [
-        [{ "node": "Read authoritative notice", "type": "main", "index": 0 }],
+        [{ "node": "Authenticate Seller Owner", "type": "main", "index": 0 }],
         [{ "node": "Reject invalid notice", "type": "main", "index": 0 }]
       ]
     },
@@ -563,6 +647,18 @@
     },
     "Recover seller notifications": {
       "main": [
+        [{ "node": "Authenticate Seller Owner", "type": "main", "index": 0 }]
+      ]
+    },
+    "Authenticate Seller Owner": {
+      "main": [[{ "node": "Owner API session", "type": "main", "index": 0 }]]
+    },
+    "Owner API session": {
+      "main": [[{ "node": "Signed entry?", "type": "main", "index": 0 }]]
+    },
+    "Signed entry?": {
+      "main": [
+        [{ "node": "Read authoritative notice", "type": "main", "index": 0 }],
         [
           {
             "node": "Capture current seller intents",

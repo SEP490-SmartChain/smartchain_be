@@ -47,6 +47,7 @@ function reset(rows, options = {}) {
     reads: 0,
     pdfs: 0,
     refreshes: 0,
+    logins: 0,
   };
 }
 function reply(res, status, data) {
@@ -80,6 +81,29 @@ const api = http.createServer(async (req, res) => {
         },
       }),
     );
+    return;
+  }
+  if (req.url === '/api/v1/auth/login') {
+    let input = '';
+    for await (const bytes of req) input += bytes;
+    const body = JSON.parse(input);
+    assert.equal(body.email, 'synthetic-owner@example.test');
+    assert.equal(body.password, 'SS1035-Synthetic-Login-Only!');
+    assert.equal(body.shortSession, true);
+    state.logins++;
+    if (state.options.unauthorized) {
+      reply(res, 401, {});
+      return;
+    }
+    reply(res, 200, {
+      accessToken: token.slice(7),
+      expiresIn: 900,
+      user: {
+        actorScope: 'TENANT',
+        tenantId: '10350000-0000-4000-8000-000000000001',
+        roles: ['SELLER_OWNER'],
+      },
+    });
     return;
   }
   if (req.headers.authorization !== token || state.options.unauthorized) {
@@ -319,10 +343,17 @@ test('WF-11 and WF-13 execute with actual n8n, fake API and SMTP only', async (t
     credFile,
     JSON.stringify([
       {
-        id: 'orca-seller-owner-jwt',
-        name: 'ORCA Seller Owner JWT',
-        type: 'httpHeaderAuth',
-        data: { name: 'Authorization', value: token },
+        id: 'orca-seller-login',
+        name: 'ORCA Seller Login',
+        type: 'httpCustomAuth',
+        data: {
+          json: JSON.stringify({
+            body: {
+              email: 'synthetic-owner@example.test',
+              password: 'SS1035-Synthetic-Login-Only!',
+            },
+          }),
+        },
       },
       {
         id: 'orca-wf11-seller-notification-hmac',
@@ -389,6 +420,7 @@ test('WF-11 and WF-13 execute with actual n8n, fake API and SMTP only', async (t
         } else assert.equal(state.pdfs, 0);
         await run(`ss1035${number}Poll`);
         assert.equal(state.emails.length, 2);
+        assert.equal(state.logins, 2);
       },
     );
     await t.test(

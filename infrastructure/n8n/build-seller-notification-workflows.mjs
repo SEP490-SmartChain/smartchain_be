@@ -4,16 +4,11 @@ import {
   validateSellerNotification,
   matchSellerNotification,
   sellerNotificationMessage,
+  sellerNotificationSession,
 } from './seller-notification-mapping.mjs';
 
 const origin = 'https://api.orcaaxis.tech';
 const base = `${origin}/api/v1/seller-notifications`;
-const credentials = {
-  httpHeaderAuth: {
-    id: 'orca-seller-owner-jwt',
-    name: 'ORCA Seller Owner JWT',
-  },
-};
 const node = (id, name, type, version, x, y, parameters, extra = {}) => ({
   id,
   name,
@@ -38,8 +33,17 @@ const http = (id, name, x, y, url, method = 'GET', jsonBody, options = {}) =>
     {
       method,
       url,
-      authentication: 'genericCredentialType',
-      genericAuthType: 'httpHeaderAuth',
+      authentication: 'none',
+      sendHeaders: true,
+      headerParameters: {
+        parameters: [
+          {
+            name: 'Authorization',
+            value:
+              "={{ 'Bearer ' + $('Owner API session').first().json.accessToken }}",
+          },
+        ],
+      },
       ...(jsonBody ? { sendBody: true, specifyBody: 'json', jsonBody } : {}),
       options: {
         timeout: 10000,
@@ -51,7 +55,6 @@ const http = (id, name, x, y, url, method = 'GET', jsonBody, options = {}) =>
       },
     },
     {
-      credentials,
       retryOnFail: true,
       maxTries: 3,
       waitBetweenTries: 500,
@@ -84,6 +87,52 @@ for (const [number, family, label] of [
     name: `ORCA WF-${number} — ${label}`,
     active: false,
     nodes: [
+      node(
+        'login',
+        'Authenticate Seller Owner',
+        'httpRequest',
+        4.2,
+        500,
+        220,
+        {
+          method: 'POST',
+          url: `${origin}/api/v1/auth/login`,
+          authentication: 'genericCredentialType',
+          genericAuthType: 'httpCustomAuth',
+          sendBody: true,
+          specifyBody: 'json',
+          jsonBody: JSON.stringify({ shortSession: true }),
+          options: {
+            timeout: 10000,
+            redirect: { redirect: { followRedirects: false } },
+            response: { response: { neverError: true } },
+          },
+        },
+        {
+          credentials: {
+            httpCustomAuth: {
+              id: 'orca-seller-login',
+              name: 'ORCA Seller Login',
+            },
+          },
+          retryOnFail: false,
+          onError: 'continueRegularOutput',
+        },
+      ),
+      code(
+        'owner-session',
+        'Owner API session',
+        700,
+        220,
+        `${sellerNotificationSession.toString()}\nconst auth=sellerNotificationSession($input.first().json);const signed=$('Verify signed notice').isExecuted;const source=signed?$('Verify signed notice').first().json:{};return [{json:{...source,...auth,signedEntry:signed}}];`,
+      ),
+      condition(
+        'entry-kind',
+        'Signed entry?',
+        900,
+        220,
+        '={{ $json.signedEntry === true }}',
+      ),
       node(
         'webhook',
         'Signed seller notice',
@@ -355,13 +404,19 @@ for (const [number, family, label] of [
       'HMAC exact bytes': main('Verify signed notice'),
       'Verify signed notice': main('Valid signed notice?'),
       'Valid signed notice?': main(
-        'Read authoritative notice',
+        'Authenticate Seller Owner',
         'Reject invalid notice',
       ),
       'Read authoritative notice': main('Match seller scope and source'),
       'Match seller scope and source': main('Acknowledge durable notice'),
       'Acknowledge durable notice': main('Pending in this workflow?'),
-      'Recover seller notifications': main('Capture current seller intents'),
+      'Recover seller notifications': main('Authenticate Seller Owner'),
+      'Authenticate Seller Owner': main('Owner API session'),
+      'Owner API session': main('Signed entry?'),
+      'Signed entry?': main(
+        'Read authoritative notice',
+        'Capture current seller intents',
+      ),
       'Capture current seller intents': main('Check capture response'),
       'Check capture response': main('Read pending seller notices'),
       'Read pending seller notices': main('Expand pending notices'),

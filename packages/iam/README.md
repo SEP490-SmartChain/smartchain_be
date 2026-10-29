@@ -31,6 +31,11 @@ only; custom contract approval is Admin only (UC-08). See
 
 See `docs/AUTH-SCOPE.md` for scope and acceptance scenarios. Access TTL is 900 seconds;
 refresh lifetime is 7 days, with atomic rotation and immediate server-side session revocation.
+An optional boolean `shortSession:true` on login bounds the refresh/session expiry
+as well to the existing 900-second access lifetime. SS-1035 n8n uses this for a fresh
+Owner login per execution, so no manually pasted JWT or seven-day automation session
+is required. It does not grant roles, bypass live account checks, change token
+format or extend either TTL. Omitted/false preserves existing browser behavior.
 Login, refresh and `/auth/me` additionally allowlist the live seller `serviceStatus`;
 platform identities return null. This minimal state is available to Owner and Staff
 without contract, invoice, deposit or other financial fields. Service inactivity
