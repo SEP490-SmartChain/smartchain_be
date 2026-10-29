@@ -1201,12 +1201,19 @@ integration(
             } catch (error) {
               if (
                 !(error instanceof ApplicationError) ||
-                error.code !== 'INVENTORY.CONTENTION' ||
+                ![
+                  'INVENTORY.CONTENTION',
+                  'DATABASE.TRANSACTION_UNAVAILABLE',
+                ].includes(error.code) ||
                 attempt >= 3
               )
                 throw error;
               expect(error.retryable).toBe(true);
               contentionRetries++;
+              // Let the bounded connection pool drain before the same command retries.
+              await new Promise((resolve) =>
+                setTimeout(resolve, 25 * (attempt + 1)),
+              );
             }
           }
         }),

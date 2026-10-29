@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '@orca/db';
 import type { AuthPrincipal } from '@orca/iam';
 import { PayoutQueryService } from './payout-query.service';
+import { payoutPdfText } from '../../../testing/pdf-text';
 const id = '10120001-0000-4000-8000-000000000001',
   now = new Date('2026-11-02T02:00:00Z');
 const actor: AuthPrincipal = {
@@ -22,6 +23,11 @@ function fixture() {
     id,
     tenantId: id,
     status: 'SENT',
+    revision: 1,
+    orcaTenant: {
+      name: 'Synthetic Shop',
+      privateInternalNote: 'private-marker',
+    },
     version: 2,
     periodStart: now,
     periodEnd: now,
@@ -105,6 +111,63 @@ function fixture() {
   };
 }
 describe('PayoutQueryService', () => {
+  it('exports a scoped table with exact frozen money and no private fields', async () => {
+    const f = fixture();
+
+    const pdf = payoutPdfText(await f.service.pdf(actor, id))
+      .flat()
+      .join('\n');
+
+    expect(pdf).toContain('SAO KÊ ĐỐI SOÁT');
+    expect(pdf).toContain('Synthetic Shop');
+    expect(pdf).toContain('+9,007,199,254,740,993');
+    expect(pdf).toContain('Thu hộ COD');
+    expect(pdf).toContain('Chưa duyệt');
+    expect(pdf).not.toContain('private-marker');
+    expect(f.detail).toHaveBeenCalledWith({
+      where: { id, tenantId: id },
+      include: { orcaTenant: { select: { name: true } } },
+    });
+    expect(f.lines).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { tenantId: id, statementId: id },
+        select: expect.objectContaining({
+          orcaLedgerEntry: { select: { entryType: true } },
+        }),
+      }),
+    );
+  });
+  it('rejects unavailable or unsent PDFs before reading financial lines', async () => {
+    const f = fixture();
+    f.detail.mockResolvedValueOnce(null);
+
+    await expect(f.service.pdf(actor, id)).rejects.toMatchObject({
+      code: 'COMMERCIAL.PAYOUT_NOT_FOUND',
+    });
+    f.row.status = 'DRAFT';
+    await expect(f.service.pdf(actor, id)).rejects.toMatchObject({
+      code: 'COMMERCIAL.PAYOUT_PDF_NOT_SENT',
+    });
+    f.row.status = 'SENT';
+    f.detail.mockResolvedValueOnce({ ...f.row, cutoffAt: null });
+    await expect(f.service.pdf(actor, id)).rejects.toMatchObject({
+      code: 'COMMERCIAL.PAYOUT_PDF_NOT_SENT',
+    });
+    expect(f.lines).not.toHaveBeenCalled();
+  });
+  it('denies PDF exports for another seller or Seller Staff before querying', async () => {
+    const f = fixture();
+
+    await expect(f.service.pdf(actor, id, 'other')).rejects.toMatchObject({
+      category: 'AUTHORIZATION',
+    });
+    await expect(
+      f.service.pdf({ ...actor, roles: ['SELLER_STAFF'] }, id),
+    ).rejects.toMatchObject({
+      category: 'AUTHORIZATION',
+    });
+    expect(f.db.withOrcaActor).not.toHaveBeenCalled();
+  });
   it('returns exact immutable snapshot money and cursor without private columns', async () => {
     const f = fixture();
     const result = await f.service.list(actor, { limit: 1, cursor: id });

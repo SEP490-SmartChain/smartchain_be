@@ -85,3 +85,10 @@ Suite integration skip khi thiếu explicit test connections/certificate; mock P
 
 Ranh giới phụ thuộc của package này được khai báo trong `eslint.config.mjs` ở
 gốc repo (`@nx/enforce-module-boundaries`). Import sai chiều sẽ làm ESLint fail.
+
+## SS-1035 seller notifications
+
+Owner-scoped delivery intents and WF-11/WF-13 use the existing fanout and scoped
+public APIs. Business eligibility remains in Billing/Orders; no notification
+posts money or changes orders/stock. Contract, release order, recovery and tests:
+[SS-1035](../../docs/SS-1035-SELLER-NOTIFICATIONS.md).

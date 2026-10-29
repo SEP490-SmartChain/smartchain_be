@@ -105,6 +105,49 @@ describe('Webhook delivery processor', () => {
       attemptsMade: 0,
     } as Job<WebhookDeliveryJob>;
   });
+  it('projects a seller delivery intent to the subscribed business topic with a fresh signed time', async () => {
+    const eventId = context.event.id,
+      tenantId = job.data.tenantId,
+      time = '2026-10-01T00:00:00.000Z';
+    const payload = {
+      topic: 'payout.sent',
+      resourceId: randomUUID(),
+      sourceVersion: '1',
+      occurredAt: time,
+      notBefore: time,
+      expiresAt: null,
+    };
+    context.endpoint.eventTypes = ['payout.sent'];
+    Object.assign(context.event, {
+      warehouseId: null,
+      type: 'seller.notification_requested',
+      payload: {
+        eventId,
+        eventType: 'seller.notification_requested',
+        schemaVersion: 1,
+        occurredAt: time,
+        recordedAt: time,
+        ownerScope: 'TENANT',
+        tenantId,
+        warehouseId: null,
+        payload,
+      },
+    });
+    await processor.process(job);
+    const call = transport.post.mock.calls[0];
+    if (!call) throw new Error('Expected a signed delivery');
+    const [, body, headers] = call;
+    expect(JSON.parse(body)).toMatchObject({
+      eventId,
+      tenantId,
+      topic: 'payout.sent',
+      data: payload,
+      sentAt: expect.any(String),
+    });
+    expect(headers[WEBHOOK_SECRET_HEADER]).toBe(signWebhookBody(body, secret));
+    expect(body).not.toContain('recipient');
+    expect(body).not.toContain('seller.notification_requested');
+  });
   it('signs exact transmitted bytes and records a 2xx ACK', async () => {
     await processor.process(job);
     const call = transport.post.mock.calls[0];

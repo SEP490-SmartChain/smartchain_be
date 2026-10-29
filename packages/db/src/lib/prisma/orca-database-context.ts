@@ -29,6 +29,7 @@ const ORCA_RESOURCES = [
   'asn_discrepancy',
   'asn_review',
   'asn_notification',
+  'seller_notification',
   'putaway',
   'execution',
   'execution_internal',

@@ -6,6 +6,7 @@ import {
   isShipmentEventV1,
   isOutboundEventV1,
   OUTBOUND_EVENT_TOPICS,
+  outboundWebhookTopic,
 } from '@orca/shared';
 
 import {
@@ -118,7 +119,7 @@ export class PrismaWebhookDeliveryRepository extends WebhookDeliveryRepository {
             tenantId: event.tenantId,
             isActive: true,
             deletedAt: null,
-            eventTypes: { has: event.type },
+            eventTypes: { has: outboundWebhookTopic(source.payload) },
           },
           select: { id: true },
         });

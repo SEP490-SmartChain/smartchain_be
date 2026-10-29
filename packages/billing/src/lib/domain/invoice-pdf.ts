@@ -8,14 +8,6 @@ export function invoicePdf(
   invoice: InvoiceSummaryDto,
   lines: readonly InvoiceLineViewDto[],
 ): Buffer {
-  const printable = (value: string) =>
-    value
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/đ/g, 'd')
-      .replace(/Đ/g, 'D')
-      .replace(/[^\x20-\x7e]/g, '?')
-      .replace(/[\\()]/g, '\\$&');
   const content = [
     `ORCA / ${invoice.invoiceKind}`,
     `Invoice: ${invoice.invoiceNo}`,
@@ -33,6 +25,19 @@ export function invoicePdf(
       '',
     ]),
   ];
+  return financialTextPdf(content);
+}
+
+/** Shared finite ASCII renderer for scoped financial document copies. */
+export function financialTextPdf(content: readonly string[]): Buffer {
+  const printable = (value: string) =>
+    value
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D')
+      .replace(/[^\x20-\x7e]/g, '?')
+      .replace(/[\\()]/g, '\\$&');
   const wrapped = content.flatMap((text) => text.match(/.{1,94}/gu) ?? ['']);
   const pages: string[][] = [];
   for (let i = 0; i < wrapped.length; i += 48)
