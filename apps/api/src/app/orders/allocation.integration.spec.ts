@@ -19,7 +19,11 @@ import {
   AllocationProcessor,
   PickWaveProcessor,
 } from '@orca/allocation';
-import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
+import {
+  PrismaService,
+  type OrcaRlsContext,
+  type OrcaDatabaseContext,
+} from '@orca/db';
 import { RulesModule } from '@orca/rules';
 import { RatingModule } from '@orca/rating';
 import { BillingFacade } from '@orca/billing';
@@ -349,6 +353,14 @@ const admin = '00000300-0000-0000-0000-000000000001',
         { value: Date }[]
       >`SELECT clock_timestamp() AS value`;
       if (!row) throw new Error('Missing database clock');
+      // Keep the committed DB cutoff, but let the application clock catch up.
+      // Windows and Docker can differ by a few milliseconds between samples.
+      const deadline = performance.now() + 1000;
+      while (row.value.getTime() > Date.now()) {
+        if (performance.now() >= deadline)
+          throw new Error('Database clock is ahead of the application clock');
+        await new Promise<void>((resolve) => setTimeout(resolve, 1));
+      }
       return row.value;
     }
     async function fixture(stockQty = 4) {
@@ -2534,6 +2546,114 @@ const admin = '00000300-0000-0000-0000-000000000001',
         }
       },
     );
+    it('QA bounds the withdrawal stock projection and rejects foreign seller or wrong actor/action', async () => {
+      const f = await fixture(4);
+      const scope = {
+        actorScope: 'TENANT' as const,
+        sellerUserId: sellerOwner,
+        tenantId,
+        action: 'withdrawal.create' as const,
+      };
+      const read = (seller: string, context: OrcaRlsContext = scope) =>
+        app.withOrcaContext(
+          context,
+          (tx) =>
+            tx.$queryRaw<
+              {
+                warehouseId: string;
+                productId: string;
+                lotId: string;
+                availableQty: number;
+              }[]
+            >`SELECT * FROM public.orca_withdrawal_choices(${seller}::uuid,${f.warehouse.id}::uuid,${f.product.id}::uuid,${f.lot.id}::uuid,NULL,NULL,NULL)`,
+        );
+      const rows = await read(tenantId);
+      expect(rows).toEqual([
+        expect.objectContaining({
+          warehouseId: f.warehouse.id,
+          productId: f.product.id,
+          lotId: f.lot.id,
+          availableQty: 4,
+        }),
+      ]);
+      expect(JSON.stringify(rows)).not.toMatch(
+        /codAmount|recipientPhone|signedAmount|apiToken/,
+      );
+      await expect(read(randomUUID())).rejects.toMatchObject({ code: 'P2010' });
+      await expect(
+        read(tenantId, { ...scope, action: 'orders.read' }),
+      ).rejects.toMatchObject({ code: 'P2010' });
+      await expect(
+        app.withOrcaContext(
+          f.context(staff, 'execution.read'),
+          (tx) =>
+            tx.$queryRaw`SELECT * FROM public.orca_withdrawal_choices(${tenantId}::uuid,NULL,NULL,NULL,NULL,NULL,NULL)`,
+        ),
+      ).rejects.toMatchObject({ code: 'P2010' });
+    });
+    it('QA pages more than 200 withdrawal lots without duplicates or lost available quantity', async () => {
+      const f = await fixture(4),
+        lotIds = Array.from({ length: 204 }, () => randomUUID());
+      try {
+        await owner.productLot.createMany({
+          data: lotIds.map((id) => ({
+            id,
+            tenantId,
+            productId: f.product.id,
+            lotCode: id,
+            firstReceivedAt: new Date('2026-01-01'),
+            status: 'SELLABLE' as const,
+          })),
+        });
+        await owner.inventoryStock.createMany({
+          data: lotIds.map((lotId) => ({
+            id: randomUUID(),
+            tenantId,
+            warehouseId: f.warehouse.id,
+            productId: f.product.id,
+            lotId,
+            binId: f.bin.id,
+            onHandQty: 1,
+            stockState: 'SELLABLE' as const,
+            unitWeightG: 10,
+            unitVolumeM3: '0.000001',
+          })),
+        });
+        const service = new SellerWithdrawalService(app, {
+          get: async () => [],
+        } as unknown as OrderAddressDirectory);
+        const context = {
+          actorScope: 'TENANT' as const,
+          sellerUserId: sellerOwner,
+          tenantId,
+          action: 'withdrawal.create' as const,
+        };
+        let cursor: string | undefined;
+        const choices: { lotId: string; availableQty: number }[] = [];
+        for (let i = 0; i < 5; i++) {
+          const page = await service.options(context, cursor);
+          expect(page.items.length).toBeLessThanOrEqual(200);
+          choices.push(
+            ...page.items.filter((row) => row.productId === f.product.id),
+          );
+          if (!page.nextCursor) break;
+          cursor = page.nextCursor;
+        }
+        expect(choices).toHaveLength(205);
+        expect(new Set(choices.map((row) => row.lotId)).size).toBe(205);
+        expect(choices.reduce((sum, row) => sum + row.availableQty, 0)).toBe(
+          208,
+        );
+      } finally {
+        // Do not leave the bulk pagination fixture in later allocation scenarios.
+        await owner.inventoryStock.deleteMany({
+          where: { tenantId, lotId: { in: lotIds } },
+        });
+        await owner.productLot.deleteMany({
+          where: { tenantId, id: { in: lotIds } },
+        });
+      }
+    });
     it('uses restricted worker credentials', async () =>
       expect(
         await worker.$queryRaw`SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user`,
@@ -4870,7 +4990,15 @@ const admin = '00000300-0000-0000-0000-000000000001',
         ).rejects.toMatchObject({ code: 'ORDERS.STALE_VERSION' });
         const options = await service.options(context);
         expect(options.address).toEqual(address);
-        expect(options.items).toEqual(
+        const optionItems = [...options.items];
+        let optionCursor = options.nextCursor;
+        for (let page = 0; optionCursor && page < 10; page++) {
+          const next = await service.options(context, optionCursor);
+          optionItems.push(...next.items);
+          optionCursor = next.nextCursor;
+        }
+        expect(optionCursor).toBeNull();
+        expect(optionItems).toEqual(
           expect.arrayContaining([
             expect.objectContaining({
               warehouseId: f.warehouse.id,

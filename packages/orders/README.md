@@ -42,6 +42,10 @@ Managed feeds dùng `seller-sheet-feed.generated.ts` được sinh cùng export 
 
 Order admission now checks the billing verdict inside the intake transaction after durable replay, including CHANNEL authentication. The former permissive billing adapter is removed. Owner withdrawal intake registers a versioned return address and accepts a named warehouse/product/lot request with a stable clientRequestId. The server owns the address snapshot, zero COD, eligibility checks and transactional outbox. Retry after an unknown response returns the committed order without consuming stock twice. See [Sprint 5 contracts and verification](../../docs/SPRINT5-ALLOCATION-PICKING.md).
 
+## Sprint 6 withdrawal options performance
+
+The additive `20261024093000` migration installs a bounded withdrawal stock projection. It verifies a live Seller Owner grant and matching seller/action inside the function, returns at most 201 choices for cursor pagination, and excludes recalled, expired, quarantined and pick-short-count-blocked positions. Apply this migration before deploying the service call. The projection exposes operational SKU/lot/warehouse fields only; order creation still rechecks eligibility and uses InventoryFacade for stock effects.
+
 ## Sprint 6 correction and terminal rollup
 
 Correction accepts only validation-failed orders without fulfillment work. Name and address are trimmed before validation; blank names and addresses shorter than five characters are rejected without persistence. Redispatch preserves the original order identity.

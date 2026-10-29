@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import { OrderAddressDirectory } from '@orca/catalog';
 import { orderIntakeError } from '../domain/order-intake.errors';
@@ -404,16 +404,11 @@ export class SellerWithdrawalService {
     selected?: Pick<CreateWithdrawalDto, 'warehouseId' | 'productId' | 'lotId'>,
     cursor: string[] | null = null,
   ): Promise<WithdrawalChoice[]> {
-    return tx.$queryRaw<WithdrawalChoice[]>(Prisma.sql`
-      SELECT w.id AS "warehouseId",w.name AS "warehouseName",p.id AS "productId",p.sku,p.name AS "productName",l.id AS "lotId",l.lot_code AS "lotCode",sum(s.available_qty)::integer AS "availableQty"
-      FROM inventory_stocks s JOIN warehouses w ON w.id=s.warehouse_id JOIN products p ON p.id=s.product_id AND p.tenant_id=s.tenant_id
-      JOIN product_lots l ON l.id=s.lot_id AND l.tenant_id=s.tenant_id JOIN bin_locations b ON b.id=s.bin_id JOIN warehouse_zones z ON z.id=b.zone_id
-      WHERE s.tenant_id=${seller}::uuid AND s.position_kind='LOT_BIN' AND s.stock_state='SELLABLE' AND s.available_qty>0
-      AND w.status='ACTIVE' AND w.deleted_at IS NULL AND p.is_active AND p.deleted_at IS NULL AND b.is_active AND z.is_active AND z.zone_type='STORAGE'
-      AND l.status IN ('SELLABLE','NEAR_EXPIRY') AND public.orca_stock_pickable(s.id,s.tenant_id,s.warehouse_id)
-      AND (NOT p.track_expiry OR (l.expires_on IS NOT NULL AND l.expires_on>(now() AT TIME ZONE w.time_zone)::date AND l.expires_on>=(now() AT TIME ZONE w.time_zone)::date+p.min_outbound_days))
-      ${selected ? Prisma.sql`AND w.id=${selected.warehouseId}::uuid AND p.id=${selected.productId}::uuid AND l.id=${selected.lotId}::uuid` : Prisma.empty}
-      ${cursor ? Prisma.sql`AND (w.id,p.id,l.id)>(${cursor[0]}::uuid,${cursor[1]}::uuid,${cursor[2]}::uuid)` : Prisma.empty}
-      GROUP BY w.id,w.name,p.id,p.sku,p.name,l.id,l.lot_code ORDER BY w.id,p.id,l.id LIMIT 201`);
+    return tx.$queryRaw<WithdrawalChoice[]>`
+      SELECT * FROM public.orca_withdrawal_choices(
+        ${seller}::uuid,${selected?.warehouseId ?? null}::uuid,
+        ${selected?.productId ?? null}::uuid,${selected?.lotId ?? null}::uuid,
+        ${cursor?.[0] ?? null}::uuid,${cursor?.[1] ?? null}::uuid,${cursor?.[2] ?? null}::uuid)
+    `;
   }
 }
