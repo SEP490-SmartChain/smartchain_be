@@ -73,6 +73,8 @@ const DATABASE_ACTION_GRANTS: Readonly<
   'orders.update': { roles: ['SELLER_OWNER'] },
   'order_policy.read': { roles: ['SELLER_OWNER'] },
   'order_policy.update': { roles: ['SELLER_OWNER'] },
+  'order_cancel.read': { roles: ['SELLER_OWNER', 'OPS_DISPATCHER'] },
+  'order_cancel.create': { roles: ['SELLER_OWNER', 'OPS_DISPATCHER'] },
   'packing.read': {
     roles: ['WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'],
     requiresWarehouse: true,

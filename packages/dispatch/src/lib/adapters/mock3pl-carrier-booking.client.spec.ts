@@ -53,6 +53,76 @@ function harness(extra?: Record<string, string>) {
 }
 
 describe('Mock3PL booking adapter', () => {
+  it('cancels by stable reference and verifies the returned waybill and terminal status', async () => {
+    const { http, client } = harness();
+    http.request.mockResolvedValue({
+      status: 200,
+      data: { packageRef: 'pkg-1', waybill: WAYBILL, status: 'CANCELLED' },
+    });
+    await expect(
+      client.cancel(account(), WAYBILL, 'pkg-1'),
+    ).resolves.toBeUndefined();
+    const call = http.request.mock.calls[0]?.[0];
+    expect(call).toMatchObject({
+      method: 'POST',
+      url: 'http://127.0.0.1:3100/mock3pl/v1/carriers/VIETTEL_POST/cancel',
+      data: { scenarioId: 's5-demo', packageRef: 'pkg-1' },
+    });
+    expect(JSON.stringify(call)).not.toContain('secret-token');
+    expect(call).toMatchObject({
+      data: { accountRef: expect.stringMatching(/^[a-f0-9]{32}$/) },
+    });
+  });
+  it('refuses missing references and production cancellation before HTTP', async () => {
+    const { http, client } = harness();
+    await expect(client.cancel(account(), WAYBILL)).rejects.toMatchObject({
+      code: 'DISPATCH.CANCELLATION_REFERENCE_REQUIRED',
+    });
+    await expect(
+      client.cancel(
+        account('VIETTEL_POST', DeploymentEnvironment.PRODUCTION),
+        WAYBILL,
+        'pkg-1',
+      ),
+    ).rejects.toMatchObject({
+      code: 'DISPATCH.SIMULATOR_FORBIDDEN_IN_PRODUCTION',
+    });
+    expect(http.request).not.toHaveBeenCalled();
+  });
+  it.each([
+    { packageRef: 'other', waybill: WAYBILL, status: 'CANCELLED' },
+    {
+      packageRef: 'pkg-1',
+      waybill: 'VIETTEL_POST-aaaaaaaaaaaaaaaaaaaa',
+      status: 'CANCELLED',
+    },
+    { packageRef: 'pkg-1', waybill: WAYBILL, status: 'CREATED' },
+  ])(
+    'does not treat mismatched cancellation evidence as success: %j',
+    async (data) => {
+      const { http, client } = harness();
+      http.request.mockResolvedValue({ status: 200, data });
+      await expect(
+        client.cancel(account(), WAYBILL, 'pkg-1'),
+      ).rejects.toMatchObject({ code: 'DISPATCH.CANCELLATION_UNCONFIRMED' });
+    },
+  );
+  it('retries a lost cancellation response with the identical reference', async () => {
+    const { http, client } = harness();
+    http.request
+      .mockRejectedValueOnce(new Error('Response lost'))
+      .mockResolvedValueOnce({
+        status: 200,
+        data: { packageRef: 'pkg-1', waybill: WAYBILL, status: 'CANCELLED' },
+      });
+    await expect(client.cancel(account(), WAYBILL, 'pkg-1')).rejects.toThrow(
+      'Response lost',
+    );
+    await expect(
+      client.cancel(account(), WAYBILL, 'pkg-1'),
+    ).resolves.toBeUndefined();
+    expect(http.request.mock.calls[1]).toEqual(http.request.mock.calls[0]);
+  });
   it('creates with stable reference, decimal cm, COD string and never sends the credential', async () => {
     const { http, client } = harness();
     http.request.mockResolvedValue({
@@ -160,9 +230,11 @@ describe('Carrier transport routing', () => {
   function routing(transport?: string) {
     const real = {
       create: jest.fn().mockResolvedValue('real'),
+      cancel: jest.fn().mockResolvedValue(undefined),
     } as unknown as RealCarrierBookingClient;
     const sim = {
       create: jest.fn().mockResolvedValue('sim'),
+      cancel: jest.fn().mockResolvedValue(undefined),
     } as unknown as Mock3plCarrierBookingClient;
     const values: Record<string, string> = transport
       ? { DISPATCH_CARRIER_TRANSPORT: transport }
@@ -190,5 +262,11 @@ describe('Carrier transport routing', () => {
     await expect(router.create(account('GHTK'), parcel)).rejects.toMatchObject({
       code: 'DISPATCH.INVALID_TRANSPORT',
     });
+  });
+  it('forwards the persisted cancellation reference through the selected transport', async () => {
+    const { router, real, sim } = routing('MOCK3PL');
+    await router.cancel(account(), WAYBILL, 'pkg-1');
+    expect(sim.cancel).toHaveBeenCalledWith(account(), WAYBILL, 'pkg-1');
+    expect(real.cancel).not.toHaveBeenCalled();
   });
 });

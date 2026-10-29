@@ -48,6 +48,7 @@ const ORCA_RESOURCES = [
   'rule',
   'orders',
   'order_policy',
+  'order_cancel',
   'packing',
   'handover',
   'withdrawal',

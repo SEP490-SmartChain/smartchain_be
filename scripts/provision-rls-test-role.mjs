@@ -38,6 +38,9 @@ const statements = [
   // CI may create orca_app after migrations. Restore only the boolean predicates
   // used by its existing RLS policies; freight source/posting stay worker-only.
   `DO $$ BEGIN
+    IF to_regprocedure('public.orca_putback_actor(uuid,uuid,uuid)') IS NOT NULL THEN
+      GRANT EXECUTE ON FUNCTION public.orca_putback_actor(uuid,uuid,uuid) TO ${APP_ROLE};
+    END IF;
     IF to_regprocedure('public.orca_dispatch_freight_ledger_read(uuid,text,uuid)') IS NOT NULL THEN
       GRANT EXECUTE ON FUNCTION public.orca_dispatch_freight_ledger_read(uuid,text,uuid) TO ${APP_ROLE};
     END IF;
