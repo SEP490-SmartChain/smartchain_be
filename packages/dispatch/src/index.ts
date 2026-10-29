@@ -8,3 +8,5 @@ export * from './lib/ports/carrier-booking.client';
 export * from './lib/adapters/real-carrier-booking.client';
 export * from './lib/adapters/axios-carrier-booking.client';
 export * from './lib/adapters/mock3pl-carrier-booking.client';
+export { OrderCancellationService } from './lib/services/order-cancellation.service';
+export * from './lib/dto/order-cancel.dto';
