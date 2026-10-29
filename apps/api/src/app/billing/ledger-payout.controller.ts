@@ -1,3 +1,7 @@
+import type { Response } from 'express';
+import { Res } from '@nestjs/common';
+import { ApiProduces, ApiResponse } from '@nestjs/swagger';
+import { RawResponse } from '../common/http/raw-response.decorator';
 import {
   Body,
   Controller,
@@ -177,6 +181,31 @@ export class LedgerPayoutController {
     @Query() query: InvoiceTargetQueryDto,
   ) {
     return this.payouts.detail(actor, id, query.tenantId);
+  }
+
+  @Get('statements/:id/pdf')
+  @RequireOrcaAction('finance.read')
+  @RawResponse()
+  @ApiOperation({
+    summary:
+      'Export a scoped statement copy; approval is not payment and no private evidence key is exposed',
+  })
+  @ApiProduces('application/pdf')
+  @ApiResponse({ status: 200, schema: { type: 'string', format: 'binary' } })
+  async pdf(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: InvoiceTargetQueryDto,
+    @Res() response: Response,
+  ): Promise<void> {
+    const bytes = await this.payouts.pdf(actor, id, query.tenantId);
+    response.setHeader('Content-Type', 'application/pdf');
+    response.setHeader('Cache-Control', 'private, no-store');
+    response.setHeader(
+      'Content-Disposition',
+      `attachment; filename="statement-${id}.pdf"`,
+    );
+    response.send(bytes);
   }
 
   @Get('statements/:id/lines')

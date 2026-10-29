@@ -3,6 +3,15 @@
  */
 export const WEBHOOK_EVENT_TOPICS = [
   'asn.received',
+  'invoice.issued',
+  'invoice.due_soon',
+  'payout.sent',
+  'payout.approved',
+  'payout.review_reminder',
+  'order.on_hold',
+  'order.backorder',
+  'order.hold_reminder',
+  'order.backorder_followup',
   'order.ingested',
   'order.routed',
   'order.sla_breach',

@@ -15,7 +15,14 @@
         "outputPath": "dist/packages/billing",
         "main": "packages/billing/src/index.ts",
         "tsConfig": "packages/billing/tsconfig.lib.json",
-        "assets": ["packages/billing/*.md"]
+        "assets": [
+          "packages/billing/*.md",
+          {
+            "input": "packages/billing/src/lib/domain/assets/payout-fonts",
+            "glob": "*",
+            "output": "src/lib/domain/assets/payout-fonts"
+          }
+        ]
       }
     }
   },

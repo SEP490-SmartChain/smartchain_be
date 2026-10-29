@@ -13,6 +13,15 @@ export default defineConfig({
   tsconfig: join(here, 'tsconfig.app.json'),
   sourcemap: true,
   clean: true,
+  copy: [
+    {
+      from: join(
+        here,
+        '../../packages/billing/src/lib/domain/assets/payout-fonts',
+      ),
+      to: join(here, '../../dist/apps/worker/assets'),
+    },
+  ],
   // Keep Prisma beside its generated client and platform-specific native engine.
   deps: {
     neverBundle: [

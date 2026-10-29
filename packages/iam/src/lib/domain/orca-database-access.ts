@@ -63,10 +63,27 @@ const DATABASE_ACTION_GRANTS: Readonly<
   'finance.create': { roles: ['ORCA_ACCOUNTANT'] },
   'finance.update': { roles: ['ORCA_ACCOUNTANT'] },
   // SS-1012 / UC-131–132: Owner review never grants financial posting.
+  'seller_notification.read': { roles: ['SELLER_OWNER'] },
+  'seller_notification.create': { roles: ['SELLER_OWNER'] },
+  'seller_notification.update': { roles: ['SELLER_OWNER'] },
   'statement_review.update': { roles: ['SELLER_OWNER'] },
   'payout_review.create': { roles: ['SELLER_OWNER'] },
   // UC-66/67: Owner intake; seller screen read is scoped and field-projected.
   'orders.create': { roles: ['SELLER_OWNER'] },
+  'packing.read': {
+    roles: ['WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'],
+    requiresWarehouse: true,
+  },
+  'packing.create': { roles: ['WAREHOUSE_STAFF'], requiresWarehouse: true },
+  'handover.read': {
+    roles: ['WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'],
+    requiresWarehouse: true,
+  },
+  'handover.create': {
+    roles: ['WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'],
+    requiresWarehouse: true,
+  },
+  'handover.update': { roles: ['WAREHOUSE_STAFF'], requiresWarehouse: true },
   'withdrawal.create': { roles: ['SELLER_OWNER'] },
   'withdrawal.update': { roles: ['SELLER_OWNER'] },
   'orders.read': { roles: ['SELLER_OWNER', 'SELLER_STAFF'] },

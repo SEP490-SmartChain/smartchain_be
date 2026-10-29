@@ -12,6 +12,7 @@ import { AllocationSimulationService } from './services/allocation-simulation.se
 
 import { AllocationService } from './services/allocation.service';
 import { PickingService } from './services/picking.service';
+import { PackingService } from './services/packing.service';
 import { PickWaveRequestService } from './services/pick-wave-request.service';
 
 /**
@@ -26,12 +27,18 @@ import { PickWaveRequestService } from './services/pick-wave-request.service';
   providers: [
     PickingService,
     PickWaveRequestService,
+    PackingService,
     {
       provide: AllocationSimulationPort,
       useClass: AllocationSimulationService,
     },
   ],
-  exports: [PickingService, PickWaveRequestService, AllocationSimulationPort],
+  exports: [
+    PickingService,
+    PickWaveRequestService,
+    PackingService,
+    AllocationSimulationPort,
+  ],
 })
 export class AllocationModule {
   static withEvidenceStorage(storageModule: Type<unknown>): DynamicModule {

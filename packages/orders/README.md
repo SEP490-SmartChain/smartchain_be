@@ -45,3 +45,10 @@ Order admission now checks the billing verdict inside the intake transaction aft
 ## Sprint 6 withdrawal options performance
 
 The additive `20261024093000` migration installs a bounded withdrawal stock projection. It verifies a live Seller Owner grant and matching seller/action inside the function, returns at most 201 choices for cursor pagination, and excludes recalled, expired, quarantined and pick-short-count-blocked positions. Apply this migration before deploying the service call. The projection exposes operational SKU/lot/warehouse fields only; order creation still rechecks eligibility and uses InventoryFacade for stock effects.
+
+## SS-1035 seller notifications
+
+Owner-scoped delivery intents and WF-11/WF-13 use the existing fanout and scoped
+public APIs. Business eligibility remains in Billing/Orders; no notification
+posts money or changes orders/stock. Contract, release order, recovery and tests:
+[SS-1035](../../docs/SS-1035-SELLER-NOTIFICATIONS.md).
