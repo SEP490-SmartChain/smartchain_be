@@ -126,8 +126,12 @@ export class DispatchRepository {
   private async lock(
     tx: Prisma.TransactionClient,
     fulfillmentId: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
+    const [parent] = await tx.$queryRaw<
+      { ready: boolean }[]
+    >`SELECT public.orca_dispatch_parent_ready(${fulfillmentId}::uuid) AS ready`;
     await tx.$queryRaw`SELECT id FROM fulfillment_orders WHERE id=${fulfillmentId}::uuid FOR UPDATE`;
+    return parent?.ready === true;
   }
   async createIntent(
     job: DispatchJobData,
@@ -143,7 +147,8 @@ export class DispatchRepository {
     return this.db.withOrcaContext(
       { ...this.context(job), action: 'shipment.create' },
       async (tx) => {
-        await this.lock(tx, loaded.packing.fulfillmentOrderId);
+        if (!(await this.lock(tx, loaded.packing.fulfillmentOrderId)))
+          throw dispatchFailure('ORDER_BLOCKED');
         const existing = await tx.shipment.findFirst({
           where: { tenantId: job.tenantId, packingRecordId: job.packageId },
           orderBy: { createdAt: 'desc' },
@@ -225,6 +230,7 @@ export class DispatchRepository {
           (row.leaseUntil && row.leaseUntil > new Date())
         )
           return null;
+        if (!(await this.lock(tx, row.fulfillmentOrderId))) return null;
         const snapshot = parseDispatchSnapshot(row.dispatchSnapshot);
         const token = randomUUID();
         const updated = await tx.shipment.updateMany({

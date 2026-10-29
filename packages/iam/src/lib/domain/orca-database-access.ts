@@ -71,6 +71,10 @@ const DATABASE_ACTION_GRANTS: Readonly<
   // UC-66/67: Owner intake; seller screen read is scoped and field-projected.
   'orders.create': { roles: ['SELLER_OWNER'] },
   'orders.update': { roles: ['SELLER_OWNER'] },
+  'order_policy.read': { roles: ['SELLER_OWNER'] },
+  'order_policy.update': { roles: ['SELLER_OWNER'] },
+  'order_cancel.read': { roles: ['SELLER_OWNER', 'OPS_DISPATCHER'] },
+  'order_cancel.create': { roles: ['SELLER_OWNER', 'OPS_DISPATCHER'] },
   'packing.read': {
     roles: ['WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'],
     requiresWarehouse: true,

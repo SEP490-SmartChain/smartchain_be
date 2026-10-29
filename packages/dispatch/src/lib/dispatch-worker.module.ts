@@ -14,6 +14,7 @@ import { Queue, type Job } from 'bullmq';
 import { ApplicationError } from '@orca/shared';
 import { DispatchModule } from './dispatch.module';
 import { DispatchService } from './services/dispatch.service';
+import { OrderCancellationService } from './services/order-cancellation.service';
 import {
   DispatchRepository,
   type DispatchJobData,
@@ -62,12 +63,11 @@ export class DispatchRelay implements OnModuleInit, OnModuleDestroy {
     private readonly service: DispatchService,
     private readonly config: ConfigService,
     @InjectQueue(DISPATCH_QUEUE) private readonly queue: Queue<DispatchJobData>,
+    private readonly cancellations: OrderCancellationService,
   ) {}
   onModuleInit(): void {
-    if (this.config.get<string>('DISPATCH_ENABLED') === 'true') {
-      this.timer = setInterval(() => void this.tick(), 1000);
-      this.timer.unref();
-    }
+    this.timer = setInterval(() => void this.tick(), 1000);
+    this.timer.unref();
   }
   onModuleDestroy(): void {
     if (this.timer) clearInterval(this.timer);
@@ -84,6 +84,8 @@ export class DispatchRelay implements OnModuleInit, OnModuleDestroy {
     if (this.running) return;
     this.running = true;
     try {
+      await this.cancellations.sweep();
+      if (this.config.get<string>('DISPATCH_ENABLED') !== 'true') return;
       for (const event of await this.repository.pendingEvents()) {
         if (!event.tenantId) continue;
         const payload = event.payload;

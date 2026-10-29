@@ -47,6 +47,8 @@ const ORCA_RESOURCES = [
   'carrier_purchase',
   'rule',
   'orders',
+  'order_policy',
+  'order_cancel',
   'packing',
   'handover',
   'withdrawal',

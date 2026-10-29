@@ -558,6 +558,11 @@ export class PrismaInventoryFacade extends InventoryFacade {
   ): Promise<readonly StockEffect[]> {
     if (
       context.actorScope === 'SYSTEM' &&
+      !(
+        context.systemJob === 'order_cancellation' &&
+        command.reason === 'CANCEL' &&
+        context.tenantId === command.tenantId
+      ) &&
       (context.systemJob !== 'reservation_sweep' ||
         context.jobId !== command.reservationId ||
         context.tenantId !== command.tenantId ||

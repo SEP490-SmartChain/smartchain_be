@@ -1,4 +1,5 @@
 import { OrderLifecycleService } from './services/order-lifecycle.service';
+import { OrderPolicyService } from './services/order-policy.service';
 import { OrderNotificationSource } from './services/order-notification-source';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
@@ -31,6 +32,7 @@ import { N8nManagedSheetProvisioner } from './adapters/n8n-managed-sheet-provisi
   controllers: [],
   providers: [
     OrderLifecycleService,
+    OrderPolicyService,
     OrderNotificationSource,
     OrdersService,
     SellerWithdrawalService,
@@ -45,6 +47,7 @@ import { N8nManagedSheetProvisioner } from './adapters/n8n-managed-sheet-provisi
   ],
   exports: [
     OrderLifecycleService,
+    OrderPolicyService,
     OrderNotificationSource,
     SellerWithdrawalService,
     OrdersService,

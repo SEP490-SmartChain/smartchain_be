@@ -23,4 +23,7 @@ export type {
 
 export { OrderLifecycleService } from './lib/services/order-lifecycle.service';
 export * from './lib/dto/order-lifecycle.dto';
+export { OrderPolicyService } from './lib/services/order-policy.service';
+export * from './lib/dto/order-policy.dto';
+export { OrderNormalizerService } from './lib/services/order-normalizer.service';
 export * from './lib/services/order-notification-source';
