@@ -47,6 +47,8 @@ import {
   OrdersModule,
   OrdersWorkerModule,
   OrdersService,
+  OrderPolicyService,
+  OrderNormalizerService,
   SellerWithdrawalService,
   ORDER_NORMALIZE_QUEUE,
 } from '@orca/orders';
@@ -853,7 +855,12 @@ const admin = '00000300-0000-0000-0000-000000000001',
       };
     }
     const sellerContext = (
-      action: 'orders.update' | 'order_cancel.read' | 'order_cancel.create',
+      action:
+        | 'orders.update'
+        | 'order_cancel.read'
+        | 'order_cancel.create'
+        | 'order_policy.read'
+        | 'order_policy.update',
     ) => ({
       actorScope: 'TENANT' as const,
       sellerUserId: sellerOwner,
@@ -1764,6 +1771,160 @@ const admin = '00000300-0000-0000-0000-000000000001',
       await expect(
         packing.pack(f.context(staff, 'packing.create'), f.parcel.id, input),
       ).rejects.toMatchObject({ code: 'PACK.FORBIDDEN' });
+    });
+    it('Sprint6 holds repeat refusals below threshold only within the same seller', async () => {
+      const f = await bookedFixture(),
+        candidate = await (await fixture()).order(1);
+      await owner.trackingEvent.create({
+        data: {
+          tenantId,
+          shipmentId: f.shipment.id,
+          externalEventId: randomUUID(),
+          eventCode: 'RECIPIENT_REFUSED',
+          standardStatus: 'CREATED',
+          eventTime: await databaseNow(),
+        },
+      });
+      const policy = new OrderPolicyService(app, {} as OrderAddressDirectory),
+        before = await policy.policy(sellerContext('order_policy.read'));
+      const saved = await policy.savePolicy(
+        sellerContext('order_policy.update'),
+        {
+          expectedVersion: before.version,
+          holdRiskyCod: true,
+          holdCodMinAmount: '1000000',
+        },
+      );
+      const decision = (tenant: string, id: string) =>
+        worker.withOrcaContext(
+          {
+            actorScope: 'SYSTEM',
+            systemJob: 'order_normalize',
+            jobId: id,
+            tenantId: tenant,
+            action: 'orders.update',
+          },
+          (tx) =>
+            tx.$queryRaw<
+              { held: boolean }[]
+            >`SELECT public.orca_order_requires_cod_hold(${id}::uuid) AS held`,
+        );
+      try {
+        expect(await decision(tenantId, candidate.id)).toEqual([
+          { held: true },
+        ]);
+        const stranger = await owner.tenant.create({
+          data: {
+            id: randomUUID(),
+            name: 'Synthetic unrelated seller',
+            slug: randomUUID(),
+          },
+        });
+        const foreign = await owner.order.create({
+          data: {
+            tenantId: stranger.id,
+            id: randomUUID(),
+            externalOrderCode: randomUUID(),
+            sourceChannel: 'synthetic',
+            recipientName: 'Synthetic recipient',
+            recipientPhone: candidate.recipientPhone,
+            recipientAddress: 'Synthetic address',
+            toProvinceCode: '01',
+            toWardCode: '00001',
+            declaredValue: '200000',
+            codAmount: '200000',
+            totalAmount: '200000',
+            customerShippingFee: '0',
+            shippingFeePayer: 'RECIPIENT',
+            status: 'RECEIVED',
+          },
+        });
+        await owner.tenantSetting.create({
+          data: {
+            id: randomUUID(),
+            tenantId: stranger.id,
+            key: 'HOLD_RISKY_COD',
+            value: 'true',
+          },
+        });
+        expect(await decision(stranger.id, foreign.id)).toEqual([
+          { held: false },
+        ]);
+        expect(await decision(stranger.id, candidate.id)).toEqual([
+          { held: false },
+        ]);
+      } finally {
+        await policy.savePolicy(sellerContext('order_policy.update'), {
+          expectedVersion: saved.version,
+          holdRiskyCod: before.holdRiskyCod,
+          holdCodMinAmount: before.holdCodMinAmount,
+        });
+      }
+    });
+    it('Sprint6 configures owner-only versioned COD policy and resumes held orders without stock reservation', async () => {
+      const f = await fixture(),
+        order = await f.order(1);
+      const directory = {
+        get: async () => [
+          { code: '01', type: 'PROVINCE', parentCode: null },
+          { code: '00001', type: 'WARD', parentCode: '01' },
+        ],
+      } as unknown as OrderAddressDirectory;
+      const policy = new OrderPolicyService(app, directory),
+        before = await policy.policy(sellerContext('order_policy.read'));
+      const saved = await policy.savePolicy(
+        sellerContext('order_policy.update'),
+        {
+          expectedVersion: before.version,
+          holdRiskyCod: true,
+          holdCodMinAmount: '200000',
+        },
+      );
+      try {
+        await owner.order.update({
+          where: { id: order.id },
+          data: { status: 'RECEIVED' },
+        });
+        await new OrderNormalizerService(worker, directory).normalize({
+          orderId: order.id,
+          tenantId,
+          eventId: randomUUID(),
+        });
+        const held = await owner.order.findUniqueOrThrow({
+          where: { id: order.id },
+        });
+        expect(held).toMatchObject({
+          status: 'ON_HOLD',
+          holdReason: 'HOLD_RISKY_COD',
+        });
+        expect(
+          await owner.fulfillmentOrder.count({
+            where: { parentOrderId: order.id },
+          }),
+        ).toBe(0);
+        await expect(
+          policy.transition(
+            sellerContext('orders.update'),
+            order.id,
+            held.version - 1,
+            'CONFIRM_HOLD',
+          ),
+        ).rejects.toMatchObject({ code: 'ORDERS.STALE_VERSION' });
+        expect(
+          await policy.transition(
+            sellerContext('orders.update'),
+            order.id,
+            held.version,
+            'CONFIRM_HOLD',
+          ),
+        ).toMatchObject({ status: 'VALIDATED' });
+      } finally {
+        await policy.savePolicy(sellerContext('order_policy.update'), {
+          expectedVersion: saved.version,
+          holdRiskyCod: false,
+          holdCodMinAmount: before.holdCodMinAmount,
+        });
+      }
     });
     it('Sprint6 cancellation releases only unpicked reservations after confirmation, with durable replay', async () => {
       const f = await fixture(4),

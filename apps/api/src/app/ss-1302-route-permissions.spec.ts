@@ -1,3 +1,4 @@
+import { OrderPolicyController } from './orders/order-policy.controller';
 import { PackingController } from './orders/packing.controller';
 import { OrderCancellationController } from './orders/order-cancellation.controller';
 import { CancellationPutbackController } from './orders/cancellation-putback.controller';
@@ -141,6 +142,10 @@ interface ControllerAudit {
 // Handler/service restrictions (UC-46/47, self-profile, upload purpose) are
 // additionally exercised by their HTTP suites; this suite never invokes handlers.
 const AUDIT: readonly ControllerAudit[] = [
+  {
+    controller: OrderPolicyController,
+    methods: { policy: OWNER, savePolicy: OWNER, confirm: OWNER },
+  },
   {
     controller: PackingController,
     methods: {

@@ -1,3 +1,4 @@
+import { OrderPolicyController } from './orders/order-policy.controller';
 import { PackingController } from './orders/packing.controller';
 import { OrderCancellationController } from './orders/order-cancellation.controller';
 import { CancellationPutbackController } from './orders/cancellation-putback.controller';
@@ -133,6 +134,7 @@ import { createLoggerParams } from './config/logger.config';
     PlatformModule,
   ],
   controllers: [
+    OrderPolicyController,
     PackingController,
     OrderCancellationController,
     CancellationPutbackController,

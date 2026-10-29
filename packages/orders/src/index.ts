@@ -21,4 +21,7 @@ export type {
   SellerOrderPage,
 } from './lib/domain/seller-order.types';
 
+export { OrderPolicyService } from './lib/services/order-policy.service';
+export * from './lib/dto/order-policy.dto';
+export { OrderNormalizerService } from './lib/services/order-normalizer.service';
 export * from './lib/services/order-notification-source';
