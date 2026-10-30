@@ -3,7 +3,11 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, type OrderStatus } from '@prisma/client';
 import { PrismaService, type OrcaSystemRlsContext } from '@orca/db';
-import { AllocationStockReader, InventoryFacade } from '@orca/inventory';
+import {
+  AllocationStockReader,
+  InventoryFacade,
+  type AllocationCostStock,
+} from '@orca/inventory';
 import {
   AllocationPolicyPort,
   AllocationCostPort,
@@ -15,7 +19,42 @@ import {
   exactVnd,
   planWarehouses,
   splitCod,
+  type PlannedParcel,
 } from '../domain/allocation-plan';
+import { expiryExposure } from '../domain/expiry-loss';
+
+function stockLoss(
+  lots: readonly AllocationCostStock[],
+  parcels: readonly PlannedParcel[],
+): bigint | null {
+  let loss = 0n;
+  const selected = new Map<string, number>();
+  for (const parcel of parcels)
+    for (const line of parcel.lines) {
+      const key = `${parcel.warehouseId}:${line.productId}`;
+      selected.set(key, (selected.get(key) ?? 0) + line.qty);
+    }
+  const prior = new Map<string, string>();
+  for (const lot of lots) {
+    const key = `${lot.warehouseId}:${lot.productId}`;
+    const allocated = Math.min(lot.qty, selected.get(key) ?? 0);
+    selected.set(key, (selected.get(key) ?? 0) - allocated);
+    if (lot.remainingDays !== null) {
+      if (lot.unitCostVnd === null) return null;
+      const exposure = expiryExposure({
+        quantity: lot.qty,
+        allocated,
+        dailyVelocity: lot.dailyVelocity,
+        remainingDays: lot.remainingDays,
+        unitCostVnd: lot.unitCostVnd,
+        priorSalesUnits: prior.get(key) ?? '0',
+      });
+      loss += BigInt(exposure.lossVnd);
+      prior.set(key, exposure.cumulativeSalesUnits);
+    }
+  }
+  return [...selected.values()].some((qty) => qty > 0) ? null : loss;
+}
 
 export const ALLOCATION_JOB = 'order_allocation';
 @Injectable()
@@ -189,22 +228,54 @@ export class AllocationService {
         return;
       }
       const costEvidence: Prisma.InputJsonObject[] = [];
-      if (candidates.some((c) => c.policy.strategy === 'TOTAL_COST')) {
-        const riskRate = exactVnd(
-          this.config.get<string>('ALLOCATION_EXPIRY_RISK_VND_PER_UNIT_DAY') ??
-            '0',
+      let costSummary: Prisma.InputJsonObject = {};
+      if (
+        order.kind === 'SALES' &&
+        candidates.some((c) => c.policy.strategy === 'TOTAL_COST')
+      ) {
+        const costWarehouseIds = new Set(
+          candidates.map((candidate) => candidate.id),
         );
+        const costStock = (
+          await this.stock.readCostInputs(
+            tx,
+            tenantId,
+            now,
+            demand.map((line) => line.productId),
+          )
+        ).filter((lot) => costWarehouseIds.has(lot.warehouseId));
         const splitPenalty = exactVnd(
           this.config.get<string>('ALLOCATION_SPLIT_PENALTY_VND') ?? '0',
         );
-        let winner: { parcels: typeof plan.parcels; total: bigint } | undefined;
-        const options = allocationOptions(
+        type ScoredPlan = {
+          parcels: typeof plan.parcels;
+          total: bigint;
+          freight: bigint;
+          loss: bigint;
+        };
+        let winner: ScoredPlan | undefined;
+        let nearest: ScoredPlan | undefined;
+        const nearestPlan = planWarehouses(demand, candidates);
+        const rankedOptions = allocationOptions(
           demand,
           candidates.map((c, rank) => ({ ...c, rank })),
         );
+        const options =
+          nearestPlan.status === 'ALLOCATED'
+            ? [
+                nearestPlan.parcels,
+                ...rankedOptions.filter(
+                  (option) =>
+                    JSON.stringify(option) !==
+                    JSON.stringify(nearestPlan.parcels),
+                ),
+              ].slice(0, 256)
+            : rankedOptions;
         for (const parcels of options) {
-          let total = splitPenalty * BigInt(parcels.length - 1),
-            valid = true;
+          const loss = stockLoss(costStock, parcels);
+          let total = splitPenalty * BigInt(parcels.length - 1) + (loss ?? 0n),
+            valid = loss !== null,
+            sellerFreight = 0n;
           const components: Prisma.InputJsonObject[] = [];
           for (const parcel of parcels) {
             const candidate = candidates.find(
@@ -216,8 +287,7 @@ export class AllocationService {
             }
             let weightG = 0,
               volume = new Prisma.Decimal(0),
-              value = 0n,
-              qty = 0;
+              value = 0n;
             for (const line of parcel.lines) {
               const item = order.items.find((i) => i.id === line.itemId);
               if (!item) {
@@ -232,7 +302,6 @@ export class AllocationService {
                   .mul(line.qty),
               );
               value += exactVnd(item.unitPrice.toString()) * BigInt(line.qty);
-              qty += line.qty;
             }
             const quote = await this.costs.estimate(tx, {
               tenantId,
@@ -246,19 +315,11 @@ export class AllocationService {
               valid = false;
               break;
             }
-            const days = Number.isFinite(candidate.expiry)
-              ? Math.max(
-                  0,
-                  Math.ceil((candidate.expiry - now.getTime()) / 86400000),
-                )
-              : 30;
-            const risk =
-              BigInt(Math.max(0, 30 - days)) * BigInt(qty) * riskRate;
-            total += exactVnd(quote.sellVnd) + risk;
+            sellerFreight += exactVnd(quote.sellVnd);
+            total += exactVnd(quote.sellVnd);
             components.push({
               ...quote,
               warehouseId: parcel.warehouseId,
-              shelfLifeRiskVnd: risk.toString(),
               measurementBasis: 'SKU_VOLUME_ESTIMATE',
             });
           }
@@ -266,13 +327,23 @@ export class AllocationService {
             warehouses: parcels.map((p) => p.warehouseId),
             eligible: valid,
             totalVnd: valid ? total.toString() : null,
+            sellerFreightVnd: valid ? sellerFreight.toString() : null,
+            expectedLossVnd: loss?.toString() ?? null,
             splitPenaltyVnd: (
               splitPenalty * BigInt(parcels.length - 1)
             ).toString(),
             components,
           });
-          if (valid && (!winner || total < winner.total))
-            winner = { parcels, total };
+          if (valid && loss !== null) {
+            const scored = { parcels, total, freight: sellerFreight, loss };
+            if (
+              !nearest &&
+              nearestPlan.status === 'ALLOCATED' &&
+              JSON.stringify(parcels) === JSON.stringify(nearestPlan.parcels)
+            )
+              nearest = scored;
+            if (!winner || total < winner.total) winner = scored;
+          }
         }
         if (!winner) {
           await this.transition(
@@ -285,6 +356,36 @@ export class AllocationService {
           return;
         }
         plan = { status: 'ALLOCATED', parcels: winner.parcels };
+        costSummary = {
+          riskModel: 'RESIDUAL_UNSOLD_UNITS_30D_V1',
+          selectedTotalVnd: winner.total.toString(),
+          selectedFreightVnd: winner.freight.toString(),
+          selectedExpectedLossVnd: winner.loss.toString(),
+          nearestFreightVnd: nearest?.freight.toString() ?? null,
+          extraShippingFeeVnd: nearest
+            ? (winner.freight > nearest.freight
+                ? winner.freight - nearest.freight
+                : 0n
+              ).toString()
+            : null,
+          savedGoodsValueVnd: nearest
+            ? (nearest.loss > winner.loss
+                ? nearest.loss - winner.loss
+                : 0n
+              ).toString()
+            : null,
+          velocityEvidence: costStock.map((lot) => ({
+            lotId: lot.lotId,
+            warehouseId: lot.warehouseId,
+            productId: lot.productId,
+            quantity: lot.qty,
+            remainingDays: lot.remainingDays,
+            dailyVelocity: lot.dailyVelocity,
+            hasSufficientHistory: lot.hasSufficientHistory,
+            modelVersion: lot.modelVersion,
+            unitCostVnd: lot.unitCostVnd,
+          })),
+        };
       }
       const values = plan.parcels.map((p) =>
         p.lines
@@ -384,9 +485,12 @@ export class AllocationService {
               kind: 'ALLOCATION',
               matchedRuleId: selected?.policy.ruleId,
               ruleVersion: selected?.policy.ruleVersion,
-              decisionReason: selected?.policy.strategy ?? 'NEAREST_WAREHOUSE',
+              decisionReason:
+                order.kind === 'WITHDRAWAL'
+                  ? 'SELLER_REQUESTED_WAREHOUSE'
+                  : (selected?.policy.strategy ?? 'NEAREST_WAREHOUSE'),
               snapshot: {
-                version: 1,
+                version: costEvidence.length ? 2 : 1,
                 provinceCode: order.toProvinceCode,
                 rank: selected?.rank ?? 0,
                 provenance,
@@ -396,6 +500,7 @@ export class AllocationService {
                         method: 'BOUNDED_SUBSETS_RANKED_QUANTITIES',
                         maxPlans: 256,
                         globalOptimum: false,
+                        ...costSummary,
                         candidates: costEvidence,
                       },
                     }

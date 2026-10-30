@@ -288,6 +288,15 @@ export class SellerOrdersService {
           }[];
         }[]
       >`SELECT * FROM public.orca_order_allocation(${id}::uuid)`;
+      const allocationCosts = includeMoney
+        ? await tx.$queryRaw<
+            {
+              parcel_id: string;
+              extra_shipping_fee_vnd: string | null;
+              saved_goods_value_vnd: string | null;
+            }[]
+          >`SELECT * FROM public.orca_order_total_cost(${id}::uuid)`
+        : [];
       const locations = includeMoney
         ? await tx.adminDivision.findMany({
             where: {
@@ -365,6 +374,20 @@ export class SellerOrdersService {
             lots: allocation.find((a) => a.parcel_id === child.id)?.lots ?? [],
           },
           ...(includeMoney ? { codAmount: child.codAmount?.toString() } : {}),
+          ...(includeMoney &&
+          allocationCosts.some((cost) => cost.parcel_id === child.id)
+            ? {
+                allocationCost: {
+                  extraShippingFeeVnd:
+                    allocationCosts.find((cost) => cost.parcel_id === child.id)
+                      ?.extra_shipping_fee_vnd ?? null,
+                  savedGoodsValueVnd:
+                    allocationCosts.find((cost) => cost.parcel_id === child.id)
+                      ?.saved_goods_value_vnd ?? null,
+                  globalOptimum: false as const,
+                },
+              }
+            : {}),
           items: child.items.map((item) => ({
             productId: item.productId,
             qty: item.qty,

@@ -49,6 +49,11 @@ export interface SellerOrderDetail extends SellerOrderSummary {
     changedAt: Date;
   }[];
   fulfillmentOrders: {
+    allocationCost?: {
+      extraShippingFeeVnd: string | null;
+      savedGoodsValueVnd: string | null;
+      globalOptimum: false;
+    };
     allocation?: {
       reason: string | null;
       ruleVersion: number | null;

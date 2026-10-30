@@ -3353,6 +3353,53 @@ const admin = '00000300-0000-0000-0000-000000000001',
           candidates: expect.any(Array),
         },
       });
+      const projection = (sellerUserId: string, seller = tenantId) =>
+        app.withOrcaContext(
+          {
+            actorScope: 'TENANT',
+            sellerUserId,
+            tenantId: seller,
+            action: 'orders.read',
+          },
+          (tx) =>
+            tx.$queryRaw<
+              {
+                parcel_id: string;
+                extra_shipping_fee_vnd: string;
+                saved_goods_value_vnd: string;
+              }[]
+            >`SELECT * FROM public.orca_order_total_cost(${order.id}::uuid)`,
+        );
+      expect(await projection(sellerOwner)).toEqual([
+        {
+          parcel_id: parcel.id,
+          extra_shipping_fee_vnd: '0',
+          saved_goods_value_vnd: '0',
+        },
+      ]);
+      expect(await projection(sellerOwner, randomUUID())).toEqual([]);
+      const sellerStaff = await owner.user.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          email: `${randomUUID()}@example.test`,
+          passwordHash: 'synthetic-only',
+          fullName: 'Synthetic seller Staff',
+        },
+      });
+      const sellerStaffRole = await owner.role.findUniqueOrThrow({
+        where: { code: 'SELLER_STAFF' },
+      });
+      await owner.userRole.create({
+        data: { userId: sellerStaff.id, tenantId, roleId: sellerStaffRole.id },
+      });
+      expect(await projection(sellerStaff.id)).toEqual([]);
+      await allocation.allocate(tenantId, order.id);
+      expect(
+        await owner.dispatchDecision.count({
+          where: { fulfillmentOrderId: parcel.id, kind: 'ALLOCATION' },
+        }),
+      ).toBe(1);
     });
     it('leaves durable operational evidence when allocation or wave retries are exhausted', async () => {
       const f = await fixture(),

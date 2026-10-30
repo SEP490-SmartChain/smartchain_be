@@ -72,7 +72,7 @@ try {
       text,
     );
   sql(
-    "CREATE ROLE app_user LOGIN PASSWORD 'app_password' NOSUPERUSER NOBYPASSRLS",
+    "CREATE ROLE app_user LOGIN PASSWORD 'app_password' NOSUPERUSER NOBYPASSRLS; CREATE ROLE orca_app NOLOGIN NOSUPERUSER NOBYPASSRLS",
   );
   const migrations = 'packages/db/prisma/migrations';
   for (const migration of readdirSync(migrations).sort()) {
@@ -86,6 +86,12 @@ try {
       throw error;
     }
   }
+  sql(`DO $$ BEGIN
+    IF NOT has_function_privilege('app_user','public.orca_order_total_cost(uuid)','EXECUTE')
+       OR NOT has_function_privilege('orca_app','public.orca_order_total_cost(uuid)','EXECUTE') THEN
+      RAISE EXCEPTION 'TOTAL_COST projection must support both restricted API principals';
+    END IF;
+  END $$;`);
   const port = docker(['port', container, '5432/tcp']).match(
     /^127\.0\.0\.1:(\d+)$/,
   )?.[1];
