@@ -19,6 +19,10 @@ interface DatabaseActionGrant {
 const DATABASE_ACTION_GRANTS: Readonly<
   Partial<Record<OrcaDatabaseAction, DatabaseActionGrant>>
 > = {
+  'exception.read': {
+    roles: ['OPS_DISPATCHER', 'WAREHOUSE_MANAGER', 'ORCA_ADMIN'],
+  },
+  'exception.update': { roles: ['OPS_DISPATCHER'] },
   // SS-1029 / UC-147–154: read-only projections, never operational writes.
   'report_options.read': {
     roles: [

@@ -16,3 +16,5 @@ export * from './lib/ports/packaging-ai';
 export * from './lib/ports/seller-notification-source';
 export * from './lib/ports/rule-simulation-projection.port';
 export * from './lib/utils/simulation-input';
+export * from './lib/ports/operations-recovery.port';
+export * from './lib/ports/operations-correction.port';

@@ -18,6 +18,7 @@ import {
   ExpiryWorkerModule,
 } from '@orca/inventory';
 import { OrdersWorkerModule } from '@orca/orders';
+import { OperationsWorkerModule } from '@orca/platform';
 import { RatingModule } from '@orca/rating';
 import { ReconciliationModule } from '@orca/reconciliation';
 import { createBullAsyncOptions } from '@orca/shared';
@@ -43,6 +44,7 @@ import { workerEnvironmentSchema } from './environment.schema';
     BillingWorkerModule,
     IamWorkerModule,
     OrdersWorkerModule,
+    OperationsWorkerModule,
     InventoryWorkerModule,
     ExpiryWorkerModule,
     InboundPutawayWorkerModule,

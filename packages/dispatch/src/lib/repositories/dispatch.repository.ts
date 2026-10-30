@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { packedMoney, type ChildMoneyEvidence } from '../domain/parcel-money';
 import { Injectable } from '@nestjs/common';
+import { operationsRecoveryResult } from '@orca/shared';
 import { Prisma, type Shipment } from '@prisma/client';
 import {
   PrismaService,
@@ -30,6 +31,12 @@ export interface DispatchLease {
 }
 @Injectable()
 export class DispatchRepository {
+  async recoverException(tx: Prisma.TransactionClient, exceptionId: string) {
+    const [result] = await tx.$queryRaw<
+      { data: unknown }[]
+    >`SELECT public.orca_dispatch_exception_recover(${exceptionId}::uuid) AS data`;
+    return operationsRecoveryResult(result?.data);
+  }
   constructor(private readonly db: PrismaService) {}
   context(job: DispatchJobData): OrcaSystemRlsContext {
     return {

@@ -131,6 +131,14 @@ try {
     ALLOCATION_TEST_APP_URL: `postgresql://app_user:app_password@127.0.0.1:${port}/orca_test`,
     ALLOCATION_TEST_WORKER_URL: `postgresql://orca_worker_app:orca_worker_ci_test_only@127.0.0.1:${port}/orca_test`,
     ALLOCATION_TEST_REDIS_URL: `redis://127.0.0.1:${redisPort}`,
+    ...(process.env['ALLOCATION_TEST_OPERATIONS'] === '1'
+      ? {
+          OPERATIONS_TEST_OWNER_URL: ownerUrl,
+          OPERATIONS_TEST_APP_URL: `postgresql://app_user:app_password@127.0.0.1:${port}/orca_test`,
+          OPERATIONS_TEST_WORKER_URL: `postgresql://orca_worker_app:orca_worker_ci_test_only@127.0.0.1:${port}/orca_test`,
+          OPERATIONS_TEST_REDIS_URL: `redis://127.0.0.1:${redisPort}`,
+        }
+      : {}),
     ...(process.env['ALLOCATION_TEST_INTAKE'] === '1'
       ? {
           ORDERS_TEST_OWNER_URL: ownerUrl,
@@ -146,9 +154,11 @@ try {
       'node_modules/nx/dist/bin/nx.js',
       'run',
       'api:test',
-      process.env['ALLOCATION_TEST_INTAKE'] === '1'
-        ? '--testPathPatterns=allocation.integration|order-ingest.controller|seller-withdrawal.controller'
-        : '--testPathPatterns=allocation.integration',
+      process.env['ALLOCATION_TEST_OPERATIONS'] === '1'
+        ? '--testPathPatterns=operations-exceptions.integration'
+        : process.env['ALLOCATION_TEST_INTAKE'] === '1'
+          ? '--testPathPatterns=allocation.integration|order-ingest.controller|seller-withdrawal.controller'
+          : '--testPathPatterns=allocation.integration',
       '--runInBand',
       // Real PostgreSQL/Redis scenarios include fixture writes and multiple transactions.
       // This is the Jest case budget; production transaction timeouts stay unchanged.

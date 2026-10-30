@@ -6,6 +6,10 @@ export * from './lib/services/report-log.service';
 export * from './lib/services/report-health.service';
 export * from './lib/services/platform-dashboard.service';
 export * from './lib/services/platform.service';
+export * from './lib/services/operations-exception.service';
+export * from './lib/dto/operations-exception.dto';
+export * from './lib/operations-worker.module';
+export * from './lib/services/operations-queue-reader.service';
 export * from './lib/ai/ai-gateway.module';
 export * from './lib/ai/ai-gateway.service';
 export type {
