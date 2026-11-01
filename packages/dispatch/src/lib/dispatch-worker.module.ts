@@ -91,6 +91,9 @@ export class DispatchRelay implements OnModuleInit, OnModuleDestroy {
           tenantId: event.tenantId,
           packageId: event.aggregateId,
           eventId: event.id,
+          ...(event.type === 'return.reverse_requested'
+            ? { returnOrderId: event.aggregateId }
+            : {}),
         };
         try {
           if (
@@ -98,7 +101,9 @@ export class DispatchRelay implements OnModuleInit, OnModuleDestroy {
             typeof payload !== 'object' ||
             Array.isArray(payload) ||
             payload['version'] !== 1 ||
-            payload['packageId'] !== event.aggregateId
+            (event.type === 'return.reverse_requested'
+              ? payload['returnOrderId']
+              : payload['packageId']) !== event.aggregateId
           )
             throw dispatchFailure('INVALID_PACKED_EVENT');
           const intent = await this.service.prepare(job);
@@ -130,7 +135,13 @@ export class DispatchRelay implements OnModuleInit, OnModuleDestroy {
       for (const row of await this.repository.due())
         if (row.packingRecordId)
           await this.enqueue(
-            { tenantId: row.tenantId, packageId: row.packingRecordId },
+            {
+              tenantId: row.tenantId,
+              packageId: row.returnOrderId ?? row.packingRecordId,
+              ...(row.returnOrderId
+                ? { returnOrderId: row.returnOrderId }
+                : {}),
+            },
             row.version,
           );
     } catch {

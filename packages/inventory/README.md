@@ -8,6 +8,18 @@ See [rice demo data and runbook](../../docs/SS-1099-RICE-DEMO.md).
 
 Nx tags: `type:feature`, `scope:inventory`
 
+## Sprint 6 P3 returns and recall
+
+SS-1134/SS-1307 add original-lot return requests, failed-delivery ingest, physical
+arrival, evidenced Staff QC, independent Manager review and scanned stock posting.
+SS-1139 adds provenance trace, masked audited export and atomic lot recall with
+same-warehouse replacement/recovery exceptions. Run
+`node scripts/run-service-billing-tests.mjs --returns` for disposable PostgreSQL
+acceptance including the actual RETURN_HANDLING billing consumer. Reverse carrier booking/tracking now uses the existing dispatch queue; seller
+notifications use signed fanout and the origin warehouse receives an SMTP notice.
+Run the same command with `--completion` for the full disposable integration story.
+See [contracts, role matrix and limits](../../docs/SPRINT6-P3-RETURNS-RECALL.md).
+
 Tồn kho theo baseline ORCA: vị trí tồn đích là seller × SKU × lot × bin, trong kho do platform sở hữu.
 Sprint 4 bổ sung `InventoryFacade` nhận actual receipt/QC, putaway/move và count evidence, giữ FEFO/FIFO,
 consume khi xác nhận pick, nhả phần chưa pick và job TTL `q.reservation.sweep`. API lot/bin và ledger

@@ -86,3 +86,12 @@ export { ReceiptBillingProducerService } from './lib/services/receipt-billing-pr
 export * from './lib/services/receipt-packaging-ai.service';
 export * from './lib/dto/receipt-packaging-ai.dto';
 export type { PackagingProjection } from './lib/domain/receipt-packaging-ai';
+
+export * from './lib/dto/inventory-workflow.dto';
+export { InventoryWorkflowService } from './lib/services/inventory-workflow.service';
+export * from './lib/dto/return-workflow.dto';
+export { ReturnWorkflowService } from './lib/services/return-workflow.service';
+export { ReturnStockService } from './lib/services/return-stock.service';
+export { LotTraceService } from './lib/services/lot-trace.service';
+export { LotRecallService } from './lib/services/lot-recall.service';
+export { ReturnsWorkerModule } from './lib/returns-worker.module';

@@ -104,6 +104,7 @@ const at = '2026-10-17T00:00:00.000Z';
         data: [
           { feeType: 'PICK_PACK_ORDER', unit: 'ORDER', unitPriceVnd: '8000' },
           { feeType: 'INBOUND_CARTON', unit: 'CARTON', unitPriceVnd: '20000' },
+          { feeType: 'DISPOSAL', unit: 'UNIT', unitPriceVnd: '250' },
           { feeType: 'STORAGE_M3_DAY', unit: 'M3_DAY', unitPriceVnd: '1000' },
         ].map((line) => ({
           ...line,
@@ -413,7 +414,20 @@ const at = '2026-10-17T00:00:00.000Z';
         owner.billableEvent.deleteMany({ where: { tenantId: f.tenantId } }),
       ).rejects.toThrow(/append-only/);
     });
-    it('rejects changed quantity or reference kind under the same fee/ref ID without another debit', async () => {
+    it('meters contracted disposal units exactly once from a durable source', async () => {
+      const f = await fixture();
+      const source = await f.intent({
+        type: 'DISPOSAL',
+        qty: '3',
+        refType: 'DISPOSAL_TEST',
+      });
+      const billed = await billing.record(source.input, source.evidence);
+      expect(billed.amountVnd).toBe('750');
+      expect(await billing.record(source.input, source.evidence)).toMatchObject(
+        { amountVnd: '750', isReplay: true },
+      );
+    });
+    it('separates reference types but rejects changing a committed source or its quantity', async () => {
       const f = await fixture();
       const source = await f.intent({
         type: 'INBOUND_CARTON',
@@ -429,13 +443,21 @@ const at = '2026-10-17T00:00:00.000Z';
         refType: 'INBOUND_RECEIPT',
       });
       await expect(
-        billing.record(relabeled.input, relabeled.evidence),
-      ).rejects.toMatchObject({ code: 'COMMERCIAL.BILLING_REPLAY_CONFLICT' });
+        billing.record(relabeled.input, source.evidence),
+      ).rejects.toMatchObject({ code: 'COMMERCIAL.BILLING_SOURCE_MISMATCH' });
+      const second = await billing.record(relabeled.input, relabeled.evidence);
+      expect(second.isReplay).toBe(false);
+      expect(await billing.record(relabeled.input, relabeled.evidence)).toEqual(
+        {
+          ...second,
+          isReplay: true,
+        },
+      );
       expect(
         await owner.sellerLedgerEntry.count({
           where: { tenantId: f.tenantId },
         }),
-      ).toBe(1);
+      ).toBe(2);
     });
     it('rejects foreign seller evidence and application-role SYSTEM impersonation', async () => {
       const f = await fixture();

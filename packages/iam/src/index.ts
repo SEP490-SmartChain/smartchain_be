@@ -60,3 +60,5 @@ export * from './lib/guards/orca-action.guard';
 
 export * from './lib/dto/platform-staff.dto';
 export * from './lib/services/platform-staff.service';
+
+export { SmtpEmailTransport } from './lib/adapters/smtp-email-transport';

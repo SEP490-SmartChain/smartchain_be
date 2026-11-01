@@ -4,6 +4,8 @@ export * from './lib/dto/report-query.dto';
 export * from './lib/services/report-query.service';
 export * from './lib/services/report-log.service';
 export * from './lib/services/report-health.service';
+export * from './lib/services/webhook-report.service';
+export * from './lib/dto/webhook-report.dto';
 export * from './lib/services/platform-dashboard.service';
 export * from './lib/services/platform.service';
 export * from './lib/ai/ai-gateway.module';

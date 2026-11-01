@@ -234,6 +234,7 @@ export class SellerWithdrawalService {
           input.lotId,
           input.qty,
           input.addressVersion,
+          ...(input.reason === undefined ? [] : [input.reason.trim()]),
         ]),
       )
       .digest('hex');
@@ -323,6 +324,7 @@ export class SellerWithdrawalService {
           tenantId: scope.tenantId,
           kind: 'WITHDRAWAL',
           sourceChannel: 'WITHDRAWAL',
+          internalNote: input.reason?.trim(),
           externalOrderCode: `WD-${input.clientRequestId}`,
           requestedWarehouseId: input.warehouseId,
           requestedLotId: input.lotId,

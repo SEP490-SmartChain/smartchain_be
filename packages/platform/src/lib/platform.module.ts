@@ -5,6 +5,7 @@ import { ReportClock } from './domain/report-range';
 import { ReportQueryService } from './services/report-query.service';
 import { ReportLogService } from './services/report-log.service';
 import { ReportHealthService } from './services/report-health.service';
+import { WebhookReportService } from './services/webhook-report.service';
 
 import { PlatformDashboardService } from './services/platform-dashboard.service';
 import { PlatformService } from './services/platform.service';
@@ -24,6 +25,7 @@ import { AiGatewayModule } from './ai/ai-gateway.module';
     ReportQueryService,
     ReportLogService,
     ReportHealthService,
+    WebhookReportService,
   ],
   exports: [
     PlatformService,
@@ -32,6 +34,7 @@ import { AiGatewayModule } from './ai/ai-gateway.module';
     ReportQueryService,
     ReportLogService,
     ReportHealthService,
+    WebhookReportService,
   ],
 })
 export class PlatformModule {}

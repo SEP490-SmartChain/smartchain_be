@@ -21,6 +21,7 @@ export interface DispatchJobData {
   readonly tenantId: string;
   readonly packageId: string;
   readonly eventId?: string;
+  readonly returnOrderId?: string;
 }
 export interface DispatchLease {
   readonly shipment: Shipment;
@@ -32,6 +33,8 @@ export interface DispatchLease {
 export class DispatchRepository {
   constructor(private readonly db: PrismaService) {}
   context(job: DispatchJobData): OrcaSystemRlsContext {
+    if (job.returnOrderId && job.returnOrderId !== job.packageId)
+      throw dispatchFailure('RETURN_IDENTITY_MISMATCH');
     return {
       actorScope: 'SYSTEM',
       systemJob: DISPATCH_JOB,
@@ -42,8 +45,32 @@ export class DispatchRepository {
   }
   async loadPacked(job: DispatchJobData) {
     return this.db.withOrcaContext(this.context(job), async (tx) => {
+      const returnCase = job.returnOrderId
+        ? await tx.returnOrder.findFirst({
+            where: {
+              id: job.returnOrderId,
+              tenantId: job.tenantId,
+              returnKind: 'POST_DELIVERY',
+            },
+            include: { orcaReturnLineReturnOrderId: true },
+          })
+        : null;
+      if (
+        job.returnOrderId &&
+        (!returnCase ||
+          !returnCase.authorizedByPlatformUserId ||
+          !returnCase.reverseParcel ||
+          returnCase.arrivedAt ||
+          !['AUTHORIZED', 'IN_TRANSIT'].includes(returnCase.status))
+      )
+        throw dispatchFailure('AUTHORIZED_RETURN_REQUIRED');
       const packing = await tx.packingRecord.findFirst({
-        where: { id: job.packageId, tenantId: job.tenantId },
+        where: {
+          ...(returnCase
+            ? { fulfillmentOrderId: returnCase.fulfillmentOrderId }
+            : { id: job.packageId }),
+          tenantId: job.tenantId,
+        },
         include: {
           orcaFulfillmentOrder: {
             include: {
@@ -58,12 +85,13 @@ export class DispatchRepository {
         !packing ||
         !packing.packedAt ||
         !packing.contentVerifiedAt ||
-        ![
-          'PACKED',
-          'LABEL_VERIFYING',
-          'LABEL_CREATED',
-          'PACKED_AWAITING_LABEL',
-        ].includes(packing.orcaFulfillmentOrder.status)
+        (!returnCase &&
+          ![
+            'PACKED',
+            'LABEL_VERIFYING',
+            'LABEL_CREATED',
+            'PACKED_AWAITING_LABEL',
+          ].includes(packing.orcaFulfillmentOrder.status))
       )
         throw dispatchFailure('PACKED_EVIDENCE_REQUIRED');
       const tenant = await tx.tenant.findFirst({
@@ -92,9 +120,11 @@ export class DispatchRepository {
       const cod = packing.orcaFulfillmentOrder.codAmount;
       if (!cod.isInteger() || cod.isNegative())
         throw dispatchFailure('INVALID_PACKED_COD');
-      const moneyRows = await tx.$queryRaw<
-        ChildMoneyEvidence[]
-      >`SELECT * FROM orca_dispatch_order_amounts()`;
+      const moneyRows = returnCase
+        ? []
+        : await tx.$queryRaw<
+            ChildMoneyEvidence[]
+          >`SELECT * FROM orca_dispatch_order_amounts()`;
       const order = packing.orcaFulfillmentOrder.parentOrder;
       const amounts = [
         order.codAmount,
@@ -103,22 +133,51 @@ export class DispatchRepository {
       ];
       if (amounts.some((v) => !v.isInteger() || v.isNegative()))
         throw dispatchFailure('INVALID_PACKED_MONEY');
-      const money = packedMoney(
-        moneyRows,
-        packing.fulfillmentOrderId,
-        order.codAmount.toFixed(0),
-        order.shippingFeePayer === 'RECIPIENT'
-          ? order.customerShippingFee.toFixed(0)
-          : '0',
-        order.declaredValue.toFixed(0),
-      );
-      return { packing, contract, ...money };
+      const money = returnCase
+        ? { codVnd: '0', declaredValueVnd: '0' }
+        : packedMoney(
+            moneyRows,
+            packing.fulfillmentOrderId,
+            order.codAmount.toFixed(0),
+            order.shippingFeePayer === 'RECIPIENT'
+              ? order.customerShippingFee.toFixed(0)
+              : '0',
+            order.declaredValue.toFixed(0),
+          );
+      if (returnCase) {
+        const raw = returnCase.reverseParcel as Record<string, unknown>;
+        if (
+          !['weightG', 'lengthCm', 'widthCm', 'heightCm'].every(
+            (k) => Number.isSafeInteger(raw[k]) && Number(raw[k]) > 0,
+          )
+        )
+          throw dispatchFailure('RETURN_MEASUREMENTS_REQUIRED');
+        packing.actualWeightG = Number(raw['weightG']);
+        packing.actualLengthCm = new Prisma.Decimal(Number(raw['lengthCm']));
+        packing.actualWidthCm = new Prisma.Decimal(Number(raw['widthCm']));
+        packing.actualHeightCm = new Prisma.Decimal(Number(raw['heightCm']));
+      }
+      return {
+        packing,
+        contract,
+        ...money,
+        ...(returnCase ? { codVnd: '0', declaredValueVnd: '0' } : {}),
+        returnCase,
+      };
     });
   }
   async existing(job: DispatchJobData): Promise<Shipment | null> {
     return this.db.withOrcaContext(this.context(job), (tx) =>
       tx.shipment.findFirst({
-        where: { tenantId: job.tenantId, packingRecordId: job.packageId },
+        where: {
+          tenantId: job.tenantId,
+          ...(job.returnOrderId
+            ? { returnOrderId: job.returnOrderId }
+            : {
+                packingRecordId: job.packageId,
+                direction: 'OUTBOUND' as const,
+              }),
+        },
         orderBy: { createdAt: 'desc' },
       }),
     );
@@ -145,13 +204,33 @@ export class DispatchRepository {
       async (tx) => {
         await this.lock(tx, loaded.packing.fulfillmentOrderId);
         const existing = await tx.shipment.findFirst({
-          where: { tenantId: job.tenantId, packingRecordId: job.packageId },
+          where: {
+            tenantId: job.tenantId,
+            ...(job.returnOrderId
+              ? { returnOrderId: job.returnOrderId }
+              : {
+                  packingRecordId: job.packageId,
+                  direction: 'OUTBOUND' as const,
+                }),
+          },
           orderBy: { createdAt: 'desc' },
         });
         if (existing) return existing;
+        if (job.returnOrderId) {
+          await tx.$executeRaw`SELECT public.orca_reverse_lock_source(${job.returnOrderId}::uuid)`;
+          const source = await tx.returnOrder.findFirst({
+            where: {
+              id: job.returnOrderId,
+              tenantId: job.tenantId,
+              arrivedAt: null,
+              status: { in: ['AUTHORIZED', 'IN_TRANSIT'] },
+            },
+          });
+          if (!source) throw dispatchFailure('AUTHORIZED_RETURN_REQUIRED');
+        }
         const current = await tx.packingRecord.findFirst({
           where: {
-            id: job.packageId,
+            id: loaded.packing.id,
             tenantId: job.tenantId,
             version: snapshot.packingVersion,
             packedAt: { not: null },
@@ -161,24 +240,25 @@ export class DispatchRepository {
         if (!current) throw dispatchFailure('PACKING_CHANGED');
         const candidate = snapshot.candidates[0];
         if (!candidate) throw dispatchFailure('NO_ELIGIBLE_CARRIER');
-        await tx.dispatchDecision.create({
-          data: {
-            tenantId: job.tenantId,
-            fulfillmentOrderId: current.fulfillmentOrderId,
-            warehouseId: current.warehouseId,
-            selectedCarrierId: candidate.carrierId,
-            selectedServiceId: candidate.serviceId,
-            carrierAccountId: candidate.accountId,
-            matchedRuleId: snapshot.ruleId,
-            ruleVersion: snapshot.ruleVersion,
-            kind: 'CARRIER',
-            decisionVersion: 1,
-            decisionReason: snapshot.ruleId
-              ? 'MATCHED_CARRIER_RULE'
-              : 'PLATFORM_DEFAULT',
-            snapshot: snapshot as unknown as Prisma.InputJsonValue,
-          },
-        });
+        if (!job.returnOrderId)
+          await tx.dispatchDecision.create({
+            data: {
+              tenantId: job.tenantId,
+              fulfillmentOrderId: current.fulfillmentOrderId,
+              warehouseId: current.warehouseId,
+              selectedCarrierId: candidate.carrierId,
+              selectedServiceId: candidate.serviceId,
+              carrierAccountId: candidate.accountId,
+              matchedRuleId: snapshot.ruleId,
+              ruleVersion: snapshot.ruleVersion,
+              kind: 'CARRIER',
+              decisionVersion: 1,
+              decisionReason: snapshot.ruleId
+                ? 'MATCHED_CARRIER_RULE'
+                : 'PLATFORM_DEFAULT',
+              snapshot: snapshot as unknown as Prisma.InputJsonValue,
+            },
+          });
         return tx.shipment.create({
           data: {
             tenantId: job.tenantId,
@@ -189,9 +269,12 @@ export class DispatchRepository {
             serviceId: candidate.serviceId,
             carrierAccountId: candidate.accountId,
             credentialId: null,
-            bookingRef: stableBookingReference(current.id),
+            bookingRef: job.returnOrderId
+              ? `orca-r-${job.returnOrderId}`
+              : stableBookingReference(current.id),
+            returnOrderId: job.returnOrderId ?? null,
             bookingState: 'INTENT',
-            direction: 'OUTBOUND',
+            direction: job.returnOrderId ? 'RETURN' : 'OUTBOUND',
             active: true,
             status: 'BOOKING_PENDING',
             chargeableWeightG: candidate.chargeableWeightG,
@@ -213,7 +296,12 @@ export class DispatchRepository {
         const row = await tx.shipment.findFirst({
           where: {
             tenantId: job.tenantId,
-            packingRecordId: job.packageId,
+            ...(job.returnOrderId
+              ? { returnOrderId: job.returnOrderId }
+              : {
+                  packingRecordId: job.packageId,
+                  direction: 'OUTBOUND' as const,
+                }),
             active: true,
           },
           orderBy: { createdAt: 'desc' },
@@ -359,7 +447,7 @@ export class DispatchRepository {
             version: { increment: 1 },
           },
         });
-        if (unknown)
+        if (unknown && !job.returnOrderId)
           await tx.fulfillmentOrder.update({
             where: { id: row.fulfillmentOrderId },
             data: { status: 'LABEL_VERIFYING', version: { increment: 1 } },
@@ -424,20 +512,22 @@ export class DispatchRepository {
           },
         });
         if (!candidate) {
-          await tx.fulfillmentOrder.update({
-            where: { id: row.fulfillmentOrderId },
-            data: {
-              status: 'PACKED_AWAITING_LABEL',
-              version: { increment: 1 },
-            },
-          });
+          if (!job.returnOrderId)
+            await tx.fulfillmentOrder.update({
+              where: { id: row.fulfillmentOrderId },
+              data: {
+                status: 'PACKED_AWAITING_LABEL',
+                version: { increment: 1 },
+              },
+            });
           await this.exception(tx, row, reason);
           return;
         }
-        await tx.fulfillmentOrder.update({
-          where: { id: row.fulfillmentOrderId },
-          data: { status: 'PACKED', version: { increment: 1 } },
-        });
+        if (!job.returnOrderId)
+          await tx.fulfillmentOrder.update({
+            where: { id: row.fulfillmentOrderId },
+            data: { status: 'PACKED', version: { increment: 1 } },
+          });
         await tx.shipment.create({
           data: {
             tenantId: row.tenantId,
@@ -450,7 +540,8 @@ export class DispatchRepository {
             credentialId: null,
             bookingRef: row.bookingRef,
             bookingState: 'INTENT',
-            direction: 'OUTBOUND',
+            direction: row.direction,
+            returnOrderId: row.returnOrderId,
             active: true,
             status: 'BOOKING_PENDING',
             chargeableWeightG: candidate.chargeableWeightG,
@@ -561,10 +652,11 @@ export class DispatchRepository {
             failureCode: null,
           },
         });
-        await tx.fulfillmentOrder.update({
-          where: { id: row.fulfillmentOrderId },
-          data: { status: 'LABEL_CREATED', version: { increment: 1 } },
-        });
+        if (!job.returnOrderId)
+          await tx.fulfillmentOrder.update({
+            where: { id: row.fulfillmentOrderId },
+            data: { status: 'LABEL_CREATED', version: { increment: 1 } },
+          });
         if (attemptId)
           await this.finishAttempt(tx, job, lease, attemptId, {
             outcome: 'SUCCESS',
@@ -594,9 +686,11 @@ export class DispatchRepository {
           data: {
             tenantId: row.tenantId,
             feeType: 'FREIGHT',
-            refType: 'PACKING_RECORD',
+            refType: job.returnOrderId ? 'RETURN_ORDER' : 'PACKING_RECORD',
             refId: job.packageId,
-            componentKey: 'outbound-freight',
+            componentKey: job.returnOrderId
+              ? 'return-freight'
+              : 'outbound-freight',
             eventAt: new Date(),
             tariffVersionRef: lease.snapshot.freightTariffId,
             freightTariffVersionId: lease.snapshot.freightTariffId,
@@ -633,7 +727,9 @@ export class DispatchRepository {
             where: {
               id: job.eventId,
               tenantId: job.tenantId,
-              type: 'package.packed',
+              type: job.returnOrderId
+                ? 'return.reverse_requested'
+                : 'package.packed',
               aggregateId: job.packageId,
             },
             data: { status: 'PUBLISHED', publishedAt: new Date() },
@@ -660,6 +756,7 @@ export class DispatchRepository {
           id: true,
           tenantId: true,
           packingRecordId: true,
+          returnOrderId: true,
           version: true,
         },
         orderBy: { nextAttemptAt: 'asc' },
@@ -672,12 +769,18 @@ export class DispatchRepository {
       tx.outboxEvent.findMany({
         where: {
           ownerScope: 'TENANT',
-          type: 'package.packed',
+          type: { in: ['package.packed', 'return.reverse_requested'] },
           status: 'PENDING',
           tenantId: { not: null },
           availableAt: { lte: new Date() },
         },
-        select: { id: true, tenantId: true, aggregateId: true, payload: true },
+        select: {
+          id: true,
+          tenantId: true,
+          aggregateId: true,
+          payload: true,
+          type: true,
+        },
         orderBy: { createdAt: 'asc' },
         take: limit,
       }),
@@ -692,7 +795,9 @@ export class DispatchRepository {
             id: eventId,
             tenantId: job.tenantId,
             aggregateId: job.packageId,
-            type: 'package.packed',
+            type: job.returnOrderId
+              ? 'return.reverse_requested'
+              : 'package.packed',
             ownerScope: 'TENANT',
           },
           data: { status: 'PUBLISHED', publishedAt: new Date() },
@@ -712,6 +817,36 @@ export class DispatchRepository {
     return this.db.withOrcaContext(
       { ...this.context(job), action: 'shipment.update' },
       async (tx) => {
+        if (job.returnOrderId) {
+          const source = await tx.returnOrder.findFirst({
+            where: { id: job.returnOrderId, tenantId: job.tenantId },
+          });
+          if (!source) throw dispatchFailure('AUTHORIZED_RETURN_REQUIRED');
+          const prior = await tx.operationalException.findFirst({
+            where: {
+              tenantId: job.tenantId,
+              returnOrderId: source.id,
+              reasonCode: reason,
+              status: 'OPEN',
+            },
+          });
+          if (!prior)
+            await tx.operationalException.create({
+              data: {
+                id: randomUUID(),
+                tenantId: job.tenantId,
+                warehouseId: source.originWarehouseId,
+                returnOrderId: source.id,
+                aggregateType: 'return',
+                aggregateId: source.id,
+                reasonCode: reason,
+                status: 'OPEN',
+                correlationId: source.id,
+                evidenceRefs: { returnOrderId: source.id },
+              },
+            });
+          return;
+        }
         const packing = await tx.packingRecord.findFirst({
           where: { id: job.packageId, tenantId: job.tenantId },
         });

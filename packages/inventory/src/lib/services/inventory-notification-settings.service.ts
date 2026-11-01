@@ -22,6 +22,21 @@ const DEFAULTS = {
 export class InventoryNotificationSettingsService {
   constructor(private readonly db: PrismaService) {}
 
+  async sellers(context: OrcaRlsContext) {
+    if (
+      context.actorScope !== 'PLATFORM' ||
+      context.action !== 'stock_notification.read' ||
+      !context.warehouseId
+    )
+      throw inventoryError('FORBIDDEN', 'Assigned Ops warehouse required.');
+    return this.db.withOrcaContext(
+      context,
+      (tx) =>
+        tx.$queryRaw<
+          { id: string; name: string }[]
+        >`SELECT * FROM public.orca_notification_sellers(${context.warehouseId}::uuid)`,
+    );
+  }
   async get(
     context: OrcaRlsContext,
     tenantId?: string,

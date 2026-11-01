@@ -1,9 +1,13 @@
+import { InventoryWorkflowController } from './inventory/inventory-workflow.controller';
+import { ReturnWorkflowController } from './inventory/return-workflow.controller';
+import { LotTraceController } from './inventory/lot-trace.controller';
 import { PlatformStaffController } from './iam/platform-staff.controller';
 import { PickingController } from './orders/picking.controller';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_INTERCEPTOR, APP_GUARD } from '@nestjs/core';
 import { ReportsController } from './platform/reports.controller';
+import { WebhookReportsController } from './platform/webhook-reports.controller';
 import { TechnicalTelemetryInterceptor } from './common/http/technical-telemetry.interceptor';
 import { LoggerModule } from 'nestjs-pino';
 
@@ -129,8 +133,12 @@ import { createLoggerParams } from './config/logger.config';
     PlatformModule,
   ],
   controllers: [
+    InventoryWorkflowController,
+    ReturnWorkflowController,
+    LotTraceController,
     PickingController,
     ReportsController,
+    WebhookReportsController,
     ReceiptPackagingAiController,
     InvoicesController,
     LedgerPayoutController,

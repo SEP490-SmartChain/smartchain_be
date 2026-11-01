@@ -1,10 +1,13 @@
 // Dedicated disposable PostgreSQL only; never read a project database URL or .env.
-import { execFileSync } from 'node:child_process';
-import { readFileSync, readdirSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { readFileSync, readdirSync, openSync, closeSync } from 'node:fs';
 import path from 'node:path';
+import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 
-let container;
+let container, redisContainer, simulator;
+let simulatorLog;
+const completion = process.argv.includes('--completion');
 const docker = (args, input) =>
   execFileSync('docker', args, {
     input,
@@ -71,7 +74,9 @@ try {
       text,
     );
   // Immutable migrations grant helpers to this principal before app login setup.
-  sql('CREATE ROLE app_user NOLOGIN NOSUPERUSER NOBYPASSRLS');
+  sql(
+    "CREATE ROLE app_user NOLOGIN NOSUPERUSER NOBYPASSRLS; CREATE ROLE orca_app LOGIN PASSWORD 'orca_app' NOSUPERUSER NOBYPASSRLS;",
+  );
   const migrations = 'packages/db/prisma/migrations';
   for (const migration of readdirSync(migrations).sort()) {
     if (!migration.match(/^\d/)) continue;
@@ -122,26 +127,110 @@ try {
         }
       : {}),
   };
+  if (completion) {
+    if (!process.argv.includes('--returns'))
+      throw new Error('--completion requires --returns');
+    redisContainer = docker([
+      'run',
+      '--detach',
+      '--memory=128m',
+      '--memory-swap=128m',
+      '--publish',
+      '127.0.0.1::6379',
+      'redis:7-alpine',
+      'redis-server',
+      '--save',
+      '',
+      '--appendonly',
+      'no',
+    ]);
+    const redisPort = docker(['port', redisContainer, '6379/tcp']).match(
+      /^127\.0\.0\.1:(\d+)$/,
+    )?.[1];
+    if (!redisPort) throw new Error('Disposable Redis must bind loopback.');
+    for (let n = 0; n < 30; n++) {
+      try {
+        if (docker(['exec', redisContainer, 'redis-cli', 'ping']) === 'PONG')
+          break;
+      } catch {
+        // Redis may still be starting; retry within this bounded readiness probe.
+      }
+      await delay(200);
+    }
+    env.P3_COMPLETION = '1';
+    env.REDIS_URL = `redis://127.0.0.1:${redisPort}`;
+    const portServer = createServer();
+    await new Promise((r) => portServer.listen(0, '127.0.0.1', r));
+    const address = portServer.address();
+    if (!address || typeof address === 'string')
+      throw new Error('No simulator port');
+    const mockPort = address.port;
+    await new Promise((r) => portServer.close(r));
+    execFileSync(
+      process.execPath,
+      ['node_modules/nx/dist/bin/nx.js', 'build', 'mock3pl'],
+      { env, stdio: 'inherit' },
+    );
+    simulatorLog = openSync(
+      '/private/tmp/orca-p3-completion-simulator.log',
+      'w',
+    );
+    simulator = spawn(process.execPath, ['dist/apps/mock3pl/main.cjs'], {
+      env: {
+        ...env,
+        PORT: String(mockPort),
+        MOCK_HOST: '127.0.0.1',
+        MOCK_REDIS_URL: env.REDIS_URL,
+        MOCK_CONTROL_TOKEN: 'p3-local-test-only',
+      },
+      stdio: ['ignore', simulatorLog, simulatorLog],
+    });
+    env.DISPATCH_ACCEPTANCE_MOCK3PL_URL = `http://127.0.0.1:${mockPort}/mock3pl`;
+    env.DISPATCH_ACCEPTANCE_MOCK3PL_TOKEN = 'p3-local-test-only';
+    let ready = false;
+    for (let n = 0; n < 60; n++) {
+      try {
+        const r = await fetch(
+          `${env.DISPATCH_ACCEPTANCE_MOCK3PL_URL}/v1/counters?scenarioId=p3-readiness`,
+          { headers: { 'x-mock-token': 'p3-local-test-only' } },
+        );
+        if (r.ok) {
+          ready = true;
+          break;
+        }
+      } catch {
+        // Startup connection failures are expected until the simulator is ready.
+      }
+      await delay(250);
+    }
+    if (!ready) throw new Error('Synthetic simulator did not start.');
+  }
   // Call the repository-local Nx CLI without cmd.exe argument composition.
   execFileSync(
     process.execPath,
     [
       'node_modules/nx/dist/bin/nx.js',
       'run',
-      process.argv.includes('--reports')
-        ? 'platform:reports-integration'
-        : process.argv.includes('--orders')
-          ? 'orders:test'
-          : 'billing:test',
-      process.argv.includes('--reports')
-        ? '--testPathPatterns=report-.*.integration'
-        : process.argv.includes('--orders')
-          ? '--testPathPatterns=prisma-order-intake.repository.integration'
-          : process.argv.includes('--payout')
-            ? '--testPathPatterns=ledger-payout.integration'
-            : process.argv.includes('--cycles')
-              ? '--testPathPatterns=billing-cycle.integration'
-              : '--testPathPatterns=service-billing.integration',
+      process.argv.includes('--returns') || process.argv.includes('--workflows')
+        ? 'inventory:integration'
+        : process.argv.includes('--reports')
+          ? 'platform:reports-integration'
+          : process.argv.includes('--orders')
+            ? 'orders:test'
+            : 'billing:test',
+      process.argv.includes('--returns')
+        ? '--testPathPatterns=return-recall.integration'
+        : process.argv.includes('--workflows')
+          ? '--testPathPatterns=inventory-workflow.integration'
+          : process.argv.includes('--reports')
+            ? '--testPathPatterns=report-.*.integration'
+            : process.argv.includes('--orders')
+              ? '--testPathPatterns=prisma-order-intake.repository.integration'
+              : process.argv.includes('--payout')
+                ? '--testPathPatterns=ledger-payout.integration'
+                : process.argv.includes('--cycles')
+                  ? '--testPathPatterns=billing-cycle.integration'
+                  : '--testPathPatterns=service-billing.integration',
       '--runInBand',
       '--skipNxCache',
       ...(process.env['BILLING_TEST_COVERAGE'] === '1'
@@ -155,10 +244,44 @@ try {
     ],
     { env, stdio: 'inherit', windowsHide: true },
   );
+  if (completion)
+    for (const target of ['dispatch', 'fanout'])
+      execFileSync(
+        process.execPath,
+        [
+          'node_modules/nx/dist/bin/nx.js',
+          'run',
+          `${target}:test`,
+          '--testPathPatterns=p3-completion.integration',
+          '--runInBand',
+          '--skipNxCache',
+        ],
+        { env, stdio: 'inherit' },
+      );
+  if (process.argv.includes('--returns'))
+    execFileSync(
+      process.execPath,
+      [
+        'node_modules/nx/dist/bin/nx.js',
+        'run',
+        'billing:test',
+        '--testPathPatterns=return-billing.integration',
+        '--runInBand',
+        '--skipNxCache',
+      ],
+      {
+        env: { ...env, RETURNS_BILLING_ACCEPTANCE: '1' },
+        stdio: 'inherit',
+        windowsHide: true,
+      },
+    );
 } catch (error) {
   if (error.stderr) console.error(String(error.stderr));
   else console.error(error.message);
   process.exitCode = 1;
 } finally {
+  simulator?.kill('SIGTERM');
+  if (simulatorLog !== undefined) closeSync(simulatorLog);
+  if (redisContainer) docker(['rm', '--force', redisContainer]);
   if (container) docker(['rm', '--force', container]);
 }

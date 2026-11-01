@@ -1,7 +1,9 @@
+import { RETURN_NOTICE_TOPICS } from '@orca/shared';
 /**
  * Report 3 topics plus SS-1233 shipment contracts (spec DEC-08 change request).
  */
 export const WEBHOOK_EVENT_TOPICS = [
+  ...RETURN_NOTICE_TOPICS,
   'asn.received',
   'order.ingested',
   'order.routed',

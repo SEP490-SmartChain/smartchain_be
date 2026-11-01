@@ -120,6 +120,9 @@ export function validateSmtpConfig(configService: ConfigService): SmtpConfig {
 
 @Injectable()
 export class SmtpEmailTransport {
+  onModuleDestroy(): void {
+    this.transporter.close();
+  }
   readonly config: SmtpConfig;
   private readonly transporter: nodemailer.Transporter;
 

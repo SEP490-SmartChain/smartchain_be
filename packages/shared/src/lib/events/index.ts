@@ -16,3 +16,5 @@ export * from './shipment-events';
 export * from './inventory-alert-events';
 export * from './outbound-events';
 export * from './asn-received-events';
+
+export * from './return-notice-events';

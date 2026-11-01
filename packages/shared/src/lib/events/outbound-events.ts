@@ -1,4 +1,9 @@
 import {
+  RETURN_NOTICE_TOPICS,
+  isReturnNoticeEventV1,
+  type ReturnNoticeEventV1,
+} from './return-notice-events';
+import {
   isInventoryAlertEventV1,
   INVENTORY_ALERT_TOPICS,
   type InventoryAlertEventV1,
@@ -16,13 +21,19 @@ import {
 
 export const OUTBOUND_EVENT_TOPICS = [
   ...SHIPMENT_EVENT_TOPICS,
+  ...RETURN_NOTICE_TOPICS,
   ...INVENTORY_ALERT_TOPICS,
   ASN_RECEIVED_TOPIC,
 ] as const;
 export function isOutboundEventV1(
   value: unknown,
-): value is ShipmentEventV1 | InventoryAlertEventV1 | AsnReceivedEventV1 {
+): value is
+  | ShipmentEventV1
+  | InventoryAlertEventV1
+  | AsnReceivedEventV1
+  | ReturnNoticeEventV1 {
   return (
+    isReturnNoticeEventV1(value) ||
     isShipmentEventV1(value) ||
     isInventoryAlertEventV1(value) ||
     isAsnReceivedEventV1(value)
