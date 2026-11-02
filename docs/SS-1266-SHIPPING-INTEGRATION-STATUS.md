@@ -1,4 +1,4 @@
-# SP6 P5 — implementation and verification, 18/10/2026
+# SS-1266 shipping integrations (tracking, SePay, cancel, settlement) — implementation and verification, 18/10/2026
 
 Branch: `feat/SS-1266-tracking-and-channel-payment-integrations` in BE and FE.
 This report describes local working-tree code, including the staged SS-1266 work that
@@ -68,7 +68,7 @@ outside the files changed here. The broad run was interrupted after those failur
 it is **not green** and remaining global tasks are not claimed complete. Separate checks
 above verify the changed scope. No unrelated order behavior/tests were changed to hide failures.
 
-## Remaining before calling SP6 complete
+## Remaining before calling SS-1266, SS-1273, SS-1277, SS-1315–SS-1318 complete
 
 | Task    | Remaining                                                                                                                                                                 |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -122,3 +122,10 @@ COD_CREDIT per parcel (UC-125), completed effects never re-posted in another bat
 Open owner decision: whether "verified remittance" (UC-125 precondition) is the Accountant completing
 and locking the batch (UC-141) or additionally requires matching bank evidence of the carrier's
 transfer.
+
+## Continuation 22/10/2026
+
+SS-1273 (WF-07 status to the sales channel), SS-1317 (UC-70 available stock) and the follow-up work
+(SS-1288 review/export/disputes, SS-1319 SLA, SS-1294 benchmark and failover drill) are recorded in
+[SS-1324 acceptance evidence](SS-1324-UAT-EVIDENCE.md). Still outside P5: putback of picked
+goods on full fulfillment cancellation (P4, UC-50) and live carrier staging evidence.

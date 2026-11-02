@@ -11,13 +11,17 @@ describe('Order outbox relay durability', () => {
     aggregateId: 'order-id',
   };
   const outboxEvent = { findMany: jest.fn(), updateMany: jest.fn() };
+  const $executeRaw = jest.fn().mockResolvedValue(0);
   const db = {
     withSystemJobContext: jest.fn(
       async (
         _job: string,
         _action: string,
-        callback: (tx: { outboxEvent: typeof outboxEvent }) => Promise<unknown>,
-      ) => callback({ outboxEvent }),
+        callback: (tx: {
+          outboxEvent: typeof outboxEvent;
+          $executeRaw: typeof $executeRaw;
+        }) => Promise<unknown>,
+      ) => callback({ outboxEvent, $executeRaw }),
     ),
   };
   const queue = { add: jest.fn() };

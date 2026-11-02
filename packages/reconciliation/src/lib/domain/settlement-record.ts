@@ -1,5 +1,5 @@
 import { compareCarrierSettlement } from './carrier-remittance';
-import type { SettlementRow } from './settlement-file';
+import type { ParsedSettlementLine, SettlementRow } from './settlement-file';
 
 /** Expectations frozen on the batch carrier's shipment (BR-39: same carrier only). */
 export interface ShipmentExpectation {
@@ -16,7 +16,8 @@ export type SettlementMatchStatus =
   | 'AUTO_MATCHED'
   | 'NOT_FOUND'
   | 'AMBIGUOUS'
-  | 'RETURN';
+  | 'RETURN'
+  | 'INVALID';
 
 /** Persisted record contract of `orca_recon_store_chunk`; money is integer VND strings. */
 export interface SettlementRecord {
@@ -36,7 +37,9 @@ export interface SettlementRecord {
   readonly withheldFreightVnd: string;
   readonly remittanceBasis: 'NET_OF_FREIGHT';
   readonly expectedChargeableWeightG: number;
-  readonly raw: SettlementRow;
+  readonly raw:
+    | SettlementRow
+    | { readonly line: string; readonly reason: string };
 }
 
 /**
@@ -141,4 +144,29 @@ function freightClass(
   // BR-39: differences below RECON_TOLERANCE are MATCHED (strict boundary, as in SS-1316).
   if (absolute < tolerance || absolute === 0n) return 'MATCHED';
   return difference > 0n ? 'OVERCHARGED' : 'UNDERCHARGED';
+}
+
+/** A malformed row is kept as INVALID evidence with its reason; it never carries money. */
+export function buildInvalidSettlementRecord(
+  line: Extract<ParsedSettlementLine, { ok: false }>,
+): SettlementRecord {
+  return {
+    rowNumber: line.rowNumber,
+    trackingNumber: line.waybill,
+    shipmentId: '',
+    tenantId: '',
+    matchStatus: 'INVALID',
+    discrepancies: [`INVALID_ROW:${line.reason}`],
+    expectedFeeVnd: '0',
+    actualFeeVnd: '0',
+    feeDifferenceVnd: '0',
+    expectedCodVnd: '0',
+    collectedCodVnd: '',
+    remittedCodVnd: '',
+    codDifferenceVnd: '',
+    withheldFreightVnd: '',
+    remittanceBasis: 'NET_OF_FREIGHT',
+    expectedChargeableWeightG: 0,
+    raw: { line: line.raw, reason: line.reason },
+  };
 }

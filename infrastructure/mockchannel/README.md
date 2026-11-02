@@ -33,3 +33,16 @@ The storefront offers COD, prepaid goods and partial payment; buyer shipping is 
 ## Payment snapshot
 
 Form tách giảm giá và tiền hàng khách đã trả, cùng tổng phí ship và phí ship đã trả. Trả đủ tiền hàng bám theo tổng sau giảm; phần còn thu được tính tự động. Gửi đủ object `paymentBreakdown`; không hạ đơn giá để biểu diễn đặt cọc. Xem [bàn giao nghiệp vụ](../../docs/SPRINT4_PAYMENT_BREAKDOWN_REVIEW.md).
+
+## Channel sync receiver (SS-1273 / SS-1317)
+
+`POST /channel/shipment-events` and `POST /channel/stock-events` receive the projections applied by
+n8n WF-07/WF-08. Both require `X-Mockchannel-Token` (same value as `MOCKCHANNEL_WEBHOOK_TOKEN`,
+compared in constant time). Updates are deduplicated by `eventId`; a shipment keeps the newest
+`eventTime` and a SKU keeps the highest `version`, so a late or replayed event answers
+`{applied:false, reason:'STALE'|'DUPLICATE'}` with 200. `GET /channel/state` feeds the
+"Đồng bộ từ ORCA" panel. State is in memory for the demo.
+
+A local n8n container reaches the host as `host.docker.internal`; set
+`MOCKCHANNEL_LISTEN_HOST=0.0.0.0` only for that demo. Order entry routes still accept only
+`localhost`/`127.0.0.1` hosts.

@@ -1,9 +1,20 @@
 // Dedicated disposable PostgreSQL only; never read a project database URL or .env.
 import { execFileSync } from 'node:child_process';
-import { readFileSync, readdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
+if (process.argv.includes('--preview') && !process.argv.includes('--rehearsal'))
+  throw new Error('--preview requires --rehearsal and its disposable database');
+const rehearsal = process.argv.includes('--rehearsal');
+const startedAt = new Date().toISOString();
+if (rehearsal) {
+  mkdirSync('.nx/ss1041-rehearsal', { recursive: true });
+  writeFileSync(
+    '.nx/ss1041-rehearsal/run-status.json',
+    JSON.stringify({ task: 'SS-1041', status: 'RUNNING', startedAt }),
+  );
+}
 let container;
 const docker = (args, input) =>
   execFileSync('docker', args, {
@@ -108,6 +119,12 @@ try {
   const env = {
     ...process.env,
     ORCA_DISPOSABLE_DB: '1',
+    ...(process.argv.includes('--rehearsal')
+      ? {
+          SS1041_CAPTURE_ARTIFACTS: '1',
+          SS1041_PREVIEW: process.argv.includes('--preview') ? '1' : '0',
+        }
+      : {}),
     NX_DAEMON: 'false',
     NX_ISOLATE_PLUGINS: 'false',
     NODE_OPTIONS: '--max-old-space-size=2048',
@@ -128,20 +145,26 @@ try {
     [
       'node_modules/nx/dist/bin/nx.js',
       'run',
-      process.argv.includes('--reports')
-        ? 'platform:reports-integration'
-        : process.argv.includes('--orders')
-          ? 'orders:test'
-          : 'billing:test',
-      process.argv.includes('--reports')
-        ? '--testPathPatterns=report-.*.integration'
-        : process.argv.includes('--orders')
-          ? '--testPathPatterns=prisma-order-intake.repository.integration'
-          : process.argv.includes('--payout')
-            ? '--testPathPatterns=ledger-payout.integration'
-            : process.argv.includes('--cycles')
-              ? '--testPathPatterns=billing-cycle.integration'
-              : '--testPathPatterns=service-billing.integration',
+      rehearsal || process.argv.includes('--notifications')
+        ? 'api:test'
+        : process.argv.includes('--reports')
+          ? 'platform:reports-integration'
+          : process.argv.includes('--orders')
+            ? 'orders:test'
+            : 'billing:test',
+      rehearsal
+        ? '--testPathPatterns=finance-rehearsal.integration'
+        : process.argv.includes('--notifications')
+          ? '--testPathPatterns=seller-notifications.integration'
+          : process.argv.includes('--reports')
+            ? '--testPathPatterns=report-.*.integration'
+            : process.argv.includes('--orders')
+              ? '--testPathPatterns=prisma-order-intake.repository.integration'
+              : process.argv.includes('--payout')
+                ? '--testPathPatterns=ledger-payout.integration'
+                : process.argv.includes('--cycles')
+                  ? '--testPathPatterns=billing-cycle.integration'
+                  : '--testPathPatterns=service-billing.integration',
       '--runInBand',
       '--skipNxCache',
       ...(process.env['BILLING_TEST_COVERAGE'] === '1'
@@ -161,4 +184,20 @@ try {
   process.exitCode = 1;
 } finally {
   if (container) docker(['rm', '--force', container]);
+  if (rehearsal)
+    writeFileSync(
+      '.nx/ss1041-rehearsal/run-status.json',
+      JSON.stringify(
+        {
+          task: 'SS-1041',
+          status: process.exitCode ? 'FAIL' : 'PASS',
+          startedAt,
+          completedAt: new Date().toISOString(),
+          synthetic: true,
+          preview: process.argv.includes('--preview'),
+        },
+        null,
+        2,
+      ),
+    );
 }

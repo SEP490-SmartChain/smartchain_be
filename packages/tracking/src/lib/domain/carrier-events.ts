@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 import type { StandardShipmentStatus } from './shipment-status';
 
-export type TrackingCarrierCode = 'GHN' | 'GHTK';
+export type TrackingCarrierCode = 'GHN' | 'GHTK' | 'VIETTEL_POST';
 
 export interface NormalizedCarrierEvent {
   readonly carrierCode: TrackingCarrierCode;
@@ -152,6 +152,87 @@ export function normalizeGhtkEvent(payload: unknown): NormalizedCarrierEvent {
   };
 }
 
+/** Viettel Post Partner webhook payload (DATA.ORDER_NUMBER/REFERENCE/STATUS/STATUSDATE). */
+export function normalizeViettelPostEvent(
+  payload: unknown,
+): NormalizedCarrierEvent {
+  const body = obj(payload);
+  const data = obj(body['DATA']);
+  const statusValue = data['ORDER_STATUS'];
+  const statusCode =
+    typeof statusValue === 'number'
+      ? statusValue
+      : typeof statusValue === 'string' && /^\d{1,4}$/.test(statusValue)
+        ? Number(statusValue)
+        : Number.NaN;
+  if (!Number.isInteger(statusCode))
+    throw new CarrierEventInvalidError('Invalid ORDER_STATUS.');
+  const rawCode = String(statusCode);
+  const mapping: Mapping =
+    statusCode === 101 || statusCode === 107 || statusCode === 201
+      ? status('CANCELLED')
+      : statusCode === 501
+        ? status('DELIVERED')
+        : statusCode === 503 || statusCode === 504
+          ? status('RETURNED')
+          : { kind: 'UNMAPPED' };
+  return {
+    carrierCode: 'VIETTEL_POST',
+    trackingNumber: text(data['ORDER_NUMBER'], 'ORDER_NUMBER'),
+    clientReference: optionalText(data['ORDER_REFERENCE'], 100),
+    rawCode,
+    eventTime: parseCarrierTime(data['ORDER_STATUSDATE'], 'ORDER_STATUSDATE'),
+    reason: optionalText(data['ORDER_STATUSNAME']),
+    mapping,
+  };
+}
+
+/** Mock 3PL simulator callback v1 (apps/mock3pl); already uses ORCA standard status names. */
+const MOCK_STATUS: Readonly<Record<string, Mapping>> = {
+  IN_TRANSIT: status('IN_TRANSIT'),
+  DELIVERED: status('DELIVERED'),
+  DELIVERY_FAILED: status('DELIVERY_FAILED'),
+  RETURNING: status('RETURNING'),
+  RETURNED: status('RETURNED'),
+  CANCELLED: status('CANCELLED'),
+};
+const MOCK_FIELDS = [
+  'version',
+  'eventId',
+  'carrierCode',
+  'packageRef',
+  'waybill',
+  'status',
+  'occurredAt',
+];
+
+export function normalizeMockEvent(payload: unknown): NormalizedCarrierEvent {
+  const body = obj(payload);
+  const keys = Object.keys(body);
+  if (
+    body['version'] !== 1 ||
+    keys.length !== MOCK_FIELDS.length ||
+    !keys.every((key) => MOCK_FIELDS.includes(key))
+  )
+    throw new CarrierEventInvalidError('Unsupported simulator callback.');
+  const carrier = body['carrierCode'];
+  if (carrier !== 'GHN' && carrier !== 'GHTK' && carrier !== 'VIETTEL_POST')
+    throw new CarrierEventInvalidError('Invalid carrierCode.');
+  const rawCode = text(body['status'], 'status', 50);
+  const occurredAt = text(body['occurredAt'], 'occurredAt', 40);
+  if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(occurredAt))
+    throw new CarrierEventInvalidError('Invalid occurredAt.');
+  return {
+    carrierCode: carrier,
+    trackingNumber: text(body['waybill'], 'waybill'),
+    clientReference: optionalText(body['packageRef'], 100),
+    rawCode,
+    eventTime: parseCarrierTime(occurredAt, 'occurredAt'),
+    reason: null,
+    mapping: MOCK_STATUS[rawCode] ?? { kind: 'UNMAPPED' },
+  };
+}
+
 export function normalizeCarrierEvent(
   carrierCode: string,
   payload: unknown,
@@ -161,6 +242,8 @@ export function normalizeCarrierEvent(
       return normalizeGhnEvent(payload);
     case 'GHTK':
       return normalizeGhtkEvent(payload);
+    case 'VIETTEL_POST':
+      return normalizeViettelPostEvent(payload);
     default:
       throw new CarrierEventInvalidError('Unsupported carrier.');
   }

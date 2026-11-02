@@ -4,6 +4,7 @@ import { ConfigModule } from '@nestjs/config';
 import { DbModule } from '@orca/db';
 
 import { CarrierWebhookService } from './services/carrier-webhook.service';
+import { SlaMonitorService } from './services/sla-monitor.service';
 import { TrackingService } from './services/tracking.service';
 
 /**
@@ -15,7 +16,7 @@ import { TrackingService } from './services/tracking.service';
 @Module({
   imports: [ConfigModule, DbModule],
   controllers: [],
-  providers: [TrackingService, CarrierWebhookService],
-  exports: [TrackingService, CarrierWebhookService],
+  providers: [TrackingService, CarrierWebhookService, SlaMonitorService],
+  exports: [TrackingService, CarrierWebhookService, SlaMonitorService],
 })
 export class TrackingModule {}

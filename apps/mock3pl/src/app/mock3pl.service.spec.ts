@@ -32,8 +32,31 @@ describe('Mock3plService', () => {
     }));
   });
   afterEach(() => {
+    service.onModuleDestroy();
+    jest.restoreAllMocks();
     jest.useRealTimers();
     jest.clearAllMocks();
+  });
+  it('keeps manual QA labels pending and cancellable without queued delivery events', async () => {
+    jest.replaceProperty(process, 'env', {
+      ...process.env,
+      MOCK_AUTO_TRACKING: 'false',
+    });
+    jest.useFakeTimers();
+    service.onModuleInit();
+    const created = await service.create('GHN', input);
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(store.claim).not.toHaveBeenCalled();
+    expect(store.create.mock.calls[0]?.[1]).toEqual([]);
+    const record = store.create.mock.calls[0]?.[0];
+    if (!record) throw new Error('Expected committed manual label');
+    expect(record.status).toBe('CREATED');
+    store.cancel.mockResolvedValue({ ...record, status: 'CANCELLED' });
+    expect(await service.cancel('GHN', input)).toMatchObject({
+      waybill: created.waybill,
+      packageRef: input.packageRef,
+      status: 'CANCELLED',
+    });
   });
   it.each(['GHN', 'GHTK', 'VIETTEL_POST'])(
     'creates a stable label and tracking events for %s',
@@ -93,6 +116,7 @@ describe('Mock3plService', () => {
       'MOCK_REFERENCE_PAYLOAD_MISMATCH',
     );
   });
+  // A real parcel fails delivery before it is returned; ORCA tracking rejects IN_TRANSIT → RETURNING.
   it('schedules the return branch deterministically', async () => {
     store.profile.mockResolvedValue(
       JSON.stringify({ ...new MockProfileDto(), returnRate: 1 }),
@@ -100,6 +124,7 @@ describe('Mock3plService', () => {
     await service.create('GHTK', input);
     expect(store.create.mock.calls[0]?.[1].map((e) => e.status)).toEqual([
       'IN_TRANSIT',
+      'DELIVERY_FAILED',
       'RETURNING',
       'RETURNED',
     ]);

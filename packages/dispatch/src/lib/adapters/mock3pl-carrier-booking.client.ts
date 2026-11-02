@@ -173,10 +173,12 @@ export class Mock3plCarrierBookingClient extends CarrierBookingClient {
   override async cancel(
     account: CarrierBookingAccount,
     trackingNumber: string,
-    reference: string,
+    reference?: string,
   ): Promise<void> {
     const s = this.settings(account);
-    this.waybill(trackingNumber, reference);
+    this.waybill(trackingNumber, reference ?? '');
+    if (!reference || !/^[a-zA-Z0-9_-]{1,64}$/.test(reference))
+      throw bookingError('CANCELLATION_REFERENCE_REQUIRED', 'VALIDATION');
     const response = await this.http.request({
       method: 'POST',
       url: `${s.base}/carriers/${account.carrier}/cancel`,
@@ -251,7 +253,7 @@ export class RoutingCarrierBookingClient extends CarrierBookingClient {
   override async cancel(
     a: CarrierBookingAccount,
     tracking: string,
-    reference: string,
+    reference?: string,
   ) {
     return this.pick(a).cancel(a, tracking, reference);
   }

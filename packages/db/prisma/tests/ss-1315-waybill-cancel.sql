@@ -1,4 +1,4 @@
--- Synthetic fixtures only; run after sprint6-sepay.sql in the disposable SQL runner.
+-- Synthetic fixtures only; run after ss-1318-sepay-webhook.sql in the disposable SQL runner.
 BEGIN;
 UPDATE fulfillment_orders SET status='PACKED' WHERE id='00001050-0000-0000-0000-000000000002';
 INSERT INTO packing_records(id,tenant_id,fulfillment_order_id,content_verified_at,actual_weight_g,actual_length_cm,actual_width_cm,actual_height_cm,packed_by_platform_user_id,packed_at,warehouse_id,updated_at)
@@ -16,33 +16,33 @@ GRANT EXECUTE ON FUNCTION orca_request_waybill_cancel(uuid) TO app_user;
 SET SESSION AUTHORIZATION app_user;
 SELECT set_config('app.actor_scope','PLATFORM',true),set_config('app.platform_user','00000300-0000-0000-0000-000000000002',true),
  set_config('app.seller_user','',true),set_config('app.current_tenant','',true),set_config('app.orca_action','shipment.update',true);
-SELECT orca_test_error($q$SELECT orca_request_waybill_cancel('00006310-0000-4000-8000-000000000001')$q$,'23514','S6 a handed-over parcel cannot be cancelled');
+SELECT orca_test_error($q$SELECT orca_request_waybill_cancel('00006310-0000-4000-8000-000000000001')$q$,'23514','SS-1315 a handed-over parcel cannot be cancelled');
 RESET SESSION AUTHORIZATION;
 UPDATE shipments SET status='LABEL_CREATED' WHERE id='00006310-0000-4000-8000-000000000001';
 SET SESSION AUTHORIZATION app_user;
 SELECT set_config('app.actor_scope','PLATFORM',true),set_config('app.platform_user','00000300-0000-0000-0000-000000000003',true),
  set_config('app.seller_user','',true),set_config('app.current_tenant','',true),set_config('app.orca_action','shipment.update',true);
-SELECT orca_test_error($q$SELECT orca_request_waybill_cancel('00006310-0000-4000-8000-000000000001')$q$,'42501','S6 a warehouse manager cannot request waybill cancellation');
+SELECT orca_test_error($q$SELECT orca_request_waybill_cancel('00006310-0000-4000-8000-000000000001')$q$,'42501','SS-1315 a warehouse manager cannot request waybill cancellation');
 SELECT set_config('app.platform_user','00000300-0000-0000-0000-000000000002',true),set_config('app.orca_action','shipment.read',true);
-SELECT orca_test_error($q$SELECT orca_request_waybill_cancel('00006310-0000-4000-8000-000000000001')$q$,'42501','S6 cancellation requires the shipment.update action');
+SELECT orca_test_error($q$SELECT orca_request_waybill_cancel('00006310-0000-4000-8000-000000000001')$q$,'42501','SS-1315 cancellation requires the shipment.update action');
 SELECT set_config('app.orca_action','shipment.update',true);
-SELECT orca_test_assert(orca_request_waybill_cancel('00006310-0000-4000-8000-000000000001')='REQUESTED','S6 assigned Ops Dispatcher requests cancellation before handover');
-SELECT orca_test_assert(orca_request_waybill_cancel('00006310-0000-4000-8000-000000000001')='ALREADY_REQUESTED','S6 a repeated cancellation request is idempotent');
-SELECT orca_test_error($q$SELECT orca_request_waybill_cancel(gen_random_uuid())$q$,'P0002','S6 an unknown shipment is reported as not found');
+SELECT orca_test_assert(orca_request_waybill_cancel('00006310-0000-4000-8000-000000000001')='REQUESTED','SS-1315 assigned Ops Dispatcher requests cancellation before handover');
+SELECT orca_test_assert(orca_request_waybill_cancel('00006310-0000-4000-8000-000000000001')='ALREADY_REQUESTED','SS-1315 a repeated cancellation request is idempotent');
+SELECT orca_test_error($q$SELECT orca_request_waybill_cancel(gen_random_uuid())$q$,'P0002','SS-1315 an unknown shipment is reported as not found');
 RESET SESSION AUTHORIZATION;
-SELECT orca_test_assert((SELECT booking_state::text='CANCEL_REQUESTED' AND active FROM shipments WHERE id='00006310-0000-4000-8000-000000000001'),'S6 the request only records intent; the booking stays active');
+SELECT orca_test_assert((SELECT booking_state::text='CANCEL_REQUESTED' AND active FROM shipments WHERE id='00006310-0000-4000-8000-000000000001'),'SS-1315 the request only records intent; the booking stays active');
 UPDATE shipments SET booking_state='CANCEL_UNKNOWN',next_attempt_at=now()+interval '1 hour' WHERE id='00006310-0000-4000-8000-000000000001';
 SET SESSION AUTHORIZATION app_user;
 SELECT set_config('app.actor_scope','PLATFORM',true),set_config('app.platform_user','00000300-0000-0000-0000-000000000001',true),
  set_config('app.seller_user','',true),set_config('app.current_tenant','',true),set_config('app.orca_action','shipment.update',true);
-SELECT orca_test_assert(orca_request_waybill_cancel('00006310-0000-4000-8000-000000000001')='RETRY_SCHEDULED','S6 Admin can re-check an uncertain cancellation');
+SELECT orca_test_assert(orca_request_waybill_cancel('00006310-0000-4000-8000-000000000001')='RETRY_SCHEDULED','SS-1315 Admin can re-check an uncertain cancellation');
 RESET SESSION AUTHORIZATION;
-SELECT orca_test_assert((SELECT next_attempt_at<=now() FROM shipments WHERE id='00006310-0000-4000-8000-000000000001'),'S6 re-check schedules the worker immediately');
+SELECT orca_test_assert((SELECT next_attempt_at<=now() FROM shipments WHERE id='00006310-0000-4000-8000-000000000001'),'SS-1315 re-check schedules the worker immediately');
 SET SESSION AUTHORIZATION orca_worker_app;
 SELECT set_config('app.actor_scope','SYSTEM',true),set_config('app.system_job','dispatch_booking',true),set_config('app.job_id','00006300-0000-4000-8000-000000000001',true),
  set_config('app.orca_action','shipment.update',true),set_config('app.current_tenant','00000100-0000-0000-0000-000000000001',true),
  set_config('app.seller_user','',true),set_config('app.platform_user','',true);
-SELECT orca_test_error($q$SELECT orca_dispatch_void_freight('00006310-0000-4000-8000-000000000001')$q$,'42501','S6 freight is not voided before the waybill is CANCELLED');
+SELECT orca_test_error($q$SELECT orca_dispatch_void_freight('00006310-0000-4000-8000-000000000001')$q$,'42501','SS-1315 freight is not voided before the waybill is CANCELLED');
 RESET SESSION AUTHORIZATION;
 
 UPDATE shipments SET booking_state='CANCELLED',status='CANCELLED',active=false,cancelled_at=now() WHERE id='00006310-0000-4000-8000-000000000001';
@@ -51,13 +51,13 @@ SET SESSION AUTHORIZATION orca_worker_app;
 SELECT set_config('app.actor_scope','SYSTEM',true),set_config('app.system_job','dispatch_booking',true),set_config('app.job_id','00006300-0000-4000-8000-000000000001',true),
  set_config('app.orca_action','shipment.update',true),set_config('app.current_tenant','00000100-0000-0000-0000-000000000001',true),
  set_config('app.seller_user','',true),set_config('app.platform_user','',true);
-SELECT orca_test_assert(orca_dispatch_void_freight('00006310-0000-4000-8000-000000000001')='VOIDED','S6 cancelled waybill voids its freight fee');
-SELECT orca_test_assert(orca_dispatch_void_freight('00006310-0000-4000-8000-000000000001')='ALREADY_VOIDED','S6 repeating the cancellation voids the fee only once');
+SELECT orca_test_assert(orca_dispatch_void_freight('00006310-0000-4000-8000-000000000001')='VOIDED','SS-1315 cancelled waybill voids its freight fee');
+SELECT orca_test_assert(orca_dispatch_void_freight('00006310-0000-4000-8000-000000000001')='ALREADY_VOIDED','SS-1315 repeating the cancellation voids the fee only once');
 SELECT set_config('app.job_id','somebody-else',true);
-SELECT orca_test_error($q$SELECT orca_dispatch_void_freight('00006310-0000-4000-8000-000000000001')$q$,'42501','S6 freight void rejects another job context');
-SELECT orca_test_error($q$INSERT INTO freight_fee_reversals(id,tenant_id,billable_event_id,shipment_id,amount_vnd,reason) VALUES(gen_random_uuid(),'00000100-0000-0000-0000-000000000001','00006320-0000-4000-8000-000000000001','00006310-0000-4000-8000-000000000001',1,'x')$q$,'42501','S6 the worker cannot write reversals directly');
+SELECT orca_test_error($q$SELECT orca_dispatch_void_freight('00006310-0000-4000-8000-000000000001')$q$,'42501','SS-1315 freight void rejects another job context');
+SELECT orca_test_error($q$INSERT INTO freight_fee_reversals(id,tenant_id,billable_event_id,shipment_id,amount_vnd,reason) VALUES(gen_random_uuid(),'00000100-0000-0000-0000-000000000001','00006320-0000-4000-8000-000000000001','00006310-0000-4000-8000-000000000001',1,'x')$q$,'42501','SS-1315 the worker cannot write reversals directly');
 RESET SESSION AUTHORIZATION;
-SELECT orca_test_assert((SELECT count(*)=1 AND bool_and(amount_vnd=30000 AND reason='WAYBILL_CANCELLED') FROM freight_fee_reversals WHERE shipment_id='00006310-0000-4000-8000-000000000001'),'S6 exactly one reversal of the full frozen freight amount');
-SELECT orca_test_assert((SELECT amount_vnd=30000 FROM billable_events WHERE id='00006320-0000-4000-8000-000000000001'),'S6 the original billable event is untouched');
-SELECT orca_test_error($q$UPDATE freight_fee_reversals SET amount_vnd=0$q$,'23514','S6 reversals are append-only');
+SELECT orca_test_assert((SELECT count(*)=1 AND bool_and(amount_vnd=30000 AND reason='WAYBILL_CANCELLED') FROM freight_fee_reversals WHERE shipment_id='00006310-0000-4000-8000-000000000001'),'SS-1315 exactly one reversal of the full frozen freight amount');
+SELECT orca_test_assert((SELECT amount_vnd=30000 FROM billable_events WHERE id='00006320-0000-4000-8000-000000000001'),'SS-1315 the original billable event is untouched');
+SELECT orca_test_error($q$UPDATE freight_fee_reversals SET amount_vnd=0$q$,'23514','SS-1315 reversals are append-only');
 ROLLBACK;

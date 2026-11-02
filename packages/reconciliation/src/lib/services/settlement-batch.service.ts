@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
+
 import { Injectable } from '@nestjs/common';
 
 import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
-import { ApplicationError } from '@orca/shared';
+import { ApplicationError, SettlementFileStorage } from '@orca/shared';
 
-import { parseSettlementCsv } from '../domain/settlement-file';
+import { inspectSettlementFile } from '../domain/settlement-file';
 
 export interface SettlementBatchView {
   readonly id: string;
@@ -102,7 +104,10 @@ function mapDatabaseError(error: unknown): never {
  */
 @Injectable()
 export class SettlementBatchService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly files: SettlementFileStorage,
+  ) {}
 
   async upload(
     context: OrcaDatabaseContext,
@@ -110,23 +115,49 @@ export class SettlementBatchService {
     fileName: string,
     bytes: Uint8Array,
   ): Promise<{ batchId: string; duplicate: boolean; totalRows: number }> {
-    const rows = parseSettlementCsv(bytes);
+    const summary = inspectSettlementFile(bytes);
+    const checksum = createHash('sha256').update(bytes).digest('hex');
+    const createContext = {
+      ...context,
+      action: 'reconciliation.create' as const,
+    };
     try {
-      const result = await this.prisma.withOrcaActor(
-        { ...context, action: 'reconciliation.create' },
+      const rows = await this.prisma.withOrcaActor(
+        createContext,
         (tx) =>
           tx.$queryRaw<
-            { result: { batchId: string; duplicate: boolean } }[]
-          >`SELECT orca_recon_create_batch(${carrierCode}, ${fileName}, ${Buffer.from(bytes)}, ${rows.length}::integer) AS result`,
+            {
+              result: {
+                batchId: string;
+                duplicate: boolean;
+                fileReady: boolean;
+                fileKey: string;
+              };
+            }[]
+          >`SELECT orca_recon_create_batch(${carrierCode}, ${fileName}, ${checksum}, ${summary.totalRows}::integer, ${summary.dataStartByte}::bigint, ${summary.fileBytes}::bigint) AS result`,
       );
-      const created = result[0]?.result;
+      const created = rows[0]?.result;
       if (!created)
         throw failure(
           'DEPENDENCY_UNAVAILABLE',
           'UPLOAD_FAILED',
           'The settlement file could not be stored.',
         );
-      return { ...created, totalRows: rows.length };
+      // The batch becomes claimable only after its object exists; a retried upload of the same
+      // bytes finishes an earlier interrupted store instead of creating a second batch.
+      if (!created.fileReady) {
+        await this.files.put(created.fileKey, bytes);
+        await this.prisma.withOrcaActor(
+          createContext,
+          (tx) =>
+            tx.$queryRaw`SELECT orca_recon_mark_file_ready(${created.batchId}::uuid)`,
+        );
+      }
+      return {
+        batchId: created.batchId,
+        duplicate: created.duplicate,
+        totalRows: summary.totalRows,
+      };
     } catch (error) {
       if (error instanceof ApplicationError) throw error;
       return mapDatabaseError(error);

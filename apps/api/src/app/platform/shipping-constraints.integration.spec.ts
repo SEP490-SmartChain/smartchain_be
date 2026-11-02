@@ -192,30 +192,9 @@ integration('Shipping constraints / PACKED fixture', () => {
   });
   afterAll(async () => {
     if (!owner) return;
-    if (fixture) {
-      await owner.outboxEvent.deleteMany({
-        where: { tenantId: fixture.tenantId },
-      });
-      await owner.shipment.deleteMany({
-        where: { tenantId: fixture.tenantId },
-      });
-      await seedPackedFixture(input, true);
-    }
-    await owner.carrierAccount.deleteMany({
-      where: { warehouseId: { in: [warehouseId, otherWarehouseId] } },
-    });
-    if (serviceId)
-      await owner.carrierService.deleteMany({ where: { id: serviceId } });
-    await owner.platformUserWarehouse.deleteMany({
-      where: { platformUserId: actorId },
-    });
-    await owner.platformUserRole.deleteMany({
-      where: { platformUserId: actorId },
-    });
-    await owner.platformUser.deleteMany({ where: { id: actorId } });
-    await owner.warehouse.deleteMany({
-      where: { id: { in: [warehouseId, otherWarehouseId] } },
-    });
+    // Finalized packing and its referenced actor/warehouse are immutable audit data.
+    // Keep namespaced fixtures until the dedicated test database is disposed of.
+    // Teardown must not disable triggers or delete that evidence to reset a suite.
     await Promise.all([owner.$disconnect(), app.$disconnect()]);
   });
   function children() {
@@ -413,5 +392,27 @@ integration('Shipping constraints / PACKED fixture', () => {
         databaseUrl: 'postgresql://x:x@db.example.com/orca',
       }),
     ).toThrow('UNSAFE_TARGET');
+  });
+  it('SH-14: cleanup refuses finalized packing and preserves its evidence and references', async () => {
+    const before = await owner.packingRecord.findMany({
+      where: { tenantId: fixture.tenantId },
+      orderBy: { id: 'asc' },
+    });
+    expect(before).toHaveLength(4);
+    await expect(
+      owner.packingRecord.deleteMany({
+        where: { tenantId: fixture.tenantId },
+      }),
+    ).rejects.toThrow('Packed physical evidence is immutable');
+    await expect(seedPackedFixture(input, true)).rejects.toThrow(
+      'PACKED_FIXTURE.PACKING_EVIDENCE_EXISTS',
+    );
+    expect(
+      await owner.packingRecord.findMany({
+        where: { tenantId: fixture.tenantId },
+        orderBy: { id: 'asc' },
+      }),
+    ).toEqual(before);
+    expect(await seedPackedFixture(input)).toEqual(fixture);
   });
 });

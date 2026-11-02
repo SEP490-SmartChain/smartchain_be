@@ -49,3 +49,32 @@ export class CarrierWebhookController {
     });
   }
 }
+
+/**
+ * Mock 3PL simulator callbacks (dev/demo only; disabled in PRODUCTION). Separate path so the
+ * simulator never shares a real carrier's credentials or payload contract.
+ */
+@ApiTags('tracking')
+@Controller('v1/webhooks/mock3pl')
+export class SimulatorWebhookController {
+  constructor(private readonly callbacks: CarrierWebhookService) {}
+
+  @Post()
+  @HttpCode(200)
+  @PublicRoute()
+  @ApiOkEnvelope(CarrierCallbackAdmissionDto)
+  @ApiOperation({
+    summary:
+      'Authenticate a Mock 3PL callback (x-mock-timestamp + x-mock-signature) and record it like a carrier event',
+  })
+  receive(@Req() request: RawBodyRequest<Request>) {
+    return this.callbacks.receiveSimulator(
+      {
+        timestamp: first(request.headers['x-mock-timestamp']),
+        signature: first(request.headers['x-mock-signature']),
+        rawBody: request.rawBody,
+      },
+      new Date(),
+    );
+  }
+}

@@ -1,11 +1,13 @@
 import 'reflect-metadata';
 
 import {
-  parseSettlementCsv,
+  inspectSettlementFile,
+  readSettlementChunk,
   SETTLEMENT_CSV_V1_HEADER,
   type SettlementRow,
 } from './settlement-file';
 import {
+  buildInvalidSettlementRecord,
   buildSettlementRecord,
   type ShipmentExpectation,
 } from './settlement-record';
@@ -34,28 +36,29 @@ const expectation = (
   ...overrides,
 });
 
-describe('parseSettlementCsv', () => {
-  it('returns 1-based data rows for a valid v1 file with CRLF and trailing newline', () => {
-    const rows = parseSettlementCsv(
-      csv(
-        '1,demo,GHN-a,DELIVERED,230000,19000,0,211000',
-        '1,demo,GHN-b,RETURNED,0,19000,15000,-34000',
-        '',
-      ),
+describe('inspectSettlementFile', () => {
+  it('returns the data offset, non-blank row count and size without parsing rows', () => {
+    const bytes = csv(
+      '1,demo,GHN-a,DELIVERED,230000,19000,0,211000',
+      '',
+      'garbage row is counted and validated later',
+      '',
     );
 
-    expect(rows).toEqual([
-      expect.objectContaining({
-        rowNumber: 1,
-        waybill: 'GHN-a',
-        netVnd: '211000',
-      }),
-      expect.objectContaining({
-        rowNumber: 2,
-        status: 'RETURNED',
-        netVnd: '-34000',
-      }),
+    expect(inspectSettlementFile(bytes)).toEqual({
+      dataStartByte: SETTLEMENT_CSV_V1_HEADER.length + 2,
+      totalRows: 2,
+      fileBytes: bytes.length,
+    });
+  });
+
+  it('accepts a UTF-8 byte order mark before the header', () => {
+    const bytes = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      csv('1,demo,GHN-a,DELIVERED,1,0,0,1'),
     ]);
+
+    expect(inspectSettlementFile(bytes).totalRows).toBe(1);
   });
 
   it.each([
@@ -64,50 +67,120 @@ describe('parseSettlementCsv', () => {
       Buffer.from('waybill,amount\r\nX,1'),
       'UNSUPPORTED_HEADER',
     ],
-    ['no data rows', csv(), 'NO_ROWS'],
+    ['no data rows', csv('', ''), 'NO_ROWS'],
     [
-      'a wrong column count',
-      csv('1,demo,GHN-a,DELIVERED,1,0,0'),
-      'COLUMN_COUNT',
+      'a header without any newline',
+      Buffer.from(SETTLEMENT_CSV_V1_HEADER),
+      'NO_ROWS',
     ],
-    ['an unknown status', csv('1,demo,GHN-a,LOST,0,0,0,0'), 'STATUS'],
-    ['a decimal amount', csv('1,demo,GHN-a,DELIVERED,1.5,0,0,1.5'), 'AMOUNT'],
-    [
-      'net that does not add up',
-      csv('1,demo,GHN-a,DELIVERED,100,10,0,100'),
-      'NET_ARITHMETIC',
-    ],
-    [
-      'COD on a return',
-      csv('1,demo,GHN-a,RETURNED,100,10,0,90'),
-      'RETURN_WITH_COD',
-    ],
-    [
-      'the same waybill twice',
-      csv(
-        '1,demo,GHN-a,DELIVERED,10,0,0,10',
-        '1,demo,GHN-a,DELIVERED,10,0,0,10',
-      ),
-      'DUPLICATE_WAYBILL',
-    ],
-    [
-      'a formula-like waybill',
-      csv('1,demo,=CMD(),DELIVERED,10,0,0,10'),
-      'WAYBILL',
-    ],
-  ])('rejects the whole file with %s', (_name, bytes, reason) => {
-    expect(() => parseSettlementCsv(bytes)).toThrow(
+    ['an empty upload', new Uint8Array(), 'FILE_SIZE'],
+  ])('rejects the upload with %s', (_name, bytes, reason) => {
+    expect(() => inspectSettlementFile(bytes)).toThrow(
       expect.objectContaining({
         code: 'RECONCILIATION.INVALID_SETTLEMENT_FILE',
-        details: expect.objectContaining({ reason }),
+        details: { reason },
       }),
     );
   });
+});
 
-  it('rejects an empty upload', () => {
-    expect(() => parseSettlementCsv(new Uint8Array())).toThrow(
-      expect.objectContaining({ details: { reason: 'FILE_SIZE' } }),
+describe('readSettlementChunk', () => {
+  const body = (...rows: string[]) => Buffer.from(rows.join('\r\n'));
+
+  it('keeps a trailing partial line for the next range unless the range ends the file', () => {
+    const bytes = body('1,demo,GHN-a,DELIVERED,10,0,0,10', '1,demo,GHN-b,DELI');
+
+    const chunk = readSettlementChunk(bytes, 7, 1000, false);
+
+    expect(chunk.lines).toEqual([
+      expect.objectContaining({
+        ok: true,
+        row: expect.objectContaining({ rowNumber: 7 }),
+      }),
+    ]);
+    expect(chunk.consumedBytes).toBe(
+      '1,demo,GHN-a,DELIVERED,10,0,0,10\r\n'.length,
     );
+  });
+
+  it('stops at maxRows and reports the exact bytes consumed', () => {
+    const bytes = body(
+      '1,demo,GHN-a,DELIVERED,10,0,0,10',
+      '1,demo,GHN-b,DELIVERED,10,0,0,10',
+      '1,demo,GHN-c,DELIVERED,10,0,0,10',
+    );
+
+    const chunk = readSettlementChunk(bytes, 1, 2, true);
+    const rest = readSettlementChunk(
+      bytes.subarray(chunk.consumedBytes),
+      3,
+      2,
+      true,
+    );
+
+    expect(chunk.lines).toHaveLength(2);
+    expect(rest.lines).toEqual([
+      expect.objectContaining({
+        row: expect.objectContaining({ waybill: 'GHN-c', rowNumber: 3 }),
+      }),
+    ]);
+    expect(chunk.consumedBytes + rest.consumedBytes).toBe(bytes.length);
+  });
+
+  it('skips blank lines without consuming a row number', () => {
+    const chunk = readSettlementChunk(
+      body(
+        '',
+        '1,demo,GHN-a,DELIVERED,10,0,0,10',
+        '  ',
+        '1,demo,GHN-b,DELIVERED,10,0,0,10',
+      ),
+      1,
+      10,
+      true,
+    );
+
+    expect(
+      chunk.lines.map((line) => (line.ok ? line.row.rowNumber : -1)),
+    ).toEqual([1, 2]);
+  });
+
+  it.each([
+    ['a wrong column count', '1,demo,GHN-a,DELIVERED,1,0,0', 'COLUMN_COUNT'],
+    ['an unknown status', '1,demo,GHN-a,LOST,0,0,0,0', 'STATUS'],
+    ['a decimal amount', '1,demo,GHN-a,DELIVERED,1.5,0,0,1.5', 'AMOUNT'],
+    [
+      'net that does not add up',
+      '1,demo,GHN-a,DELIVERED,100,10,0,100',
+      'NET_ARITHMETIC',
+    ],
+    ['COD on a return', '1,demo,GHN-a,RETURNED,100,10,0,90', 'RETURN_WITH_COD'],
+    ['a formula-like waybill', '1,demo,=CMD(),DELIVERED,10,0,0,10', 'WAYBILL'],
+    [
+      'an unsupported version',
+      '2,demo,GHN-a,DELIVERED,10,0,0,10',
+      'FORMAT_VERSION',
+    ],
+  ])('returns a row error, not an exception, for %s', (_name, line, reason) => {
+    const chunk = readSettlementChunk(body(line), 4, 10, true);
+
+    expect(chunk.lines).toEqual([
+      expect.objectContaining({ ok: false, rowNumber: 4, reason }),
+    ]);
+  });
+
+  it('reports invalid UTF-8 and overlong lines as row errors', () => {
+    const bytes = Buffer.concat([
+      Buffer.from([0xff, 0xfe, 0x0a]),
+      Buffer.from('x'.repeat(2000) + '\n'),
+    ]);
+
+    const chunk = readSettlementChunk(bytes, 1, 10, true);
+
+    expect(chunk.lines.map((line) => (line.ok ? 'ok' : line.reason))).toEqual([
+      'ENCODING',
+      'LINE_TOO_LONG',
+    ]);
   });
 });
 
@@ -204,5 +277,25 @@ describe('buildSettlementRecord', () => {
     );
 
     expect(record).toMatchObject({ matchStatus: 'RETURN', discrepancies: [] });
+  });
+});
+
+describe('buildInvalidSettlementRecord', () => {
+  it('keeps the reason and a bounded raw excerpt without any money', () => {
+    const record = buildInvalidSettlementRecord({
+      ok: false,
+      rowNumber: 9,
+      reason: 'STATUS',
+      waybill: 'GHN-a',
+      raw: '1,demo,GHN-a,LOST,0,0,0,0',
+    });
+
+    expect(record).toMatchObject({
+      rowNumber: 9,
+      matchStatus: 'INVALID',
+      discrepancies: ['INVALID_ROW:STATUS'],
+      collectedCodVnd: '',
+      shipmentId: '',
+    });
   });
 });

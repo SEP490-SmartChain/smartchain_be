@@ -7,23 +7,29 @@ import {
 import { ConfigService } from '@nestjs/config';
 
 import { PrismaService } from '@orca/db';
-import { ApplicationError } from '@orca/shared';
+import { ApplicationError, SettlementFileStorage } from '@orca/shared';
 
-import { parseSettlementCsv } from '../domain/settlement-file';
+import { readSettlementChunk } from '../domain/settlement-file';
 import {
+  buildInvalidSettlementRecord,
   buildSettlementRecord,
+  type SettlementRecord,
   type ShipmentExpectation,
 } from '../domain/settlement-record';
 
-export const SETTLEMENT_CHUNK_ROWS = 500;
+/** NFR-11: bounded work per transaction; one byte range per chunk keeps worker memory flat. */
+export const SETTLEMENT_CHUNK_ROWS = 1000;
+export const SETTLEMENT_RANGE_BYTES = 1024 * 1024;
 const DEFAULT_TOLERANCE_VND = '500';
 
 interface ClaimedBatch {
   readonly batch_id: string;
   readonly carrier_code: string;
+  readonly file_key: string;
   readonly checkpoint_row: number;
+  readonly checkpoint_byte: bigint | number;
   readonly total_rows: number;
-  readonly content: Uint8Array;
+  readonly file_bytes: bigint | number;
 }
 
 interface LookupRow {
@@ -51,6 +57,7 @@ export class SettlementIngestService
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    private readonly files: SettlementFileStorage,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -108,20 +115,45 @@ export class SettlementIngestService
         >`SELECT * FROM orca_recon_next_batch()`;
         const batch = claimed[0];
         if (!batch) return false;
-        const rows = parseSettlementCsv(batch.content).slice(
-          batch.checkpoint_row,
-          batch.checkpoint_row + SETTLEMENT_CHUNK_ROWS,
+        const fromByte = Number(batch.checkpoint_byte);
+        const fileBytes = Number(batch.file_bytes);
+        const range = await this.files.getRange(
+          batch.file_key,
+          fromByte,
+          Math.min(SETTLEMENT_RANGE_BYTES, Math.max(1, fileBytes - fromByte)),
         );
-        const first = rows[0];
-        if (!first) return false;
-        const lookups = await tx.$queryRaw<
-          LookupRow[]
-        >`SELECT * FROM orca_recon_lookup(${batch.batch_id}::uuid, ${rows.map((row) => row.waybill)}::text[])`;
+        const chunk = readSettlementChunk(
+          range,
+          batch.checkpoint_row + 1,
+          Math.min(
+            SETTLEMENT_CHUNK_ROWS,
+            batch.total_rows - batch.checkpoint_row,
+          ),
+          fromByte + range.length >= fileBytes,
+        );
+        const first = chunk.lines[0];
+        if (!first || chunk.consumedBytes === 0)
+          throw new ApplicationError({
+            category: 'VALIDATION',
+            code: 'RECONCILIATION.UNREADABLE_SETTLEMENT_RANGE',
+            message: 'The settlement file has a row that cannot be read.',
+            details: { batchId: batch.batch_id, fromByte },
+          });
+        const waybills = chunk.lines.flatMap((line) =>
+          line.ok ? [line.row.waybill] : [],
+        );
+        const lookups =
+          waybills.length === 0
+            ? []
+            : await tx.$queryRaw<
+                LookupRow[]
+              >`SELECT * FROM orca_recon_lookup(${batch.batch_id}::uuid, ${waybills}::text[])`;
         const byTracking = new Map(
           lookups.map((row) => [row.tracking_number, row]),
         );
-        const records = rows.map((row) => {
-          const found = byTracking.get(row.waybill);
+        const records: SettlementRecord[] = chunk.lines.map((line) => {
+          if (!line.ok) return buildInvalidSettlementRecord(line);
+          const found = byTracking.get(line.row.waybill);
           const expectation: ShipmentExpectation = {
             shipmentId: found?.shipment_id ?? null,
             tenantId: found?.tenant_id ?? null,
@@ -130,13 +162,15 @@ export class SettlementIngestService
             chargeableWeightG: found?.chargeable_weight_g ?? 0,
             matches: found?.matches ?? 0,
           };
-          return buildSettlementRecord(row, expectation, tolerance);
+          return buildSettlementRecord(line.row, expectation, tolerance);
         });
-        await tx.$queryRaw`SELECT orca_recon_store_chunk(${batch.batch_id}::uuid, ${first.rowNumber}::integer, ${JSON.stringify(records)}::jsonb)`;
+        const firstRow = first.ok ? first.row.rowNumber : first.rowNumber;
+        const nextByte = fromByte + chunk.consumedBytes;
+        await tx.$queryRaw`SELECT orca_recon_store_chunk(${batch.batch_id}::uuid, ${firstRow}::integer, ${fromByte}::bigint, ${nextByte}::bigint, ${JSON.stringify(records)}::jsonb)`;
         this.logger.log({
           event: 'settlement_chunk_stored',
           batchId: batch.batch_id,
-          fromRow: first.rowNumber,
+          fromRow: firstRow,
           rows: records.length,
         });
         return true;

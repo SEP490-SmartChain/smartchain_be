@@ -9,10 +9,14 @@ import { ApplicationError } from '@orca/shared';
 import {
   CarrierEventInvalidError,
   normalizeCarrierEvent,
+  normalizeMockEvent,
   trackingEventDedupeKey,
   type NormalizedCarrierEvent,
 } from '../domain/carrier-events';
-import { verifySharedToken } from '../domain/webhook-auth';
+import {
+  verifyMockCallbackSignature,
+  verifySharedToken,
+} from '../domain/webhook-auth';
 
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -22,6 +26,12 @@ export interface CarrierWebhookRequest {
   readonly token: string | undefined;
   readonly rawBody: Uint8Array | undefined;
   readonly contentType: string | undefined;
+}
+
+export interface SimulatorCallbackRequest {
+  readonly timestamp: string | undefined;
+  readonly signature: string | undefined;
+  readonly rawBody: Uint8Array | undefined;
 }
 
 function failure(
@@ -65,7 +75,7 @@ export class CarrierWebhookService {
 
   async receive(request: CarrierWebhookRequest): Promise<{ accepted: true }> {
     const carrier = request.carrierCode.toUpperCase();
-    if (carrier !== 'GHN' && carrier !== 'GHTK')
+    if (carrier !== 'GHN' && carrier !== 'GHTK' && carrier !== 'VIETTEL_POST')
       throw failure(
         'NOT_FOUND',
         'TRACKING.CARRIER_UNSUPPORTED',
@@ -79,12 +89,6 @@ export class CarrierWebhookService {
         'TRACKING.WEBHOOK_NOT_CONFIGURED',
         'The carrier callback endpoint is not configured.',
       );
-    if (!verifySharedToken(secret, request.token))
-      throw failure(
-        'AUTHENTICATION',
-        'TRACKING.WEBHOOK_UNAUTHENTICATED',
-        'Invalid carrier callback credentials.',
-      );
     const raw = request.rawBody;
     if (!raw || raw.length === 0 || raw.length > MAX_BODY_BYTES)
       throw failure(
@@ -92,11 +96,49 @@ export class CarrierWebhookService {
         'TRACKING.WEBHOOK_PAYLOAD_INVALID',
         'Invalid carrier callback.',
       );
+    let payload: unknown = undefined;
+    if (carrier === 'VIETTEL_POST') {
+      try {
+        payload = parseBody(raw, request.contentType);
+      } catch (error) {
+        if (error instanceof ApplicationError) throw error;
+        throw failure(
+          'VALIDATION',
+          'TRACKING.WEBHOOK_PAYLOAD_INVALID',
+          'Invalid carrier callback.',
+        );
+      }
+      const body =
+        payload && typeof payload === 'object' && !Array.isArray(payload)
+          ? (payload as Record<string, unknown>)
+          : undefined;
+      const data = body?.['DATA'];
+      const callbackToken =
+        body?.['TOKEN'] ??
+        (data && typeof data === 'object' && !Array.isArray(data)
+          ? (data as Record<string, unknown>)['TOKEN']
+          : undefined);
+      if (
+        typeof callbackToken !== 'string' ||
+        !verifySharedToken(secret, callbackToken)
+      )
+        throw failure(
+          'AUTHENTICATION',
+          'TRACKING.WEBHOOK_UNAUTHENTICATED',
+          'Invalid carrier callback credentials.',
+        );
+    } else if (!verifySharedToken(secret, request.token)) {
+      throw failure(
+        'AUTHENTICATION',
+        'TRACKING.WEBHOOK_UNAUTHENTICATED',
+        'Invalid carrier callback credentials.',
+      );
+    }
     let event: NormalizedCarrierEvent | null;
     try {
       event = normalizeCarrierEvent(
         carrier,
-        parseBody(raw, request.contentType),
+        payload ?? parseBody(raw, request.contentType),
       );
     } catch (error) {
       if (error instanceof CarrierEventInvalidError)
@@ -109,6 +151,61 @@ export class CarrierWebhookService {
     }
     // Non-status callbacks (e.g. GHN update_cod) are acknowledged so the carrier stops retrying.
     if (!event) return { accepted: true };
+    await this.record(event);
+    return { accepted: true };
+  }
+
+  /**
+   * Mock 3PL simulator callbacks (dev/demo). Disabled in PRODUCTION and without MOCK_CALLBACK_SECRET;
+   * once authenticated they follow the same durable receipt path as real carrier callbacks.
+   */
+  async receiveSimulator(
+    request: SimulatorCallbackRequest,
+    now: Date,
+  ): Promise<{ accepted: true }> {
+    const secret = this.config.get<string>('MOCK_CALLBACK_SECRET');
+    if (
+      this.config.get<string>('CARRIER_ENVIRONMENT') === 'PRODUCTION' ||
+      !secret?.trim()
+    )
+      throw failure(
+        'NOT_FOUND',
+        'TRACKING.SIMULATOR_DISABLED',
+        'Simulator callbacks are not enabled.',
+      );
+    const raw = request.rawBody;
+    if (!raw || raw.length === 0 || raw.length > MAX_BODY_BYTES)
+      throw failure(
+        'VALIDATION',
+        'TRACKING.WEBHOOK_PAYLOAD_INVALID',
+        'Invalid carrier callback.',
+      );
+    if (
+      !verifyMockCallbackSignature(
+        secret,
+        raw,
+        request.timestamp,
+        request.signature,
+        now.getTime(),
+      )
+    )
+      throw failure(
+        'AUTHENTICATION',
+        'TRACKING.WEBHOOK_UNAUTHENTICATED',
+        'Invalid carrier callback credentials.',
+      );
+    let event: NormalizedCarrierEvent;
+    try {
+      event = normalizeMockEvent(parseBody(raw, 'application/json'));
+    } catch (error) {
+      if (error instanceof CarrierEventInvalidError)
+        throw failure(
+          'VALIDATION',
+          'TRACKING.WEBHOOK_PAYLOAD_INVALID',
+          'Invalid carrier callback.',
+        );
+      throw error;
+    }
     await this.record(event);
     return { accepted: true };
   }

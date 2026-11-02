@@ -46,7 +46,6 @@ export class InventoryDetailService {
   private filters(query: InventoryDetailQuery): Prisma.Sql {
     return Prisma.sql`
       ${query.warehouseId ? Prisma.sql`AND s.warehouse_id=${query.warehouseId}::uuid` : Prisma.empty}
-      ${query.cursor ? Prisma.sql`AND s.id>${query.cursor}::uuid` : Prisma.empty}
       ${query.search ? Prisma.sql`AND (p.sku ILIKE ${pattern(query.search)} OR p.name ILIKE ${pattern(query.search)})` : Prisma.empty}
       ${query.lotCode ? Prisma.sql`AND l.lot_code ILIKE ${pattern(query.lotCode)}` : Prisma.empty}
       ${query.binCode ? Prisma.sql`AND b.code ILIKE ${pattern(query.binCode)}` : Prisma.empty}
@@ -80,6 +79,7 @@ export class InventoryDetailService {
         JOIN warehouses w ON w.id=s.warehouse_id LEFT JOIN product_lots l ON l.id=s.lot_id AND l.tenant_id=s.tenant_id
         LEFT JOIN bin_locations b ON b.id=s.bin_id AND b.warehouse_id=s.warehouse_id LEFT JOIN warehouse_zones z ON z.id=b.zone_id
         WHERE p.deleted_at IS NULL AND w.deleted_at IS NULL ${scope} ${this.filters(query)}
+          ${query.cursor ? Prisma.sql`AND s.id>${query.cursor}::uuid` : Prisma.empty}
           ${query.expiresAfter ? Prisma.sql`AND l.expires_on>=${query.expiresAfter}::date` : Prisma.empty}
           ${query.expiresBefore ? Prisma.sql`AND l.expires_on<=${query.expiresBefore}::date` : Prisma.empty}
           ${query.stockState ? Prisma.sql`AND s.stock_state::text=${query.stockState}` : Prisma.empty}
@@ -109,10 +109,20 @@ export class InventoryDetailService {
         JOIN warehouses w ON w.id=s.warehouse_id LEFT JOIN product_lots l ON l.id=s.lot_id AND l.tenant_id=s.tenant_id
         LEFT JOIN bin_locations b ON b.id=s.bin_id AND b.warehouse_id=s.warehouse_id
         WHERE TRUE ${scope} ${this.filters(query)}
+          ${
+            query.cursor
+              ? Prisma.sql`AND (s.created_at,s.id)<(
+            SELECT anchor.created_at,anchor.id FROM inventory_transactions anchor
+            WHERE anchor.id=${query.cursor}::uuid
+              ${context.actorScope === 'TENANT' ? Prisma.sql`AND anchor.tenant_id=${context.tenantId}::uuid` : Prisma.empty}
+              ${query.warehouseId ? Prisma.sql`AND anchor.warehouse_id=${query.warehouseId}::uuid` : Prisma.empty}
+          )`
+              : Prisma.empty
+          }
           ${query.movementType ? Prisma.sql`AND s.type::text=${query.movementType}` : Prisma.empty}
           ${query.from ? Prisma.sql`AND s.created_at>=${query.from}::date::timestamptz` : Prisma.empty}
           ${query.to ? Prisma.sql`AND s.created_at<(${query.to}::date+1)::timestamptz` : Prisma.empty}
-        ORDER BY s.id LIMIT ${query.limit + 1}
+        ORDER BY s.created_at DESC,s.id DESC LIMIT ${query.limit + 1}
       `);
       return this.page(rows, query.limit);
     });

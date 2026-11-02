@@ -1,13 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, Matches, Max, Min } from 'class-validator';
 
 import { InvoiceTargetQueryDto } from './invoice-query.dto';
 
 export class LedgerQueryDto extends InvoiceTargetQueryDto {
   @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()
-  @IsUUID('4')
+  // Cursor is an immutable stored PostgreSQL UUID, including legacy hash IDs.
+  @Matches(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
   cursor?: string;
   @ApiPropertyOptional({ default: 20, maximum: 100 })
   @IsOptional()
@@ -30,6 +31,11 @@ export class LedgerEntryViewDto {
   @ApiProperty() sourceType!: string;
   @ApiProperty() sourceId!: string;
   @ApiProperty() componentKey!: string;
+  @ApiProperty({ nullable: true, type: String }) feeType!: string | null;
+  @ApiProperty({ nullable: true, enum: ['SALES', 'WITHDRAWAL'] }) orderKind!:
+    | 'SALES'
+    | 'WITHDRAWAL'
+    | null;
   @ApiProperty() effectiveAt!: string;
   @ApiProperty() postedAt!: string;
   @ApiProperty({ nullable: true, type: String }) reversesEntryId!:

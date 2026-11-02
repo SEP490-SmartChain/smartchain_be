@@ -3,6 +3,15 @@
  */
 export const WEBHOOK_EVENT_TOPICS = [
   'asn.received',
+  'invoice.issued',
+  'invoice.due_soon',
+  'payout.sent',
+  'payout.approved',
+  'payout.review_reminder',
+  'order.on_hold',
+  'order.backorder',
+  'order.hold_reminder',
+  'order.backorder_followup',
   'order.ingested',
   'order.routed',
   'order.sla_breach',
@@ -13,6 +22,7 @@ export const WEBHOOK_EVENT_TOPICS = [
   'lot.near_expiry',
   'shipment.status_changed',
   'shipment.returned',
+  'stock.available_changed',
 ] as const;
 
 export type WebhookEventTopic = (typeof WEBHOOK_EVENT_TOPICS)[number];

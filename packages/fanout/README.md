@@ -18,7 +18,17 @@ HTTP body: `{eventId, topic, schemaVersion:1, occurredAt, tenantId, data}`. Data
 ShipmentEventPayloadV1, không có PII, giá mua/bán hoặc credential. Header ID `X-Orca-Event-Id` bằng
 OutboxEvent.id; `X-orca-Signature: sha256=<hex>` ký HMAC-SHA256 trên raw UTF-8 body với secret endpoint.
 Receiver verify raw bytes trước parse, so sánh digest bằng constant-time comparison, dedup eventId
-trước effect. V1 chưa có timestamp chống replay; không coi signature là exactly-once transport.
+trước effect. ASN, shipment và `stock.available_changed` có thêm `sentAt` (thời điểm gửi, được ký) để
+receiver loại replay ngoài cửa sổ; không coi signature là exactly-once transport.
+
+## Tồn khả dụng ra kênh (SS-1317 / UC-70)
+
+`ChannelStockPublisher` (worker, bật bằng `CHANNEL_STOCK_SYNC_ENABLED=true`) gọi
+`orca_channel_stock_publish` dưới job `channel_stock_sync`: chỉ seller có endpoint đăng ký topic mới
+được tính; mỗi seller × SKU có `version` tăng cùng transaction với outbox (unique theo version).
+Khả dụng = SELLABLE chưa giữ chỗ ở bin STORAGE hợp lệ, lot SELLABLE/NEAR_EXPIRY, kho ACTIVE ngoài
+downtime và đủ hạn xuất tối thiểu; không publish on-hand/quarantine. Event không gắn kho
+(`warehouseId: null`). Không ghi stock, nên outage của kênh/n8n không ảnh hưởng core.
 
 Producer gọi `publishOutboxEvent(tx, input)` qua `@orca/db` trong cùng transaction với
 mutation shipment; tenant/warehouse lấy từ RLS context. `shouldPublishShipmentChange` chặn
@@ -85,3 +95,10 @@ Suite integration skip khi thiếu explicit test connections/certificate; mock P
 
 Ranh giới phụ thuộc của package này được khai báo trong `eslint.config.mjs` ở
 gốc repo (`@nx/enforce-module-boundaries`). Import sai chiều sẽ làm ESLint fail.
+
+## SS-1035 seller notifications
+
+Owner-scoped delivery intents and WF-11/WF-13 use the existing fanout and scoped
+public APIs. Business eligibility remains in Billing/Orders; no notification
+posts money or changes orders/stock. Contract, release order, recovery and tests:
+[SS-1035](../../docs/SS-1035-SELLER-NOTIFICATIONS.md).

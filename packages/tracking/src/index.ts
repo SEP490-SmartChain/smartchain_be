@@ -7,3 +7,4 @@ export * from './lib/domain/webhook-auth';
 export * from './lib/tracking-worker.module';
 export * from './lib/services/carrier-webhook.service';
 export * from './lib/services/tracking-ingest.service';
+export * from './lib/services/sla-monitor.service';

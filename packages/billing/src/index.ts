@@ -32,3 +32,9 @@ export * from './lib/dto/ledger-query.dto';
 export * from './lib/dto/payout.dto';
 export * from './lib/dto/closeout.dto';
 export { CloseoutSettlementService } from './lib/services/closeout-settlement.service';
+
+export * from './lib/services/billing-notification-source';
+
+export { BillingClock } from './lib/services/billing-clock';
+export { WeeklyPayoutService } from './lib/services/weekly-payout.service';
+export { ServiceBillingOutboxService } from './lib/services/service-billing-outbox.service';

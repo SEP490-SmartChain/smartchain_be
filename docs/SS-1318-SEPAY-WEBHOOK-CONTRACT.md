@@ -38,7 +38,7 @@ Onboarding invoice numbers are `ONB-<uuid>`.
   Accountant's UC-127 work queue. The webhook still ACKs so SePay stops retrying.
 - "Invoice PAID" is expressed by all its obligations being `SATISFIED`; `InvoiceStatus` only has
   DRAFT/ISSUED and no enum was added.
-- Migration `20261019100000_sepay_notification_admission`; SQL tests in `sprint6-sepay.sql`.
+- Migration `20261019100000_sepay_notification_admission`; SQL tests in `ss-1318-sepay-webhook.sql`.
 
 ## Manual match by the Accountant (implemented, UC-127)
 

@@ -1,3 +1,4 @@
+import { BillingNotificationSource } from './services/billing-notification-source';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 
@@ -32,6 +33,7 @@ import { CloseoutSettlementService } from './services/closeout-settlement.servic
 @Module({
   imports: [ConfigModule, DbModule, IamModule, UploadModule],
   providers: [
+    BillingNotificationSource,
     LedgerQueryService,
     PayoutQueryService,
     PayoutCommandService,
@@ -57,6 +59,7 @@ import { CloseoutSettlementService } from './services/closeout-settlement.servic
     SigningReconciliationService,
   ],
   exports: [
+    BillingNotificationSource,
     CloseoutSettlementService,
     LedgerQueryService,
     PayoutQueryService,

@@ -32,3 +32,35 @@ export function verifyHmacSha256(
     received.length === expected.length && timingSafeEqual(received, expected)
   );
 }
+
+/** Allowed clock difference for signed simulator callbacks (replay window). */
+export const MOCK_CALLBACK_MAX_SKEW_SECONDS = 300;
+
+/**
+ * Mock 3PL callback: `x-mock-signature` = hex HMAC-SHA256 of `<x-mock-timestamp>.<raw body>`,
+ * timestamp in Unix seconds within the replay window.
+ */
+export function verifyMockCallbackSignature(
+  secret: string | undefined,
+  rawBody: Uint8Array | undefined,
+  timestamp: string | undefined,
+  signature: string | undefined,
+  nowMs: number,
+): boolean {
+  if (!secret || !rawBody || rawBody.length === 0 || !timestamp || !signature)
+    return false;
+  if (!/^\d{1,12}$/.test(timestamp) || !/^[0-9a-f]{64}$/i.test(signature))
+    return false;
+  if (
+    Math.abs(nowMs / 1000 - Number(timestamp)) > MOCK_CALLBACK_MAX_SKEW_SECONDS
+  )
+    return false;
+  const expected = createHmac('sha256', secret)
+    .update(`${timestamp}.`)
+    .update(rawBody)
+    .digest();
+  const received = Buffer.from(signature, 'hex');
+  return (
+    received.length === expected.length && timingSafeEqual(received, expected)
+  );
+}

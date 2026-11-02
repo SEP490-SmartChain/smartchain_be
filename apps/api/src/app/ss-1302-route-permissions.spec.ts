@@ -1,3 +1,8 @@
+import { OrderLifecycleController } from './orders/order-lifecycle.controller';
+import { OrderPolicyController } from './orders/order-policy.controller';
+import { PackingController } from './orders/packing.controller';
+import { OrderCancellationController } from './orders/order-cancellation.controller';
+import { CancellationPutbackController } from './orders/cancellation-putback.controller';
 import 'reflect-metadata';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -27,9 +32,14 @@ import { CommercialController } from './billing/commercial.controller';
 import { CommercialAdminController } from './billing/commercial-admin.controller';
 import { SepayWebhookController } from './billing/sepay-webhook.controller';
 import { SepayUnmatchedController } from './billing/sepay-unmatched.controller';
+import { CarrierDisputeController } from './reconciliation/carrier-dispute.controller';
+import { SlaExceptionsController } from './shipments/sla-exceptions.controller';
 import { CarrierSettlementController } from './reconciliation/carrier-settlement.controller';
 import { SignNowWebhookController } from './billing/signnow-webhook.controller';
-import { CarrierWebhookController } from './tracking/carrier-webhook.controller';
+import {
+  CarrierWebhookController,
+  SimulatorWebhookController,
+} from './tracking/carrier-webhook.controller';
 import { ServiceTariffsController } from './billing/service-tariffs.controller';
 import { InvoicesController } from './billing/invoices.controller';
 import { LedgerPayoutController } from './billing/ledger-payout.controller';
@@ -81,6 +91,7 @@ import { UploadsController } from './uploads/uploads.controller';
 import { WarehouseController } from './warehouse/warehouse.controller';
 import { WarehouseVisualLayoutController } from './warehouse/warehouse-visual-layout.controller';
 import { WarehouseLayoutController } from './warehouse/warehouse-layout.controller';
+import { SellerNotificationsController } from './webhooks/seller-notifications.controller';
 import { WebhookEndpointController } from './webhooks/webhook-endpoint.controller';
 
 const ROLES: readonly OrcaRole[] = [
@@ -142,6 +153,41 @@ interface ControllerAudit {
 // additionally exercised by their HTTP suites; this suite never invokes handlers.
 const AUDIT: readonly ControllerAudit[] = [
   {
+    controller: OrderLifecycleController,
+    methods: { correct: OWNER, redispatch: OWNER },
+  },
+  {
+    controller: OrderPolicyController,
+    methods: { policy: OWNER, savePolicy: OWNER, confirm: OWNER },
+  },
+  {
+    controller: PackingController,
+    methods: {
+      list: RECEIVERS,
+      detail: RECEIVERS,
+      pack: STAFF,
+      options: RECEIVERS,
+      create: RECEIVERS,
+      sign: STAFF,
+      remove: RECEIVERS,
+      presignEvidence: STAFF,
+      confirmEvidence: STAFF,
+      downloadEvidence: RECEIVERS,
+    },
+  },
+  {
+    controller: OrderCancellationController,
+    methods: {
+      candidates: ['OPS_DISPATCHER'],
+      request: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+      status: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+    },
+  },
+  {
+    controller: CancellationPutbackController,
+    methods: { list: RECEIVERS, confirm: STAFF },
+  },
+  {
     controller: PickingController,
     methods: {
       list: RECEIVERS,
@@ -192,6 +238,7 @@ const AUDIT: readonly ControllerAudit[] = [
       entries: FINANCIAL,
       list: FINANCIAL,
       detail: FINANCIAL,
+      pdf: FINANCIAL,
       lines: FINANCIAL,
       send: ['ORCA_ACCOUNTANT'],
       confirm: OWNER,
@@ -268,6 +315,24 @@ const AUDIT: readonly ControllerAudit[] = [
       list: ['ORCA_ACCOUNTANT'],
       records: ['ORCA_ACCOUNTANT'],
       complete: ['ORCA_ACCOUNTANT'],
+      match: ['ORCA_ACCOUNTANT'],
+      export: ['ORCA_ACCOUNTANT'],
+    },
+  },
+  {
+    controller: SlaExceptionsController,
+    methods: {
+      list: ['ORCA_ADMIN', 'OPS_DISPATCHER', 'WAREHOUSE_MANAGER'],
+      assign: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
+    },
+  },
+  {
+    controller: CarrierDisputeController,
+    methods: {
+      open: ['ORCA_ACCOUNTANT'],
+      list: ['ORCA_ACCOUNTANT'],
+      detail: ['ORCA_ACCOUNTANT'],
+      update: ['ORCA_ACCOUNTANT'],
     },
   },
   {
@@ -275,6 +340,7 @@ const AUDIT: readonly ControllerAudit[] = [
     methods: { list: ['ORCA_ACCOUNTANT'], match: ['ORCA_ACCOUNTANT'] },
   },
   { controller: CarrierWebhookController, methods: { receive: 'public' } },
+  { controller: SimulatorWebhookController, methods: { receive: 'public' } },
   {
     controller: ServiceTariffsController,
     methods: {
@@ -645,6 +711,17 @@ const AUDIT: readonly ControllerAudit[] = [
       createBin: MANAGER,
       bulk: MANAGER,
       updateBin: MANAGER,
+    },
+  },
+  {
+    // SS-1035 delivery is Owner-only, not an Accountant posting or Staff read.
+    controller: SellerNotificationsController,
+    methods: {
+      refresh: OWNER,
+      pending: OWNER,
+      get: OWNER,
+      claim: OWNER,
+      outcome: OWNER,
     },
   },
   {

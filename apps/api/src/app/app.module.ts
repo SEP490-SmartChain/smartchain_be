@@ -1,3 +1,9 @@
+import { OrderLifecycleController } from './orders/order-lifecycle.controller';
+import { OrderPolicyController } from './orders/order-policy.controller';
+import { PackingController } from './orders/packing.controller';
+import { OrderCancellationController } from './orders/order-cancellation.controller';
+import { CancellationPutbackController } from './orders/cancellation-putback.controller';
+import { SellerNotificationsController } from './webhooks/seller-notifications.controller';
 import { PlatformStaffController } from './iam/platform-staff.controller';
 import { PickingController } from './orders/picking.controller';
 import { Module } from '@nestjs/common';
@@ -9,19 +15,19 @@ import { LoggerModule } from 'nestjs-pino';
 
 import { BullModule } from '@nestjs/bullmq';
 import { AllocationModule } from '@orca/allocation';
-import { BillingModule } from '@orca/billing';
+import { BillingModule, BillingNotificationSource } from '@orca/billing';
 import { ServiceTariffsController } from './billing/service-tariffs.controller';
 import { InvoicesController } from './billing/invoices.controller';
 import { LedgerPayoutController } from './billing/ledger-payout.controller';
 import { CatalogModule } from '@orca/catalog';
-import { DbModule } from '@orca/db';
+import { DbModule, PrismaService } from '@orca/db';
 import { DispatchModule } from '@orca/dispatch';
 import { ShipmentsController } from './shipments/shipments.controller';
 import { CarrierBreakersController } from './shipments/carrier-breakers.controller';
-import { FanoutModule } from '@orca/fanout';
+import { FanoutModule, SellerNotificationService } from '@orca/fanout';
 import { AuthGuard, IamModule } from '@orca/iam';
 import { InventoryModule } from '@orca/inventory';
-import { OrdersModule } from '@orca/orders';
+import { OrdersModule, OrderNotificationSource } from '@orca/orders';
 import { AiGatewayModule, PlatformModule } from '@orca/platform';
 import { RatingModule } from '@orca/rating';
 import { ReconciliationModule } from '@orca/reconciliation';
@@ -35,9 +41,14 @@ import { CommercialController } from './billing/commercial.controller';
 import { CommercialAdminController } from './billing/commercial-admin.controller';
 import { SepayWebhookController } from './billing/sepay-webhook.controller';
 import { SepayUnmatchedController } from './billing/sepay-unmatched.controller';
+import { CarrierDisputeController } from './reconciliation/carrier-dispute.controller';
+import { SlaExceptionsController } from './shipments/sla-exceptions.controller';
 import { CarrierSettlementController } from './reconciliation/carrier-settlement.controller';
 import { SignNowWebhookController } from './billing/signnow-webhook.controller';
-import { CarrierWebhookController } from './tracking/carrier-webhook.controller';
+import {
+  CarrierWebhookController,
+  SimulatorWebhookController,
+} from './tracking/carrier-webhook.controller';
 
 import { AuthController } from './auth/auth.controller';
 import { EmailVerificationController } from './auth/email-verification.controller';
@@ -119,18 +130,26 @@ import { createLoggerParams } from './config/logger.config';
     BillingModule,
     CatalogModule,
     InventoryModule.withReceivingAssistance(UploadModule, AiGatewayModule),
-    RulesModule.register({ imports: [CatalogModule] }),
+    RulesModule.register({
+      imports: [CatalogModule, AllocationModule, RatingModule],
+    }),
     RatingModule,
     OrdersModule,
     AllocationModule.withEvidenceStorage(UploadModule),
     DispatchModule.register({ imports: [UploadModule] }),
     TrackingModule,
     FanoutModule,
-    ReconciliationModule,
+    ReconciliationModule.register({ imports: [UploadModule] }),
     UploadModule,
     PlatformModule,
   ],
   controllers: [
+    OrderLifecycleController,
+    OrderPolicyController,
+    PackingController,
+    OrderCancellationController,
+    CancellationPutbackController,
+    SellerNotificationsController,
     PickingController,
     ReportsController,
     ReceiptPackagingAiController,
@@ -143,7 +162,10 @@ import { createLoggerParams } from './config/logger.config';
     SepayWebhookController,
     SepayUnmatchedController,
     CarrierSettlementController,
+    CarrierDisputeController,
+    SlaExceptionsController,
     CarrierWebhookController,
+    SimulatorWebhookController,
     ShipmentsController,
     CarrierBreakersController,
     RulesController,
@@ -194,6 +216,26 @@ import { createLoggerParams } from './config/logger.config';
     BinRelocationController,
   ],
   providers: [
+    {
+      provide: SellerNotificationService,
+      inject: [
+        PrismaService,
+        BillingNotificationSource,
+        OrderNotificationSource,
+        ConfigService,
+      ],
+      useFactory: (
+        db: PrismaService,
+        billing: BillingNotificationSource,
+        orders: OrderNotificationSource,
+        config: ConfigService,
+      ) =>
+        new SellerNotificationService(
+          db,
+          [billing, orders],
+          config.get<string>('SELLER_PORTAL_URL') ?? '',
+        ),
+    },
     { provide: APP_INTERCEPTOR, useClass: TechnicalTelemetryInterceptor },
     { provide: APP_GUARD, useClass: AuthGuard },
     {

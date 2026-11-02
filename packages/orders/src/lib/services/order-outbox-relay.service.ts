@@ -58,6 +58,11 @@ export class OrderOutboxRelayService
   }
 
   async relay(): Promise<void> {
+    await this.db.withSystemJobContext(
+      'order_aggregate',
+      'orders.update',
+      (tx) => tx.$executeRaw`SELECT public.orca_rollup_order_events()`,
+    );
     const events = await this.db.withSystemJobContext(
       ORDER_NORMALIZE_JOB,
       'outbox.read',

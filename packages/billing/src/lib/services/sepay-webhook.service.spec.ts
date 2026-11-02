@@ -226,7 +226,7 @@ describe('SepayWebhookService.receive', () => {
   it('fails closed when the endpoint is not configured', async () => {
     const unconfigured = new SepayWebhookService(
       {} as PrismaService,
-      new ConfigService({}),
+      { get: jest.fn(() => undefined) } as unknown as ConfigService,
     );
     const body = transfer();
 

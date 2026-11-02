@@ -57,6 +57,35 @@ n8n là integration edge: chỉ gọi public APIs hoặc nhận signed outbound 
 Container không nhận DATABASE_URL, WORKER_DATABASE_URL hoặc credential PostgreSQL của ORCA;
 không ghi stock/ledger trực tiếp. Core API/worker không có `depends_on: n8n`.
 
+## WF-07 / WF-08 — trạng thái vận đơn và tồn khả dụng ra kênh bán (SS-1273, SS-1317)
+
+`workflows/orca-wf07-shipment-status.json` nhận `shipment.status_changed`/`shipment.returned`;
+`workflows/orca-wf08-available-stock.json` nhận `stock.available_changed` (UC-70). Cả hai:
+
+1. Webhook nhận raw body → node Crypto tính HMAC-SHA256 trên đúng byte nhận được.
+2. Code node so chữ ký `X-Orca-Signature` (so sánh độ dài cố định), `X-Orca-Event-Id` khớp body,
+   `sentAt` trong cửa sổ 5 phút (chống replay), body đúng projection đóng (không PII/tiền).
+3. POST cập nhật đã chiếu sang kênh (`/channel/shipment-events`, `/channel/stock-events`) với
+   credential **ORCA Mockchannel Header** (`X-Mockchannel-Token`).
+4. Chỉ trả 200 khi kênh trả 2xx kèm `applied`; lỗi/timeout của kênh trả 503 để fanout ORCA retry
+   theo backoff. Kênh tự dedup theo `eventId` và giữ bản mới nhất theo `eventTime` / `version`.
+
+Import inactive; bind Crypto **ORCA Shipment Webhook HMAC** / **ORCA Stock Webhook HMAC** bằng đúng
+secret của webhook endpoint seller đăng ký trong ORCA (topic tương ứng) và **ORCA Mockchannel Header**.
+URL kênh mặc định `http://host.docker.internal:2325/channel` cho demo local; đổi sang adapter kênh
+thật trước khi bật. Fanout ORCA chỉ gửi HTTPS, nên endpoint n8n phải là URL HTTPS của môi trường demo.
+
+n8n tắt: tracking/allocation vẫn commit; delivery ở trạng thái retry/EXHAUSTED và được gửi bù bằng
+replay có chủ đích (`packages/fanout/README.md`). Kênh không bao giờ ghi ngược tồn kho ORCA.
+
+```sh
+node infrastructure/n8n/build-channel-sync-workflows.mjs
+node --test infrastructure/n8n/channel-sync-workflows.test.mjs
+```
+
+Test bao phủ chữ ký giả/sai body/replay/khóa thừa, ACK chỉ khi kênh xác nhận, cấu trúc export và
+receiver mockchannel (token, dedup, event cũ không ghi đè). Chưa chạy runtime n8n thật trong container.
+
 ## Local setup
 
 ```bash
@@ -201,3 +230,22 @@ Mẫu mới có bốn cột Giảm giá đơn, Tiền hàng khách đã trả, P
 Mẫu v4 dùng Tổng thu hộ (bắt buộc, nhập 0 nếu đã thanh toán), Giá trị khai báo và Ghi chú giao hàng tùy chọn; không cần đơn giá hay người trả ship. Các mẫu v2/v3 ở trên vẫn được đọc theo nghĩa cũ. Không thay tiêu đề hoặc tự chuyển dữ liệu tiền của bảng cũ sang v4. Owner dùng Cập nhật mẫu nhập đơn trong ORCA để tạo bảng mới và chuyển feed duy nhất của kết nối sang bảng mới. Tài liệu cũ giữ nguyên, ngừng lịch đồng bộ sau chuyển đổi; các lượt xử lý đã bắt đầu trước đó có thể hoàn tất.
 
 Generator đồng thời tạo `packages/orders/src/lib/adapters/seller-sheet-feed.generated.ts`. API-managed setup dùng artifact này, không phụ thuộc `ORCA_N8N_SELLER_WORKFLOW_ID` để chọn mapping. Không cần import lại template trung gian cho managed setup; các feed do operator quản lý riêng vẫn cần triển khai export mới.
+
+## SS-1035 — WF-11 and WF-13
+
+Exports: `workflows/orca-wf11-seller-notifications.json` and
+`workflows/orca-wf13-seller-notifications.json`. Regenerate with
+`node infrastructure/n8n/build-seller-notification-workflows.mjs`.
+
+WF-11 emails scoped invoice/statement PDFs and authenticated review/payment
+links; WF-13 emails held/backordered order notices and a still-current 24-hour
+follow-up. Both are inactive, use separate webhook HMAC credentials, Owner-only
+API credentials and durable single-claim delivery receipts. No Zalo gateway is
+claimed. SMTP uncertainty never triggers a blind resend or a financial decision.
+
+Read the [SS-1035 contract, migration-first release order and credential binding](../../docs/SS-1035-SELLER-NOTIFICATIONS.md)
+before activation. Unit/contract tests:
+`node --test infrastructure/n8n/seller-notification-workflows.test.mjs`.
+Actual n8n runtime fixture: `tests/seller-notifications.runtime.spec.mjs`, using
+only a loopback API and SMTP sink inside a disposable network-disabled container.
+Backend acceptance: `node scripts/run-service-billing-tests.mjs --notifications`.

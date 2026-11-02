@@ -3,9 +3,11 @@ import {
   Controller,
   Get,
   Param,
+  ParseIntPipe,
   ParseUUIDPipe,
   Post,
   Query,
+  Res,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
@@ -16,16 +18,21 @@ import {
   ApiConsumes,
   ApiOperation,
   ApiPropertyOptional,
+  ApiProduces,
   ApiProperty,
   ApiTags,
 } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
+import type { Response } from 'express';
 import {
   IsBoolean,
   IsDateString,
   IsIn,
   IsInt,
   IsOptional,
+  IsString,
+  Length,
+  Matches,
   Max,
   Min,
 } from 'class-validator';
@@ -40,8 +47,11 @@ import {
 import {
   MAX_SETTLEMENT_FILE_BYTES,
   SettlementBatchService,
+  SettlementReviewService,
 } from '@orca/reconciliation';
 import { ApplicationError } from '@orca/shared';
+
+import { RawResponse } from '../common/http/raw-response.decorator';
 
 interface UploadedSettlement {
   readonly buffer: Buffer;
@@ -91,6 +101,27 @@ class SettlementRecordQueryDto {
   exceptionsOnly = false;
 }
 
+class ManualMatchDto {
+  @ApiProperty({
+    description: 'Tracking number of a shipment of the batch carrier',
+  })
+  @IsString()
+  @Matches(/^[A-Za-z0-9._-]{1,64}$/)
+  trackingNumber!: string;
+  @ApiProperty({ minLength: 3, maxLength: 500 })
+  @IsString()
+  @Length(3, 500)
+  reason!: string;
+}
+
+class SettlementExportQueryDto {
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @Transform(({ value }) => value !== false && value !== 'false')
+  @IsBoolean()
+  exceptionsOnly = true;
+}
+
 function safeFileName(name: string | undefined): string {
   const cleaned = (name ?? '').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 200);
   return cleaned || 'settlement.csv';
@@ -101,7 +132,10 @@ function safeFileName(name: string | undefined): string {
 @Controller('v1/reconciliation/settlement-batches')
 @RequireRoles('ORCA_ACCOUNTANT')
 export class CarrierSettlementController {
-  constructor(private readonly batches: SettlementBatchService) {}
+  constructor(
+    private readonly batches: SettlementBatchService,
+    private readonly review: SettlementReviewService,
+  ) {}
 
   @Post()
   @RequireOrcaAction('reconciliation.create')
@@ -193,6 +227,62 @@ export class CarrierSettlementController {
     return this.batches.complete(
       orcaDatabaseContext(actor, 'reconciliation.update'),
       batchId,
+    );
+  }
+
+  @Post(':batchId/records/:rowNumber/match')
+  @RequireOrcaAction('reconciliation.update')
+  @ApiOperation({
+    summary:
+      'UC-140/141: link an unmatched or ambiguous row to one shipment of the batch carrier; the row is reclassified and the override kept as evidence',
+  })
+  match(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('batchId', ParseUUIDPipe) batchId: string,
+    @Param('rowNumber', ParseIntPipe) rowNumber: number,
+    @Body() body: ManualMatchDto,
+  ) {
+    return this.review.manualMatch(
+      orcaDatabaseContext(actor, 'reconciliation.update'),
+      batchId,
+      rowNumber,
+      body.trackingNumber,
+      body.reason.trim(),
+    );
+  }
+
+  @Get(':batchId/export')
+  @RequireOrcaAction('reconciliation.read')
+  @RawResponse()
+  @ApiOperation({
+    summary:
+      'UC-142: stream freight/COD discrepancies (or every row) of a batch as an Excel workbook',
+  })
+  @ApiProduces(
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  )
+  async export(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('batchId', ParseUUIDPipe) batchId: string,
+    @Query() query: SettlementExportQueryDto,
+    @Res() response: Response,
+  ): Promise<void> {
+    await this.review.exportWorkbook(
+      orcaDatabaseContext(actor, 'reconciliation.read'),
+      batchId,
+      query.exceptionsOnly,
+      () => {
+        response.setHeader(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        );
+        response.setHeader('Cache-Control', 'private, no-store');
+        response.setHeader(
+          'Content-Disposition',
+          `attachment; filename="reconciliation-${batchId}.xlsx"`,
+        );
+        return response;
+      },
     );
   }
 }

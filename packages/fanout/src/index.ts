@@ -15,3 +15,7 @@ export * from './lib/webhooks/webhook-event-topics';
 export * from './lib/webhooks/webhook-hmac';
 export * from './lib/webhooks/webhook-secret-crypto';
 export * from './lib/webhooks/webhook-url-guard';
+
+export * from './lib/services/seller-notification.service';
+export * from './lib/dto/seller-notification.dto';
+export * from './lib/services/channel-stock-publisher';

@@ -32,11 +32,16 @@ fi
 # Never load DATABASE_URL or DIRECT_DATABASE_URL from the project .env.
 export DATABASE_URL="postgresql://postgres:orca_demo_local_only@127.0.0.1:${ORCA_DEMO_PORT:-55432}/orca_demo_test"
 export DIRECT_DATABASE_URL="$DATABASE_URL"
+# Historical migrations grant functions to app_user before the RLS bootstrap.
+docker exec "$container" psql -X -v ON_ERROR_STOP=1 -U postgres -d orca_demo_test \
+  -c "CREATE ROLE app_user NOLOGIN NOSUPERUSER NOBYPASSRLS;"
 node_modules/.bin/prisma migrate deploy --schema packages/db/prisma/schema.prisma
 docker exec "$container" psql -X -v ON_ERROR_STOP=1 -U postgres -d orca_demo_test \
   -c "COMMENT ON DATABASE orca_demo_test IS 'orca:sprint3:disposable'"
 docker exec "$container" psql -X -v ON_ERROR_STOP=1 -U postgres -d orca_demo_test \
   -f /repo/scripts/sql/00-rls-bootstrap.sql >/dev/null
+docker exec "$container" psql -X -v ON_ERROR_STOP=1 -U postgres -d orca_demo_test \
+  -c "ALTER ROLE app_user WITH LOGIN PASSWORD 'app_password'"
 docker exec "$container" psql -X -v ON_ERROR_STOP=1 -U postgres -d orca_demo_test \
   -c "ALTER ROLE orca_worker_app WITH LOGIN PASSWORD 'change_me_local_only'"
 docker exec "$container" psql -X -v ON_ERROR_STOP=1 -U postgres -d orca_demo_test \

@@ -283,6 +283,7 @@ enum OrderStatus {
   DISPATCHED
   IN_TRANSIT
   PARTIALLY_DELIVERED
+  COMPLETED_WITH_EXCEPTION
   DELIVERED
   RETURNED
   CANCELLED
@@ -333,6 +334,8 @@ enum ReconciliationMatchStatus {
   NOT_FOUND
   AMBIGUOUS
   MANUALLY_MATCHED
+  RETURN
+  INVALID
 }
 
 enum DisputeTicketStatus {
@@ -693,6 +696,8 @@ enum AISuggestionStatus {
 }
 
 model Tenant {
+  orderCancellations OrderCancellation[]
+  sellerNotifications SellerNotification[]
   withdrawalAddress SellerWithdrawalAddress?
   pickOperations PickOperation[]
   obligationOffsets LedgerObligationOffset[]
@@ -867,6 +872,7 @@ model TenantUsageCounter {
 }
 
 model User {
+  sellerNotificationClaims SellerNotification[] @relation("SellerNotificationClaimant")
   withdrawalAddresses SellerWithdrawalAddress[]
   receiptNotificationClaims ReceiptNotification[] @relation("ReceiptNotificationClaimant")
   deactivatedProducts     Product[]                     @relation("ProductDeactivatedBy")
@@ -907,6 +913,7 @@ model User {
 }
 
 model PlatformUser {
+  fulfillmentOperations FulfillmentOperation[]
   pickOperations PickOperation[]
   pickWaveRequestsCreated PickWaveRequest[] @relation("PickWaveRequestActor")
   pickWaveRequestsAssigned PickWaveRequest[] @relation("PickWaveRequestAssignee")
@@ -1160,6 +1167,57 @@ model SellerWithdrawalAddress {
   @@map("seller_withdrawal_addresses")
 }
 
+
+
+model OrderAggregateTarget {
+  eventId String @map("event_id") @db.Uuid
+  orderId String @map("order_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  event OutboxEvent @relation(fields:[eventId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  order Order @relation(fields:[orderId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  @@id([eventId,orderId])
+  @@map("order_aggregate_targets")
+}
+
+/// Durable warehouse command journal; role/warehouse policies live in Sprint 6 SQL.
+model FulfillmentOperation {
+  warehouseId String @map("warehouse_id") @db.Uuid
+  operationKey String @map("operation_key") @db.Uuid
+  actorId String @map("actor_id") @db.Uuid
+  kind String
+  requestHash String @map("request_hash")
+  result Json @db.JsonB
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  warehouse Warehouse @relation(fields:[warehouseId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  actor PlatformUser @relation(fields:[actorId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  @@id([warehouseId,operationKey])
+  @@map("fulfillment_operations")
+}
+
+/// Carrier uncertainty is retained here; CANCELLED never implies a putback stock effect.
+model OrderCancellation {
+  orderId String @id @map("order_id") @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  operationId String @map("operation_id") @db.Uuid
+  actorId String @map("actor_id") @db.Uuid
+  actorScope String @map("actor_scope")
+  reason String
+  expectedVersion Int @map("expected_version")
+  status String @default("PENDING")
+  code String?
+  leaseToken String? @map("lease_token") @db.Uuid
+  leaseUntil DateTime? @map("lease_until") @db.Timestamptz(6)
+  nextAttemptAt DateTime @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+  order Order @relation(fields:[tenantId,orderId],references:[tenantId,id],onDelete:NoAction,onUpdate:NoAction)
+  tenant Tenant @relation(fields:[tenantId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  @@unique([tenantId,operationId])
+  @@unique([tenantId,orderId])
+  @@map("order_cancellations")
+}
+
+
 model TenantSetting {
   id        String    @id @default(uuid()) @db.Uuid
   tenantId  String    @map("tenant_id") @db.Uuid
@@ -1274,6 +1332,7 @@ model IntegrationConnection {
 }
 
 model Warehouse {
+  fulfillmentOperations FulfillmentOperation[]
   pickOperations PickOperation[]
   pickWaveRequests PickWaveRequest[]
   visualLayouts WarehouseVisualLayout[]
@@ -1461,6 +1520,7 @@ model Carrier {
   name                  String
   logoUrl               String?                   @map("logo_url")
   isActive              Boolean                   @default(true) @map("is_active")
+  monthlyPurchaseVolumeCount Int                  @default(0) @map("monthly_purchase_volume_count")
   createdAt             DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt             DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt             DateTime?                 @map("deleted_at") @db.Timestamptz(6)
@@ -1890,6 +1950,8 @@ model FallbackChainItem {
 }
 
 model Order {
+  aggregateTargets OrderAggregateTarget[]
+  cancellation OrderCancellation?
   withdrawalAddressVersion Int? @map("withdrawal_address_version")
   allocationEventTargets AllocationEventTarget[]
   /// DIRECT uses total recipient collection and item declared values as allocation weights; NULL retains legacy sales pricing.
@@ -2358,7 +2420,9 @@ model ReconciliationBatch {
   completedAt                DateTime?       @map("completed_at") @db.Timestamptz(6)
   completedByPlatformUserId  String?         @map("completed_by_platform_user_id") @db.Uuid
   orcaCompletedByPlatformUser PlatformUser?  @relation("OrcaReconciliationBatchCompletedByPlatformUserId", fields: [completedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  file                       ReconciliationBatchFile?
+  checkpointByte             BigInt          @default(0) @map("checkpoint_byte")
+  fileBytes                  BigInt?         @map("file_bytes")
+  fileReady                  Boolean         @default(false) @map("file_ready")
 
   @@unique([tenantId, id])
   @@index([tenantId, status, createdAt])
@@ -2566,6 +2630,8 @@ model NotificationLog {
 }
 
 model OutboxEvent {
+  orderAggregateTargets OrderAggregateTarget[]
+  sellerNotification SellerNotification?
   allocationEventTargets AllocationEventTarget[]
   receiptCartonConfirmation ReceiptCartonConfirmation? @relation("ReceiptCartonSource")
   receiptNotification ReceiptNotification?
@@ -4397,16 +4463,6 @@ model FreightFeeReversal {
   @@map("freight_fee_reversals")
 }
 
-/// SS-1288: immutable uploaded settlement file; written and read only through SQL functions.
-model ReconciliationBatchFile {
-  batchId   String              @id @map("batch_id") @db.Uuid
-  content   Bytes
-  sha256    String
-  createdAt DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
-  batch     ReconciliationBatch @relation(fields: [batchId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-
-  @@map("reconciliation_batch_files")
-}
 
 // Schematic placements only. Full immutable revisions keep their author and time.
 model WarehouseVisualLayout {
@@ -4419,4 +4475,86 @@ model WarehouseVisualLayout {
   createdBy PlatformUser @relation(fields: [createdByPlatformUserId], references: [id], onDelete: Restrict)
   @@id([warehouseId, revision])
   @@map("warehouse_visual_layouts")
+}
+
+/// SS-1035 delivery receipts. These never change an order, invoice or payout.
+model SellerNotification {
+  id String @id @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  dedupKey String @map("dedup_key")
+  family String
+  payload Json @db.JsonB
+  status String @default("PENDING")
+  claimRef String? @map("claim_ref") @db.Uuid
+  claimedByUserId String? @map("claimed_by_user_id") @db.Uuid
+  recipient String?
+  claimedAt DateTime? @map("claimed_at") @db.Timestamptz(6)
+  completedAt DateTime? @map("completed_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant Tenant @relation(fields:[tenantId], references:[id], onDelete:Restrict, onUpdate:Restrict)
+  event OutboxEvent @relation(fields:[id], references:[id], onDelete:Restrict, onUpdate:Restrict)
+  claimant User? @relation("SellerNotificationClaimant", fields:[tenantId,claimedByUserId], references:[tenantId,id], onDelete:Restrict, onUpdate:Restrict)
+  @@unique([tenantId,dedupKey])
+  @@index([tenantId,family,status,createdAt,id])
+  @@map("seller_notifications")
+}
+
+/// SS-1288 / UC-143: carrier settlement dispute (platform record). Written only through
+/// orca_recon_* SECURITY DEFINER functions; FKs/state checks live in migration 20261022110000.
+model CarrierDispute {
+  id                      String    @id @db.Uuid
+  code                    String    @unique
+  carrierId               String    @map("carrier_id") @db.Uuid
+  batchId                 String    @map("batch_id") @db.Uuid
+  status                  String    @default("OPEN")
+  claimedAmountVnd        Decimal   @map("claimed_amount_vnd") @db.Decimal(20, 0)
+  resolvedAmountVnd       Decimal?  @map("resolved_amount_vnd") @db.Decimal(20, 0)
+  externalTicketRef       String?   @map("external_ticket_ref")
+  createdByPlatformUserId String    @map("created_by_platform_user_id") @db.Uuid
+  createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  resolvedAt              DateTime? @map("resolved_at") @db.Timestamptz(6)
+  version                 Int       @default(1)
+
+  @@index([batchId])
+  @@map("carrier_disputes")
+}
+
+/// One discrepancy row belongs to at most one dispute (append-only).
+model CarrierDisputeRecord {
+  disputeId        String  @map("dispute_id") @db.Uuid
+  recordId         String  @unique(map: "carrier_dispute_records_record_key") @map("record_id") @db.Uuid
+  claimedAmountVnd Decimal @map("claimed_amount_vnd") @db.Decimal(20, 0)
+
+  @@id([disputeId, recordId])
+  @@map("carrier_dispute_records")
+}
+
+/// Append-only dispute correspondence and status history.
+model CarrierDisputeEvent {
+  id                  String   @id @db.Uuid
+  disputeId           String   @map("dispute_id") @db.Uuid
+  kind                String
+  fromStatus          String?  @map("from_status")
+  toStatus            String?  @map("to_status")
+  note                String?
+  actorPlatformUserId String   @map("actor_platform_user_id") @db.Uuid
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([disputeId, createdAt, id], map: "carrier_dispute_events_dispute_idx")
+  @@map("carrier_dispute_events")
+}
+
+/// SS-1317 / UC-70: last published available stock per seller × SKU (version only increases).
+model ChannelStockPublication {
+  tenantId     String   @map("tenant_id") @db.Uuid
+  productId    String   @map("product_id") @db.Uuid
+  availableQty Int      @map("available_qty")
+  version      BigInt
+  publishedAt  DateTime @map("published_at") @db.Timestamptz(6)
+  lastEventId  String   @map("last_event_id") @db.Uuid
+
+  @@id([tenantId, productId])
+  @@map("channel_stock_publications")
 }

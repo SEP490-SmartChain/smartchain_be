@@ -49,6 +49,7 @@ export class Mock3plService implements OnModuleInit, OnModuleDestroy {
   private processing = false;
   constructor(private readonly store: Mock3plStore) {}
   onModuleInit() {
+    if (process.env['MOCK_AUTO_TRACKING'] === 'false') return;
     this.timer = setInterval(() => {
       void this.deliver().catch(() => undefined);
     }, 500);
@@ -124,9 +125,12 @@ export class Mock3plService implements OnModuleInit, OnModuleDestroy {
     };
     const returned =
       mockSample(profile.seed, `${shipmentKey}:return`) < profile.returnRate;
-    const statuses = returned
-      ? ['IN_TRANSIT', 'RETURNING', 'RETURNED']
-      : ['IN_TRANSIT', 'DELIVERED'];
+    const statuses =
+      process.env['MOCK_AUTO_TRACKING'] === 'false'
+        ? []
+        : returned
+          ? ['IN_TRANSIT', 'DELIVERY_FAILED', 'RETURNING', 'RETURNED']
+          : ['IN_TRANSIT', 'DELIVERED'];
     const events = statuses.map(
       (status, i): MockCallback => ({
         eventId: `${waybill}:${status}`,

@@ -6,3 +6,5 @@ export * from './lib/services/settlement-batch.service';
 export * from './lib/services/settlement-ingest.service';
 export * from './lib/domain/settlement-file';
 export * from './lib/domain/settlement-record';
+export * from './lib/services/settlement-review.service';
+export * from './lib/domain/spreadsheet-safe-text';

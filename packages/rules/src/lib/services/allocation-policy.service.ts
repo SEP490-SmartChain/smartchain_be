@@ -57,13 +57,18 @@ export class AllocationPolicyService extends AllocationPolicyPort {
           code: 'RULE.INVALID_CONFIGURATION',
           message: 'Published allocation policy is invalid.',
         });
+      const definition = parseRuleDefinition(snapshot.definition);
       rules.push(
         ...parseRuleSnapshots([
           {
-            ...parseRuleDefinition(snapshot.definition),
             id: row.id,
             version: row.publishedVersion,
+            kind: definition.kind,
+            priority: definition.priority,
             isEnabled: true,
+            exceptionTenantId: definition.exceptionTenantId,
+            condition: definition.condition,
+            action: definition.action,
           },
         ]),
       );

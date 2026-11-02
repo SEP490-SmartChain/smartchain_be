@@ -1,3 +1,5 @@
+import { createHmac } from 'node:crypto';
+
 import 'reflect-metadata';
 
 import { ApplicationError } from '@orca/shared';
@@ -182,5 +184,125 @@ describe('CarrierWebhookService', () => {
     expect(sql).toContain("'CARRIER_WEBHOOK'");
     expect(sql).toContain('carrier_webhook.create');
     expect(sql).toContain("set_config('app.current_tenant','',true)");
+  });
+});
+
+describe('CarrierWebhookService.receiveSimulator', () => {
+  const secret = 'synthetic-mock-callback-secret';
+  const now = new Date('2026-10-22T03:00:00.000Z');
+  const timestamp = String(Math.floor(now.getTime() / 1000));
+  const body = (overrides: Record<string, unknown> = {}) =>
+    Buffer.from(
+      JSON.stringify({
+        version: 1,
+        eventId: 'VIETTEL_POST-0123456789abcdef0123:DELIVERED',
+        carrierCode: 'VIETTEL_POST',
+        packageRef: 'pkg-1',
+        waybill: 'VIETTEL_POST-0123456789abcdef0123',
+        status: 'DELIVERED',
+        occurredAt: '2026-10-22T02:59:00.000Z',
+        ...overrides,
+      }),
+    );
+  const sign = (raw: Buffer, at = timestamp) =>
+    createHmac('sha256', secret).update(`${at}.`).update(raw).digest('hex');
+
+  it('records an authenticated simulator callback as a normalised carrier event', async () => {
+    const { service, createMany } = setup({ MOCK_CALLBACK_SECRET: secret });
+    const raw = body();
+
+    await expect(
+      service.receiveSimulator(
+        { timestamp, signature: sign(raw), rawBody: raw },
+        now,
+      ),
+    ).resolves.toEqual({ accepted: true });
+
+    expect(createMany.mock.calls[0][0].data[0]).toMatchObject({
+      carrierCode: 'VIETTEL_POST',
+      trackingNumber: 'VIETTEL_POST-0123456789abcdef0123',
+      clientReference: 'pkg-1',
+      rawCode: 'DELIVERED',
+      mappingKind: 'STATUS',
+      mappedStatus: 'DELIVERED',
+    });
+  });
+
+  it('keeps an unknown simulator status as UNMAPPED evidence', async () => {
+    const { service, createMany } = setup({ MOCK_CALLBACK_SECRET: secret });
+    const raw = body({ status: 'LOST' });
+
+    await service.receiveSimulator(
+      { timestamp, signature: sign(raw), rawBody: raw },
+      now,
+    );
+
+    expect(createMany.mock.calls[0][0].data[0]).toMatchObject({
+      mappingKind: 'UNMAPPED',
+      mappedStatus: null,
+    });
+  });
+
+  it.each([
+    ['a forged signature', () => ({ timestamp, signature: 'a'.repeat(64) })],
+    [
+      'a replay outside the five-minute window',
+      () => {
+        const old = String(Number(timestamp) - 301);
+        return { timestamp: old, signature: sign(body(), old) };
+      },
+    ],
+    [
+      'a missing timestamp',
+      () => ({ timestamp: undefined, signature: sign(body()) }),
+    ],
+  ])(
+    'rejects with TRACKING.WEBHOOK_UNAUTHENTICATED for %s',
+    async (_case, headers) => {
+      const { service, createMany } = setup({ MOCK_CALLBACK_SECRET: secret });
+
+      expect(
+        await code(
+          service.receiveSimulator({ ...headers(), rawBody: body() }, now),
+        ),
+      ).toBe('TRACKING.WEBHOOK_UNAUTHENTICATED');
+      expect(createMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rejects a signed payload with unexpected fields', async () => {
+    const { service, createMany } = setup({ MOCK_CALLBACK_SECRET: secret });
+    const raw = body({ codVnd: '100000' });
+
+    expect(
+      await code(
+        service.receiveSimulator(
+          { timestamp, signature: sign(raw), rawBody: raw },
+          now,
+        ),
+      ),
+    ).toBe('TRACKING.WEBHOOK_PAYLOAD_INVALID');
+    expect(createMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'in PRODUCTION',
+      { MOCK_CALLBACK_SECRET: secret, CARRIER_ENVIRONMENT: 'PRODUCTION' },
+    ],
+    ['without a configured secret', {}],
+  ])('is disabled %s', async (_case, settings: Record<string, string>) => {
+    const { service, createMany } = setup(settings);
+    const raw = body();
+
+    expect(
+      await code(
+        service.receiveSimulator(
+          { timestamp, signature: sign(raw), rawBody: raw },
+          now,
+        ),
+      ),
+    ).toBe('TRACKING.SIMULATOR_DISABLED');
+    expect(createMany).not.toHaveBeenCalled();
   });
 });

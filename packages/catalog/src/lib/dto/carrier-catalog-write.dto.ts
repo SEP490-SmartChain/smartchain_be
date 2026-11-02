@@ -103,6 +103,22 @@ export class CreateCarrierDto {
 
   @ApiPropertyOptional({
     description:
+      'ORCA-agreed monthly parcel volume used to select the carrier purchase tariff tier',
+    minimum: 0,
+    maximum: 2147483647,
+    default: 0,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: i18nMessage('validation.integer') })
+  @Min(0, { message: i18nMessage('validation.minimum', { min: 0 }) })
+  @Max(2147483647, {
+    message: i18nMessage('validation.maximum', { max: 2147483647 }),
+  })
+  monthlyPurchaseVolumeCount?: number;
+
+  @ApiPropertyOptional({
+    description:
       'Defaults to false: a new carrier has no adapter until an admin enables it',
   })
   @IsOptional()
@@ -120,6 +136,21 @@ export class UpdateCarrierDto {
   @IsOptional()
   @IsBoolean({ message: i18nMessage('validation.boolean') })
   isActive?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'ORCA-agreed monthly parcel volume used to select the carrier purchase tariff tier',
+    minimum: 0,
+    maximum: 2147483647,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: i18nMessage('validation.integer') })
+  @Min(0, { message: i18nMessage('validation.minimum', { min: 0 }) })
+  @Max(2147483647, {
+    message: i18nMessage('validation.maximum', { max: 2147483647 }),
+  })
+  monthlyPurchaseVolumeCount?: number;
 
   @ExpectedUpdatedAt() expectedUpdatedAt!: string;
 }

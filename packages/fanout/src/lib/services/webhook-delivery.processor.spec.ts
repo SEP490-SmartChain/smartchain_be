@@ -105,6 +105,49 @@ describe('Webhook delivery processor', () => {
       attemptsMade: 0,
     } as Job<WebhookDeliveryJob>;
   });
+  it('projects a seller delivery intent to the subscribed business topic with a fresh signed time', async () => {
+    const eventId = context.event.id,
+      tenantId = job.data.tenantId,
+      time = '2026-10-01T00:00:00.000Z';
+    const payload = {
+      topic: 'payout.sent',
+      resourceId: randomUUID(),
+      sourceVersion: '1',
+      occurredAt: time,
+      notBefore: time,
+      expiresAt: null,
+    };
+    context.endpoint.eventTypes = ['payout.sent'];
+    Object.assign(context.event, {
+      warehouseId: null,
+      type: 'seller.notification_requested',
+      payload: {
+        eventId,
+        eventType: 'seller.notification_requested',
+        schemaVersion: 1,
+        occurredAt: time,
+        recordedAt: time,
+        ownerScope: 'TENANT',
+        tenantId,
+        warehouseId: null,
+        payload,
+      },
+    });
+    await processor.process(job);
+    const call = transport.post.mock.calls[0];
+    if (!call) throw new Error('Expected a signed delivery');
+    const [, body, headers] = call;
+    expect(JSON.parse(body)).toMatchObject({
+      eventId,
+      tenantId,
+      topic: 'payout.sent',
+      data: payload,
+      sentAt: expect.any(String),
+    });
+    expect(headers[WEBHOOK_SECRET_HEADER]).toBe(signWebhookBody(body, secret));
+    expect(body).not.toContain('recipient');
+    expect(body).not.toContain('seller.notification_requested');
+  });
   it('signs exact transmitted bytes and records a 2xx ACK', async () => {
     await processor.process(job);
     const call = transport.post.mock.calls[0];
@@ -162,6 +205,84 @@ describe('Webhook delivery processor', () => {
       job.data,
       expect.objectContaining({ status: 'DELIVERED' }),
     );
+  });
+  it('signs a delivery timestamp on shipment events so WF-07 can reject replays', async () => {
+    await processor.process(job);
+
+    const call = transport.post.mock.calls[0];
+    if (!call) throw new Error('Expected signed shipment POST');
+    const [, body, headers] = call;
+    const value = JSON.parse(body);
+    expect(Object.keys(value).sort()).toEqual(
+      [
+        'data',
+        'eventId',
+        'occurredAt',
+        'schemaVersion',
+        'sentAt',
+        'tenantId',
+        'topic',
+      ].sort(),
+    );
+    expect(Number.isFinite(Date.parse(value.sentAt))).toBe(true);
+    expect(headers[WEBHOOK_SECRET_HEADER]).toBe(signWebhookBody(body, secret));
+  });
+  it('delivers a seller-level available stock event that has no warehouse', async () => {
+    const occurredAt = '2026-10-22T01:00:00.000Z';
+    const productId = randomUUID();
+    context.event.type = 'stock.available_changed';
+    context.event.warehouseId = null;
+    context.endpoint.eventTypes = ['stock.available_changed'];
+    context.event.payload = {
+      eventId: context.event.id,
+      eventType: 'stock.available_changed',
+      schemaVersion: 1,
+      occurredAt,
+      recordedAt: occurredAt,
+      ownerScope: 'TENANT',
+      tenantId: context.event.tenantId,
+      warehouseId: null,
+      payload: { productId, sku: 'SKU-1', availableQty: 7, version: 3 },
+    };
+
+    await processor.process(job);
+
+    const call = transport.post.mock.calls[0];
+    if (!call) throw new Error('Expected signed stock POST');
+    const value = JSON.parse(call[1]);
+    expect(value).toMatchObject({
+      topic: 'stock.available_changed',
+      data: { productId, sku: 'SKU-1', availableQty: 7, version: 3 },
+    });
+    expect(value.sentAt).toEqual(expect.any(String));
+    expect(repository.record).toHaveBeenCalledWith(
+      job.data,
+      expect.objectContaining({ status: 'DELIVERED' }),
+    );
+  });
+  it('rejects an available stock event that claims a warehouse', async () => {
+    context.event.type = 'stock.available_changed';
+    context.endpoint.eventTypes = ['stock.available_changed'];
+    context.event.payload = {
+      eventId: context.event.id,
+      eventType: 'stock.available_changed',
+      schemaVersion: 1,
+      occurredAt: '2026-10-22T01:00:00.000Z',
+      recordedAt: '2026-10-22T01:00:00.000Z',
+      ownerScope: 'TENANT',
+      tenantId: context.event.tenantId,
+      warehouseId: context.event.warehouseId,
+      payload: {
+        productId: randomUUID(),
+        sku: 'SKU-1',
+        availableQty: 7,
+        version: 3,
+      },
+    };
+
+    await expect(processor.process(job)).rejects.toThrow();
+
+    expect(transport.post).not.toHaveBeenCalled();
   });
   it('does not mark delivery or endpoint health failed when the local encryption key is missing', async () => {
     const key = process.env['CREDENTIAL_ENCRYPTION_KEY'];

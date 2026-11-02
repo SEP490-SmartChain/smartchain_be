@@ -3,6 +3,7 @@ import 'reflect-metadata';
 import { ConfigService } from '@nestjs/config';
 
 import { PrismaService } from '@orca/db';
+import { SettlementFileStorage } from '@orca/shared';
 
 import { SETTLEMENT_CSV_V1_HEADER } from '../domain/settlement-file';
 import {
@@ -13,17 +14,42 @@ import {
 const batchId = '00000000-0000-4000-8000-000000000010';
 const shipmentId = '00000000-0000-4000-8000-000000000001';
 const tenantId = '00000000-0000-4000-8000-000000000002';
+const fileKey = `reconciliation-settlements/${batchId}.csv`;
 
-function file(rows: number): Buffer {
-  const lines = [SETTLEMENT_CSV_V1_HEADER];
-  for (let i = 1; i <= rows; i++)
-    lines.push(`1,demo,GHN-${i},DELIVERED,230000,19000,0,211000`);
-  return Buffer.from(lines.join('\r\n'));
+function file(rows: readonly string[]): Buffer {
+  return Buffer.from([SETTLEMENT_CSV_V1_HEADER, ...rows].join('\r\n'));
+}
+function delivered(i: number): string {
+  return `1,demo,GHN-${i},DELIVERED,230000,19000,0,211000`;
 }
 
 describe('SettlementIngestService.processNextChunk', () => {
   const queryRaw = jest.fn();
+  const getRange = jest.fn();
   let service: SettlementIngestService;
+
+  function claim(
+    content: Buffer,
+    checkpointRow: number,
+    checkpointByte: number,
+    totalRows: number,
+  ) {
+    queryRaw.mockResolvedValueOnce([
+      {
+        batch_id: batchId,
+        carrier_code: 'GHN',
+        file_key: fileKey,
+        checkpoint_row: checkpointRow,
+        checkpoint_byte: BigInt(checkpointByte),
+        total_rows: totalRows,
+        file_bytes: BigInt(content.length),
+      },
+    ]);
+    getRange.mockImplementation(
+      async (_key: string, start: number, max: number) =>
+        content.subarray(start, start + max),
+    );
+  }
 
   beforeEach(() => {
     jest.resetAllMocks();
@@ -34,29 +60,36 @@ describe('SettlementIngestService.processNextChunk', () => {
         work: (tx: { $queryRaw: typeof queryRaw }) => Promise<unknown>,
       ) => work({ $queryRaw: queryRaw }),
     } as unknown as PrismaService;
-    service = new SettlementIngestService(prisma, new ConfigService({}));
+    service = new SettlementIngestService(prisma, new ConfigService({}), {
+      put: jest.fn(),
+      getRange,
+    } as unknown as SettlementFileStorage);
   });
 
-  it('returns false without any lookup when no batch is queued', async () => {
+  it('returns false without reading the file when no batch is queued', async () => {
     queryRaw.mockResolvedValueOnce([]);
 
     await expect(service.processNextChunk()).resolves.toBe(false);
 
-    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(getRange).not.toHaveBeenCalled();
   });
 
-  it('stores the next bounded chunk from the checkpoint with classified records', async () => {
-    const rows = SETTLEMENT_CHUNK_ROWS + 3;
+  it('reads only a bounded range from the byte checkpoint and stores the next rows', async () => {
+    const rows = Array.from({ length: SETTLEMENT_CHUNK_ROWS + 3 }, (_, i) =>
+      delivered(i + 1),
+    );
+    const content = file(rows);
+    const header = SETTLEMENT_CSV_V1_HEADER.length + 2;
+    const firstChunkBytes = rows
+      .slice(0, SETTLEMENT_CHUNK_ROWS)
+      .reduce((sum, row) => sum + row.length + 2, 0);
+    claim(
+      content,
+      SETTLEMENT_CHUNK_ROWS,
+      header + firstChunkBytes,
+      rows.length,
+    );
     queryRaw
-      .mockResolvedValueOnce([
-        {
-          batch_id: batchId,
-          carrier_code: 'GHN',
-          checkpoint_row: SETTLEMENT_CHUNK_ROWS,
-          total_rows: rows,
-          content: file(rows),
-        },
-      ])
       .mockResolvedValueOnce([
         {
           tracking_number: `GHN-${SETTLEMENT_CHUNK_ROWS + 1}`,
@@ -72,24 +105,63 @@ describe('SettlementIngestService.processNextChunk', () => {
 
     await expect(service.processNextChunk()).resolves.toBe(true);
 
-    const storeCall = queryRaw.mock.calls[2] ?? [];
-    expect(storeCall[2]).toBe(SETTLEMENT_CHUNK_ROWS + 1);
-    const records = JSON.parse(String(storeCall[3])) as {
+    expect(getRange).toHaveBeenCalledWith(
+      fileKey,
+      header + firstChunkBytes,
+      expect.any(Number),
+    );
+    const store = queryRaw.mock.calls[2] ?? [];
+    expect(store[2]).toBe(SETTLEMENT_CHUNK_ROWS + 1);
+    expect(store[3]).toBe(header + firstChunkBytes);
+    expect(store[4]).toBe(content.length);
+    const records = JSON.parse(String(store[5])) as {
       rowNumber: number;
       matchStatus: string;
     }[];
-    expect(records).toHaveLength(3);
+    expect(records.map((r) => r.matchStatus)).toEqual([
+      'AUTO_MATCHED',
+      'NOT_FOUND',
+      'NOT_FOUND',
+    ]);
+  });
+
+  it('stores malformed rows as INVALID evidence and still advances', async () => {
+    const content = file(['1,demo,GHN-1,LOST,0,0,0,0', delivered(2)]);
+    claim(content, 0, SETTLEMENT_CSV_V1_HEADER.length + 2, 2);
+    queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+
+    await expect(service.processNextChunk()).resolves.toBe(true);
+
+    const store = queryRaw.mock.calls[2] ?? [];
+    const records = JSON.parse(String(store[5])) as {
+      matchStatus: string;
+      discrepancies: string[];
+    }[];
     expect(records[0]).toMatchObject({
-      rowNumber: SETTLEMENT_CHUNK_ROWS + 1,
-      matchStatus: 'AUTO_MATCHED',
+      matchStatus: 'INVALID',
+      discrepancies: ['INVALID_ROW:STATUS'],
     });
-    expect(records[1]).toMatchObject({ matchStatus: 'NOT_FOUND' });
+    expect(store[4]).toBe(content.length);
+  });
+
+  it('rejects with RECONCILIATION.UNREADABLE_SETTLEMENT_RANGE when no complete row fits the range', async () => {
+    const content = Buffer.concat([
+      Buffer.from(`${SETTLEMENT_CSV_V1_HEADER}\r\n`),
+      Buffer.alloc(2 * 1024 * 1024, 0x61),
+      Buffer.from('\n'),
+    ]);
+    claim(content, 0, SETTLEMENT_CSV_V1_HEADER.length + 2, 1);
+
+    await expect(service.processNextChunk()).rejects.toMatchObject({
+      code: 'RECONCILIATION.UNREADABLE_SETTLEMENT_RANGE',
+    });
   });
 
   it('rejects an invalid tolerance before touching the database', async () => {
     service = new SettlementIngestService(
       {} as PrismaService,
       new ConfigService({ RECON_TOLERANCE_VND: '-1' }),
+      {} as SettlementFileStorage,
     );
 
     await expect(service.processNextChunk()).rejects.toMatchObject({

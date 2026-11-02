@@ -19,13 +19,13 @@ INSERT INTO carrier_webhook_receipts(id,carrier_code,dedupe_key,tracking_number,
  VALUES('00006020-0000-4000-8000-000000000001','GHN',repeat('a',64),'TRACK-S6-A','delivered','2026-10-17T02:00:00Z','STATUS','DELIVERED',repeat('a',64));
 INSERT INTO carrier_webhook_receipts(id,carrier_code,dedupe_key,tracking_number,raw_code,event_time,mapping_kind,mapped_status,payload_hash)
  VALUES(gen_random_uuid(),'GHN',repeat('a',64),'TRACK-S6-A','delivered','2026-10-17T02:00:00Z','STATUS','DELIVERED',repeat('a',64)) ON CONFLICT DO NOTHING;
-SELECT orca_test_assert((SELECT count(*)=1 FROM carrier_webhook_receipts),'S6 admission retry creates one durable receipt');
+SELECT orca_test_assert((SELECT count(*)=1 FROM carrier_webhook_receipts),'SS-1266 admission retry creates one durable receipt');
 SELECT orca_test_error($q$INSERT INTO carrier_webhook_receipts(id,carrier_code,dedupe_key,tracking_number,raw_code,event_time,mapping_kind,mapped_status,payload_hash)
- VALUES(gen_random_uuid(),'GHTK',repeat('a',64),'OTHER','5',now(),'STATUS','DELIVERED',repeat('a',64))$q$,'42501','S6 admission cannot impersonate another carrier');
-SELECT orca_test_error($q$SELECT orca_tracking_apply_event('00006020-0000-4000-8000-000000000001','00001100-0000-0000-0000-000000000002','IN_TRANSIT',true,NULL,'[]')$q$,'42501','S6 API role cannot invoke worker write function');
+ VALUES(gen_random_uuid(),'GHTK',repeat('a',64),'OTHER','5',now(),'STATUS','DELIVERED',repeat('a',64))$q$,'42501','SS-1266 admission cannot impersonate another carrier');
+SELECT orca_test_error($q$SELECT orca_tracking_apply_event('00006020-0000-4000-8000-000000000001','00001100-0000-0000-0000-000000000002','IN_TRANSIT',true,NULL,'[]')$q$,'42501','SS-1266 API role cannot invoke worker write function');
 RESET SESSION AUTHORIZATION;
 
-CREATE FUNCTION pg_temp.s6_events(receipt uuid,shipment uuid,fulfillment uuid,dedupe text,previous text,next text) RETURNS jsonb LANGUAGE sql AS $$
+CREATE FUNCTION pg_temp.tmp_events(receipt uuid,shipment uuid,fulfillment uuid,dedupe text,previous text,next text) RETURNS jsonb LANGUAGE sql AS $$
  SELECT jsonb_build_array(jsonb_build_object('eventId',gen_random_uuid(),'eventType','shipment.status_changed','schemaVersion',1,'ownerScope','TENANT',
   'tenantId','00000100-0000-0000-0000-000000000001','warehouseId','00000400-0000-0000-0000-000000000001',
   'payload',jsonb_build_object('shipmentId',shipment,'fulfillmentOrderId',fulfillment,'orderId','00001030-0000-0000-0000-000000000001',
@@ -35,11 +35,11 @@ SET SESSION AUTHORIZATION orca_worker_app;
 SELECT set_config('app.actor_scope','SYSTEM',true),set_config('app.system_job','tracking_ingest',true),
  set_config('app.orca_action','shipment.update',true),set_config('app.job_id','00006020-0000-4000-8000-000000000001',true);
 SELECT orca_test_assert(orca_tracking_apply_event('00006020-0000-4000-8000-000000000001','00001100-0000-0000-0000-000000000002','IN_TRANSIT',true,NULL,
- pg_temp.s6_events('00006020-0000-4000-8000-000000000001','00001100-0000-0000-0000-000000000002','00001050-0000-0000-0000-000000000001',repeat('a',64),'IN_TRANSIT','DELIVERED'))='APPLIED','S6 worker applies delivered child');
-SELECT orca_test_assert(orca_tracking_apply_event('00006020-0000-4000-8000-000000000001','00001100-0000-0000-0000-000000000002','DELIVERED',false,'SAME_STATUS','[]')='DUPLICATE','S6 replay does not create another business effect');
+ pg_temp.tmp_events('00006020-0000-4000-8000-000000000001','00001100-0000-0000-0000-000000000002','00001050-0000-0000-0000-000000000001',repeat('a',64),'IN_TRANSIT','DELIVERED'))='APPLIED','SS-1266 worker applies delivered child');
+SELECT orca_test_assert(orca_tracking_apply_event('00006020-0000-4000-8000-000000000001','00001100-0000-0000-0000-000000000002','DELIVERED',false,'SAME_STATUS','[]')='DUPLICATE','SS-1266 replay does not create another business effect');
 RESET SESSION AUTHORIZATION;
-SELECT orca_test_assert((SELECT status='PARTIALLY_DELIVERED' FROM orders WHERE id='00001030-0000-0000-0000-000000000001'),'S6 first delivered child does not complete the parent');
-SELECT orca_test_assert((SELECT count(*)=1 FROM tracking_events WHERE shipment_id='00001100-0000-0000-0000-000000000002'),'S6 duplicate receipt writes exactly one tracking event');
+SELECT orca_test_assert((SELECT status='PARTIALLY_DELIVERED' FROM orders WHERE id='00001030-0000-0000-0000-000000000001'),'SS-1266 first delivered child does not complete the parent');
+SELECT orca_test_assert((SELECT count(*)=1 FROM tracking_events WHERE shipment_id='00001100-0000-0000-0000-000000000002'),'SS-1266 duplicate receipt writes exactly one tracking event');
 
 INSERT INTO carrier_webhook_receipts(id,carrier_code,dedupe_key,tracking_number,raw_code,event_time,mapping_kind,mapped_status,payload_hash) VALUES
  ('00006020-0000-4000-8000-000000000002','GHN',repeat('b',64),'TRACK-S6-B','delivered','2026-10-17T02:00:00Z','STATUS','DELIVERED',repeat('b',64)),
@@ -48,25 +48,25 @@ INSERT INTO carrier_webhook_receipts(id,carrier_code,dedupe_key,tracking_number,
 SET SESSION AUTHORIZATION orca_worker_app;
 SELECT set_config('app.orca_action','shipment.update',true),set_config('app.job_id','00006020-0000-4000-8000-000000000004',true);
 -- A decision made before a concurrent checkpoint advance must be rejected in SQL.
-SELECT orca_test_assert(orca_tracking_apply_event('00006020-0000-4000-8000-000000000004','00006010-0000-4000-8000-000000000001','IN_TRANSIT',true,NULL,'[]')='CONFLICT','S6 locked checkpoint rejects stale worker decision');
+SELECT orca_test_assert(orca_tracking_apply_event('00006020-0000-4000-8000-000000000004','00006010-0000-4000-8000-000000000001','IN_TRANSIT',true,NULL,'[]')='CONFLICT','SS-1266 locked checkpoint rejects stale worker decision');
 SELECT set_config('app.job_id','00006020-0000-4000-8000-000000000002',true);
 SELECT orca_test_assert(orca_tracking_apply_event('00006020-0000-4000-8000-000000000002','00006010-0000-4000-8000-000000000001','IN_TRANSIT',true,NULL,
- pg_temp.s6_events('00006020-0000-4000-8000-000000000002','00006010-0000-4000-8000-000000000001','00001050-0000-0000-0000-000000000002',repeat('b',64),'IN_TRANSIT','DELIVERED'))='APPLIED','S6 second delivered child applies');
+ pg_temp.tmp_events('00006020-0000-4000-8000-000000000002','00006010-0000-4000-8000-000000000001','00001050-0000-0000-0000-000000000002',repeat('b',64),'IN_TRANSIT','DELIVERED'))='APPLIED','SS-1266 second delivered child applies');
 SELECT set_config('app.job_id','00006020-0000-4000-8000-000000000003',true);
-SELECT orca_test_assert(orca_tracking_apply_event('00006020-0000-4000-8000-000000000003','00006010-0000-4000-8000-000000000001','DELIVERED',false,'UNMAPPED','[]')='RECORDED','S6 unknown carrier status preserves evidence');
+SELECT orca_test_assert(orca_tracking_apply_event('00006020-0000-4000-8000-000000000003','00006010-0000-4000-8000-000000000001','DELIVERED',false,'UNMAPPED','[]')='RECORDED','SS-1266 unknown carrier status preserves evidence');
 RESET SESSION AUTHORIZATION;
-SELECT orca_test_assert((SELECT status='DELIVERED' FROM orders WHERE id='00001030-0000-0000-0000-000000000001'),'S6 all delivered children complete the parent');
-SELECT orca_test_assert((SELECT count(*)=2 FROM order_status_history WHERE order_id='00001030-0000-0000-0000-000000000001' AND actor_scope='SYSTEM'),'S6 aggregate transitions retain system audit evidence');
-SELECT orca_test_assert((SELECT count(*)=1 FROM operational_exceptions WHERE aggregate_id='00006020-0000-4000-8000-000000000003' AND reason_code='TRACKING.UNMAPPED_STATUS'),'S6 unmapped status creates one operational exception');
-SELECT orca_test_assert((SELECT count(*)=2 FROM outbox_events WHERE aggregate_type='shipment' AND type='shipment.status_changed' AND aggregate_id IN ('00001100-0000-0000-0000-000000000002','00006010-0000-4000-8000-000000000001')),'S6 shipment mutations and outbound events commit once together');
+SELECT orca_test_assert((SELECT status='DELIVERED' FROM orders WHERE id='00001030-0000-0000-0000-000000000001'),'SS-1266 all delivered children complete the parent');
+SELECT orca_test_assert((SELECT count(*)=2 FROM order_status_history WHERE order_id='00001030-0000-0000-0000-000000000001' AND actor_scope='SYSTEM'),'SS-1266 aggregate transitions retain system audit evidence');
+SELECT orca_test_assert((SELECT count(*)=1 FROM operational_exceptions WHERE aggregate_id='00006020-0000-4000-8000-000000000003' AND reason_code='TRACKING.UNMAPPED_STATUS'),'SS-1266 unmapped status creates one operational exception');
+SELECT orca_test_assert((SELECT count(*)=2 FROM outbox_events WHERE aggregate_type='shipment' AND type='shipment.status_changed' AND aggregate_id IN ('00001100-0000-0000-0000-000000000002','00006010-0000-4000-8000-000000000001')),'SS-1266 shipment mutations and outbound events commit once together');
 SET SESSION AUTHORIZATION app_user;
 SELECT set_config('app.actor_scope','TENANT',true),set_config('app.orca_action','shipment.read',true),
  set_config('app.seller_user','00000200-0000-0000-0000-000000000001',true),set_config('app.current_tenant','00000100-0000-0000-0000-000000000001',true),
  set_config('app.platform_user','',true),set_config('app.system_job','',true),set_config('app.job_id','',true),set_config('app.warehouse','',true);
-SELECT orca_test_assert((SELECT count(*)=3 FROM tracking_events WHERE shipment_id IN ('00001100-0000-0000-0000-000000000002','00006010-0000-4000-8000-000000000001')),'S6 timeline allows the shipment-owning seller');
+SELECT orca_test_assert((SELECT count(*)=3 FROM tracking_events WHERE shipment_id IN ('00001100-0000-0000-0000-000000000002','00006010-0000-4000-8000-000000000001')),'SS-1266 timeline allows the shipment-owning seller');
 SELECT set_config('app.seller_user','00000200-0000-0000-0000-000000000003',true),set_config('app.current_tenant','00000100-0000-0000-0000-000000000002',true);
-SELECT orca_test_assert((SELECT count(*)=0 FROM tracking_events),'S6 another seller cannot read the shipment timeline');
+SELECT orca_test_assert((SELECT count(*)=0 FROM tracking_events),'SS-1266 another seller cannot read the shipment timeline');
 SELECT set_config('app.actor_scope','',true),set_config('app.orca_action','',true);
-SELECT orca_test_assert((SELECT count(*)=0 FROM tracking_events),'S6 missing scope/action denies timeline reads');
+SELECT orca_test_assert((SELECT count(*)=0 FROM tracking_events),'SS-1266 missing scope/action denies timeline reads');
 RESET SESSION AUTHORIZATION;
 ROLLBACK;
