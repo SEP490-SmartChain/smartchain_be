@@ -15,6 +15,7 @@ import {
   InboundPutawayWorkerModule,
   ReceiptBillingWorkerModule,
   InventoryWorkerModule,
+  ReturnsWorkerModule,
   ExpiryWorkerModule,
 } from '@orca/inventory';
 import { OrdersWorkerModule } from '@orca/orders';
@@ -47,6 +48,7 @@ import { workerEnvironmentSchema } from './environment.schema';
     IamWorkerModule,
     OrdersWorkerModule,
     InventoryWorkerModule,
+    ReturnsWorkerModule,
     ExpiryWorkerModule,
     InboundPutawayWorkerModule,
     AllocationWorkerModule.register([
@@ -56,7 +58,7 @@ import { workerEnvironmentSchema } from './environment.schema';
     ReceiptBillingWorkerModule,
     RatingModule,
     DispatchWorkerModule.register({ imports: [UploadModule] }),
-    TrackingModule,
+    TrackingModule.register({ imports: [UploadModule] }),
     TrackingWorkerModule,
     ReconciliationModule.register({ imports: [UploadModule] }),
     ReconciliationWorkerModule.register({ imports: [UploadModule] }),

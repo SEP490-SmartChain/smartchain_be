@@ -610,20 +610,30 @@ Có **46 bảng bổ sung/thay thế** trong danh mục này: 43 baseline, một
 
 **Scope:** SELLER và ORIGIN WAREHOUSE. **Trace:** UC-105–UC-111.
 
-| Field tối thiểu                  | Kiểu và ý nghĩa                            |
-| -------------------------------- | ------------------------------------------ |
-| `tenant_id`                      | uuid FK — seller                           |
-| `fulfillment_order_id`           | uuid FK — original child                   |
-| `origin_warehouse_id`            | uuid FK — kho gốc                          |
-| `return_kind`                    | enum — FAILED_DELIVERY/POST_DELIVERY       |
-| `status`                         | enum — lifecycle return                    |
-| `requested_at`                   | timestamptz — request                      |
-| `authorized_by_platform_user_id` | uuid nullable FK — review                  |
-| `arrived_at`                     | timestamptz nullable — starts 48h deadline |
-| `inspection_due_at`              | timestamptz nullable — deadline snapshot   |
-| `external_return_ref`            | text nullable — event dedup                |
+| Field tối thiểu                  | Kiểu và ý nghĩa                                                                |
+| -------------------------------- | ------------------------------------------------------------------------------ |
+| `tenant_id`                      | uuid FK — seller                                                               |
+| `fulfillment_order_id`           | uuid FK — original child                                                       |
+| `origin_warehouse_id`            | uuid FK — kho gốc                                                              |
+| `return_kind`                    | enum — FAILED_DELIVERY/POST_DELIVERY                                           |
+| `status`                         | enum — lifecycle return                                                        |
+| `requested_at`                   | timestamptz — request                                                          |
+| `authorized_by_platform_user_id` | uuid nullable FK — review                                                      |
+| `arrived_at`                     | timestamptz nullable — starts 48h deadline                                     |
+| `inspection_due_at`              | timestamptz nullable — deadline snapshot                                       |
+| `external_return_ref`            | text nullable — event dedup                                                    |
+| `version`                        | int — optimistic lifecycle revision                                            |
+| `reason`                         | text nullable — bounded request reason                                         |
+| `reverse_parcel`                 | jsonb nullable — declared measured reverse parcel, frozen at Ops authorization |
+| `pickup_address`                 | jsonb nullable — private request snapshot                                      |
 
 **FK và invariant:** Unique external ref namespace; POST_DELIVERY within RETURN_WINDOW_DAYS và delivered child. Không giả tạo warehouse chuyển kho; return freight seller paid. Reverse shipment references return case, không overwrite outbound shipment.
+
+Sprint 6 P3 uses `post:<operationId>` / `failed:<shipmentId>` namespaces, locked
+source caps and live action-specific RLS. Separate restricted-worker
+`return_event_receipts` and `return_event_failures` retain consumer dedup and
+bounded retry without changing shipment fanout state. See
+[implementation and integration limits](docs/SPRINT6-P3-RETURNS-RECALL.md).
 
 ### 8.25 return_lines
 
@@ -646,6 +656,8 @@ Có **46 bảng bổ sung/thay thế** trong danh mục này: 43 baseline, một
 | `reviewed_at`                   | timestamptz nullable — approved classification |
 | `operation_key`                 | text — physical return confirmation dedup      |
 | `evidence_key`                  | text nullable — inspection evidence            |
+| `evidence_metadata`             | jsonb nullable — verified checksum/type/size   |
+| `review_reason`                 | text nullable — Manager approval/correction    |
 
 **FK và invariant:** Lock original provenance for cumulative returns across cases; tổng <= actual shipped quantity, POST_DELIVERY <= delivered portion, FAILED_DELIVERY <= undelivered failed portion; hai loại không dùng lại cùng units. UNIQUE(tenant_id,operation_key); receiving classifications conserve actual qty theo state, restocked/quarantined/disposed không đếm trùng. Reviewed classification before restock; lot current eligibility checked again. Disposal authority separate from QC approval; return confirmation idempotent.
 
@@ -1133,3 +1145,9 @@ Rollback trước target writes cần xét cả schema/RLS, không chỉ switch 
 - [ ] Migration tested on disposable DB with old data fixtures, reconciliation and rollback plan; schema/client/Swagger/source docs synchronized.
 
 Đã kiểm thử migration fresh/upgrade, dữ liệu legacy, RLS bằng role thật, booking/provenance, financial guards và hai tình huống concurrency trên PostgreSQL 15/16. Checklist end-to-end phía trên vẫn chưa nghiệm thu trọn vẹn; FEFO load, API/UI privacy, provider sandbox và restore drill chưa chạy. Kết quả có phạm vi rõ ở [ORCA-SRS-VERIFICATION.md](docs/ORCA-SRS-VERIFICATION.md).
+
+Sprint 6 completion (01/11/2026): shipments adds tracking_polled_at/tracking_failures.
+Internal warehouse_return_notices tracks SMTP claim/ACK/UNKNOWN separately from
+seller webhook deliveries; return_event_receipts/failures and warehouse notices
+have forced RLS with function-only access. Request DTOs receive only scoped notice
+status. See [P3 integration](docs/SPRINT6-P3-RETURNS-RECALL.md).

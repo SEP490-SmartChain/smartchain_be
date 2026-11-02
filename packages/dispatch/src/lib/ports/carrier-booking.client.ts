@@ -21,12 +21,13 @@ export interface CarrierParty {
   readonly ward: string;
   readonly newAddress: boolean;
 }
-/** Core callers must load PACKED/verified evidence and the persisted reference from DB. */
+/** Core callers load verified outbound or measured authorized-return evidence from DB. */
 export interface PackedCarrierParcel {
   readonly deliveryNote?: string;
   readonly reference: string;
-  readonly status: 'PACKED';
-  readonly contentsVerified: true;
+  readonly status: 'PACKED' | 'AUTHORIZED_RETURN';
+  readonly returnOrderId?: string;
+  readonly contentsVerified: boolean;
   readonly weightG: number;
   readonly lengthCm: number;
   readonly widthCm: number;
@@ -42,7 +43,20 @@ export interface CarrierWaybill {
   readonly trackingNumber: string;
   readonly reference: string;
 }
+export interface CarrierTrackingUpdate {
+  readonly trackingNumber: string;
+  readonly status: string;
+  readonly eventCode: string;
+  readonly eventTime: string;
+}
 export abstract class CarrierBookingClient {
+  async track(
+    _account: CarrierBookingAccount,
+    _trackingNumber: string,
+  ): Promise<CarrierTrackingUpdate> {
+    throw new Error('DISPATCH.TRACKING_UNSUPPORTED');
+  }
+
   abstract resolve(
     account: CarrierBookingAccount,
     reference: string,

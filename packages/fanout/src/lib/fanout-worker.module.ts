@@ -3,6 +3,8 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 
 import { DbModule } from '@orca/db';
+import { SmtpEmailTransport } from '@orca/iam';
+import { WarehouseReturnNotifier } from './services/warehouse-return-notifier.service';
 
 import { WebhookDeliveryTransport } from './adapters/webhook-delivery.transport';
 import {
@@ -23,6 +25,8 @@ import { WebhookDeliveryProcessor } from './services/webhook-delivery.processor'
     BullModule.registerQueue({ name: WEBHOOK_DELIVERY_QUEUE }),
   ],
   providers: [
+    SmtpEmailTransport,
+    WarehouseReturnNotifier,
     WebhookDeliveryConfig,
     WebhookDeliveryTransport,
     FanoutService,

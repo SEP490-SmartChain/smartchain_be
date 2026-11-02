@@ -77,7 +77,15 @@ export class Mock3plCarrierBookingClient extends CarrierBookingClient {
     parcel: PackedCarrierParcel,
   ): Promise<CarrierWaybill> {
     const s = this.settings(account);
-    if (parcel.status !== 'PACKED' || parcel.contentsVerified !== true)
+    if (
+      !(
+        (parcel.status === 'PACKED' && parcel.contentsVerified === true) ||
+        (parcel.status === 'AUTHORIZED_RETURN' &&
+          parcel.contentsVerified === false &&
+          typeof parcel.returnOrderId === 'string' &&
+          parcel.reference === `orca-r-${parcel.returnOrderId}`)
+      )
+    )
       throw bookingError('PACKED_EVIDENCE_REQUIRED');
     const response = await this.http.request({
       method: 'POST',
@@ -107,6 +115,31 @@ export class Mock3plCarrierBookingClient extends CarrierBookingClient {
     if (body?.['packageRef'] !== parcel.reference)
       throw bookingError('CARRIER_OUTCOME_UNCERTAIN', 'DEPENDENCY_RESPONSE');
     return this.waybill(body['waybill'], parcel.reference);
+  }
+
+  override async track(account: CarrierBookingAccount, trackingNumber: string) {
+    const s = this.settings(account);
+    const response = await this.http.request({
+      method: 'GET',
+      url: `${s.base}/tracking/${encodeURIComponent(trackingNumber)}`,
+      headers: s.headers,
+      params: { scenarioId: s.scenarioId },
+    });
+    const body = record(response.data);
+    if (
+      response.status !== 200 ||
+      body?.['trackingNumber'] !== trackingNumber ||
+      typeof body['status'] !== 'string' ||
+      typeof body['eventTime'] !== 'string' ||
+      !Number.isFinite(Date.parse(body['eventTime']))
+    )
+      throw bookingError('TRACKING_EVIDENCE_REQUIRED', 'DEPENDENCY_RESPONSE');
+    return {
+      trackingNumber,
+      status: body['status'],
+      eventCode: body['status'],
+      eventTime: new Date(body['eventTime']).toISOString(),
+    };
   }
   override async lookup(
     account: CarrierBookingAccount,
@@ -237,6 +270,9 @@ export class RoutingCarrierBookingClient extends CarrierBookingClient {
     if (account.environment !== DeploymentEnvironment.SANDBOX)
       throw bookingError('SIMULATOR_FORBIDDEN_IN_PRODUCTION', 'VALIDATION');
     return this.simulator;
+  }
+  override async track(a: CarrierBookingAccount, tracking: string) {
+    return this.pick(a).track(a, tracking);
   }
   override async resolve(a: CarrierBookingAccount, ref: string) {
     return this.pick(a).resolve(a, ref);

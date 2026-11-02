@@ -1,4 +1,9 @@
 import {
+  RETURN_NOTICE_TOPICS,
+  isReturnNoticeEventV1,
+  type ReturnNoticeEventV1,
+} from './return-notice-events';
+import {
   SELLER_NOTIFICATION_REQUESTED,
   isSellerNotificationEventV1,
   type SellerNotificationEventV1,
@@ -26,6 +31,7 @@ import {
 
 export const OUTBOUND_EVENT_TOPICS = [
   ...SHIPMENT_EVENT_TOPICS,
+  ...RETURN_NOTICE_TOPICS,
   ...INVENTORY_ALERT_TOPICS,
   ASN_RECEIVED_TOPIC,
   SELLER_NOTIFICATION_REQUESTED,
@@ -35,6 +41,7 @@ export const OUTBOUND_EVENT_TOPICS = [
 /** Topics whose receivers verify a signed delivery time to reject replays (WF-05/07/08). */
 export const SIGNED_SENT_AT_TOPICS: ReadonlySet<string> = new Set([
   ASN_RECEIVED_TOPIC,
+  ...RETURN_NOTICE_TOPICS,
   ...SHIPMENT_EVENT_TOPICS,
   STOCK_AVAILABLE_CHANGED_TOPIC,
   SELLER_NOTIFICATION_REQUESTED,
@@ -45,9 +52,11 @@ export function isOutboundEventV1(
   | ShipmentEventV1
   | InventoryAlertEventV1
   | AsnReceivedEventV1
+  | ReturnNoticeEventV1
   | SellerNotificationEventV1
   | StockAvailabilityEventV1 {
   return (
+    isReturnNoticeEventV1(value) ||
     isShipmentEventV1(value) ||
     isInventoryAlertEventV1(value) ||
     isAsnReceivedEventV1(value) ||
@@ -62,6 +71,7 @@ export function outboundWebhookTopic(
     | ShipmentEventV1
     | InventoryAlertEventV1
     | AsnReceivedEventV1
+    | ReturnNoticeEventV1
     | SellerNotificationEventV1
     | StockAvailabilityEventV1,
 ): string {

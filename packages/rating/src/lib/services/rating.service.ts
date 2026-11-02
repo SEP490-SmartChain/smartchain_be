@@ -94,8 +94,12 @@ export class RatingService {
         );
         const zones = await this.catalogue.zones(
           context,
-          origin.provinceCode,
-          parcel.destinationProvince,
+          parcel.direction === 'RETURN'
+            ? parcel.destinationProvince
+            : origin.provinceCode,
+          parcel.direction === 'RETURN'
+            ? origin.provinceCode
+            : parcel.destinationProvince,
         );
         const source = {
           parcel,

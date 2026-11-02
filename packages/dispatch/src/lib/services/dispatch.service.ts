@@ -77,7 +77,7 @@ export class DispatchService {
   async prepare(job: DispatchJobData) {
     const existing = await this.repository.existing(job);
     if (existing) return existing;
-    const { packing, contract, declaredValueVnd, codVnd } =
+    const { packing, contract, declaredValueVnd, codVnd, returnCase } =
       await this.repository.loadPacked(job);
     const fulfillment = packing.orcaFulfillmentOrder,
       order = fulfillment.parentOrder;
@@ -89,14 +89,20 @@ export class DispatchService {
       volumeCount: 0,
       parcels: [
         {
-          packageId: packing.id,
+          packageId: job.packageId,
           warehouseId: packing.warehouseId,
-          destinationProvince: order.toProvinceCode,
+          destinationProvince: returnCase
+            ? String(
+                (returnCase.pickupAddress as Record<string, unknown>)[
+                  'provinceCode'
+                ],
+              )
+            : order.toProvinceCode,
           weightGram: packing.actualWeightG,
           lengthCm: packing.actualLengthCm.toFixed(2),
           widthCm: packing.actualWidthCm.toFixed(2),
           heightCm: packing.actualHeightCm.toFixed(2),
-          direction: 'OUTBOUND',
+          direction: returnCase ? 'RETURN' : 'OUTBOUND',
           declaredValueVnd,
         },
       ],
@@ -116,13 +122,19 @@ export class DispatchService {
     const result = this.engine.evaluate('CARRIER', {
       rules: ruleSnapshots,
       tenantId: job.tenantId,
-      provinceCode: order.toProvinceCode,
+      provinceCode: returnCase
+        ? String(
+            (returnCase.pickupAddress as Record<string, unknown>)[
+              'provinceCode'
+            ],
+          )
+        : order.toProvinceCode,
       wardCode: order.toWardCode,
       warehouseId: packing.warehouseId,
       weightG: packing.actualWeightG,
       itemCount: fulfillment.items.reduce((sum, item) => sum + item.qty, 0),
-      codAmountVnd: fulfillment.codAmount.toFixed(0),
-      isCod: fulfillment.codAmount.gt(0),
+      codAmountVnd: codVnd,
+      isCod: codVnd !== '0',
     });
     const first =
       result?.action['carrierServiceId'] ??
@@ -274,6 +286,29 @@ export class DispatchService {
     await this.repository.cancelConfirmed(job, lease, attemptId);
     return 'CANCELLED';
   }
+
+  async track(job: DispatchJobData) {
+    const row = await this.repository.existing(job);
+    if (
+      !row?.trackingNumber ||
+      !row.carrierAccountId ||
+      !row.warehouseId ||
+      row.direction !== 'RETURN' ||
+      row.bookingState !== 'CONFIRMED'
+    )
+      throw dispatchFailure('CONFIRMED_REVERSE_REQUIRED');
+    const snapshot = parseDispatchSnapshot(row.dispatchSnapshot);
+    const account = await this.directory.resolve(
+      this.repository.context(job),
+      row.carrierAccountId,
+      row.warehouseId,
+      snapshot.environment,
+    );
+    const update = await this.client.track(account, row.trackingNumber);
+    if (update.trackingNumber !== row.trackingNumber)
+      throw dispatchFailure('TRACKING_IDENTITY_MISMATCH');
+    return { shipmentId: row.id, ...update };
+  }
   async process(job: DispatchJobData): Promise<void> {
     if (await this.repository.hasCancelIntent(job)) {
       await this.cancel(job);
@@ -331,7 +366,7 @@ export class DispatchService {
           );
           return;
         }
-        const { packing, codVnd, declaredValueVnd } =
+        const { packing, codVnd, declaredValueVnd, returnCase } =
           await this.repository.loadPacked(job);
         if (packing.version !== lease.snapshot.packingVersion)
           throw dispatchFailure('PACKING_CHANGED');
@@ -343,7 +378,18 @@ export class DispatchService {
         const order = packing.orcaFulfillmentOrder.parentOrder,
           warehouse = packing.orcaWarehouse;
         let sender: CarrierParty;
-        if (account.carrier !== 'GHTK') {
+        if (returnCase) {
+          const pickup = returnCase.pickupAddress as Record<string, unknown>;
+          sender = await this.party(
+            this.repository.context(job),
+            String(pickup['name']),
+            String(pickup['phone']),
+            String(pickup['address']),
+            String(pickup['provinceCode']),
+            String(pickup['wardCode']),
+            null,
+          );
+        } else if (account.carrier !== 'GHTK') {
           sender = await this.party(
             this.repository.context(job),
             warehouse.contactName,
@@ -386,8 +432,9 @@ export class DispatchService {
         }
         const parcel: PackedCarrierParcel = {
           reference: row.bookingRef,
-          status: 'PACKED',
-          contentsVerified: true,
+          status: returnCase ? 'AUTHORIZED_RETURN' : 'PACKED',
+          ...(returnCase ? { returnOrderId: returnCase.id } : {}),
+          contentsVerified: !returnCase,
           weightG: packing.actualWeightG,
           lengthCm: Number(packing.actualLengthCm.toFixed(2)),
           widthCm: Number(packing.actualWidthCm.toFixed(2)),
@@ -400,12 +447,12 @@ export class DispatchService {
           sender,
           recipient: await this.party(
             this.repository.context(job),
-            order.recipientName,
-            order.recipientPhone,
-            order.recipientAddress,
-            order.toProvinceCode,
-            order.toWardCode,
-            order.toDistrictCode,
+            returnCase ? warehouse.contactName : order.recipientName,
+            returnCase ? warehouse.contactPhone : order.recipientPhone,
+            returnCase ? warehouse.address : order.recipientAddress,
+            returnCase ? warehouse.provinceCode : order.toProvinceCode,
+            returnCase ? warehouse.wardCode : order.toWardCode,
+            returnCase ? warehouse.districtCode : order.toDistrictCode,
           ),
         };
         attemptId = await this.repository.requested(
