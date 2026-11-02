@@ -33,6 +33,13 @@ gốc repo (`@nx/enforce-module-boundaries`). Import sai chiều sẽ làm ESLin
 
 ## Schema và migration
 
+The disposable `db:rls` replay separates the historical pre-October seed from
+the ORCA expansion using a timestamp boundary, then applies every subsequent
+migration in order, including later months/years. Historical intake upgrade
+scenarios likewise replay all migrations after their October 20 boundary.
+Do not use an October-only glob: it applies November expansions before their
+tables exist and omits them from the completed historical upgrade scenarios.
+
 - Prisma schema: `packages/db/prisma/schema.prisma`
 - Migration khởi tạo: `packages/db/prisma/migrations/20260829000000_initial_schema`
 - Migration auth sessions: `packages/db/prisma/migrations/20260906000000_auth_sessions`

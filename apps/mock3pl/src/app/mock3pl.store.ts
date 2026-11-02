@@ -16,6 +16,7 @@ export interface MockShipment {
   returnFeeVnd: string;
   shippingFeeVnd: string;
   createdAt: string;
+  updatedAt?: string;
   status: string;
 }
 export interface MockCallback {
@@ -163,12 +164,13 @@ export class Mock3plStore implements OnModuleInit, OnModuleDestroy {
       local row=cjson.decode(raw)
       if row.status=='CANCELLED' then return 0 end
       if row.status~='DELIVERED' and row.status~='RETURNED' then
-        row.status=ARGV[2];redis.call('HSET',KEYS[1],ARGV[1],cjson.encode(row))
+        row.status=ARGV[2];row.updatedAt=ARGV[3];redis.call('HSET',KEYS[1],ARGV[1],cjson.encode(row))
       end; return 1`,
       1,
       `${key}:shipments`,
       event.shipmentKey,
       event.status,
+      event.occurredAt,
     );
   }
   async acknowledge(event: MockCallback) {

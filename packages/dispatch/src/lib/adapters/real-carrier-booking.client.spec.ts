@@ -326,3 +326,71 @@ describe('Real carrier booking contract', () => {
     );
   });
 });
+
+describe('Carrier tracking read projection', () => {
+  it('reads GHN detail with identity and source time, excluding contact and financial fields', async () => {
+    const { http, client } = harness();
+    http.request.mockResolvedValue({
+      status: 200,
+      data: {
+        code: 200,
+        data: {
+          order_code: 'TEST123',
+          status: 'delivered',
+          updated_date: '2026-11-01T00:00:00Z',
+          to_phone: 'private',
+          cod_amount: 1000,
+        },
+      },
+    });
+    expect(await client.track(account('GHN'), 'TEST123')).toEqual({
+      trackingNumber: 'TEST123',
+      status: 'DELIVERED',
+      eventCode: 'delivered',
+      eventTime: '2026-11-01T00:00:00.000Z',
+    });
+    expect(http.request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: 'GET',
+        params: { order_code: 'TEST123' },
+      }),
+    );
+  });
+  it('normalizes GHTK status and Vietnam source timestamp', async () => {
+    const { http, client } = harness();
+    http.request.mockResolvedValue({
+      status: 200,
+      data: {
+        success: true,
+        order: {
+          label_id: 'S1.A1.17373471',
+          status: '21',
+          modified: '2026-11-01 07:00:00',
+        },
+      },
+    });
+    expect(await client.track(account('GHTK'), 'S1.A1.17373471')).toEqual({
+      trackingNumber: 'S1.A1.17373471',
+      status: 'RETURNED',
+      eventCode: '21',
+      eventTime: '2026-11-01T00:00:00.000Z',
+    });
+  });
+  it.each([
+    {
+      order_code: 'OTHER',
+      status: 'delivered',
+      updated_date: '2026-11-01T00:00:00Z',
+    },
+    {
+      order_code: 'TEST123',
+      status: 'new-unknown-code',
+      updated_date: '2026-11-01T00:00:00Z',
+    },
+    { order_code: 'TEST123', status: 'delivered' },
+  ])('rejects mismatched or incomplete source evidence %#', async (data) => {
+    const { http, client } = harness();
+    http.request.mockResolvedValue({ status: 200, data: { code: 200, data } });
+    await expect(client.track(account('GHN'), 'TEST123')).rejects.toThrow();
+  });
+});

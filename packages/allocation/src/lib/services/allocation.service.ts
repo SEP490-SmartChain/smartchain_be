@@ -357,7 +357,7 @@ export class AllocationService {
         }
         plan = { status: 'ALLOCATED', parcels: winner.parcels };
         costSummary = {
-          riskModel: 'RESIDUAL_UNSOLD_UNITS_30D_V1',
+          riskModel: 'RESIDUAL_UNSOLD_UNITS_OUTBOUND_CUTOFF_V2',
           selectedTotalVnd: winner.total.toString(),
           selectedFreightVnd: winner.freight.toString(),
           selectedExpectedLossVnd: winner.loss.toString(),
@@ -488,7 +488,9 @@ export class AllocationService {
               decisionReason:
                 order.kind === 'WITHDRAWAL'
                   ? 'SELLER_REQUESTED_WAREHOUSE'
-                  : (selected?.policy.strategy ?? 'NEAREST_WAREHOUSE'),
+                  : costEvidence.length
+                    ? 'TOTAL_COST'
+                    : (selected?.policy.strategy ?? 'NEAREST_WAREHOUSE'),
               snapshot: {
                 version: costEvidence.length ? 2 : 1,
                 provinceCode: order.toProvinceCode,

@@ -4,6 +4,7 @@ import { Test, type TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { Queue, QueueEvents, Worker } from 'bullmq';
 import {
+  Prisma,
   PrismaClient,
   type Carrier,
   type CarrierService,
@@ -27,7 +28,11 @@ import {
 import { RulesModule } from '@orca/rules';
 import { RatingModule } from '@orca/rating';
 import { BillingFacade } from '@orca/billing';
-import { InventoryFacade, CancellationPutbackService } from '@orca/inventory';
+import {
+  AllocationStockReader,
+  InventoryFacade,
+  CancellationPutbackService,
+} from '@orca/inventory';
 import {
   OrderCancellationService,
   CarrierBookingClient,
@@ -38,6 +43,7 @@ import {
 } from '@orca/dispatch';
 import type { DispatchCarrierDirectory } from '@orca/catalog';
 import {
+  AllocationCostPort,
   AllocationPolicyPort,
   EvidenceStorage,
   UploadRateLimiter,
@@ -5880,6 +5886,197 @@ const admin = '00000300-0000-0000-0000-000000000001',
           where: { id: replacementPosition.id },
         }),
       ).toMatchObject({ onHandQty: 0, reservedQty: 0 });
+    });
+    it('QA cost horizon ends at outbound eligibility cutoff', async () => {
+      const f = await fixture(0);
+      await owner.product.update({
+        where: { id: f.product.id },
+        data: {
+          trackExpiry: true,
+          shelfLifeDays: 365,
+          minOutboundDays: 4,
+          declaredCostVnd: '10000',
+        },
+      });
+      const today = new Date(
+        new Date().toLocaleDateString('en-CA', {
+          timeZone: 'Asia/Ho_Chi_Minh',
+        }) + 'T00:00:00Z',
+      );
+      const expiry = new Date(today.getTime() + 6 * 86400000);
+      const lot = await owner.productLot.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          productId: f.product.id,
+          lotCode: randomUUID(),
+          firstReceivedAt: new Date('2026-01-01'),
+          manufacturedOn: new Date('2026-01-01'),
+          expiresOn: expiry,
+          status: 'SELLABLE',
+        },
+      });
+      await owner.inventoryStock.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          warehouseId: f.warehouse.id,
+          productId: f.product.id,
+          lotId: lot.id,
+          binId: f.bin.id,
+          onHandQty: 10,
+          stockState: 'SELLABLE',
+          unitWeightG: 10,
+          unitVolumeM3: '0.000001',
+        },
+      });
+      const order = await f.order(1);
+      const rows = await worker.withSystemJobContext(
+        'order_allocation',
+        'inventory.update',
+        (tx) =>
+          workerModule
+            .get(AllocationStockReader)
+            .readCostInputs(tx, tenantId, new Date(), [f.product.id]),
+        { tenantId, jobId: order.id },
+      );
+      const row = rows.find((r) => r.lotId === lot.id);
+      expect(row?.remainingDays).toBe(2);
+      for (const minimum of [5, 6]) {
+        await owner.product.update({
+          where: { id: f.product.id },
+          data: { minOutboundDays: minimum },
+        });
+        const boundary = await worker.withSystemJobContext(
+          'order_allocation',
+          'inventory.update',
+          (tx) =>
+            workerModule
+              .get(AllocationStockReader)
+              .readCostInputs(tx, tenantId, new Date(), [f.product.id]),
+          { tenantId, jobId: order.id },
+        );
+        expect(boundary.find((r) => r.lotId === lot.id)?.remainingDays).toBe(
+          6 - minimum,
+        );
+      }
+      await owner.product.update({
+        where: { id: f.product.id },
+        data: { trackExpiry: false },
+      });
+      const untracked = await worker.withSystemJobContext(
+        'order_allocation',
+        'inventory.update',
+        (tx) =>
+          workerModule
+            .get(AllocationStockReader)
+            .readCostInputs(tx, tenantId, new Date(), [f.product.id]),
+        { tenantId, jobId: order.id },
+      );
+      expect(
+        untracked.find((r) => r.lotId === lot.id)?.remainingDays,
+      ).toBeNull();
+    });
+    it('QA mixed warehouse policies retain total-cost explanation for the chosen nearest warehouse', async () => {
+      const a = await fixture(),
+        b = await fixture(),
+        order = await a.order();
+      await owner.warehouse.update({
+        where: { id: b.warehouse.id },
+        data: { provinceCode: '48', wardCode: '20194', region: 'CENTRAL' },
+      });
+      await owner.inventoryStock.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          warehouseId: b.warehouse.id,
+          productId: a.product.id,
+          lotId: a.lot.id,
+          binId: b.bin.id,
+          onHandQty: 4,
+          stockState: 'SELLABLE',
+          unitWeightG: 10,
+          unitVolumeM3: '0.000001',
+        },
+      });
+      const rule = jest
+        .spyOn(workerModule.get(AllocationPolicyPort), 'evaluate')
+        .mockImplementation(async (_tx, input) => ({
+          strategy:
+            input.warehouseId === b.warehouse.id
+              ? 'TOTAL_COST'
+              : 'NEAREST_WAREHOUSE',
+          ruleId: null,
+          ruleVersion: null,
+        }));
+      const prices = jest
+        .spyOn(workerModule.get(AllocationCostPort), 'estimate')
+        .mockImplementation(async (_tx, input) => ({
+          sellVnd: input.warehouseId === a.warehouse.id ? '20000' : '33000',
+          tariffVersionId: 'synthetic',
+          lineId: 'synthetic',
+        }));
+      try {
+        await allocation.allocate(tenantId, order.id);
+      } finally {
+        rule.mockRestore();
+        prices.mockRestore();
+      }
+      const parcel = await owner.fulfillmentOrder.findFirstOrThrow({
+        where: { parentOrderId: order.id },
+      });
+      const decision = await owner.dispatchDecision.findFirstOrThrow({
+        where: { fulfillmentOrderId: parcel.id, kind: 'ALLOCATION' },
+      });
+      const projection = await app.withOrcaContext(
+        {
+          actorScope: 'TENANT',
+          sellerUserId: sellerOwner,
+          tenantId,
+          action: 'orders.read',
+        },
+        (tx) =>
+          tx.$queryRaw`SELECT * FROM public.orca_order_total_cost(${order.id}::uuid)`,
+      );
+      expect(decision.snapshot).toMatchObject({
+        costSearch: { globalOptimum: false },
+      });
+      expect(projection).toHaveLength(1);
+      expect(decision.decisionReason).toBe('TOTAL_COST');
+      await owner.dispatchDecision.create({
+        data: {
+          ...decision,
+          snapshot: {
+            ...(decision.snapshot as Prisma.InputJsonObject),
+            costSearch: {
+              ...((decision.snapshot as Prisma.InputJsonObject)
+                .costSearch as Prisma.InputJsonObject),
+              extraShippingFeeVnd: '17000',
+              savedGoodsValueVnd: '81000',
+            },
+          },
+          id: randomUUID(),
+          decisionVersion: decision.decisionVersion + 1,
+          decisionReason: 'NEAREST_WAREHOUSE',
+        },
+      });
+      const historical = await app.withOrcaContext(
+        {
+          actorScope: 'TENANT',
+          sellerUserId: sellerOwner,
+          tenantId,
+          action: 'orders.read',
+        },
+        (tx) =>
+          tx.$queryRaw`SELECT * FROM public.orca_order_total_cost(${order.id}::uuid)`,
+      );
+      expect(historical).toEqual([
+        {
+          parcel_id: parcel.id,
+          extra_shipping_fee_vnd: '17000',
+          saved_goods_value_vnd: '81000',
+        },
+      ]);
     });
   },
 );

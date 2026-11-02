@@ -88,6 +88,22 @@ describe('QC image evidence with disposable MinIO', () => {
       (await fetch(`${endpoint}/${bucket}/${input.objectKey}`)).status,
     ).toBe(403);
   });
+  it('keeps inventory workflow image evidence private and checksum-bound', async () => {
+    const input = {
+      ...object(),
+      objectKey: `inventory-workflows/${randomUUID()}/${randomUUID()}/${randomUUID()}/${createHash('sha256').update(png).digest('hex')}.png`,
+    };
+    keys.push(input.objectKey);
+    expect((await put(input, png)).status).toBe(200);
+    await expect(storage.verify(input)).resolves.toBeUndefined();
+    expect(
+      (await fetch(`${endpoint}/${bucket}/${input.objectKey}`)).status,
+    ).toBe(403);
+    const signed = await storage.signDownload(input.objectKey);
+    expect(
+      Buffer.from(await (await fetch(signed.downloadUrl)).arrayBuffer()),
+    ).toEqual(png);
+  });
   it('reads only checksum-verified private bounded images for AI', async () => {
     const input = object();
     expect((await put(input, png)).status).toBe(200);

@@ -100,7 +100,7 @@ export class AllocationStockReader {
     >(Prisma.sql`
       SELECT s.warehouse_id AS "warehouseId",s.product_id AS "productId",sum(s.available_qty)::integer AS qty,
         l.id AS "lotId", l.expires_on::text AS "expiresOn", p.declared_cost_vnd::text AS "unitCostVnd",
-        CASE WHEN p.track_expiry THEN l.expires_on-(${now}::timestamptz AT TIME ZONE w.time_zone)::date ELSE NULL END AS "remainingDays"
+        CASE WHEN p.track_expiry THEN greatest(0,l.expires_on-(${now}::timestamptz AT TIME ZONE w.time_zone)::date-p.min_outbound_days) ELSE NULL END AS "remainingDays"
       FROM inventory_stocks s JOIN product_lots l ON l.id=s.lot_id AND l.tenant_id=s.tenant_id
       JOIN products p ON p.id=s.product_id AND p.tenant_id=s.tenant_id
       JOIN warehouses w ON w.id=s.warehouse_id JOIN bin_locations b ON b.id=s.bin_id
@@ -114,7 +114,7 @@ export class AllocationStockReader {
         AND (NOT p.track_expiry OR (l.expires_on IS NOT NULL
           AND l.expires_on>(${now}::timestamptz AT TIME ZONE w.time_zone)::date
           AND l.expires_on>=(${now}::timestamptz AT TIME ZONE w.time_zone)::date+p.min_outbound_days))
-      GROUP BY s.warehouse_id,s.product_id,l.id,p.declared_cost_vnd,p.track_expiry,w.time_zone
+      GROUP BY s.warehouse_id,s.product_id,l.id,p.declared_cost_vnd,p.track_expiry,p.min_outbound_days,w.time_zone
       ORDER BY s.warehouse_id,s.product_id,l.expires_on NULLS LAST,l.first_received_at,l.id`);
   }
 }

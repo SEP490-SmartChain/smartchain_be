@@ -30,6 +30,11 @@ export class WithdrawalAddressDto {
   expectedVersion!: number;
 }
 export class CreateWithdrawalDto {
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  @Length(3, 1000)
+  reason?: string;
   @ApiProperty({ format: 'uuid' }) @IsUUID('4') clientRequestId!: string;
   @ApiProperty({ format: 'uuid' }) @IsUUID('4') warehouseId!: string;
   @ApiProperty({ format: 'uuid' }) @IsUUID('4') productId!: string;

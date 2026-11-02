@@ -86,6 +86,20 @@ Suite integration skip khi thiếu explicit test connections/certificate; mock P
 Ranh giới phụ thuộc của package này được khai báo trong `eslint.config.mjs` ở
 gốc repo (`@nx/enforce-module-boundaries`). Import sai chiều sẽ làm ESLint fail.
 
+## Sprint 6 P3 notifications
+
+Return lifecycle notices, lot.recalled and recall.customer_notification now use
+the signed seller fanout. A scoped Ops command chooses delivered parcels and
+queues one lot × parcel notice; payloads contain IDs/quantities without customer
+contacts. The configured seller channel sends the customer message. Queueing,
+HTTP ACK and customer delivery remain distinct. No subscribed endpoint means a
+bounded scheduling failure, never delivered success. P3 bodies include signed sentAt.
+WarehouseReturnNotifier separately uses the existing SMTP transport and current
+origin-warehouse contactEmail. Durable internal receipts retain UNKNOWN outcomes
+for verification, rather than resend after a lost SMTP ACK.
+Run `node scripts/run-service-billing-tests.mjs --returns --completion` for real
+local PostgreSQL/Redis/HTTP/SMTP acceptance. See [P3 contract](../../docs/SPRINT6-P3-RETURNS-RECALL.md).
+
 ## SS-1035 seller notifications
 
 Owner-scoped delivery intents and WF-11/WF-13 use the existing fanout and scoped
