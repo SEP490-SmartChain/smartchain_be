@@ -49,3 +49,13 @@ The relay maps only NORMALIZE/ALLOCATE/DISPATCH/PICK_WAVE to canonical queues. J
 Run `node scripts/run-operations-tests.mjs` for disposable PostgreSQL/Redis acceptance. It reuses the existing allocation test container lifecycle, applies all migrations and invariant fixtures, enables restricted app/worker principals, and removes both containers in `finally`. No project `.env` URL is used to select the test database.
 
 Frontend: `/exceptions`, capability `exceptions.manage` for Ops only, current-session cancellation, strict API schemas, uncertain-request reference reuse, Vietnamese/English labels and Vietnam timestamps. Free-text pending requests remain in page memory and are erased on identity/scope change. A page refresh discards that memory; source revalidation still prevents duplicate completed business effects.
+
+## SS-1221 QA fixes — 2 November 2026
+
+Updated develop baseline: BE0b9eb17 / FE1533af0. Migration `20261102171000_exception_order_retry` supports the allocator's official PARCEL_LIMIT reason without relaxing parcel limits, active-source, live-scope, cancellation or physical-execution guards. Order canRetry now uses the same source/hold/queue-state preflight. PARCEL_LIMIT cannot be resolved merely because the order returned to VALIDATED; allocation must produce child work.
+
+The collector retains the existing investigation while merging NORMALIZE failures only for RECEIVED and ALLOCATE failures only for VALIDATED/BACKORDER without business holds or child work. Retained failures from prior phases cannot replace current-phase evidence. Changed metadata advances the exception version; repeat identical scans do not. Provisioning a restricted API principal after migrations restores the explicit new helper grant too.
+
+The real-component synthetic UI preview is `node tests/fixtures/preview-exceptions.mjs`, port2327, `?role=manager` for read-only. Chrome checks cover Ops Retry to VALIDATED, audit history, disabled Retry once queued, Manager without mutation controls, and clear all-filter defaults. This preview is separate from disposable PostgreSQL/Redis integration and does not claim live full-stack acceptance.
+
+Verification after fixes: disposable PostgreSQL/Redis acceptance passed all 29 cases, including PARCEL_LIMIT, held-order denials, both supported API principals, multi-stage retry and old completion exclusion. The collector's COMPLETED observation is applied only to opaque queue exceptions; known business sources resolve from domain state. FE gates passed 1,386 cases plus types/lint/format/build, with browser verification recorded separately.

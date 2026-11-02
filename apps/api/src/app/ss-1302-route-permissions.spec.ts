@@ -24,6 +24,10 @@ import {
   type OrcaRole,
 } from '@orca/iam';
 
+import { InventoryWorkflowController } from './inventory/inventory-workflow.controller';
+import { ReturnWorkflowController } from './inventory/return-workflow.controller';
+import { LotTraceController } from './inventory/lot-trace.controller';
+import { WebhookReportsController } from './platform/webhook-reports.controller';
 import { AuthController } from './auth/auth.controller';
 import { EmailVerificationController } from './auth/email-verification.controller';
 import { PasswordResetController } from './auth/password-reset.controller';
@@ -155,6 +159,43 @@ const AUDIT: readonly ControllerAudit[] = [
     },
   },
   {
+    controller: ReturnWorkflowController,
+    // UC-105–110: read / request / physical operation / independent approval are distinct gates.
+    methods: {
+      list: [
+        'SELLER_OWNER',
+        'OPS_DISPATCHER',
+        'WAREHOUSE_MANAGER',
+        'WAREHOUSE_STAFF',
+      ],
+      bins: RECEIVERS,
+      eligible: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+      request: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+      authorize: ['OPS_DISPATCHER'],
+      arrive: STAFF,
+      evidence: STAFF,
+      download: [
+        'SELLER_OWNER',
+        'OPS_DISPATCHER',
+        'WAREHOUSE_MANAGER',
+        'WAREHOUSE_STAFF',
+      ],
+      inspect: STAFF,
+      review: MANAGER,
+      confirm: STAFF,
+    },
+  },
+  {
+    controller: LotTraceController,
+    methods: {
+      forward: ['OPS_DISPATCHER'],
+      backward: ['OPS_DISPATCHER', 'WAREHOUSE_MANAGER'],
+      affected: ['OPS_DISPATCHER'],
+      recall: ['OPS_DISPATCHER'],
+      notify: ['OPS_DISPATCHER'],
+    },
+  },
+  {
     controller: OrderLifecycleController,
     methods: { correct: OWNER, redispatch: OWNER },
   },
@@ -203,6 +244,34 @@ const AUDIT: readonly ControllerAudit[] = [
       downloadEvidence: RECEIVERS,
       replace: MANAGER,
     },
+  },
+  {
+    controller: InventoryWorkflowController,
+    methods: {
+      counts: RECEIVERS,
+      countEvidence: STAFF,
+      observe: STAFF,
+      reviewCount: MANAGER,
+      resnapshot: MANAGER,
+      postCount: STAFF,
+      disposals: [...OWNER, ...RECEIVERS],
+      requestDisposal: OWNER,
+      reviewDisposal: MANAGER,
+      revoke: OWNER,
+      disposalEvidence: STAFF,
+      execute: STAFF,
+      putbacks: RECEIVERS,
+      putbackOptions: MANAGER,
+      requestPutback: MANAGER,
+      retarget: MANAGER,
+      confirm: STAFF,
+      countDownload: RECEIVERS,
+      disposalDownload: RECEIVERS,
+    },
+  },
+  {
+    controller: WebhookReportsController,
+    methods: { summary: INTEGRATION_OPERATORS, list: INTEGRATION_OPERATORS },
   },
   {
     controller: ReportsController,
@@ -526,6 +595,7 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: InventoryNotificationSettingsController,
     methods: {
+      sellers: ['OPS_DISPATCHER'],
       get: STOCK_NOTIFICATION_MANAGERS,
       create: STOCK_NOTIFICATION_MANAGERS,
       update: STOCK_NOTIFICATION_MANAGERS,

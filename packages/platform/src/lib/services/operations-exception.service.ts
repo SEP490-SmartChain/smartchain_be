@@ -280,6 +280,12 @@ export class OperationsExceptionService {
       const [correctionState] = await tx.$queryRaw<
         { allowed: boolean }[]
       >`SELECT public.orca_order_exception_can_correct(${id}::uuid) AS allowed`;
+      const [retryState] =
+        row.aggregateType.toLowerCase() === 'order'
+          ? await tx.$queryRaw<
+              { allowed: boolean }[]
+            >`SELECT public.orca_order_exception_can_retry(${id}::uuid) AS allowed`
+          : [];
       const { aggregateType, reasonCode, ...data } = row;
       const type = exceptionType(aggregateType);
       return {
@@ -300,7 +306,9 @@ export class OperationsExceptionService {
         canRetry:
           row.status !== 'RESOLVED' &&
           state?.resolved !== true &&
-          ['ORDER', 'DISPATCH', 'PICK_WAVE'].includes(type),
+          (type === 'ORDER'
+            ? retryState?.allowed === true
+            : ['DISPATCH', 'PICK_WAVE'].includes(type)),
         canResolve: row.status !== 'RESOLVED' && state?.resolved === true,
       };
     });

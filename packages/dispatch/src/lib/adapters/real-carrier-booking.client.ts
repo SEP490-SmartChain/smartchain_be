@@ -102,6 +102,93 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
       maxBytes: 4 * 1024 * 1024,
     });
   }
+
+  override async track(account: CarrierBookingAccount, trackingNumber: string) {
+    const { base, headers } = this.account(account);
+    this.waybill(trackingNumber, '');
+    const response = await this.call({
+      method: 'GET',
+      url:
+        account.carrier === 'GHN'
+          ? base + '/v2/shipping-order/detail'
+          : base +
+            '/services/shipment/v2/' +
+            encodeURIComponent(trackingNumber),
+      headers,
+      ...(account.carrier === 'GHN'
+        ? { params: { order_code: trackingNumber } }
+        : {}),
+    });
+    const data = record(
+      account.carrier === 'GHN' ? response['data'] : response['order'],
+    );
+    if (
+      (account.carrier === 'GHN'
+        ? response['code'] !== 200
+        : response['success'] !== true) ||
+      !data ||
+      (account.carrier === 'GHN'
+        ? data['order_code'] !== trackingNumber
+        : data['label_id'] !== trackingNumber)
+    )
+      throw bookingError('TRACKING_IDENTITY_MISMATCH', 'DEPENDENCY_RESPONSE');
+    const code = String(
+      account.carrier === 'GHN' ? data['status'] : data['status'],
+    );
+    const ghn: Record<string, string> = {
+      ready_to_pick: 'LABEL_CREATED',
+      picking: 'LABEL_CREATED',
+      picked: 'PICKED_UP',
+      storing: 'IN_TRANSIT',
+      transporting: 'IN_TRANSIT',
+      sorting: 'IN_TRANSIT',
+      delivering: 'OUT_FOR_DELIVERY',
+      delivery_fail: 'IN_TRANSIT',
+      delivered: 'DELIVERED',
+      waiting_to_return: 'RETURNING',
+      return: 'RETURNING',
+      return_transporting: 'RETURNING',
+      return_sorting: 'RETURNING',
+      returning: 'RETURNING',
+      returned: 'RETURNED',
+      cancel: 'CANCELLED',
+      exception: 'EXCEPTION',
+      lost: 'EXCEPTION',
+      damage: 'EXCEPTION',
+    };
+    // Conservative documented lifecycle states; unknown provider codes stay unresolved.
+    const ghtk: Record<string, string> = {
+      '1': 'LABEL_CREATED',
+      '2': 'LABEL_CREATED',
+      '3': 'PICKED_UP',
+      '4': 'OUT_FOR_DELIVERY',
+      '5': 'DELIVERED',
+      '6': 'DELIVERED',
+      '20': 'RETURNING',
+      '21': 'RETURNED',
+      '-1': 'CANCELLED',
+    };
+    const status = (account.carrier === 'GHN' ? ghn : ghtk)[code];
+    let time =
+      account.carrier === 'GHN' ? data['updated_date'] : data['modified'];
+    if (
+      typeof time === 'string' &&
+      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(time)
+    )
+      time = time.replace(' ', 'T') + '+07:00';
+    if (
+      !status ||
+      typeof time !== 'string' ||
+      !Number.isFinite(Date.parse(time))
+    )
+      throw bookingError('TRACKING_EVIDENCE_REQUIRED', 'DEPENDENCY_RESPONSE');
+    return {
+      trackingNumber,
+      status,
+      eventCode: code,
+      eventTime: new Date(time).toISOString(),
+    };
+  }
   private account(account: CarrierBookingAccount): {
     base: string;
     headers: Record<string, string>;
@@ -180,7 +267,15 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
   ): Promise<CarrierWaybill> {
     const { base, headers } = this.account(account);
     reference(parcel.reference);
-    if (parcel.status !== 'PACKED' || parcel.contentsVerified !== true)
+    if (
+      !(
+        (parcel.status === 'PACKED' && parcel.contentsVerified === true) ||
+        (parcel.status === 'AUTHORIZED_RETURN' &&
+          parcel.contentsVerified === false &&
+          typeof parcel.returnOrderId === 'string' &&
+          parcel.reference === `orca-r-${parcel.returnOrderId}`)
+      )
+    )
       throw bookingError('PACKED_EVIDENCE_REQUIRED');
     if (
       account.carrier === 'GHTK' &&

@@ -6,6 +6,7 @@ export const SERVICE_FEE_UNITS = {
   STORAGE_M3_DAY: 'M3_DAY',
   COMBO: 'COMBO',
   PACKING_MATERIAL: 'UNIT',
+  DISPOSAL: 'UNIT',
 } as const;
 
 export type ServiceFeeType = keyof typeof SERVICE_FEE_UNITS;
@@ -17,7 +18,7 @@ export interface RecordServiceFee {
   readonly type: ServiceFeeType;
   /** Exact positive decimal quantity, at most six fractional digits. */
   readonly qty: string;
-  /** Stable source-operation kind; renaming an existing reference is a conflict. */
+  /** Stable source-operation kind; together with fee type and ID identifies the effect. */
   readonly refType: string;
   /** Original business operation, never the delivery/queue attempt UUID. */
   readonly refId: string;

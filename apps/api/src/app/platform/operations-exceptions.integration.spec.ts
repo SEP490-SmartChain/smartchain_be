@@ -149,7 +149,10 @@ function safeUrl(key: string): string {
         worker?.$disconnect(),
       ]);
     });
-    async function failedOrder(status: OrderStatus = 'FAILED') {
+    async function failedOrder(
+      status: OrderStatus = 'FAILED',
+      reasonCode = 'ORDER.FAILED',
+    ) {
       const order = await owner.order.create({
         data: {
           tenantId,
@@ -178,7 +181,7 @@ function safeUrl(key: string): string {
           aggregateType: 'order',
           aggregateId: order.id,
           orderId: order.id,
-          reasonCode: 'ORDER.FAILED',
+          reasonCode,
           status: 'OPEN',
           correlationId: randomUUID(),
           evidenceRefs: { secret: 'PRIVATE PAYLOAD' },
@@ -1064,6 +1067,167 @@ function safeUrl(key: string): string {
         result.items.some((item) => item.id === fixture.exception.id),
       ).toBe(true);
       expect(JSON.stringify(result)).not.toContain('PRIVATE');
+    });
+    it('QA retries a genuine parcel-limit manual review after Ops requests reevaluation', async () => {
+      const { order, exception } = await failedOrder(
+        'MANUAL_REVIEW',
+        'PARCEL_LIMIT',
+      );
+      await owner.order.update({
+        where: { id: order.id },
+        data: { holdReason: 'PARCEL_LIMIT' },
+      });
+      const detail = await service.detail(
+        context('OPS_DISPATCHER', 'exception.read'),
+        exception.id,
+      );
+      expect(detail.canRetry).toBe(true);
+      await expect(
+        service.command(context(), exception.id, {
+          operationId: randomUUID(),
+          expectedVersion: exception.version,
+          kind: 'RETRY',
+          note: 'Warehouse availability was corrected; reevaluate allocation',
+        }),
+      ).resolves.toMatchObject({ outcome: 'QUEUED' });
+      const queued = await service.detail(
+        context('OPS_DISPATCHER', 'exception.read'),
+        exception.id,
+      );
+      expect(queued.canRetry).toBe(false);
+      expect(queued.canResolve).toBe(false);
+      await expect(
+        service.command(context(), exception.id, {
+          operationId: randomUUID(),
+          expectedVersion: queued.version,
+          kind: 'RESOLVE',
+          note: 'Allocation is still pending',
+        }),
+      ).rejects.toMatchObject({ code: 'OPERATIONS.BUSINESS_UNRESOLVED' });
+    });
+    it.each(['CANCEL_PENDING', 'SELLER_SUSPENDED', 'UNRECOGNIZED_HOLD'])(
+      'does not offer order retry for unsupported hold %s',
+      async (holdReason) => {
+        const { order, exception } = await failedOrder('MANUAL_REVIEW');
+        await owner.order.update({
+          where: { id: order.id },
+          data: { holdReason },
+        });
+        const detail = await service.detail(
+          context('OPS_DISPATCHER', 'exception.read'),
+          exception.id,
+        );
+        expect(detail.canRetry).toBe(false);
+        await expect(
+          service.command(context(), exception.id, {
+            operationId: randomUUID(),
+            expectedVersion: exception.version,
+            kind: 'RETRY',
+            note: 'Must not bypass a business hold',
+          }),
+        ).rejects.toThrow();
+        expect(
+          (await owner.order.findUniqueOrThrow({ where: { id: order.id } }))
+            .holdReason,
+        ).toBe(holdReason);
+      },
+    );
+    it('retains stage-specific queue failures on an existing investigation after a retry', async () => {
+      const { order, exception } = await failedOrder();
+      await service.command(context(), exception.id, {
+        operationId: randomUUID(),
+        expectedVersion: exception.version,
+        kind: 'RETRY',
+        note: 'Initial dependency restored',
+      });
+      const scan = async (kind: string, fingerprint: string) =>
+        worker.withSystemJobContext(
+          'exception_collect',
+          'exception.create',
+          (tx) =>
+            tx.$queryRaw`SELECT public.orca_operations_collect_jobs(${JSON.stringify([{ fingerprint, kind, state: 'FAILED', tenantId, sourceId: order.id }])}::jsonb)`,
+        );
+      await scan('NORMALIZE', 'a'.repeat(64));
+      let detail = await service.detail(
+        context('OPS_DISPATCHER', 'exception.read'),
+        exception.id,
+      );
+      expect(detail.canRetry).toBe(true);
+      await service.command(context(), exception.id, {
+        operationId: randomUUID(),
+        expectedVersion: detail.version,
+        kind: 'RETRY',
+        note: 'Normalization infrastructure recovered again',
+      });
+      await owner.order.update({
+        where: { id: order.id },
+        data: { status: 'VALIDATED', holdReason: null },
+      });
+      await scan('ALLOCATE', 'b'.repeat(64));
+      // Retained failures from the previous phase cannot hide the current failure.
+      await scan('NORMALIZE', 'a'.repeat(64));
+      detail = await service.detail(
+        context('OPS_DISPATCHER', 'exception.read'),
+        exception.id,
+      );
+      expect(detail.canRetry).toBe(true);
+      expect(detail.canResolve).toBe(false);
+      const version = detail.version;
+      await scan('ALLOCATE', 'b'.repeat(64));
+      detail = await service.detail(
+        context('OPS_DISPATCHER', 'exception.read'),
+        exception.id,
+      );
+      expect(detail.version).toBe(version);
+      await expect(
+        service.command(context(), exception.id, {
+          operationId: randomUUID(),
+          expectedVersion: detail.version,
+          kind: 'RETRY',
+          note: 'Allocation infrastructure recovered',
+        }),
+      ).resolves.toMatchObject({ outcome: 'QUEUED' });
+      expect(
+        await owner.operationalException.count({
+          where: { aggregateType: 'order', aggregateId: order.id },
+        }),
+      ).toBe(1);
+    });
+    it('does not let completion of an older queue-origin phase overwrite the current failure', async () => {
+      const { order, exception } = await failedOrder('VALIDATED');
+      await owner.order.update({
+        where: { id: order.id },
+        data: { holdReason: null },
+      });
+      await owner.operationalException.update({
+        where: { id: exception.id },
+        data: {
+          sourceKey: 'queue:' + 'c'.repeat(64),
+          reasonCode: 'QUEUE.FAILED',
+          evidenceRefs: { queueKind: 'NORMALIZE', queueState: 'FAILED' },
+        },
+      });
+      const scan = async (kind: string, state: string, fingerprint: string) =>
+        worker.withSystemJobContext(
+          'exception_collect',
+          'exception.create',
+          (tx) =>
+            tx.$queryRaw`SELECT public.orca_operations_collect_jobs(${JSON.stringify([{ kind, state, fingerprint, tenantId, sourceId: order.id }])}::jsonb)`,
+        );
+      await scan('ALLOCATE', 'FAILED', 'd'.repeat(64));
+      const before = await service.detail(
+        context('OPS_DISPATCHER', 'exception.read'),
+        exception.id,
+      );
+      expect(before.canRetry).toBe(true);
+      await scan('NORMALIZE', 'COMPLETED', 'c'.repeat(64));
+      const after = await service.detail(
+        context('OPS_DISPATCHER', 'exception.read'),
+        exception.id,
+      );
+      expect(after.canRetry).toBe(true);
+      expect(after.canResolve).toBe(false);
+      expect(after.version).toBe(before.version);
     });
   },
 );

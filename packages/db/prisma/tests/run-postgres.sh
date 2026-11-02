@@ -18,17 +18,22 @@ psql -X -v ON_ERROR_STOP=1 -q -d postgres -c 'CREATE ROLE app_user NOLOGIN NOSUP
 migrations="$repo/packages/db/prisma/migrations"
 for db in orca_fresh orca_upgrade; do
   createdb "$db"
-  for migration in "$migrations"/2026*/migration.sql; do
-    case "$migration" in
-      */202610*/migration.sql) continue ;;
-    esac
+  for migration in "$migrations"/[0-9]*/migration.sql; do
+    version=${migration%/migration.sql}
+    version=${version##*/}
+    version=${version%%_*}
+    [ "$version" -lt 20261000000000 ] || continue
     psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$migration" >/tmp/orca-migration.log 2>&1 || { cat /tmp/orca-migration.log; exit 1; }
   done
   if [ "$db" = orca_upgrade ]; then
     psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$repo/scripts/sql/10-demo-account.sql" >/tmp/orca-seed.log 2>&1 || { cat /tmp/orca-seed.log; exit 1; }
     psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$repo/scripts/sql/13-demo-inventory-reservations.sql" >/tmp/orca-seed.log 2>&1 || { cat /tmp/orca-seed.log; exit 1; }
   fi
-  for migration in "$migrations"/202610*/migration.sql; do
+  for migration in "$migrations"/[0-9]*/migration.sql; do
+    version=${migration%/migration.sql}
+    version=${version##*/}
+    version=${version%%_*}
+    [ "$version" -ge 20261000000000 ] || continue
     psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$migration" >/tmp/orca-migration.log 2>&1 || { echo "$migration"; cat /tmp/orca-migration.log; exit 1; }
   done
   echo "PASS: migration replay $db"
