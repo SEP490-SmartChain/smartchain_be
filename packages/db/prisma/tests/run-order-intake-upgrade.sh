@@ -13,10 +13,13 @@ apply() {
 
 # Existing develop already has the commercial wrapper and October 14 intake fix.
 createdb orca_develop_upgrade
-for migration in "$migrations"/2026*/migration.sql; do
+for migration in "$migrations"/[0-9]*/migration.sql; do
+  version=${migration%/migration.sql}
+  version=${version##*/}
+  version=${version%%_*}
+  [ "$version" -lt 20261020000000 ] || continue
   case "$migration" in
     # Exercise the historical bridge before newer migrations consume its schema.
-    */2026102*/*) continue ;;
     */20261008011000_*/*|*/20261009010000_*/*|*/20261011010000_*/*|*/20261014105900_*/*|*/20261019100000_*/*) continue ;;
   esac
   apply orca_develop_upgrade "$migration"
@@ -26,7 +29,7 @@ CREATE TABLE review_policy_before AS
 SELECT pg_get_functiondef('public.orca_resource_allowed(text,uuid,uuid,text)'::regprocedure) AS wrapper,
  pg_get_functiondef('public.orca_resource_allowed_before_ss990(text,uuid,uuid,text)'::regprocedure) AS base;
 SQL
-for migration in "$migrations"/2026*/migration.sql; do
+for migration in "$migrations"/[0-9]*/migration.sql; do
   case "$migration" in
     */20261008011000_*/*|*/20261009010000_*/*|*/20261011010000_*/*|*/20261014105900_*/*|*/20261019100000_*/*)
       apply orca_develop_upgrade "$migration" ;;
@@ -45,9 +48,12 @@ echo 'PASS: develop upgrade preserves commercial and intake permission functions
 
 # Simulate the archived prototype having been applied before SS-990 was deployed.
 createdb orca_prototype_upgrade
-for migration in "$migrations"/2026*/migration.sql; do
+for migration in "$migrations"/[0-9]*/migration.sql; do
+  version=${migration%/migration.sql}
+  version=${version##*/}
+  version=${version%%_*}
+  [ "$version" -lt 20261020000000 ] || continue
   case "$migration" in
-    */2026102*/*) continue ;;
     */20261008011000_*/*) apply orca_prototype_upgrade "$archived" ;;
     */20261014105900_*/*)
       psql -X -q -v ON_ERROR_STOP=1 -d orca_prototype_upgrade <<'SQL'
@@ -130,7 +136,11 @@ echo 'PASS: archived prototype upgrade restores intake once and bridge replay is
 
 # Both historical upgrades must also reach the current schema in migration order.
 for db in orca_develop_upgrade orca_prototype_upgrade; do
-  for migration in "$migrations"/2026102*/migration.sql; do
+  for migration in "$migrations"/[0-9]*/migration.sql; do
+    version=${migration%/migration.sql}
+    version=${version##*/}
+    version=${version%%_*}
+    [ "$version" -ge 20261020000000 ] || continue
     apply "$db" "$migration"
   done
   echo "PASS: current migrations after intake upgrade $db"

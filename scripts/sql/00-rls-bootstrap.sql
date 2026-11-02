@@ -26,6 +26,17 @@ BEGIN
 END
 $$;
 GRANT USAGE ON SCHEMA public TO app_user;
+-- Sprint5 privileged restoration functions remain unavailable to PUBLIC.
+-- Bootstrap can provision request principals after migrations on a fresh database.
+DO $$ DECLARE principal text; BEGIN
+ IF to_regprocedure('public.orca_putback_source(uuid,uuid)') IS NULL THEN RETURN; END IF;
+ FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+   EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_putback_source(uuid,uuid),public.orca_disposal_intent(uuid) TO %I',principal);
+  END IF;
+ END LOOP;
+END $$;
+
 DO $$ BEGIN
  IF to_regprocedure('public.orca_dispatch_health_directory()') IS NOT NULL THEN
   GRANT EXECUTE ON FUNCTION orca_dispatch_health_directory() TO app_user;

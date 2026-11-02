@@ -4,6 +4,12 @@ import { ConfigModule } from '@nestjs/config';
 
 import { DbModule } from '@orca/db';
 
+import { InventoryWorkflowService } from './services/inventory-workflow.service';
+import { ReturnWorkflowService } from './services/return-workflow.service';
+import { ReturnStockService } from './services/return-stock.service';
+import { LotTraceService } from './services/lot-trace.service';
+import { LotRecallService } from './services/lot-recall.service';
+import { InventoryRestorationService } from './services/inventory-restoration.service';
 import { InventoryClock } from './adapters/inventory-clock';
 import { CancellationPutbackService } from './services/cancellation-putback.service';
 import { AllocationStockReader } from './services/allocation-stock-reader';
@@ -51,6 +57,13 @@ import { ReceiptPackagingAiService } from './services/receipt-packaging-ai.servi
   imports: [DbModule, ConfigModule],
   controllers: [],
   providers: [
+    ReturnWorkflowService,
+    ReturnStockService,
+    LotTraceService,
+    LotRecallService,
+    InventoryWorkflowService,
+    InventoryRestorationService,
+
     CancellationPutbackService,
     AllocationStockReader,
     PickShortageInventoryService,
@@ -89,8 +102,15 @@ import { ReceiptPackagingAiService } from './services/receipt-packaging-ai.servi
     },
   ],
   exports: [
+    ReturnWorkflowService,
+    ReturnStockService,
+    LotTraceService,
+    LotRecallService,
+
     CancellationPutbackService,
     PickShortageInventoryService,
+    InventoryWorkflowService,
+    InventoryRestorationService,
     AllocationStockReader,
     ReceiptCartonService,
     SalesVelocityService,

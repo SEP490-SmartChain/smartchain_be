@@ -16,6 +16,7 @@ import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
 import { PrivateArtifactStorage } from '@orca/uploads';
 import { Test } from '@nestjs/testing';
 import { BillingClock } from '@orca/billing';
+import { payoutPdfText } from '../../../testing/pdf-text';
 
 const enabled = Boolean(process.env['BILLING_TEST_WORKER_URL']);
 function url(name: string): string {
@@ -607,8 +608,11 @@ const monday = new Date('2026-11-02T00:00:00Z'),
       ]);
       const bytes = await new PayoutQueryService(app).pdf(f.actor, f.id);
       expect(bytes.subarray(0, 5).toString()).toBe('%PDF-');
-      expect(bytes.toString()).toContain('Approval is not proof of payment');
-      expect(bytes.toString()).not.toContain('evidence_key');
+      const text = payoutPdfText(bytes).flat().join('\n');
+      expect(text).toContain(
+        'Duyệt chi không phải bằng chứng thanh toán. Tra cứu chuyển khoản trên Portal.',
+      );
+      expect(text).not.toContain('evidence_key');
       expect(
         await owner.sellerLedgerEntry.count({
           where: { tenantId: f.tenantId, entryType: 'PAYOUT' },

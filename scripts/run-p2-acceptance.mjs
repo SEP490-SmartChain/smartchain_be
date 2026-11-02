@@ -167,6 +167,8 @@ try {
     ORCA_DB_TEST_APP_URL: appUrl,
     RULES_TEST_OWNER_URL: ownerUrl,
     RULES_TEST_APP_URL: appUrl,
+    BILLING_TEST_OWNER_URL: ownerUrl,
+    BILLING_TEST_APP_URL: appUrl,
     INVENTORY_TEST_OWNER_URL: ownerUrl,
     INVENTORY_TEST_APP_URL: appUrl,
     INVENTORY_TEST_WORKER_URL: workerUrl,

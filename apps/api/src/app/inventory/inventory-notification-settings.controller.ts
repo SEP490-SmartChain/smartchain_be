@@ -19,6 +19,7 @@ import {
 import {
   CurrentUser,
   RequireOrcaAction,
+  RequireRoles,
   orcaDatabaseContext,
   type AuthPrincipal,
 } from '@orca/iam';
@@ -64,6 +65,23 @@ export class InventoryNotificationSettingsController {
     private readonly settings: InventoryNotificationSettingsService,
   ) {}
 
+  @Get('sellers')
+  @RequireRoles('OPS_DISPATCHER')
+  @RequireOrcaAction('stock_notification.read')
+  @ApiOperation({
+    summary: 'Ops seller choices from stock in an assigned warehouse',
+  })
+  @ApiOkEnvelope(Object, { isArray: true })
+  sellers(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query() query: InventoryNotificationSettingScopeDto,
+  ) {
+    return this.settings.sellers(
+      orcaDatabaseContext(actor, 'stock_notification.read', {
+        warehouseId: query.warehouseId,
+      }),
+    );
+  }
   @Get()
   @RequireOrcaAction('stock_notification.read')
   @ApiOperation({

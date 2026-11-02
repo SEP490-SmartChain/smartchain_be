@@ -2272,6 +2272,8 @@ model DispatchAttempt {
 }
 
 model Shipment {
+  trackingFailures Int @default(0) @map("tracking_failures")
+  trackingPolledAt DateTime? @map("tracking_polled_at") @db.Timestamptz(6)
   id                      String                        @id @default(uuid()) @db.Uuid
   tenantId                String                        @map("tenant_id") @db.Uuid
   fulfillmentOrderId      String                        @map("fulfillment_order_id") @db.Uuid
@@ -3322,6 +3324,10 @@ model CarrierAccount {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model ReturnOrder {
+  reverseParcel Json? @map("reverse_parcel") @db.JsonB
+  version Int @default(1)
+  reason String?
+  pickupAddress Json? @map("pickup_address") @db.JsonB
   id                                    String                 @id @default(uuid()) @db.Uuid
   tenantId                              String                 @map("tenant_id") @db.Uuid
   fulfillmentOrderId                    String                 @map("fulfillment_order_id") @db.Uuid
@@ -3352,6 +3358,8 @@ model ReturnOrder {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model ReturnLine {
+  evidenceMetadata Json? @map("evidence_metadata") @db.JsonB
+  reviewReason String? @map("review_reason")
   id                          String               @id @default(uuid()) @db.Uuid
   tenantId                    String               @map("tenant_id") @db.Uuid
   returnOrderId               String               @map("return_order_id") @db.Uuid
@@ -3389,6 +3397,13 @@ model ReturnLine {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model StockDispositionRequest {
+  version Int @default(1)
+  status String @default("REQUESTED")
+  reason String?
+  reviewReason String? @map("review_reason")
+  authorizationMode String @default("CONSENT") @map("authorization_mode")
+  policyExpiresAt DateTime? @map("policy_expires_at") @db.Timestamptz(6)
+  executionMetadata Json? @map("execution_metadata") @db.JsonB
   id                                                String                 @id @default(uuid()) @db.Uuid
   tenantId                                          String                 @map("tenant_id") @db.Uuid
   lotId                                             String                 @map("lot_id") @db.Uuid
@@ -3421,6 +3436,7 @@ model StockDispositionRequest {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model CycleCount {
+  reviewReason String? @map("review_reason")
   id                             String           @id @default(uuid()) @db.Uuid
   warehouseId                    String           @map("warehouse_id") @db.Uuid
   status                         CycleCountStatus
@@ -3443,6 +3459,7 @@ model CycleCount {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model CycleCountLine {
+  evidenceMetadata Json? @map("evidence_metadata") @db.JsonB
   id             String            @id @default(uuid()) @db.Uuid
   cycleCountId   String            @map("cycle_count_id") @db.Uuid
   tenantId       String            @map("tenant_id") @db.Uuid
