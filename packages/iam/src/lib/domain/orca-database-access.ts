@@ -19,6 +19,22 @@ interface DatabaseActionGrant {
 const DATABASE_ACTION_GRANTS: Readonly<
   Partial<Record<OrcaDatabaseAction, DatabaseActionGrant>>
 > = {
+  'claim.read': {
+    roles: ['SELLER_OWNER', 'OPS_DISPATCHER', 'ORCA_ACCOUNTANT', 'ORCA_ADMIN'],
+  },
+  'claim.create': { roles: ['SELLER_OWNER', 'OPS_DISPATCHER'] },
+  'claim_options.read': { roles: ['SELLER_OWNER', 'OPS_DISPATCHER'] },
+  'claim_investigation.update': {
+    roles: ['OPS_DISPATCHER'],
+    requiresWarehouse: true,
+  },
+  'claim_decision.update': { roles: ['ORCA_ACCOUNTANT'] },
+  'claim_evidence.read': {
+    roles: ['SELLER_OWNER', 'OPS_DISPATCHER', 'ORCA_ACCOUNTANT', 'ORCA_ADMIN'],
+  },
+  'claim_evidence.create': { roles: ['SELLER_OWNER', 'OPS_DISPATCHER'] },
+  'claim_evidence.update': { roles: ['SELLER_OWNER', 'OPS_DISPATCHER'] },
+  'claim_evidence.delete': { roles: ['SELLER_OWNER', 'OPS_DISPATCHER'] },
   // SS-1029 / UC-147–154: read-only projections, never operational writes.
   'report_options.read': {
     roles: [

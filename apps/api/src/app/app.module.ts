@@ -15,6 +15,7 @@ import { LoggerModule } from 'nestjs-pino';
 
 import { BullModule } from '@nestjs/bullmq';
 import { AllocationModule } from '@orca/allocation';
+import { ClaimsController } from './claims/claims.controller';
 import { BillingModule, BillingNotificationSource } from '@orca/billing';
 import { ServiceTariffsController } from './billing/service-tariffs.controller';
 import { InvoicesController } from './billing/invoices.controller';
@@ -130,11 +131,12 @@ import { createLoggerParams } from './config/logger.config';
     DispatchModule.register({ imports: [UploadModule] }),
     TrackingModule,
     FanoutModule,
-    ReconciliationModule,
+    ReconciliationModule.withClaimsStorage(UploadModule),
     UploadModule,
     PlatformModule,
   ],
   controllers: [
+    ClaimsController,
     OrderLifecycleController,
     OrderPolicyController,
     PackingController,

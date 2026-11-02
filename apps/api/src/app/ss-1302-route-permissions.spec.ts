@@ -1,4 +1,5 @@
 import { OrderLifecycleController } from './orders/order-lifecycle.controller';
+import { ClaimsController } from './claims/claims.controller';
 import { OrderPolicyController } from './orders/order-policy.controller';
 import { PackingController } from './orders/packing.controller';
 import { OrderCancellationController } from './orders/order-cancellation.controller';
@@ -143,6 +144,26 @@ interface ControllerAudit {
 // Handler/service restrictions (UC-46/47, self-profile, upload purpose) are
 // additionally exercised by their HTTP suites; this suite never invokes handlers.
 const AUDIT: readonly ControllerAudit[] = [
+  {
+    controller: ClaimsController,
+    methods: {
+      list: ['SELLER_OWNER', 'OPS_DISPATCHER', 'ORCA_ACCOUNTANT', 'ORCA_ADMIN'],
+      get: ['SELLER_OWNER', 'OPS_DISPATCHER', 'ORCA_ACCOUNTANT', 'ORCA_ADMIN'],
+      options: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+      create: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+      investigate: ['OPS_DISPATCHER'],
+      decide: ['ORCA_ACCOUNTANT'],
+      presign: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+      confirm: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+      download: [
+        'SELLER_OWNER',
+        'OPS_DISPATCHER',
+        'ORCA_ACCOUNTANT',
+        'ORCA_ADMIN',
+      ],
+      cancel: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+    },
+  },
   {
     controller: OrderLifecycleController,
     methods: { correct: OWNER, redispatch: OWNER },

@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { Prisma, type LedgerEntryType } from '@prisma/client';
 import { PrismaService } from '@orca/db';
 import type { AuthPrincipal } from '@orca/iam';
 import { MonthlyInvoiceService } from './monthly-invoice.service';
@@ -18,6 +18,13 @@ const actor: AuthPrincipal = {
   avatarUrl: null,
 };
 function fixture() {
+  const ledgerCredits: Array<{
+    id: string;
+    entryType: LedgerEntryType;
+    sourceType: string;
+    effectiveAt: Date;
+    signedAmountVnd: Prisma.Decimal;
+  }> = [];
   const state = {
     allowed: true,
     pending: false,
@@ -86,7 +93,21 @@ function fixture() {
         monthlyFeeVnd: state.planFee,
       })),
     },
-    sellerLedgerEntry: { create: debit, findMany: jest.fn(async () => []) },
+    sellerLedgerEntry: {
+      create: debit,
+      findMany: jest.fn(async (query: Prisma.SellerLedgerEntryFindManyArgs) => {
+        const filter = query.where?.entryType;
+        const allowed =
+          typeof filter === 'string'
+            ? [filter]
+            : Array.isArray(filter?.in)
+              ? filter.in
+              : [];
+        return ledgerCredits.filter((entry) =>
+          allowed.includes(entry.entryType),
+        );
+      }),
+    },
     paymentObligation: { create: obligation },
     billableEvent: { findMany: jest.fn(async () => events) },
     billingPeriodClosure: {
@@ -120,10 +141,36 @@ function fixture() {
     debit,
     obligation,
     events,
+    ledgerCredits,
     tx,
   };
 }
 describe('MonthlyInvoiceService ledger compatibility for weekly payouts', () => {
+  it('deducts an approved claim credit on the next fee statement without posting money again', async () => {
+    const f = fixture();
+    f.ledgerCredits.push({
+      id: tenantId,
+      entryType: 'CLAIM_CREDIT',
+      sourceType: 'APPROVED_CLAIM',
+      effectiveAt: new Date('2026-10-20'),
+      signedAmountVnd: new Prisma.Decimal(50),
+    });
+    await f.service.close(tenantId, '2026-10', actor);
+    expect(f.lines).toHaveBeenCalledWith({
+      data: expect.arrayContaining([
+        expect.objectContaining({
+          ledgerEntryId: tenantId,
+          descriptionSnapshot: 'CLAIM_CREDIT',
+          amountVnd: new Prisma.Decimal(-50),
+        }),
+      ]),
+    });
+    expect(f.invoice).toHaveBeenCalledWith({
+      data: expect.objectContaining({ totalVnd: new Prisma.Decimal(50) }),
+    });
+    expect(f.debit).not.toHaveBeenCalled();
+    expect(f.obligation).not.toHaveBeenCalled();
+  });
   it('issues one subscription debit and one payable obligation with a seven-day due date', async () => {
     const f = fixture();
     const id = await f.service.subscribe(tenantId);

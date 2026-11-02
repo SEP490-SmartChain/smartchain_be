@@ -248,7 +248,7 @@ export class MonthlyInvoiceService {
         where: {
           tenantId,
           accountKind: 'OPERATING',
-          entryType: 'ADJUST',
+          entryType: { in: ['ADJUST', 'CLAIM_CREDIT'] },
           effectiveAt: { lt: period.end },
           invoiceAdjustmentLines: { none: {} },
         },
@@ -273,9 +273,12 @@ export class MonthlyInvoiceService {
       for (const e of adjustments)
         append(contractAt(e.effectiveAt), {
           ledgerEntryId: e.id,
-          descriptionSnapshot: `ADJUST ${e.sourceType}`,
+          descriptionSnapshot:
+            e.entryType === 'CLAIM_CREDIT'
+              ? 'CLAIM_CREDIT'
+              : `ADJUST ${e.sourceType}`,
           quantity: new Prisma.Decimal(1),
-          unit: 'ADJUST',
+          unit: e.entryType === 'CLAIM_CREDIT' ? 'CLAIM' : 'ADJUST',
           unitPriceVnd: e.signedAmountVnd.negated(),
           amountVnd: e.signedAmountVnd.negated(),
         });

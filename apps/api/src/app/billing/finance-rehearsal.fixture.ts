@@ -59,6 +59,7 @@ export async function seedFinanceSeller(
   db: PrismaClient,
   name: string,
   creditLimitVnd = '5000000',
+  claimCapVnd = '1000000',
 ) {
   const tenantId = randomUUID();
   await db.tenant.create({ data: { id: tenantId, name, slug: tenantId } });
@@ -167,7 +168,7 @@ export async function seedFinanceSeller(
       effectiveFrom: new Date('2026-09-01'),
       depositRequiredVnd: REHEARSAL_MONEY.deposit,
       creditLimitVnd,
-      claimCapVnd: '1000000',
+      claimCapVnd,
     },
   });
   const obligation = await db.paymentObligation.create({

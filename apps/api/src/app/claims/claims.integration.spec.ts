@@ -1,0 +1,917 @@
+import 'reflect-metadata';
+import { randomUUID, createHash } from 'node:crypto';
+import { Test, type TestingModule } from '@nestjs/testing';
+import { ConfigService } from '@nestjs/config';
+import { S3Client, CreateBucketCommand } from '@aws-sdk/client-s3';
+import { PrismaClient } from '@prisma/client';
+
+import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import {
+  BillingClock,
+  LedgerFacade,
+  MonthlyInvoiceService,
+} from '@orca/billing';
+import { ClaimCreditService, ClaimsService } from '@orca/reconciliation';
+import { EvidenceStorage } from '@orca/shared';
+import { UploadModule } from '@orca/uploads';
+
+import {
+  seedFinanceSeller,
+  REHEARSAL_ACCOUNTANT,
+} from '../billing/finance-rehearsal.fixture';
+
+const ops = '00000300-0000-0000-0000-000000000002';
+const accountant = '00000300-0000-0000-0000-000000000005';
+type Result = {
+  id: string;
+  status: string;
+  version: number;
+  approvedAmountVnd: string | null;
+};
+function url(key: string): string {
+  const value = process.env[key];
+  if (!value || process.env['ORCA_DISPOSABLE_DB'] !== '1')
+    throw new Error('Claims require disposable runner');
+  const parsed = new URL(value);
+  if (parsed.hostname !== '127.0.0.1' || parsed.pathname !== '/orca_test')
+    throw new Error('Claims refuse project databases');
+  return value;
+}
+(process.env['CLAIMS_TEST_APP_URL'] ? describe : describe.skip)(
+  'SS-1314 claim evidence and approved credit with PostgreSQL RLS',
+  () => {
+    let owner: PrismaClient,
+      app: PrismaService,
+      alternate: PrismaService,
+      worker: PrismaService;
+    let storageModule: TestingModule,
+      storage: EvidenceStorage,
+      bucketClient: S3Client;
+    beforeAll(async () => {
+      owner = new PrismaClient({
+        datasources: { db: { url: url('CLAIMS_TEST_OWNER_URL') } },
+      });
+      app = new PrismaService({
+        datasources: { db: { url: url('CLAIMS_TEST_APP_URL') } },
+      });
+      const alternateUrl = new URL(url('CLAIMS_TEST_APP_URL'));
+      alternateUrl.username = 'orca_app';
+      alternateUrl.password = 'orca_app';
+      alternate = new PrismaService({
+        datasources: { db: { url: alternateUrl.toString() } },
+      });
+      worker = new PrismaService({
+        datasources: { db: { url: url('CLAIMS_TEST_WORKER_URL') } },
+      });
+      const endpoint = process.env['CLAIMS_TEST_STORAGE_ENDPOINT'];
+      if (!endpoint || !/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(endpoint))
+        throw new Error('Claims require disposable loopback storage');
+      const config = new ConfigService({
+        S3_ENDPOINT: endpoint,
+        S3_PRESIGN_ENDPOINT: endpoint,
+        S3_REGION: 'us-east-1',
+        S3_BUCKET: 'orca-claims-test',
+        S3_ACCESS_KEY: 'synthetic-evidence-test',
+        S3_SECRET_KEY: 'synthetic-evidence-secret',
+        S3_FORCE_PATH_STYLE: true,
+        REDIS_URL: process.env['CLAIMS_TEST_REDIS_URL'],
+      });
+      storageModule = await Test.createTestingModule({
+        imports: [UploadModule],
+      })
+        .overrideProvider(ConfigService)
+        .useValue(config)
+        .compile();
+      storage = storageModule.get(EvidenceStorage);
+      bucketClient = new S3Client({
+        endpoint,
+        region: 'us-east-1',
+        forcePathStyle: true,
+        credentials: {
+          accessKeyId: 'synthetic-evidence-test',
+          secretAccessKey: 'synthetic-evidence-secret',
+        },
+      });
+      await bucketClient.send(
+        new CreateBucketCommand({ Bucket: 'orca-claims-test' }),
+      );
+    });
+    afterAll(async () => {
+      await storageModule?.close();
+      bucketClient?.destroy();
+      await Promise.all([
+        owner?.$disconnect(),
+        app?.$disconnect(),
+        alternate?.$disconnect(),
+        worker?.$disconnect(),
+      ]);
+    });
+    async function fixture(qty = 4, cost = '150000', cap = '200000') {
+      const seller = await seedFinanceSeller(
+        owner,
+        'SS1314-' + randomUUID(),
+        undefined,
+        cap,
+      );
+      const warehouse = await owner.warehouse.create({
+        data: {
+          code: randomUUID(),
+          name: 'Synthetic claims warehouse',
+          address: 'Synthetic address',
+          provinceCode: '01',
+          wardCode: '00001',
+          latitude: 21,
+          longitude: 105,
+          dailyCapacity: 1000,
+          region: 'NORTH',
+          operatingStartMinute: 0,
+          operatingEndMinute: 1440,
+          cutoffMinute: 1439,
+        },
+      });
+      const assignment = await owner.platformUserWarehouse.create({
+        data: { platformUserId: ops, warehouseId: warehouse.id },
+      });
+      const product = await owner.product.create({
+        data: {
+          tenantId: seller.tenantId,
+          sku: randomUUID(),
+          name: 'Synthetic claim item',
+          weightG: 10,
+          lengthCm: 1,
+          widthCm: 1,
+          heightCm: 1,
+          declaredValue: '150000',
+        },
+      });
+      const order = await owner.order.create({
+        data: {
+          tenantId: seller.tenantId,
+          externalOrderCode: randomUUID(),
+          sourceChannel: 'synthetic',
+          recipientName: 'Synthetic recipient',
+          recipientPhone: '0900000000',
+          recipientAddress: 'Synthetic address',
+          toProvinceCode: '01',
+          toWardCode: '00001',
+          declaredValue: '200000',
+          codAmount: '200000',
+          totalAmount: '200000',
+          customerShippingFee: '0',
+          shippingFeePayer: 'RECIPIENT',
+          status: 'VALIDATED',
+        },
+      });
+      const item = await owner.orderItem.create({
+        data: {
+          tenantId: seller.tenantId,
+          orderId: order.id,
+          productId: product.id,
+          qty,
+          unitPrice: '150000',
+          declaredCostSnapshotVnd: cost,
+        },
+      });
+      const parcel = await owner.fulfillmentOrder.create({
+        data: {
+          tenantId: seller.tenantId,
+          parentOrderId: order.id,
+          warehouseId: warehouse.id,
+          sequenceNo: 1,
+          codAmount: '200000',
+          chargeableWeightG: 10,
+          status: 'PACKED',
+        },
+      });
+      const fulfillmentItem = await owner.fulfillmentOrderItem.create({
+        data: {
+          tenantId: seller.tenantId,
+          fulfillmentOrderId: parcel.id,
+          productId: product.id,
+          qty,
+          parentOrderItemId: item.id,
+          warehouseId: warehouse.id,
+        },
+      });
+      const sellerContext = (
+        action: OrcaRlsContext['action'],
+      ): OrcaRlsContext => ({
+        actorScope: 'TENANT',
+        tenantId: seller.tenantId,
+        sellerUserId: seller.seller.userId,
+        action,
+      });
+      const platformContext = (
+        actor: string,
+        action: OrcaRlsContext['action'],
+        scoped = true,
+      ): OrcaRlsContext => ({
+        actorScope: 'PLATFORM',
+        platformUserId: actor,
+        action,
+        ...(scoped ? { warehouseId: warehouse.id } : {}),
+      });
+      return {
+        seller,
+        warehouse,
+        assignment,
+        item,
+        fulfillmentItem,
+        parcel,
+        sellerContext,
+        platformContext,
+      };
+    }
+    async function command(
+      db: PrismaService,
+      context: OrcaRlsContext,
+      kind: string,
+      id: string,
+      operation: string,
+      payload: Record<string, unknown>,
+    ) {
+      return db.withOrcaContext(context, async (tx) => {
+        const [row] = await tx.$queryRaw<
+          { value: Result }[]
+        >`SELECT public.orca_claim_command(${kind},${id}::uuid,${operation}::uuid,${JSON.stringify(payload)}::jsonb) AS value`;
+        if (!row) throw new Error('Missing claim command result');
+        return row.value;
+      });
+    }
+    async function open(
+      f: Awaited<ReturnType<typeof fixture>>,
+      db = app,
+      qty = 2,
+    ) {
+      const id = randomUUID();
+      return command(db, f.sellerContext('claim.create'), 'OPEN', id, id, {
+        fulfillmentItemId: f.fulfillmentItem.id,
+        affectedQty: qty,
+        incidentType: 'DAMAGED',
+        note: 'Synthetic parcel damage reported',
+      });
+    }
+    async function photo(
+      f: Awaited<ReturnType<typeof fixture>>,
+      c: Result,
+      db = app,
+    ) {
+      const id = randomUUID(),
+        request = {
+          expectedVersion: c.version,
+          contentType: 'image/png',
+          fileSizeBytes: 64,
+          sha256: 'a'.repeat(64),
+        };
+      const run = (kind: string, action: OrcaRlsContext['action']) =>
+        db.withOrcaContext(
+          f.sellerContext(action),
+          (tx) =>
+            tx.$queryRaw`SELECT public.orca_claim_evidence_operation(${kind},${c.id}::uuid,${id}::uuid,${JSON.stringify(request)}::jsonb)`,
+        );
+      await run('PRESIGN', 'claim_evidence.create');
+      // Synthetic verified-storage fixture only; separate service tests verify I/O.
+      await run('CONFIRM', 'claim_evidence.update');
+      return { ...c, version: c.version + 1 };
+    }
+    async function investigated(
+      f: Awaited<ReturnType<typeof fixture>>,
+      liability = 'ORCA_WAREHOUSE',
+      db = app,
+    ) {
+      const c = await photo(f, await open(f, db), db);
+      return command(
+        db,
+        f.platformContext(ops, 'claim_investigation.update'),
+        'INVESTIGATE',
+        c.id,
+        randomUUID(),
+        {
+          expectedVersion: c.version,
+          responsibility: liability,
+          complete: true,
+          note: 'Synthetic investigation verified the damage',
+        },
+      );
+    }
+    const approve = (
+      f: Awaited<ReturnType<typeof fixture>>,
+      c: Result,
+      operation = randomUUID(),
+      db = app,
+    ) =>
+      command(
+        db,
+        f.platformContext(accountant, 'claim_decision.update', false),
+        'APPROVE',
+        c.id,
+        operation,
+        {
+          expectedVersion: c.version,
+          note: 'Synthetic Accountant reviewed evidence and cap',
+        },
+      );
+    it('does not reuse parcel units with an unbound non-rejected historical claim', async () => {
+      const f = await fixture();
+      await owner.claim.create({
+        data: {
+          tenantId: f.seller.tenantId,
+          fulfillmentOrderId: f.parcel.id,
+          responsibility: 'ORCA_WAREHOUSE',
+          status: 'OPEN',
+          affectedQty: 2,
+          declaredCostSnapshotVnd: '150000',
+          contractCapSnapshotVnd: '200000',
+          evidenceKey: 'synthetic-legacy-claim',
+        },
+      });
+      await expect(open(f)).rejects.toThrow('CLAIM.LEGACY_REVIEW_REQUIRED');
+      expect(
+        await owner.claim.count({ where: { fulfillmentOrderId: f.parcel.id } }),
+      ).toBe(1);
+    });
+    it('loads the private queue and searches source SKU even without a historical label snapshot', async () => {
+      const f = await fixture();
+      const product = await owner.product.findUniqueOrThrow({
+        where: { id: f.item.productId },
+      });
+      const options = await app.withOrcaContext(
+        f.sellerContext('claim_options.read'),
+        (tx) =>
+          tx.$queryRaw<
+            {
+              value: Array<{
+                fulfillmentItemId: string;
+                remainingQty: number;
+                sku: string;
+              }>;
+            }[]
+          >`SELECT public.orca_claim_options(${product.sku},NULL::uuid) AS value`,
+      );
+      expect(options[0]?.value).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            fulfillmentItemId: f.fulfillmentItem.id,
+            remainingQty: 4,
+            sku: product.sku,
+          }),
+        ]),
+      );
+      const c = await open(f);
+      const queue = await app.withOrcaContext(
+        f.sellerContext('claim.read'),
+        (tx) =>
+          tx.$queryRaw<
+            { value: Array<{ id: string; tenantId: string }> }[]
+          >`SELECT public.orca_claim_list(NULL::uuid,NULL::text) AS value`,
+      );
+      expect(queue[0]?.value).toHaveLength(1);
+      expect(queue[0]?.value[0]).toMatchObject({
+        id: c.id,
+        tenantId: f.seller.tenantId,
+      });
+    });
+    it.each(['app_user', 'orca_app'])(
+      'caps and posts exactly once using actual LedgerFacade with %s',
+      async (principal) => {
+        const db = principal === 'app_user' ? app : alternate,
+          f = await fixture(),
+          c = await investigated(f, 'ORCA_WAREHOUSE', db);
+        const operation = randomUUID();
+        const approved = await approve(f, c, operation, db);
+        expect(approved).toMatchObject({
+          status: 'APPROVED',
+          approvedAmountVnd: '200000',
+        });
+        expect(await approve(f, c, operation, db)).toEqual(approved);
+        const ledger = new LedgerFacade(worker, new BillingClock());
+        const source = {
+          tenantId: f.seller.tenantId,
+          sourceType: 'APPROVED_CLAIM' as const,
+          sourceId: c.id,
+        };
+        await ledger.credit(source);
+        await ledger.credit(source);
+        const entries = await owner.sellerLedgerEntry.findMany({
+          where: {
+            tenantId: f.seller.tenantId,
+            sourceType: 'APPROVED_CLAIM',
+            sourceId: c.id,
+          },
+        });
+        expect(entries).toHaveLength(1);
+        expect(entries[0]?.signedAmountVnd.toString()).toBe('200000');
+        expect(entries[0]?.entryType).toBe('CLAIM_CREDIT');
+        expect(
+          (await owner.claim.findUniqueOrThrow({ where: { id: c.id } })).status,
+        ).toBe('CREDITED');
+      },
+    );
+    it('keeps a claim pending until verified evidence exists', async () => {
+      const f = await fixture(),
+        c = await open(f);
+      await expect(
+        command(
+          app,
+          f.platformContext(ops, 'claim_investigation.update'),
+          'INVESTIGATE',
+          c.id,
+          randomUUID(),
+          {
+            expectedVersion: c.version,
+            responsibility: 'ORCA_WAREHOUSE',
+            complete: true,
+            note: 'Missing photographs must stay pending',
+          },
+        ),
+      ).rejects.toThrow('CLAIM.EVIDENCE_REQUIRED');
+      await expect(approve(f, c)).rejects.toThrow(
+        'CLAIM.INVESTIGATION_REQUIRED',
+      );
+      await expect(
+        command(
+          app,
+          f.platformContext(accountant, 'claim_decision.update', false),
+          'REJECT',
+          c.id,
+          randomUUID(),
+          {
+            expectedVersion: c.version,
+            note: 'Reject also requires completed investigation',
+          },
+        ),
+      ).rejects.toThrow('CLAIM.INVESTIGATION_REQUIRED');
+      expect(
+        await owner.claimCreditIntent.count({ where: { claimId: c.id } }),
+      ).toBe(0);
+    });
+    it('never compensates seller liability', async () => {
+      const f = await fixture(),
+        c = await investigated(f, 'SELLER');
+      await expect(approve(f, c)).rejects.toThrow(
+        'CLAIM.SELLER_NOT_COMPENSABLE',
+      );
+      expect(
+        await owner.claimCreditIntent.count({ where: { claimId: c.id } }),
+      ).toBe(0);
+    });
+    it('rejects without a financial effect and frees reserved claim quantity', async () => {
+      const f = await fixture(2),
+        c = await investigated(f, 'SELLER');
+      await expect(open(f)).rejects.toThrow('CLAIM.QUANTITY_EXCEEDED');
+      await command(
+        app,
+        f.platformContext(accountant, 'claim_decision.update', false),
+        'REJECT',
+        c.id,
+        randomUUID(),
+        {
+          expectedVersion: c.version,
+          note: 'Insufficient evidence after review',
+        },
+      );
+      expect((await open(f)).status).toBe('OPEN');
+      expect(
+        await owner.claimCreditIntent.count({ where: { claimId: c.id } }),
+      ).toBe(0);
+    });
+    it('serializes competing claims for the same parcel units', async () => {
+      const f = await fixture(2);
+      const attempts = await Promise.allSettled([open(f), open(f, alternate)]);
+      expect(attempts.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(
+        await owner.claim.count({
+          where: { fulfillmentItemId: f.fulfillmentItem.id },
+        }),
+      ).toBe(1);
+    });
+    it('denies an Ops action without selected warehouse and after live assignment revocation', async () => {
+      const f = await fixture(),
+        c = await photo(f, await open(f));
+      const payload = {
+        expectedVersion: c.version,
+        responsibility: 'ORCA_WAREHOUSE',
+        complete: true,
+        note: 'Scope must be live for every investigation',
+      };
+      await expect(
+        command(
+          app,
+          f.platformContext(ops, 'claim_investigation.update', false),
+          'INVESTIGATE',
+          c.id,
+          randomUUID(),
+          payload,
+        ),
+      ).rejects.toThrow('CLAIM.NOT_FOUND');
+      await owner.platformUserWarehouse.update({
+        where: { id: f.assignment.id },
+        data: { revokedAt: new Date() },
+      });
+      await expect(
+        command(
+          app,
+          f.platformContext(ops, 'claim_investigation.update'),
+          'INVESTIGATE',
+          c.id,
+          randomUUID(),
+          payload,
+        ),
+      ).rejects.toThrow('CLAIM.NOT_FOUND');
+    });
+    it('does not let another seller read, attach evidence or claim the source item', async () => {
+      const f = await fixture(),
+        other = await fixture(),
+        c = await open(f);
+      const rows = await app.withOrcaContext(
+        other.sellerContext('claim.read'),
+        (tx) =>
+          tx.$queryRaw<
+            { value: unknown }[]
+          >`SELECT public.orca_claim_json(${c.id}::uuid) AS value`,
+      );
+      expect(rows[0]?.value).toBeNull();
+      const id = randomUUID();
+      await expect(
+        command(app, other.sellerContext('claim.create'), 'OPEN', id, id, {
+          fulfillmentItemId: f.fulfillmentItem.id,
+          affectedQty: 1,
+          incidentType: 'LOST',
+          note: 'Cross seller must be denied',
+        }),
+      ).rejects.toThrow('CLAIM.NOT_FOUND');
+    });
+    it('rejects changed payload reusing an operation ID and stale decisions', async () => {
+      const f = await fixture(),
+        c = await investigated(f);
+      const id = randomUUID();
+      await approve(f, c, id);
+      await expect(
+        command(
+          app,
+          f.platformContext(accountant, 'claim_decision.update', false),
+          'APPROVE',
+          c.id,
+          id,
+          {
+            expectedVersion: c.version,
+            note: 'Different request under the same operation',
+          },
+        ),
+      ).rejects.toMatchObject({ meta: { code: '23505' } });
+      await expect(approve(f, c)).rejects.toThrow('CLAIM.CLOSED');
+    });
+    it('prevents raw API SQL from changing a reviewed amount', async () => {
+      const f = await fixture(),
+        c = await investigated(f);
+      await approve(f, c);
+      const count = await app.withOrcaContext(
+        f.platformContext(accountant, 'claim_decision.update', false),
+        (tx) =>
+          tx.claim.updateMany({
+            where: { id: c.id },
+            data: { approvedAmountVnd: '999999999' },
+          }),
+      );
+      expect(count.count).toBe(0);
+      expect(
+        (
+          await owner.claim.findUniqueOrThrow({ where: { id: c.id } })
+        ).approvedAmountVnd?.toString(),
+      ).toBe('200000');
+    });
+    it('records zero-cap approval without inventing a positive ledger credit or pending intent', async () => {
+      const f = await fixture(4, '150000', '0'),
+        c = await investigated(f);
+      const result = await approve(f, c);
+      expect(result).toMatchObject({
+        status: 'APPROVED',
+        approvedAmountVnd: '0',
+        creditState: 'NOT_DUE',
+      });
+      expect(
+        await owner.claimCreditIntent.count({ where: { claimId: c.id } }),
+      ).toBe(0);
+    });
+    it('recovers a durable credit after dependency failure without repeating money', async () => {
+      const f = await fixture(),
+        c = await investigated(f);
+      await approve(f, c);
+      const unavailable = new ClaimCreditService(worker, {
+        credit: async () => {
+          throw new Error('Synthetic ledger outage');
+        },
+      });
+      await unavailable.sweep();
+      const pending = await owner.claimCreditIntent.findUniqueOrThrow({
+        where: { claimId: c.id },
+      });
+      expect(pending.completedAt).toBeNull();
+      expect(pending.lastError).toBe('CLAIM.CREDIT_RETRY_PENDING');
+      expect(
+        (await owner.claim.findUniqueOrThrow({ where: { id: c.id } })).status,
+      ).toBe('APPROVED');
+      await owner.claimCreditIntent.update({
+        where: { claimId: c.id },
+        data: { availableAt: new Date(Date.now() - 1000) },
+      });
+      const recovery = new ClaimCreditService(
+        worker,
+        new LedgerFacade(worker, new BillingClock()),
+      );
+      await recovery.sweep();
+      await recovery.sweep();
+      expect(
+        (
+          await owner.claimCreditIntent.findUniqueOrThrow({
+            where: { claimId: c.id },
+          })
+        ).completedAt,
+      ).not.toBeNull();
+      expect(
+        await owner.sellerLedgerEntry.count({
+          where: {
+            tenantId: f.seller.tenantId,
+            sourceType: 'APPROVED_CLAIM',
+            sourceId: c.id,
+          },
+        }),
+      ).toBe(1);
+    });
+    it('credits a carrier case while its linked recovery dispute is still open', async () => {
+      const f = await fixture();
+      const carrier = await owner.carrier.create({
+        data: {
+          code: 'CLAIM-' + randomUUID(),
+          name: 'Synthetic claim carrier',
+        },
+      });
+      const service = await owner.carrierService.create({
+        data: {
+          carrierId: carrier.id,
+          code: 'SYNTHETIC',
+          name: 'Synthetic service',
+          transportMode: 'ROAD',
+          volumetricDivisor: 6000,
+        },
+      });
+      const account = await owner.carrierAccount.create({
+        data: {
+          warehouseId: f.warehouse.id,
+          carrierId: carrier.id,
+          environment: 'SANDBOX',
+          authType: 'API_TOKEN',
+          encryptedCredentials: { synthetic: true },
+          maskedPreview: 'synthetic',
+          pickupMapping: {},
+          status: 'CONNECTED',
+          keyVersion: 'synthetic',
+        },
+      });
+      const packed = await owner.packingRecord.create({
+        data: {
+          tenantId: f.seller.tenantId,
+          fulfillmentOrderId: f.parcel.id,
+          warehouseId: f.warehouse.id,
+          actualWeightG: 10,
+          actualLengthCm: '1',
+          actualWidthCm: '1',
+          actualHeightCm: '1',
+          packedByPlatformUserId: '00000300-0000-0000-0000-000000000004',
+          packedAt: new Date(),
+          contentVerifiedAt: new Date(),
+        },
+      });
+      await owner.shipment.create({
+        data: {
+          tenantId: f.seller.tenantId,
+          fulfillmentOrderId: f.parcel.id,
+          warehouseId: f.warehouse.id,
+          carrierId: carrier.id,
+          carrierAccountId: account.id,
+          packingRecordId: packed.id,
+          codAmountVnd: '200000',
+          ratingSnapshot: { synthetic: true },
+          dispatchSnapshot: { synthetic: true },
+          serviceId: service.id,
+          chargeableWeightG: 10,
+          shippingFee: '0',
+          status: 'LABEL_CREATED',
+          bookingState: 'CONFIRMED',
+          bookingRef: randomUUID(),
+          trackingNumber: 'SYNTHETIC-' + randomUUID(),
+        },
+      });
+      const c = await investigated(f, 'CARRIER');
+      await approve(f, c);
+      const claim = await owner.claim.findUniqueOrThrow({
+        where: { id: c.id },
+      });
+      expect(claim.carrierDisputeId).not.toBeNull();
+      await new LedgerFacade(worker, new BillingClock()).credit({
+        tenantId: f.seller.tenantId,
+        sourceType: 'APPROVED_CLAIM',
+        sourceId: c.id,
+      });
+      expect(
+        (await owner.claim.findUniqueOrThrow({ where: { id: c.id } })).status,
+      ).toBe('CREDITED');
+      expect(
+        (
+          await owner.disputeTicket.findUniqueOrThrow({
+            where: { id: claim.carrierDisputeId ?? '' },
+          })
+        ).status,
+      ).toBe('OPEN');
+    });
+    it('includes a claim credit exactly once on the next statement and waits for its ledger posting', async () => {
+      const f = await fixture(),
+        c = await investigated(f);
+      await approve(f, c);
+      const today = new Date(Date.now() + 7 * 3600000),
+        period = today.toISOString().slice(0, 7);
+      const closeAt = new Date(
+        Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 3),
+      );
+      const invoice = new MonthlyInvoiceService(app, { now: () => closeAt });
+      await expect(
+        invoice.close(f.seller.tenantId, period, REHEARSAL_ACCOUNTANT),
+      ).rejects.toMatchObject({ code: 'COMMERCIAL.BILLING_SOURCES_PENDING' });
+      await new LedgerFacade(worker, new BillingClock()).credit({
+        tenantId: f.seller.tenantId,
+        sourceType: 'APPROVED_CLAIM',
+        sourceId: c.id,
+      });
+      const result = await invoice.close(
+        f.seller.tenantId,
+        period,
+        REHEARSAL_ACCOUNTANT,
+      );
+      expect(
+        await invoice.close(f.seller.tenantId, period, REHEARSAL_ACCOUNTANT),
+      ).toEqual(result);
+      const ledger = await owner.sellerLedgerEntry.findFirstOrThrow({
+        where: {
+          sourceType: 'APPROVED_CLAIM',
+          sourceId: c.id,
+          tenantId: f.seller.tenantId,
+        },
+      });
+      const lines = await owner.invoiceLine.findMany({
+        where: { tenantId: f.seller.tenantId, ledgerEntryId: ledger.id },
+      });
+      expect(lines).toHaveLength(1);
+      expect(lines[0]?.amountVnd.toString()).toBe('-200000');
+      expect(lines[0]?.descriptionSnapshot).toBe('CLAIM_CREDIT');
+    });
+    it('stores real private claim images, verifies bytes and reauthorizes downloads', async () => {
+      const f = await fixture(),
+        c = await open(f),
+        evidenceId = randomUUID();
+      const photos = new ClaimsService(app, storage, {
+        consume: async () => ({ isAllowed: true, retryAfterSeconds: 0 }),
+      });
+      const bytes = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6L9AAAAAASUVORK5CYII=',
+        'base64',
+      );
+      const upload = await photos.presign(
+        c.id,
+        {
+          expectedVersion: c.version,
+          evidenceId,
+          contentType: 'image/png',
+          fileSizeBytes: bytes.length,
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+        },
+        f.sellerContext('claim_evidence.create') as Parameters<
+          ClaimsService['presign']
+        >[2],
+      );
+      expect(
+        (
+          await fetch(upload.uploadUrl, {
+            method: upload.method,
+            headers: upload.headers,
+            body: new Uint8Array(bytes),
+          })
+        ).ok,
+      ).toBe(true);
+      await photos.confirm(
+        c.id,
+        evidenceId,
+        { expectedVersion: c.version },
+        f.sellerContext('claim_evidence.update') as Parameters<
+          ClaimsService['confirm']
+        >[3],
+      );
+      const intent = await owner.claimEvidence.findUniqueOrThrow({
+        where: { id: evidenceId },
+      });
+      expect(intent.verifiedAt).not.toBeNull();
+      const anonymous = await fetch(
+        `${process.env['CLAIMS_TEST_STORAGE_ENDPOINT']}/orca-claims-test/${intent.objectKey}`,
+      );
+      expect(anonymous.status).toBe(403);
+      const signed = await photos.download(
+        c.id,
+        evidenceId,
+        f.platformContext(ops, 'claim_evidence.read') as Parameters<
+          ClaimsService['download']
+        >[2],
+      );
+      expect(
+        Buffer.from(await (await fetch(signed.downloadUrl)).arrayBuffer()),
+      ).toEqual(bytes);
+      await owner.platformUserWarehouse.update({
+        where: { id: f.assignment.id },
+        data: { revokedAt: new Date() },
+      });
+      await expect(
+        photos.download(
+          c.id,
+          evidenceId,
+          f.platformContext(ops, 'claim_evidence.read') as Parameters<
+            ClaimsService['download']
+          >[2],
+        ),
+      ).rejects.toMatchObject({ code: 'CLAIM.NOT_FOUND' });
+    });
+    it('permits the SRS role union of Ops and Accountant after completed investigation', async () => {
+      const f = await fixture();
+      const role = await owner.role.findFirstOrThrow({
+        where: { code: 'ORCA_ACCOUNTANT', deletedAt: null },
+      });
+      const grant = await owner.platformUserRole.create({
+        data: {
+          platformUserId: ops,
+          roleId: role.id,
+          assignedBy: '00000300-0000-0000-0000-000000000001',
+        },
+      });
+      try {
+        const c = await investigated(f);
+        const decision = await command(
+          app,
+          f.platformContext(ops, 'claim_decision.update', false),
+          'APPROVE',
+          c.id,
+          randomUUID(),
+          {
+            expectedVersion: c.version,
+            note: 'Accountant role reviews after completed Ops investigation',
+          },
+        );
+        expect(decision).toMatchObject({
+          status: 'APPROVED',
+          approvedAmountVnd: '200000',
+        });
+      } finally {
+        await owner.platformUserRole.update({
+          where: { id: grant.id },
+          data: { revokedAt: new Date() },
+        });
+      }
+    });
+    it('does not use an Admin role to bypass an Ops warehouse assignment', async () => {
+      const f = await fixture(),
+        c = await open(f);
+      const role = await owner.role.findFirstOrThrow({
+        where: { code: 'ORCA_ADMIN', deletedAt: null },
+      });
+      const grant = await owner.platformUserRole.create({
+        data: {
+          platformUserId: ops,
+          roleId: role.id,
+          assignedBy: '00000300-0000-0000-0000-000000000001',
+        },
+      });
+      try {
+        await owner.platformUserWarehouse.update({
+          where: { id: f.assignment.id },
+          data: { revokedAt: new Date() },
+        });
+        await expect(
+          command(
+            app,
+            f.platformContext(ops, 'claim_investigation.update'),
+            'INVESTIGATE',
+            c.id,
+            randomUUID(),
+            {
+              expectedVersion: c.version,
+              responsibility: 'SELLER',
+              complete: false,
+              note: 'An administrative read grant must not authorize warehouse investigation',
+            },
+          ),
+        ).rejects.toThrow('CLAIM.NOT_FOUND');
+      } finally {
+        await owner.platformUserRole.update({
+          where: { id: grant.id },
+          data: { revokedAt: new Date() },
+        });
+      }
+    });
+  },
+);
