@@ -185,8 +185,12 @@ export class DispatchRepository {
   private async lock(
     tx: Prisma.TransactionClient,
     fulfillmentId: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
+    const [parent] = await tx.$queryRaw<
+      { ready: boolean }[]
+    >`SELECT public.orca_dispatch_parent_ready(${fulfillmentId}::uuid) AS ready`;
     await tx.$queryRaw`SELECT id FROM fulfillment_orders WHERE id=${fulfillmentId}::uuid FOR UPDATE`;
+    return parent?.ready === true;
   }
   async createIntent(
     job: DispatchJobData,
@@ -202,7 +206,14 @@ export class DispatchRepository {
     return this.db.withOrcaContext(
       { ...this.context(job), action: 'shipment.create' },
       async (tx) => {
-        await this.lock(tx, loaded.packing.fulfillmentOrderId);
+        const parentReady = await this.lock(
+          tx,
+          loaded.packing.fulfillmentOrderId,
+        );
+        // The cancellation gate governs outbound booking. An authorized reverse
+        // case is separately locked and checked below against its delivered source.
+        if (!loaded.returnCase && !parentReady)
+          throw dispatchFailure('ORDER_BLOCKED');
         const existing = await tx.shipment.findFirst({
           where: {
             tenantId: job.tenantId,
@@ -312,6 +323,9 @@ export class DispatchRepository {
           (row.bookingState === 'CONFIRMED' && row.labelUrl) ||
           (row.leaseUntil && row.leaseUntil > new Date())
         )
+          return null;
+        const parentReady = await this.lock(tx, row.fulfillmentOrderId);
+        if (!parentReady && (!job.returnOrderId || row.direction !== 'RETURN'))
           return null;
         const snapshot = parseDispatchSnapshot(row.dispatchSnapshot);
         const token = randomUUID();
@@ -702,6 +716,15 @@ export class DispatchRepository {
           },
           skipDuplicates: true,
         });
+        await tx.$queryRaw`SELECT * FROM public.orca_dispatch_post_freight()`;
+      },
+    );
+  }
+  async postFreight(job: DispatchJobData): Promise<void> {
+    await this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        await tx.$queryRaw`SELECT * FROM public.orca_dispatch_post_freight()`;
       },
     );
   }

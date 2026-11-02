@@ -99,3 +99,10 @@ origin-warehouse contactEmail. Durable internal receipts retain UNKNOWN outcomes
 for verification, rather than resend after a lost SMTP ACK.
 Run `node scripts/run-service-billing-tests.mjs --returns --completion` for real
 local PostgreSQL/Redis/HTTP/SMTP acceptance. See [P3 contract](../../docs/SPRINT6-P3-RETURNS-RECALL.md).
+
+## SS-1035 seller notifications
+
+Owner-scoped delivery intents and WF-11/WF-13 use the existing fanout and scoped
+public APIs. Business eligibility remains in Billing/Orders; no notification
+posts money or changes orders/stock. Contract, release order, recovery and tests:
+[SS-1035](../../docs/SS-1035-SELLER-NOTIFICATIONS.md).

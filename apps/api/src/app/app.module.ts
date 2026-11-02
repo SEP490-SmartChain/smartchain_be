@@ -1,6 +1,12 @@
 import { InventoryWorkflowController } from './inventory/inventory-workflow.controller';
 import { ReturnWorkflowController } from './inventory/return-workflow.controller';
 import { LotTraceController } from './inventory/lot-trace.controller';
+import { OrderLifecycleController } from './orders/order-lifecycle.controller';
+import { OrderPolicyController } from './orders/order-policy.controller';
+import { PackingController } from './orders/packing.controller';
+import { OrderCancellationController } from './orders/order-cancellation.controller';
+import { CancellationPutbackController } from './orders/cancellation-putback.controller';
+import { SellerNotificationsController } from './webhooks/seller-notifications.controller';
 import { PlatformStaffController } from './iam/platform-staff.controller';
 import { PickingController } from './orders/picking.controller';
 import { Module } from '@nestjs/common';
@@ -13,19 +19,19 @@ import { LoggerModule } from 'nestjs-pino';
 
 import { BullModule } from '@nestjs/bullmq';
 import { AllocationModule } from '@orca/allocation';
-import { BillingModule } from '@orca/billing';
+import { BillingModule, BillingNotificationSource } from '@orca/billing';
 import { ServiceTariffsController } from './billing/service-tariffs.controller';
 import { InvoicesController } from './billing/invoices.controller';
 import { LedgerPayoutController } from './billing/ledger-payout.controller';
 import { CatalogModule } from '@orca/catalog';
-import { DbModule } from '@orca/db';
+import { DbModule, PrismaService } from '@orca/db';
 import { DispatchModule } from '@orca/dispatch';
 import { ShipmentsController } from './shipments/shipments.controller';
 import { CarrierBreakersController } from './shipments/carrier-breakers.controller';
-import { FanoutModule } from '@orca/fanout';
+import { FanoutModule, SellerNotificationService } from '@orca/fanout';
 import { AuthGuard, IamModule } from '@orca/iam';
 import { InventoryModule } from '@orca/inventory';
-import { OrdersModule } from '@orca/orders';
+import { OrdersModule, OrderNotificationSource } from '@orca/orders';
 import { AiGatewayModule, PlatformModule } from '@orca/platform';
 import { RatingModule } from '@orca/rating';
 import { ReconciliationModule } from '@orca/reconciliation';
@@ -136,6 +142,12 @@ import { createLoggerParams } from './config/logger.config';
     InventoryWorkflowController,
     ReturnWorkflowController,
     LotTraceController,
+    OrderLifecycleController,
+    OrderPolicyController,
+    PackingController,
+    OrderCancellationController,
+    CancellationPutbackController,
+    SellerNotificationsController,
     PickingController,
     ReportsController,
     WebhookReportsController,
@@ -196,6 +208,26 @@ import { createLoggerParams } from './config/logger.config';
     BinRelocationController,
   ],
   providers: [
+    {
+      provide: SellerNotificationService,
+      inject: [
+        PrismaService,
+        BillingNotificationSource,
+        OrderNotificationSource,
+        ConfigService,
+      ],
+      useFactory: (
+        db: PrismaService,
+        billing: BillingNotificationSource,
+        orders: OrderNotificationSource,
+        config: ConfigService,
+      ) =>
+        new SellerNotificationService(
+          db,
+          [billing, orders],
+          config.get<string>('SELLER_PORTAL_URL') ?? '',
+        ),
+    },
     { provide: APP_INTERCEPTOR, useClass: TechnicalTelemetryInterceptor },
     { provide: APP_GUARD, useClass: AuthGuard },
     {

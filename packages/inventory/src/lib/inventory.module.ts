@@ -11,6 +11,7 @@ import { LotTraceService } from './services/lot-trace.service';
 import { LotRecallService } from './services/lot-recall.service';
 import { InventoryRestorationService } from './services/inventory-restoration.service';
 import { InventoryClock } from './adapters/inventory-clock';
+import { CancellationPutbackService } from './services/cancellation-putback.service';
 import { AllocationStockReader } from './services/allocation-stock-reader';
 import { PickShortageInventoryService } from './services/pick-shortage-inventory.service';
 import { InventoryFacade } from './domain/inventory-facade.types';
@@ -62,6 +63,8 @@ import { ReceiptPackagingAiService } from './services/receipt-packaging-ai.servi
     LotRecallService,
     InventoryWorkflowService,
     InventoryRestorationService,
+
+    CancellationPutbackService,
     AllocationStockReader,
     PickShortageInventoryService,
     ReceiptCartonService,
@@ -103,6 +106,8 @@ import { ReceiptPackagingAiService } from './services/receipt-packaging-ai.servi
     ReturnStockService,
     LotTraceService,
     LotRecallService,
+
+    CancellationPutbackService,
     PickShortageInventoryService,
     InventoryWorkflowService,
     InventoryRestorationService,

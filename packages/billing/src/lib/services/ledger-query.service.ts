@@ -77,6 +77,55 @@ export class LedgerQueryService {
           },
         });
         const items = rows.slice(0, query.limit);
+        const feeIds = [
+          ...new Set(
+            items
+              .filter(
+                (row) =>
+                  row.entryType === 'FEE' &&
+                  row.sourceType === 'BILLABLE_EVENT',
+              )
+              .map((row) => row.sourceId),
+          ),
+        ];
+        const fees = feeIds.length
+          ? await tx.billableEvent.findMany({
+              where: { tenantId, id: { in: feeIds } },
+              select: { id: true, feeType: true, refType: true, refId: true },
+            })
+          : [];
+        const orderIds = [
+          ...new Set(
+            fees
+              .filter(
+                (fee) =>
+                  fee.feeType === 'PICK_PACK_ORDER' && fee.refType === 'ORDER',
+              )
+              .map((fee) => fee.refId),
+          ),
+        ];
+        // Financial authority does not grant order reads. Enrich only through
+        // the actor's existing order scope; otherwise keep the generic fee kind.
+        const canReadOrders =
+          (actor.actorScope === 'TENANT' &&
+            actor.roles.includes('SELLER_OWNER')) ||
+          (actor.actorScope === 'PLATFORM' &&
+            actor.roles.includes('ORCA_ADMIN'));
+        const orders =
+          canReadOrders && orderIds.length
+            ? await this.db.withOrcaActor(
+                orcaDatabaseContext(actor, 'orders.read', { tenantId }),
+                (orderTx) =>
+                  orderTx.order.findMany({
+                    where: { tenantId, id: { in: orderIds } },
+                    select: { id: true, kind: true },
+                  }),
+              )
+            : [];
+        const feeById = new Map(fees.map((fee) => [fee.id, fee]));
+        const kindByOrder = new Map(
+          orders.map((order) => [order.id, order.kind]),
+        );
         return {
           items: items.map((row) => ({
             id: row.id,
@@ -86,6 +135,9 @@ export class LedgerQueryService {
             sourceType: row.sourceType,
             sourceId: row.sourceId,
             componentKey: row.componentKey,
+            feeType: feeById.get(row.sourceId)?.feeType ?? null,
+            orderKind:
+              kindByOrder.get(feeById.get(row.sourceId)?.refId ?? '') ?? null,
             effectiveAt: row.effectiveAt.toISOString(),
             postedAt: row.postedAt.toISOString(),
             reversesEntryId: row.reversesEntryId,

@@ -384,6 +384,17 @@ class PrivateLabels extends ShipmentLabelStorage {
           },
         }),
       ).toBe(1);
+      const freight = await owner.billableEvent.findFirstOrThrow({
+        where: { refId: job.packageId, componentKey: 'return-freight' },
+      });
+      const debits = await owner.sellerLedgerEntry.findMany({
+        where: { tenantId, sourceType: 'BILLABLE_EVENT', sourceId: freight.id },
+      });
+      expect(debits).toHaveLength(1);
+      expect(debits[0]?.signedAmountVnd.toFixed(0)).toBe(
+        freight.amountVnd.negated().toFixed(0),
+      );
+      expect(debits[0]?.evidenceRef).toBe(job.packageId);
       expect(
         await owner.outboxEvent.count({
           where: { aggregateId: job.packageId, type: 'return.reverse_booked' },

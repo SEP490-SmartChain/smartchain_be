@@ -8,6 +8,16 @@ The migrations have only been applied to disposable PostgreSQL fixtures.
 Completion update: 01/11/2026 adds reverse booking/tracking, signed seller-channel
 notifications and warehouse SMTP delivery. Historical 28/10 checks remain below.
 
+Develop integration on 02/11/2026 retains the SS-1035 billing/order delivery intents
+alongside P3 in the shared fanout validator, topic mapping and signed sentAt.
+Additive migration `20261102010000_p3_seller_notification_fanout` preserves both
+topic families under the existing worker/tenant RLS gates. The disposable billing
+runner supports returns/completion and the existing notifications/rehearsal modes.
+Migration `20261102011000_reverse_freight_ledger_source` retains the outbound
+freight source and adds the confirmed authorized return source to the same
+source-checked ledger posting path. Reverse freight is debited once by its
+RETURN_ORDER billable event, including reference lookup recovery after timeout.
+
 ## Return lifecycle
 
 `ReturnWorkflowService` owns the request, physical arrival, inspection and independent

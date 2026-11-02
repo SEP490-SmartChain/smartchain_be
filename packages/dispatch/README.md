@@ -18,3 +18,7 @@ frozen before HTTP; zero COD, no invented PACKED/physical-return evidence. Unkno
 outcomes retain the slot and use account/reference lookup before create/fallback.
 The outbound child is never reset by this workflow. Tracking reads expose only
 normalized identity/status/time. See [P3 integration](../../docs/SPRINT6-P3-RETURNS-RECALL.md).
+
+## Sprint 6 cancellation replenishment
+
+Cancellation keeps booking uncertainty pending and requires physical putback for picked stock. The additive `20261024092000` migration includes committed release/putback events in durable BACKORDER wakeups. The existing seller/SKU/stock matching and SELLABLE/available checks still apply; duplicate event delivery cannot create duplicate allocations. A cancellation request alone does not replenish picked goods.
