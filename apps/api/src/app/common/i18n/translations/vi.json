@@ -389,6 +389,7 @@
     "EVIDENCE_NOT_FOUND": "Ảnh không còn khả dụng hoặc không thuộc phạm vi được xem.",
     "EVIDENCE_FROZEN": "Không thể sửa bằng chứng đã xác minh hoặc hồ sơ đã chốt.",
     "EVIDENCE_INVALID": "Dùng ảnh JPEG, PNG hoặc WebP hợp lệ, không đổi nội dung và tối đa 5 MB.",
+    "EVIDENCE_EXPIRED": "Phiên tải ảnh đã hết hạn. Chọn lại ảnh để bắt đầu lượt tải mới.",
     "EVIDENCE_LIMIT": "Đã có 10 ảnh hoặc lượt tải đang chờ. Hủy lượt tải không dùng trước.",
     "EVIDENCE_RATE_LIMITED": "Vui lòng chờ trước khi yêu cầu tải ảnh tiếp theo.",
     "PENDING_DIFFERENT_REQUEST": "Xử lý yêu cầu chưa xác định kết quả trước khi đổi nội dung.",

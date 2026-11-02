@@ -184,6 +184,34 @@ export class Mock3plController {
         ),
       );
   }
+  @Get('tracking/:waybill')
+  @ApiOperation({ summary: 'Current committed simulator tracking observation' })
+  async tracking(
+    @Param('waybill') waybill: string,
+    @Query() dto: MockScenarioDto,
+  ) {
+    await this.registeredLabel(dto.scenarioId, waybill);
+    const raw = await this.store.label(dto.scenarioId, waybill);
+    const source = JSON.parse(raw ?? '{}') as {
+      carrierCode: string;
+      accountRef: string;
+      packageRef: string;
+    };
+    const row = await this.store.lookup(
+      dto.scenarioId,
+      this.store.shipmentKey(
+        source.carrierCode,
+        source.accountRef,
+        source.packageRef,
+      ),
+    );
+    if (!row) throw new NotFoundException();
+    return {
+      trackingNumber: row.waybill,
+      status: row.status === 'CREATED' ? 'LABEL_CREATED' : row.status,
+      eventTime: row.updatedAt ?? row.createdAt,
+    };
+  }
   @Get('labels/:waybill/pdf')
   @ApiOperation({
     summary:

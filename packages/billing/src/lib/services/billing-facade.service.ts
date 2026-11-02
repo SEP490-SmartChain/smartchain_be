@@ -139,6 +139,7 @@ export class BillingFacade extends ServiceBillingPort {
           where: {
             tenantId: input.tenantId,
             feeType: input.type,
+            refType: input.refType,
             refId: input.refId,
             componentKey: { in: ['service-included-v1', 'service-charge-v1'] },
           },

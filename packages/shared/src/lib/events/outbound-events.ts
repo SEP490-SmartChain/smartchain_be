@@ -1,4 +1,9 @@
 import {
+  RETURN_NOTICE_TOPICS,
+  isReturnNoticeEventV1,
+  type ReturnNoticeEventV1,
+} from './return-notice-events';
+import {
   SELLER_NOTIFICATION_REQUESTED,
   isSellerNotificationEventV1,
   type SellerNotificationEventV1,
@@ -21,6 +26,7 @@ import {
 
 export const OUTBOUND_EVENT_TOPICS = [
   ...SHIPMENT_EVENT_TOPICS,
+  ...RETURN_NOTICE_TOPICS,
   ...INVENTORY_ALERT_TOPICS,
   ASN_RECEIVED_TOPIC,
   SELLER_NOTIFICATION_REQUESTED,
@@ -31,8 +37,10 @@ export function isOutboundEventV1(
   | ShipmentEventV1
   | InventoryAlertEventV1
   | AsnReceivedEventV1
+  | ReturnNoticeEventV1
   | SellerNotificationEventV1 {
   return (
+    isReturnNoticeEventV1(value) ||
     isShipmentEventV1(value) ||
     isInventoryAlertEventV1(value) ||
     isAsnReceivedEventV1(value) ||
@@ -46,6 +54,7 @@ export function outboundWebhookTopic(
     | ShipmentEventV1
     | InventoryAlertEventV1
     | AsnReceivedEventV1
+    | ReturnNoticeEventV1
     | SellerNotificationEventV1,
 ): string {
   return isSellerNotificationEventV1(event)

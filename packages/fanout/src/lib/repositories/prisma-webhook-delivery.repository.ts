@@ -6,6 +6,7 @@ import {
   isShipmentEventV1,
   isOutboundEventV1,
   OUTBOUND_EVENT_TOPICS,
+  RETURN_NOTICE_TOPICS,
   outboundWebhookTopic,
 } from '@orca/shared';
 
@@ -123,6 +124,15 @@ export class PrismaWebhookDeliveryRepository extends WebhookDeliveryRepository {
           },
           select: { id: true },
         });
+        if (
+          !endpoints.length &&
+          RETURN_NOTICE_TOPICS.some((t) => t === event.type)
+        )
+          throw new ApplicationError({
+            category: 'DEPENDENCY_UNAVAILABLE',
+            code: 'FANOUT.SUBSCRIBER_REQUIRED',
+            message: 'A subscribed seller channel is required.',
+          });
         await this.action(tx, event.tenantId, 'webhook_delivery.create');
         await tx.webhookDelivery.createMany({
           data: endpoints.map((endpoint) => ({

@@ -22,6 +22,7 @@ const allowed = new Set([
   'EVIDENCE_FROZEN',
   'EVIDENCE_INVALID',
   'EVIDENCE_LIMIT',
+  'EVIDENCE_EXPIRED',
   'CREDIT_NOT_COMMITTED',
 ]);
 export function claimError(code: string): ApplicationError {

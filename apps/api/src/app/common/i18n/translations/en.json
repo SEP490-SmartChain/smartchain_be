@@ -389,6 +389,7 @@
     "EVIDENCE_NOT_FOUND": "This photo is not visible or available.",
     "EVIDENCE_FROZEN": "Verified or closed-case evidence cannot be changed.",
     "EVIDENCE_INVALID": "Use a valid unchanged JPEG, PNG or WebP image up to 5 MB.",
+    "EVIDENCE_EXPIRED": "This image upload intent expired. Select the image again to start a new upload.",
     "EVIDENCE_LIMIT": "The claim already has 10 active photo intents. Cancel unused pending photos.",
     "EVIDENCE_RATE_LIMITED": "Wait before requesting another photo upload.",
     "PENDING_DIFFERENT_REQUEST": "Resolve the previous uncertain request before changing its content.",

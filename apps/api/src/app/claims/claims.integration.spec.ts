@@ -106,12 +106,20 @@ function url(key: string): string {
         worker?.$disconnect(),
       ]);
     });
-    async function fixture(qty = 4, cost = '150000', cap = '200000') {
+    async function fixture(
+      qty = 4,
+      cost = '150000',
+      cap = '200000',
+      qaOptions: Parameters<typeof seedFinanceSeller>[4] & {
+        createdAt?: Date;
+      } = {},
+    ) {
       const seller = await seedFinanceSeller(
         owner,
         'SS1314-' + randomUUID(),
         undefined,
         cap,
+        qaOptions,
       );
       const warehouse = await owner.warehouse.create({
         data: {
@@ -149,6 +157,7 @@ function url(key: string): string {
           tenantId: seller.tenantId,
           externalOrderCode: randomUUID(),
           sourceChannel: 'synthetic',
+          createdAt: qaOptions.createdAt,
           recipientName: 'Synthetic recipient',
           recipientPhone: '0900000000',
           recipientAddress: 'Synthetic address',
@@ -912,6 +921,289 @@ function url(key: string): string {
           data: { revokedAt: new Date() },
         });
       }
+    });
+
+    it('QA live Ops can recover upload capacity after an unavailable uploader abandoned ten pending images', async () => {
+      const f = await fixture(),
+        c = await open(f);
+      const pending = [];
+      for (let i = 0; i < 10; i++) {
+        const id = randomUUID();
+        pending.push(id);
+        await app.withOrcaContext(
+          f.sellerContext('claim_evidence.create'),
+          (tx) =>
+            tx.$queryRaw`SELECT public.orca_claim_evidence_operation('PRESIGN',${c.id}::uuid,${id}::uuid,${JSON.stringify({ expectedVersion: c.version, contentType: 'image/png', fileSizeBytes: 64, sha256: 'a'.repeat(64) })}::jsonb)`,
+        );
+      }
+      await expect(
+        app.withOrcaContext(
+          f.platformContext(ops, 'claim_evidence.create'),
+          (tx) =>
+            tx.$queryRaw`SELECT public.orca_claim_evidence_operation('PRESIGN',${c.id}::uuid,${randomUUID()}::uuid,${JSON.stringify({ expectedVersion: c.version, contentType: 'image/png', fileSizeBytes: 64, sha256: 'b'.repeat(64) })}::jsonb)`,
+        ),
+      ).rejects.toThrow('CLAIM.EVIDENCE_LIMIT');
+      await owner.claimEvidence.updateMany({
+        where: { claimId: c.id },
+        data: { createdAt: new Date(Date.now() - 31 * 60 * 1000) },
+      });
+      await owner.user.update({
+        where: { id: f.seller.seller.userId },
+        data: { status: 'LOCKED' },
+      });
+      const visible = await app.withOrcaContext(
+        f.platformContext(ops, 'claim.read'),
+        (tx) =>
+          tx.$queryRaw<
+            { value: { evidence: unknown[] } }[]
+          >`SELECT public.orca_claim_json(${c.id}::uuid) AS value`,
+      );
+      expect(visible[0]?.value.evidence).toHaveLength(0);
+      const id = randomUUID();
+      await expect(
+        app.withOrcaContext(
+          f.platformContext(ops, 'claim_evidence.create'),
+          (tx) =>
+            tx.$queryRaw`SELECT public.orca_claim_evidence_operation('PRESIGN',${c.id}::uuid,${id}::uuid,${JSON.stringify({ expectedVersion: c.version, contentType: 'image/png', fileSizeBytes: 64, sha256: 'b'.repeat(64) })}::jsonb)`,
+        ),
+      ).resolves.toBeDefined();
+      const expired = await owner.claimEvidence.findMany({
+        where: { id: { in: pending } },
+      });
+      expect(expired).toHaveLength(10);
+      for (const intent of expired)
+        expect(intent).toMatchObject({
+          verifiedAt: null,
+          cancellationReason: 'UPLOAD_INTENT_EXPIRED',
+          cancelledByScope: 'PLATFORM',
+          cancelledByActorId: ops,
+          cancelledAt: expect.any(Date),
+        });
+    });
+
+    it('QA standard Owner-accepted terms permit a claim without individual Admin confirmation', async () => {
+      const f = await fixture(4, '150000', '200000', { standard: true });
+      await expect(open(f)).resolves.toMatchObject({ status: 'OPEN' });
+    });
+    it('QA credit approved after source contract expiry appears in the next statement', async () => {
+      const f = await fixture(4, '150000', '200000', {
+        effectiveTo: new Date('2026-10-31'),
+        createdAt: new Date('2026-10-20T00:00:00Z'),
+      });
+      const c = await investigated(f);
+      await approve(f, c);
+      await new LedgerFacade(worker, new BillingClock()).credit({
+        tenantId: f.seller.tenantId,
+        sourceType: 'APPROVED_CLAIM',
+        sourceId: c.id,
+      });
+      const claim = await owner.claim.findUniqueOrThrow({
+        where: { id: c.id },
+      });
+      const renewed = await owner.sellerContract.create({
+        data: {
+          tenantId: f.seller.tenantId,
+          contractKind: 'CUSTOM',
+          agreementVersionRef: 'SYNTHETIC-RENEWAL',
+          planVersionId: f.seller.contract.planVersionId,
+          serviceTariffVersionId: f.seller.contract.serviceTariffVersionId,
+          freightTariffVersionId: f.seller.contract.freightTariffVersionId,
+          status: 'CONFIRMED',
+          confirmedAt: new Date('2026-10-31'),
+          confirmedByPlatformUserId: '00000300-0000-0000-0000-000000000001',
+          signedEvidenceKey: 'synthetic-renewal',
+          effectiveFrom: new Date('2026-11-01'),
+          depositRequiredVnd: f.seller.contract.depositRequiredVnd,
+          creditLimitVnd: f.seller.contract.creditLimitVnd,
+          claimCapVnd: f.seller.contract.claimCapVnd,
+        },
+      });
+      expect(claim.status).toBe('CREDITED');
+      const invoice = new MonthlyInvoiceService(app, {
+        now: () => new Date('2026-12-03T12:00:00Z'),
+      });
+      await expect(
+        invoice.close(f.seller.tenantId, '2026-11', REHEARSAL_ACCOUNTANT),
+      ).resolves.toMatchObject({ invoiceIds: expect.any(Array) });
+      const credit = await owner.sellerLedgerEntry.findFirstOrThrow({
+        where: {
+          sourceType: 'APPROVED_CLAIM',
+          sourceId: c.id,
+          entryType: 'CLAIM_CREDIT',
+        },
+      });
+      const lines = await owner.invoiceLine.findMany({
+        where: { ledgerEntryId: credit.id },
+        include: { orcaInvoice: true },
+      });
+      expect(lines).toHaveLength(1);
+      expect(lines[0]?.orcaInvoice.contractId).toBe(f.seller.contract.id);
+      expect(lines[0]?.orcaInvoice.contractId).not.toBe(renewed.id);
+      expect(lines[0]?.amountVnd.toString()).toBe('-200000');
+      await invoice.close(f.seller.tenantId, '2026-11', REHEARSAL_ACCOUNTANT);
+      expect(
+        await owner.invoiceLine.count({ where: { ledgerEntryId: credit.id } }),
+      ).toBe(1);
+      const financeContext: OrcaRlsContext = {
+        actorScope: 'PLATFORM',
+        platformUserId: accountant,
+        tenantId: f.seller.tenantId,
+        action: 'finance.create',
+      };
+      for (const db of [app, alternate]) {
+        const sources = await db.withOrcaContext(
+          financeContext,
+          (tx) =>
+            tx.$queryRaw`SELECT * FROM public.orca_claim_statement_contracts(${f.seller.tenantId}::uuid,${[credit.id]}::uuid[])`,
+        );
+        expect(sources).toEqual([
+          { ledger_id: credit.id, contract_id: f.seller.contract.id },
+        ]);
+      }
+      await expect(
+        app.withOrcaContext(
+          { ...financeContext, platformUserId: ops },
+          (tx) =>
+            tx.$queryRaw`SELECT * FROM public.orca_claim_statement_contracts(${f.seller.tenantId}::uuid,${[credit.id]}::uuid[])`,
+        ),
+      ).rejects.toThrow('Invoice close authority required');
+      await expect(
+        app.withOrcaContext(
+          financeContext,
+          (tx) =>
+            tx.$queryRaw`SELECT * FROM public.orca_claim_statement_contracts(${randomUUID()}::uuid,${[credit.id]}::uuid[])`,
+        ),
+      ).rejects.toThrow('Invoice close authority required');
+    });
+    it('rejects STANDARD acceptance later than the original order', async () => {
+      const f = await fixture(4, '150000', '200000', {
+        standard: true,
+        acceptedAt: new Date('2026-10-21'),
+        createdAt: new Date('2026-10-20'),
+      });
+      await expect(open(f)).rejects.toThrow('CLAIM.CONTRACT_SNAPSHOT_REQUIRED');
+    });
+    it('does not treat unconfirmed CUSTOM terms as accepted STANDARD terms', async () => {
+      const f = await fixture(4, '150000', '200000', {
+        unconfirmedCustom: true,
+      });
+      await expect(open(f)).rejects.toThrow('CLAIM.CONTRACT_SNAPSHOT_REQUIRED');
+    });
+    it('keeps the ten verified image limit even when those images are old', async () => {
+      const f = await fixture();
+      let c = await open(f);
+      for (let i = 0; i < 10; i++) c = await photo(f, c);
+      await owner.claimEvidence.updateMany({
+        where: { claimId: c.id },
+        data: { createdAt: new Date(Date.now() - 31 * 60 * 1000) },
+      });
+      await expect(
+        app.withOrcaContext(
+          f.sellerContext('claim_evidence.create'),
+          (tx) =>
+            tx.$queryRaw`SELECT public.orca_claim_evidence_operation('PRESIGN',${c.id}::uuid,${randomUUID()}::uuid,${JSON.stringify({ expectedVersion: c.version, contentType: 'image/png', fileSizeBytes: 64, sha256: 'b'.repeat(64) })}::jsonb)`,
+        ),
+      ).rejects.toThrow('CLAIM.EVIDENCE_LIMIT');
+      expect(
+        await owner.claimEvidence.count({
+          where: {
+            claimId: c.id,
+            verifiedAt: { not: null },
+            cancelledAt: null,
+          },
+        }),
+      ).toBe(10);
+    });
+    it('serializes expired confirmation against capacity reclamation without reviving the old intent', async () => {
+      const f = await fixture(),
+        c = await open(f),
+        oldId = randomUUID();
+      const request = {
+        expectedVersion: c.version,
+        contentType: 'image/png',
+        fileSizeBytes: 64,
+        sha256: 'a'.repeat(64),
+      };
+      await app.withOrcaContext(
+        f.sellerContext('claim_evidence.create'),
+        (tx) =>
+          tx.$queryRaw`SELECT public.orca_claim_evidence_operation('PRESIGN',${c.id}::uuid,${oldId}::uuid,${JSON.stringify(request)}::jsonb)`,
+      );
+      await owner.claimEvidence.update({
+        where: { id: oldId },
+        data: { createdAt: new Date(Date.now() - 31 * 60 * 1000) },
+      });
+      const results = await Promise.allSettled([
+        app.withOrcaContext(
+          f.sellerContext('claim_evidence.update'),
+          (tx) =>
+            tx.$queryRaw`SELECT public.orca_claim_evidence_operation('CONFIRM',${c.id}::uuid,${oldId}::uuid,${JSON.stringify(request)}::jsonb)`,
+        ),
+        alternate.withOrcaContext(
+          f.platformContext(ops, 'claim_evidence.create'),
+          (tx) =>
+            tx.$queryRaw`SELECT public.orca_claim_evidence_operation('PRESIGN',${c.id}::uuid,${randomUUID()}::uuid,${JSON.stringify(request)}::jsonb)`,
+        ),
+      ]);
+      expect(results.map((r) => r.status)).toEqual(['rejected', 'fulfilled']);
+      expect(
+        await owner.claimEvidence.findUniqueOrThrow({ where: { id: oldId } }),
+      ).toMatchObject({
+        verifiedAt: null,
+        cancellationReason: 'UPLOAD_INTENT_EXPIRED',
+        cancelledAt: expect.any(Date),
+      });
+    });
+    it('maps expired and remotely reclaimed uploads through the real service error boundary', async () => {
+      const f = await fixture(),
+        c = await open(f),
+        evidenceId = randomUUID();
+      const request = {
+        expectedVersion: c.version,
+        evidenceId,
+        contentType: 'image/png' as const,
+        fileSizeBytes: 64,
+        sha256: 'a'.repeat(64),
+      };
+      await app.withOrcaContext(
+        f.sellerContext('claim_evidence.create'),
+        (tx) =>
+          tx.$queryRaw`SELECT public.orca_claim_evidence_operation('PRESIGN',${c.id}::uuid,${evidenceId}::uuid,${JSON.stringify(request)}::jsonb)`,
+      );
+      await owner.claimEvidence.update({
+        where: { id: evidenceId },
+        data: { createdAt: new Date(Date.now() - 31 * 60 * 1000) },
+      });
+      const photos = new ClaimsService(app, storage, {
+        consume: async () => ({ isAllowed: true, retryAfterSeconds: 0 }),
+      });
+      const actor = f.sellerContext('claim_evidence.update') as Parameters<
+        ClaimsService['confirm']
+      >[3];
+      await expect(
+        photos.confirm(c.id, evidenceId, { expectedVersion: c.version }, actor),
+      ).rejects.toMatchObject({
+        code: 'CLAIM.EVIDENCE_EXPIRED',
+        category: 'BUSINESS_RULE',
+        messageKey: 'claim.EVIDENCE_EXPIRED',
+      });
+      await alternate.withOrcaContext(
+        f.platformContext(ops, 'claim_evidence.create'),
+        (tx) =>
+          tx.$queryRaw`SELECT public.orca_claim_evidence_operation('PRESIGN',${c.id}::uuid,${randomUUID()}::uuid,${JSON.stringify(request)}::jsonb)`,
+      );
+      await expect(
+        photos.confirm(c.id, evidenceId, { expectedVersion: c.version }, actor),
+      ).rejects.toMatchObject({ code: 'CLAIM.EVIDENCE_EXPIRED' });
+      await expect(
+        photos.presign(
+          c.id,
+          request,
+          f.sellerContext('claim_evidence.create') as Parameters<
+            ClaimsService['presign']
+          >[2],
+        ),
+      ).rejects.toMatchObject({ code: 'CLAIM.EVIDENCE_EXPIRED' });
     });
   },
 );

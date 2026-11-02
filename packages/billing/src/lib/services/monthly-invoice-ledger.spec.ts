@@ -27,6 +27,7 @@ function fixture() {
   }> = [];
   const state = {
     allowed: true,
+    claimSourceAvailable: true,
     pending: false,
     waiting: 0,
     planFee: new Prisma.Decimal(100),
@@ -43,7 +44,7 @@ function fixture() {
     id: contractId,
     planVersionId: contractId,
     effectiveFrom: new Date('2026-01-01'),
-    effectiveTo: null,
+    effectiveTo: null as Date | null,
   };
   const events = [
     {
@@ -59,9 +60,15 @@ function fixture() {
   ];
   const tx = {
     $queryRaw: jest.fn(async (query: TemplateStringsArray) =>
-      query.join('').includes('cycle_scope')
-        ? [{ allowed: state.allowed }]
-        : [{ pending: state.pending }],
+      query.join('').includes('orca_claim_statement_contracts')
+        ? state.claimSourceAvailable
+          ? ledgerCredits
+              .filter((e) => e.entryType === 'CLAIM_CREDIT')
+              .map((e) => ({ ledger_id: e.id, contract_id: contractId }))
+          : []
+        : query.join('').includes('cycle_scope')
+          ? [{ allowed: state.allowed }]
+          : [{ pending: state.pending }],
     ),
     $executeRaw: jest.fn(async () => 1),
     tenant: {
@@ -170,6 +177,44 @@ describe('MonthlyInvoiceService ledger compatibility for weekly payouts', () => 
     });
     expect(f.debit).not.toHaveBeenCalled();
     expect(f.obligation).not.toHaveBeenCalled();
+  });
+  it('uses the frozen claim contract after its effective end rather than the credit date', async () => {
+    const f = fixture();
+    f.tx.sellerContract.findMany.mockResolvedValue([
+      {
+        id: contractId,
+        planVersionId: contractId,
+        effectiveFrom: new Date('2026-01-01'),
+        effectiveTo: new Date('2026-09-30'),
+      },
+    ]);
+    f.ledgerCredits.push({
+      id: tenantId,
+      entryType: 'CLAIM_CREDIT',
+      sourceType: 'APPROVED_CLAIM',
+      effectiveAt: new Date('2026-10-20'),
+      signedAmountVnd: new Prisma.Decimal(50),
+    });
+    await expect(
+      f.service.close(tenantId, '2026-10', actor),
+    ).resolves.toMatchObject({ invoiceIds: expect.any(Array) });
+    expect(f.debit).not.toHaveBeenCalled();
+  });
+  it('fails closed without an authoritative claim contract instead of guessing a current contract', async () => {
+    const f = fixture();
+    f.state.claimSourceAvailable = false;
+    f.ledgerCredits.push({
+      id: tenantId,
+      entryType: 'CLAIM_CREDIT',
+      sourceType: 'APPROVED_CLAIM',
+      effectiveAt: new Date('2026-10-20'),
+      signedAmountVnd: new Prisma.Decimal(50),
+    });
+    await expect(
+      f.service.close(tenantId, '2026-10', actor),
+    ).rejects.toMatchObject({ code: 'COMMERCIAL.BILLING_SOURCE_CONTRACT' });
+    expect(f.invoice).not.toHaveBeenCalled();
+    expect(f.debit).not.toHaveBeenCalled();
   });
   it('issues one subscription debit and one payable obligation with a seven-day due date', async () => {
     const f = fixture();

@@ -120,6 +120,24 @@ describe('Claims private evidence authorization around I/O', () => {
     ).toEqual({ id: photoId, verifiedAt: '2026-10-31T00:00:00Z' });
     expect(f.storage.verify).not.toHaveBeenCalled();
   });
+  it('maps an expired SQL upload intent to a stable application error before any storage call', async () => {
+    const f = fixture();
+    f.query.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('Synthetic expired intent', {
+        code: 'P2010',
+        clientVersion: 'synthetic',
+        meta: { code: '23514', message: 'ERROR: CLAIM.EVIDENCE_EXPIRED' },
+      }),
+    );
+    await expect(
+      f.service.confirm(id, photoId, { expectedVersion: 1 }, context),
+    ).rejects.toMatchObject({
+      code: 'CLAIM.EVIDENCE_EXPIRED',
+      category: 'BUSINESS_RULE',
+      messageKey: 'claim.EVIDENCE_EXPIRED',
+    });
+    expect(f.storage.verify).not.toHaveBeenCalled();
+  });
   it('maps Prisma-redacted unique conflicts to a reviewable conflict', () => {
     const error = new Prisma.PrismaClientKnownRequestError(
       'Synthetic conflict',

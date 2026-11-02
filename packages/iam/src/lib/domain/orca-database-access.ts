@@ -35,6 +35,35 @@ const DATABASE_ACTION_GRANTS: Readonly<
   'claim_evidence.create': { roles: ['SELLER_OWNER', 'OPS_DISPATCHER'] },
   'claim_evidence.update': { roles: ['SELLER_OWNER', 'OPS_DISPATCHER'] },
   'claim_evidence.delete': { roles: ['SELLER_OWNER', 'OPS_DISPATCHER'] },
+  // SS-1134/1307/1139, UC-60–63 and UC-105–110. Scope and lifecycle are rechecked in SQL.
+  'returns.read': {
+    roles: [
+      'SELLER_OWNER',
+      'OPS_DISPATCHER',
+      'WAREHOUSE_MANAGER',
+      'WAREHOUSE_STAFF',
+    ],
+    requiresWarehouse: true,
+  },
+  'returns.create': {
+    roles: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+    requiresWarehouse: true,
+  },
+  'returns.update': { roles: ['OPS_DISPATCHER'], requiresWarehouse: true },
+  'return_receipt.update': {
+    roles: ['WAREHOUSE_STAFF'],
+    requiresWarehouse: true,
+  },
+  'return_qc.update': { roles: ['WAREHOUSE_STAFF'], requiresWarehouse: true },
+  'return_review.update': {
+    roles: ['WAREHOUSE_MANAGER'],
+    requiresWarehouse: true,
+  },
+  'trace.read': {
+    roles: ['OPS_DISPATCHER', 'WAREHOUSE_MANAGER'],
+    requiresWarehouse: true,
+  },
+  'recall.update': { roles: ['OPS_DISPATCHER'], requiresWarehouse: true },
   // SS-1029 / UC-147–154: read-only projections, never operational writes.
   'report_options.read': {
     roles: [
@@ -211,6 +240,19 @@ const DATABASE_ACTION_GRANTS: Readonly<
     roles: ['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'],
     requiresWarehouse: true,
   },
+  'count_internal.read': {
+    roles: ['WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'],
+    requiresWarehouse: true,
+  },
+  'count_internal.update': {
+    roles: ['WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'],
+    requiresWarehouse: true,
+  },
+  'disposition.read': {
+    roles: ['SELLER_OWNER', 'WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'],
+  },
+  'disposition.create': { roles: ['SELLER_OWNER'] },
+  'disposition.update': { roles: ['SELLER_OWNER', 'WAREHOUSE_MANAGER'] },
   'inventory.update': { roles: ['WAREHOUSE_STAFF'], requiresWarehouse: true },
   'execution.read': {
     roles: ['WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'],

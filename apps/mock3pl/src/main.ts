@@ -26,7 +26,7 @@ async function bootstrap() {
     SwaggerModule.createDocument(app, config),
   );
   const port = process.env.PORT || 3100;
-  await app.listen(port);
+  await app.listen(port, process.env['MOCK_HOST'] ?? '0.0.0.0');
   Logger.log(`🧪 mock3pl listening on http://localhost:${port}/mock3pl`);
 }
 
