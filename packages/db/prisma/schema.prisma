@@ -202,6 +202,28 @@ enum DeploymentEnvironment {
   PRODUCTION
 }
 
+enum RateCollectionSource {
+  SANDBOX_API
+  PRODUCTION_API
+  CONTRACT_IMPORT
+}
+
+enum RateCollectionStatus {
+  SUCCEEDED
+  PARTIAL
+  FAILED
+}
+
+enum RateCollectionTrigger {
+  MANUAL
+  SCHEDULE
+}
+
+enum RateReceiverArea {
+  WARD
+  COMMUNE
+}
+
 enum IntegrationAuthType {
   API_KEY
   BASIC
@@ -918,6 +940,7 @@ model PlatformUser {
   pickWaveRequestsCreated PickWaveRequest[] @relation("PickWaveRequestActor")
   pickWaveRequestsAssigned PickWaveRequest[] @relation("PickWaveRequestAssignee")
   visualLayoutRevisions WarehouseVisualLayout[]
+  rateCollectionJobs RateCollectionJob[]
   receiptCartonConfirmations ReceiptCartonConfirmation[] @relation("ReceiptCartonActor")
   phone                            String?
   avatarUrl                        String?              @map("avatar_url")
@@ -1540,6 +1563,8 @@ model Carrier {
   reconciliationBatches ReconciliationBatch[]
   disputeTickets        DisputeTicket[]
   integrationFailures   IntegrationFailure[]
+  rateCollectionJobs   RateCollectionJob[]
+  rateSnapshots        RateSnapshot[]
 
   orcaCarrierAccountCarrierId CarrierAccount[] @relation("OrcaCarrierAccountCarrierId")
 
@@ -1585,8 +1610,10 @@ model CarrierService {
   rateQuotes        RateQuote[]
   dispatchDecisions DispatchDecision[]
   shipments         Shipment[]
+  rateSnapshots     RateSnapshot[]
 
   @@unique([carrierId, code])
+  @@unique([carrierId, id])
   @@index([carrierId, isActive])
   @@map("carrier_services")
 }
@@ -2193,6 +2220,62 @@ model CarrierRateCard {
   @@map("carrier_rate_cards")
   @@index([groupId])
   @@unique([groupId, minWeightG])
+}
+
+model RateCollectionJob {
+  id                         String               @id @default(uuid()) @db.Uuid
+  carrierId                  String               @map("carrier_id") @db.Uuid
+  source                     RateCollectionSource
+  environment                DeploymentEnvironment?
+  status                     RateCollectionStatus
+  startedAt                  DateTime             @default(now()) @map("started_at") @db.Timestamptz(6)
+  finishedAt                 DateTime?            @map("finished_at") @db.Timestamptz(6)
+  recordCount                Int                  @default(0) @map("record_count")
+  errorCode                  String?              @map("error_code")
+  triggeredBy                RateCollectionTrigger @map("triggered_by")
+  isSample                   Boolean              @default(false) @map("is_sample")
+  createdByPlatformUserId    String?              @map("created_by_platform_user_id") @db.Uuid
+  idempotencyKey             String?              @map("idempotency_key") @db.VarChar(100)
+  contentHash                String               @map("content_hash") @db.VarChar(64)
+  createdAt                  DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  carrier                    Carrier              @relation(fields: [carrierId], references: [id], onDelete: Restrict)
+  createdByPlatformUser      PlatformUser?        @relation(fields: [createdByPlatformUserId], references: [id], onDelete: Restrict)
+  snapshots                  RateSnapshot[]
+
+  @@unique([createdByPlatformUserId, idempotencyKey])
+  @@index([carrierId, startedAt(sort: Desc)])
+  @@map("rate_collection_jobs")
+}
+
+model RateSnapshot {
+  id              String             @id @default(uuid()) @db.Uuid
+  collectionJobId String             @map("collection_job_id") @db.Uuid
+  carrierId       String             @map("carrier_id") @db.Uuid
+  serviceId       String             @map("service_id") @db.Uuid
+  originZone      String             @map("origin_zone") @db.VarChar(80)
+  destZone        String             @map("dest_zone") @db.VarChar(80)
+  receiverArea    RateReceiverArea   @map("receiver_area")
+  weightMinG      Int                @map("weight_min_g")
+  weightMaxG      Int                @map("weight_max_g")
+  baseWeightG     Int                @map("base_weight_g")
+  basePriceVnd    Decimal            @map("base_price_vnd") @db.Decimal(14, 2)
+  stepWeightG     Int                @map("step_weight_g")
+  stepPriceVnd    Decimal            @map("step_price_vnd") @db.Decimal(14, 2)
+  vatIncluded     Boolean            @default(false) @map("vat_included")
+  effectiveFrom   DateTime           @map("effective_from") @db.Timestamptz(6)
+  recordedAt      DateTime           @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  version         Int                @default(1)
+  source          RateCollectionSource
+  environment     DeploymentEnvironment?
+  isSample        Boolean            @default(false) @map("is_sample")
+  carrier         Carrier            @relation(fields: [carrierId], references: [id], onDelete: Restrict)
+  service         CarrierService     @relation(fields: [carrierId, serviceId], references: [carrierId, id], onDelete: Restrict)
+  collectionJob   RateCollectionJob  @relation(fields: [collectionJobId], references: [id], onDelete: Restrict)
+
+  @@unique([carrierId, serviceId, originZone, destZone, receiverArea, weightMinG, weightMaxG, effectiveFrom, version])
+  @@index([carrierId, serviceId, originZone, destZone, weightMinG, recordedAt(sort: Desc)])
+  @@index([collectionJobId])
+  @@map("rate_snapshots")
 }
 
 model RateQuote {

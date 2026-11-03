@@ -10,6 +10,7 @@ import { WebhookReportService } from './services/webhook-report.service';
 import { PlatformDashboardService } from './services/platform-dashboard.service';
 import { PlatformService } from './services/platform.service';
 import { AiGatewayModule } from './ai/ai-gateway.module';
+import { RateIntelligenceService } from './services/rate-intelligence.service';
 
 /**
  * PlatformModule — dashboard, analytics, audit log, integration error log.
@@ -26,6 +27,7 @@ import { AiGatewayModule } from './ai/ai-gateway.module';
     ReportLogService,
     ReportHealthService,
     WebhookReportService,
+    RateIntelligenceService,
   ],
   exports: [
     PlatformService,
@@ -35,6 +37,7 @@ import { AiGatewayModule } from './ai/ai-gateway.module';
     ReportLogService,
     ReportHealthService,
     WebhookReportService,
+    RateIntelligenceService,
   ],
 })
 export class PlatformModule {}

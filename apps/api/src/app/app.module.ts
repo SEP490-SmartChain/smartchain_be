@@ -84,6 +84,7 @@ import { WebhookEndpointController } from './webhooks/webhook-endpoint.controlle
 import { HealthController } from './health.controller';
 import { PlatformCarriersController } from './platform/platform-carriers.controller';
 import { PlatformTariffsController } from './platform/platform-tariffs.controller';
+import { PlatformRateIntelligenceController } from './platform/platform-rate-intelligence.controller';
 import { PlatformDashboardController } from './platform/platform-dashboard.controller';
 import { PlatformTenantsController } from './platform/platform-tenants.controller';
 import { UploadsController } from './uploads/uploads.controller';
@@ -181,6 +182,7 @@ import { createLoggerParams } from './config/logger.config';
     PlatformTenantsController,
     PlatformCarriersController,
     PlatformTariffsController,
+    PlatformRateIntelligenceController,
     PlatformCarrierAccountsController,
     PlatformDashboardController,
     AuthController,

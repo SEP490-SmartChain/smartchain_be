@@ -127,3 +127,6 @@ npm exec nx -- run-many -t build lint test --projects=db --skipNxCache
 ```
 
 Kết quả chi tiết và giới hạn ở [ORCA-SRS-VERIFICATION.md](ORCA-SRS-VERIFICATION.md). Đã chạy các test API hiện có trong quality gate; chưa chạy acceptance API/UI cho nghiệp vụ ORCA mới, payment sandbox, load NFR hoặc backup/restore. Bảng auth/grant ngoài 69 resource tables phải được audit khi nhóm hoàn tất code; quyền theo dòng không thay field allowlist.
+## SS-1268 Rate Intelligence additions
+
+Migration `20261103090000_rate_intelligence_imports` adds PLATFORM-only, append-only `rate_collection_jobs` and `rate_snapshots`. RLS authorizes reads/inserts with the existing `carrier_purchase` resource; there are no update/delete policies. DB triggers bind manual contract import evidence to the authenticated platform actor and require every snapshot to match its completed job. Compound uniqueness versions a route/area/weight/effective-date observation; an advisory lock serializes version assignment per carrier. These snapshots are evidence for the intelligence workflow and do not alter/publish `carrier_rate_cards` or affect historical quotes. Apply and test only in a disposable database according to this handoff; never apply to a live database from an agent task.
