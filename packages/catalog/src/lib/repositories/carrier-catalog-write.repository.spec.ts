@@ -102,7 +102,12 @@ describe('CarrierCatalogWriteRepository', () => {
       });
 
       expect(tx.carrier.create).toHaveBeenCalledWith({
-        data: { code: 'GHN', name: 'GHN', isActive: false },
+        data: {
+          code: 'GHN',
+          name: 'GHN',
+          isActive: false,
+          monthlyPurchaseVolumeCount: 0,
+        },
       });
       expect(created.isActive).toBe(false);
       expect(prisma.withOrcaContext).toHaveBeenCalledWith(
@@ -136,7 +141,12 @@ describe('CarrierCatalogWriteRepository', () => {
       });
 
       expect(tx.carrier.create).toHaveBeenCalledWith({
-        data: { code: 'GHN', name: 'GHN', isActive: true },
+        data: {
+          code: 'GHN',
+          name: 'GHN',
+          isActive: true,
+          monthlyPurchaseVolumeCount: 0,
+        },
       });
     });
   });

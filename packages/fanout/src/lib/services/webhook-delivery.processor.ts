@@ -6,9 +6,7 @@ import {
   isEventUuid,
   isOutboundEventV1,
   outboundWebhookTopic,
-  ASN_RECEIVED_TOPIC,
-  RETURN_NOTICE_TOPICS,
-  SELLER_NOTIFICATION_REQUESTED,
+  SIGNED_SENT_AT_TOPICS,
 } from '@orca/shared';
 
 import { WebhookDeliveryTransport } from '../adapters/webhook-delivery.transport';
@@ -100,9 +98,7 @@ export class WebhookDeliveryProcessor extends WorkerHost {
           occurredAt: event.payload.occurredAt,
           tenantId: event.tenantId,
           // Replays sign the current delivery time, not the potentially old business event time.
-          ...(event.type === ASN_RECEIVED_TOPIC ||
-          RETURN_NOTICE_TOPICS.some((t) => t === event.type) ||
-          event.type === SELLER_NOTIFICATION_REQUESTED
+          ...(SIGNED_SENT_AT_TOPICS.has(event.type)
             ? { sentAt: new Date().toISOString() }
             : {}),
           data: event.payload.payload,

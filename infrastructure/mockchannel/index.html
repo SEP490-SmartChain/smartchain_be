@@ -131,6 +131,34 @@
         Giữ nguyên bản nháp khi thử lại. Không nhập thông tin khách hàng thật
         trong demo.
       </p>
+      <section id="channel-sync" aria-labelledby="channel-sync-title">
+        <h2 id="channel-sync-title">Đồng bộ từ ORCA</h2>
+        <p>
+          Cập nhật nhận qua n8n WF-07 (trạng thái vận đơn) và WF-08 (tồn khả
+          dụng). Sự kiện trùng hoặc cũ hơn không ghi đè dữ liệu mới.
+        </p>
+        <table aria-label="Trạng thái vận đơn từ ORCA">
+          <thead>
+            <tr>
+              <th scope="col">Đơn ORCA</th>
+              <th scope="col">Hãng</th>
+              <th scope="col">Trạng thái</th>
+              <th scope="col">Thời điểm</th>
+            </tr>
+          </thead>
+          <tbody id="shipment-status"></tbody>
+        </table>
+        <table aria-label="Tồn khả dụng từ ORCA">
+          <thead>
+            <tr>
+              <th scope="col">SKU</th>
+              <th scope="col">Khả dụng</th>
+              <th scope="col">Phiên bản</th>
+            </tr>
+          </thead>
+          <tbody id="channel-stock"></tbody>
+        </table>
+      </section>
     </main>
   </body>
 </html>

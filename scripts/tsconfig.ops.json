@@ -9,6 +9,7 @@
   "include": [
     "seed-packed-order-fixture.ts",
     "replay-pending-webhooks.ts",
-    "seed-admin-divisions.ts"
+    "seed-admin-divisions.ts",
+    "settlement-benchmark.ts"
   ]
 }

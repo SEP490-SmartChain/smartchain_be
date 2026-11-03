@@ -51,7 +51,13 @@ export class RatingCatalogueService {
           maxWidthCm: true,
           maxHeightCm: true,
           maxDimensionSumCm: true,
-          carrier: { select: { name: true, code: true } },
+          carrier: {
+            select: {
+              name: true,
+              code: true,
+              monthlyPurchaseVolumeCount: true,
+            },
+          },
         },
         orderBy: { id: 'asc' },
       }),

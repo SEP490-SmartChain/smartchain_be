@@ -18,6 +18,8 @@ export { CustomContractService } from './lib/services/custom-contract.service';
 export { CommercialLifecycleService } from './lib/services/commercial-lifecycle.service';
 export { CommercialUsageService } from './lib/services/commercial-usage.service';
 export { SignNowWebhookService } from './lib/services/signnow-webhook.service';
+export { SepayWebhookService } from './lib/services/sepay-webhook.service';
+export { SepayReconciliationService } from './lib/services/sepay-reconciliation.service';
 
 export { SigningReconciliationService } from './lib/services/signing-reconciliation.service';
 

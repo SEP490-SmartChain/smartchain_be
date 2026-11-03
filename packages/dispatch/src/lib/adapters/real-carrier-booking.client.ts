@@ -95,6 +95,33 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
         new URL(base).origin +
         '/a5/public-api/printA5?token=' +
         encodeURIComponent(token);
+    } else if (account.carrier === 'VIETTEL_POST') {
+      const body = await this.call({
+        method: 'POST',
+        url: base + '/v2/order/printing-code',
+        headers,
+        data: {
+          EXPIRY_TIME: Date.now() + 5 * 60 * 1000,
+          ORDER_ARRAY: [trackingNumber],
+        },
+      });
+      const printCode = body['message'];
+      if (
+        body['status'] !== 200 ||
+        body['error'] !== false ||
+        typeof printCode !== 'string' ||
+        !/^[A-Za-z0-9_-]{1,200}$/.test(printCode)
+      )
+        throw bookingError('LABEL_UNAVAILABLE', 'DEPENDENCY_RESPONSE');
+      const printHost =
+        account.environment === 'SANDBOX'
+          ? 'https://dev-release-print.viettelpost.vn'
+          : 'https://digitalize.viettelpost.vn';
+      url =
+        printHost +
+        '/DigitalizePrint/report.do?type=1&bill=' +
+        encodeURIComponent(printCode) +
+        '&showPostage=1';
     }
     return fetchPdfLabel(url, {
       headers:
@@ -193,7 +220,7 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
     base: string;
     headers: Record<string, string>;
   } {
-    if (!['GHN', 'GHTK'].includes(account.carrier))
+    if (!['GHN', 'GHTK', 'VIETTEL_POST'].includes(account.carrier))
       throw bookingError('UNSUPPORTED_CARRIER', 'VALIDATION');
     const configured =
       CARRIER_DEFAULT_ENDPOINTS[account.carrier]?.[account.environment];
@@ -352,7 +379,7 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
         ],
       };
       path = '/v2/shipping-order/create';
-    } else {
+    } else if (account.carrier === 'GHTK') {
       if (!['road', 'fly'].includes(parcel.serviceCode))
         throw bookingError('INVALID_SERVICE_MAPPING', 'VALIDATION');
       const from = parcel.sender,
@@ -397,11 +424,74 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
         },
       };
       path = '/services/shipment/order';
+    } else {
+      if (!/^[A-Za-z0-9_-]{1,20}$/.test(parcel.serviceCode))
+        throw bookingError('INVALID_SERVICE_MAPPING', 'VALIDATION');
+      const from = parcel.sender;
+      const to = parcel.recipient;
+      const addressText = (value: CarrierParty): string =>
+        [value.address, value.ward, value.district, value.province]
+          .filter((part): part is string => Boolean(part?.trim()))
+          .join(', ');
+      const senderAddress = addressText(from);
+      const receiverAddress = addressText(to);
+      if (
+        Buffer.byteLength(senderAddress, 'utf8') > 150 ||
+        Buffer.byteLength(receiverAddress, 'utf8') > 150 ||
+        !boundedText(senderAddress, 150) ||
+        !boundedText(receiverAddress, 150)
+      )
+        throw bookingError('INVALID_ADDRESS_MAPPING', 'VALIDATION');
+      const vtpNote = parcel.deliveryNote ?? '';
+      if (Buffer.byteLength(vtpNote, 'utf8') > 150)
+        throw bookingError('INVALID_DELIVERY_NOTE', 'VALIDATION');
+      data = {
+        ORDER_NUMBER: parcel.reference,
+        SENDER_FULLNAME: from.name,
+        SENDER_ADDRESS: senderAddress,
+        SENDER_PHONE: from.phone,
+        RECEIVER_FULLNAME: to.name,
+        RECEIVER_ADDRESS: receiverAddress,
+        RECEIVER_PHONE: to.phone,
+        PRODUCT_NAME: parcel.content,
+        PRODUCT_QUANTITY: 1,
+        PRODUCT_PRICE: declared,
+        PRODUCT_WEIGHT: parcel.weightG,
+        PRODUCT_LENGTH: parcel.lengthCm,
+        PRODUCT_WIDTH: parcel.widthCm,
+        PRODUCT_HEIGHT: parcel.heightCm,
+        ORDER_PAYMENT: 1,
+        ORDER_SERVICE: parcel.serviceCode,
+        ORDER_SERVICE_ADD: '',
+        PRODUCT_TYPE: 'HH',
+        ORDER_NOTE: vtpNote,
+        MONEY_COLLECTION: cod,
+        EXTRA_MONEY: 0,
+        CHECK_UNIQUE: true,
+        PRODUCT_DETAIL: [
+          {
+            PRODUCT_NAME: parcel.content,
+            PRODUCT_QUANTITY: 1,
+            PRODUCT_PRICE: declared,
+          },
+        ],
+        ENABLE_SORT_CODE: false,
+      };
+      path = '/v2/order/createOrderNlp';
     }
     const body = await this.call(
       { method: 'POST', url: base + path, headers, data },
       true,
     );
+    if (account.carrier === 'VIETTEL_POST') {
+      if (body['status'] !== 200 || body['error'] !== false) {
+        if (body['error'] === true && body['status'] === 200)
+          throw bookingError('CARRIER_REJECTED', 'DEPENDENCY_RESPONSE');
+        throw bookingError('CARRIER_OUTCOME_UNCERTAIN', 'DEPENDENCY_RESPONSE');
+      }
+      const result = record(body['data']);
+      return this.waybill(result?.['ORDER_NUMBER'], parcel.reference, true);
+    }
     if (account.carrier === 'GHN') {
       if (typeof body['code'] !== 'number' || body['code'] >= 500)
         throw bookingError('CARRIER_OUTCOME_UNCERTAIN', 'DEPENDENCY_RESPONSE');
@@ -440,6 +530,10 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
   ): Promise<CarrierWaybill> {
     const { base, headers } = this.account(account);
     reference(ref);
+    // The published VTP contract has no lookup-by-partner-reference endpoint.
+    // Keep the create outcome unresolved instead of guessing absence and duplicating a waybill.
+    if (account.carrier === 'VIETTEL_POST')
+      throw bookingError('LOOKUP_UNRESOLVED', 'DEPENDENCY_RESPONSE');
     const body = await this.call(
       account.carrier === 'GHN'
         ? {
@@ -477,6 +571,17 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
   ): Promise<void> {
     const { base, headers } = this.account(account);
     this.waybill(tracking, '');
+    if (account.carrier === 'VIETTEL_POST') {
+      const body = await this.call({
+        method: 'POST',
+        url: base + '/v2/order/UpdateOrder',
+        headers,
+        data: { TYPE: 4, ORDER_NUMBER: tracking },
+      });
+      if (body['status'] !== 200 || body['error'] !== false)
+        throw bookingError('CANCELLATION_UNCONFIRMED', 'DEPENDENCY_RESPONSE');
+      return;
+    }
     const body = await this.call(
       account.carrier === 'GHN'
         ? {

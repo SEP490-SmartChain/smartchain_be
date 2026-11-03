@@ -1,0 +1,113 @@
+import 'reflect-metadata';
+
+import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
+import { SettlementFileStorage } from '@orca/shared';
+
+import { SETTLEMENT_CSV_V1_HEADER } from '../domain/settlement-file';
+import { SettlementBatchService } from './settlement-batch.service';
+
+const context = {
+  actorScope: 'PLATFORM',
+  platformUserId: '00000000-0000-4000-8000-000000000005',
+  action: 'reconciliation.create',
+} as unknown as OrcaDatabaseContext;
+const batchId = '00000000-0000-4000-8000-000000000010';
+const fileKey = `reconciliation-settlements/${batchId}.csv`;
+const file = Buffer.from(
+  [SETTLEMENT_CSV_V1_HEADER, '1,demo,GHN-1,DELIVERED,10,0,0,10', ''].join('\n'),
+);
+
+describe('SettlementBatchService.upload', () => {
+  const queryRaw = jest.fn();
+  const put = jest.fn();
+  let service: SettlementBatchService;
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    const prisma = {
+      withOrcaActor: async (
+        _context: unknown,
+        work: (tx: { $queryRaw: typeof queryRaw }) => Promise<unknown>,
+      ) => work({ $queryRaw: queryRaw }),
+    } as unknown as PrismaService;
+    service = new SettlementBatchService(prisma, {
+      put,
+      getRange: jest.fn(),
+    } as unknown as SettlementFileStorage);
+  });
+
+  it('creates the batch, stores the object and only then marks it ready', async () => {
+    queryRaw
+      .mockResolvedValueOnce([
+        { result: { batchId, duplicate: false, fileReady: false, fileKey } },
+      ])
+      .mockResolvedValueOnce([{ orca_recon_mark_file_ready: true }]);
+
+    await expect(
+      service.upload(context, 'GHN', 'settlement.csv', file),
+    ).resolves.toEqual({ batchId, duplicate: false, totalRows: 1 });
+
+    const create = queryRaw.mock.calls[0] ?? [];
+    expect(create.slice(1)).toEqual([
+      'GHN',
+      'settlement.csv',
+      expect.stringMatching(/^[a-f0-9]{64}$/),
+      1,
+      SETTLEMENT_CSV_V1_HEADER.length + 1,
+      file.length,
+    ]);
+    expect(put).toHaveBeenCalledWith(fileKey, file);
+    expect(put.mock.invocationCallOrder[0]).toBeLessThan(
+      queryRaw.mock.invocationCallOrder[1] ?? 0,
+    );
+  });
+
+  it('does not store the object again for a duplicate whose file is already ready', async () => {
+    queryRaw.mockResolvedValueOnce([
+      { result: { batchId, duplicate: true, fileReady: true, fileKey } },
+    ]);
+
+    await expect(
+      service.upload(context, 'GHN', 'again.csv', file),
+    ).resolves.toMatchObject({ duplicate: true });
+
+    expect(put).not.toHaveBeenCalled();
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the batch unclaimable when the object store fails', async () => {
+    queryRaw.mockResolvedValueOnce([
+      { result: { batchId, duplicate: false, fileReady: false, fileKey } },
+    ]);
+    put.mockRejectedValue(
+      Object.assign(new Error('down'), {
+        code: 'RECONCILIATION.FILE_STORAGE_UNAVAILABLE',
+      }),
+    );
+
+    await expect(
+      service.upload(context, 'GHN', 'settlement.csv', file),
+    ).rejects.toThrow('down');
+
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects an unsupported header before any database or storage work', async () => {
+    await expect(
+      service.upload(context, 'GHN', 'x.csv', Buffer.from('a,b\n1,2')),
+    ).rejects.toMatchObject({
+      code: 'RECONCILIATION.INVALID_SETTLEMENT_FILE',
+    });
+
+    expect(queryRaw).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('maps an unknown carrier to RECONCILIATION.CARRIER_NOT_FOUND', async () => {
+    queryRaw.mockRejectedValueOnce(new Error('ERROR: CARRIER_NOT_FOUND'));
+
+    await expect(
+      service.upload(context, 'NOPE', 'x.csv', file),
+    ).rejects.toMatchObject({ code: 'RECONCILIATION.CARRIER_NOT_FOUND' });
+  });
+});

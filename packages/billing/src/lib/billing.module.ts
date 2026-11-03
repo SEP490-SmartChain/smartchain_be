@@ -19,6 +19,8 @@ import { CommercialLifecycleService } from './services/commercial-lifecycle.serv
 import { CommercialUsageService } from './services/commercial-usage.service';
 import { SigningReconciliationService } from './services/signing-reconciliation.service';
 import { SignNowWebhookService } from './services/signnow-webhook.service';
+import { SepayWebhookService } from './services/sepay-webhook.service';
+import { SepayReconciliationService } from './services/sepay-reconciliation.service';
 import { ServiceTariffService } from './services/service-tariff.service';
 import { BillingClock } from './services/billing-clock';
 import { InvoiceQueryService } from './services/invoice-query.service';
@@ -52,6 +54,8 @@ import { CloseoutSettlementService } from './services/closeout-settlement.servic
     CommercialLifecycleService,
     CommercialUsageService,
     SignNowWebhookService,
+    SepayWebhookService,
+    SepayReconciliationService,
     SigningReconciliationService,
   ],
   exports: [
@@ -73,6 +77,8 @@ import { CloseoutSettlementService } from './services/closeout-settlement.servic
     CommercialLifecycleService,
     CommercialUsageService,
     SignNowWebhookService,
+    SepayWebhookService,
+    SepayReconciliationService,
     SigningReconciliationService,
   ],
 })

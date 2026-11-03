@@ -73,10 +73,14 @@ export class DispatchRuleReader {
           snapshots.push(
             ...parseRuleSnapshots([
               {
-                ...definition,
                 id: rule.id,
                 version: rule.publishedVersion,
+                kind: definition.kind,
+                priority: definition.priority,
                 isEnabled: true,
+                exceptionTenantId: definition.exceptionTenantId,
+                condition: definition.condition,
+                action: definition.action,
               },
             ]),
           );
