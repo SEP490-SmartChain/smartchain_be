@@ -108,7 +108,8 @@ export class DispatchCarrierDirectory {
     )
       return fail('CARRIER_ACCOUNT_UNAVAILABLE');
     const code = row.orcaCarrier.code;
-    if (code !== 'GHN' && code !== 'GHTK') return fail('UNSUPPORTED_CARRIER');
+    if (code !== 'GHN' && code !== 'GHTK' && code !== 'VIETTEL_POST')
+      return fail('UNSUPPORTED_CARRIER');
     const decrypted = this.crypto.decrypt(row.encryptedCredentials);
     const apiToken = text(decrypted['apiToken']);
     const mapping = object(row.pickupMapping);

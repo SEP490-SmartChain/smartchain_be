@@ -1,6 +1,13 @@
+import { timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+
+import {
+  createChannelState,
+  isShipmentUpdate,
+  isStockUpdate,
+} from './channel-state.mjs';
 
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -63,6 +70,11 @@ export function mockchannelConfig(env) {
   }
   if (!Number.isInteger(port) || port < 1024 || port > 65535)
     throw new Error('Invalid mockchannel port.');
+  // WF-07/WF-08 from a local n8n container reach the host through host.docker.internal; keep the
+  // default loopback bind unless the demo explicitly needs that route.
+  const listenHost = env.MOCKCHANNEL_LISTEN_HOST ?? '127.0.0.1';
+  if (!['127.0.0.1', '0.0.0.0'].includes(listenHost))
+    throw new Error('MOCKCHANNEL_LISTEN_HOST must be 127.0.0.1 or 0.0.0.0.');
   return {
     endpoint: endpoint.href,
     token,
@@ -71,10 +83,37 @@ export function mockchannelConfig(env) {
     port,
     optionsEndpoint,
     orcaApiKey: env.MOCKCHANNEL_ORCA_API_KEY,
+    listenHost,
   };
 }
 
-export function createMockchannelServer(config, transport = fetch) {
+function sameToken(expected, received) {
+  if (typeof received !== 'string') return false;
+  const a = Buffer.from(expected);
+  const b = Buffer.from(received);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+async function readJson(request, limit) {
+  let length = 0;
+  const chunks = [];
+  for await (const chunk of request) {
+    length += chunk.length;
+    if (length > limit) return { tooLarge: true };
+    chunks.push(chunk);
+  }
+  try {
+    return { value: JSON.parse(Buffer.concat(chunks).toString('utf8')) };
+  } catch {
+    return { invalid: true };
+  }
+}
+
+export function createMockchannelServer(
+  config,
+  transport = fetch,
+  channel = createChannelState(),
+) {
   const html = readFile(new URL('./index.html', import.meta.url));
   return createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
@@ -87,11 +126,45 @@ export function createMockchannelServer(config, transport = fetch) {
       response.writeHead(status, { 'Content-Type': 'application/json' });
       response.end(JSON.stringify(body));
     };
+    const host = (request.headers.host ?? '').split(':')[0];
+    // SS-1273/SS-1317: n8n applies signed ORCA updates with the shared channel token. Deliveries are
+    // at-least-once; the state deduplicates by eventId and keeps the newest event time/version.
     if (
-      !['localhost', '127.0.0.1'].includes(
-        (request.headers.host ?? '').split(':')[0],
+      request.method === 'POST' &&
+      ['/channel/shipment-events', '/channel/stock-events'].includes(
+        request.url,
       )
     ) {
+      if (!['localhost', '127.0.0.1', 'host.docker.internal'].includes(host)) {
+        json(400, { code: 'INVALID_HOST' });
+        return;
+      }
+      if (!sameToken(config.token, request.headers['x-mockchannel-token'])) {
+        json(401, { code: 'INVALID_CHANNEL_TOKEN' });
+        return;
+      }
+      const body = await readJson(request, 16384);
+      if (body.tooLarge) {
+        json(413, { code: 'PAYLOAD_TOO_LARGE' });
+        return;
+      }
+      const isShipment = request.url === '/channel/shipment-events';
+      if (
+        body.invalid ||
+        !(isShipment ? isShipmentUpdate(body.value) : isStockUpdate(body.value))
+      ) {
+        json(400, { code: 'INVALID_CHANNEL_UPDATE' });
+        return;
+      }
+      json(
+        200,
+        isShipment
+          ? channel.applyShipment(body.value)
+          : channel.applyStock(body.value),
+      );
+      return;
+    }
+    if (!['localhost', '127.0.0.1'].includes(host)) {
       json(400, { code: 'INVALID_HOST' });
       return;
     }
@@ -113,6 +186,10 @@ export function createMockchannelServer(config, transport = fetch) {
         response.end(
           await readFile(new URL(`.${request.url}`, import.meta.url)),
         );
+        return;
+      }
+      if (request.method === 'GET' && request.url === '/channel/state') {
+        json(200, channel.snapshot());
         return;
       }
       if (request.method === 'GET' && request.url === '/config') {
@@ -214,7 +291,7 @@ export function createMockchannelServer(config, transport = fetch) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const config = mockchannelConfig(process.env);
   const server = createMockchannelServer(config);
-  server.listen(config.port, '127.0.0.1', () => {
+  server.listen(config.port, config.listenHost, () => {
     console.log(`Mock storefront: http://127.0.0.1:${config.port}`);
   });
   const close = () => server.close();

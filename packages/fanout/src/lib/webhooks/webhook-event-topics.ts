@@ -24,6 +24,7 @@ export const WEBHOOK_EVENT_TOPICS = [
   'lot.near_expiry',
   'shipment.status_changed',
   'shipment.returned',
+  'stock.available_changed',
 ] as const;
 
 export type WebhookEventTopic = (typeof WEBHOOK_EVENT_TOPICS)[number];

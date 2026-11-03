@@ -183,3 +183,44 @@ newOrder.addEventListener('click', () => {
   result.textContent = '';
   newOrder.hidden = true;
 });
+
+// SS-1273 / SS-1317: read-only view of what WF-07/WF-08 applied to this channel.
+const shipmentRows = document.querySelector('#shipment-status');
+const stockRows = document.querySelector('#channel-stock');
+function fillRows(body, rows) {
+  body.replaceChildren(
+    ...rows.map((cells) => {
+      const tr = document.createElement('tr');
+      for (const value of cells) {
+        const td = document.createElement('td');
+        td.textContent = String(value);
+        tr.append(td);
+      }
+      return tr;
+    }),
+  );
+}
+async function refreshChannelState() {
+  try {
+    const response = await fetch('/channel/state');
+    if (!response.ok) return;
+    const state = await response.json();
+    fillRows(
+      shipmentRows,
+      state.shipments.map((item) => [
+        item.orderId.slice(0, 8),
+        item.carrierCode,
+        item.status,
+        new Date(item.eventTime).toLocaleString('vi-VN'),
+      ]),
+    );
+    fillRows(
+      stockRows,
+      state.stock.map((item) => [item.sku, item.availableQty, item.version]),
+    );
+  } catch {
+    // The storefront keeps showing the last known state while the server restarts.
+  }
+}
+void refreshChannelState();
+setInterval(() => void refreshChannelState(), 5000);

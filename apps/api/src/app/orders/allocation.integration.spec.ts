@@ -72,7 +72,7 @@ import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
 import { I18nMessageService } from '../common/i18n/i18n-message.service';
 import type { AddressInfo } from 'node:net';
-import { access, writeFile } from 'node:fs/promises';
+import { access, mkdir, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { resolve } from 'node:path';
 
@@ -332,13 +332,12 @@ const admin = '00000300-0000-0000-0000-000000000001',
             _count: true,
           }),
         };
-        await writeFile(
-          resolve(
-            __dirname,
-            '../../../../../../outputs/sprint5-review/flow-db-summary.json',
-          ),
-          JSON.stringify(summary, null, 2),
+        const summaryPath = resolve(
+          __dirname,
+          '../../../../../../outputs/sprint5-review/flow-db-summary.json',
         );
+        await mkdir(resolve(summaryPath, '..'), { recursive: true });
+        await writeFile(summaryPath, JSON.stringify(summary, null, 2));
       }
       await workerModule?.close();
       await appModule?.close();

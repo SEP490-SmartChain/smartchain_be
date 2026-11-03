@@ -33,6 +33,8 @@ tar -cf - packages/db/prisma/migrations packages/db/prisma/tests scripts/sql | \
 docker exec --interactive "$container" sh <<'SETUP'
 set -eu
 export PGUSER=postgres PGDATABASE=orca_test PGHOST=127.0.0.1 PGPASSWORD=orca-test-only
+# Historical migrations grant functions to app_user before the RLS bootstrap.
+psql -X -q -v ON_ERROR_STOP=1 -d postgres -c 'CREATE ROLE app_user NOLOGIN NOSUPERUSER NOBYPASSRLS;'
 for migration in /repo/packages/db/prisma/migrations/*/migration.sql; do
   psql -X -q -v ON_ERROR_STOP=1 -f "$migration" >/tmp/migration.log 2>&1 || { cat /tmp/migration.log; exit 1; }
 done

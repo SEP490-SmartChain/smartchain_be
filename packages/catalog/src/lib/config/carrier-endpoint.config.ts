@@ -25,7 +25,7 @@ export const CARRIER_DEFAULT_ENDPOINTS: Readonly<
   },
   VIETTEL_POST: {
     [DeploymentEnvironment.PRODUCTION]: 'https://partner.viettelpost.vn',
-    [DeploymentEnvironment.SANDBOX]: 'https://partner.viettelpost.vn',
+    [DeploymentEnvironment.SANDBOX]: 'https://partnerdev.viettelpost.vn',
   },
   JT_EXPRESS: {
     [DeploymentEnvironment.PRODUCTION]: 'https://jtexpress.vn',

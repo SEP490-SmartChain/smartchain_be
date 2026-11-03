@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { PrismaClient, type OrderStatus } from '@prisma/client';
 import { ConfigService } from '@nestjs/config';
 import { Queue, QueueEvents, Worker } from 'bullmq';
@@ -189,7 +189,7 @@ function safeUrl(key: string): string {
       });
       return { order, exception };
     }
-    async function carrierFailure() {
+    async function carrierFailure(qaWithFallback?: boolean) {
       const { order } = await failedOrder('ALLOCATED');
       await owner.order.update({
         where: { id: order.id },
@@ -263,7 +263,16 @@ function safeUrl(key: string): string {
           purchaseExpectedFeeVnd: '8000',
           bookingState: 'UNKNOWN',
           bookingRef: `stable-${randomUUID()}`,
-          dispatchSnapshot: { synthetic: true },
+          dispatchSnapshot:
+            qaWithFallback === undefined
+              ? { synthetic: true }
+              : await reviewDispatchSnapshot(
+                  packing.version,
+                  carrier.id,
+                  carrierService.id,
+                  account.id,
+                  qaWithFallback,
+                ),
         },
       });
       const exception = await owner.operationalException.create({
@@ -1134,8 +1143,17 @@ function safeUrl(key: string): string {
     );
     it('retains stage-specific queue failures on an existing investigation after a retry', async () => {
       const { order, exception } = await failedOrder();
+      const normalizationOperation = randomUUID();
+      const normalizationFailure = createHash('sha256')
+        .update(
+          JSON.stringify([
+            'q.order.normalize',
+            `ops-${normalizationOperation}`,
+          ]),
+        )
+        .digest('hex');
       await service.command(context(), exception.id, {
-        operationId: randomUUID(),
+        operationId: normalizationOperation,
         expectedVersion: exception.version,
         kind: 'RETRY',
         note: 'Initial dependency restored',
@@ -1147,7 +1165,8 @@ function safeUrl(key: string): string {
           (tx) =>
             tx.$queryRaw`SELECT public.orca_operations_collect_jobs(${JSON.stringify([{ fingerprint, kind, state: 'FAILED', tenantId, sourceId: order.id }])}::jsonb)`,
         );
-      await scan('NORMALIZE', 'a'.repeat(64));
+      // The failure belongs to the actual relayed retry, not an arbitrary retained job.
+      await scan('NORMALIZE', normalizationFailure);
       let detail = await service.detail(
         context('OPS_DISPATCHER', 'exception.read'),
         exception.id,
@@ -1165,7 +1184,7 @@ function safeUrl(key: string): string {
       });
       await scan('ALLOCATE', 'b'.repeat(64));
       // Retained failures from the previous phase cannot hide the current failure.
-      await scan('NORMALIZE', 'a'.repeat(64));
+      await scan('NORMALIZE', normalizationFailure);
       detail = await service.detail(
         context('OPS_DISPATCHER', 'exception.read'),
         exception.id,
@@ -1192,6 +1211,405 @@ function safeUrl(key: string): string {
           where: { aggregateType: 'order', aggregateId: order.id },
         }),
       ).toBe(1);
+    });
+    it('QA rereview rejects a fresh retry while its previous queued attempt has not run', async () => {
+      const { order, exception } = await failedOrder('VALIDATED');
+      await owner.order.update({
+        where: { id: order.id },
+        data: { holdReason: null },
+      });
+      await worker.withSystemJobContext(
+        'exception_collect',
+        'exception.create',
+        (tx) =>
+          tx.$queryRaw`SELECT public.orca_operations_collect_jobs(${JSON.stringify([{ fingerprint: 'e'.repeat(64), kind: 'ALLOCATE', state: 'FAILED', tenantId, sourceId: order.id }])}::jsonb)`,
+      );
+      const before = await service.detail(
+        context('OPS_DISPATCHER', 'exception.read'),
+        exception.id,
+      );
+      expect(before.canRetry).toBe(true);
+      await service.command(context(), exception.id, {
+        operationId: randomUUID(),
+        expectedVersion: before.version,
+        kind: 'RETRY',
+        note: 'One failed allocation attempt is recovered',
+      });
+      // No relay/worker/collector runs between these two distinct requests.
+      const after = await service.detail(
+        context('OPS_DISPATCHER', 'exception.read'),
+        exception.id,
+      );
+      let secondError: unknown;
+      try {
+        await service.command(context(), exception.id, {
+          operationId: randomUUID(),
+          expectedVersion: after.version,
+          kind: 'RETRY',
+          note: 'A second click before the first queued attempt starts',
+        });
+      } catch (error) {
+        secondError = error;
+      }
+      const pendingIntents = await owner.outboxEvent.count({
+        where: {
+          aggregateId: exception.id,
+          type: 'operations.retry_requested',
+          status: 'PENDING',
+        },
+      });
+      expect({
+        canRetry: after.canRetry,
+        rejectedSecond: secondError !== undefined,
+        pendingIntents,
+      }).toEqual({ canRetry: false, rejectedSecond: true, pendingIntents: 1 });
+    });
+    const retryFingerprint = (operationId: string) =>
+      createHash('sha256')
+        .update(JSON.stringify(['q.order.allocate', `ops-${operationId}`]))
+        .digest('hex');
+    async function observeAllocation(
+      orderId: string,
+      fingerprint: string,
+      state: 'FAILED' | 'COMPLETED',
+      finishedAt?: string,
+    ) {
+      await worker.withSystemJobContext(
+        'exception_collect',
+        'exception.create',
+        (tx) =>
+          tx.$queryRaw`SELECT public.orca_operations_collect_jobs(${JSON.stringify(
+            [
+              {
+                fingerprint,
+                kind: 'ALLOCATE',
+                state,
+                tenantId,
+                sourceId: orderId,
+                finishedAt,
+              },
+            ],
+          )}::jsonb)`,
+      );
+    }
+    it('re-enables recovery only for the failed queued attempt and preserves operation replay', async () => {
+      const { order, exception } = await failedOrder('VALIDATED');
+      await owner.order.update({
+        where: { id: order.id },
+        data: { holdReason: null },
+      });
+      await observeAllocation(order.id, 'a'.repeat(64), 'FAILED');
+      const before = await service.detail(
+        context('OPS_DISPATCHER', 'exception.read'),
+        exception.id,
+      );
+      const operationId = randomUUID();
+      const command = {
+        operationId,
+        expectedVersion: before.version,
+        kind: 'RETRY' as const,
+        note: 'Recover failed allocation',
+      };
+      const queued = await service.command(context(), exception.id, command);
+
+      await observeAllocation(order.id, 'a'.repeat(64), 'FAILED');
+      await observeAllocation(order.id, 'b'.repeat(64), 'FAILED');
+      expect(
+        (
+          await service.detail(
+            context('OPS_DISPATCHER', 'exception.read'),
+            exception.id,
+          )
+        ).canRetry,
+      ).toBe(false);
+      await expect(
+        service.command(context(), exception.id, command),
+      ).resolves.toEqual(queued);
+
+      await observeAllocation(
+        order.id,
+        retryFingerprint(operationId),
+        'FAILED',
+      );
+      const failedAgain = await service.detail(
+        context('OPS_DISPATCHER', 'exception.read'),
+        exception.id,
+      );
+      expect(failedAgain.canRetry).toBe(true);
+      await service.command(context(), exception.id, {
+        ...command,
+        operationId: randomUUID(),
+        expectedVersion: failedAgain.version,
+      });
+      await observeAllocation(
+        order.id,
+        retryFingerprint(operationId),
+        'FAILED',
+      );
+      expect(
+        (
+          await service.detail(
+            context('OPS_DISPATCHER', 'exception.read'),
+            exception.id,
+          )
+        ).canRetry,
+      ).toBe(false);
+    });
+    it.each([undefined, 1000, -10000])(
+      'keeps completed recovery closed to retained failures with finish offset %s',
+      async (finishOffset) => {
+        const { order, exception } = await failedOrder('VALIDATED');
+        await owner.order.update({
+          where: { id: order.id },
+          data: { holdReason: null },
+        });
+        await observeAllocation(order.id, 'c'.repeat(64), 'FAILED');
+        const before = await service.detail(
+          context('OPS_DISPATCHER', 'exception.read'),
+          exception.id,
+        );
+        const operationId = randomUUID();
+        await service.command(context(), exception.id, {
+          operationId,
+          expectedVersion: before.version,
+          kind: 'RETRY',
+          note: 'Recover failed allocation',
+        });
+        const attempt = await owner.exceptionOperation.findUniqueOrThrow({
+          where: {
+            exceptionId_operationId: { exceptionId: exception.id, operationId },
+          },
+        });
+        await owner.order.update({
+          where: { id: order.id },
+          data: { status: 'BACKORDER' },
+        });
+        const completionTime =
+          finishOffset === undefined
+            ? undefined
+            : new Date(
+                attempt.createdAt.getTime() + finishOffset,
+              ).toISOString();
+        await observeAllocation(
+          order.id,
+          retryFingerprint(operationId),
+          'COMPLETED',
+          completionTime,
+        );
+        await observeAllocation(
+          order.id,
+          'c'.repeat(64),
+          'FAILED',
+          new Date(
+            attempt.createdAt.getTime() + (finishOffset ?? 0) - 1,
+          ).toISOString(),
+        );
+        expect(
+          (
+            await service.detail(
+              context('OPS_DISPATCHER', 'exception.read'),
+              exception.id,
+            )
+          ).canRetry,
+        ).toBe(false);
+        const freshTime = new Date(
+          attempt.createdAt.getTime() + (finishOffset ?? 0) + 1,
+        ).toISOString();
+        await observeAllocation(order.id, 'd'.repeat(64), 'FAILED', freshTime);
+        expect(
+          (
+            await service.detail(
+              context('OPS_DISPATCHER', 'exception.read'),
+              exception.id,
+            )
+          ).canRetry,
+        ).toBe(true);
+        // Retained completion of the earlier retry must not erase a newer job failure.
+        await observeAllocation(
+          order.id,
+          retryFingerprint(operationId),
+          'COMPLETED',
+          completionTime,
+        );
+        expect(
+          (
+            await service.detail(
+              context('OPS_DISPATCHER', 'exception.read'),
+              exception.id,
+            )
+          ).canRetry,
+        ).toBe(true);
+      },
+    );
+    async function reviewDispatchSnapshot(
+      packingVersion: number,
+      carrierId: string,
+      serviceId: string,
+      accountId: string,
+      withFallback: boolean,
+    ) {
+      const first = {
+        accountId,
+        carrierId,
+        carrierCode: 'SYNTHETIC',
+        serviceId,
+        serviceCode: 'ROAD',
+        purchaseVnd: '8000',
+        rateCardId: randomUUID(),
+        rateCardVersion: 1,
+        chargeableWeightG: 100,
+      };
+      const candidates = [first];
+      if (withFallback) {
+        const carrier = await owner.carrier.create({
+          data: { code: randomUUID(), name: 'Synthetic fallback carrier' },
+        });
+        const fallbackService = await owner.carrierService.create({
+          data: {
+            carrierId: carrier.id,
+            code: 'ROAD',
+            name: 'Synthetic fallback service',
+            transportMode: 'ROAD',
+            volumetricDivisor: 6000,
+          },
+        });
+        const account = await owner.carrierAccount.create({
+          data: {
+            warehouseId,
+            carrierId: carrier.id,
+            environment: 'SANDBOX',
+            authType: 'API_TOKEN',
+            encryptedCredentials: { synthetic: true },
+            maskedPreview: 'synthetic',
+            pickupMapping: {},
+            status: 'CONNECTED',
+            keyVersion: 'synthetic',
+          },
+        });
+        candidates.push({
+          ...first,
+          accountId: account.id,
+          carrierId: carrier.id,
+          serviceId: fallbackService.id,
+          rateCardId: randomUUID(),
+        });
+      }
+      return {
+        version: 1,
+        packingVersion,
+        contractId: randomUUID(),
+        freightTariffId: randomUUID(),
+        freightLineId: randomUUID(),
+        sellerFeeVnd: '10000',
+        codVnd: '0',
+        declaredValueVnd: '0',
+        environment: 'SANDBOX',
+        candidates,
+        ruleId: null,
+        ruleVersion: null,
+      };
+    }
+    async function reviewDispatchFixture(withFallback: boolean) {
+      const fixture = await carrierFailure(withFallback);
+      const repository = new DispatchRepository(worker);
+      const job = { tenantId, packageId: fixture.packing.id };
+      const verifyingLease = await repository.claim(job);
+      if (!verifyingLease)
+        throw new Error('Synthetic failed dispatch must be claimable.');
+      // Feed verified ABSENT evidence through the real gateway before retry/fallback.
+      await repository.absent(
+        job,
+        verifyingLease,
+        'SYNTHETIC.REFERENCE_ABSENT',
+      );
+      const retryLease = await repository.claim(job);
+      if (!retryLease)
+        throw new Error('Verified-absent dispatch must be retryable.');
+      return { ...fixture, repository, job, retryLease };
+    }
+    it('QA rereview retains one investigation when an assigned shipment fails again', async () => {
+      const fixture = await reviewDispatchFixture(false);
+      await service.command(context(), fixture.exception.id, {
+        operationId: randomUUID(),
+        expectedVersion: 1,
+        kind: 'ASSIGN',
+        assignedToPlatformUserId: actors.OPS_DISPATCHER,
+        note: 'Investigate this failed booking',
+      });
+      await fixture.repository.failure(
+        fixture.job,
+        fixture.retryLease,
+        'DISPATCH.UNKNOWN',
+        null,
+      );
+      const investigations = await owner.operationalException.findMany({
+        where: {
+          aggregateType: 'shipment',
+          aggregateId: fixture.shipment.id,
+          status: { not: 'RESOLVED' },
+        },
+        select: { id: true, status: true, reasonCode: true },
+      });
+      expect(investigations).toEqual([
+        {
+          id: fixture.exception.id,
+          status: 'ASSIGNED',
+          reasonCode: 'DISPATCH.UNKNOWN',
+        },
+      ]);
+    });
+    it('QA rereview resolves the original shipment investigation after verified absence and successful fallback', async () => {
+      const fixture = await reviewDispatchFixture(true);
+      await fixture.repository.failure(
+        fixture.job,
+        fixture.retryLease,
+        'DISPATCH.DEFINITE_REJECTION',
+        null,
+      );
+      const replacement = await owner.shipment.findFirstOrThrow({
+        where: { fulfillmentOrderId: fixture.child.id, active: true },
+      });
+      expect(replacement.id).not.toBe(fixture.shipment.id);
+      expect(
+        (
+          await owner.shipment.findUniqueOrThrow({
+            where: { id: fixture.shipment.id },
+          })
+        ).active,
+      ).toBe(false);
+      // Same external-success fixture boundary used by the existing completed-label case;
+      // this tests resolution, and does not invoke or claim to verify freight posting.
+      await owner.shipment.update({
+        where: { id: replacement.id },
+        data: {
+          bookingState: 'CONFIRMED',
+          status: 'LABEL_CREATED',
+          trackingNumber: 'synthetic-fallback-' + randomUUID(),
+          labelUrl: 'https://example.test/synthetic-fallback.pdf',
+        },
+      });
+      await owner.fulfillmentOrder.update({
+        where: { id: fixture.child.id },
+        data: { status: 'LABEL_CREATED' },
+      });
+      expect(
+        await owner.shipment.count({
+          where: { fulfillmentOrderId: fixture.child.id, active: true },
+        }),
+      ).toBe(1);
+      const detail = await service.detail(
+        context('OPS_DISPATCHER', 'exception.read'),
+        fixture.exception.id,
+      );
+      expect(detail.canResolve).toBe(true);
+      await expect(
+        service.command(context(), fixture.exception.id, {
+          operationId: randomUUID(),
+          expectedVersion: detail.version,
+          kind: 'RESOLVE',
+          note: 'Original reference absent; fallback label confirmed on the same parcel',
+        }),
+      ).resolves.toMatchObject({ status: 'RESOLVED' });
     });
     it('does not let completion of an older queue-origin phase overwrite the current failure', async () => {
       const { order, exception } = await failedOrder('VALIDATED');

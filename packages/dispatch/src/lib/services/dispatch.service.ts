@@ -48,34 +48,16 @@ export class DispatchService {
       throw dispatchFailure('INVALID_ENVIRONMENT');
     }
   }
-  private volume(contractId: string): number {
-    let mappings: unknown;
-    try {
-      mappings = JSON.parse(
-        this.config.get<string>('DISPATCH_VOLUME_CONTEXT_JSON') ?? '{}',
-      );
-    } catch {
-      throw dispatchFailure('VOLUME_CONTEXT_REQUIRED');
-    }
-    const value =
-      mappings && typeof mappings === 'object' && !Array.isArray(mappings)
-        ? (mappings as Record<string, unknown>)[contractId]
-        : undefined;
-    if (
-      !Number.isSafeInteger(value) ||
-      Number(value) < 0 ||
-      Number(value) > 2147483646
-    )
-      throw dispatchFailure('VOLUME_CONTEXT_REQUIRED');
-    return Number(value);
-  }
   private providerService(id: string, code: string, carrier: string): string {
-    // VTP has no live adapter yet (real client rejects it); its code only reaches Mock3PL.
     const vtp = (v: unknown): v is string =>
       carrier === 'VIETTEL_POST' &&
       typeof v === 'string' &&
       /^[A-Za-z0-9_-]{1,20}$/.test(v);
-    if (['2', '5', 'road', 'fly'].includes(code) || vtp(code)) return code;
+    // Catalogue stores service codes uppercase (upperTrim DTO); GHTK `transport` is lowercase.
+    const known = (v: string) =>
+      ['2', '5', 'road', 'fly'].includes(v.toLowerCase());
+    if (known(code)) return code.toLowerCase();
+    if (vtp(code)) return code;
     let mappings: unknown;
     try {
       mappings = JSON.parse(
@@ -88,11 +70,8 @@ export class DispatchService {
       mappings && typeof mappings === 'object' && !Array.isArray(mappings)
         ? (mappings as Record<string, unknown>)[id]
         : undefined;
-    if (
-      !vtp(value) &&
-      (typeof value !== 'string' || !['2', '5', 'road', 'fly'].includes(value))
-    )
-      throw dispatchFailure('SERVICE_MAPPING_REQUIRED');
+    if (typeof value === 'string' && known(value)) return value.toLowerCase();
+    if (!vtp(value)) throw dispatchFailure('SERVICE_MAPPING_REQUIRED');
     return value;
   }
   async prepare(job: DispatchJobData) {
@@ -104,10 +83,10 @@ export class DispatchService {
       order = fulfillment.parentOrder;
     const context = this.repository.context(job),
       environment = this.environment();
-    const volumeCount = this.volume(contract.id);
     const quoted = await this.rating.finalQuote(context, {
       sellerTariffId: contract.freightTariffVersionId,
-      volumeCount,
+      // System quotes use each carrier's ORCA-level monthly agreement setting.
+      volumeCount: 0,
       parcels: [
         {
           packageId: job.packageId,
@@ -235,10 +214,12 @@ export class DispatchService {
     return this.repository.createIntent(job, snapshot, {
       ...quoted,
       volumeEvidence: {
-        source: 'PLATFORM_CONTRACT_CONFIGURATION',
-        contractId: contract.id,
-        agreementVersionRef: contract.agreementVersionRef,
-        volumeCount,
+        source: 'PLATFORM_CARRIER_CONFIGURATION',
+        carriers: quote.candidates.map((candidate) => ({
+          carrierId: candidate.carrierId,
+          serviceId: candidate.serviceId,
+          monthlyVolumeCount: candidate.purchaseVolumeCount,
+        })),
       },
       tariffRevision: quote.sellerTariffRevision ?? null,
     } as unknown as Prisma.InputJsonValue);
@@ -260,6 +241,52 @@ export class DispatchService {
       ...(await this.directory.address(context, province, ward, district)),
     };
   }
+  /**
+   * Cancels a confirmed carrier booking (SS-1315). Only a positive carrier confirmation reaches
+   * CANCELLED; an uncertain result keeps the booking active as CANCEL_UNKNOWN and reverses nothing.
+   */
+  async cancel(
+    job: DispatchJobData,
+  ): Promise<'CANCELLED' | 'UNKNOWN' | 'REFUSED' | 'SKIPPED'> {
+    const claimed = await this.repository.claimCancel(job);
+    if (!claimed) return 'SKIPPED';
+    const { lease, attemptId } = claimed;
+    const row = lease.shipment,
+      candidate = lease.snapshot.candidates[row.candidateIndex];
+    if (
+      !candidate ||
+      !row.warehouseId ||
+      !row.bookingRef ||
+      !row.trackingNumber
+    )
+      throw dispatchFailure('INVALID_DISPATCH_SNAPSHOT');
+    try {
+      const account = await this.directory.resolve(
+        this.repository.context(job),
+        candidate.accountId,
+        row.warehouseId,
+        lease.snapshot.environment,
+      );
+      await this.client.cancel(account, row.trackingNumber, row.bookingRef);
+    } catch (error) {
+      const code = error instanceof ApplicationError ? error.code : undefined;
+      if (code === 'DISPATCH.CANCELLATION_HANDOVER_STARTED') {
+        await this.repository.cancelRefused(job, lease, attemptId, code);
+        return 'REFUSED';
+      }
+      await this.repository.cancelUnknown(
+        job,
+        lease,
+        attemptId,
+        code ?? 'DISPATCH.CANCELLATION_OUTCOME_UNCERTAIN',
+        30000,
+      );
+      return 'UNKNOWN';
+    }
+    await this.repository.cancelConfirmed(job, lease, attemptId);
+    return 'CANCELLED';
+  }
+
   async track(job: DispatchJobData) {
     const row = await this.repository.existing(job);
     if (
@@ -283,6 +310,10 @@ export class DispatchService {
     return { shipmentId: row.id, ...update };
   }
   async process(job: DispatchJobData): Promise<void> {
+    if (await this.repository.hasCancelIntent(job)) {
+      await this.cancel(job);
+      return;
+    }
     await this.prepare(job);
     const lease = await this.repository.claim(job);
     if (!lease) return;

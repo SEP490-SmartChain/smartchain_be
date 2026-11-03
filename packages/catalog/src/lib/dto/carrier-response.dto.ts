@@ -179,6 +179,14 @@ export class CarrierSummaryResponseDto {
   isActive!: boolean;
 
   @ApiProperty({
+    description:
+      'Monthly parcel volume ORCA agreed with this carrier; used for carrier purchase tariff tier selection',
+    minimum: 0,
+    example: 120,
+  })
+  monthlyPurchaseVolumeCount!: number;
+
+  @ApiProperty({
     description: 'Number of configured endpoints for this carrier',
     example: 2,
   })

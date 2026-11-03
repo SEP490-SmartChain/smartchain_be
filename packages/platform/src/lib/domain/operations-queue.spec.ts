@@ -2,6 +2,29 @@ import { sanitizeOperationsJob } from './operations-queue';
 
 const id = '00000000-0000-4000-8000-000000000001';
 describe('Operations queue privacy boundary', () => {
+  it('retains validated queue completion time without exposing the raw job', () => {
+    const item = Reflect.apply(sanitizeOperationsJob, undefined, [
+      'q.order.allocate',
+      'job',
+      'FAILED',
+      JSON.stringify({ tenantId: id, orderId: id }),
+      '1793653200000',
+    ]);
+    expect(item).toMatchObject({
+      finishedAt: new Date(1793653200000).toISOString(),
+    });
+    for (const time of ['invalid', '-1', 'Infinity', '999999999999999999']) {
+      expect(
+        Reflect.apply(sanitizeOperationsJob, undefined, [
+          'q.order.allocate',
+          'job',
+          'FAILED',
+          JSON.stringify({ tenantId: id, orderId: id }),
+          time,
+        ]),
+      ).not.toHaveProperty('finishedAt');
+    }
+  });
   it('projects only validated business references and a stable opaque job reference', () => {
     const first = sanitizeOperationsJob(
       'q.order.allocate',

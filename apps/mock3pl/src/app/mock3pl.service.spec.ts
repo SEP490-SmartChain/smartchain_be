@@ -116,6 +116,7 @@ describe('Mock3plService', () => {
       'MOCK_REFERENCE_PAYLOAD_MISMATCH',
     );
   });
+  // A real parcel fails delivery before it is returned; ORCA tracking rejects IN_TRANSIT → RETURNING.
   it('schedules the return branch deterministically', async () => {
     store.profile.mockResolvedValue(
       JSON.stringify({ ...new MockProfileDto(), returnRate: 1 }),
@@ -123,6 +124,7 @@ describe('Mock3plService', () => {
     await service.create('GHTK', input);
     expect(store.create.mock.calls[0]?.[1].map((e) => e.status)).toEqual([
       'IN_TRANSIT',
+      'DELIVERY_FAILED',
       'RETURNING',
       'RETURNED',
     ]);

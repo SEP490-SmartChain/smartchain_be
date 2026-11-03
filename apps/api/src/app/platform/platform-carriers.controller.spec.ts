@@ -58,6 +58,7 @@ const sampleCarrier: CarrierSummaryResponseDto = {
   endpointsCount: 2,
   servicesCount: 2,
   connectedTenantsCount: 10,
+  monthlyPurchaseVolumeCount: 0,
   healthStatus: 'HEALTHY',
   lastHealthCheckAt: null,
   latencyMs: null,

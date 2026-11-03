@@ -96,18 +96,22 @@ export class RedisOperationsQueueReader
         this.offsets.set(key, (offset + ids.length) % total);
         if (total > ids.length && set.state !== 'COMPLETED') partial = true;
         const pipeline = redis.pipeline();
-        ids.forEach((id) => pipeline.hget(`${prefix}:${id}`, 'data'));
+        ids.forEach((id) =>
+          pipeline.hmget(`${prefix}:${id}`, 'data', 'finishedOn'),
+        );
         const values = await pipeline.exec();
         ids.forEach((id, index) => {
           const entry = values?.[index];
           if (entry?.[0])
             throw new Error('Operations job metadata unavailable.');
+          const fields = Array.isArray(entry?.[1]) ? entry[1] : [];
           jobs.push(
             sanitizeOperationsJob(
               name,
               id,
               set.state,
-              typeof entry?.[1] === 'string' ? entry[1] : null,
+              typeof fields[0] === 'string' ? fields[0] : null,
+              typeof fields[1] === 'string' ? fields[1] : null,
             ),
           );
         });

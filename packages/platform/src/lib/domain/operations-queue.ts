@@ -6,6 +6,7 @@ export interface SanitizedQueueJob {
   readonly state: 'FAILED' | 'DLQ' | 'COMPLETED';
   readonly sourceId?: string;
   readonly tenantId?: string;
+  readonly finishedAt?: string;
 }
 export interface OperationsQueueScan {
   readonly status: 'AVAILABLE' | 'PARTIAL';
@@ -20,6 +21,7 @@ export function sanitizeOperationsJob(
   jobId: string,
   state: SanitizedQueueJob['state'],
   serializedData?: string | null,
+  finishedOn?: string | null,
 ): SanitizedQueueJob {
   const fingerprint = createHash('sha256')
     .update(JSON.stringify([queue, jobId]))
@@ -61,5 +63,11 @@ export function sanitizeOperationsJob(
     ...metadata,
     sourceId,
     ...(valid(data.tenantId) ? { tenantId: data.tenantId } : {}),
+    ...(finishedOn &&
+    /^\d{1,15}$/.test(finishedOn) &&
+    Number(finishedOn) > 0 &&
+    Number(finishedOn) <= 253402300799999
+      ? { finishedAt: new Date(Number(finishedOn)).toISOString() }
+      : {}),
   };
 }
