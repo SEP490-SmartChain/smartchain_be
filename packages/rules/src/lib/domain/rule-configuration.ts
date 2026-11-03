@@ -128,6 +128,28 @@ export function parseRuleDefinition(value: unknown): RuleDefinition {
   });
 }
 
+/** Project UI/storage metadata away before sending a published rule to the evaluator. */
+export function toRoutingRuleSnapshot(
+  definition: RuleDefinition,
+  id: string,
+  version: number,
+): RoutingRuleSnapshot {
+  const [snapshot] = parseRuleSnapshots([
+    {
+      id,
+      version,
+      kind: definition.kind,
+      priority: definition.priority,
+      isEnabled: true,
+      exceptionTenantId: definition.exceptionTenantId,
+      condition: definition.condition,
+      action: definition.action,
+    },
+  ]);
+  if (!snapshot) throw ruleError('INVALID_CONFIGURATION');
+  return snapshot;
+}
+
 export function referencedWarehouses(
   condition: RoutingRuleSnapshot['condition'],
 ): readonly string[] {

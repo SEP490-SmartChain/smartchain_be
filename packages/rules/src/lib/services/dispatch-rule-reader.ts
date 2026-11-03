@@ -1,8 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService, type OrcaSystemRlsContext } from '@orca/db';
 import { ApplicationError } from '@orca/shared';
-import { parseRuleDefinition } from '../domain/rule-configuration';
-import { parseRuleSnapshots } from '../domain/rule-snapshot';
+import {
+  parseRuleDefinition,
+  toRoutingRuleSnapshot,
+} from '../domain/rule-configuration';
 import type { RoutingRuleSnapshot } from '../domain/rule-engine.types';
 
 @Injectable()
@@ -71,14 +73,7 @@ export class DispatchRuleReader {
             });
           const definition = parseRuleDefinition(snapshot.definition);
           snapshots.push(
-            ...parseRuleSnapshots([
-              {
-                ...definition,
-                id: rule.id,
-                version: rule.publishedVersion,
-                isEnabled: true,
-              },
-            ]),
+            toRoutingRuleSnapshot(definition, rule.id, rule.publishedVersion),
           );
         }
         return snapshots;
