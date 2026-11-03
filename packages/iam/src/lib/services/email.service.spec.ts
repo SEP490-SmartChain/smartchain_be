@@ -24,7 +24,7 @@ describe('EmailService', () => {
     expect(transport.sendMail).toHaveBeenCalledWith(
       expect.objectContaining({
         to: 'user@example.test',
-        subject: '[SmartChain] Your Verification Code: 123456',
+        subject: '[orca] Your Verification Code: 123456',
         html: expect.stringContaining('123456'),
       }),
     );

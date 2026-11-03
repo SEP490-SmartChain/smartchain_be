@@ -2,7 +2,7 @@ import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 
-import { parseRedisConnection } from '@smartchain/shared';
+import { parseRedisConnection } from '@orca/shared';
 
 import { passwordResetUnavailable } from '../domain/password-reset.errors';
 import { PasswordResetRateLimiter } from '../ports/password-reset-rate-limiter.port';

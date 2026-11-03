@@ -1,4 +1,4 @@
-# SmartChain CI/CD
+# orca CI/CD
 
 ## Supported flow
 
@@ -18,17 +18,29 @@ as a force-rebuild path.
 | `reusable-docker.yml`     | Build affected images, reuse unchanged digests, scan/sign new ones |
 | `cd.yml`                  | Validate `main`, prepare artifacts, and deploy production          |
 | `reusable-vps-deploy.yml` | Verify artifacts, sync files, backup, deploy, and rollback         |
-| `bootstrap-vps.yml`       | One-time `/srv/smartchain` and Docker-network bootstrap            |
+| `bootstrap-vps.yml`       | One-time `/srv/orca` and Docker-network bootstrap                  |
 
-All jobs run on one persistent Linux x64 self-hosted runner. The supported baseline is 2 vCPU,
-4 GB RAM, 4 GB swap and at least 60 GB of SSD storage. Register only one runner process on this
-machine so jobs remain sequential. Nx uses one parallel task, CodeQL uses one thread with a 2 GB
-memory limit, and Docker builds one image at a time. The quality gate still generates the native
-Prisma client and verifies engine loading from the built API/worker paths.
+All jobs use GitHub-hosted `self-hosted` runners. Each job receives a fresh VM; there is no
+persistent runner to register on the VPS. See [GitHub-hosted runners](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners).
+Nx uses one parallel task, CodeQL uses one thread with a 3 GiB total memory budget, and Docker
+builds one image at a time. The quality gate still generates the native Prisma client and verifies
+engine loading from the built API/worker paths. Deployment and bootstrap connect to the VPS over
+SSH with the configured known-hosts secret.
 
-Install Docker Engine with Buildx and Compose plus `git`, `curl`, `jq`, `gh`, `pipx`, `shellcheck`,
-`rsync` and the OpenSSH client on the runner. The runner user must be able to use Docker. Keep the
-runner on a separate machine from production because Docker access is effectively privileged.
+### CodeQL memory failures
+
+The CodeQL job sets `CODEQL_RAM=3072` and `CODEQL_THREADS=1` for both initialization and analysis.
+These supported environment variables override inherited runner settings in the pinned Action.
+The RAM budget covers more than Java heap; `Java heap maximum: 808 MiB` with the former 2048 MiB
+budget does not mean the host has run out of RAM. `free -h` after stopping the evaluator shows
+memory released by the process, not its peak usage. Swap does not increase the evaluator's heap limit.
+
+Start a new CI run on the commit containing this workflow update; pushing to an existing PR triggers
+one. Rerunning the old failed run reuses its original commit and memory settings. Do not exclude
+queries or suppress failures to work around an OOM. The 3 GiB budget is a tuning setting, not proof
+that every database fits. If it still fails, inspect the job's runner resources and use a larger
+runner with an appropriate evaluator budget.
+[GitHub recommends at least 8 GB for small CodeQL codebases](https://docs.github.com/en/code-security/reference/code-scanning/codeql/hardware-resources-for-codeql).
 
 ## Affected Docker builds
 
@@ -61,11 +73,11 @@ Secrets:
 
 Variables:
 
-- `DEPLOY_ROOT=/srv/smartchain`
+- `DEPLOY_ROOT=/srv/orca`
 - `VPS_SSH_PORT=22`
-- `SMARTCHAIN_API_HOST=api.example.com`
+- `orca_API_HOST=api.example.com`
 
-The VPS `/srv/smartchain/.env` defines the application/data secrets, `SMARTCHAIN_API_HOST`, and
+The VPS `/srv/orca/.env` defines the application/data secrets, `orca_API_HOST`, and
 `TRAEFIK_ACME_EMAIL`, plus the n8n host and secrets, as shown in
 `infrastructure/vps/.env.production.example`.
 
@@ -79,3 +91,8 @@ signed `migrator` image and runs `prisma migrate deploy` exactly once after the 
 before replacing API/worker containers. Never move migration commands into API/worker entrypoints.
 Schema changes must remain backward compatible with the previous application version so rollback
 is still possible.
+
+The quality job provisions restricted application and worker logins only in its disposable
+loopback `orca_test` database. Worker grants and RLS remain migration-owned. Inventory TTL
+tests receive `INVENTORY_TEST_WORKER_URL` and use the disposable Redis service through port
+`16379`; the other suites retain port `6379`. These test passwords are fixture values, not VPS secrets.

@@ -1,6 +1,6 @@
-# SmartChain Backend — Review Playbook
+# orca Backend — Review Playbook
 
-Quy trình bắt buộc khi người dùng yêu cầu review code hoặc pull request trong `smartchain_be`.
+Quy trình bắt buộc khi người dùng yêu cầu review code hoặc pull request trong `orca_be`.
 Đọc cùng [`../AGENTS.md`](../AGENTS.md) và [`CODE-CONVENTIONS.md`](CODE-CONVENTIONS.md).
 
 Review phải được thực hiện như technical lead, dùng bộ báo cáo đã hoàn thiện/chốt làm nguồn sự thật
@@ -8,21 +8,32 @@ về sản phẩm, phạm vi, kiến trúc và quy trình.
 
 ## 1. Nguồn sự thật — bộ report
 
-`/Users/vtafi/Library/CloudStorage/GoogleDrive-trantafi204@gmail.com/Drive của tôi/SEP490_SmartChain/01-WIP/Document/`
+`/Users/vtafi/Library/CloudStorage/GoogleDrive-trantafi204@gmail.com/Drive của tôi/SEP490_orca/01-WIP/Document/`
 
 > Đường dẫn trên là path local của máy maintainer. Trên máy/CI khác, phải xác nhận lại vị trí bộ
 > report trước khi dùng; **KHÔNG** coi path này là bảo đảm tồn tại.
 
-Mốc đã hoàn thiện hiện tại là Report 3, gồm:
+Baseline làm việc cho đợt chỉnh tài liệu ORCA ngày 02/10/2026 là Report 3 cập nhật, gồm:
 
 1. `Report1_Project Introduction.docx`
 2. `Report2_Project Management Plan.docx`
 3. `Report3_Software Requirement Specification.docx`
 
+Tên file/ngày sửa không chứng minh báo cáo đã được phê duyệt. Khi review implementation, xác nhận
+baseline đang hiệu lực và ghi status approval chưa biết nếu không có bằng chứng. Bản
+`Folder_Backup/Report3_Software Requirement Specification.docx` còn mô hình orca BYOA và kho thuộc tenant,
+chỉ dùng đối chiếu lịch sử trong đợt này. `ORCA_SRS_v1.2.docx` là nguồn quyết định/luồng hỗ trợ nhưng
+còn mâu thuẫn version, 170 BUC và provider VNPay với bản mới 165 UC/SePay; không âm thầm chọn nó
+thay nguồn actor/BR mới. Xung đột và hiện trạng xem `ORCA-SRS-CHANGE-ANALYSIS.md`.
+
+Report 4 hiện có DB/template placeholder và nội dung kiến trúc orca; không gọi toàn bộ Report
+4 là thiết kế ORCA đã chốt. Diagram đã được nhóm chốt vẫn tuân thủ quy tắc ở dưới; diagram đề xuất
+trong `db.md` không tự thay thế diagram được phê duyệt.
+
 Trước **mỗi lần review**, phải liệt kê lại thư mục report và đọc lại các phần liên quan trong toàn
 bộ report đã hoàn thiện từ Report 1 tới mốc mới nhất; **KHÔNG** chỉ dựa vào nội dung đã nhớ từ lần
 review trước. Khi Report 4, 5, 6 hoặc 7 được hoàn thiện, chúng tự động trở thành nguồn bắt buộc cho
-các review tiếp theo. File `Sample`, template, placeholder hoặc report chưa có nội dung SmartChain
+các review tiếp theo. File `Sample`, template, placeholder hoặc report chưa có nội dung orca
 đã chốt không phải nguồn sự thật. Nếu chưa xác định được report mới đã được duyệt hay còn là draft,
 phải nêu rõ điểm chưa chắc chắn thay vì âm thầm dùng hoặc bỏ qua.
 

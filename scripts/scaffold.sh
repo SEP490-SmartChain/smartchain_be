@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# SmartChain — sinh 3 app + 14 lib theo đúng ranh giới module trong SRS Mục 2.4
+# orca — sinh 3 app + 14 lib theo đúng ranh giới module trong SRS Mục 2.4
 #
 # Chạy từ thư mục gốc của repo (nơi có nx.json):
 #   bash scripts/scaffold.sh

@@ -1,9 +1,9 @@
 import { Controller, Get } from '@nestjs/common';
 import { ApiProperty, ApiTags } from '@nestjs/swagger';
 
-import { PublicRoute } from '@smartchain/iam';
+import { PublicRoute } from '@orca/iam';
 
-import type { HealthResponse } from '@smartchain/shared';
+import type { HealthResponse } from '@orca/shared';
 
 import { ApiOkEnvelope } from './common/openapi/api-envelope.decorator';
 

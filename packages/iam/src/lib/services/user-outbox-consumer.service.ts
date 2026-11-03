@@ -4,8 +4,12 @@ import {
   type OnApplicationBootstrap,
   type OnApplicationShutdown,
 } from '@nestjs/common';
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
+import {
+  USER_PROFILE_UPDATED_EVENT_VERSION,
+  type UserProfileUpdatedEventV1,
+} from '../domain/staff-account-events';
 import { StaffInvitationQueuePort } from '../ports/staff-invitation-queue.port';
 import { AuditLogPort } from '../ports/audit-log.port';
 
@@ -17,12 +21,29 @@ export interface OutboxProcessingSummary {
 
 interface ClaimedOutboxEvent {
   readonly id: string;
-  readonly tenantId: string;
+  readonly tenantId: string | null;
   readonly aggregateType: string;
   readonly aggregateId: string;
   readonly type: string;
   readonly payload: unknown;
   readonly attempts: number;
+}
+
+class InvalidUserOutboxEventError extends Error {}
+
+function isProfileSnapshot(value: unknown): value is {
+  readonly fullName: string;
+  readonly phone: string | null;
+  readonly avatarUrl: string | null;
+} {
+  if (typeof value !== 'object' || value === null) return false;
+  const snapshot = value as Record<string, unknown>;
+  return (
+    typeof snapshot['fullName'] === 'string' &&
+    (typeof snapshot['phone'] === 'string' || snapshot['phone'] === null) &&
+    (typeof snapshot['avatarUrl'] === 'string' ||
+      snapshot['avatarUrl'] === null)
+  );
 }
 
 @Injectable()
@@ -82,25 +103,25 @@ export class UserOutboxConsumerService
   private async claimPendingEvents(
     limit: number,
   ): Promise<ClaimedOutboxEvent[]> {
-    return this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT set_config('app.is_worker', 'true', true)`;
-
-      const claimed = await tx.$queryRaw<
-        Array<{
-          id: string;
-          tenant_id: string;
-          aggregate_type: string;
-          aggregate_id: string;
-          type: string;
-          payload: unknown;
-          attempts: number;
-        }>
-      >`
+    return this.prisma.withSystemJobContext(
+      'iam_outbox_audit',
+      'outbox.update',
+      async (tx) => {
+        const claimed = await tx.$queryRaw<
+          Array<{
+            id: string;
+            tenant_id: string | null;
+            aggregate_type: string;
+            aggregate_id: string;
+            type: string;
+            payload: unknown;
+            attempts: number;
+          }>
+        >`
         WITH pending_candidates AS (
           SELECT id
           FROM outbox_events
-          WHERE aggregate_type = 'user'
-            AND type IN ('user.staff_invited', 'user.account_locked', 'user.account_unlocked')
+          WHERE ((aggregate_type = 'user' AND type IN ('user.staff_invited', 'user.account_locked', 'user.account_unlocked', 'user.profile_updated')) OR (aggregate_type = 'platform_user' AND type IN ('platform_user.warehouses_assigned', 'platform_user.profile_updated') AND owner_scope = 'PLATFORM' AND tenant_id IS NULL) OR (aggregate_type = 'tariff' AND type = 'tariff.audit' AND owner_scope = 'PLATFORM' AND tenant_id IS NULL))
             AND status = 'PENDING'
             AND available_at <= NOW()
           ORDER BY created_at ASC
@@ -115,16 +136,17 @@ export class UserOutboxConsumerService
         RETURNING o.id, o.tenant_id, o.aggregate_type, o.aggregate_id, o.type, o.payload, o.attempts
       `;
 
-      return claimed.map((row) => ({
-        id: row.id,
-        tenantId: row.tenant_id,
-        aggregateType: row.aggregate_type,
-        aggregateId: row.aggregate_id,
-        type: row.type,
-        payload: row.payload,
-        attempts: row.attempts,
-      }));
-    });
+        return claimed.map((row) => ({
+          id: row.id,
+          tenantId: row.tenant_id,
+          aggregateType: row.aggregate_type,
+          aggregateId: row.aggregate_id,
+          type: row.type,
+          payload: row.payload,
+          attempts: row.attempts,
+        }));
+      },
+    );
   }
 
   async processPendingEvents(limit = 20): Promise<OutboxProcessingSummary> {
@@ -137,7 +159,109 @@ export class UserOutboxConsumerService
       try {
         const payload = (event.payload ?? {}) as Record<string, unknown>;
 
-        if (event.type === 'user.staff_invited') {
+        if (event.type === 'tariff.audit') {
+          if (
+            event.tenantId !== null ||
+            event.aggregateType !== 'tariff' ||
+            payload['version'] !== 1 ||
+            typeof payload['actorId'] !== 'string' ||
+            payload['tariffId'] !== event.aggregateId ||
+            typeof payload['revision'] !== 'number' ||
+            !Number.isSafeInteger(payload['revision']) ||
+            payload['revision'] < 1 ||
+            typeof payload['action'] !== 'string' ||
+            ![
+              'purchase.created',
+              'purchase.updated',
+              'purchase.published',
+              'purchase.closed',
+              'sell.created',
+              'sell.updated',
+              'sell.published',
+              'sell.closed',
+            ].includes(payload['action'])
+          )
+            throw new InvalidUserOutboxEventError('Invalid tariff audit event');
+          const before = payload['before'];
+          const after = payload['after'];
+          if (
+            !before ||
+            typeof before !== 'object' ||
+            Array.isArray(before) ||
+            !after ||
+            typeof after !== 'object' ||
+            Array.isArray(after)
+          )
+            throw new InvalidUserOutboxEventError(
+              'Invalid tariff audit snapshots',
+            );
+          await this.auditLog.record({
+            tenantId: null,
+            ownerScope: 'PLATFORM',
+            userId: payload['actorId'],
+            entityType: 'tariff',
+            entityId: event.aggregateId,
+            action: 'TARIFF_CHANGED',
+            before: before as Record<string, unknown>,
+            after: after as Record<string, unknown>,
+            outboxEventId: event.id,
+          });
+        } else if (event.type === 'platform_user.warehouses_assigned') {
+          const before = payload['before'] as
+            | Record<string, unknown>
+            | undefined;
+          const after = payload['after'] as Record<string, unknown> | undefined;
+          const ids = (value: unknown): value is string[] =>
+            Array.isArray(value) &&
+            value.length <= 100 &&
+            value.every(
+              (id) =>
+                typeof id === 'string' &&
+                /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+                  id,
+                ),
+            );
+          if (
+            event.tenantId !== null ||
+            event.aggregateType !== 'platform_user' ||
+            payload['version'] !== 1 ||
+            typeof payload['actorUserId'] !== 'string' ||
+            payload['targetUserId'] !== event.aggregateId ||
+            !ids(before?.['warehouseIds']) ||
+            !ids(after?.['warehouseIds']) ||
+            typeof payload['updatedAt'] !== 'string' ||
+            !Number.isFinite(Date.parse(payload['updatedAt']))
+          )
+            throw new InvalidUserOutboxEventError(
+              'Invalid platform warehouse assignment event',
+            );
+          await this.auditLog.record({
+            tenantId: null,
+            ownerScope: 'PLATFORM',
+            userId: payload['actorUserId'],
+            entityType: 'platform_user',
+            entityId: event.aggregateId,
+            action: 'IAM_STAFF_WAREHOUSES_ASSIGNED',
+            before: { warehouseIds: before['warehouseIds'] },
+            after: {
+              warehouseIds: after['warehouseIds'],
+              updatedAt: payload['updatedAt'],
+            },
+            outboxEventId: event.id,
+          });
+        } else if (
+          event.tenantId === null &&
+          event.type !== 'platform_user.profile_updated'
+        ) {
+          throw new InvalidUserOutboxEventError(
+            'Tenant event requires a seller owner',
+          );
+        } else if (event.type === 'user.staff_invited') {
+          if (event.tenantId === null) {
+            throw new InvalidUserOutboxEventError(
+              'Tenant invitation requires a seller owner',
+            );
+          }
           // Enqueue email job — payload contains IDs only, no secrets (see convention §4.2)
           await this.invitationQueue.enqueue({
             version: 1,
@@ -149,6 +273,8 @@ export class UserOutboxConsumerService
           await this.auditLog.record({
             tenantId: event.tenantId,
             userId: payload['actorUserId'] as string,
+            entityType: 'user',
+            entityId: event.aggregateId,
             action: 'IAM_STAFF_INVITED',
             before: {},
             after: {
@@ -164,6 +290,8 @@ export class UserOutboxConsumerService
           await this.auditLog.record({
             tenantId: event.tenantId,
             userId: payload['actorUserId'] as string,
+            entityType: 'user',
+            entityId: event.aggregateId,
             action:
               event.type === 'user.account_locked'
                 ? 'IAM_STAFF_LOCKED'
@@ -175,26 +303,87 @@ export class UserOutboxConsumerService
             },
             outboxEventId: event.id,
           });
+        } else if (
+          event.type === 'user.profile_updated' ||
+          event.type === 'platform_user.profile_updated'
+        ) {
+          const profile = payload as unknown as UserProfileUpdatedEventV1;
+          if (
+            (event.type === 'platform_user.profile_updated' &&
+              (event.tenantId !== null ||
+                event.aggregateType !== 'platform_user' ||
+                profile.targetUserId !== event.aggregateId ||
+                profile.actorUserId !== profile.targetUserId)) ||
+            profile.version !== USER_PROFILE_UPDATED_EVENT_VERSION ||
+            typeof profile.actorUserId !== 'string' ||
+            typeof profile.targetUserId !== 'string' ||
+            !isProfileSnapshot(profile.before) ||
+            !isProfileSnapshot(profile.after) ||
+            typeof profile.updatedAt !== 'string' ||
+            !Number.isFinite(Date.parse(profile.updatedAt))
+          ) {
+            throw new InvalidUserOutboxEventError(
+              'Invalid user.profile_updated event payload',
+            );
+          }
+          await this.auditLog.record({
+            tenantId: event.tenantId,
+            userId: profile.actorUserId,
+            ...(event.type === 'platform_user.profile_updated'
+              ? { ownerScope: 'PLATFORM' as const }
+              : {}),
+            entityType:
+              event.type === 'platform_user.profile_updated'
+                ? 'platform_user'
+                : 'user',
+            entityId: profile.targetUserId,
+            action: 'IAM_STAFF_PROFILE_UPDATED',
+            before: {
+              targetUserId: profile.targetUserId,
+              ...profile.before,
+            },
+            after: {
+              targetUserId: profile.targetUserId,
+              ...profile.after,
+              updatedAt: profile.updatedAt,
+            },
+            outboxEventId: event.id,
+          });
         }
 
         // Mark event as PUBLISHED under worker RLS context
-        await this.prisma.$transaction(async (tx) => {
-          await tx.$queryRaw`SELECT set_config('app.is_worker', 'true', true)`;
-          await tx.outboxEvent.update({
-            where: { id: event.id },
-            data: {
-              status: 'PUBLISHED',
-              publishedAt: new Date(),
-              lastError: null,
-            },
-          });
-        });
+        await this.prisma.withSystemJobContext(
+          'iam_outbox_audit',
+          'outbox.update',
+          async (tx) => {
+            await tx.outboxEvent.update({
+              where: { id: event.id },
+              data: {
+                status: 'PUBLISHED',
+                publishedAt: new Date(),
+                lastError: null,
+              },
+            });
+          },
+          {
+            ...(event.tenantId ? { tenantId: event.tenantId } : {}),
+            jobId: event.id,
+          },
+        );
         succeeded++;
       } catch (err) {
         failed++;
         const nextAttempts = event.attempts + 1;
-        const isExhausted = nextAttempts >= 5;
-        const backoffMs = Math.min(1000 * Math.pow(2, nextAttempts), 60000);
+        const isNonRetryable = err instanceof InvalidUserOutboxEventError;
+        const isExhausted = isNonRetryable || nextAttempts >= 5;
+        const exponentialBackoffMs = Math.min(
+          1000 * Math.pow(2, nextAttempts),
+          60000,
+        );
+        const jitterMs = Math.floor(
+          Math.random() * Math.min(exponentialBackoffMs / 4, 1000),
+        );
+        const backoffMs = exponentialBackoffMs + jitterMs;
         const nextAvailableAt = new Date(Date.now() + backoffMs);
 
         this.logger.error({
@@ -203,23 +392,31 @@ export class UserOutboxConsumerService
           tenantId: event.tenantId,
           attempts: nextAttempts,
           isExhausted,
+          retryable: !isNonRetryable,
           error: err instanceof Error ? err.message : String(err),
         });
 
         const errorMsg = err instanceof Error ? err.message : String(err);
 
-        await this.prisma.$transaction(async (tx) => {
-          await tx.$queryRaw`SELECT set_config('app.is_worker', 'true', true)`;
-          await tx.outboxEvent.update({
-            where: { id: event.id },
-            data: {
-              attempts: nextAttempts,
-              status: isExhausted ? 'FAILED' : 'PENDING',
-              lastError: errorMsg,
-              availableAt: nextAvailableAt,
-            },
-          });
-        });
+        await this.prisma.withSystemJobContext(
+          'iam_outbox_audit',
+          'outbox.update',
+          async (tx) => {
+            await tx.outboxEvent.update({
+              where: { id: event.id },
+              data: {
+                attempts: nextAttempts,
+                status: isExhausted ? 'FAILED' : 'PENDING',
+                lastError: errorMsg,
+                availableAt: nextAvailableAt,
+              },
+            });
+          },
+          {
+            ...(event.tenantId ? { tenantId: event.tenantId } : {}),
+            jobId: event.id,
+          },
+        );
       }
     }
 

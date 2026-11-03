@@ -1,6 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform } from 'class-transformer';
+import { Type, Transform } from 'class-transformer';
 import {
+  ValidateIf,
+  IsDate,
+  IsIn,
   IsEmail,
   IsEnum,
   IsInt,
@@ -16,13 +19,40 @@ import {
   MinLength,
 } from 'class-validator';
 
-import { CursorPaginationQueryDto, i18nMessage } from '@smartchain/shared';
+import { CursorPaginationQueryDto, i18nMessage } from '@orca/shared';
 import {
   WAREHOUSE_STATUSES,
   type WarehouseStatus,
 } from '../domain/warehouse.types';
 
 export class CreateWarehouseDto {
+  @ApiProperty({ enum: ['NORTH', 'CENTRAL', 'SOUTH'] })
+  @IsIn(['NORTH', 'CENTRAL', 'SOUTH'])
+  region!: 'NORTH' | 'CENTRAL' | 'SOUTH';
+
+  @ApiPropertyOptional({ enum: ['Asia/Ho_Chi_Minh'] })
+  @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
+  @IsIn(['Asia/Ho_Chi_Minh'])
+  timeZone?: string;
+  @ApiPropertyOptional({ minimum: 0, maximum: 1439 })
+  @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
+  @IsInt()
+  @Min(0)
+  @Max(1439)
+  cutoffMinute?: number;
+  @ApiPropertyOptional({ minimum: 0, maximum: 1439 })
+  @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
+  @IsInt()
+  @Min(0)
+  @Max(1439)
+  operatingStartMinute?: number;
+  @ApiPropertyOptional({ minimum: 1, maximum: 1440 })
+  @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
+  @IsInt()
+  @Min(1)
+  @Max(1440)
+  operatingEndMinute?: number;
+
   @ApiProperty({ maxLength: 50, pattern: '^[A-Z0-9_-]+$' })
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim().toUpperCase() : value,
@@ -35,7 +65,11 @@ export class CreateWarehouseDto {
   /** SRS Report 3 p.71: 3–150 ký tự */
   @ApiProperty({ minLength: 3, maxLength: 150 })
   @Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string' ? value.trim() : value,
+    typeof value === 'string' && value.trim() === ''
+      ? null
+      : typeof value === 'string'
+        ? value.trim()
+        : value,
   )
   @IsString({ message: i18nMessage('validation.string') })
   @Length(3, 150, {
@@ -46,7 +80,11 @@ export class CreateWarehouseDto {
   /** SRS Report 3 p.71: 5–255 ký tự */
   @ApiProperty({ minLength: 5, maxLength: 255 })
   @Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string' ? value.trim() : value,
+    typeof value === 'string' && value.trim() === ''
+      ? null
+      : typeof value === 'string'
+        ? value.trim()
+        : value,
   )
   @IsString({ message: i18nMessage('validation.string') })
   @Length(5, 255, {
@@ -59,10 +97,11 @@ export class CreateWarehouseDto {
   @MaxLength(20, { message: i18nMessage('validation.maxLength', { max: 20 }) })
   provinceCode!: string;
 
-  @ApiProperty({ maxLength: 20 })
+  @ApiPropertyOptional({ maxLength: 20 })
+  @IsOptional()
   @IsString({ message: i18nMessage('validation.string') })
   @MaxLength(20, { message: i18nMessage('validation.maxLength', { max: 20 }) })
-  districtCode!: string;
+  districtCode?: string | null;
 
   @ApiProperty({ maxLength: 20 })
   @IsString({ message: i18nMessage('validation.string') })
@@ -99,39 +138,83 @@ export class CreateWarehouseDto {
   @ApiPropertyOptional({ maxLength: 200 })
   @IsOptional()
   @Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string' ? value.trim() : value,
+    typeof value === 'string' && value.trim() === ''
+      ? null
+      : typeof value === 'string'
+        ? value.trim()
+        : value,
   )
   @IsString({ message: i18nMessage('validation.string') })
   @MaxLength(200, {
     message: i18nMessage('validation.maxLength', { max: 200 }),
   })
-  contactName?: string;
+  contactName?: string | null;
 
   @ApiPropertyOptional({ maxLength: 20 })
   @IsOptional()
   @Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string' ? value.trim() : value,
+    typeof value === 'string' && value.trim() === ''
+      ? null
+      : typeof value === 'string'
+        ? value.trim()
+        : value,
   )
   @IsString({ message: i18nMessage('validation.string') })
   @MaxLength(20, { message: i18nMessage('validation.maxLength', { max: 20 }) })
-  contactPhone?: string;
+  contactPhone?: string | null;
 
   @ApiPropertyOptional({ format: 'email' })
   @IsOptional()
   @Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string' ? value.trim().toLowerCase() : value,
+    typeof value === 'string' && value.trim() === ''
+      ? null
+      : typeof value === 'string'
+        ? value.trim().toLowerCase()
+        : value,
   )
   @IsString({ message: i18nMessage('validation.string') })
   @IsEmail({}, { message: i18nMessage('validation.email') })
-  contactEmail?: string;
+  contactEmail?: string | null;
 }
 
 export class UpdateWarehouseDto {
+  @ApiProperty({ minimum: 1 })
+  @IsInt()
+  @Min(1)
+  expectedVersion!: number;
+
+  @ApiPropertyOptional({ enum: ['Asia/Ho_Chi_Minh'] })
+  @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
+  @IsIn(['Asia/Ho_Chi_Minh'])
+  timeZone?: string;
+  @ApiPropertyOptional({ minimum: 0, maximum: 1439 })
+  @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
+  @IsInt()
+  @Min(0)
+  @Max(1439)
+  cutoffMinute?: number;
+  @ApiPropertyOptional({ minimum: 0, maximum: 1439 })
+  @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
+  @IsInt()
+  @Min(0)
+  @Max(1439)
+  operatingStartMinute?: number;
+  @ApiPropertyOptional({ minimum: 1, maximum: 1440 })
+  @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
+  @IsInt()
+  @Min(1)
+  @Max(1440)
+  operatingEndMinute?: number;
+
   /** SRS Report 3 p.71: 3–150 ký tự */
   @ApiPropertyOptional({ minLength: 3, maxLength: 150 })
   @IsOptional()
   @Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string' ? value.trim() : value,
+    typeof value === 'string' && value.trim() === ''
+      ? null
+      : typeof value === 'string'
+        ? value.trim()
+        : value,
   )
   @IsString({ message: i18nMessage('validation.string') })
   @Length(3, 150, {
@@ -143,7 +226,11 @@ export class UpdateWarehouseDto {
   @ApiPropertyOptional({ minLength: 5, maxLength: 255 })
   @IsOptional()
   @Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string' ? value.trim() : value,
+    typeof value === 'string' && value.trim() === ''
+      ? null
+      : typeof value === 'string'
+        ? value.trim()
+        : value,
   )
   @IsString({ message: i18nMessage('validation.string') })
   @Length(5, 255, {
@@ -161,7 +248,7 @@ export class UpdateWarehouseDto {
   @IsOptional()
   @IsString({ message: i18nMessage('validation.string') })
   @MaxLength(20, { message: i18nMessage('validation.maxLength', { max: 20 }) })
-  districtCode?: string;
+  districtCode?: string | null;
 
   @ApiPropertyOptional({ maxLength: 20 })
   @IsOptional()
@@ -199,7 +286,11 @@ export class UpdateWarehouseDto {
   @ApiPropertyOptional({ maxLength: 200 })
   @IsOptional()
   @Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string' ? value.trim() : value,
+    typeof value === 'string' && value.trim() === ''
+      ? null
+      : typeof value === 'string'
+        ? value.trim()
+        : value,
   )
   @IsString({ message: i18nMessage('validation.string') })
   @MaxLength(200, {
@@ -210,7 +301,11 @@ export class UpdateWarehouseDto {
   @ApiPropertyOptional({ maxLength: 20 })
   @IsOptional()
   @Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string' ? value.trim() : value,
+    typeof value === 'string' && value.trim() === ''
+      ? null
+      : typeof value === 'string'
+        ? value.trim()
+        : value,
   )
   @IsString({ message: i18nMessage('validation.string') })
   @MaxLength(20, { message: i18nMessage('validation.maxLength', { max: 20 }) })
@@ -219,7 +314,11 @@ export class UpdateWarehouseDto {
   @ApiPropertyOptional({ format: 'email' })
   @IsOptional()
   @Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string' ? value.trim().toLowerCase() : value,
+    typeof value === 'string' && value.trim() === ''
+      ? null
+      : typeof value === 'string'
+        ? value.trim().toLowerCase()
+        : value,
   )
   @IsString({ message: i18nMessage('validation.string') })
   @IsEmail({}, { message: i18nMessage('validation.email') })
@@ -227,6 +326,17 @@ export class UpdateWarehouseDto {
 }
 
 export class SetWarehouseStatusDto {
+  @ApiProperty({ minimum: 1 })
+  @IsInt()
+  @Min(1)
+  expectedVersion!: number;
+  @ApiProperty({ minLength: 3, maxLength: 500 })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @IsString()
+  @Length(3, 500)
+  reason!: string;
   @ApiProperty({ enum: WAREHOUSE_STATUSES })
   @IsEnum(WAREHOUSE_STATUSES, { message: i18nMessage('validation.enum') })
   status!: WarehouseStatus;
@@ -236,7 +346,11 @@ export class WarehouseListQueryDto extends CursorPaginationQueryDto {
   @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()
   @Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string' ? value.trim() : value,
+    typeof value === 'string' && value.trim() === ''
+      ? null
+      : typeof value === 'string'
+        ? value.trim()
+        : value,
   )
   @IsUUID('4', { message: i18nMessage('validation.uuid') })
   declare cursor?: string;
@@ -249,7 +363,11 @@ export class WarehouseListQueryDto extends CursorPaginationQueryDto {
   @ApiPropertyOptional({ maxLength: 100 })
   @IsOptional()
   @Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string' ? value.trim() : value,
+    typeof value === 'string' && value.trim() === ''
+      ? null
+      : typeof value === 'string'
+        ? value.trim()
+        : value,
   )
   @IsString({ message: i18nMessage('validation.string') })
   @MaxLength(100, {
@@ -260,3 +378,28 @@ export class WarehouseListQueryDto extends CursorPaginationQueryDto {
 
 /** Re-export for convenience in MinLength usage */
 export { MinLength };
+
+export class ScheduleWarehouseDowntimeDto {
+  @ApiProperty({ format: 'date-time' })
+  @Type(() => Date)
+  @IsDate()
+  startAt!: Date;
+  @ApiProperty({ format: 'date-time' })
+  @Type(() => Date)
+  @IsDate()
+  endAt!: Date;
+  @ApiProperty({ minLength: 3, maxLength: 500 })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @IsString()
+  @Length(3, 500)
+  reason!: string;
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID('4')
+  operationKey!: string;
+  @ApiProperty({ minimum: 1 })
+  @IsInt()
+  @Min(1)
+  expectedVersion!: number;
+}

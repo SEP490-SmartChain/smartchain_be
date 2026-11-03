@@ -78,8 +78,8 @@ jobs:
             type=sha,format=long
             type=raw,value=latest,enable={{is_default_branch}}
           labels: |
-            org.opencontainers.image.title=smartchain-${{ matrix.app }}
-            org.opencontainers.image.vendor=SmartChain
+            org.opencontainers.image.title=orca-${{ matrix.app }}
+            org.opencontainers.image.vendor=orca
 
       - name: Select build or reuse
         id: mode

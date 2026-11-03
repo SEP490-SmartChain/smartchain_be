@@ -25,10 +25,27 @@ export const CARRIER_DEFAULT_ENDPOINTS: Readonly<
   },
   VIETTEL_POST: {
     [DeploymentEnvironment.PRODUCTION]: 'https://partner.viettelpost.vn',
-    [DeploymentEnvironment.SANDBOX]: 'https://partner.viettelpost.vn',
+    [DeploymentEnvironment.SANDBOX]: 'https://partnerdev.viettelpost.vn',
   },
   JT_EXPRESS: {
     [DeploymentEnvironment.PRODUCTION]: 'https://jtexpress.vn',
     [DeploymentEnvironment.SANDBOX]: 'https://dev-jtexpress.vn',
   },
 });
+
+/**
+ * Carrier environment of this deployment (CARRIER_ENVIRONMENT). Dev/staging run SANDBOX,
+ * the live server sets PRODUCTION in its own .env; no code change switches environments.
+ * Admins never choose it per account, so a sandbox server cannot store production keys.
+ */
+export function configuredCarrierEnvironment(
+  value: string | undefined,
+): DeploymentEnvironment {
+  const environment = value?.trim() || DeploymentEnvironment.SANDBOX;
+  if (
+    environment !== DeploymentEnvironment.SANDBOX &&
+    environment !== DeploymentEnvironment.PRODUCTION
+  )
+    throw new Error('CARRIER_ENVIRONMENT must be SANDBOX or PRODUCTION');
+  return environment;
+}

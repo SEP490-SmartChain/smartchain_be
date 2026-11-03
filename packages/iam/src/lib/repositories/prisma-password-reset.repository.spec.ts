@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import type { PrismaService } from '@smartchain/db';
+import type { PrismaService } from '@orca/db';
 
 import { PasswordHasher } from '../adapters/password-hasher';
 import { PasswordResetCrypto } from '../adapters/password-reset-crypto';
@@ -241,7 +241,7 @@ describe('PrismaPasswordResetRepository', () => {
 
     beforeEach(async () => {
       currentPasswordHash = await hasher.hash('OldPassw0rd!');
-    });
+    }, 15000);
 
     it('returns invalid when no token matches the pre-auth lookup', async () => {
       tx.userToken.findFirst.mockResolvedValue(null);

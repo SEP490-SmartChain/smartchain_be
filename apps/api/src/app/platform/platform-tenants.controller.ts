@@ -14,6 +14,7 @@ import type { Request } from 'express';
 
 import {
   CurrentUser,
+  RequireAction,
   RequireRoles,
   TenantDetailResponseDto,
   TenantIdOrSlugParamDto,
@@ -22,8 +23,8 @@ import {
   TenantSummaryResponseDto,
   UpdateTenantStatusDto,
   type AuthPrincipal,
-} from '@smartchain/iam';
-import type { CursorPaginatedData } from '@smartchain/shared';
+} from '@orca/iam';
+import type { CursorPaginatedData } from '@orca/shared';
 
 import {
   getRequestId,
@@ -37,10 +38,10 @@ import {
 
 @ApiTags('Platform - Tenants')
 @ApiBearerAuth()
-@RequireRoles('SUPER_ADMIN')
+@RequireRoles('ORCA_ADMIN')
 @ApiErrorEnvelope(400, 'Validation failed')
 @ApiErrorEnvelope(401, 'Authentication required')
-@ApiErrorEnvelope(403, 'Requires SUPER_ADMIN role')
+@ApiErrorEnvelope(403, 'Requires ORCA_ADMIN role')
 @Controller('v1/platform/tenants')
 export class PlatformTenantsController {
   constructor(private readonly tenantService: TenantManagementService) {}
@@ -78,6 +79,7 @@ export class PlatformTenantsController {
 
   @Patch(':id/status')
   @HttpCode(200)
+  @RequireAction('seller.suspend', 'seller.reactivate')
   @ApiOperation({
     summary: 'Update workspace status (ACTIVE or SUSPENDED)',
   })

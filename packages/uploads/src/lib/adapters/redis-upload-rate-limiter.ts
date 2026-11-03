@@ -1,0 +1,106 @@
+import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import Redis from 'ioredis';
+
+import { parseRedisConnection } from '@orca/shared';
+
+import { uploadRateLimiterUnavailable } from '../domain/upload.errors';
+import {
+  UploadRateLimiter,
+  type UploadRateLimitDecision,
+} from '../ports/upload-rate-limiter.port';
+
+const CONSUME_RATE_LIMIT_LUA = `
+local count = redis.call('INCR', KEYS[1])
+if count == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+local ttl = redis.call('TTL', KEYS[1])
+if ttl < 1 then
+  redis.call('EXPIRE', KEYS[1], ARGV[1])
+  ttl = tonumber(ARGV[1])
+end
+if count > tonumber(ARGV[2]) then return {0, ttl} end
+return {1, ttl}
+`;
+
+export const DEFAULT_PRESIGN_RATE_LIMIT_MAX = 10;
+export const DEFAULT_PRESIGN_RATE_LIMIT_WINDOW_SECONDS = 60;
+
+@Injectable()
+export class RedisUploadRateLimiter
+  extends UploadRateLimiter
+  implements OnModuleDestroy
+{
+  private readonly logger = new Logger(RedisUploadRateLimiter.name);
+  private readonly redis: Redis;
+  private readonly isInternalClient: boolean;
+  private readonly maxRequests: number;
+  private readonly windowSeconds: number;
+
+  constructor(config: ConfigService, @Optional() redisClient?: Redis) {
+    super();
+    this.maxRequests = config.get<number>(
+      'S3_PRESIGN_RATE_LIMIT_MAX',
+      DEFAULT_PRESIGN_RATE_LIMIT_MAX,
+    );
+    this.windowSeconds = config.get<number>(
+      'S3_PRESIGN_RATE_LIMIT_WINDOW_SECONDS',
+      DEFAULT_PRESIGN_RATE_LIMIT_WINDOW_SECONDS,
+    );
+
+    if (redisClient) {
+      this.redis = redisClient;
+      this.isInternalClient = false;
+      return;
+    }
+
+    const redisUrl = config.get<string>('REDIS_URL', 'redis://127.0.0.1:6379');
+    this.redis = new Redis({
+      ...parseRedisConnection(redisUrl),
+      maxRetriesPerRequest: 3,
+      connectTimeout: 5000,
+      enableAutoPipelining: true,
+    });
+    this.isInternalClient = true;
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    if (!this.isInternalClient) return;
+
+    try {
+      await this.redis.quit();
+    } catch {
+      this.redis.disconnect();
+    }
+  }
+
+  override async consume(
+    tenantId: string,
+    actorUserId: string,
+  ): Promise<UploadRateLimitDecision> {
+    const key = `upload:presign:${tenantId}:${actorUserId}`;
+
+    try {
+      const result = await this.redis.eval(
+        CONSUME_RATE_LIMIT_LUA,
+        1,
+        key,
+        this.windowSeconds,
+        this.maxRequests,
+      );
+      if (!Array.isArray(result) || result.length < 2) {
+        throw new Error('Redis returned an invalid presign rate-limit result.');
+      }
+
+      const isAllowed = Number(result[0]) === 1;
+      const retryAfterSeconds = Number(result[1]);
+      if (!Number.isFinite(retryAfterSeconds) || retryAfterSeconds < 1) {
+        throw new Error('Redis returned an invalid presign rate-limit TTL.');
+      }
+
+      return { isAllowed, retryAfterSeconds };
+    } catch (error) {
+      this.logger.error('Redis presign rate limiter failed', error);
+      throw uploadRateLimiterUnavailable(error);
+    }
+  }
+}

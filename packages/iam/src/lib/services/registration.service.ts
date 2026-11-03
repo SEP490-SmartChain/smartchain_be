@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import { PasswordHasher } from '../adapters/password-hasher';
 import {
@@ -29,8 +30,8 @@ export class RegistrationService {
    * Registers a new business workspace and its initial tenant administrator account (Self-Service SaaS).
    *
    * Enforces pre-registration email verification via OTP.
-   * Creates Tenant, User, TenantSettings (phone, taxId), and assigns the TENANT_ADMIN role.
-   * Supports cross-tenant email (the same email can register under multiple distinct tenants).
+   * Creates Tenant, initial User (including phone), TenantSettings (company phone, taxId), and assigns the SELLER_OWNER role.
+   * Enforces one active email per workspace registration.
    */
   async registerBusiness(
     dto: RegisterBusinessDto,
@@ -95,6 +96,7 @@ export class RegistrationService {
       // 4.1. Create Tenant
       const tenant = await tx.tenant.create({
         data: {
+          id: randomUUID(),
           name: companyName,
           slug,
           status: 'ACTIVE',
@@ -104,10 +106,11 @@ export class RegistrationService {
       // Set PostgreSQL RLS context for subsequent table inserts
       await tx.$executeRaw`SELECT set_config('app.current_tenant', ${tenant.id}, true)`;
 
-      // 4.2. Save phone and taxId to TenantSetting
+      // 4.2. Save company contact phone and taxId to TenantSetting
       await tx.tenantSetting.createMany({
         data: [
           {
+            id: randomUUID(),
             tenantId: tenant.id,
             key: 'COMPANY_PHONE',
             value: phone,
@@ -115,6 +118,7 @@ export class RegistrationService {
           ...(sanitizedTaxId
             ? [
                 {
+                  id: randomUUID(),
                   tenantId: tenant.id,
                   key: 'COMPANY_TAX_ID',
                   value: sanitizedTaxId,
@@ -124,21 +128,21 @@ export class RegistrationService {
         ],
       });
 
-      // 4.3. Ensure TENANT_ADMIN role exists (fallback if seed hasn't run)
+      // 4.3. Ensure SELLER_OWNER role exists (fallback if seed hasn't run)
       let role = await tx.role.findUnique({
-        where: { code: 'TENANT_ADMIN' },
+        where: { code: 'SELLER_OWNER' },
       });
 
       if (!role) {
         this.logger.warn(
-          'Role TENANT_ADMIN not found, creating it as fallback',
+          'Role SELLER_OWNER not found, creating it as fallback',
         );
         role = await tx.role.create({
           data: {
-            code: 'TENANT_ADMIN',
-            name: 'Tenant Admin',
-            description:
-              'The business owner or operations manager of a specific tenant',
+            id: randomUUID(),
+            code: 'SELLER_OWNER',
+            name: 'Seller Owner',
+            description: 'The owner of a seller tenant workspace',
           },
         });
       }
@@ -146,16 +150,18 @@ export class RegistrationService {
       // 4.4. Create User
       const user = await tx.user.create({
         data: {
+          id: randomUUID(),
           tenantId: tenant.id,
           email,
           passwordHash,
           fullName,
+          phone,
           emailVerifiedAt: new Date(),
           status: 'ACTIVE',
         },
       });
 
-      // 4.5. Assign TENANT_ADMIN role
+      // 4.5. Assign SELLER_OWNER role
       await tx.userRole.create({
         data: {
           userId: user.id,

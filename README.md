@@ -1,9 +1,11 @@
-# SmartChain Backend
+# ORCA Backend
 
-SmartChain là nền tảng SaaS đa tenant điều phối kho vận, tự động chọn kho và hãng vận chuyển,
+ORCA là nền tảng SaaS đa tenant điều phối kho vận, tự động chọn kho và hãng vận chuyển,
 theo dõi giao nhận, đối soát cước và tích hợp ERP/WMS/3PL. Backend được tổ chức dưới dạng Nx
 monorepo theo kiến trúc Modular Monolith: một codebase, các package nghiệp vụ có ranh giới phụ
-thuộc được kiểm tra tự động, và hai tiến trình production độc lập là `api` và `worker`.
+thuộc được kiểm tra tự động, với hai tiến trình NestJS production là `api` và `worker`.
+Baseline ORCA còn có n8n làm integration edge, cấu hình bằng stack riêng; không tính n8n vào
+danh sách Nx projects hoặc đưa orchestration giao dịch lõi sang workflow.
 
 > [!IMPORTANT]
 > [`docs/CODE-CONVENTIONS.md`](docs/CODE-CONVENTIONS.md) là nguồn sự thật đầy đủ về quy ước code.
@@ -20,14 +22,14 @@ thuộc được kiểm tra tự động, và hai tiến trình production độ
 | Thuộc tính            | Mô tả                                                                |
 | --------------------- | -------------------------------------------------------------------- |
 | Kiến trúc             | Modular Monolith trên Nx, dependency graph phải là DAG               |
-| Quy mô workspace      | 18 Nx projects: 4 application projects và 14 libraries               |
-| Runtime production    | `api` và `worker`                                                    |
-| Runtime local/dev     | `api`, `worker`, `mock3pl`; có thể bật thêm `n8n` cho demo           |
+| Quy mô workspace      | 19 Nx projects: 4 application projects và 15 libraries               |
+| Runtime production    | NestJS: `api` và `worker`; integration edge: n8n qua stack riêng     |
+| Runtime local/dev     | `api`, `worker`, `mock3pl`; n8n cho connector/notification workflows |
 | Dữ liệu giao dịch     | PostgreSQL; thiết kế multi-tenant dùng Row-Level Security            |
 | Queue/cache           | Redis; BullMQ là hàng đợi tác vụ bất đồng bộ theo kiến trúc mục tiêu |
 | Log tích hợp          | MongoDB chỉ chứa audit trail và payload/log append-only              |
 | Object storage        | S3-compatible storage; local dùng MinIO                              |
-| Edge proxy            | Traefik; chỉ route production API                                    |
+| Edge proxy            | Traefik cho API và n8n; không publish DB hoặc Mock 3PL               |
 | Triển khai            | Docker Compose trên VPS, image GHCR dùng immutable digest            |
 | Supply-chain security | Cosign, SBOM, provenance và Trivy                                    |
 
@@ -37,6 +39,8 @@ thuộc được kiểm tra tự động, và hai tiến trình production độ
 flowchart LR
     Client[ERP / WMS / Admin / Partner] -->|HTTPS| Edge[Traefik]
     Edge --> API[API :3000]
+    Channels[Google Sheets / connected channels] --> N8N[n8n Edge Connector]
+    N8N -->|scoped public API| Edge
 
     API -->|transaction + outbox| Postgres[(PostgreSQL)]
     API -->|enqueue| Redis[(Redis / BullMQ)]
@@ -47,12 +51,14 @@ flowchart LR
     Worker --> S3[(S3-compatible storage)]
     API --> Mongo[(MongoDB logs)]
     Worker --> Mongo
+    Worker -. signed outbound events .-> N8N
 
     Worker -. local / dev .-> Mock3PL[Mock 3PL :3100]
 ```
 
-PostgreSQL, Redis, MongoDB, S3 và Traefik là infrastructure dependencies. Chúng không trở thành
-package nghiệp vụ và không làm thay đổi Package Diagram. API không gọi 3PL trong request path;
+PostgreSQL, Redis, MongoDB, S3, Traefik và n8n là các dịch vụ ngoài danh sách Nx applications.
+n8n thuộc integration edge, không trở thành package sở hữu giao dịch nghiệp vụ và không thay đổi
+Package Diagram. API không gọi 3PL trong request path;
 `worker` là tiến trình duy nhất thực hiện lời gọi carrier và không mở HTTP server.
 
 ## 2. Thành phần runtime
@@ -64,8 +70,25 @@ package nghiệp vụ và không làm thay đổi Package Diagram. API không g�
 | `mock3pl` | Giả lập carrier và fault injection                                      | dev        | 3100  |
 | `api-e2e` | Test harness cho API                                                    | test/CI    | Không |
 
-Production chỉ triển khai `api + worker`. `mock3pl` không phải production service và không được
-Traefik publish ra Internet.
+Danh sách trên là Nx projects; hai app NestJS production là `api + worker`. n8n có cấu hình
+production riêng tại
+[`infrastructure/docker/docker-compose.n8n.yml`](infrastructure/docker/docker-compose.n8n.yml)
+và hướng dẫn trong [VPS runbook](docs/SETUP-PRODUCTION-VPS.md#4-start-long-lived-production-data-n8n-and-traefik).
+`mock3pl` không phải production carrier service và không được Traefik publish ra Internet.
+
+### n8n trong baseline ORCA
+
+| Requirement | Công việc connector                                                                               |
+| ----------- | ------------------------------------------------------------------------------------------------- |
+| UC-69       | Map Google Sheets order feed, submit API idempotently và ghi lại order reference/status.          |
+| UC-70       | Publish authorized available stock ra connected channels từ outbound events, log acknowledgement. |
+| UC-146      | Gửi báo cáo stock/performance theo seller, kỳ báo cáo và configured channel.                      |
+
+Đây là baseline trong SRS, tách khỏi 11 UC optional AI. BR-46/NFR-15 yêu cầu scoped public APIs,
+signed events và retry độc lập; core intake → handover phải chạy được khi n8n ngừng. Yêu cầu này
+không có nghĩa hệ thống bỏ n8n. Mapping nguồn ở
+[`docs/ORCA-SRS-TRACEABILITY.md`](docs/ORCA-SRS-TRACEABILITY.md). Cấu hình Compose có sẵn chưa là
+bằng chứng workflow đã triển khai đầy đủ hoặc đang chạy trên môi trường thực tế.
 
 ## 3. Công nghệ sử dụng
 
@@ -85,7 +108,7 @@ Traefik publish ra Internet.
 ## 4. Cấu trúc repository
 
 ```text
-smartchain_be/
+orca_be/
 ├── apps/
 │   ├── api/                  # HTTP composition root
 │   ├── worker/               # Background composition root, không có HTTP server
@@ -103,6 +126,7 @@ smartchain_be/
 │   ├── tracking/             # Carrier webhook, normalized status, SLA
 │   ├── fanout/               # Domain event delivery tới subscriber bên ngoài
 │   ├── reconciliation/       # Carrier settlement và dispute
+│   ├── uploads/              # Presigned upload, storage policy và rate limit
 │   ├── platform/             # Dashboard, audit và integration log
 │   ├── db/                   # Persistence, transaction, outbox và RLS foundation
 │   └── shared/               # DTO, event, error, primitive và port dùng chung
@@ -123,13 +147,14 @@ smartchain_be/
 | Identity/master data   | `iam`, `catalog`                                       |
 | Order planning         | `inventory`, `rules`, `rating`, `orders`, `allocation` |
 | Fulfillment            | `dispatch`, `tracking`                                 |
-| Integration/operations | `fanout`, `reconciliation`, `platform`                 |
+| Integration/operations | `fanout`, `reconciliation`, `uploads`, `platform`      |
 
 ### Ranh giới kiến trúc
 
 - `apps/*` chỉ là composition root: bootstrap, transport, module wiring và runtime config.
 - Nghiệp vụ nằm trong `packages/*`; app không được import app khác.
-- Mỗi package chỉ public API qua `src/index.ts`; import chéo bằng `@smartchain/<scope>`.
+- Mỗi package chỉ public API qua `src/index.ts`; import chéo bằng `@orca/<scope>`.
+  Không dùng đường dẫn tương đối để né ranh giới package.
 - `shared` là đáy DAG; không phụ thuộc ngược vào feature package.
 - `db` sở hữu persistence primitive nhưng không chứa quyết định nghiệp vụ.
 - Module giao tiếp qua public service/port hoặc domain event, không deep-import vào `src/lib` của
@@ -144,23 +169,23 @@ lân cận. Không làm yếu TypeScript, ESLint, test hoặc CI để vượt q
 
 ### Tra cứu nhanh
 
-| Khu vực           | Quy tắc cốt lõi                                                                 |
-| ----------------- | ------------------------------------------------------------------------------- |
-| File/thư mục      | `kebab-case`                                                                    |
-| Class/type/enum   | `PascalCase`                                                                    |
-| Biến/hàm/property | `camelCase`                                                                     |
-| Hằng số bất biến  | `UPPER_SNAKE_CASE`                                                              |
-| Boolean           | Bắt đầu bằng `is`, `has`, `can`, `should` hoặc `contains`                       |
-| Đơn vị            | Ghi trong tên: `weightG`, `durationMs`, `amountMinor`, `expiresAt`              |
-| TypeScript        | Strict; production không dùng `any`, `@ts-ignore` hoặc floating Promise         |
-| NestJS            | Controller mỏng; service/use case sở hữu orchestration; dependency qua DI       |
-| API               | DTO ở boundary; controller trả payload thuần, không tự bọc response envelope    |
-| Error             | Typed error với code ổn định dạng `<DOMAIN>.<REASON>`                           |
-| Multi-tenancy     | Tenant lấy từ identity; query, cache key, job và event luôn mang tenant context |
-| Database          | Không `db push` ở production; migration theo expand/contract                    |
-| Queue/webhook     | At-least-once nên consumer/mutation phải idempotent                             |
-| Security          | Không commit secret; không log token, credential hoặc PII chưa mask             |
-| Test              | Bao phủ happy path, boundary, expected error và side effect quan trọng          |
+| Khu vực           | Quy tắc cốt lõi                                                                        |
+| ----------------- | -------------------------------------------------------------------------------------- |
+| File/thư mục      | `kebab-case`                                                                           |
+| Class/type/enum   | `PascalCase`                                                                           |
+| Biến/hàm/property | `camelCase`                                                                            |
+| Hằng số bất biến  | `UPPER_SNAKE_CASE`                                                                     |
+| Boolean           | Bắt đầu bằng `is`, `has`, `can`, `should` hoặc `contains`                              |
+| Đơn vị            | Ghi trong tên: `weightG`, `durationMs`, `amountMinor`, `expiresAt`                     |
+| TypeScript        | Strict; production không dùng `any`, `@ts-ignore` hoặc floating Promise                |
+| NestJS            | Controller mỏng; service/use case sở hữu orchestration; dependency qua DI              |
+| API               | DTO ở boundary; controller trả payload thuần, không tự bọc response envelope           |
+| Error             | Typed error với code ổn định dạng `<DOMAIN>.<REASON>`                                  |
+| Multi-tenancy     | Tenant lấy từ identity đã xác thực; query, cache key, job và event mang tenant context |
+| Database          | Không `db push` ở production; migration theo expand/contract                           |
+| Queue/webhook     | At-least-once nên consumer/mutation phải idempotent                                    |
+| Security          | Không commit secret; không log token, credential hoặc PII chưa mask                    |
+| Test              | Bao phủ happy path, boundary, expected error và side effect quan trọng                 |
 
 ### Hợp đồng phản hồi API
 
@@ -179,7 +204,8 @@ dụ đầy đủ tại [Code Conventions §7](docs/CODE-CONVENTIONS.md#7-api-co
 
 API dịch `error.message` theo thứ tự ưu tiên `?lang` → header `x-lang` → cookie `lang` →
 `Accept-Language`; mặc định là tiếng Việt. Hiện hỗ trợ `vi` và `en`. `error.code` không được dịch
-và vẫn là contract ổn định để client phân nhánh.
+và vẫn là contract ổn định để client phân nhánh. Client xử lý lỗi theo `error.code`;
+`error.message` chỉ phục vụ hiển thị theo ngôn ngữ request.
 
 ```bash
 curl -H "x-lang: en" http://localhost:3000/api/not-found
@@ -224,6 +250,7 @@ npm run db:generate
 nằm tại `packages/db/prisma/schema.prisma`, còn Prisma Client được sinh cục bộ theo hệ điều hành
 và không được commit vào Git. Nếu bỏ qua bước này, TypeScript có thể báo lỗi như
 `Parameter 'transaction' implicitly has an 'any' type` khi build package `db`.
+Sau mỗi thay đổi schema, chạy lại `npm run db:generate` để client khớp schema trước khi build.
 
 Nếu bản clone Windows được tạo trước khi repository có quy tắc LF, lưu hoặc commit thay đổi đang
 làm rồi chạy một lần:
@@ -279,16 +306,42 @@ Khởi tạo bảng và role ứng dụng trước lần chạy API đầu tiên
 
 ```bash
 npm exec prisma -- migrate deploy --schema packages/db/prisma/schema.prisma
-docker compose -f infrastructure/docker/docker-compose.yml cp scripts/sql/00-rls-bootstrap.sql postgres:/tmp/smartchain-rls-bootstrap.sql
-docker compose -f infrastructure/docker/docker-compose.yml exec -T postgres psql -v ON_ERROR_STOP=1 -U smartchain -d smartchain -f /tmp/smartchain-rls-bootstrap.sql
+docker compose -f infrastructure/docker/docker-compose.yml cp scripts/sql/00-rls-bootstrap.sql postgres:/tmp/orca-rls-bootstrap.sql
+docker compose -f infrastructure/docker/docker-compose.yml exec -T postgres psql -v ON_ERROR_STOP=1 -U orca -d orca -f /tmp/orca-rls-bootstrap.sql
 ```
 
 Migration dùng `DIRECT_DATABASE_URL` của database owner; API dùng `DATABASE_URL` của role
-`app_user` để RLS có hiệu lực. Docker chỉ tự tạo owner `smartchain`; role `app_user` và quyền RLS
+`app_user` để RLS có hiệu lực. Docker chỉ tự tạo owner `orca`; role `app_user` và quyền RLS
 được tạo bởi bước bootstrap ở trên. Thiếu bước này sẽ gây `P1000` dù PostgreSQL đã healthy.
 Script bootstrap dùng tài khoản/mật khẩu local mẫu, không dùng nguyên trạng cho production.
 Nếu `app_user` đã tồn tại, script giữ nguyên mật khẩu; cần đảm bảo `DATABASE_URL` khớp với role
 hiện có. Thay `.env` không tự đổi mật khẩu trong volume PostgreSQL đã khởi tạo.
+
+Role `orca_worker_app` do migration tạo ở dạng `NOLOGIN` và bootstrap không đặt lại mật khẩu.
+Tiến trình worker bắt buộc có `WORKER_DATABASE_URL`; với local dev, đặt mật khẩu khớp `.env.example`:
+
+```bash
+docker compose -f infrastructure/docker/docker-compose.yml exec -T postgres psql -v ON_ERROR_STOP=1 -U orca -d orca -c "ALTER ROLE orca_worker_app WITH LOGIN PASSWORD 'change_me_local_only';"
+```
+
+Khởi tạo 7 tài khoản test theo 7 role ORCA (idempotent, mật khẩu chung `Demo@123456`):
+
+```bash
+docker compose -f infrastructure/docker/docker-compose.yml cp scripts/sql/14-orca-role-accounts.sql postgres:/tmp/14-orca-role-accounts.sql
+docker compose -f infrastructure/docker/docker-compose.yml exec -T postgres psql -v ON_ERROR_STOP=1 -U orca -d orca -f /tmp/14-orca-role-accounts.sql
+```
+
+Bảng tài khoản mẫu phục vụ dev & test local:
+
+| Email                  | Password      | Scope    | Role                | Ghi chú                                                |
+| :--------------------- | :------------ | :------- | :------------------ | :----------------------------------------------------- |
+| `owner@orca.test`      | `Demo@123456` | TENANT   | `SELLER_OWNER`      | Chủ workspace `orca-demo`, toàn quyền seller           |
+| `staff@orca.test`      | `Demo@123456` | TENANT   | `SELLER_STAFF`      | Nhân viên workspace `orca-demo` (đọc tồn kho/đơn, ASN) |
+| `admin@orca.test`      | `Demo@123456` | PLATFORM | `ORCA_ADMIN`        | Quản trị viên nền tảng ORCA                            |
+| `ops@orca.test`        | `Demo@123456` | PLATFORM | `OPS_DISPATCHER`    | Điều phối vận hành (gán kho DEMO-RSV-HN)               |
+| `manager@orca.test`    | `Demo@123456` | PLATFORM | `WAREHOUSE_MANAGER` | Quản lý kho (gán kho DEMO-RSV-HN)                      |
+| `whstaff@orca.test`    | `Demo@123456` | PLATFORM | `WAREHOUSE_STAFF`   | Nhân viên kho (gán kho DEMO-RSV-HN)                    |
+| `accountant@orca.test` | `Demo@123456` | PLATFORM | `ORCA_ACCOUNTANT`   | Kế toán nền tảng ORCA                                  |
 
 Chạy API ở chế độ watch:
 
@@ -354,6 +407,18 @@ npm run check:local
 git diff --check
 ```
 
+Hook commit/push và `check:local` mặc định dùng chế độ ít RAM, kể cả khi commit từ IDE:
+Nx chạy một tác vụ mỗi lần (`CHECK_LOCAL_PARALLEL=1`), Jest dùng một worker
+(`CHECK_LOCAL_JEST_WORKERS=1`), và `ORCA_LOW_MEMORY=1` bật chia nhỏ lint-staged cùng
+ngưỡng tái tạo worker Jest sau test khi bộ nhớ vượt 512 MB. Ngưỡng này không phải giới hạn
+cứng cho tổng RAM. Toàn bộ lint, typecheck, test, build và runtime-check vẫn được giữ.
+
+Máy dư RAM có thể tăng `CHECK_LOCAL_PARALLEL` (1–3) và `CHECK_LOCAL_JEST_WORKERS`
+(số nguyên dương). `ORCA_LOW_MEMORY=0` tắt chia nhỏ lint-staged và ngưỡng tái tạo worker;
+hai giới hạn concurrency vẫn cần override riêng. Các biến này được đọc từ môi trường
+tiến trình, không tự nạp từ `.env`. Các lệnh `npm run lint|test|build` chạy riêng bên dưới
+không đi qua cấu hình mặc định của `check:local`.
+
 `check:local` hiện dùng Bash. Nếu chỉ dùng Windows PowerShell, chạy các bước đa nền tảng tương
 đương sau:
 
@@ -406,7 +471,7 @@ feature/fix branch -> pull request -> main -> production
 | `reusable-docker.yml`     | Build `api`/`worker`/`migrator` bị ảnh hưởng, reuse digest và ký        |
 | `cd.yml`                  | Full quality gate, chuẩn bị immutable artifact và deploy production     |
 | `reusable-vps-deploy.yml` | Verify image, đồng bộ infra, backup, deploy và rollback                 |
-| `bootstrap-vps.yml`       | Bootstrap `/srv/smartchain` và Docker networks                          |
+| `bootstrap-vps.yml`       | Bootstrap `/srv/orca` và Docker networks                                |
 
 Production có các đặc điểm bắt buộc:
 
@@ -438,3 +503,7 @@ với phiên bản app trước để rollback vẫn an toàn.
 | [`.github/workflows/README.md`](.github/workflows/README.md)   | CI/CD, GitHub Environments, secrets và artifact promotion         |
 | [`db.md`](db.md)                                               | Data dictionary/thiết kế DB; không thay thế schema hoặc migration |
 | `apps/*/README.md`, `packages/*/README.md`                     | Trách nhiệm, Nx tags và ranh giới của từng project                |
+
+### Demo ORCA Sprint 3
+
+Chạy `npm run demo:reset` để dựng DB demo dùng một lần riêng trên cổng 55432: 3 kho, 600 bin, 3 seller, 30 SKU, 60 lot. Lệnh có guard tên/label DB và container, không dùng DB/volume dự án. Kết nối API, tài khoản mẫu và phạm vi hai story SS-1103/SS-1109 xem [docs/ORCA-SPRINT3.md](docs/ORCA-SPRINT3.md); n8n smoke exports và cách import xem [infrastructure/n8n/README.md](infrastructure/n8n/README.md).

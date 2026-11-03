@@ -1,0 +1,1142 @@
+Enum TenantStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+Enum UserStatus {
+  ACTIVE
+  LOCKED
+  PENDING
+}
+
+Enum WebhookEndpointStatus {
+  UNVERIFIED
+  HEALTHY
+  FAILED
+}
+
+Enum WebhookDeliveryStatus {
+  PENDING
+  DELIVERED
+  FAILED
+  EXHAUSTED
+}
+
+Enum DeploymentEnvironment {
+  SANDBOX
+  PRODUCTION
+}
+
+Enum WarehouseStatus {
+  ACTIVE
+  INACTIVE
+}
+
+Enum TransportMode {
+  ROAD
+  AIR
+  SEA
+  MULTIMODAL
+}
+
+Enum CarrierCredentialAuthType {
+  API_TOKEN
+  BASIC
+  OAUTH2
+}
+
+Enum InventoryReservationStatus {
+  ACTIVE
+  RELEASED
+  CONSUMED
+  EXPIRED
+  PICK_ASSIGNED
+}
+
+Enum InventoryTransactionType {
+  IN
+  OUT
+  ADJUST
+  RESERVE
+  RELEASE
+  RETURN
+  RECEIVE
+  PUTAWAY
+  PICK
+  PUTBACK
+  QUARANTINE
+  DISPOSE
+  COUNT_ADJUST
+  RELOCATE
+}
+
+Enum ShippingFeePayer {
+  SENDER
+  RECIPIENT
+}
+
+Enum OrderStatus {
+  RECEIVED
+  MANUAL_REVIEW
+  ALLOCATING
+  ALLOCATED
+  DISPATCHED
+  IN_TRANSIT
+  PARTIALLY_DELIVERED
+  DELIVERED
+  RETURNED
+  CANCELLED
+  FAILED
+  VALIDATING
+  VALIDATED
+  ON_HOLD
+  BACKORDER
+}
+
+Enum FulfillmentOrderStatus {
+  CREATED
+  STOCK_RESERVED
+  RATED
+  DISPATCHED
+  ALLOCATION_FAILED
+  DISPATCH_FAILED
+  CANCELLED
+  PICK_ASSIGNED
+  PICKING
+  PICKED
+  PACKED
+  PACKED_AWAITING_LABEL
+  LABEL_VERIFYING
+  LABEL_CREATED
+  HANDED_OVER
+  RETURN_PENDING
+}
+
+Enum DispatchAttemptOutcome {
+  SUCCESS
+  TIMEOUT
+  HTTP_ERROR
+  VALIDATION_ERROR
+  CIRCUIT_OPEN
+  UNKNOWN
+  CANCEL_UNKNOWN
+}
+
+Enum ReconciliationBatchStatus {
+  PROCESSING
+  COMPLETED
+  CANCELLED
+}
+
+Enum ReconciliationMatchStatus {
+  AUTO_MATCHED
+  NOT_FOUND
+  AMBIGUOUS
+  MANUALLY_MATCHED
+}
+
+Enum DisputeTicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  REJECTED
+}
+
+Enum OutboxStatus {
+  PENDING
+  PUBLISHED
+  FAILED
+}
+
+Enum OwnershipScope {
+  PLATFORM
+  LEGACY_TENANT
+}
+
+Enum StockPositionKind {
+  LOT_BIN
+  LEGACY_UNMAPPED
+}
+
+Enum StockState {
+  RECEIVING
+  SELLABLE
+  QUARANTINE
+}
+
+Enum SellerServiceStatus {
+  PENDING_ACTIVATION
+  ACTIVE
+  SUSPENDED
+  CLOSED
+}
+
+Enum OrderKind {
+  SALES
+  WITHDRAWAL
+}
+
+Enum RuleKind {
+  ALLOCATION
+  CARRIER
+}
+
+Enum ShipmentDirection {
+  OUTBOUND
+  RETURN
+}
+
+Enum BookingState {
+  INTENT
+  REQUESTED
+  UNKNOWN
+  CONFIRMED
+  CANCEL_REQUESTED
+  CANCEL_UNKNOWN
+  CANCELLED
+  FAILED
+  COMPLETED
+}
+
+Enum TariffStatus {
+  DRAFT
+  PUBLISHED
+  RETIRED
+}
+
+Enum ActorScope {
+  TENANT
+  PLATFORM
+  SYSTEM
+}
+
+Enum ContractKind {
+  STANDARD
+  CUSTOM
+}
+
+Enum ContractStatus {
+  DRAFT
+  ACCEPTED
+  CONFIRMED
+  TERMINATING
+  TERMINATED
+}
+
+Enum WarehouseZoneType {
+  RECEIVING
+  STORAGE
+  PACKING
+  QUARANTINE
+}
+
+Enum LotStatus {
+  SELLABLE
+  NEAR_EXPIRY
+  QUARANTINE
+  NEAR_EXPIRY_LOCKED
+  EXPIRED
+  RECALLED
+}
+
+Enum InboundShipmentStatus {
+  DRAFT
+  SUBMITTED
+  ARRIVED
+  RECEIVING
+  DISCREPANCY
+  READY_FOR_PUTAWAY
+  COMPLETED
+  CANCELLED
+}
+
+Enum ReceivingQCState {
+  PENDING
+  REVIEW_REQUIRED
+  APPROVED
+}
+
+Enum QCResultStatus {
+  PROPOSED
+  APPROVED
+  REJECTED
+}
+
+Enum PutawayTaskKind {
+  INBOUND
+  PUTBACK
+  RETURN
+  RELOCATION
+}
+
+Enum PutawayTaskStatus {
+  OPEN
+  ASSIGNED
+  COMPLETED
+  CANCELLED
+}
+
+Enum PickWaveStatus {
+  PLANNED
+  ASSIGNED
+  IN_PROGRESS
+  COMPLETED
+  EXCEPTION
+}
+
+Enum ManifestStatus {
+  DRAFT
+  SIGNED
+}
+
+Enum CarrierAccountStatus {
+  UNVERIFIED
+  CONNECTED
+  FAILED
+  REVOKED
+}
+
+Enum ReturnKind {
+  FAILED_DELIVERY
+  POST_DELIVERY
+}
+
+Enum ReturnStatus {
+  REQUESTED
+  AUTHORIZED
+  IN_TRANSIT
+  ARRIVED
+  INSPECTING
+  REVIEW_PENDING
+  RESTOCKED
+  QUARANTINED
+  COMPLETED
+}
+
+Enum ReturnClassification {
+  PENDING
+  ACCEPTED
+  DAMAGED
+  UNKNOWN
+}
+
+Enum CycleCountStatus {
+  PLANNED
+  COUNTING
+  REVIEW
+  APPROVED
+  POSTED
+}
+
+Enum CountReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+Enum ClaimResponsibility {
+  ORCA_WAREHOUSE
+  CARRIER
+  SELLER
+}
+
+Enum ClaimStatus {
+  OPEN
+  INVESTIGATING
+  APPROVED
+  REJECTED
+  CREDITED
+}
+
+Enum InvoiceDocumentType {
+  ONBOARDING
+  PLAN
+  SERVICE
+  ADJUSTMENT
+}
+
+Enum InvoiceStatus {
+  DRAFT
+  ISSUED
+}
+
+Enum LedgerAccountKind {
+  OPERATING
+  DEPOSIT
+}
+
+Enum LedgerEntryType {
+  FEE
+  COD_CREDIT
+  PAYMENT
+  CLAIM_CREDIT
+  ADJUST
+  PAYOUT
+  DEPOSIT_OFFSET
+  DEPOSIT_REFUND
+}
+
+Enum PaymentStatus {
+  PENDING
+  VERIFYING
+  VERIFIED
+  FAILED
+  EXPIRED
+}
+
+Enum PayoutStatementStatus {
+  DRAFT
+  SENT
+  CONFIRMED
+  AUTO_CONFIRMED
+  APPROVED
+  PAID
+}
+
+Enum PayoutLineStatus {
+  ELIGIBLE
+  DISPUTED
+  CONFIRMED
+  PAID
+  DEFERRED
+}
+
+Enum AISuggestionStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  APPLIED
+}
+
+// ORCA — 59 bảng lõi (cột khoá). Bảng phụ/log/chứng từ nằm trong all-tables.dbml.
+
+Table tenants {
+  id uuid [pk]
+  slug text [unique, not null]
+  status TenantStatus [not null]
+  service_status SellerServiceStatus [not null]
+  current_contract_id uuid
+}
+
+Table seller_contracts {
+  agreement_id uuid
+  id uuid [pk]
+  tenant_id uuid [not null]
+  contract_kind ContractKind [not null]
+  plan_version_id uuid [not null]
+  service_tariff_version_id uuid [not null]
+  freight_tariff_version_id uuid [not null]
+  status ContractStatus [not null]
+  accepted_by_user_id uuid
+  confirmed_by_platform_user_id uuid
+}
+
+Table users {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  status UserStatus [not null]
+}
+
+Table platform_users {
+  id uuid [pk]
+  email text [unique, not null]
+  status UserStatus [not null]
+}
+
+Table roles {
+  id uuid [pk]
+  code text [unique, not null]
+}
+
+Table permissions {
+  id uuid [pk]
+  code text [unique, not null]
+}
+
+Table role_permissions {
+  role_id uuid [not null]
+  permission_id uuid [not null]
+  Indexes {
+    (role_id, permission_id) [pk]
+  }
+}
+
+Table user_roles {
+  user_id uuid [not null]
+  role_id uuid [not null]
+  tenant_id uuid [not null]
+  Indexes {
+    (user_id, role_id) [pk]
+  }
+}
+
+Table platform_user_roles {
+  id uuid [pk]
+  platform_user_id uuid [not null]
+  role_id uuid [not null]
+  assigned_by uuid
+}
+
+Table platform_user_warehouses {
+  id uuid [pk]
+  platform_user_id uuid [not null]
+  warehouse_id uuid [not null]
+  assigned_by uuid
+}
+
+Table warehouses {
+  id uuid [pk]
+  tenant_id uuid
+  status WarehouseStatus [not null]
+  ownership_scope OwnershipScope [not null]
+}
+
+Table warehouse_zones {
+  id uuid [pk]
+  warehouse_id uuid [not null]
+  zone_type WarehouseZoneType [not null]
+}
+
+Table bin_locations {
+  id uuid [pk]
+  warehouse_id uuid [not null]
+  zone_id uuid [not null]
+}
+
+Table products {
+  deactivated_by_user_id uuid
+  id uuid [pk]
+  tenant_id uuid [not null]
+}
+
+Table product_lots {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  product_id uuid [not null]
+  status LotStatus [not null]
+}
+
+Table inventory_stocks {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  warehouse_id uuid [not null]
+  product_id uuid [not null]
+  position_kind StockPositionKind [not null]
+  lot_id uuid
+  bin_id uuid
+  stock_state StockState [not null]
+}
+
+Table inventory_reservations {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  fulfillment_order_id uuid [not null]
+  product_id uuid [not null]
+  warehouse_id uuid [not null]
+  status InventoryReservationStatus [not null]
+  stock_id uuid
+  fulfillment_item_lot_id uuid
+}
+
+Table inventory_transactions {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  product_id uuid [not null]
+  warehouse_id uuid [not null]
+  type InventoryTransactionType [not null]
+  stock_id uuid
+  lot_id uuid
+  bin_id uuid
+  actor_scope ActorScope
+  actor_user_id uuid
+  actor_platform_user_id uuid
+}
+
+Table inbound_shipments {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  warehouse_id uuid [not null]
+  status InboundShipmentStatus [not null]
+  created_by_user_id uuid [not null]
+}
+
+Table inbound_lines {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  inbound_shipment_id uuid [not null]
+  product_id uuid [not null]
+  warehouse_id uuid [not null]
+}
+
+Table receiving_records {
+  count_id uuid
+  receipt_id uuid
+  id uuid [pk]
+  tenant_id uuid [not null]
+  warehouse_id uuid [not null]
+  inbound_line_id uuid [not null]
+  lot_id uuid [not null]
+  qc_state ReceivingQCState [not null]
+  approved_by_platform_user_id uuid
+  received_by_platform_user_id uuid [not null]
+}
+
+Table qc_results {
+  receipt_inspection_id uuid
+  id uuid [pk]
+  receiving_record_id uuid [not null]
+  tenant_id uuid [not null]
+  inspected_by_platform_user_id uuid [not null]
+  reviewed_by_platform_user_id uuid
+  status QCResultStatus [not null]
+  warehouse_id uuid [not null]
+}
+
+Table putaway_tasks {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  warehouse_id uuid [not null]
+  task_kind PutawayTaskKind [not null]
+  lot_id uuid [not null]
+  from_bin_id uuid
+  to_bin_id uuid [not null]
+  status PutawayTaskStatus [not null]
+  assigned_to_platform_user_id uuid
+  receiving_record_id uuid
+  pick_confirmation_id uuid
+  return_line_id uuid
+  source_stock_id uuid
+}
+
+Table orders {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  shipping_fee_payer ShippingFeePayer [not null]
+  status OrderStatus [not null]
+  kind OrderKind [not null]
+  requested_warehouse_id uuid
+  requested_lot_id uuid
+}
+
+Table order_items {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  order_id uuid [not null]
+  product_id uuid [not null]
+}
+
+Table fulfillment_orders {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  parent_order_id uuid [not null]
+  warehouse_id uuid [not null]
+  status FulfillmentOrderStatus [not null]
+}
+
+Table fulfillment_order_items {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  fulfillment_order_id uuid [not null]
+  product_id uuid [not null]
+  parent_order_item_id uuid
+  warehouse_id uuid
+}
+
+Table fulfillment_item_lots {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  fulfillment_item_id uuid [not null]
+  stock_id uuid [not null]
+  lot_id uuid [not null]
+  bin_id uuid [not null]
+  pick_wave_id uuid
+  warehouse_id uuid [not null]
+  product_id uuid [not null]
+}
+
+Table pick_waves {
+  id uuid [pk]
+  warehouse_id uuid [not null]
+  status PickWaveStatus [not null]
+  assigned_to_platform_user_id uuid
+  created_by_platform_user_id uuid [not null]
+}
+
+Table carriers {
+  id uuid [pk]
+  code text [unique, not null]
+}
+
+Table carrier_services {
+  id uuid [pk]
+  carrier_id uuid [not null]
+  transport_mode TransportMode [not null]
+}
+
+Table carrier_accounts {
+  id uuid [pk]
+  warehouse_id uuid [not null]
+  carrier_id uuid [not null]
+  environment DeploymentEnvironment [not null]
+  auth_type CarrierCredentialAuthType [not null]
+  status CarrierAccountStatus [not null]
+}
+
+Table carrier_rate_cards {
+  status TariffStatus [not null]
+  id uuid [pk]
+  carrier_id uuid [not null]
+  tenant_id uuid
+  service_id uuid [not null]
+}
+
+Table routing_rules {
+  id uuid [pk]
+  tenant_id uuid
+  ownership_scope OwnershipScope [not null]
+  kind RuleKind [not null]
+  warehouse_id uuid
+  exception_tenant_id uuid
+}
+
+Table fallback_chains {
+  id uuid [pk]
+  tenant_id uuid
+  ownership_scope OwnershipScope [not null]
+}
+
+Table dispatch_decisions {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  fulfillment_order_id uuid [not null]
+  matched_rule_id uuid
+  selected_carrier_id uuid
+  selected_service_id uuid
+  selected_credential_id uuid
+  carrier_account_id uuid
+  warehouse_id uuid
+  kind RuleKind [not null]
+}
+
+Table shipments {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  fulfillment_order_id uuid [not null]
+  carrier_id uuid [not null]
+  service_id uuid [not null]
+  credential_id uuid
+  status text [not null]
+  carrier_account_id uuid
+  warehouse_id uuid
+  direction ShipmentDirection [not null]
+  return_order_id uuid
+  booking_state BookingState [not null]
+  packing_record_id uuid
+}
+
+Table dispatch_attempts {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  fulfillment_order_id uuid [not null]
+  carrier_id uuid [not null]
+  credential_id uuid
+  outcome DispatchAttemptOutcome [not null]
+  carrier_account_id uuid
+  warehouse_id uuid
+  booking_state BookingState [not null]
+}
+
+Table tracking_events {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  shipment_id uuid [not null]
+  standard_status text [not null]
+}
+
+Table manifests {
+  id uuid [pk]
+  warehouse_id uuid [not null]
+  carrier_account_id uuid [not null]
+  status ManifestStatus [not null]
+  signed_by_platform_user_id uuid
+}
+
+Table return_orders {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  fulfillment_order_id uuid [not null]
+  origin_warehouse_id uuid [not null]
+  return_kind ReturnKind [not null]
+  status ReturnStatus [not null]
+  authorized_by_platform_user_id uuid
+}
+
+Table return_lines {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  return_order_id uuid [not null]
+  fulfillment_item_lot_id uuid [not null]
+  classification ReturnClassification [not null]
+  inspected_by_platform_user_id uuid
+  reviewed_by_platform_user_id uuid
+  warehouse_id uuid [not null]
+}
+
+Table cycle_counts {
+  id uuid [pk]
+  warehouse_id uuid [not null]
+  status CycleCountStatus [not null]
+  assigned_to_platform_user_id uuid [not null]
+  approved_by_platform_user_id uuid
+}
+
+Table cycle_count_lines {
+  id uuid [pk]
+  cycle_count_id uuid [not null]
+  tenant_id uuid [not null]
+  stock_id uuid [not null]
+  review_status CountReviewStatus [not null]
+  warehouse_id uuid [not null]
+}
+
+Table claims {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  fulfillment_order_id uuid [not null]
+  return_order_id uuid
+  responsibility ClaimResponsibility [not null]
+  status ClaimStatus [not null]
+  investigated_by_platform_user_id uuid
+  approved_by_platform_user_id uuid
+  carrier_dispute_id uuid
+}
+
+Table dispute_tickets {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  carrier_id uuid [not null]
+  status DisputeTicketStatus [not null]
+  created_by uuid
+  created_by_platform_user_id uuid
+}
+
+Table billable_events {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  service_tariff_version_id uuid
+  freight_tariff_version_id uuid
+}
+
+Table invoices {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  contract_id uuid [not null]
+  document_type InvoiceDocumentType [not null]
+  status InvoiceStatus [not null]
+}
+
+Table seller_ledger_entries {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  account_kind LedgerAccountKind [not null]
+  entry_type LedgerEntryType [not null]
+  reverses_entry_id uuid
+}
+
+Table payment_transactions {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  environment DeploymentEnvironment [not null]
+  status PaymentStatus [not null]
+  verified_by_platform_user_id uuid
+}
+
+Table payout_statements {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  status PayoutStatementStatus [not null]
+  confirmed_by_user_id uuid
+  approved_by_platform_user_id uuid
+}
+
+Table payout_lines {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  statement_id uuid [not null]
+  ledger_entry_id uuid [not null]
+  line_status PayoutLineStatus [not null]
+  carry_forward_from_line_id uuid
+}
+
+Table reconciliation_batches {
+  id uuid [pk]
+  tenant_id uuid
+  carrier_id uuid [not null]
+  status ReconciliationBatchStatus [not null]
+  uploaded_by uuid
+  ownership_scope OwnershipScope [not null]
+  uploaded_by_platform_user_id uuid
+  carrier_account_id uuid
+}
+
+Table reconciliation_records {
+  id uuid [pk]
+  tenant_id uuid
+  batch_id uuid [not null]
+  shipment_id uuid
+  match_status ReconciliationMatchStatus [not null]
+}
+
+Table outbox_events {
+  id uuid [pk]
+  tenant_id uuid
+  status OutboxStatus [not null]
+  owner_scope ActorScope [not null]
+  warehouse_id uuid
+}
+
+Table webhook_endpoints {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  status WebhookEndpointStatus [not null]
+}
+
+Table webhook_deliveries {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  endpoint_id uuid [not null]
+  event_id uuid [not null]
+  status WebhookDeliveryStatus [not null]
+}
+
+Table ai_suggestions {
+  id uuid [pk]
+  tenant_id uuid
+  warehouse_id uuid
+  status AISuggestionStatus [not null]
+}
+
+Table forecasts {
+  id uuid [pk]
+  tenant_id uuid [not null]
+  product_id uuid [not null]
+  warehouse_id uuid [not null]
+}
+
+TableGroup "Identity, Tenant, API & Webhook" [color: #3B82F6] {
+  tenants
+  users
+  platform_users
+  roles
+  permissions
+  role_permissions
+  user_roles
+  platform_user_roles
+  platform_user_warehouses
+  webhook_endpoints
+  webhook_deliveries
+}
+
+TableGroup "Catalog & Warehouse layout" [color: #10B981] {
+  warehouses
+  warehouse_zones
+  bin_locations
+  products
+  product_lots
+}
+
+TableGroup "Contracts, Plans & Tariffs" [color: #F59E0B] {
+  seller_contracts
+}
+
+TableGroup "Carrier & Rating config" [color: #EF4444] {
+  carriers
+  carrier_services
+  carrier_accounts
+  carrier_rate_cards
+}
+
+TableGroup "Routing rules & Fallback" [color: #8B5CF6] {
+  routing_rules
+  fallback_chains
+}
+
+TableGroup "Orders & Fulfillment" [color: #14B8A6] {
+  orders
+  order_items
+  fulfillment_orders
+  fulfillment_order_items
+}
+
+TableGroup "Dispatch, Shipment & Manifest" [color: #F97316] {
+  dispatch_decisions
+  shipments
+  dispatch_attempts
+  tracking_events
+  manifests
+}
+
+TableGroup "Inventory, Stock count & Forecast" [color: #84CC16] {
+  inventory_stocks
+  inventory_reservations
+  inventory_transactions
+  cycle_counts
+  cycle_count_lines
+  forecasts
+}
+
+TableGroup "Inbound, Receiving & Putaway" [color: #EC4899] {
+  inbound_shipments
+  inbound_lines
+  receiving_records
+  qc_results
+  putaway_tasks
+}
+
+TableGroup "Pick & Pack" [color: #6366F1] {
+  fulfillment_item_lots
+  pick_waves
+}
+
+TableGroup "Returns & Claims" [color: #06B6D4] {
+  return_orders
+  return_lines
+  claims
+}
+
+TableGroup "Billing, Payment & Payout" [color: #EAB308] {
+  billable_events
+  invoices
+  seller_ledger_entries
+  payment_transactions
+  payout_statements
+  payout_lines
+}
+
+TableGroup "Carrier Reconciliation & Dispute" [color: #A855F7] {
+  dispute_tickets
+  reconciliation_batches
+  reconciliation_records
+}
+
+TableGroup "Platform ops, Notification & AI" [color: #64748B] {
+  outbox_events
+  ai_suggestions
+}
+
+Ref: tenants.id < seller_contracts.tenant_id
+Ref: roles.id < role_permissions.role_id
+Ref: permissions.id < role_permissions.permission_id
+Ref: users.id < user_roles.user_id
+Ref: roles.id < user_roles.role_id
+Ref: platform_users.id < platform_user_roles.platform_user_id
+Ref: platform_users.id <? platform_user_roles.assigned_by
+Ref: roles.id < platform_user_roles.role_id
+Ref: platform_users.id < platform_user_warehouses.platform_user_id
+Ref: platform_users.id <? platform_user_warehouses.assigned_by
+Ref: warehouses.id < platform_user_warehouses.warehouse_id
+Ref: warehouses.id < warehouse_zones.warehouse_id
+Ref: warehouses.id < bin_locations.warehouse_id
+Ref: warehouse_zones.id < bin_locations.zone_id
+Ref: products.id < product_lots.product_id
+Ref: warehouses.id < inventory_stocks.warehouse_id
+Ref: products.id < inventory_stocks.product_id
+Ref: bin_locations.id <? inventory_stocks.bin_id
+Ref: product_lots.id <? inventory_stocks.lot_id
+Ref: fulfillment_orders.id < inventory_reservations.fulfillment_order_id
+Ref: products.id < inventory_reservations.product_id
+Ref: warehouses.id < inventory_reservations.warehouse_id
+Ref: inventory_stocks.id <? inventory_reservations.stock_id
+Ref: fulfillment_item_lots.id <? inventory_reservations.fulfillment_item_lot_id
+Ref: products.id < inventory_transactions.product_id
+Ref: warehouses.id < inventory_transactions.warehouse_id
+Ref: bin_locations.id <? inventory_transactions.bin_id
+Ref: product_lots.id <? inventory_transactions.lot_id
+Ref: inventory_stocks.id <? inventory_transactions.stock_id
+Ref: warehouses.id < inbound_shipments.warehouse_id
+Ref: warehouses.id < inbound_lines.warehouse_id
+Ref: products.id < inbound_lines.product_id
+Ref: inbound_shipments.id < inbound_lines.inbound_shipment_id
+Ref: warehouses.id < receiving_records.warehouse_id
+Ref: product_lots.id < receiving_records.lot_id
+Ref: inbound_lines.id < receiving_records.inbound_line_id
+Ref: warehouses.id < qc_results.warehouse_id
+Ref: receiving_records.id < qc_results.receiving_record_id
+Ref: warehouses.id < putaway_tasks.warehouse_id
+Ref: bin_locations.id <? putaway_tasks.from_bin_id
+Ref: bin_locations.id < putaway_tasks.to_bin_id
+Ref: product_lots.id < putaway_tasks.lot_id
+Ref: inventory_stocks.id <? putaway_tasks.source_stock_id
+Ref: receiving_records.id <? putaway_tasks.receiving_record_id
+Ref: return_lines.id <? putaway_tasks.return_line_id
+Ref: warehouses.id <? orders.requested_warehouse_id
+Ref: product_lots.id <? orders.requested_lot_id
+Ref: orders.id < order_items.order_id
+Ref: products.id < order_items.product_id
+Ref: orders.id < fulfillment_orders.parent_order_id
+Ref: warehouses.id < fulfillment_orders.warehouse_id
+Ref: fulfillment_orders.id < fulfillment_order_items.fulfillment_order_id
+Ref: products.id < fulfillment_order_items.product_id
+Ref: warehouses.id <? fulfillment_order_items.warehouse_id
+Ref: order_items.id <? fulfillment_order_items.parent_order_item_id
+Ref: warehouses.id < fulfillment_item_lots.warehouse_id
+Ref: products.id < fulfillment_item_lots.product_id
+Ref: bin_locations.id < fulfillment_item_lots.bin_id
+Ref: product_lots.id < fulfillment_item_lots.lot_id
+Ref: inventory_stocks.id < fulfillment_item_lots.stock_id
+Ref: fulfillment_order_items.id < fulfillment_item_lots.fulfillment_item_id
+Ref: pick_waves.id <? fulfillment_item_lots.pick_wave_id
+Ref: warehouses.id < pick_waves.warehouse_id
+Ref: carriers.id < carrier_services.carrier_id
+Ref: warehouses.id < carrier_accounts.warehouse_id
+Ref: carriers.id < carrier_accounts.carrier_id
+Ref: carriers.id < carrier_rate_cards.carrier_id
+Ref: carrier_services.id < carrier_rate_cards.service_id
+Ref: warehouses.id <? routing_rules.warehouse_id
+Ref: fulfillment_orders.id < dispatch_decisions.fulfillment_order_id
+Ref: routing_rules.id <? dispatch_decisions.matched_rule_id
+Ref: carriers.id <? dispatch_decisions.selected_carrier_id
+Ref: carrier_services.id <? dispatch_decisions.selected_service_id
+Ref: warehouses.id <? dispatch_decisions.warehouse_id
+Ref: carrier_accounts.id <? dispatch_decisions.carrier_account_id
+Ref: fulfillment_orders.id < shipments.fulfillment_order_id
+Ref: carriers.id < shipments.carrier_id
+Ref: carrier_services.id < shipments.service_id
+Ref: warehouses.id <? shipments.warehouse_id
+Ref: carrier_accounts.id <? shipments.carrier_account_id
+Ref: return_orders.id <? shipments.return_order_id
+Ref: fulfillment_orders.id < dispatch_attempts.fulfillment_order_id
+Ref: carriers.id < dispatch_attempts.carrier_id
+Ref: warehouses.id <? dispatch_attempts.warehouse_id
+Ref: carrier_accounts.id <? dispatch_attempts.carrier_account_id
+Ref: shipments.id < tracking_events.shipment_id
+Ref: warehouses.id < manifests.warehouse_id
+Ref: carrier_accounts.id < manifests.carrier_account_id
+Ref: warehouses.id < return_orders.origin_warehouse_id
+Ref: fulfillment_orders.id < return_orders.fulfillment_order_id
+Ref: warehouses.id < return_lines.warehouse_id
+Ref: fulfillment_item_lots.id < return_lines.fulfillment_item_lot_id
+Ref: return_orders.id < return_lines.return_order_id
+Ref: warehouses.id < cycle_counts.warehouse_id
+Ref: warehouses.id < cycle_count_lines.warehouse_id
+Ref: inventory_stocks.id < cycle_count_lines.stock_id
+Ref: cycle_counts.id < cycle_count_lines.cycle_count_id
+Ref: fulfillment_orders.id < claims.fulfillment_order_id
+Ref: return_orders.id <? claims.return_order_id
+Ref: dispute_tickets.id <? claims.carrier_dispute_id
+Ref: carriers.id < dispute_tickets.carrier_id
+Ref: seller_contracts.id < invoices.contract_id
+Ref: seller_ledger_entries.id <? seller_ledger_entries.reverses_entry_id
+Ref: seller_ledger_entries.id < payout_lines.ledger_entry_id
+Ref: payout_statements.id < payout_lines.statement_id
+Ref: payout_lines.id <? payout_lines.carry_forward_from_line_id
+Ref: carriers.id < reconciliation_batches.carrier_id
+Ref: carrier_accounts.id <? reconciliation_batches.carrier_account_id
+Ref: reconciliation_batches.id < reconciliation_records.batch_id
+Ref: shipments.id <? reconciliation_records.shipment_id
+Ref: warehouses.id <? outbox_events.warehouse_id
+Ref: webhook_endpoints.id < webhook_deliveries.endpoint_id
+Ref: outbox_events.id < webhook_deliveries.event_id
+Ref: warehouses.id <? ai_suggestions.warehouse_id
+Ref: warehouses.id < forecasts.warehouse_id
+Ref: products.id < forecasts.product_id

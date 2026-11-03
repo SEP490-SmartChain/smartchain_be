@@ -44,8 +44,8 @@ export class SmtpTenantNotificationAdapter extends TenantNotificationPort {
 
     const isSuspended = status === 'SUSPENDED';
     const subject = isSuspended
-      ? `[SmartChain] Workspace "${safeTenantName}" has been suspended`
-      : `[SmartChain] Workspace "${safeTenantName}" has been restored`;
+      ? `[orca] Workspace "${safeTenantName}" has been suspended`
+      : `[orca] Workspace "${safeTenantName}" has been restored`;
 
     const htmlContent = isSuspended
       ? `<div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
@@ -57,7 +57,7 @@ export class SmtpTenantNotificationAdapter extends TenantNotificationPort {
             ${safeReason}
           </div>
           <p>All active sessions have been revoked and API access has been temporarily blocked.</p>
-          <p>If you believe this is in error, please contact SmartChain support immediately.</p>
+          <p>If you believe this is in error, please contact orca support immediately.</p>
         </div>`
       : `<div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
           <h2 style="color: #16a34a;">Workspace Restored</h2>

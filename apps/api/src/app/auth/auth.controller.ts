@@ -12,6 +12,8 @@ import { ApiBearerAuth, ApiProperty, ApiTags } from '@nestjs/swagger';
 import type { CookieOptions, Request, Response } from 'express';
 
 import {
+  ACTOR_SCOPES,
+  AuthenticatedOnly,
   CurrentUser,
   IamService,
   LoginDto,
@@ -19,8 +21,8 @@ import {
   type AuthPrincipal,
   type AuthProfile,
   type SessionResult,
-} from '@smartchain/iam';
-import { ApplicationError } from '@smartchain/shared';
+} from '@orca/iam';
+import { ApplicationError } from '@orca/shared';
 
 import {
   ApiErrorEnvelope,
@@ -29,21 +31,60 @@ import {
 } from '../common/openapi/api-envelope.decorator';
 import { verifyAuthOrigin } from './verify-auth-origin';
 
-const COOKIE_NAME = 'smartchain_refresh';
+const COOKIE_NAME = 'orca_refresh';
 const COOKIE_PATH = '/api/v1/auth';
 
 class AuthUserDto implements AuthProfile {
   @ApiProperty({ format: 'uuid' }) userId!: string;
   @ApiProperty({ format: 'uuid', nullable: true }) tenantId!: string | null;
+  @ApiProperty({
+    enum: ACTOR_SCOPES,
+    description: 'Actor scope used by the portal to route login (additive).',
+  })
+  actorScope!: AuthProfile['actorScope'];
+  @ApiProperty({
+    enum: ['PENDING_ACTIVATION', 'ACTIVE', 'SUSPENDED', 'CLOSED'],
+    nullable: true,
+    description: 'Current seller service state; null for platform identities.',
+  })
+  serviceStatus!: AuthProfile['serviceStatus'];
   @ApiProperty() email!: string;
   @ApiProperty() fullName!: string;
+  @ApiProperty({ nullable: true }) phone!: string | null;
+  @ApiProperty({
+    description: 'HTTPS avatar URL or private object-storage key',
+    nullable: true,
+  })
+  avatarUrl!: string | null;
   @ApiProperty({ type: [String] }) roles!: AuthProfile['roles'];
   @ApiProperty({ type: [String] }) permissions!: readonly string[];
+  @ApiProperty({
+    type: [String],
+    description: 'Current warehouse assignments; never used as JWT authority.',
+  })
+  warehouseIds!: readonly string[];
 }
 class AuthDataDto {
   @ApiProperty() accessToken!: string;
   @ApiProperty({ example: 900 }) expiresIn!: number;
   @ApiProperty({ type: AuthUserDto }) user!: AuthUserDto;
+}
+
+/** Response allowlist: never forward unknown fields (e.g. passwordHash) to the client. */
+function toAuthUser(user: AuthProfile): AuthUserDto {
+  return {
+    userId: user.userId,
+    tenantId: user.tenantId,
+    actorScope: user.actorScope,
+    serviceStatus: user.serviceStatus ?? null,
+    email: user.email,
+    fullName: user.fullName,
+    phone: user.phone,
+    avatarUrl: user.avatarUrl,
+    roles: user.roles,
+    permissions: user.permissions,
+    warehouseIds: user.warehouseIds ?? [],
+  };
 }
 
 @ApiTags('auth')
@@ -116,6 +157,7 @@ export class AuthController {
     return null;
   }
 
+  @AuthenticatedOnly()
   @Get('me')
   @ApiBearerAuth()
   @ApiOkEnvelope(AuthUserDto)
@@ -124,14 +166,7 @@ export class AuthController {
     @Res({ passthrough: true }) response: Response,
   ): AuthProfile {
     response.setHeader('Cache-Control', 'no-store');
-    return {
-      userId: user.userId,
-      tenantId: user.tenantId,
-      email: user.email,
-      fullName: user.fullName,
-      roles: user.roles,
-      permissions: user.permissions,
-    };
+    return toAuthUser(user);
   }
 
   private deliver(result: SessionResult, response: Response): AuthDataDto {
@@ -143,7 +178,7 @@ export class AuthController {
     return {
       accessToken: result.accessToken,
       expiresIn: result.expiresIn,
-      user: result.user,
+      user: toAuthUser(result.user),
     };
   }
 

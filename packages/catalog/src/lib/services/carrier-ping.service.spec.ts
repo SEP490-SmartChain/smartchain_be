@@ -11,6 +11,64 @@ describe('CarrierPingService', () => {
   let clock: CatalogClock;
   let service: CarrierPingService;
 
+  it('verifies the pickup ID belongs to the GHTK staging account', async () => {
+    httpClient.request.mockResolvedValue({
+      status: 200,
+      data: { success: true, data: [{ pick_address_id: '19004492' }] },
+    });
+    await service.verifyGhtkPickup(
+      { apiToken: 'test-only' },
+      DeploymentEnvironment.SANDBOX,
+      '19004492',
+    );
+    expect(httpClient.request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'https://services-staging.ghtklab.com/services/shipment/list_pick_add',
+      }),
+    );
+    await expect(
+      service.verifyGhtkPickup(
+        { apiToken: 'test-only' },
+        DeploymentEnvironment.SANDBOX,
+        '19004494',
+      ),
+    ).rejects.toThrow();
+  });
+
+  it('sends the GHTK shop code as X-Client-Source on ping and pickup verification', async () => {
+    httpClient.request.mockResolvedValue({
+      status: 200,
+      data: { success: true, data: [{ pick_address_id: '19004492' }] },
+    });
+    const credentials = { apiToken: 'test-only', partnerCode: ' S22439161 ' };
+    await service.verifyGhtkPickup(
+      credentials,
+      DeploymentEnvironment.SANDBOX,
+      '19004492',
+    );
+    await service.ping('GHTK', credentials, DeploymentEnvironment.SANDBOX);
+    for (const call of httpClient.request.mock.calls)
+      expect(call[0].headers).toEqual({
+        Token: 'test-only',
+        'X-Client-Source': 'S22439161',
+      });
+  });
+
+  it('omits X-Client-Source when no shop code is configured', async () => {
+    httpClient.request.mockResolvedValue({
+      status: 200,
+      data: { success: true },
+    });
+    await service.ping(
+      'GHTK',
+      { apiToken: 'test-only' },
+      DeploymentEnvironment.SANDBOX,
+    );
+    expect(httpClient.request.mock.calls[0]?.[0].headers).toEqual({
+      Token: 'test-only',
+    });
+  });
+
   beforeEach(() => {
     httpClient = {
       request: jest.fn(),
@@ -83,7 +141,8 @@ describe('CarrierPingService', () => {
     );
 
     expect(result.status).toBe(CarrierCredentialStatus.FAILED);
-    expect(result.message).toContain('Token is invalid');
+    expect(result.message).toContain('HTTP 401');
+    expect(result.message).not.toContain('Token is invalid');
   });
 
   it('uses staging URL for GHTK when environment is SANDBOX', async () => {
@@ -188,7 +247,7 @@ describe('CarrierPingService', () => {
     );
 
     expect(result.status).toBe(CarrierCredentialStatus.FAILED);
-    expect(result.message).toContain('Connection timed out');
+    expect(result.message).toBe('Carrier connection failed.');
   });
 
   it('returns FAILED when carrier is not supported', async () => {
@@ -199,9 +258,7 @@ describe('CarrierPingService', () => {
     );
 
     expect(result.status).toBe(CarrierCredentialStatus.FAILED);
-    expect(result.message).toContain(
-      'Connection error: The carrier does not exist or is inactive.',
-    );
+    expect(result.message).toBe('Carrier connection failed.');
   });
 
   // ── Regression: strict body schema validation ────────────────────────────
@@ -264,6 +321,7 @@ describe('CarrierPingService', () => {
     );
 
     expect(result.status).toBe(CarrierCredentialStatus.FAILED);
-    expect(result.message).toContain('The signature is incorrect');
+    expect(result.message).not.toContain('The signature is incorrect');
+    expect(result.message).toContain('HTTP 200');
   });
 });

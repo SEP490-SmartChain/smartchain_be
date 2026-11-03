@@ -1,0 +1,472 @@
+{
+  "id": "orcaAsnReceivedV1",
+  "name": "ORCA WF-05 — reviewed ASN receipt notification",
+  "active": false,
+  "nodes": [
+    {
+      "id": "webhook",
+      "name": "Signed ASN event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "orca/asn-received",
+        "responseMode": "responseNode",
+        "options": { "rawBody": true }
+      },
+      "webhookId": "orca-wf05-asn-received"
+    },
+    {
+      "id": "raw",
+      "name": "Capture raw event bytes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [120, 0],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const items=$input.all(); for(let i=0;i<items.length;i++){ const bytes=await this.helpers.getBinaryDataBuffer(i,'data'); const raw=bytes.toString('utf8'); if(bytes.length>65536 || !Buffer.from(raw,'utf8').equals(bytes)) throw new Error('WF05.INVALID_RAW_EVENT'); items[i].json.rawBody=raw; } return items;"
+      }
+    },
+    {
+      "id": "hmac",
+      "name": "HMAC raw bytes",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [220, 0],
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "binaryData": true,
+        "binaryPropertyName": "data",
+        "dataPropertyName": "computedHmac",
+        "encoding": "hex"
+      },
+      "credentials": {
+        "crypto": {
+          "id": "orca-asn-webhook-hmac",
+          "name": "ORCA ASN Webhook HMAC"
+        }
+      }
+    },
+    {
+      "id": "verify",
+      "name": "Verify signed ASN event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 0],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function validateAsnWebhook(\n  headers,\n  raw,\n  computedHmac,\n  nowMs = Date.now(),\n) {\n  const fail = () => {\n    throw new Error('WF05.INVALID_SIGNED_EVENT');\n  };\n  const record = (v) => v && typeof v === 'object' && !Array.isArray(v);\n  const uuid = (v) =>\n    typeof v === 'string' &&\n    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(\n      v,\n    );\n  const utc = (v) =>\n    typeof v === 'string' &&\n    /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/.test(v) &&\n    Number.isFinite(Date.parse(v));\n  const exact = (v, keys) =>\n    record(v) &&\n    Object.keys(v).length === keys.length &&\n    Object.keys(v).every((key) => keys.includes(key));\n  if (\n    !record(headers) ||\n    typeof raw !== 'string' ||\n    raw.length > 65536 ||\n    typeof computedHmac !== 'string'\n  )\n    fail();\n  const signature = headers['x-orca-signature'];\n  if (\n    typeof signature !== 'string' ||\n    !/^sha256=[0-9a-f]{64}$/.test(signature) ||\n    !/^[0-9a-f]{64}$/.test(computedHmac)\n  )\n    fail();\n  // Fixed-length comparison after format validation, without exposing credential material to Code.\n  let mismatch = 0;\n  for (let i = 0; i < 64; i++)\n    mismatch |= signature.charCodeAt(i + 7) ^ computedHmac.charCodeAt(i);\n  if (mismatch) fail();\n  let event;\n  try {\n    event = JSON.parse(raw);\n  } catch {\n    fail();\n  }\n  if (\n    !exact(event, [\n      'eventId',\n      'topic',\n      'schemaVersion',\n      'occurredAt',\n      'tenantId',\n      'sentAt',\n      'data',\n    ]) ||\n    event.topic !== 'asn.received' ||\n    event.schemaVersion !== 1 ||\n    !uuid(event.eventId) ||\n    !uuid(event.tenantId) ||\n    headers['x-orca-event-id'] !== event.eventId ||\n    !utc(event.sentAt) ||\n    !utc(event.occurredAt) ||\n    Date.parse(event.sentAt) < nowMs - 300000 ||\n    Date.parse(event.sentAt) > nowMs + 30000 ||\n    Date.parse(event.occurredAt) > Date.parse(event.sentAt)\n  )\n    fail();\n  const p = event.data;\n  if (\n    !exact(p, [\n      'asnId',\n      'asnCode',\n      'receiptId',\n      'reviewId',\n      'receiptVersion',\n      'receivedQty',\n      'acceptedQty',\n      'quarantinedQty',\n      'rejectedQty',\n    ]) ||\n    !uuid(p.asnId) ||\n    !uuid(p.receiptId) ||\n    !uuid(p.reviewId) ||\n    typeof p.asnCode !== 'string' ||\n    !p.asnCode.length ||\n    p.asnCode.length > 80 ||\n    !Number.isSafeInteger(p.receiptVersion) ||\n    p.receiptVersion < 1 ||\n    !['receivedQty', 'acceptedQty', 'quarantinedQty', 'rejectedQty'].every(\n      (k) => Number.isSafeInteger(p[k]) && p[k] >= 0,\n    ) ||\n    p.receivedQty !== p.acceptedQty + p.quarantinedQty + p.rejectedQty\n  )\n    fail();\n  return { id: event.eventId, payload: p };\n}\nconst items=$input.all();\nconst output=[];\nfor(let i=0;i<items.length;i++){\n try { const raw=items[i].json.rawBody;\n output.push({json:{valid:true,...validateAsnWebhook(items[i].json.headers,raw,items[i].json.computedHmac)}}); }\n catch { output.push({json:{valid:false}}); }\n}\nreturn output;"
+      }
+    },
+    {
+      "id": "valid",
+      "name": "Valid signature and projection?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [650, 0],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "valid-condition",
+              "leftValue": "={{ $json.valid === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "reject",
+      "name": "Reject invalid event",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [880, 180],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"code\":\"WF05.INVALID_SIGNED_EVENT\"}",
+        "options": { "responseCode": 401 }
+      }
+    },
+    {
+      "id": "read",
+      "name": "Read authoritative seller notice",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, -50],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.orcaaxis.tech/api/v1/asn-notifications/{{ $json.id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 5000,
+          "redirect": { "redirect": { "followRedirects": false } }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": { "id": "orca-seller-jwt", "name": "ORCA Seller JWT" }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500
+    },
+    {
+      "id": "match",
+      "name": "Match authoritative notice",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1100, -50],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function matchAsnNotice(response, signed) {\n  if (\n    !response ||\n    response.success !== true ||\n    !response.data ||\n    response.data.id !== signed.id ||\n    !['PENDING', 'CLAIMED', 'DELIVERED', 'FAILED', 'UNKNOWN'].includes(\n      response.data.status,\n    ) ||\n    Object.keys(signed.payload).some(\n      (key) => response.data.payload?.[key] !== signed.payload[key],\n    ) ||\n    Object.keys(response.data.payload ?? {}).length !==\n      Object.keys(signed.payload).length\n  )\n    throw new Error('WF05.NOTICE_SCOPE_MISMATCH');\n  return response.data;\n}\nreturn $input.all().map((item,index)=>({json:matchAsnNotice(item.json,$('Verify signed ASN event').all()[index].json),pairedItem:{item:index}}));"
+      }
+    },
+    {
+      "id": "ack",
+      "name": "Acknowledge durable notice",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [1320, -50],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"accepted\":true}",
+        "options": { "responseCode": 200 }
+      }
+    },
+    {
+      "id": "poll",
+      "name": "Recover pending seller notices",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [880, 360],
+      "parameters": {
+        "rule": { "interval": [{ "field": "minutes", "minutesInterval": 1 }] }
+      }
+    },
+    {
+      "id": "pending",
+      "name": "Read pending seller notices",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1100, 360],
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.orcaaxis.tech/api/v1/asn-notifications",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 5000,
+          "redirect": { "redirect": { "followRedirects": false } }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": { "id": "orca-seller-jwt", "name": "ORCA Seller JWT" }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500
+    },
+    {
+      "id": "expand",
+      "name": "Expand pending notices",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1320, 360],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const response=$input.first().json; if(response.success!==true || !Array.isArray(response.data?.items)) throw new Error('WF05.INVALID_PENDING_RESPONSE'); return response.data.items.map(item=>({json:item}));"
+      }
+    },
+    {
+      "id": "is-pending",
+      "name": "Notice is pending?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1550, 0],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "is-pending-condition",
+              "leftValue": "={{ $json.status === 'PENDING' }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "reference",
+      "name": "Generate delivery claim",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [1780, 0],
+      "parameters": {
+        "action": "generate",
+        "encodingType": "uuid",
+        "dataPropertyName": "claimRef"
+      }
+    },
+    {
+      "id": "claim",
+      "name": "Claim receipt delivery",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2000, 0],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.orcaaxis.tech/api/v1/asn-notifications/{{ $json.id }}/claim",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({claimRef:$json.claimRef}) }}",
+        "options": {
+          "timeout": 5000,
+          "redirect": { "redirect": { "followRedirects": false } }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": { "id": "orca-seller-jwt", "name": "ORCA Seller JWT" }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500
+    },
+    {
+      "id": "should-send",
+      "name": "First confirmed claim?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [2220, 0],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "should-send-condition",
+              "leftValue": "={{ $json.success === true && $json.data?.shouldSend === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "email",
+      "name": "Send receipt email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [2450, 0],
+      "parameters": {
+        "fromEmail": "notifications@example.invalid",
+        "toEmail": "={{ $json.data.recipient }}",
+        "subject": "ORCA — Kết quả nhận hàng",
+        "emailFormat": "text",
+        "text": "=ASN: {{ $json.data.payload.asnCode }}\nĐã kiểm đếm: {{ $json.data.payload.receivedQty }}\nChấp nhận: {{ $json.data.payload.acceptedQty }}\nCách ly: {{ $json.data.payload.quarantinedQty }}\nTừ chối: {{ $json.data.payload.rejectedQty }}\nSố lượng chấp nhận sẽ có thể bán sau khi nhân viên xác nhận cất hàng. Xem ASN trong tài khoản ORCA của bạn.",
+        "options": {}
+      },
+      "credentials": {
+        "smtp": { "id": "orca-smtp-placeholder", "name": "ORCA SMTP" }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "delivered",
+      "name": "Record SMTP acknowledgement",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2700, -70],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.orcaaxis.tech/api/v1/asn-notifications/{{ $('Claim receipt delivery').item.json.data.id }}/outcome",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({claimRef:$('Claim receipt delivery').item.json.data.claimRef,status:'DELIVERED'}) }}",
+        "options": {
+          "timeout": 5000,
+          "redirect": { "redirect": { "followRedirects": false } }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": { "id": "orca-seller-jwt", "name": "ORCA Seller JWT" }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500
+    },
+    {
+      "id": "unknown",
+      "name": "Record uncertain provider outcome",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2700, 130],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.orcaaxis.tech/api/v1/asn-notifications/{{ $('Claim receipt delivery').item.json.data.id }}/outcome",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({claimRef:$('Claim receipt delivery').item.json.data.claimRef,status:'UNKNOWN'}) }}",
+        "options": {
+          "timeout": 5000,
+          "redirect": { "redirect": { "followRedirects": false } }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": { "id": "orca-seller-jwt", "name": "ORCA Seller JWT" }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500
+    }
+  ],
+  "connections": {
+    "Signed ASN event": {
+      "main": [
+        [{ "node": "Capture raw event bytes", "type": "main", "index": 0 }]
+      ]
+    },
+    "Capture raw event bytes": {
+      "main": [[{ "node": "HMAC raw bytes", "type": "main", "index": 0 }]]
+    },
+    "HMAC raw bytes": {
+      "main": [
+        [{ "node": "Verify signed ASN event", "type": "main", "index": 0 }]
+      ]
+    },
+    "Verify signed ASN event": {
+      "main": [
+        [
+          {
+            "node": "Valid signature and projection?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid signature and projection?": {
+      "main": [
+        [
+          {
+            "node": "Read authoritative seller notice",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [{ "node": "Reject invalid event", "type": "main", "index": 0 }]
+      ]
+    },
+    "Read authoritative seller notice": {
+      "main": [
+        [{ "node": "Match authoritative notice", "type": "main", "index": 0 }]
+      ]
+    },
+    "Match authoritative notice": {
+      "main": [
+        [{ "node": "Acknowledge durable notice", "type": "main", "index": 0 }]
+      ]
+    },
+    "Acknowledge durable notice": {
+      "main": [[{ "node": "Notice is pending?", "type": "main", "index": 0 }]]
+    },
+    "Recover pending seller notices": {
+      "main": [
+        [{ "node": "Read pending seller notices", "type": "main", "index": 0 }]
+      ]
+    },
+    "Read pending seller notices": {
+      "main": [
+        [{ "node": "Expand pending notices", "type": "main", "index": 0 }]
+      ]
+    },
+    "Expand pending notices": {
+      "main": [[{ "node": "Notice is pending?", "type": "main", "index": 0 }]]
+    },
+    "Notice is pending?": {
+      "main": [
+        [{ "node": "Generate delivery claim", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Generate delivery claim": {
+      "main": [
+        [{ "node": "Claim receipt delivery", "type": "main", "index": 0 }]
+      ]
+    },
+    "Claim receipt delivery": {
+      "main": [
+        [{ "node": "First confirmed claim?", "type": "main", "index": 0 }]
+      ]
+    },
+    "First confirmed claim?": {
+      "main": [
+        [{ "node": "Send receipt email", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Send receipt email": {
+      "main": [
+        [{ "node": "Record SMTP acknowledgement", "type": "main", "index": 0 }],
+        [
+          {
+            "node": "Record uncertain provider outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Ho_Chi_Minh",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "executionTimeout": 120
+  },
+  "pinData": {}
+}

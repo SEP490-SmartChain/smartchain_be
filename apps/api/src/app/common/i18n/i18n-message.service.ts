@@ -1,10 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { I18nContext } from 'nestjs-i18n';
 
-import {
-  type LocalizedMessageArgs,
-  parseI18nMessage,
-} from '@smartchain/shared';
+import { type LocalizedMessageArgs, parseI18nMessage } from '@orca/shared';
 
 @Injectable()
 export class I18nMessageService {
@@ -33,6 +30,13 @@ export class I18nMessageService {
       return value;
     }
 
-    return this.translate(descriptor.key, descriptor.key, descriptor.args);
+    const translated = this.translate(
+      descriptor.key,
+      descriptor.key,
+      descriptor.args,
+    );
+    return descriptor.path === undefined
+      ? translated
+      : `${descriptor.path}: ${translated}`;
   }
 }

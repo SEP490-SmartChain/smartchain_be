@@ -5,8 +5,8 @@ import {
   type OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { PrismaService } from '@smartchain/db';
-import { getCarrierHealthKey } from '@smartchain/shared';
+import { PrismaService } from '@orca/db';
+import { getCarrierHealthKey } from '@orca/shared';
 import Redis from 'ioredis';
 
 export interface CarrierHealthPayload {
@@ -186,7 +186,7 @@ export class CarrierHealthProbeService
         method: 'GET',
         signal: AbortSignal.timeout(this.probeTimeoutMs),
         headers: {
-          'User-Agent': 'SmartChain-CarrierHealthProbe/1.0',
+          'User-Agent': 'orca-CarrierHealthProbe/1.0',
         },
       });
       const latencyMs = Math.round(performance.now() - start);

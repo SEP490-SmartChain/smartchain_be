@@ -1,5 +1,5 @@
 {
-  "name": "@smartchain/source",
+  "name": "@orca/source",
   "version": "0.0.0",
   "license": "MIT",
   "scripts": {
@@ -10,16 +10,40 @@
     "build": "nx run-many -t build",
     "dev": "npm exec nx -- serve api",
     "check:local": "bash scripts/check-local.sh",
+    "ops:build": "tsdown --config scripts/tsdown.config.mts",
+    "seed:admin-divisions": "node dist/scripts/seed-admin-divisions.cjs",
+    "fixture:packed-orders": "node dist/scripts/seed-packed-order-fixture.cjs",
+    "webhooks:replay": "node dist/scripts/replay-pending-webhooks.cjs",
     "db:generate": "prisma generate --schema packages/db/prisma/schema.prisma",
     "db:validate": "prisma validate --schema packages/db/prisma/schema.prisma",
     "lint:commit": "node scripts/validate-conventional-title.mjs",
-    "prepare": "husky"
+    "prepare": "husky",
+    "demo:reset": "bash scripts/reset-orca-demo.sh"
   },
   "overrides": {
-    "multer": "^2.3.0"
+    "follow-redirects": "1.16.2",
+    "exceljs": {
+      "uuid": "11.1.1",
+      "unzipper": "0.12.5"
+    },
+    "readdir-glob@1.1.3": {
+      "minimatch": "11.0.4"
+    },
+    "archiver-utils@2.1.0": {
+      "glob": "14.0.3"
+    },
+    "archiver-utils@3.0.4": {
+      "glob": "14.0.3"
+    },
+    "multer": "^2.4.0",
+    "@nestjs/swagger": {
+      "js-yaml": "^5.4.2"
+    }
   },
   "private": true,
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1133.0",
+    "@aws-sdk/s3-request-presigner": "^3.1133.0",
     "@nestjs/bullmq": "^12.0.0",
     "@nestjs/common": "^11.0.0",
     "@nestjs/config": "^4.0.4",
@@ -32,14 +56,16 @@
     "bullmq": "^6.3.4",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
-    "handlebars": "^4.7.9",
+    "exceljs": "^4.4.0",
+    "handlebars": "^4.7.10",
     "ioredis": "^6.0.0",
-    "joi": "^18.2.5",
+    "joi": "^18.3.1",
     "jsonwebtoken": "9.0.3",
     "mongoose": "^8.24.4",
     "nestjs-i18n": "10.8.5",
     "nestjs-pino": "^4.6.1",
-    "nodemailer": "^10.0.0",
+    "nodemailer": "^10.0.13",
+    "pdfkit": "0.20.2",
     "pino": "^10.3.1",
     "pino-http": "^11.0.0",
     "prisma": "6.12.0",
@@ -64,6 +90,7 @@
     "@types/jsonwebtoken": "9.0.10",
     "@types/node": "^24.0.0",
     "@types/nodemailer": "^8.0.1",
+    "@types/pdfkit": "0.17.7",
     "eslint": "^9.8.0",
     "eslint-config-prettier": "^10.0.0",
     "husky": "^9.1.7",

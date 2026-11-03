@@ -1,20 +1,20 @@
-name: smartchain
+name: orca
 
 services:
   postgres:
     image: postgres:15-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-smartchain}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-smartchain}
-      POSTGRES_DB: ${POSTGRES_DB:-smartchain}
+      POSTGRES_USER: ${POSTGRES_USER:-orca}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-orca}
+      POSTGRES_DB: ${POSTGRES_DB:-orca}
     ports: ['${POSTGRES_PORT:-5432}:5432']
     volumes: ['postgres_data:/var/lib/postgresql/data']
     healthcheck:
       test:
         [
           'CMD-SHELL',
-          'pg_isready -U ${POSTGRES_USER:-smartchain} -d ${POSTGRES_DB:-smartchain}',
+          'pg_isready -U ${POSTGRES_USER:-orca} -d ${POSTGRES_DB:-orca}',
         ]
       interval: 5s
       timeout: 3s
@@ -36,7 +36,7 @@ services:
     image: mongo:6
     restart: unless-stopped
     environment:
-      MONGO_INITDB_DATABASE: smartchain_logs
+      MONGO_INITDB_DATABASE: orca_logs
     ports: ['${MONGO_PORT:-27017}:27017']
     volumes: ['mongo_data:/data/db']
     healthcheck:
@@ -50,8 +50,9 @@ services:
     restart: unless-stopped
     command: server /data --console-address ':9001'
     environment:
-      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-smartchain}
-      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-smartchain123}
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-orca}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-orca123}
+      MINIO_API_CORS_ALLOW_ORIGIN: '${AUTH_WEB_ORIGIN:-http://localhost:2324},http://localhost:2324,http://127.0.0.1:2324'
     ports: ['9000:9000', '9001:9001']
     volumes: ['minio_data:/data']
     healthcheck:
@@ -59,6 +60,17 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+
+  minio-init:
+    image: minio/minio:latest
+    restart: 'no'
+    env_file: ../../.env
+    environment:
+      S3_ENDPOINT: http://minio:9000
+    entrypoint: >-
+      /bin/sh -c ' mc alias set local "$${S3_ENDPOINT}" "$${S3_ACCESS_KEY}" "$${S3_SECRET_KEY}"; mc mb --ignore-existing "local/$${S3_BUCKET}"; '
+    depends_on:
+      minio: { condition: service_healthy }
 
   mailpit:
     image: axllent/mailpit:latest
@@ -85,18 +97,27 @@ services:
     env_file: ../../.env
     environment:
       PORT: 3000
-      DATABASE_URL: postgresql://app_user:app_password@postgres:5432/smartchain?schema=public
-      DIRECT_DATABASE_URL: postgresql://smartchain:smartchain@postgres:5432/smartchain?schema=public
+      DATABASE_URL: postgresql://app_user:app_password@postgres:5432/orca?schema=public
+      DIRECT_DATABASE_URL: postgresql://orca:orca@postgres:5432/orca?schema=public
       REDIS_URL: redis://redis:6379
-      MONGO_URL: mongodb://mongo:27017/smartchain_logs
+      MONGO_URL: mongodb://mongo:27017/orca_logs
       S3_ENDPOINT: http://minio:9000
+      S3_PRESIGN_ENDPOINT: http://localhost:9000
       SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_FROM: no-reply@orca.local
+      SMTP_USER: ''
+      SMTP_PASSWORD: ''
+      SMTP_SECURE: 'false'
+      SMTP_REQUIRE_TLS: 'false'
       MOCK_3PL_BASE_URL: http://mock3pl:3100
     ports: ['3000:3000']
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
       mongo: { condition: service_healthy }
+      minio-init: { condition: service_completed_successfully }
+      mailpit: { condition: service_started }
 
   worker:
     profiles: [app, all]
@@ -107,27 +128,44 @@ services:
     restart: unless-stopped
     env_file: ../../.env
     environment:
-      DATABASE_URL: postgresql://app_user:app_password@postgres:5432/smartchain?schema=public
-      DIRECT_DATABASE_URL: postgresql://smartchain:smartchain@postgres:5432/smartchain?schema=public
+      DATABASE_URL: postgresql://app_user:app_password@postgres:5432/orca?schema=public
+      WORKER_DATABASE_URL: postgresql://orca_worker_app:change_me_local_only@postgres:5432/orca?schema=public
+      DIRECT_DATABASE_URL: postgresql://orca:orca@postgres:5432/orca?schema=public
       REDIS_URL: redis://redis:6379
-      MONGO_URL: mongodb://mongo:27017/smartchain_logs
+      MONGO_URL: mongodb://mongo:27017/orca_logs
       S3_ENDPOINT: http://minio:9000
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_FROM: no-reply@orca.local
+      SMTP_USER: ''
+      SMTP_PASSWORD: ''
+      SMTP_SECURE: 'false'
+      SMTP_REQUIRE_TLS: 'false'
       MOCK_3PL_BASE_URL: http://mock3pl:3100
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
       mongo: { condition: service_healthy }
+      minio-init: { condition: service_completed_successfully }
+      mailpit: { condition: service_started }
 
   n8n:
     profiles: [demo, all]
-    image: n8nio/n8n:latest
+    image: docker.n8n.io/n8nio/n8n:2.38.7
     restart: unless-stopped
     environment:
       N8N_PORT: 5678
       N8N_SECURE_COOKIE: 'false'
       GENERIC_TIMEZONE: Asia/Ho_Chi_Minh
-    ports: ['5678:5678']
-    volumes: ['n8n_data:/home/node/.n8n']
+      TZ: Asia/Ho_Chi_Minh
+      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: 'true'
+      EXECUTIONS_DATA_PRUNE: 'true'
+      EXECUTIONS_DATA_MAX_AGE: 168
+      N8N_DIAGNOSTICS_ENABLED: 'false'
+    ports: ['127.0.0.1:${N8N_LOCAL_PORT:-5678}:5678']
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ../n8n/workflows:/workflows:ro
 
 volumes:
   postgres_data:

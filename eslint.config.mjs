@@ -28,6 +28,16 @@ export default [
           enforceBuildableLibDependency: true,
           allow: ['^.*/eslint(\\.base)?\\.config\\.[cm]?[jt]s$'],
           depConstraints: [
+            // SS-990 commercial contracts and onboarding finance.
+            {
+              sourceTag: 'scope:billing',
+              onlyDependOnLibsWithTags: [
+                'scope:shared',
+                'scope:db',
+                'scope:iam',
+                'scope:uploads',
+              ],
+            },
             // --- Tầng ứng dụng: được ghép mọi lib, nhưng app không import app ---
             {
               sourceTag: 'type:app',
@@ -138,6 +148,10 @@ export default [
                 'scope:catalog',
                 'scope:dispatch',
               ],
+            },
+            {
+              sourceTag: 'scope:uploads',
+              onlyDependOnLibsWithTags: ['scope:shared'],
             },
             // platform (dashboard, audit log) đọc dữ liệu tổng hợp THẲNG qua
             // Prisma, không gọi service của module domain. Giữ DAG sạch và

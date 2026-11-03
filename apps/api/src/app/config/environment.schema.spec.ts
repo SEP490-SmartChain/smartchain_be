@@ -1,6 +1,60 @@
 import { environmentSchema } from './environment.schema';
 
 describe('environmentSchema', () => {
+  it('keeps optional AI off by default and requires explicit key/model when enabled', () => {
+    const defaults = environmentSchema.validate({});
+    expect(defaults.error).toBeUndefined();
+    expect(defaults.value).toMatchObject({
+      AI_ENABLED: false,
+      AI_DAILY_REQUEST_LIMIT: 100,
+      AI_TIMEOUT_MS: 10000,
+    });
+    const missing = environmentSchema.validate(
+      { AI_ENABLED: 'true' },
+      { abortEarly: false },
+    );
+    expect(missing.error?.details.map((item) => item.path[0])).toEqual(
+      expect.arrayContaining(['ANTHROPIC_API_KEY', 'AI_MODEL']),
+    );
+    const valid = environmentSchema.validate({
+      AI_ENABLED: 'true',
+      ANTHROPIC_API_KEY: 'synthetic-test-key',
+      AI_MODEL: 'claude-test-pinned',
+      AI_DAILY_REQUEST_LIMIT: '50',
+    });
+    expect(valid.error).toBeUndefined();
+    expect(valid.value).toMatchObject({
+      AI_ENABLED: true,
+      AI_DAILY_REQUEST_LIMIT: 50,
+    });
+  });
+
+  it.each([
+    { AI_DAILY_REQUEST_LIMIT: 0 },
+    { AI_DAILY_REQUEST_LIMIT: 10001 },
+    { AI_TIMEOUT_MS: 999 },
+    { AI_TIMEOUT_MS: 30001 },
+    {
+      AI_ENABLED: 'true',
+      ANTHROPIC_API_KEY: 'synthetic-test-key',
+      AI_MODEL: 'http://foreign.example',
+    },
+  ])('rejects unsafe AI configuration %j', (value) => {
+    expect(environmentSchema.validate(value).error).toBeDefined();
+  });
+  it('requires encryption key and key version in production', () => {
+    const { error } = environmentSchema.validate(
+      { NODE_ENV: 'production' },
+      { abortEarly: false },
+    );
+
+    expect(error?.details.map((item) => item.path[0])).toEqual(
+      expect.arrayContaining([
+        'CREDENTIAL_ENCRYPTION_KEY',
+        'CREDENTIAL_ENCRYPTION_KEY_VERSION',
+      ]),
+    );
+  });
   it('collects all missing production secrets in one validation result', () => {
     const result = environmentSchema.validate(
       { NODE_ENV: 'production', PORT: 3000 },
@@ -33,7 +87,55 @@ describe('environmentSchema', () => {
       LOG_LEVEL: 'info',
       SWAGGER_ENABLED: true,
       TRUST_PROXY_HOPS: 0,
+      S3_FORCE_PATH_STYLE: true,
+      S3_PRESIGN_EXPIRES_SECONDS: 900,
+      S3_PRESIGN_RATE_LIMIT_MAX: 10,
+      S3_PRESIGN_RATE_LIMIT_WINDOW_SECONDS: 60,
+      CATALOG_SYNC_RATE_LIMIT_MAX: 120,
+      CATALOG_SYNC_RATE_LIMIT_WINDOW_SECONDS: 60,
     });
+  });
+
+  it('coerces the catalog sync quota and rejects a zero or unbounded quota', () => {
+    const valid = environmentSchema.validate({
+      CATALOG_SYNC_RATE_LIMIT_MAX: '600',
+      CATALOG_SYNC_RATE_LIMIT_WINDOW_SECONDS: '300',
+    });
+    expect(valid.error).toBeUndefined();
+    expect(valid.value).toMatchObject({
+      CATALOG_SYNC_RATE_LIMIT_MAX: 600,
+      CATALOG_SYNC_RATE_LIMIT_WINDOW_SECONDS: 300,
+    });
+
+    for (const invalid of [
+      { CATALOG_SYNC_RATE_LIMIT_MAX: 0 },
+      { CATALOG_SYNC_RATE_LIMIT_MAX: 10_001 },
+      { CATALOG_SYNC_RATE_LIMIT_WINDOW_SECONDS: 0 },
+      { CATALOG_SYNC_RATE_LIMIT_WINDOW_SECONDS: 3601 },
+    ]) {
+      expect(environmentSchema.validate(invalid).error).toBeDefined();
+    }
+  });
+
+  it('coerces S3 presign settings and rejects unsafe expiry values', () => {
+    const valid = environmentSchema.validate({
+      S3_FORCE_PATH_STYLE: 'false',
+      S3_PRESIGN_EXPIRES_SECONDS: '600',
+      S3_PRESIGN_RATE_LIMIT_MAX: '12',
+      S3_PRESIGN_RATE_LIMIT_WINDOW_SECONDS: '120',
+    });
+    expect(valid.error).toBeUndefined();
+    expect(valid.value).toMatchObject({
+      S3_FORCE_PATH_STYLE: false,
+      S3_PRESIGN_EXPIRES_SECONDS: 600,
+      S3_PRESIGN_RATE_LIMIT_MAX: 12,
+      S3_PRESIGN_RATE_LIMIT_WINDOW_SECONDS: 120,
+    });
+
+    const invalid = environmentSchema.validate({
+      S3_PRESIGN_EXPIRES_SECONDS: 3601,
+    });
+    expect(invalid.error).toBeDefined();
   });
 
   it('validates TRUST_PROXY_HOPS is 0 or 1, rejecting other values', () => {

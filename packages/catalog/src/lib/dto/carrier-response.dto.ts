@@ -167,7 +167,7 @@ export class CarrierSummaryResponseDto {
 
   @ApiPropertyOptional({
     description: 'Carrier logo image URL',
-    example: 'https://smartchain.vn/assets/carriers/ghn.png',
+    example: 'https://orca.vn/assets/carriers/ghn.png',
     nullable: true,
   })
   logoUrl!: string | null;
@@ -177,6 +177,14 @@ export class CarrierSummaryResponseDto {
     example: true,
   })
   isActive!: boolean;
+
+  @ApiProperty({
+    description:
+      'Monthly parcel volume ORCA agreed with this carrier; used for carrier purchase tariff tier selection',
+    minimum: 0,
+    example: 120,
+  })
+  monthlyPurchaseVolumeCount!: number;
 
   @ApiProperty({
     description: 'Number of configured endpoints for this carrier',
@@ -194,7 +202,7 @@ export class CarrierSummaryResponseDto {
     description: 'Number of tenants currently connected with credentials',
     example: 15,
   })
-  connectedTenantsCount!: number;
+  connectedTenantsCount!: number | null;
 
   @ApiProperty({
     description: 'Current operational health status from Redis probe cache',

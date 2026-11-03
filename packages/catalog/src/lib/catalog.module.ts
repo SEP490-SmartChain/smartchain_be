@@ -1,67 +1,90 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { DbModule } from '@smartchain/db';
+import { DbModule } from '@orca/db';
+import { RoutingTargetDirectory } from '@orca/shared';
+import { CatalogRoutingTargetDirectory } from './services/routing-target-directory';
 
 import { AxiosCarrierPingClient } from './adapters/axios-carrier-ping.client';
 import { CarrierEndpointResolver } from './adapters/carrier-endpoint.resolver';
 import { CatalogClock } from './adapters/catalog-clock';
 import { CredentialCrypto } from './adapters/credential-crypto';
-import { CarrierCredentialRepository } from './ports/carrier-credential.repository';
+import { RedisProductSyncRateLimiter } from './adapters/redis-product-sync-rate-limiter';
 import { CarrierPingHttpClient } from './ports/carrier-ping-http.client';
+import { ProductSyncRateLimiter } from './ports/product-sync-rate-limiter.port';
+import { CarrierCatalogWriteRepository } from './repositories/carrier-catalog-write.repository';
 import { CarrierManagementRepository } from './repositories/carrier-management.repository';
-import { PrismaCarrierCredentialRepository } from './repositories/prisma-carrier-credential.repository';
+import { PrismaCarrierAccountRepository } from './repositories/prisma-carrier-account.repository';
 import { PrismaProductRepository } from './repositories/prisma-product.repository';
-import { PrismaWarehouseRepository } from './repositories/prisma-warehouse.repository';
 import { ProductRepository } from './repositories/product.repository';
-import { WarehouseRepository } from './repositories/warehouse.repository';
-import { CarrierCredentialService } from './services/carrier-credential.service';
+import { CarrierAccountService } from './services/carrier-account.service';
+import { DispatchCarrierDirectory } from './services/dispatch-carrier-directory';
+import { CarrierCatalogAdminService } from './services/carrier-catalog-admin.service';
 import { CarrierManagementService } from './services/carrier-management.service';
+import { RatingCatalogueService } from './services/rating-catalogue.service';
 import { CarrierPingService } from './services/carrier-ping.service';
 import { CatalogService } from './services/catalog.service';
-import { WarehouseService } from './services/warehouse.service';
+import { WarehouseModule } from './warehouse.module';
+import { OrderAddressDirectory } from './services/order-address-directory';
+import { OrderAddressApiClient } from './adapters/order-address-api.client';
+import { OrderLocationsService } from './services/order-locations.service';
 
 /**
- * CatalogModule — public API của package `@smartchain/catalog`.
+ * CatalogModule — public API của package `@orca/catalog`.
  *
- * Quản lý danh mục kho logic, SKU, hãng vận chuyển (`carriers`) và
- * cấu hình API Key hãng vận chuyển của khách thuê (`tenant_carrier_credentials`).
- * Bao gồm: Warehouse management (SS-449, SS-443, SS-455, SS-461).
- * Tham khảo Package Diagram: Report 4, trang 11.
+ * Quản lý SKU, danh mục hãng và tài khoản hãng thuộc platform theo kho.
+ * WarehouseModule cung cấp quản trị kho platform và metadata được phân quyền.
  */
 @Module({
-  imports: [ConfigModule, DbModule],
+  imports: [ConfigModule, DbModule, WarehouseModule],
   controllers: [],
   providers: [
+    DispatchCarrierDirectory,
+    RatingCatalogueService,
     CatalogService,
+    CatalogRoutingTargetDirectory,
+    {
+      provide: RoutingTargetDirectory,
+      useExisting: CatalogRoutingTargetDirectory,
+    },
+    OrderLocationsService,
+    OrderAddressDirectory,
     CarrierManagementRepository,
     CarrierManagementService,
+    CarrierCatalogWriteRepository,
+    CarrierCatalogAdminService,
     CatalogClock,
+    OrderAddressApiClient,
     CredentialCrypto,
     CarrierEndpointResolver,
     CarrierPingService,
-    CarrierCredentialService,
-    WarehouseService,
+    CarrierAccountService,
+    PrismaCarrierAccountRepository,
     {
       provide: CarrierPingHttpClient,
       useClass: AxiosCarrierPingClient,
     },
-    {
-      provide: CarrierCredentialRepository,
-      useClass: PrismaCarrierCredentialRepository,
-    },
-    { provide: WarehouseRepository, useClass: PrismaWarehouseRepository },
     { provide: ProductRepository, useClass: PrismaProductRepository },
+    RedisProductSyncRateLimiter,
+    {
+      provide: ProductSyncRateLimiter,
+      useExisting: RedisProductSyncRateLimiter,
+    },
   ],
   exports: [
+    DispatchCarrierDirectory,
+    RatingCatalogueService,
+    RoutingTargetDirectory,
     CatalogService,
+    OrderLocationsService,
+    OrderAddressDirectory,
     CarrierManagementService,
-    CarrierCredentialService,
+    CarrierCatalogAdminService,
+    CarrierAccountService,
     CarrierPingService,
     CarrierEndpointResolver,
-    CarrierCredentialRepository,
     CarrierPingHttpClient,
     CredentialCrypto,
-    WarehouseService,
+    WarehouseModule,
   ],
 })
 export class CatalogModule {}

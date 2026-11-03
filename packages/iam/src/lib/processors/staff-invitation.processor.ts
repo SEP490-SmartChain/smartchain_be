@@ -1,7 +1,7 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 import { Job } from 'bullmq';
 
 import {

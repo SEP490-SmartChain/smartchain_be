@@ -9,9 +9,9 @@ import {
   WebhookEndpointService,
   type WebhookEndpointResponseDto,
   type WebhookTestResponseDto,
-} from '@smartchain/fanout';
-import { AuthGuard, IamService, type AuthPrincipal } from '@smartchain/iam';
-import { ApplicationError } from '@smartchain/shared';
+} from '@orca/fanout';
+import { AuthGuard, IamService, type AuthPrincipal } from '@orca/iam';
+import { ApplicationError } from '@orca/shared';
 
 import { TransformInterceptor } from '../common/http/transform.interceptor';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
@@ -29,16 +29,19 @@ const admin: AuthPrincipal = {
   userId: '00000000-0000-4000-8000-000000000001',
   tenantId: TENANT_ID,
   sessionId: 'test-session',
+  actorScope: 'TENANT',
   email: 'admin@example.test',
   fullName: 'Admin',
-  roles: ['TENANT_ADMIN'],
+  phone: null,
+  avatarUrl: null,
+  roles: ['SELLER_OWNER'],
   permissions: [],
 };
 
 const webhookResponse: WebhookEndpointResponseDto = {
   id: WEBHOOK_ID,
   tenantId: TENANT_ID,
-  url: 'https://erp.example.com/webhooks/smartchain',
+  url: 'https://erp.example.com/webhooks/orca',
   maskedSecret: 'whsec_****Pjzo',
   hasSecret: true,
   eventTypes: ['order.ingested', 'order.routed'],
@@ -154,7 +157,7 @@ describe('WebhookEndpointController HTTP contract', () => {
   it('creates a webhook and returns 201 with success envelope', async () => {
     svc.create.mockResolvedValue(webhookResponse);
     const res = await req('POST', '', {
-      url: 'https://erp.example.com/webhooks/smartchain',
+      url: 'https://erp.example.com/webhooks/orca',
       eventTypes: ['order.ingested'],
       isActive: true,
     });
@@ -174,7 +177,7 @@ describe('WebhookEndpointController HTTP contract', () => {
 
   it('returns 400 when eventTypes is empty', async () => {
     const res = await req('POST', '', {
-      url: 'https://erp.example.com/webhooks/smartchain',
+      url: 'https://erp.example.com/webhooks/orca',
       eventTypes: [],
     });
     expect(res.status).toBe(400);
@@ -183,7 +186,7 @@ describe('WebhookEndpointController HTTP contract', () => {
 
   it('returns 400 when secret format is invalid', async () => {
     const res = await req('POST', '', {
-      url: 'https://erp.example.com/webhooks/smartchain',
+      url: 'https://erp.example.com/webhooks/orca',
       eventTypes: ['order.ingested'],
       secret: 'bad-secret',
     });
@@ -193,7 +196,7 @@ describe('WebhookEndpointController HTTP contract', () => {
 
   it('returns 400 when unknown fields are sent (whitelist mode)', async () => {
     const res = await req('POST', '', {
-      url: 'https://erp.example.com/webhooks/smartchain',
+      url: 'https://erp.example.com/webhooks/orca',
       eventTypes: ['order.ingested'],
       unknownField: 'x',
     });
@@ -413,7 +416,7 @@ describe('WebhookEndpointController HTTP contract', () => {
       maskedSecret: 'whsec_****cdef',
     });
     const res = await req('POST', '', {
-      url: 'https://erp.example.com/webhooks/smartchain',
+      url: 'https://erp.example.com/webhooks/orca',
       eventTypes: ['order.ingested'],
     });
     const body = (await res.json()) as any;
@@ -436,17 +439,24 @@ describe('WebhookEndpointController HTTP contract', () => {
 
   it('returns 400 when eventTypes is not a Report 3 topic', async () => {
     const res = await req('POST', '', {
-      url: 'https://erp.example.com/webhooks/smartchain',
+      url: 'https://erp.example.com/webhooks/orca',
       eventTypes: ['order.created'],
     });
     expect(res.status).toBe(400);
     expect(svc.create).not.toHaveBeenCalled();
   });
 
-  it('returns 403 when the caller is not TENANT_ADMIN', async () => {
+  it.each([
+    ['SELLER_STAFF', ['SELLER_STAFF']],
+    ['legacy TENANT_ADMIN', ['TENANT_ADMIN']],
+    ['legacy DISPATCHER', ['DISPATCHER']],
+    ['legacy ACCOUNTANT', ['ACCOUNTANT']],
+    ['platform ORCA_ADMIN', ['ORCA_ADMIN']],
+    ['mixed scope roles', ['SELLER_OWNER', 'ORCA_ADMIN']],
+  ])('returns 403 when the caller has %s', async (_label, roles) => {
     iam.authenticate.mockResolvedValue({
       ...admin,
-      roles: ['DISPATCHER'],
+      roles,
     });
     const res = await req('GET', '');
     expect(res.status).toBe(403);

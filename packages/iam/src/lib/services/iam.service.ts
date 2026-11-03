@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { Injectable } from '@nestjs/common';
 
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 import { AuthClock } from '../adapters/auth-clock';
 import { AuthTokens } from '../adapters/auth-tokens';
@@ -134,6 +134,8 @@ export class IamService {
       claims.sessionId,
       this.clock.now(),
     );
+    // `actorScope` comes from the freshly-read owner row inside the repository,
+    // not from the JWT claim, so a revoked/edited owner row is authoritative.
     return { ...user, sessionId: claims.sessionId };
   }
 

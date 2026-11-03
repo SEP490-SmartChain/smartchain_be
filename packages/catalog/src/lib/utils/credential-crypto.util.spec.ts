@@ -58,9 +58,9 @@ describe('CredentialCryptoUtil', () => {
     expect(generateMaskedPreview('GHTK', 'token-abcdef-3f9a')).toBe(
       'ghtk_****3f9a',
     );
-    expect(generateMaskedPreview('GHN', '9988')).toBe('ghn_****9988');
+    expect(generateMaskedPreview('GHN', '9988')).toBe('ghn_****');
     expect(generateMaskedPreview('Viettel_Post', '12')).toBe(
-      'viettel_post_****12',
+      'viettel_post_****',
     );
   });
 });

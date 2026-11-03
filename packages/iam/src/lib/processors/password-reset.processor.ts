@@ -2,7 +2,7 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Injectable, Logger } from '@nestjs/common';
 import { type Job, UnrecoverableError } from 'bullmq';
 
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 import { AuthClock } from '../adapters/auth-clock';
 import { PasswordResetCrypto } from '../adapters/password-reset-crypto';
@@ -144,24 +144,26 @@ export class PasswordResetProcessor extends WorkerHost {
     const raw = data as Record<string, unknown>;
 
     const requestedAtMs =
-      typeof raw.requestedAt === 'string' ? Date.parse(raw.requestedAt) : NaN;
-    const target = raw.target as Record<string, unknown> | null;
+      typeof raw['requestedAt'] === 'string'
+        ? Date.parse(raw['requestedAt'])
+        : NaN;
+    const target = raw['target'] as Record<string, unknown> | null;
 
     if (
-      raw.version !== 1 ||
-      !isUuid(raw.deliveryId) ||
-      typeof raw.requestId !== 'string' ||
-      raw.requestId.length < 1 ||
-      raw.requestId.length > 128 ||
-      /[\r\n]/.test(raw.requestId) ||
+      raw['version'] !== 1 ||
+      !isUuid(raw['deliveryId']) ||
+      typeof raw['requestId'] !== 'string' ||
+      raw['requestId'].length < 1 ||
+      raw['requestId'].length > 128 ||
+      /[\r\n]/.test(raw['requestId']) ||
       Number.isNaN(requestedAtMs) ||
       requestedAtMs > this.clock.now().getTime() + 60_000 ||
-      typeof raw.selectorDigest !== 'string' ||
-      !HEX64_REGEX.test(raw.selectorDigest) ||
+      typeof raw['selectorDigest'] !== 'string' ||
+      !HEX64_REGEX.test(raw['selectorDigest']) ||
       (target !== null &&
         (typeof target !== 'object' ||
-          !isUuid(target.userId) ||
-          (target.tenantId !== null && !isUuid(target.tenantId))))
+          !isUuid(target['userId']) ||
+          (target['tenantId'] !== null && !isUuid(target['tenantId']))))
     ) {
       throw new UnrecoverableError(JOB_INVALID);
     }

@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { Test, type TestingModule } from '@nestjs/testing';
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 import { CarrierManagementRepository } from '../repositories/carrier-management.repository';
 import { CarrierManagementService } from './carrier-management.service';
@@ -43,6 +43,7 @@ describe('CarrierManagementService', () => {
             endpointsCount: 2,
             servicesCount: 2,
             connectedTenantsCount: 5,
+            monthlyPurchaseVolumeCount: 0,
             healthStatus: 'HEALTHY' as const,
             lastHealthCheckAt: null,
             latencyMs: null,
@@ -78,6 +79,7 @@ describe('CarrierManagementService', () => {
         endpointsCount: 1,
         servicesCount: 1,
         connectedTenantsCount: 3,
+        monthlyPurchaseVolumeCount: 0,
         healthStatus: 'HEALTHY' as const,
         lastHealthCheckAt: null,
         latencyMs: null,

@@ -1,7 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 import {
   SmtpEmailTransport,
@@ -24,7 +24,7 @@ function configOf(values: Record<string, unknown>): ConfigService {
 const BASE_ENV = {
   SMTP_HOST: 'smtp.example.test',
   SMTP_PORT: 587,
-  SMTP_FROM: 'no-reply@smartchain.test',
+  SMTP_FROM: 'no-reply@orca.test',
 };
 
 describe('validateSmtpConfig', () => {
@@ -36,7 +36,7 @@ describe('validateSmtpConfig', () => {
     expect(config).toMatchObject({
       host: '127.0.0.1',
       port: 1025,
-      from: 'no-reply@smartchain.local',
+      from: 'no-reply@orca.local',
       secure: false,
       requireTls: false,
     });
@@ -101,7 +101,7 @@ describe('SmtpEmailTransport.sendMail', () => {
   }
 
   it('sends with the configured from address', async () => {
-    sendMail.mockResolvedValue({ messageId: '<x@smartchain.test>' });
+    sendMail.mockResolvedValue({ messageId: '<x@orca.test>' });
 
     await build().sendMail({
       to: 'user@example.test',
@@ -111,7 +111,7 @@ describe('SmtpEmailTransport.sendMail', () => {
 
     expect(sendMail).toHaveBeenCalledWith(
       expect.objectContaining({
-        from: 'no-reply@smartchain.test',
+        from: 'no-reply@orca.test',
         to: 'user@example.test',
         subject: 'Subject',
       }),

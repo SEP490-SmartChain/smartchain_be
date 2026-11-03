@@ -1,4 +1,4 @@
--- SmartChain standard 3PL carriers demo seed data (development/staging).
+-- orca standard 3PL carriers demo seed data (development/staging).
 -- Run using the database owner:
 --   psql "$DIRECT_DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/sql/12-demo-carriers.sql
 --
@@ -15,9 +15,9 @@ BEGIN
   -- 1. Carriers
   INSERT INTO public.carriers (id, code, name, logo_url, is_active, created_at, updated_at)
   VALUES
-    (ghn_id, 'GHN', 'Giao Hàng Nhanh', 'https://smartchain.vn/assets/carriers/ghn.svg', true, now(), now()),
-    (ghtk_id, 'GHTK', 'Giao Hàng Tiết Kiệm', 'https://smartchain.vn/assets/carriers/ghtk.svg', true, now(), now()),
-    (vtp_id, 'VTP', 'Viettel Post', 'https://smartchain.vn/assets/carriers/vtp.svg', true, now(), now())
+    (ghn_id, 'GHN', 'Giao Hàng Nhanh', 'https://orca.vn/assets/carriers/ghn.svg', true, now(), now()),
+    (ghtk_id, 'GHTK', 'Giao Hàng Tiết Kiệm', 'https://orca.vn/assets/carriers/ghtk.svg', true, now(), now()),
+    (vtp_id, 'VTP', 'Viettel Post', 'https://orca.vn/assets/carriers/vtp.svg', true, now(), now())
   ON CONFLICT (code) DO NOTHING;
 
   -- Re-read IDs in case they were generated previously
@@ -35,9 +35,11 @@ BEGIN
     (gen_random_uuid(), ghtk_id, 'SANDBOX', 'https://services-staging.ghtklab.com', 'v1', true, now(), now()),
     (gen_random_uuid(), ghtk_id, 'PRODUCTION', 'https://services.giaohangtietkiem.vn', 'v1', true, now(), now()),
     -- VTP
-    (gen_random_uuid(), vtp_id, 'SANDBOX', 'https://partner.viettelpost.vn/v2', 'v2', true, now(), now()),
-    (gen_random_uuid(), vtp_id, 'PRODUCTION', 'https://api.viettelpost.vn/v2', 'v2', true, now(), now())
-  ON CONFLICT (carrier_id, environment, api_version) DO NOTHING;
+    (gen_random_uuid(), vtp_id, 'SANDBOX', 'https://partnerdev.viettelpost.vn', 'v2', true, now(), now()),
+    (gen_random_uuid(), vtp_id, 'PRODUCTION', 'https://partner.viettelpost.vn', 'v2', true, now(), now())
+  ON CONFLICT (carrier_id, environment, api_version) DO UPDATE
+    SET base_url = EXCLUDED.base_url, is_active = true, deleted_at = NULL, updated_at = now()
+    WHERE carrier_endpoints.carrier_id = vtp_id;
 
   -- 3. Carrier Services
   INSERT INTO public.carrier_services (

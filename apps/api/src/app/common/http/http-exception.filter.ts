@@ -14,7 +14,7 @@ import {
   type ApiErrorBody,
   type ApiErrorResponse,
   type LocalizedMessageArgs,
-} from '@smartchain/shared';
+} from '@orca/shared';
 
 import { I18nMessageService } from '../i18n/i18n-message.service';
 import {
@@ -29,7 +29,9 @@ interface NormalizedException extends ApiErrorBody {
   logStack?: string;
 }
 
-const CATEGORY_STATUS: Record<ApplicationErrorCategory, number> = {
+export const CATEGORY_STATUS: Readonly<
+  Record<ApplicationErrorCategory, number>
+> = {
   VALIDATION: HttpStatus.BAD_REQUEST,
   AUTHENTICATION: HttpStatus.UNAUTHORIZED,
   AUTHORIZATION: HttpStatus.FORBIDDEN,
@@ -77,7 +79,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function normalizeApplicationError(
   error: ApplicationError,
 ): NormalizedException {
-  const statusCode = CATEGORY_STATUS[error.category];
+  const statusCode =
+    error.code === 'ORDERS.PAYMENT_REQUIRED'
+      ? HttpStatus.PAYMENT_REQUIRED
+      : CATEGORY_STATUS[error.category];
   const isUnexpected =
     statusCode >= HttpStatus.INTERNAL_SERVER_ERROR &&
     error.category === 'UNEXPECTED';
@@ -166,6 +171,21 @@ function isApplicationError(error: unknown): error is ApplicationError {
   );
 }
 
+/**
+ * body-parser ném lỗi `http-errors` (không phải `HttpException`) khi body vượt
+ * giới hạn JSON. Nếu rơi vào nhánh lỗi không lường trước, client nhận 500 và
+ * các hệ thống như ERP sẽ tự thử lại mãi một request không bao giờ thành công.
+ */
+function isPayloadTooLargeError(
+  error: unknown,
+): error is Record<string, unknown> {
+  return (
+    isRecord(error) &&
+    error['type'] === 'entity.too.large' &&
+    error['status'] === HttpStatus.PAYLOAD_TOO_LARGE
+  );
+}
+
 function normalizeException(error: unknown): NormalizedException {
   if (isApplicationError(error)) {
     return normalizeApplicationError(error);
@@ -173,6 +193,17 @@ function normalizeException(error: unknown): NormalizedException {
 
   if (error instanceof HttpException) {
     return normalizeHttpException(error);
+  }
+
+  if (isPayloadTooLargeError(error)) {
+    const limitBytes = error['limit'];
+    return {
+      code: 'VALIDATION.PAYLOAD_TOO_LARGE',
+      message: 'Request body is too large.',
+      messageKey: 'common.payloadTooLarge',
+      statusCode: HttpStatus.PAYLOAD_TOO_LARGE,
+      ...(typeof limitBytes === 'number' ? { details: { limitBytes } } : {}),
+    };
   }
 
   return {

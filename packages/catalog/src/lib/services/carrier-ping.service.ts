@@ -80,18 +80,62 @@ export class CarrierPingService {
         default:
           throw carrierNotFound();
       }
-    } catch (error: unknown) {
+    } catch {
       const latencyMs = Math.max(1, this.clock.now().getTime() - startedAt);
-      const errorMessage =
-        error instanceof Error ? error.message : 'Unknown connection error.';
       this.logger.warn(
-        `Ping failed for carrier ${carrierCode} (${environment}): ${errorMessage}`,
+        `CARRIER_PING.CONNECTION_FAILED (${normalizedCode}, ${environment})`,
       );
       return {
         status: CarrierCredentialStatus.FAILED,
         latencyMs,
-        message: `Connection error: ${errorMessage}`,
+        message: 'Carrier connection failed.',
       };
+    }
+  }
+
+  /** GHTK documents Token plus X-Client-Source (the shop/partner code) on its API requests. */
+  private static ghtkHeaders(
+    token: string,
+    partnerCode: unknown,
+  ): Record<string, string> {
+    const partner = typeof partnerCode === 'string' ? partnerCode.trim() : '';
+    return partner
+      ? { Token: token, 'X-Client-Source': partner }
+      : { Token: token };
+  }
+
+  async verifyGhtkPickup(
+    credentials: Readonly<Record<string, unknown>>,
+    environment: DeploymentEnvironment,
+    pickupId: string,
+  ): Promise<void> {
+    const base = await this.endpointResolver.resolveBaseUrl(
+      'GHTK',
+      environment,
+    );
+    const response = await this.httpClient.request({
+      method: 'GET',
+      url: `${base}/services/shipment/list_pick_add`,
+      headers: CarrierPingService.ghtkHeaders(
+        String(credentials['apiToken'] ?? ''),
+        credentials['partnerCode'],
+      ),
+      timeoutMs: CarrierPingService.TIMEOUT_MS,
+    });
+    const body = response.data as { success?: unknown; data?: unknown } | null;
+    if (
+      response.status !== 200 ||
+      body?.success !== true ||
+      !Array.isArray(body.data) ||
+      !body.data.some(
+        (row: unknown) =>
+          row !== null &&
+          typeof row === 'object' &&
+          'pick_address_id' in row &&
+          String(row.pick_address_id) === pickupId,
+      )
+    ) {
+      throw new Error('Carrier pickup verification failed');
     }
   }
 
@@ -132,10 +176,7 @@ export class CarrierPingService {
       };
     }
 
-    const failureReason =
-      typeof body?.['message'] === 'string'
-        ? body['message']
-        : `GHN returned HTTP ${response.status}`;
+    const failureReason = `Carrier returned HTTP ${response.status}`;
 
     return {
       status: CarrierCredentialStatus.FAILED,
@@ -155,7 +196,10 @@ export class CarrierPingService {
     const request: CarrierPingHttpRequest = {
       method: 'GET',
       url: `${baseUrl}/services/shipment/fee`,
-      headers: { Token: token },
+      headers: CarrierPingService.ghtkHeaders(
+        token,
+        credentials['partnerCode'],
+      ),
       params: {
         pick_province: 'Hà Nội',
         pick_district: 'Quận Cầu Giấy',
@@ -178,10 +222,7 @@ export class CarrierPingService {
       };
     }
 
-    const failureReason =
-      typeof body?.['message'] === 'string'
-        ? body['message']
-        : `GHTK returned HTTP ${response.status}`;
+    const failureReason = `Carrier returned HTTP ${response.status}`;
 
     return {
       status: CarrierCredentialStatus.FAILED,
@@ -217,10 +258,7 @@ export class CarrierPingService {
       };
     }
 
-    const failureReason =
-      typeof body?.['message'] === 'string'
-        ? body['message']
-        : `Viettel Post returned HTTP ${response.status}`;
+    const failureReason = `Carrier returned HTTP ${response.status}`;
 
     return {
       status: CarrierCredentialStatus.FAILED,
@@ -263,13 +301,7 @@ export class CarrierPingService {
       };
     }
 
-    const failureReason =
-      typeof body?.['msg'] === 'string'
-        ? body['msg']
-        : typeof body?.['message'] === 'string'
-          ? body['message']
-          : `J&T Express returned HTTP ${response.status}${rawCode !== undefined ? ` (code: ${rawCode})` : ''}`;
-
+    const failureReason = `Carrier returned HTTP ${response.status}`;
     return {
       status: CarrierCredentialStatus.FAILED,
       latencyMs,

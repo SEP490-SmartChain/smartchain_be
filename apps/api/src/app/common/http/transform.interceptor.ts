@@ -12,7 +12,7 @@ import type {
   ApiSuccessResponse,
   CursorPaginatedData,
   CursorPaginationMeta,
-} from '@smartchain/shared';
+} from '@orca/shared';
 
 import {
   getRequestId,

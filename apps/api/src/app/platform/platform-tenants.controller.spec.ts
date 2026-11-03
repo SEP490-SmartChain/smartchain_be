@@ -16,8 +16,8 @@ import {
   type AuthPrincipal,
   type TenantDetailResponseDto,
   type TenantSummaryResponseDto,
-} from '@smartchain/iam';
-import type { CursorPaginatedData } from '@smartchain/shared';
+} from '@orca/iam';
+import type { CursorPaginatedData } from '@orca/shared';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
@@ -28,9 +28,12 @@ const superAdmin: AuthPrincipal = {
   userId: '00000000-0000-4000-8000-000000000001',
   tenantId: null,
   sessionId: '00000000-0000-4000-8000-000000000002',
-  email: 'superadmin@smartchain.vn',
+  actorScope: 'PLATFORM',
+  email: 'superadmin@orca.vn',
   fullName: 'Super Administrator',
-  roles: ['SUPER_ADMIN'],
+  phone: null,
+  avatarUrl: null,
+  roles: ['ORCA_ADMIN'],
   permissions: ['*'],
 };
 
@@ -38,9 +41,12 @@ const tenantAdmin: AuthPrincipal = {
   userId: '00000000-0000-4000-8000-000000000003',
   tenantId: '00000000-0000-4000-8000-000000000004',
   sessionId: '00000000-0000-4000-8000-000000000005',
+  actorScope: 'TENANT',
   email: 'admin@acme.com',
   fullName: 'Tenant Admin',
-  roles: ['TENANT_ADMIN'],
+  phone: '0901234567',
+  avatarUrl: null,
+  roles: ['SELLER_OWNER'],
   permissions: [],
 };
 
@@ -389,7 +395,7 @@ describe('PlatformTenantsController HTTP Contract', () => {
       });
     });
 
-    it('returns 403 forbidden when user does not have SUPER_ADMIN role', async () => {
+    it('returns 403 forbidden when user does not have ORCA_ADMIN role', async () => {
       mockIam.authenticate.mockResolvedValue(tenantAdmin);
 
       const response = await fetch(`${baseUrl}/v1/platform/tenants`, {
@@ -407,13 +413,27 @@ describe('PlatformTenantsController HTTP Contract', () => {
       });
       expect(mockTenantService.listTenants).not.toHaveBeenCalled();
     });
+
+    it('returns 403 forbidden for the legacy SUPER_ADMIN platform code', async () => {
+      mockIam.authenticate.mockResolvedValue({
+        ...superAdmin,
+        roles: ['SUPER_ADMIN'],
+      });
+
+      const response = await fetch(`${baseUrl}/v1/platform/tenants`, {
+        headers: { authorization: 'Bearer legacy-platform-token' },
+      });
+
+      expect(response.status).toBe(403);
+      expect(mockTenantService.listTenants).not.toHaveBeenCalled();
+    });
   });
 
   describe('OpenAPI Swagger Documentation Contract', () => {
     it('registers endpoints with status codes 200, 400, 401, 403, 404, 409, 422', () => {
       const document = SwaggerModule.createDocument(
         app,
-        new DocumentBuilder().setTitle('SmartChain').build(),
+        new DocumentBuilder().setTitle('orca').build(),
       );
 
       const listPath = document.paths['/api/v1/platform/tenants']?.get;

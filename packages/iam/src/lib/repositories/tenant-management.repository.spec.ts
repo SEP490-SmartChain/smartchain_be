@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 
 import { TenantStatus } from '@prisma/client';
-import type { PrismaService } from '@smartchain/db';
+import type { PrismaService } from '@orca/db';
 
 import {
   invalidTenantStatusTransition,
@@ -25,6 +25,7 @@ describe('TenantManagementRepository', () => {
       updateMany: jest.Mock;
     };
     withTenant: jest.Mock;
+    withOrcaContext: jest.Mock;
     $transaction: jest.Mock;
   };
 
@@ -68,7 +69,7 @@ describe('TenantManagementRepository', () => {
       updateMany: jest.Mock;
     };
     outboxEvent: {
-      create: jest.Mock;
+      createMany: jest.Mock;
     };
   };
 
@@ -112,7 +113,7 @@ describe('TenantManagementRepository', () => {
         updateMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
       outboxEvent: {
-        create: jest.fn().mockResolvedValue({ id: 'outbox-1' }),
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
     };
 
@@ -128,6 +129,7 @@ describe('TenantManagementRepository', () => {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       withTenant: jest.fn(async (_tenantId, callback) => callback(mockTx)),
+      withOrcaContext: jest.fn(async (_ctx, callback) => callback(mockTx)),
       $transaction: jest.fn(async (callback) => callback(mockTx)),
     };
 
@@ -318,7 +320,7 @@ describe('TenantManagementRepository', () => {
   describe('updateTenantStatus', () => {
     const actor = {
       id: 'admin-uuid',
-      email: 'admin@smartchain.vn',
+      email: 'admin@orca.vn',
     };
 
     it('locks the tenant row, updates status conditionally, and cleans stale opposite settings', async () => {
@@ -372,18 +374,24 @@ describe('TenantManagementRepository', () => {
       });
 
       // Outbox event created with correct payload adhering to TenantStatusChangedEventV1
-      expect(mockTx.outboxEvent.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({
-          type: 'tenant.suspended',
-          payload: expect.objectContaining({
-            beforeStatus: 'ACTIVE',
-            afterStatus: TenantStatus.SUSPENDED,
-            reason: 'PAYMENT_DEFAULT',
-            actorUserId: actor.id,
-            actorEmail: actor.email,
+      expect(mockTx.outboxEvent.createMany).toHaveBeenCalledWith({
+        data: [
+          expect.objectContaining({
+            id: expect.any(String),
+            tenantId: tenantRow.id,
+            type: 'tenant.suspended',
+            payload: expect.objectContaining({
+              beforeStatus: 'ACTIVE',
+              afterStatus: TenantStatus.SUSPENDED,
+              reason: 'PAYMENT_DEFAULT',
+              actorUserId: actor.id,
+              actorEmail: actor.email,
+            }),
           }),
-        }),
+        ],
       });
+      const [{ data: events }] = mockTx.outboxEvent.createMany.mock.calls[0];
+      const outboxEventId: string = events[0].id;
 
       // Cache blocked via port
       expect(mockTenantAccessCache.blockTenantIngest).toHaveBeenCalledWith(
@@ -394,6 +402,8 @@ describe('TenantManagementRepository', () => {
       expect(mockAuditLog.record).toHaveBeenCalledWith({
         tenantId: tenantRow.id,
         userId: actor.id,
+        entityType: 'tenant',
+        entityId: tenantRow.id,
         action: 'TENANT_SUSPENDED',
         before: { status: 'ACTIVE' },
         after: expect.objectContaining({
@@ -401,13 +411,13 @@ describe('TenantManagementRepository', () => {
           reason: 'PAYMENT_DEFAULT',
         }),
         ip: undefined,
-        outboxEventId: 'outbox-1',
+        outboxEventId,
       });
 
       // Targeted update of the specific outbox event to PUBLISHED
       expect(mockPrisma.outboxEvent.updateMany).toHaveBeenCalledWith({
         where: {
-          id: 'outbox-1',
+          id: outboxEventId,
           status: 'PENDING',
         },
         data: {

@@ -4,9 +4,9 @@
 set -euo pipefail
 
 VERSION="${1:?missing version}"
-DEPLOY_ROOT="${DEPLOY_ROOT:-/srv/smartchain}"
+DEPLOY_ROOT="${DEPLOY_ROOT:-/srv/orca}"
 COMPOSE="$DEPLOY_ROOT/infrastructure/docker/docker-compose.prod.yml"
-PROJECT=smartchain-production
+PROJECT=orca-production
 SLOT=production
 READY_TIMEOUT="${READY_TIMEOUT:-90}"
 

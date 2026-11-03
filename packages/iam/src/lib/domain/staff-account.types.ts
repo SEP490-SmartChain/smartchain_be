@@ -12,6 +12,8 @@ export interface StaffAccount {
   readonly userId: string;
   readonly fullName: string;
   readonly email: string;
+  readonly phone: string | null;
+  readonly avatarUrl: string | null;
   readonly roles: readonly AuthRole[];
   readonly lastSessionAt: Date | null;
   readonly status: StaffAccountStatus;
@@ -42,40 +44,24 @@ export interface ChangeStaffAccountStatusCommand {
   readonly changedAt: Date;
 }
 
+export interface UpdateStaffProfileCommand {
+  readonly tenantId: string | null;
+  readonly actorUserId: string;
+  readonly targetUserId: string;
+  readonly fullName?: string;
+  readonly phone?: string | null;
+  readonly avatarUrl?: string | null;
+  readonly updatedAt: Date;
+}
+
 export interface CreateStaffAccountCommand {
   readonly tenantId: string;
   readonly email: string;
   readonly fullName: string;
   readonly roleCode: InvitableRole;
-  readonly permissionScopes: string[];
   readonly invitedBy: string;
   readonly createdAt: Date;
 }
-
-/** Permission codes that Tenant Admin is allowed to delegate per invitable role.
- *  Scopes outside this allowlist will be rejected at the repository layer.
- */
-export const ROLE_PERMISSION_ALLOWLIST = {
-  DISPATCHER: [
-    'orders.view',
-    'orders.manage',
-    'shipments.view',
-    'shipments.manage',
-    'inventory.view',
-    'warehouses.view',
-  ],
-  ACCOUNTANT: [
-    'invoices.view',
-    'invoices.manage',
-    'reconciliation.view',
-    'reconciliation.manage',
-    'payments.view',
-    'reports.view',
-  ],
-} as const satisfies Record<InvitableRole, readonly string[]>;
-
-export type AllowedPermissionScope =
-  (typeof ROLE_PERMISSION_ALLOWLIST)[InvitableRole][number];
 
 /** Token thô trả về sau khi tạo user để gắn vào link email mời */
 export interface StaffInvitationToken {

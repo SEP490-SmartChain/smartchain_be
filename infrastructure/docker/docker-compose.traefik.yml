@@ -1,9 +1,9 @@
-name: smartchain-traefik
+name: orca-traefik
 
 services:
   traefik:
     image: traefik:v3.7.1
-    container_name: smartchain-traefik
+    container_name: orca-traefik
     restart: unless-stopped
     networks: [edge]
     ports: ['80:80', '443:443', '443:443/udp']
@@ -47,7 +47,7 @@ services:
 networks:
   edge:
     external: true
-    name: smartchain-edge
+    name: orca-edge
 
 volumes:
   traefik_acme:

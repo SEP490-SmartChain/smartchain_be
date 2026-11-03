@@ -28,7 +28,7 @@ const DEFAULT_OTP_TEMPLATE = `
 <html>
 <head><meta charset="UTF-8"><title>Verify Email</title></head>
 <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
-  <h2 style="color: #2563eb;">SmartChain Email Verification</h2>
+  <h2 style="color: #2563eb;">orca Email Verification</h2>
   <p>Hello {{fullName}},</p>
   <p>Your 6-digit verification code is:</p>
   <div style="font-size: 32px; font-weight: bold; letter-spacing: 6px; color: #1e40af; background-color: #eff6ff; padding: 16px; text-align: center; border-radius: 8px; margin: 20px 0;">
@@ -131,7 +131,7 @@ export class EmailService {
 
     await this.transport.sendMail({
       to: toEmail,
-      subject: `[SmartChain] Your Verification Code: ${otp}`,
+      subject: `[orca] Your Verification Code: ${otp}`,
       html: htmlContent,
     });
 

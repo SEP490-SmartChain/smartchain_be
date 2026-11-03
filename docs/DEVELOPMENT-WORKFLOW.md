@@ -1,4 +1,4 @@
-# Quy trình phát triển nội bộ SmartChain Backend
+# Quy trình phát triển nội bộ orca Backend
 
 Tài liệu này là nguồn sự thật cho cách tạo nhánh, viết code, commit, mở PR và đưa thay đổi
 từ `main` lên production. Nếu hướng dẫn ở nơi khác mâu thuẫn với file này, sửa tài liệu

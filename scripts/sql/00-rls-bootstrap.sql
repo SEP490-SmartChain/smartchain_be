@@ -1,5 +1,5 @@
 -- ============================================================================
--- SmartChain — bootstrap Row-Level Security
+-- ORCA — bootstrap Row-Level Security (SS-985)
 --
 -- Chạy MỘT LẦN bằng role owner, sau khi Prisma migrate xong:
 --   psql "$DIRECT_DATABASE_URL" -f scripts/sql/00-rls-bootstrap.sql
@@ -19,8 +19,42 @@ BEGIN
 END
 $$;
 
-GRANT CONNECT ON DATABASE smartchain TO app_user;
+-- Cấp trên database đang chạy script (orca, orca_test trong CI, ...).
+DO $$
+BEGIN
+  EXECUTE format('GRANT CONNECT ON DATABASE %I TO app_user', current_database());
+END
+$$;
 GRANT USAGE ON SCHEMA public TO app_user;
+-- Sprint5 privileged restoration functions remain unavailable to PUBLIC.
+-- Bootstrap can provision request principals after migrations on a fresh database.
+DO $$ DECLARE principal text; BEGIN
+ IF to_regprocedure('public.orca_putback_source(uuid,uuid)') IS NULL THEN RETURN; END IF;
+ FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+   EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_putback_source(uuid,uuid),public.orca_disposal_intent(uuid) TO %I',principal);
+  END IF;
+ END LOOP;
+END $$;
+
+DO $$ BEGIN
+ IF to_regprocedure('public.orca_dispatch_health_directory()') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION orca_dispatch_health_directory() TO app_user;
+ END IF;
+END $$;
+
+-- SS-1029: bootstrap may provision request roles after migrations on a fresh DB.
+-- Rebind these read-only policies to the complete request-role list, never workers.
+DO $$ DECLARE roles text; BEGIN
+ IF to_regprocedure('public.orca_report_authorized(text)') IS NULL THEN RETURN; END IF;
+ SELECT string_agg(format('%I',rolname),',') INTO roles FROM pg_roles WHERE rolname IN ('app_user','orca_app');
+ IF roles IS NOT NULL THEN
+  DROP POLICY IF EXISTS ss1029_health_delivery_read ON webhook_deliveries;
+  DROP POLICY IF EXISTS ss1029_health_job_read ON job_executions;
+  EXECUTE format('CREATE POLICY ss1029_health_delivery_read ON webhook_deliveries FOR SELECT TO %s USING (public.orca_report_authorized(''report_health.read'') AND EXISTS(SELECT 1 FROM public.outbox_events e WHERE e.id=event_id AND e.tenant_id=webhook_deliveries.tenant_id))',roles);
+  EXECUTE format('CREATE POLICY ss1029_health_job_read ON job_executions FOR SELECT TO %s USING (public.orca_report_authorized(''report_health.read''))',roles);
+ END IF;
+END $$;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_user;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_user;
 
@@ -29,6 +63,30 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_user;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO app_user;
+
+-- 1B. Role riêng cho Worker background jobs, không có superuser, không có BYPASSRLS.
+-- Chỉ tạo khi chưa tồn tại (giống app_user): script KHÔNG đặt lại mật khẩu role đã có.
+-- Migration 20261005010000 đã tạo sẵn role này ở dạng NOLOGIN; khi đó người vận hành
+-- tự đặt mật khẩu bằng `ALTER ROLE orca_worker_app WITH LOGIN PASSWORD '...'`.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'orca_worker_app') THEN
+    CREATE ROLE orca_worker_app LOGIN PASSWORD 'change_me_local_only';
+  END IF;
+END
+$$;
+
+DO $$
+BEGIN
+  EXECUTE format('GRANT CONNECT ON DATABASE %I TO orca_worker_app', current_database());
+END
+$$;
+GRANT USAGE ON SCHEMA public TO orca_worker_app;
+-- KHÔNG cấp quyền bảng ở đây. Worker chỉ có đúng các GRANT bảng/cột trong migration
+-- 20261006000000_orca_worker_least_privilege (outbox_events, user_tokens, ... — xem
+-- docs/ORCA-WORKER-PRINCIPAL.md §2). Cấp blanket / default privileges cho worker làm
+-- policy allowlist của orca_system_job_allowed vô nghĩa với các bảng không có RLS ORCA
+-- (ví dụ platform_users).
 
 
 -- 2. Bật RLS + policy cho mọi bảng có cột tenant_id
@@ -51,6 +109,15 @@ BEGIN
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t.table_name);
     EXECUTE format('ALTER TABLE public.%I FORCE  ROW LEVEL SECURITY', t.table_name);
     EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON public.%I', t.table_name);
+    -- ORCA migrations own resource/action/seller/warehouse policies. Re-running
+    -- bootstrap must not restore the legacy tenant-only permissive policy.
+    IF EXISTS (
+      SELECT 1 FROM pg_policy p
+      WHERE p.polrelid = format('public.%I', t.table_name)::regclass
+        AND p.polname = 'orca_read_guard' AND NOT p.polpermissive
+    ) THEN
+      CONTINUE;
+    END IF;
     EXECUTE format($f$
       CREATE POLICY tenant_isolation ON public.%I
         USING (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid)
@@ -81,6 +148,14 @@ BEGIN
       EXECUTE format('DROP POLICY IF EXISTS tenant_owned_insert ON public.%I', table_name);
       EXECUTE format('DROP POLICY IF EXISTS tenant_owned_update ON public.%I', table_name);
       EXECUTE format('DROP POLICY IF EXISTS tenant_owned_delete ON public.%I', table_name);
+
+      IF EXISTS (
+        SELECT 1 FROM pg_policy p
+        WHERE p.polrelid = format('public.%I', table_name)::regclass
+          AND p.polname = 'orca_read_guard' AND NOT p.polpermissive
+      ) THEN
+        CONTINUE;
+      END IF;
 
       EXECUTE format($policy$
         CREATE POLICY tenant_or_global_read ON public.%I
@@ -117,6 +192,11 @@ DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'outbox_events') THEN
     EXECUTE 'DROP POLICY IF EXISTS outbox_worker_access ON public.outbox_events';
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_policy
+      WHERE polrelid = 'public.outbox_events'::regclass
+        AND polname = 'orca_read_guard' AND NOT polpermissive
+    ) THEN
     EXECUTE $policy$
       CREATE POLICY outbox_worker_access ON public.outbox_events
         FOR ALL
@@ -127,6 +207,7 @@ BEGIN
           current_setting('app.is_worker', true) = 'true'
         )
     $policy$;
+    END IF;
   END IF;
 
   IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'users') THEN
@@ -142,6 +223,11 @@ BEGIN
 
   IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'tenant_carrier_credentials') THEN
     EXECUTE 'DROP POLICY IF EXISTS platform_admin_credential_read ON public.tenant_carrier_credentials';
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_policy
+      WHERE polrelid = 'public.tenant_carrier_credentials'::regclass
+        AND polname = 'orca_read_guard' AND NOT polpermissive
+    ) THEN
     EXECUTE $policy$
       CREATE POLICY platform_admin_credential_read ON public.tenant_carrier_credentials
         FOR SELECT
@@ -149,6 +235,7 @@ BEGIN
           current_setting('app.is_platform_admin', true) = 'true'
         )
     $policy$;
+    END IF;
   END IF;
 
   IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'job_executions') THEN
@@ -209,10 +296,12 @@ $$;
 -- Cách xác minh RLS thật sự hoạt động — đưa vào integration test:
 --
 --   BEGIN;
---   SELECT set_config('app.current_tenant', '<uuid-cua-tenant-A>', true);
---   SELECT count(*) FROM orders;   -- chỉ thấy đơn của A
---   SELECT set_config('app.current_tenant', '<uuid-cua-tenant-B>', true);
---   SELECT count(*) FROM orders;   -- chỉ thấy đơn của B
+--   SELECT set_config('app.actor_scope', 'TENANT', true),
+--          set_config('app.seller_user', '<authenticated-seller-user-uuid>', true),
+--          set_config('app.platform_user', '', true),
+--          set_config('app.current_tenant', '<authenticated-seller-uuid>', true),
+--          set_config('app.orca_action', 'orders.read', true);
+--   SELECT count(*) FROM orders;   -- chỉ thấy đơn của seller đã xác thực
 --   COMMIT;
 --
 -- Và quan trọng không kém — test trường hợp KHÔNG set context:
@@ -221,4 +310,73 @@ $$;
 -- Tham số thứ ba của set_config là `true` = chỉ có hiệu lực trong transaction.
 -- Nếu để `false`, giá trị sẽ dính vào connection và rò sang request kế tiếp
 -- dùng lại connection đó từ pool. Đây là lỗi bảo mật rất khó phát hiện.
+-- PLATFORM dùng app.platform_user và app.warehouse; policy đọc role/assignment
+-- còn hiệu lực trong DB. warehouse_ids/JWT/client filters không cấp quyền.
+-- PLATFORM_ALL không phải actor scope. Admin/Accountant vẫn qua action policy.
 -- ============================================================================
+
+-- Only the own-seller aggregate read model; PUBLIC EXECUTE is revoked in its migration.
+DO $$ BEGIN
+ IF to_regprocedure('public.orca_closeout_snapshot(uuid)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_closeout_snapshot(uuid) TO app_user;
+ END IF;
+ IF to_regprocedure('public.orca_product_outstanding(uuid)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_product_outstanding(uuid) TO app_user;
+ END IF;
+END $$;
+
+-- CI provisions its restricted application role after migrations. Keep PUBLIC revoked.
+DO $$ DECLARE helper text; BEGIN
+ IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='orca_app') THEN
+  FOREACH helper IN ARRAY ARRAY['public.orca_closeout_snapshot(uuid)','public.orca_product_outstanding(uuid)','public.orca_stock_storage_eligible(uuid)','public.orca_warehouse_outstanding(uuid)','public.orca_manager_assignment(uuid)','public.orca_warehouse_calendar(uuid,timestamp with time zone)','public.orca_asn_intake_available(uuid,timestamp with time zone)','public.orca_inventory_warning_days(uuid,uuid,integer)'] LOOP
+   IF to_regprocedure(helper) IS NOT NULL THEN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO orca_app',to_regprocedure(helper));
+   END IF;
+  END LOOP;
+ END IF;
+END $$;
+
+-- Scoped warehouse aggregates and boolean eligibility/assignment helpers; PUBLIC EXECUTE is revoked.
+-- Application principals may be provisioned after migrations (including orca_app in CI).
+-- Keep this allowlist aligned with 20261022120000_allocation_application_grants;
+-- granting EXECUTE does not replace the helpers' seller/warehouse/action checks.
+DO $$ DECLARE principal text; BEGIN
+ FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+   EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_inventory_order_lot(uuid,uuid,uuid),public.orca_order_allocation(uuid),public.orca_order_backorder_reminder(uuid),public.orca_pick_billing_intent(uuid),public.orca_pick_wave_request_create(uuid,uuid,uuid,uuid,timestamptz,text),public.orca_pick_wave_request_status(uuid) TO %I',principal);
+  END IF;
+ END LOOP;
+END $$;
+
+DO $$ BEGIN
+ IF to_regprocedure('public.orca_warehouse_outbox_evidence_allowed(text,text,uuid,uuid,jsonb,text)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_warehouse_outbox_evidence_allowed(text,text,uuid,uuid,jsonb,text) TO app_user;
+  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='orca_app') THEN
+   GRANT EXECUTE ON FUNCTION public.orca_warehouse_outbox_evidence_allowed(text,text,uuid,uuid,jsonb,text) TO orca_app;
+  END IF;
+ END IF;
+ IF to_regprocedure('public.orca_stock_storage_eligible(uuid)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_stock_storage_eligible(uuid) TO app_user;
+ END IF;
+ IF to_regprocedure('public.orca_warehouse_outstanding(uuid)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_warehouse_outstanding(uuid) TO app_user;
+ END IF;
+ IF to_regprocedure('public.orca_manager_assignment(uuid)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_manager_assignment(uuid) TO app_user;
+ END IF;
+ IF to_regprocedure('public.orca_warehouse_calendar(uuid,timestamp with time zone)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_warehouse_calendar(uuid,timestamptz) TO app_user;
+ END IF;
+ IF to_regprocedure('public.orca_asn_intake_available(uuid,timestamp with time zone)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_asn_intake_available(uuid,timestamptz) TO app_user;
+ END IF;
+ IF to_regprocedure('public.orca_report_authorized(text)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_report_authorized(text) TO app_user;
+  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='orca_app') THEN
+   GRANT EXECUTE ON FUNCTION public.orca_report_authorized(text) TO orca_app;
+  END IF;
+ END IF;
+ IF to_regprocedure('public.orca_inventory_warning_days(uuid,uuid,integer)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_inventory_warning_days(uuid,uuid,integer) TO app_user;
+ END IF;
+END $$;

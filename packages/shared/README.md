@@ -1,4 +1,4 @@
-# @smartchain/shared
+# @orca/shared
 
 Nx tags: `type:infra`, `scope:shared`
 

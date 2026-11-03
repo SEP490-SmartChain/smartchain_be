@@ -1,0 +1,15 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "target": "ES2022",
+    "noEmit": true,
+    "ignoreDeprecations": "6.0"
+  },
+  "include": [
+    "seed-packed-order-fixture.ts",
+    "replay-pending-webhooks.ts",
+    "seed-admin-divisions.ts",
+    "settlement-benchmark.ts"
+  ]
+}

@@ -5,6 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import { AuthClock } from '../adapters/auth-clock';
 import { AuthTokens } from '../adapters/auth-tokens';
 import { PasswordHasher } from '../adapters/password-hasher';
+import { forbidden } from '../domain/auth.errors';
 import type { AuthOwner, AuthProfile, AuthSession } from '../domain/auth.types';
 import { AuthRepository } from '../repositories/auth.repository';
 import { IamService } from './iam.service';
@@ -15,12 +16,24 @@ const owner: AuthOwner = {
 };
 const user: AuthProfile = {
   ...owner,
+  actorScope: 'TENANT',
   email: 'staff@example.test',
   fullName: 'Test Staff',
+  phone: '0901234567',
+  avatarUrl: 'https://cdn.example.test/avatar.webp',
   roles: ['DISPATCHER'],
   permissions: ['orders.read'],
 };
 const now = new Date('2026-09-06T00:00:00Z');
+
+function sessionFixture(): AuthSession {
+  return {
+    id: '00000000-0000-4000-8000-000000000004',
+    tokenHash: '',
+    expiresAt: new Date(now.getTime() + 100000),
+    rememberSession: false,
+  };
+}
 
 function harness() {
   const repository: jest.Mocked<AuthRepository> = {
@@ -205,6 +218,66 @@ describe('IamService', () => {
     await expect(h.service.authenticate(accessToken)).rejects.toMatchObject({
       code: 'AUTH.ACCOUNT_SUSPENDED',
     });
+  });
+
+  it('reports TENANT scope for a workspace owner row', async () => {
+    const h = harness();
+    const session = sessionFixture();
+    h.repository.findSession.mockResolvedValue({ user, session });
+    const accessToken = h.tokens.issue(
+      { ...owner, sessionId: session.id },
+      'access',
+    );
+
+    const principal = await h.service.authenticate(accessToken);
+
+    expect(principal.actorScope).toBe('TENANT');
+    expect(principal.tenantId).toBe(owner.tenantId);
+  });
+
+  it('reports PLATFORM scope with a null tenant for a platform owner row', async () => {
+    const h = harness();
+    const session = sessionFixture();
+    const platformUser: AuthProfile = {
+      ...user,
+      tenantId: null,
+      actorScope: 'PLATFORM',
+      roles: ['ORCA_ADMIN'],
+      permissions: [],
+    };
+    h.repository.findSession.mockResolvedValue({
+      user: platformUser,
+      session,
+    });
+    const accessToken = h.tokens.issue(
+      { userId: platformUser.userId, tenantId: null, sessionId: session.id },
+      'access',
+    );
+
+    const principal = await h.service.authenticate(accessToken);
+
+    expect(principal.actorScope).toBe('PLATFORM');
+    expect(principal.tenantId).toBeNull();
+  });
+
+  it('re-reads the owner row on every request so a revoked role denies the next one', async () => {
+    const h = harness();
+    const session = sessionFixture();
+    h.repository.findSession
+      .mockResolvedValueOnce({ user, session })
+      .mockRejectedValueOnce(forbidden());
+    const accessToken = h.tokens.issue(
+      { ...owner, sessionId: session.id },
+      'access',
+    );
+
+    const first = await h.service.authenticate(accessToken);
+
+    expect(first.roles).toEqual(['DISPATCHER']);
+    await expect(h.service.authenticate(accessToken)).rejects.toMatchObject({
+      code: 'AUTH.FORBIDDEN',
+    });
+    expect(h.repository.findSession).toHaveBeenCalledTimes(2);
   });
 });
 

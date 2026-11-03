@@ -1,0 +1,1298 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { packedMoney, type ChildMoneyEvidence } from '../domain/parcel-money';
+import { Injectable } from '@nestjs/common';
+import { Prisma, type Shipment } from '@prisma/client';
+import {
+  PrismaService,
+  type OrcaSystemRlsContext,
+  type OrcaDatabaseContext,
+} from '@orca/db';
+import {
+  dispatchFailure,
+  stableBookingReference,
+  DISPATCH_JOB,
+} from '../domain/dispatch-state';
+import {
+  parseDispatchSnapshot,
+  type DispatchSnapshot,
+} from '../domain/dispatch-snapshot';
+
+export interface DispatchJobData {
+  readonly tenantId: string;
+  readonly packageId: string;
+  readonly eventId?: string;
+  readonly returnOrderId?: string;
+}
+export interface DispatchLease {
+  readonly shipment: Shipment;
+  readonly token: string;
+  readonly snapshot: DispatchSnapshot;
+  readonly recover: boolean;
+}
+@Injectable()
+export class DispatchRepository {
+  constructor(private readonly db: PrismaService) {}
+  context(job: DispatchJobData): OrcaSystemRlsContext {
+    if (job.returnOrderId && job.returnOrderId !== job.packageId)
+      throw dispatchFailure('RETURN_IDENTITY_MISMATCH');
+    return {
+      actorScope: 'SYSTEM',
+      systemJob: DISPATCH_JOB,
+      jobId: job.packageId,
+      tenantId: job.tenantId,
+      action: 'shipment.read',
+    };
+  }
+  async loadPacked(job: DispatchJobData) {
+    return this.db.withOrcaContext(this.context(job), async (tx) => {
+      const returnCase = job.returnOrderId
+        ? await tx.returnOrder.findFirst({
+            where: {
+              id: job.returnOrderId,
+              tenantId: job.tenantId,
+              returnKind: 'POST_DELIVERY',
+            },
+            include: { orcaReturnLineReturnOrderId: true },
+          })
+        : null;
+      if (
+        job.returnOrderId &&
+        (!returnCase ||
+          !returnCase.authorizedByPlatformUserId ||
+          !returnCase.reverseParcel ||
+          returnCase.arrivedAt ||
+          !['AUTHORIZED', 'IN_TRANSIT'].includes(returnCase.status))
+      )
+        throw dispatchFailure('AUTHORIZED_RETURN_REQUIRED');
+      const packing = await tx.packingRecord.findFirst({
+        where: {
+          ...(returnCase
+            ? { fulfillmentOrderId: returnCase.fulfillmentOrderId }
+            : { id: job.packageId }),
+          tenantId: job.tenantId,
+        },
+        include: {
+          orcaFulfillmentOrder: {
+            include: {
+              parentOrder: true,
+              items: { include: { orcaParentOrderItem: true } },
+            },
+          },
+          orcaWarehouse: true,
+        },
+      });
+      if (
+        !packing ||
+        !packing.packedAt ||
+        !packing.contentVerifiedAt ||
+        (!returnCase &&
+          ![
+            'PACKED',
+            'LABEL_VERIFYING',
+            'LABEL_CREATED',
+            'PACKED_AWAITING_LABEL',
+          ].includes(packing.orcaFulfillmentOrder.status))
+      )
+        throw dispatchFailure('PACKED_EVIDENCE_REQUIRED');
+      const tenant = await tx.tenant.findFirst({
+        where: { id: job.tenantId },
+        select: { currentContractId: true },
+      });
+      if (!tenant?.currentContractId)
+        throw dispatchFailure('CONTRACT_REQUIRED');
+      const contract = await tx.sellerContract.findFirst({
+        where: {
+          id: tenant.currentContractId,
+          tenantId: job.tenantId,
+          status: { in: ['CONFIRMED', 'TERMINATING'] },
+          effectiveFrom: { lte: new Date() },
+          OR: [
+            { effectiveTo: null },
+            {
+              effectiveTo: {
+                gte: new Date(new Date().toISOString().slice(0, 10)),
+              },
+            },
+          ],
+        },
+      });
+      if (!contract) throw dispatchFailure('CONTRACT_REQUIRED');
+      const cod = packing.orcaFulfillmentOrder.codAmount;
+      if (!cod.isInteger() || cod.isNegative())
+        throw dispatchFailure('INVALID_PACKED_COD');
+      const moneyRows = returnCase
+        ? []
+        : await tx.$queryRaw<
+            ChildMoneyEvidence[]
+          >`SELECT * FROM orca_dispatch_order_amounts()`;
+      const order = packing.orcaFulfillmentOrder.parentOrder;
+      const amounts = [
+        order.codAmount,
+        order.customerShippingFee,
+        order.declaredValue,
+      ];
+      if (amounts.some((v) => !v.isInteger() || v.isNegative()))
+        throw dispatchFailure('INVALID_PACKED_MONEY');
+      const money = returnCase
+        ? { codVnd: '0', declaredValueVnd: '0' }
+        : packedMoney(
+            moneyRows,
+            packing.fulfillmentOrderId,
+            order.codAmount.toFixed(0),
+            order.shippingFeePayer === 'RECIPIENT'
+              ? order.customerShippingFee.toFixed(0)
+              : '0',
+            order.declaredValue.toFixed(0),
+          );
+      if (returnCase) {
+        const raw = returnCase.reverseParcel as Record<string, unknown>;
+        if (
+          !['weightG', 'lengthCm', 'widthCm', 'heightCm'].every(
+            (k) => Number.isSafeInteger(raw[k]) && Number(raw[k]) > 0,
+          )
+        )
+          throw dispatchFailure('RETURN_MEASUREMENTS_REQUIRED');
+        packing.actualWeightG = Number(raw['weightG']);
+        packing.actualLengthCm = new Prisma.Decimal(Number(raw['lengthCm']));
+        packing.actualWidthCm = new Prisma.Decimal(Number(raw['widthCm']));
+        packing.actualHeightCm = new Prisma.Decimal(Number(raw['heightCm']));
+      }
+      return {
+        packing,
+        contract,
+        ...money,
+        ...(returnCase ? { codVnd: '0', declaredValueVnd: '0' } : {}),
+        returnCase,
+      };
+    });
+  }
+  async existing(job: DispatchJobData): Promise<Shipment | null> {
+    return this.db.withOrcaContext(this.context(job), (tx) =>
+      tx.shipment.findFirst({
+        where: {
+          tenantId: job.tenantId,
+          ...(job.returnOrderId
+            ? { returnOrderId: job.returnOrderId }
+            : {
+                packingRecordId: job.packageId,
+                direction: 'OUTBOUND' as const,
+              }),
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+    );
+  }
+  private async lock(
+    tx: Prisma.TransactionClient,
+    fulfillmentId: string,
+  ): Promise<boolean> {
+    const [parent] = await tx.$queryRaw<
+      { ready: boolean }[]
+    >`SELECT public.orca_dispatch_parent_ready(${fulfillmentId}::uuid) AS ready`;
+    await tx.$queryRaw`SELECT id FROM fulfillment_orders WHERE id=${fulfillmentId}::uuid FOR UPDATE`;
+    return parent?.ready === true;
+  }
+  async createIntent(
+    job: DispatchJobData,
+    snapshot: DispatchSnapshot,
+    rating: Prisma.InputJsonValue,
+  ) {
+    const loaded = await this.loadPacked(job);
+    if (
+      loaded.codVnd !== snapshot.codVnd ||
+      loaded.declaredValueVnd !== snapshot.declaredValueVnd
+    )
+      throw dispatchFailure('PACKED_MONEY_CHANGED');
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.create' },
+      async (tx) => {
+        const parentReady = await this.lock(
+          tx,
+          loaded.packing.fulfillmentOrderId,
+        );
+        // The cancellation gate governs outbound booking. An authorized reverse
+        // case is separately locked and checked below against its delivered source.
+        if (!loaded.returnCase && !parentReady)
+          throw dispatchFailure('ORDER_BLOCKED');
+        const existing = await tx.shipment.findFirst({
+          where: {
+            tenantId: job.tenantId,
+            ...(job.returnOrderId
+              ? { returnOrderId: job.returnOrderId }
+              : {
+                  packingRecordId: job.packageId,
+                  direction: 'OUTBOUND' as const,
+                }),
+          },
+          orderBy: { createdAt: 'desc' },
+        });
+        if (existing) return existing;
+        if (job.returnOrderId) {
+          await tx.$executeRaw`SELECT public.orca_reverse_lock_source(${job.returnOrderId}::uuid)`;
+          const source = await tx.returnOrder.findFirst({
+            where: {
+              id: job.returnOrderId,
+              tenantId: job.tenantId,
+              arrivedAt: null,
+              status: { in: ['AUTHORIZED', 'IN_TRANSIT'] },
+            },
+          });
+          if (!source) throw dispatchFailure('AUTHORIZED_RETURN_REQUIRED');
+        }
+        const current = await tx.packingRecord.findFirst({
+          where: {
+            id: loaded.packing.id,
+            tenantId: job.tenantId,
+            version: snapshot.packingVersion,
+            packedAt: { not: null },
+            contentVerifiedAt: { not: null },
+          },
+        });
+        if (!current) throw dispatchFailure('PACKING_CHANGED');
+        const candidate = snapshot.candidates[0];
+        if (!candidate) throw dispatchFailure('NO_ELIGIBLE_CARRIER');
+        if (!job.returnOrderId)
+          await tx.dispatchDecision.create({
+            data: {
+              tenantId: job.tenantId,
+              fulfillmentOrderId: current.fulfillmentOrderId,
+              warehouseId: current.warehouseId,
+              selectedCarrierId: candidate.carrierId,
+              selectedServiceId: candidate.serviceId,
+              carrierAccountId: candidate.accountId,
+              matchedRuleId: snapshot.ruleId,
+              ruleVersion: snapshot.ruleVersion,
+              kind: 'CARRIER',
+              decisionVersion: 1,
+              decisionReason: snapshot.ruleId
+                ? 'MATCHED_CARRIER_RULE'
+                : 'PLATFORM_DEFAULT',
+              snapshot: snapshot as unknown as Prisma.InputJsonValue,
+            },
+          });
+        return tx.shipment.create({
+          data: {
+            tenantId: job.tenantId,
+            fulfillmentOrderId: current.fulfillmentOrderId,
+            packingRecordId: current.id,
+            warehouseId: current.warehouseId,
+            carrierId: candidate.carrierId,
+            serviceId: candidate.serviceId,
+            carrierAccountId: candidate.accountId,
+            credentialId: null,
+            bookingRef: job.returnOrderId
+              ? `orca-r-${job.returnOrderId}`
+              : stableBookingReference(current.id),
+            returnOrderId: job.returnOrderId ?? null,
+            bookingState: 'INTENT',
+            direction: job.returnOrderId ? 'RETURN' : 'OUTBOUND',
+            active: true,
+            status: 'BOOKING_PENDING',
+            chargeableWeightG: candidate.chargeableWeightG,
+            shippingFee: candidate.purchaseVnd,
+            purchaseExpectedFeeVnd: candidate.purchaseVnd,
+            sellerFreightSnapshotVnd: snapshot.sellerFeeVnd,
+            codAmountVnd: loaded.codVnd,
+            ratingSnapshot: rating,
+            dispatchSnapshot: snapshot as unknown as Prisma.InputJsonValue,
+          },
+        });
+      },
+    );
+  }
+  async claim(job: DispatchJobData): Promise<DispatchLease | null> {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        const row = await tx.shipment.findFirst({
+          where: {
+            tenantId: job.tenantId,
+            ...(job.returnOrderId
+              ? { returnOrderId: job.returnOrderId }
+              : {
+                  packingRecordId: job.packageId,
+                  direction: 'OUTBOUND' as const,
+                }),
+            active: true,
+          },
+          orderBy: { createdAt: 'desc' },
+        });
+        if (
+          !row ||
+          row.nextAttemptAt > new Date() ||
+          (row.bookingState === 'CONFIRMED' && row.labelUrl) ||
+          (row.leaseUntil && row.leaseUntil > new Date())
+        )
+          return null;
+        const parentReady = await this.lock(tx, row.fulfillmentOrderId);
+        if (!parentReady && (!job.returnOrderId || row.direction !== 'RETURN'))
+          return null;
+        const snapshot = parseDispatchSnapshot(row.dispatchSnapshot);
+        const token = randomUUID();
+        const updated = await tx.shipment.updateMany({
+          where: {
+            id: row.id,
+            tenantId: job.tenantId,
+            version: row.version,
+            OR: [{ leaseUntil: null }, { leaseUntil: { lte: new Date() } }],
+          },
+          data: {
+            leaseToken: token,
+            leaseUntil: new Date(Date.now() + 60000),
+            version: { increment: 1 },
+          },
+        });
+        if (!updated.count) return null;
+        return {
+          shipment: { ...row, version: row.version + 1, leaseToken: token },
+          token,
+          snapshot,
+          recover:
+            row.bookingState === 'REQUESTED' || row.bookingState === 'UNKNOWN',
+        };
+      },
+    );
+  }
+  private async owned(tx: Prisma.TransactionClient, lease: DispatchLease) {
+    await this.lock(tx, lease.shipment.fulfillmentOrderId);
+    const row = await tx.shipment.findFirst({
+      where: {
+        id: lease.shipment.id,
+        tenantId: lease.shipment.tenantId,
+        leaseToken: lease.token,
+        active: true,
+      },
+    });
+    if (!row) throw dispatchFailure('STALE_DISPATCH_LEASE');
+    return row;
+  }
+  async requested(
+    job: DispatchJobData,
+    lease: DispatchLease,
+    requestHash: string,
+  ) {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        const row = await this.owned(tx, lease);
+        if (row.bookingState !== 'INTENT')
+          throw dispatchFailure('INVALID_CREATION_STATE');
+        const attemptNo =
+          (await tx.dispatchAttempt.count({
+            where: {
+              tenantId: job.tenantId,
+              fulfillmentOrderId: row.fulfillmentOrderId,
+            },
+          })) + 1;
+        const attempt = await tx.dispatchAttempt.create({
+          data: {
+            tenantId: job.tenantId,
+            fulfillmentOrderId: row.fulfillmentOrderId,
+            warehouseId: row.warehouseId,
+            carrierId: row.carrierId,
+            carrierAccountId: row.carrierAccountId,
+            credentialId: null,
+            attemptNo,
+            isFallback: row.candidateIndex > 0,
+            outcome: 'UNKNOWN',
+            durationMs: 0,
+            bookingState: 'REQUESTED',
+            bookingRef: row.bookingRef,
+            requestHash,
+            fencingToken: lease.token,
+          },
+        });
+        await tx.shipment.update({
+          where: { id: row.id },
+          data: { bookingState: 'REQUESTED' },
+        });
+        return attempt.id;
+      },
+    );
+  }
+  private async finishAttempt(
+    tx: Prisma.TransactionClient,
+    job: DispatchJobData,
+    lease: DispatchLease,
+    id: string,
+    data: Pick<
+      Prisma.DispatchAttemptUpdateManyMutationInput,
+      'outcome' | 'bookingState'
+    >,
+  ): Promise<void> {
+    const where = { id, tenantId: job.tenantId, fencingToken: lease.token };
+    const attempt = await tx.dispatchAttempt.findFirst({
+      where,
+      select: { createdAt: true },
+    });
+    if (!attempt) throw dispatchFailure('STALE_DISPATCH_LEASE');
+    await tx.dispatchAttempt.updateMany({
+      where,
+      data: {
+        ...data,
+        durationMs: Math.min(
+          2147483647,
+          Math.max(0, Date.now() - attempt.createdAt.getTime()),
+        ),
+      },
+    });
+  }
+  async defer(
+    job: DispatchJobData,
+    lease: DispatchLease,
+    reason: string,
+    unknown: boolean,
+    delayMs: number,
+    attemptId?: string,
+  ) {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        const row = await this.owned(tx, lease);
+        await tx.shipment.update({
+          where: { id: row.id },
+          data: {
+            bookingState: unknown ? 'UNKNOWN' : row.bookingState,
+            verifyCount: unknown ? { increment: 1 } : row.verifyCount,
+            failureCode: reason,
+            nextAttemptAt: new Date(Date.now() + delayMs),
+            leaseToken: null,
+            leaseUntil: null,
+            version: { increment: 1 },
+          },
+        });
+        if (unknown && !job.returnOrderId)
+          await tx.fulfillmentOrder.update({
+            where: { id: row.fulfillmentOrderId },
+            data: { status: 'LABEL_VERIFYING', version: { increment: 1 } },
+          });
+        if (attemptId)
+          await this.finishAttempt(tx, job, lease, attemptId, {
+            outcome: unknown ? 'UNKNOWN' : 'HTTP_ERROR',
+            bookingState: unknown ? 'UNKNOWN' : 'FAILED',
+          });
+        if (
+          row.verifyCount === 4 ||
+          (!unknown && reason === 'DISPATCH.BREAKER_UNAVAILABLE')
+        )
+          await this.exception(tx, row, reason);
+      },
+    );
+  }
+  async failure(
+    job: DispatchJobData,
+    lease: DispatchLease,
+    reason: string,
+    delayMs: number | null,
+    attemptId?: string,
+  ) {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        const row = await this.owned(tx, lease);
+        if (row.bookingState === 'UNKNOWN' || row.bookingState === 'CONFIRMED')
+          throw dispatchFailure('UNCERTAIN_OR_CONFIRMED_BOOKING');
+        if (attemptId)
+          await this.finishAttempt(tx, job, lease, attemptId, {
+            outcome: 'HTTP_ERROR',
+            bookingState: 'FAILED',
+          });
+        if (delayMs !== null) {
+          await tx.shipment.update({
+            where: { id: row.id },
+            data: {
+              bookingState: 'INTENT',
+              retryCount: { increment: 1 },
+              failureCode: reason,
+              nextAttemptAt: new Date(Date.now() + delayMs),
+              leaseToken: null,
+              leaseUntil: null,
+              version: { increment: 1 },
+            },
+          });
+          return;
+        }
+        const nextIndex = row.candidateIndex + 1;
+        const candidate = lease.snapshot.candidates[nextIndex];
+        await tx.shipment.update({
+          where: { id: row.id },
+          data: {
+            bookingState: 'FAILED',
+            active: false,
+            failureCode: reason,
+            leaseToken: null,
+            leaseUntil: null,
+            version: { increment: 1 },
+          },
+        });
+        if (!candidate) {
+          if (!job.returnOrderId)
+            await tx.fulfillmentOrder.update({
+              where: { id: row.fulfillmentOrderId },
+              data: {
+                status: 'PACKED_AWAITING_LABEL',
+                version: { increment: 1 },
+              },
+            });
+          await this.exception(tx, row, reason);
+          return;
+        }
+        if (!job.returnOrderId)
+          await tx.fulfillmentOrder.update({
+            where: { id: row.fulfillmentOrderId },
+            data: { status: 'PACKED', version: { increment: 1 } },
+          });
+        await tx.shipment.create({
+          data: {
+            tenantId: row.tenantId,
+            fulfillmentOrderId: row.fulfillmentOrderId,
+            packingRecordId: row.packingRecordId,
+            warehouseId: row.warehouseId,
+            carrierId: candidate.carrierId,
+            serviceId: candidate.serviceId,
+            carrierAccountId: candidate.accountId,
+            credentialId: null,
+            bookingRef: row.bookingRef,
+            bookingState: 'INTENT',
+            direction: row.direction,
+            returnOrderId: row.returnOrderId,
+            active: true,
+            status: 'BOOKING_PENDING',
+            chargeableWeightG: candidate.chargeableWeightG,
+            shippingFee: candidate.purchaseVnd,
+            purchaseExpectedFeeVnd: candidate.purchaseVnd,
+            sellerFreightSnapshotVnd: row.sellerFreightSnapshotVnd,
+            codAmountVnd: row.codAmountVnd,
+            ratingSnapshot: row.ratingSnapshot ?? Prisma.JsonNull,
+            dispatchSnapshot: row.dispatchSnapshot ?? Prisma.JsonNull,
+            candidateIndex: nextIndex,
+          },
+        });
+      },
+    );
+  }
+  /**
+   * Fences a confirmed booking as CANCEL_REQUESTED before any carrier call. CANCEL_UNKNOWN and an
+   * expired CANCEL_REQUESTED lease are retried here: carrier cancellation is idempotent by reference.
+   */
+  async claimCancel(
+    job: DispatchJobData,
+  ): Promise<{ lease: DispatchLease; attemptId: string } | null> {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        const row = await tx.shipment.findFirst({
+          where: {
+            tenantId: job.tenantId,
+            packingRecordId: job.packageId,
+            active: true,
+            trackingNumber: { not: null },
+            bookingState: {
+              in: ['CONFIRMED', 'CANCEL_REQUESTED', 'CANCEL_UNKNOWN'],
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+        });
+        const now = new Date();
+        if (
+          !row ||
+          !row.bookingRef ||
+          (row.bookingState !== 'CONFIRMED' && row.nextAttemptAt > now) ||
+          (row.leaseUntil && row.leaseUntil > now)
+        )
+          return null;
+        const snapshot = parseDispatchSnapshot(row.dispatchSnapshot);
+        const token = randomUUID();
+        const updated = await tx.shipment.updateMany({
+          where: {
+            id: row.id,
+            tenantId: job.tenantId,
+            version: row.version,
+            OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }],
+          },
+          data: {
+            bookingState: 'CANCEL_REQUESTED',
+            leaseToken: token,
+            leaseUntil: new Date(now.getTime() + 60000),
+            version: { increment: 1 },
+          },
+        });
+        if (!updated.count) return null;
+        const attempt = await tx.dispatchAttempt.create({
+          data: {
+            tenantId: job.tenantId,
+            fulfillmentOrderId: row.fulfillmentOrderId,
+            warehouseId: row.warehouseId,
+            carrierId: row.carrierId,
+            carrierAccountId: row.carrierAccountId,
+            credentialId: null,
+            attemptNo:
+              (await tx.dispatchAttempt.count({
+                where: {
+                  tenantId: job.tenantId,
+                  fulfillmentOrderId: row.fulfillmentOrderId,
+                },
+              })) + 1,
+            isFallback: row.candidateIndex > 0,
+            outcome: 'UNKNOWN',
+            durationMs: 0,
+            bookingState: 'CANCEL_REQUESTED',
+            bookingRef: row.bookingRef,
+            requestHash: createHash('sha256')
+              .update(`cancel:${row.bookingRef}`)
+              .digest('hex'),
+            fencingToken: token,
+          },
+        });
+        return {
+          lease: {
+            shipment: {
+              ...row,
+              bookingState: 'CANCEL_REQUESTED',
+              version: row.version + 1,
+              leaseToken: token,
+            },
+            token,
+            snapshot,
+            recover: false,
+          },
+          attemptId: attempt.id,
+        };
+      },
+    );
+  }
+  /** True when an operator has asked to cancel this package's active waybill. */
+  async hasCancelIntent(job: DispatchJobData): Promise<boolean> {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.read' },
+      async (tx) =>
+        (await tx.shipment.count({
+          where: {
+            tenantId: job.tenantId,
+            packingRecordId: job.packageId,
+            active: true,
+            bookingState: { in: ['CANCEL_REQUESTED', 'CANCEL_UNKNOWN'] },
+          },
+        })) > 0,
+    );
+  }
+  /**
+   * Operator entry (UC-101): the SQL function re-checks role, warehouse assignment and the
+   * not-handed-over precondition, and only moves CONFIRMED -> CANCEL_REQUESTED.
+   */
+  async requestCancel(
+    context: OrcaDatabaseContext,
+    id: string,
+  ): Promise<
+    'REQUESTED' | 'ALREADY_REQUESTED' | 'ALREADY_CANCELLED' | 'RETRY_SCHEDULED'
+  > {
+    try {
+      const rows = await this.db.withOrcaActor(
+        { ...context, action: 'shipment.update' },
+        (tx) =>
+          tx.$queryRaw<
+            { result: string }[]
+          >`SELECT orca_request_waybill_cancel(${id}::uuid) AS result`,
+      );
+      const result = rows[0]?.result;
+      if (
+        result === 'REQUESTED' ||
+        result === 'ALREADY_REQUESTED' ||
+        result === 'ALREADY_CANCELLED' ||
+        result === 'RETRY_SCHEDULED'
+      )
+        return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      if (message.includes('SHIPMENT_NOT_FOUND'))
+        throw dispatchFailure('SHIPMENT_NOT_FOUND');
+      if (message.includes('SHIPMENT_NOT_CANCELLABLE'))
+        throw dispatchFailure('CANCELLATION_NOT_ALLOWED');
+      throw error;
+    }
+    throw dispatchFailure('INVALID_CANCELLATION_RESULT');
+  }
+  /** The carrier positively confirmed cancellation; only now does the booking slot reopen. */
+  async cancelConfirmed(
+    job: DispatchJobData,
+    lease: DispatchLease,
+    attemptId: string,
+  ) {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        const row = await this.owned(tx, lease);
+        if (row.bookingState !== 'CANCEL_REQUESTED')
+          throw dispatchFailure('INVALID_CANCELLATION_STATE');
+        await tx.shipment.update({
+          where: { id: row.id },
+          data: {
+            bookingState: 'CANCELLED',
+            status: 'CANCELLED',
+            active: false,
+            cancelledAt: new Date(),
+            failureCode: null,
+            leaseToken: null,
+            leaseUntil: null,
+            version: { increment: 1 },
+          },
+        });
+        await this.finishAttempt(tx, job, lease, attemptId, {
+          outcome: 'SUCCESS',
+          bookingState: 'CANCELLED',
+        });
+        // The seller's freight fee for a cancelled waybill is voided once, in the same transaction.
+        await tx.$queryRaw`SELECT orca_dispatch_void_freight(${row.id}::uuid)`;
+      },
+    );
+  }
+  /**
+   * Outcome unknown: the carrier may have cancelled. The booking stays active (no new slot, no
+   * stock or fee reversal) and is retried; repeated uncertainty raises an operational exception.
+   */
+  async cancelUnknown(
+    job: DispatchJobData,
+    lease: DispatchLease,
+    attemptId: string,
+    reason: string,
+    delayMs: number,
+  ) {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        const row = await this.owned(tx, lease);
+        await tx.shipment.update({
+          where: { id: row.id },
+          data: {
+            bookingState: 'CANCEL_UNKNOWN',
+            verifyCount: { increment: 1 },
+            failureCode: reason,
+            nextAttemptAt: new Date(Date.now() + delayMs),
+            leaseToken: null,
+            leaseUntil: null,
+            version: { increment: 1 },
+          },
+        });
+        await this.finishAttempt(tx, job, lease, attemptId, {
+          outcome: 'CANCEL_UNKNOWN',
+          bookingState: 'CANCEL_UNKNOWN',
+        });
+        if (row.verifyCount >= 4) await this.exception(tx, row, reason);
+      },
+    );
+  }
+  /**
+   * Definite non-cancellation (e.g. carrier already started handover): the booking stays CONFIRMED
+   * and an operational exception asks a human to decide. Nothing is reversed.
+   */
+  async cancelRefused(
+    job: DispatchJobData,
+    lease: DispatchLease,
+    attemptId: string,
+    reason: string,
+  ) {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        const row = await this.owned(tx, lease);
+        await tx.shipment.update({
+          where: { id: row.id },
+          data: {
+            bookingState: 'CONFIRMED',
+            failureCode: reason,
+            leaseToken: null,
+            leaseUntil: null,
+            version: { increment: 1 },
+          },
+        });
+        await this.finishAttempt(tx, job, lease, attemptId, {
+          outcome: 'HTTP_ERROR',
+          bookingState: 'CONFIRMED',
+        });
+        await this.exception(tx, row, reason);
+      },
+    );
+  }
+  private async exception(
+    tx: Prisma.TransactionClient,
+    row: Shipment,
+    reason: string,
+  ) {
+    const existing = await tx.operationalException.findFirst({
+      where: {
+        tenantId: row.tenantId,
+        aggregateType: 'shipment',
+        aggregateId: row.id,
+        reasonCode: reason,
+        status: 'OPEN',
+      },
+    });
+    if (existing) return;
+    await tx.operationalException.create({
+      data: {
+        tenantId: row.tenantId,
+        warehouseId: row.warehouseId,
+        aggregateType: 'shipment',
+        aggregateId: row.id,
+        reasonCode: reason,
+        status: 'OPEN',
+        correlationId: row.bookingRef ?? row.id,
+        evidenceRefs: {
+          shipmentId: row.id,
+          packingRecordId: row.packingRecordId,
+        },
+      },
+    });
+  }
+  async absent(
+    job: DispatchJobData,
+    lease: DispatchLease,
+    evidenceCode: string,
+  ) {
+    if (!/^[A-Z0-9_.-]{1,100}$/.test(evidenceCode))
+      throw dispatchFailure('ABSENCE_EVIDENCE_REQUIRED');
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        const row = await this.owned(tx, lease);
+        if (!['UNKNOWN', 'REQUESTED'].includes(row.bookingState))
+          throw dispatchFailure('INVALID_VERIFICATION_STATE');
+        await tx.shipment.update({
+          where: { id: row.id },
+          data: {
+            bookingState: 'INTENT',
+            leaseToken: null,
+            leaseUntil: null,
+            nextAttemptAt: new Date(),
+            version: { increment: 1 },
+            failureCode: null,
+          },
+        });
+        await tx.dispatchAttempt.updateMany({
+          where: {
+            tenantId: job.tenantId,
+            fulfillmentOrderId: row.fulfillmentOrderId,
+            carrierId: row.carrierId,
+            bookingState: { in: ['UNKNOWN', 'REQUESTED'] },
+          },
+          data: {
+            bookingState: 'FAILED',
+            lookupEvidence: {
+              kind: 'ABSENT',
+              evidenceCode,
+              verifiedAt: new Date().toISOString(),
+            },
+          },
+        });
+      },
+    );
+  }
+  async confirm(
+    job: DispatchJobData,
+    lease: DispatchLease,
+    trackingNumber: string,
+    attemptId?: string,
+  ) {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        const row = await this.owned(tx, lease);
+        if (row.trackingNumber && row.trackingNumber !== trackingNumber)
+          throw dispatchFailure('TRACKING_CONFLICT');
+        await tx.shipment.update({
+          where: { id: row.id },
+          data: {
+            bookingState: 'CONFIRMED',
+            trackingNumber,
+            status: 'LABEL_CREATED',
+            failureCode: null,
+          },
+        });
+        if (!job.returnOrderId)
+          await tx.fulfillmentOrder.update({
+            where: { id: row.fulfillmentOrderId },
+            data: { status: 'LABEL_CREATED', version: { increment: 1 } },
+          });
+        if (attemptId)
+          await this.finishAttempt(tx, job, lease, attemptId, {
+            outcome: 'SUCCESS',
+            bookingState: 'CONFIRMED',
+          });
+        else
+          await tx.dispatchAttempt.updateMany({
+            where: {
+              tenantId: job.tenantId,
+              fulfillmentOrderId: row.fulfillmentOrderId,
+              carrierId: row.carrierId,
+              bookingRef: row.bookingRef,
+              bookingState: { in: ['REQUESTED', 'UNKNOWN'] },
+            },
+            data: {
+              outcome: 'SUCCESS',
+              bookingState: 'CONFIRMED',
+              lookupEvidence: {
+                kind: 'FOUND',
+                trackingNumber,
+                verifiedAt: new Date().toISOString(),
+              },
+            },
+          });
+        const amount = lease.snapshot.sellerFeeVnd;
+        await tx.billableEvent.createMany({
+          data: {
+            tenantId: row.tenantId,
+            feeType: 'FREIGHT',
+            refType: job.returnOrderId ? 'RETURN_ORDER' : 'PACKING_RECORD',
+            refId: job.packageId,
+            componentKey: job.returnOrderId
+              ? 'return-freight'
+              : 'outbound-freight',
+            eventAt: new Date(),
+            tariffVersionRef: lease.snapshot.freightTariffId,
+            freightTariffVersionId: lease.snapshot.freightTariffId,
+            quantity: '1',
+            unit: 'PARCEL',
+            unitPriceVnd: amount,
+            amountVnd: amount,
+            calculationSnapshot: row.ratingSnapshot ?? {},
+          },
+          skipDuplicates: true,
+        });
+        await tx.$queryRaw`SELECT * FROM public.orca_dispatch_post_freight()`;
+      },
+    );
+  }
+  async postFreight(job: DispatchJobData): Promise<void> {
+    await this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        await tx.$queryRaw`SELECT * FROM public.orca_dispatch_post_freight()`;
+      },
+    );
+  }
+  async labelSaved(job: DispatchJobData, lease: DispatchLease, key: string) {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        const row = await this.owned(tx, lease);
+        if (row.bookingState !== 'CONFIRMED')
+          throw dispatchFailure('LABEL_REQUIRES_CONFIRMED_BOOKING');
+        await tx.shipment.update({
+          where: { id: row.id },
+          data: {
+            labelUrl: key,
+            leaseToken: null,
+            leaseUntil: null,
+            version: { increment: 1 },
+            failureCode: null,
+          },
+        });
+        if (job.eventId)
+          await tx.outboxEvent.updateMany({
+            where: {
+              id: job.eventId,
+              tenantId: job.tenantId,
+              type: job.returnOrderId
+                ? 'return.reverse_requested'
+                : 'package.packed',
+              aggregateId: job.packageId,
+            },
+            data: { status: 'PUBLISHED', publishedAt: new Date() },
+          });
+      },
+    );
+  }
+  async due(limit = 25) {
+    return this.db.withSystemJobContext(DISPATCH_JOB, 'shipment.read', (tx) =>
+      tx.shipment.findMany({
+        where: {
+          active: true,
+          packingRecordId: { not: null },
+          nextAttemptAt: { lte: new Date() },
+          OR: [
+            { bookingState: { in: ['INTENT', 'REQUESTED', 'UNKNOWN'] } },
+            { bookingState: 'CONFIRMED', labelUrl: null },
+            // Operator-requested waybill cancellation (UC-101); uncertain ones retry a bounded number of times.
+            { bookingState: 'CANCEL_REQUESTED' },
+            { bookingState: 'CANCEL_UNKNOWN', verifyCount: { lt: 5 } },
+          ],
+          AND: [
+            { OR: [{ leaseUntil: null }, { leaseUntil: { lte: new Date() } }] },
+          ],
+        },
+        select: {
+          id: true,
+          tenantId: true,
+          packingRecordId: true,
+          returnOrderId: true,
+          version: true,
+        },
+        orderBy: { nextAttemptAt: 'asc' },
+        take: limit,
+      }),
+    );
+  }
+  async pendingEvents(limit = 25) {
+    return this.db.withSystemJobContext(DISPATCH_JOB, 'outbox.read', (tx) =>
+      tx.outboxEvent.findMany({
+        where: {
+          ownerScope: 'TENANT',
+          type: { in: ['package.packed', 'return.reverse_requested'] },
+          status: 'PENDING',
+          tenantId: { not: null },
+          availableAt: { lte: new Date() },
+        },
+        select: {
+          id: true,
+          tenantId: true,
+          aggregateId: true,
+          payload: true,
+          type: true,
+        },
+        orderBy: { createdAt: 'asc' },
+        take: limit,
+      }),
+    );
+  }
+  async markEnqueued(job: DispatchJobData, eventId: string) {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      (tx) =>
+        tx.outboxEvent.updateMany({
+          where: {
+            id: eventId,
+            tenantId: job.tenantId,
+            aggregateId: job.packageId,
+            type: job.returnOrderId
+              ? 'return.reverse_requested'
+              : 'package.packed',
+            ownerScope: 'TENANT',
+          },
+          data: { status: 'PUBLISHED', publishedAt: new Date() },
+        }),
+    );
+  }
+  async deferEvent(eventId: string, reason: string): Promise<void> {
+    await this.db.withSystemJobContext(
+      DISPATCH_JOB,
+      'outbox.read',
+      async (tx) => {
+        await tx.$queryRaw`SELECT orca_dispatch_defer_event(${eventId}::uuid,${reason})`;
+      },
+    );
+  }
+  async preparationFailed(job: DispatchJobData, reason: string) {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        if (job.returnOrderId) {
+          const source = await tx.returnOrder.findFirst({
+            where: { id: job.returnOrderId, tenantId: job.tenantId },
+          });
+          if (!source) throw dispatchFailure('AUTHORIZED_RETURN_REQUIRED');
+          const prior = await tx.operationalException.findFirst({
+            where: {
+              tenantId: job.tenantId,
+              returnOrderId: source.id,
+              reasonCode: reason,
+              status: 'OPEN',
+            },
+          });
+          if (!prior)
+            await tx.operationalException.create({
+              data: {
+                id: randomUUID(),
+                tenantId: job.tenantId,
+                warehouseId: source.originWarehouseId,
+                returnOrderId: source.id,
+                aggregateType: 'return',
+                aggregateId: source.id,
+                reasonCode: reason,
+                status: 'OPEN',
+                correlationId: source.id,
+                evidenceRefs: { returnOrderId: source.id },
+              },
+            });
+          return;
+        }
+        const packing = await tx.packingRecord.findFirst({
+          where: { id: job.packageId, tenantId: job.tenantId },
+        });
+        if (!packing) throw dispatchFailure('PACKED_EVIDENCE_REQUIRED');
+        await this.lock(tx, packing.fulfillmentOrderId);
+        const active = await tx.shipment.findFirst({
+          where: {
+            tenantId: job.tenantId,
+            fulfillmentOrderId: packing.fulfillmentOrderId,
+            active: true,
+          },
+        });
+        if (active) return;
+        const exists = await tx.operationalException.findFirst({
+          where: {
+            tenantId: job.tenantId,
+            aggregateType: 'packing',
+            aggregateId: job.packageId,
+            reasonCode: reason,
+            status: 'OPEN',
+          },
+        });
+        if (!exists)
+          await tx.operationalException.create({
+            data: {
+              tenantId: job.tenantId,
+              warehouseId: packing.warehouseId,
+              aggregateType: 'packing',
+              aggregateId: job.packageId,
+              reasonCode: reason,
+              status: 'OPEN',
+              correlationId: job.packageId,
+              evidenceRefs: {},
+            },
+          });
+        await tx.fulfillmentOrder.update({
+          where: { id: packing.fulfillmentOrderId },
+          data: { status: 'PACKED_AWAITING_LABEL', version: { increment: 1 } },
+        });
+      },
+    );
+  }
+  async list(
+    context: OrcaDatabaseContext,
+    query: { limit: number; cursor?: string; warehouseId?: string },
+  ) {
+    return this.db.withOrcaActor(
+      {
+        ...context,
+        action: 'shipment.read',
+        ...(query.warehouseId ? { warehouseId: query.warehouseId } : {}),
+      },
+      async (tx) => {
+        const items = await tx.shipment.findMany({
+          where: {
+            ...(context.actorScope === 'TENANT'
+              ? { tenantId: context.tenantId }
+              : {}),
+            ...(query.warehouseId ? { warehouseId: query.warehouseId } : {}),
+            ...(query.cursor ? { id: { gt: query.cursor } } : {}),
+          },
+          select: {
+            id: true,
+            tenantId: true,
+            warehouseId: true,
+            fulfillmentOrderId: true,
+            packingRecordId: true,
+            carrierId: true,
+            serviceId: true,
+            trackingNumber: true,
+            bookingState: true,
+            status: true,
+            labelUrl: true,
+            dispatchSnapshot: true,
+            candidateIndex: true,
+            version: true,
+            failureCode: true,
+            createdAt: true,
+          },
+          orderBy: { id: 'asc' },
+          take: query.limit + 1,
+        });
+        return {
+          items: items
+            .slice(0, query.limit)
+            .map(({ labelUrl, dispatchSnapshot, candidateIndex, ...r }) => ({
+              ...r,
+              carrierCode: this.carrierCode(dispatchSnapshot, candidateIndex),
+              labelAvailable: !!labelUrl,
+            })),
+          pagination: {
+            limit: query.limit,
+            hasNext: items.length > query.limit,
+            nextCursor:
+              items.length > query.limit
+                ? (items[query.limit - 1]?.id ?? null)
+                : null,
+          },
+        };
+      },
+    );
+  }
+  async breakerDirectory(context: OrcaDatabaseContext) {
+    return this.db.withOrcaActor(
+      { ...context, action: 'integration_health.read' },
+      (tx) =>
+        tx.$queryRaw<
+          Array<{
+            account_id: string;
+            carrier_id: string;
+            warehouse_id: string;
+            environment: string;
+            status: string;
+          }>
+        >`SELECT * FROM orca_dispatch_health_directory()`,
+    );
+  }
+  async detail(context: OrcaDatabaseContext, id: string) {
+    return this.db.withOrcaActor(
+      { ...context, action: 'shipment.read' },
+      async (tx) => {
+        const row = await tx.shipment.findFirst({
+          where: {
+            id,
+            ...(context.actorScope === 'TENANT'
+              ? { tenantId: context.tenantId }
+              : {}),
+          },
+          select: {
+            id: true,
+            tenantId: true,
+            warehouseId: true,
+            fulfillmentOrderId: true,
+            packingRecordId: true,
+            carrierId: true,
+            serviceId: true,
+            trackingNumber: true,
+            bookingState: true,
+            status: true,
+            labelUrl: true,
+            dispatchSnapshot: true,
+            candidateIndex: true,
+            version: true,
+            failureCode: true,
+            createdAt: true,
+          },
+        });
+        if (!row) throw dispatchFailure('SHIPMENT_NOT_FOUND');
+        const { labelUrl, dispatchSnapshot, candidateIndex, ...view } = row;
+        return {
+          view: {
+            ...view,
+            carrierCode: this.carrierCode(dispatchSnapshot, candidateIndex),
+            labelAvailable: !!labelUrl,
+          },
+          labelKey: labelUrl,
+        };
+      },
+    );
+  }
+  private carrierCode(snapshot: unknown, index: number): string | null {
+    if (
+      !snapshot ||
+      typeof snapshot !== 'object' ||
+      Array.isArray(snapshot) ||
+      !('candidates' in snapshot) ||
+      !Array.isArray(snapshot.candidates)
+    )
+      return null;
+    const candidate: unknown = snapshot.candidates[index];
+    if (
+      !candidate ||
+      typeof candidate !== 'object' ||
+      !('carrierCode' in candidate) ||
+      typeof candidate.carrierCode !== 'string' ||
+      !/^[A-Z_]{1,30}$/.test(candidate.carrierCode)
+    )
+      return null;
+    return candidate.carrierCode;
+  }
+}

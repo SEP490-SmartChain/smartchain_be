@@ -21,13 +21,13 @@ import {
   WebhookEndpointResponseDto,
   WebhookEndpointService,
   WebhookTestResponseDto,
-} from '@smartchain/fanout';
+} from '@orca/fanout';
 import {
   CurrentUser,
   RequireRoles,
   requireTenantId,
   type AuthPrincipal,
-} from '@smartchain/iam';
+} from '@orca/iam';
 
 import {
   ApiCreatedEnvelope,
@@ -39,10 +39,10 @@ import {
 @ApiTags('webhooks')
 @Controller('v1/webhooks')
 @ApiBearerAuth()
-@RequireRoles('TENANT_ADMIN')
+@RequireRoles('SELLER_OWNER')
 @ApiErrorEnvelope(400, 'Invalid request data')
 @ApiErrorEnvelope(401, 'Authentication required')
-@ApiErrorEnvelope(403, 'Insufficient permissions - TENANT_ADMIN role required')
+@ApiErrorEnvelope(403, 'Insufficient permissions - SELLER_OWNER role required')
 @ApiErrorEnvelope(404, 'Webhook endpoint not found')
 export class WebhookEndpointController {
   constructor(private readonly webhookService: WebhookEndpointService) {}
@@ -52,7 +52,7 @@ export class WebhookEndpointController {
   @ApiOperation({
     summary: 'Create a new webhook endpoint',
     description:
-      'Creates a webhook endpoint for receiving SmartChain events. ' +
+      'Creates a webhook endpoint for receiving orca events. ' +
       'URL must be HTTPS and cannot resolve to private networks (SSRF protection). ' +
       'The plaintext secret is returned once in this response.',
   })
@@ -177,7 +177,7 @@ export class WebhookEndpointController {
   @ApiOperation({
     summary: 'Test a webhook endpoint',
     description:
-      'Sends a test ping signed with X-SmartChain-Signature. ' +
+      'Sends a test ping signed with X-orca-Signature. ' +
       'Redirects are rejected. Timeout is 5 seconds. Health status is persisted.',
   })
   @ApiOkEnvelope(WebhookTestResponseDto)

@@ -1,5 +1,13 @@
+# Mặc định ít RAM cả khi commit từ IDE, không cần export trong terminal.
+export ORCA_LOW_MEMORY="${ORCA_LOW_MEMORY:-1}"
+
 # Format và lint đúng các file sắp commit trước.
-./node_modules/.bin/lint-staged
+if [ "$ORCA_LOW_MEMORY" = "1" ]; then
+  # Same checks, small serial batches avoid keeping multiple TS programs in memory.
+  ./node_modules/.bin/lint-staged --concurrent 1 --max-arg-length 1024
+else
+  ./node_modules/.bin/lint-staged
+fi
 
 # Chạy cùng quality gate code như CI.
 bash scripts/check-local.sh

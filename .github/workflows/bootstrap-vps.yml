@@ -1,4 +1,4 @@
-name: Bootstrap SmartChain VPS
+name: Bootstrap orca VPS
 
 on:
   workflow_dispatch:
@@ -42,18 +42,18 @@ jobs:
           set -euo pipefail
           remote="${VPS_USER}@${VPS_HOST}"
           ssh_args="ssh -i $HOME/.ssh/id_ed25519 -p $SSH_PORT"
-          ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" 'mkdir -p "$HOME/smartchain-bootstrap"'
-          rsync -az --delete --exclude '/.env*' -e "$ssh_args" infrastructure scripts "${remote}:smartchain-bootstrap/"
+          ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" 'mkdir -p "$HOME/orca-bootstrap"'
+          rsync -az --delete --exclude '/.env*' -e "$ssh_args" infrastructure scripts "${remote}:orca-bootstrap/"
 
-      - name: Install into /srv/smartchain
+      - name: Install into /srv/orca
         run: |
           set -euo pipefail
           [[ "$VPS_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
           remote="${VPS_USER}@${VPS_HOST}"
           ssh -i ~/.ssh/id_ed25519 -p "$SSH_PORT" "$remote" "set -e
             user_home=\$(getent passwd '$VPS_USER' | cut -d: -f6)
-            sudo mkdir -p /srv/smartchain
+            sudo mkdir -p /srv/orca
             sudo rsync -a --delete --exclude '/.env*' \
-              \"\$user_home/smartchain-bootstrap/\" /srv/smartchain/
+              \"\$user_home/orca-bootstrap/\" /srv/orca/
             sudo env DEPLOY_USER='$VPS_USER' \
-              bash /srv/smartchain/infrastructure/vps/setup-vps.sh"
+              bash /srv/orca/infrastructure/vps/setup-vps.sh"

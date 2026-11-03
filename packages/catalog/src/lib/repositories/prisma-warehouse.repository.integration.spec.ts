@@ -1,129 +1,161 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
-import { PrismaClient } from '@prisma/client';
-import { PrismaService } from '@smartchain/db';
+
+import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
+
 import { PrismaWarehouseRepository } from './prisma-warehouse.repository';
-import { INestApplication } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
 
-jest.setTimeout(30000);
+const runPostgres = process.env['ORCA_DB_TEST_APP_URL']
+  ? describe
+  : describe.skip;
+const admin: OrcaDatabaseContext = {
+  actorScope: 'PLATFORM',
+  platformUserId: '00000300-0000-0000-0000-000000000001',
+  action: 'warehouse.read',
+};
+const seller: OrcaDatabaseContext = {
+  actorScope: 'TENANT',
+  sellerUserId: '00000200-0000-0000-0000-000000000001',
+  tenantId: '00000100-0000-0000-0000-000000000001',
+  action: 'warehouse.read',
+};
+const staff: OrcaDatabaseContext = {
+  actorScope: 'PLATFORM',
+  platformUserId: '00000300-0000-0000-0000-000000000004',
+  action: 'warehouse.read',
+};
+const warehouseId = '00000400-0000-0000-0000-000000000001';
 
-const hasDbEnv = Boolean(
-  process.env['AUTH_TEST_OWNER_URL'] && process.env['AUTH_TEST_APP_URL'],
-);
-
-const describeIntegration = hasDbEnv ? describe : describe.skip;
-
-describeIntegration('PrismaWarehouseRepository (Integration)', () => {
-  let app: INestApplication;
-  let ownerDb: PrismaClient;
-  let appDb: PrismaService;
+runPostgres('PrismaWarehouseRepository ORCA ownership with real RLS', () => {
+  let db: PrismaService;
   let repository: PrismaWarehouseRepository;
 
-  beforeAll(async () => {
-    ownerDb = new PrismaClient({
-      datasourceUrl: process.env['AUTH_TEST_OWNER_URL'],
-    });
-
-    appDb = new PrismaService({
-      datasourceUrl: process.env['AUTH_TEST_APP_URL'],
-    });
-
-    const moduleRef = await Test.createTestingModule({
-      providers: [
-        { provide: PrismaService, useValue: appDb },
-        PrismaWarehouseRepository,
-      ],
-    }).compile();
-
-    app = moduleRef.createNestApplication();
-    await app.init();
-    repository = app.get(PrismaWarehouseRepository);
+  beforeAll(() => {
+    const url = new URL(process.env['ORCA_DB_TEST_APP_URL'] ?? '');
+    if (
+      !url.pathname.endsWith('_test') ||
+      !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+    )
+      throw new Error(
+        'Warehouse tests require a loopback disposable *_test DB',
+      );
+    db = new PrismaService({ datasources: { db: { url: url.toString() } } });
+    repository = new PrismaWarehouseRepository(db);
   });
-
   afterAll(async () => {
-    // Cleanup
-    await ownerDb.warehouse.deleteMany({});
-    await ownerDb.tenant.deleteMany({});
-
-    await ownerDb.$disconnect();
-    await appDb.$disconnect();
-    await app.close();
+    await db?.$disconnect();
   });
 
-  describe('Warehouse RLS and Basic operations', () => {
-    it('enforces cross-tenant RLS isolation', async () => {
-      const tenantAId = randomUUID();
-      const tenantBId = randomUUID();
+  function command() {
+    return {
+      code: `TEST-${randomUUID()}`,
+      name: 'Test ORCA warehouse',
+      address: 'Synthetic street',
+      provinceCode: 'TEST',
+      districtCode: 'TEST',
+      wardCode: 'TEST',
+      latitude: 0,
+      longitude: 0,
+      dailyCapacity: 10,
+    };
+  }
 
-      await ownerDb.tenant.createMany({
-        data: [
-          {
-            id: tenantAId,
-            slug: `a-${randomUUID().slice(0, 6)}`,
-            name: 'Tenant A',
-            status: 'ACTIVE',
-          },
-          {
-            id: tenantBId,
-            slug: `b-${randomUUID().slice(0, 6)}`,
-            name: 'Tenant B',
-            status: 'ACTIVE',
-          },
-        ],
-      });
+  it('creates platform ownership and shares warehouse metadata across sellers', async () => {
+    const created = await repository.create(
+      { ...admin, action: 'warehouse.create' },
+      command(),
+    );
+    const visible = await repository.findById(seller, created.id);
+    expect(created.tenantId).toBeNull();
+    expect(visible?.id).toBe(created.id);
+    const otherSeller: OrcaDatabaseContext = {
+      ...seller,
+      tenantId: '00000100-0000-0000-0000-000000000002',
+      sellerUserId: '00000200-0000-0000-0000-000000000003',
+    };
+    expect((await repository.findById(otherSeller, created.id))?.id).toBe(
+      created.id,
+    );
+  });
 
-      const createdA = await repository.create({
-        tenantId: tenantAId,
-        code: `WHA-${randomUUID().slice(0, 6)}`,
-        name: 'WH A',
-        address: '123 A',
-        provinceCode: '01',
-        districtCode: '001',
-        wardCode: '00001',
-        latitude: 10.0,
-        longitude: 106.0,
-        dailyCapacity: 100,
-      });
+  it('rejects seller warehouse creation without creating a row', async () => {
+    const data = command();
+    await expect(
+      repository.create({ ...seller, action: 'warehouse.create' }, data),
+    ).rejects.toBeDefined();
+    expect(
+      (await repository.list(admin, { limit: 100, search: data.code })).items,
+    ).toEqual([]);
+  });
 
-      const listedB = await repository.list(tenantBId, { limit: 10 });
-      expect(listedB.items.find((w) => w.id === createdA.id)).toBeUndefined();
+  it('lists only live assigned warehouses for warehouse staff', async () => {
+    const page = await repository.list(staff, { limit: 100 });
+    expect(page.items.map((row) => row.id)).toEqual([warehouseId]);
+  });
+
+  it('changes status and records the platform actor in the same transaction', async () => {
+    const created = await repository.create(
+      { ...admin, action: 'warehouse.create' },
+      command(),
+    );
+    const changed = await repository.setStatus(
+      { ...admin, action: 'warehouse_status.update', warehouseId: created.id },
+      {
+        id: created.id,
+        status: 'INACTIVE',
+        expectedVersion: created.version,
+        reason: 'Maintenance',
+      },
+    );
+    const events = await db.withOrcaActor(
+      { ...admin, action: 'outbox.read' },
+      (tx) =>
+        tx.outboxEvent.findMany({
+          where: { aggregateId: created.id, type: 'warehouse.status_changed' },
+        }),
+    );
+    expect(changed?.status).toBe('INACTIVE');
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      tenantId: null,
+      ownerScope: 'PLATFORM',
+      warehouseId: created.id,
+      payload: {
+        actorPlatformUserId: admin.platformUserId,
+        after: expect.objectContaining({
+          status: 'INACTIVE',
+          status_reason: 'Maintenance',
+        }),
+      },
     });
+    await repository.setStatus(
+      { ...admin, action: 'warehouse_status.update' },
+      {
+        id: created.id,
+        status: 'INACTIVE',
+        expectedVersion: created.version,
+        reason: 'Maintenance',
+      },
+    );
+    expect(
+      await db.withOrcaActor({ ...admin, action: 'outbox.read' }, (tx) =>
+        tx.outboxEvent.count({
+          where: { aggregateId: created.id, type: 'warehouse.status_changed' },
+        }),
+      ),
+    ).toBe(1);
+  });
 
-    it('creates and lists warehouses correctly applying RLS', async () => {
-      const tenantId = randomUUID();
-      await ownerDb.tenant.create({
-        data: {
-          id: tenantId,
-          slug: `slug-${randomUUID().slice(0, 6)}`,
-          name: 'Test Tenant',
-          status: 'ACTIVE',
-        },
-      });
-
-      const warehouseInfo = {
-        tenantId,
-        code: `WH-${randomUUID().slice(0, 6)}`,
-        name: 'Main WH',
-        address: '123 Test St',
-        provinceCode: '01',
-        districtCode: '001',
-        wardCode: '00001',
-        latitude: 10.0,
-        longitude: 106.0,
-        dailyCapacity: 100,
-        contactName: 'Test Contact',
-      };
-
-      const created = await repository.create(warehouseInfo);
-      expect(created.id).toBeDefined();
-      expect(created.tenantId).toBe(tenantId);
-      expect(created.code).toBe(warehouseInfo.code);
-
-      // Verify list uses RLS / tenant isolation implicitly through repository
-      const listed = await repository.list(tenantId, { limit: 10 });
-      expect(listed.items.length).toBeGreaterThanOrEqual(1);
-      expect(listed.items.find((w) => w.id === created.id)).toBeDefined();
-    });
+  it('denies warehouse staff metadata writes and keeps the original name', async () => {
+    const before = await repository.findById(staff, warehouseId);
+    await expect(
+      repository.update(
+        { ...staff, action: 'warehouse.update' },
+        { id: warehouseId, name: 'Forbidden', expectedVersion: 1 },
+      ),
+    ).rejects.toBeDefined();
+    expect((await repository.findById(staff, warehouseId))?.name).toBe(
+      before?.name,
+    );
   });
 });

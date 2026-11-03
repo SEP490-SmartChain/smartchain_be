@@ -133,7 +133,7 @@ export class TenantSuspensionInfoDto {
   @ApiProperty({
     description:
       'Email or identifier of the platform admin who suspended the workspace',
-    example: 'superadmin@smartchain.vn',
+    example: 'superadmin@orca.vn',
   })
   suspendedBy!: string;
 
@@ -161,7 +161,7 @@ export class TenantRestorationInfoDto {
   @ApiProperty({
     description:
       'Email or identifier of the platform admin who unsuspended the workspace',
-    example: 'superadmin@smartchain.vn',
+    example: 'superadmin@orca.vn',
   })
   unsuspendedBy!: string;
 

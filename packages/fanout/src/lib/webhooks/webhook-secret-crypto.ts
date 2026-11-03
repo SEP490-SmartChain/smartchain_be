@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 
-export const WEBHOOK_SECRET_HEADER = 'X-SmartChain-Signature';
+export const WEBHOOK_SECRET_HEADER = 'X-orca-Signature';
 
 const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12;

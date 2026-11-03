@@ -6,6 +6,15 @@ import type { Params } from 'nestjs-pino';
 const REDACTED_PATHS = [
   'req.headers.authorization',
   'req.headers.cookie',
+  // API key máy-với-máy của ERP/POS (`ApiKeyRoute`); header có dấu gạch nên dùng ngoặc.
+  'req.headers["x-api-key"]',
+  'req.headers["x-signnow-signature"]',
+  'req.body.meta.access_token',
+  'req.body.signingUrl',
+  'req.body.bankReference',
+  'req.body.evidenceKey',
+  'req.rawBody',
+  'req.body.content',
   'req.body.password',
   'req.body.newPassword',
   'req.body.confirmPassword',

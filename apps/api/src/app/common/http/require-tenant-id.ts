@@ -1,0 +1,20 @@
+import type { AuthPrincipal } from '@orca/iam';
+import { ApplicationError } from '@orca/shared';
+
+/**
+ * Tenant có hiệu lực của route workspace. Role workspace (SELLER_OWNER,
+ * SELLER_STAFF) luôn gắn với một tenant nên nhánh `null` không xảy
+ * ra khi `@RequireRoles` chỉ cho role workspace, nhưng vẫn kiểm tra tường minh
+ * thay vì ép kiểu `as string`.
+ */
+export function requireTenantId(actor: AuthPrincipal): string {
+  if (actor.tenantId === null) {
+    throw new ApplicationError({
+      category: 'AUTHORIZATION',
+      code: 'AUTH.FORBIDDEN',
+      message: 'A tenant workspace is required.',
+      messageKey: 'common.forbidden',
+    });
+  }
+  return actor.tenantId;
+}

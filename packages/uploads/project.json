@@ -1,0 +1,30 @@
+{
+  "name": "uploads",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/uploads/src",
+  "projectType": "library",
+  "tags": ["type:feature", "scope:uploads"],
+  "targets": {
+    "integration": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "packages/uploads",
+        "command": "jest --config jest.integration.config.cts --runInBand",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        }
+      }
+    },
+    "build": {
+      "executor": "@nx/js:tsc",
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "dist/packages/uploads",
+        "main": "packages/uploads/src/index.ts",
+        "tsConfig": "packages/uploads/tsconfig.lib.json",
+        "assets": ["packages/uploads/*.md"]
+      }
+    }
+  }
+}

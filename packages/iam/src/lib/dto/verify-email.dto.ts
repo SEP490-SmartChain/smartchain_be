@@ -8,7 +8,7 @@ import {
   Matches,
 } from 'class-validator';
 
-import { i18nMessage } from '@smartchain/shared';
+import { i18nMessage } from '@orca/shared';
 
 export class VerifyEmailDto {
   @ApiProperty({

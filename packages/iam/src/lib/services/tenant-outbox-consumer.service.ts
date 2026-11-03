@@ -4,9 +4,16 @@ import {
   type OnApplicationBootstrap,
   type OnApplicationShutdown,
 } from '@nestjs/common';
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
+import {
+  API_KEY_ISSUED_EVENT,
+  API_KEY_REVOKED_EVENT,
+  isApiKeyIssuedEventV1,
+  isApiKeyRevokedEventV1,
+} from '../domain/api-key-events';
 import { TenantStatusChangedEventV1 } from '../domain/tenant-status-events';
+import type { WorkspaceUpdatedEventV1 } from '../domain/workspace-settings.types';
 import { AuditLogPort } from '../ports/audit-log.port';
 
 export interface OutboxProcessingSummary {
@@ -24,6 +31,19 @@ interface ClaimedOutboxEvent {
   readonly payload: unknown;
   readonly attempts: number;
 }
+
+/**
+ * Only event types this worker can audit are claimed. During a rolling deploy an
+ * older worker must leave events introduced by a newer release PENDING for the
+ * newer worker instead of burning their retries on "Unsupported" and failing them.
+ */
+const HANDLED_TENANT_EVENT_TYPES: readonly string[] = [
+  'tenant.workspace_updated',
+  'tenant.suspended',
+  'tenant.unsuspended',
+  API_KEY_ISSUED_EVENT,
+  API_KEY_REVOKED_EVENT,
+];
 
 @Injectable()
 export class TenantOutboxConsumerService
@@ -87,24 +107,26 @@ export class TenantOutboxConsumerService
   private async claimPendingEvents(
     limit: number,
   ): Promise<ClaimedOutboxEvent[]> {
-    return this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT set_config('app.is_worker', 'true', true)`;
-
-      const claimed = await tx.$queryRaw<
-        Array<{
-          id: string;
-          tenant_id: string;
-          aggregate_type: string;
-          aggregate_id: string;
-          type: string;
-          payload: unknown;
-          attempts: number;
-        }>
-      >`
+    return this.prisma.withSystemJobContext(
+      'iam_outbox_audit',
+      'outbox.update',
+      async (tx) => {
+        const claimed = await tx.$queryRaw<
+          Array<{
+            id: string;
+            tenant_id: string;
+            aggregate_type: string;
+            aggregate_id: string;
+            type: string;
+            payload: unknown;
+            attempts: number;
+          }>
+        >`
         WITH pending_candidates AS (
           SELECT id
           FROM outbox_events
           WHERE aggregate_type = 'tenant'
+            AND type = ANY(${HANDLED_TENANT_EVENT_TYPES})
             AND status = 'PENDING'
             AND available_at <= NOW()
           ORDER BY created_at ASC
@@ -119,16 +141,17 @@ export class TenantOutboxConsumerService
         RETURNING o.id, o.tenant_id, o.aggregate_type, o.aggregate_id, o.type, o.payload, o.attempts
       `;
 
-      return claimed.map((row) => ({
-        id: row.id,
-        tenantId: row.tenant_id,
-        aggregateType: row.aggregate_type,
-        aggregateId: row.aggregate_id,
-        type: row.type,
-        payload: row.payload,
-        attempts: row.attempts,
-      }));
-    });
+        return claimed.map((row) => ({
+          id: row.id,
+          tenantId: row.tenant_id,
+          aggregateType: row.aggregate_type,
+          aggregateId: row.aggregate_id,
+          type: row.type,
+          payload: row.payload,
+          attempts: row.attempts,
+        }));
+      },
+    );
   }
 
   async processPendingEvents(limit = 20): Promise<OutboxProcessingSummary> {
@@ -139,39 +162,114 @@ export class TenantOutboxConsumerService
 
     for (const event of events) {
       try {
-        const payload = (event.payload ?? {}) as TenantStatusChangedEventV1;
-        const isSuspended = event.type === 'tenant.suspended';
-
-        await this.auditLog.record({
-          tenantId: event.tenantId,
-          userId: payload.actorUserId,
-          action: isSuspended ? 'TENANT_SUSPENDED' : 'TENANT_UNSUSPENDED',
-          before: { status: payload.beforeStatus },
-          after: {
-            status: payload.afterStatus,
-            ...(isSuspended
-              ? {
-                  reason: payload.reason,
-                  internalNote: payload.internalNote ?? null,
-                }
-              : { restorationReason: payload.restorationReason }),
-          },
-          ip: payload.ip,
-          outboxEventId: event.id,
-        });
+        if (event.type === 'tenant.workspace_updated') {
+          const payload = (event.payload ?? {}) as WorkspaceUpdatedEventV1;
+          if (
+            payload.version !== '1.0' ||
+            typeof payload.actorUserId !== 'string' ||
+            typeof payload.before !== 'object' ||
+            payload.before === null ||
+            typeof payload.after !== 'object' ||
+            payload.after === null
+          ) {
+            throw new Error('Invalid tenant.workspace_updated event payload');
+          }
+          await this.auditLog.record({
+            tenantId: event.tenantId,
+            userId: payload.actorUserId,
+            entityType: 'tenant',
+            entityId: event.aggregateId,
+            action: 'WORKSPACE_SETTINGS_UPDATED',
+            before: { ...payload.before },
+            after: { ...payload.after },
+            outboxEventId: event.id,
+          });
+        } else if (
+          event.type === 'tenant.suspended' ||
+          event.type === 'tenant.unsuspended'
+        ) {
+          const payload = (event.payload ?? {}) as TenantStatusChangedEventV1;
+          const isSuspended = event.type === 'tenant.suspended';
+          await this.auditLog.record({
+            tenantId: event.tenantId,
+            userId: payload.actorUserId,
+            entityType: 'tenant',
+            entityId: event.aggregateId,
+            action: isSuspended ? 'TENANT_SUSPENDED' : 'TENANT_UNSUSPENDED',
+            before: { status: payload.beforeStatus },
+            after: {
+              status: payload.afterStatus,
+              ...(isSuspended
+                ? {
+                    reason: payload.reason,
+                    internalNote: payload.internalNote ?? null,
+                  }
+                : { restorationReason: payload.restorationReason }),
+            },
+            ip: payload.ip,
+            outboxEventId: event.id,
+          });
+        } else if (event.type === API_KEY_ISSUED_EVENT) {
+          if (!isApiKeyIssuedEventV1(event.payload)) {
+            throw new Error('Invalid tenant.api_key_issued event payload');
+          }
+          const payload = event.payload;
+          await this.auditLog.record({
+            tenantId: event.tenantId,
+            userId: payload.actorUserId,
+            entityType: 'api_key',
+            entityId: payload.apiKeyId,
+            action: 'IAM_API_KEY_ISSUED',
+            before: {},
+            after: {
+              name: payload.name,
+              keyPrefix: payload.keyPrefix,
+              scopes: [...payload.scopes],
+              expiresAt: payload.expiresAt,
+              issuedAt: payload.issuedAt,
+            },
+            outboxEventId: event.id,
+          });
+        } else if (event.type === API_KEY_REVOKED_EVENT) {
+          if (!isApiKeyRevokedEventV1(event.payload)) {
+            throw new Error('Invalid tenant.api_key_revoked event payload');
+          }
+          const payload = event.payload;
+          await this.auditLog.record({
+            tenantId: event.tenantId,
+            userId: payload.actorUserId,
+            entityType: 'api_key',
+            entityId: payload.apiKeyId,
+            action: 'IAM_API_KEY_REVOKED',
+            before: { status: 'ACTIVE' },
+            after: {
+              status: 'REVOKED',
+              name: payload.name,
+              keyPrefix: payload.keyPrefix,
+              revokedAt: payload.revokedAt,
+            },
+            outboxEventId: event.id,
+          });
+        } else {
+          throw new Error(`Unsupported tenant outbox event: ${event.type}`);
+        }
 
         // Mark event as PUBLISHED under worker RLS context
-        await this.prisma.$transaction(async (tx) => {
-          await tx.$queryRaw`SELECT set_config('app.is_worker', 'true', true)`;
-          await tx.outboxEvent.update({
-            where: { id: event.id },
-            data: {
-              status: 'PUBLISHED',
-              publishedAt: new Date(),
-              lastError: null,
-            },
-          });
-        });
+        await this.prisma.withSystemJobContext(
+          'iam_outbox_audit',
+          'outbox.update',
+          async (tx) => {
+            await tx.outboxEvent.update({
+              where: { id: event.id },
+              data: {
+                status: 'PUBLISHED',
+                publishedAt: new Date(),
+                lastError: null,
+              },
+            });
+          },
+          { tenantId: event.tenantId, jobId: event.id },
+        );
         succeeded++;
       } catch (err) {
         failed++;
@@ -191,18 +289,22 @@ export class TenantOutboxConsumerService
 
         const errorMsg = err instanceof Error ? err.message : String(err);
 
-        await this.prisma.$transaction(async (tx) => {
-          await tx.$queryRaw`SELECT set_config('app.is_worker', 'true', true)`;
-          await tx.outboxEvent.update({
-            where: { id: event.id },
-            data: {
-              attempts: nextAttempts,
-              status: isExhausted ? 'FAILED' : 'PENDING',
-              lastError: errorMsg,
-              availableAt: nextAvailableAt,
-            },
-          });
-        });
+        await this.prisma.withSystemJobContext(
+          'iam_outbox_audit',
+          'outbox.update',
+          async (tx) => {
+            await tx.outboxEvent.update({
+              where: { id: event.id },
+              data: {
+                attempts: nextAttempts,
+                status: isExhausted ? 'FAILED' : 'PENDING',
+                lastError: errorMsg,
+                availableAt: nextAvailableAt,
+              },
+            });
+          },
+          { tenantId: event.tenantId, jobId: event.id },
+        );
       }
     }
 

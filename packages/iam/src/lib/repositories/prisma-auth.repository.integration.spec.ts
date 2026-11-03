@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { PrismaClient } from '@prisma/client';
 
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import { AuthClock } from '../adapters/auth-clock';
 import { AuthTokens } from '../adapters/auth-tokens';
@@ -41,6 +41,7 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
   const blacklist = {
     add: jest.fn().mockResolvedValue(undefined),
     has: jest.fn().mockResolvedValue(false),
+    isTenantBlacklisted: jest.fn().mockResolvedValue(false),
   };
   const service = new IamService(repo, passwords, tokens, clock, blacklist);
   const ids = {
@@ -49,11 +50,14 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
     user: randomUUID(),
     otherUser: randomUUID(),
     platform: randomUUID(),
+    platformNoGrant: randomUUID(),
+    platformRevoked: randomUUID(),
     admin: randomUUID(),
   };
   const email = `auth-${ids.user}@example.test`;
   const password = 'TestOnly!42';
   let roleId: string;
+  let orcaRoleId: string;
   beforeAll(async () => {
     const role = await ownerDb.role.upsert({
       where: { code: 'DISPATCHER' },
@@ -61,6 +65,12 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
       update: {},
     });
     roleId = role.id;
+    const orcaRole = await ownerDb.role.upsert({
+      where: { code: 'ORCA_ADMIN' },
+      create: { code: 'ORCA_ADMIN', name: 'ORCA Admin' },
+      update: {},
+    });
+    orcaRoleId = orcaRole.id;
     await ownerDb.tenant.createMany({
       data: [
         { id: ids.tenant, name: 'Auth Test', slug: `auth-${ids.tenant}` },
@@ -88,6 +98,13 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
           passwordHash,
           fullName: 'Other Staff',
         },
+        {
+          id: ids.admin,
+          tenantId: ids.tenant,
+          email: `owner-${email}`,
+          passwordHash,
+          fullName: 'Synthetic Seller Owner',
+        },
       ],
     });
     await ownerDb.userRole.createMany({
@@ -96,13 +113,49 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
         { userId: ids.otherUser, tenantId: ids.otherTenant, roleId },
       ],
     });
-    await ownerDb.platformUser.create({
+    const sellerOwnerRole = await ownerDb.role.upsert({
+      where: { code: 'SELLER_OWNER' },
+      create: { code: 'SELLER_OWNER', name: 'Seller Owner' },
+      update: {},
+    });
+    await ownerDb.userRole.create({
       data: {
-        id: ids.platform,
-        email: `platform-${email}`,
-        passwordHash,
-        fullName: 'Platform Test',
+        userId: ids.admin,
+        tenantId: ids.tenant,
+        roleId: sellerOwnerRole.id,
       },
+    });
+    await ownerDb.platformUser.createMany({
+      data: [
+        {
+          id: ids.platform,
+          email: `platform-${email}`,
+          passwordHash,
+          fullName: 'Platform Test',
+        },
+        {
+          id: ids.platformNoGrant,
+          email: `platform-nogrant-${email}`,
+          passwordHash,
+          fullName: 'Platform No Grant',
+        },
+        {
+          id: ids.platformRevoked,
+          email: `platform-revoked-${email}`,
+          passwordHash,
+          fullName: 'Platform Revoked',
+        },
+      ],
+    });
+    await ownerDb.platformUserRole.createMany({
+      data: [
+        { platformUserId: ids.platform, roleId: orcaRoleId },
+        {
+          platformUserId: ids.platformRevoked,
+          roleId: orcaRoleId,
+          revokedAt: clock.now(),
+        },
+      ],
     });
   });
   afterAll(async () => {
@@ -113,7 +166,11 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
       where: {
         OR: [
           { tenantId: { in: [ids.tenant, ids.otherTenant] } },
-          { platformUserId: ids.platform },
+          {
+            platformUserId: {
+              in: [ids.platform, ids.platformNoGrant, ids.platformRevoked],
+            },
+          },
         ],
       },
     });
@@ -121,9 +178,20 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
       where: { tenantId: { in: [ids.tenant, ids.otherTenant] } },
     });
     await ownerDb.user.deleteMany({
-      where: { id: { in: [ids.user, ids.otherUser] } },
+      where: { id: { in: [ids.user, ids.otherUser, ids.admin] } },
     });
-    await ownerDb.platformUser.deleteMany({ where: { id: ids.platform } });
+    await ownerDb.platformUserRole.deleteMany({
+      where: {
+        platformUserId: {
+          in: [ids.platform, ids.platformNoGrant, ids.platformRevoked],
+        },
+      },
+    });
+    await ownerDb.platformUser.deleteMany({
+      where: {
+        id: { in: [ids.platform, ids.platformNoGrant, ids.platformRevoked] },
+      },
+    });
     await ownerDb.tenant.deleteMany({
       where: { id: { in: [ids.tenant, ids.otherTenant] } },
     });
@@ -147,6 +215,29 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
       create: { userId: ids.user, roleId, tenantId: ids.tenant },
       update: {},
     });
+    await ownerDb.platformUserRole.deleteMany({
+      where: {
+        platformUserId: {
+          in: [ids.platform, ids.platformNoGrant, ids.platformRevoked],
+        },
+      },
+    });
+    await ownerDb.platformUserRole.createMany({
+      data: [
+        { platformUserId: ids.platform, roleId: orcaRoleId },
+        {
+          platformUserId: ids.platformRevoked,
+          roleId: orcaRoleId,
+          revokedAt: clock.now(),
+        },
+      ],
+    });
+    await ownerDb.platformUser.updateMany({
+      where: {
+        id: { in: [ids.platform, ids.platformNoGrant, ids.platformRevoked] },
+      },
+      data: { status: 'ACTIVE', deletedAt: null },
+    });
   });
   const login = () => service.login({ email, password, rememberSession: true });
 
@@ -163,7 +254,9 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
     expect(await db.user.findMany()).toEqual([]);
     expect(await db.refreshToken.findMany()).toEqual([]);
     const visible = await db.withTenant(ids.tenant, (tx) => tx.user.findMany());
-    expect(visible.map((user) => user.id)).toEqual([ids.user]);
+    expect(visible.map((user) => user.id).sort()).toEqual(
+      [ids.user, ids.admin].sort(),
+    );
     expect(await db.user.findMany()).toEqual([]);
   });
   it('authenticates a tenant user and rejects forged ownership on its session', async () => {
@@ -256,7 +349,11 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
     expect(
       await ownerDb.user.findUnique({ where: { id: ids.otherUser } }),
     ).toMatchObject({ status: 'ACTIVE' });
-    expect(await ownerDb.outboxEvent.count()).toBe(0);
+    expect(
+      await ownerDb.outboxEvent.count({
+        where: { tenantId: { in: [ids.tenant, ids.otherTenant] } },
+      }),
+    ).toBe(0);
   });
   it('rejects locked accounts, suspended workspaces and deleted accounts before session creation', async () => {
     const before = await ownerDb.refreshToken.count({
@@ -313,7 +410,7 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
       service.authenticate(result.accessToken),
     ).rejects.toMatchObject({ code: 'AUTH.FORBIDDEN' });
   });
-  it('supports isolated platform sessions with no tenant context', async () => {
+  it('grants a platform session exactly the active ORCA grants and no tenant context', async () => {
     const result = await service.login({
       email: `platform-${email}`,
       password,
@@ -322,8 +419,9 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
 
     expect(result.user).toMatchObject({
       tenantId: null,
-      roles: ['SUPER_ADMIN'],
+      roles: ['ORCA_ADMIN'],
     });
+    expect(result.user.roles).not.toContain('SUPER_ADMIN');
     expect(
       (await service.refresh(result.refreshToken)).user.tenantId,
     ).toBeNull();
@@ -332,6 +430,54 @@ describe('PrismaAuthRepository with real PostgreSQL RLS', () => {
         tx.refreshToken.findMany({ where: { platformUserId: ids.platform } }),
       ),
     ).toEqual([]);
+  });
+  it('denies a platform login with zero grants and persists no refresh token', async () => {
+    await expect(
+      service.login({
+        email: `platform-nogrant-${email}`,
+        password,
+        rememberSession: false,
+      }),
+    ).rejects.toMatchObject({ code: 'AUTH.FORBIDDEN' });
+
+    expect(
+      await ownerDb.refreshToken.count({
+        where: { platformUserId: ids.platformNoGrant },
+      }),
+    ).toBe(0);
+  });
+  it('denies a platform login whose only grant is revoked', async () => {
+    await expect(
+      service.login({
+        email: `platform-revoked-${email}`,
+        password,
+        rememberSession: false,
+      }),
+    ).rejects.toMatchObject({ code: 'AUTH.FORBIDDEN' });
+
+    expect(
+      await ownerDb.refreshToken.count({
+        where: { platformUserId: ids.platformRevoked },
+      }),
+    ).toBe(0);
+  });
+  it('denies an issued platform token once its grant is revoked', async () => {
+    const result = await service.login({
+      email: `platform-${email}`,
+      password,
+      rememberSession: false,
+    });
+    await ownerDb.platformUserRole.updateMany({
+      where: { platformUserId: ids.platform, revokedAt: null },
+      data: { revokedAt: clock.now() },
+    });
+
+    await expect(
+      service.authenticate(result.accessToken),
+    ).rejects.toMatchObject({ code: 'AUTH.FORBIDDEN' });
+    await expect(service.refresh(result.refreshToken)).rejects.toMatchObject({
+      code: 'AUTH.FORBIDDEN',
+    });
   });
   it('rolls back an owner constraint violation without creating a session', async () => {
     const id = randomUUID();

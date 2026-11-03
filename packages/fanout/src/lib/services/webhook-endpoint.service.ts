@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import type { WebhookEndpoint } from '@prisma/client';
 
-import { ApplicationError } from '@smartchain/shared';
+import { ApplicationError } from '@orca/shared';
 
 import { StructuredAuditLogger } from '../audit/structured-audit.logger';
 import type {
@@ -214,7 +214,7 @@ export class WebhookEndpointService {
       timestamp: new Date().toISOString(),
       tenantId,
       data: {
-        message: 'This is a test ping from SmartChain',
+        message: 'This is a test ping from orca',
       },
     };
     const rawBody = JSON.stringify(testPayload);
@@ -231,7 +231,7 @@ export class WebhookEndpointService {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'User-Agent': 'SmartChain-Webhook/1.0',
+          'User-Agent': 'orca-Webhook/1.0',
           [WEBHOOK_SECRET_HEADER]: signWebhookBody(rawBody, plaintextSecret),
         },
         body: rawBody,

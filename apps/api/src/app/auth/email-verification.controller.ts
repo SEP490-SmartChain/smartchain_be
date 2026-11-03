@@ -8,7 +8,7 @@ import {
   SendVerificationResponseData,
   VerifyEmailDto,
   VerifyEmailResponseData,
-} from '@smartchain/iam';
+} from '@orca/iam';
 
 import {
   ApiErrorEnvelope,

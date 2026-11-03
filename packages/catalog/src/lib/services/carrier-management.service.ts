@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { CursorPaginatedData } from '@smartchain/shared';
+import type { CursorPaginatedData } from '@orca/shared';
 
 import { carrierNotFound } from '../domain/catalog.errors';
 import type { CarrierListQueryDto } from '../dto/carrier-query.dto';

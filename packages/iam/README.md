@@ -1,4 +1,4 @@
-# @smartchain/iam
+# @orca/iam
 
 Nx tags: `type:feature`, `scope:iam`
 
@@ -9,15 +9,32 @@ gốc repo (`@nx/enforce-module-boundaries`). Import sai chiều sẽ làm ESLin
 
 ## Authentication (SS-338)
 
+Registration creates explicit UUIDs for the tenant, initial user, contact settings and
+fallback Owner role. It does not rely on a database UUID default (initial migrations
+have no such default). A PostgreSQL integration regression test covers registration
+under app_user, the resulting Owner grant and PENDING_ACTIVATION service status.
+
 `IamService` exposes login, refresh, authenticate and logout. `AuthGuard` denies anonymous
 requests by default; opt public routes in with `PublicRoute`. Use `RequireRoles` (any role)
 and `RequirePermissions` (all grants), then `CurrentUser` for the verified identity.
 Workspace role assignments cannot confer SUPER_ADMIN. Platform users have no tenant identity.
 Downstream repositories must pass `user.tenantId` to `PrismaService.withTenant`; never use
 client tenant headers. Permission codes are loaded from the existing RBAC tables, not JWT claims.
+An unknown or cross-scope role grant denies the whole account. Valid roles in
+one actor scope union their authorized actions, even when a warehouse staff
+role is held alongside an accountant role.
+
+SS-1302 adds an independent seven-role permission matrix and a registered API,
+field and private-download audit. Financial contract reads are Seller Owner
+only; custom contract approval is Admin only (UC-08). See
+[audit scope and verification](../../docs/SS-1302-PERMISSION-AUDIT.md).
 
 See `docs/AUTH-SCOPE.md` for scope and acceptance scenarios. Access TTL is 900 seconds;
 refresh lifetime is 7 days, with atomic rotation and immediate server-side session revocation.
+Login, refresh and `/auth/me` additionally allowlist the live seller `serviceStatus`;
+platform identities return null. This minimal state is available to Owner and Staff
+without contract, invoice, deposit or other financial fields. Service inactivity
+does not end the login session; the relevant business intake enforces its own gate.
 Apply migration `20260906000000_auth_sessions` and the existing RLS bootstrap using the owner
 before starting API with the restricted application role. Configure `JWT_ACCESS_SECRET`,
 `JWT_REFRESH_SECRET` and `AUTH_WEB_ORIGIN`; deploy API and SPA on the same site for strict cookies.
@@ -25,13 +42,76 @@ before starting API with the restricted application role. Configure `JWT_ACCESS_
 Integration tests use an explicitly configured disposable database whose name ends in `_test`:
 
 ```bash
-AUTH_TEST_OWNER_URL=postgresql://owner:password@localhost:5432/smartchain_auth_test \
-AUTH_TEST_APP_URL=postgresql://app_user:password@localhost:5432/smartchain_auth_test \
+AUTH_TEST_OWNER_URL=postgresql://owner:password@localhost:5432/orca_auth_test \
+AUTH_TEST_APP_URL=postgresql://app_user:password@localhost:5432/orca_auth_test \
 npm exec nx -- run iam:integration
 ```
 
 Apply migrations and `scripts/sql/00-rls-bootstrap.sql` to that test database first.
 Unit tests run via `npm exec nx -- test iam`; HTTP contract tests run via `npm exec nx -- test api`.
+
+## Sales Channel System API keys (SS-473)
+
+External systems (ERP/POS/e-commerce) call orca with an `X-Api-Key` header instead of a JWT.
+Mark such a route with `ApiKeyRoute(...scopes)`: it sets the metadata that makes the global
+`AuthGuard` skip JWT **and** attaches `ApiKeyGuard`, so a route cannot drop JWT without checking a
+key. Read the verified identity with `CurrentApiClient()`; the tenant always comes from the key.
+
+- **Format**: `sck_<16 hex prefix>_<43 base64url secret>` (`adapters/api-key-codec.ts`). Only the
+  prefix (unique) and a SHA-256 hash of the full key are stored in `tenant_api_keys`.
+- **Lookup**: `PrismaApiKeyRepository` sets transaction-local `app.api_key_prefix`; RLS policy
+  `api_key_prefix_lookup` (migration `20260924000000_api_key_prefix_lookup`) exposes only that
+  active, unrevoked, undeleted, unexpired row before the tenant is known.
+- **Errors**: malformed/unknown/revoked/expired key or wrong secret → generic 401
+  `AUTH.UNAUTHENTICATED`; suspended or deleted workspace → 403 `AUTH.ACCOUNT_SUSPENDED`; missing
+  scope → 403 `AUTH.FORBIDDEN`. Scopes live in `API_KEY_SCOPES` (currently `catalog:write`).
+- **Managing keys** (ORCA `SELLER_OWNER`, D8 v3 `apikey.manage` for writes and `apikey.read` for masked list; `ApiKeyManagementService`, `apps/api` `ApiKeysController`):
+  - `POST /api/v1/iam/api-keys` `{ name (3–100), scopes, expiresInDays? (30|90|365) }` → 201
+    `{ apiKey, rawKey }` with `Cache-Control: no-store`; `rawKey` is returned only here.
+  - `GET /api/v1/iam/api-keys?limit=&cursor=` → keys newest first (`limit` ≤ 50, UUID cursor), never
+    the hash. `status` is `ACTIVE`, `REVOKED` or derived `EXPIRED`.
+  - `POST /api/v1/iam/api-keys/:id/revoke` → 200; 404 `IAM.API_KEY_NOT_FOUND`, 409
+    `IAM.API_KEY_ALREADY_REVOKED`. Revocation keeps the row and takes effect on the next ERP request.
+- **Last use**: a successful authentication updates `last_used_at` at most once per 60 seconds per
+  key (`API_KEY_LAST_USED_RESOLUTION_MS`); rejected requests never touch it.
+- **Audit**: issuing and revoking write `tenant.api_key_issued` / `tenant.api_key_revoked` outbox
+  events in the same transaction; `TenantOutboxConsumerService` turns them into immutable
+  `IAM_API_KEY_ISSUED` / `IAM_API_KEY_REVOKED` audit records (`entity_type: api_key`). Neither the
+  raw key nor its hash is ever written to outbox, audit or logs.
+- **Rolling deploy**: the tenant outbox consumer claims only the event types it handles, so an
+  older worker leaves events introduced by a newer release `PENDING` instead of failing them.
+
+CI runs the repository integration spec (`prisma-api-key.repository.integration.spec.ts`) and
+`tenant-management.repository.integration.spec.ts` against real PostgreSQL after applying
+`scripts/sql/00-rls-bootstrap.sql` (see `.github/workflows/reusable-node-ci.yml`).
+
+## Workspace identity settings (SS-366)
+
+`GET /api/v1/iam/workspace` returns the authenticated tenant's display name and private logo object
+key. `PATCH /api/v1/iam/workspace` lets a Tenant Admin update either value; the display name is
+trimmed and limited to 3–150 characters, while the logo key must belong to
+`tenants/<tenantId>/workspace/logo/`. Persistence runs under `withTenant`, locks the tenant row and
+writes a versioned `tenant.workspace_updated` outbox event in the same transaction. The worker
+turns effective changes into an immutable `WORKSPACE_SETTINGS_UPDATED` audit record.
+
+## Staff profile updates (SS-390)
+
+`PATCH /api/v1/iam/users/:userId` updates `fullName`, `phone`, or `avatarUrl`. Tenant Admins may
+update another staff account in their workspace; Dispatcher and Accountant accounts may only use
+their own ID or `me`. Phone numbers use the canonical Vietnamese `0` plus nine digits format.
+Avatars may be an HTTPS URL or a private object key scoped to the target user. Each effective
+change writes a versioned `user.profile_updated` outbox event in the same transaction; the worker
+turns it into an immutable `IAM_STAFF_PROFILE_UPDATED` audit record.
+
+UC-16 also supports own PLATFORM profiles through the same endpoint (`me` or the current user ID).
+PLATFORM callers cannot edit another user here. Apply migration
+`20261015130000_platform_profile_avatar` before deploying: it adds nullable phone/avatar columns
+and restricts `profile.update` to own profile fields and audit events. PLATFORM avatars use
+`platform/users/<userId>/avatars/`. Login, refresh and `/auth/me` return the persisted fields.
+Effective changes atomically emit `platform_user.profile_updated` with PLATFORM ownership and
+no tenant; the existing audit consumer records the `platform_user` entity. No new environment
+variables are required. Migration/RLS regression checks run only in the disposable fixture via
+`packages/db/prisma/tests/run-postgres.sh`.
 
 ## Password Reset Requests (SS-346)
 

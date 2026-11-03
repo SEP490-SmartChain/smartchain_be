@@ -8,7 +8,7 @@ import {
   PrismaClient,
   TenantStatus,
 } from '@prisma/client';
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import { CarrierManagementRepository } from './carrier-management.repository';
 
@@ -196,17 +196,15 @@ describeIntegration(
       expect(testCarriers[2]?.isActive).toBe(false);
     });
 
-    it('counts DISTINCT connected tenants under FORCE RLS, ignoring unverified credentials and duplicates', async () => {
+    it('retires the seller-owned carrier metric even with historical credentials', async () => {
       const detail = await repository.findCarrierById(carrierBId);
       expect(detail).not.toBeNull();
-      // Tenant A (2 credentials) + Tenant B (1 credential) = 2 distinct connected tenants
-      // Tenant C is UNVERIFIED, so must not be counted
-      expect(detail?.connectedTenantsCount).toBe(2);
+      expect(detail?.connectedTenantsCount).toBeNull();
 
       const listResult = await repository.findPaginatedCarriers({ limit: 50 });
       const carrierBItem = listResult.items.find((c) => c.id === carrierBId);
       expect(carrierBItem).toBeDefined();
-      expect(carrierBItem?.connectedTenantsCount).toBe(2);
+      expect(carrierBItem?.connectedTenantsCount).toBeNull();
     });
 
     it('defaults health status to UNKNOWN with null timestamp and latency', async () => {

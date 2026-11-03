@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import {
   accountSuspended,
@@ -9,13 +9,14 @@ import {
   unauthenticated,
 } from '../domain/auth.errors';
 import {
-  AUTH_ROLES,
+  actorScopeOf,
   type AuthOwner,
   type AuthProfile,
   type AuthRole,
   type AuthSession,
   type LoginAccount,
 } from '../domain/auth.types';
+import { isPlatformRole, isTenantRole } from '../domain/authz';
 import { AuthRepository } from './auth.repository';
 
 @Injectable()
@@ -174,10 +175,9 @@ export class PrismaAuthRepository extends AuthRepository {
   ): Promise<T> {
     if (owner.tenantId !== null)
       return this.db.withTenant(owner.tenantId, operation);
-    return this.db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT set_config('app.platform_user', ${owner.userId}, true)`;
-      return operation(tx);
-    });
+    // Platform reads run with the transaction-local `app.platform_user` GUC so
+    // the RLS owner policy on `platform_user_roles` returns this user's grants.
+    return this.db.withPlatformUser(owner.userId, operation);
   }
 
   private async profile(
@@ -187,15 +187,64 @@ export class PrismaAuthRepository extends AuthRepository {
     if (owner.tenantId === null) {
       const user = await tx.platformUser.findFirst({
         where: { id: owner.userId, deletedAt: null },
+        include: {
+          roleGrants: {
+            where: { revokedAt: null, role: { deletedAt: null } },
+            include: {
+              role: {
+                include: {
+                  permissions: {
+                    where: { permission: { deletedAt: null } },
+                    include: { permission: true },
+                  },
+                },
+              },
+            },
+          },
+          warehouseAssignments: {
+            where: { revokedAt: null },
+            select: { warehouseId: true },
+          },
+        },
       });
       if (!user) throw unauthenticated();
       if (user.status !== 'ACTIVE') throw accountSuspended();
+      const roleCodes = user.roleGrants.map((grant) => grant.role.code);
+      // A mixed/unknown grant invalidates the whole principal; silently
+      // dropping it would turn a malformed multi-scope account into a valid one.
+      if (roleCodes.length === 0 || !roleCodes.every(isPlatformRole))
+        throw forbidden();
+      const roles: AuthRole[] = Array.from(
+        new Set(roleCodes.filter(isPlatformRole)),
+      );
+      const permissions: string[] = Array.from(
+        new Set(
+          user.roleGrants
+            .filter((grant) => roles.some((role) => role === grant.role.code))
+            .flatMap((grant) =>
+              grant.role.permissions.map((item) => item.permission.code),
+            ),
+        ),
+      );
+      // Never spread `owner`: during login it is a LoginAccount carrying passwordHash.
       return {
-        ...owner,
+        userId: owner.userId,
+        tenantId: owner.tenantId,
+        actorScope: actorScopeOf(owner.tenantId),
+        serviceStatus: null,
         email: user.email,
         fullName: user.fullName,
-        roles: ['SUPER_ADMIN'],
-        permissions: [],
+        phone: user.phone,
+        avatarUrl: user.avatarUrl,
+        roles,
+        permissions,
+        warehouseIds: [
+          ...new Set(
+            user.warehouseAssignments.map(
+              (assignment) => assignment.warehouseId,
+            ),
+          ),
+        ],
       };
     }
     const user = await tx.user.findFirst({
@@ -224,13 +273,10 @@ export class PrismaAuthRepository extends AuthRepository {
       user.tenant.deletedAt !== null
     )
       throw accountSuspended();
-    const roles = user.roles
-      .map((item) => item.role.code)
-      .filter(
-        (role): role is AuthRole =>
-          AUTH_ROLES.some((known) => known === role) && role !== 'SUPER_ADMIN',
-      );
-    if (roles.length === 0) throw forbidden();
+    const roleCodes = user.roles.map((item) => item.role.code);
+    if (roleCodes.length === 0 || !roleCodes.every(isTenantRole))
+      throw forbidden();
+    const roles = [...new Set(roleCodes.filter(isTenantRole))];
     const permissions = [
       ...new Set(
         user.roles
@@ -241,9 +287,14 @@ export class PrismaAuthRepository extends AuthRepository {
       ),
     ];
     return {
-      ...owner,
+      userId: owner.userId,
+      tenantId: owner.tenantId,
+      actorScope: actorScopeOf(owner.tenantId),
+      serviceStatus: user.tenant.serviceStatus,
       email: user.email,
       fullName: user.fullName,
+      phone: user.phone,
+      avatarUrl: user.avatarUrl,
       roles,
       permissions,
     };

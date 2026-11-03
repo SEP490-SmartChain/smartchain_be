@@ -1,13 +1,14 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { DeploymentEnvironment } from '@prisma/client';
 
-import { PrismaService } from '@smartchain/db';
+import { PrismaService } from '@orca/db';
 
 import { CARRIER_DEFAULT_ENDPOINTS } from '../config/carrier-endpoint.config';
 import { carrierNotFound } from '../domain/carrier-credential.errors';
 
 @Injectable()
 export class CarrierEndpointResolver {
+  private readonly logger = new Logger(CarrierEndpointResolver.name);
   constructor(private readonly prisma: PrismaService) {}
 
   /**
@@ -35,7 +36,7 @@ export class CarrierEndpointResolver {
         return dbEndpoint.baseUrl.trim().replace(/\/+$/, '');
       }
     } catch {
-      // Fallback to platform allowlist if DB query is unavailable
+      this.logger.warn('CARRIER.ENDPOINT_REGISTRY_UNAVAILABLE');
     }
 
     const platformConfig = CARRIER_DEFAULT_ENDPOINTS[normalizedCode];

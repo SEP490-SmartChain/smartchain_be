@@ -6,11 +6,11 @@ import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 
-import { AuthGuard, IamService, type AuthPrincipal } from '@smartchain/iam';
+import { AuthGuard, IamService, type AuthPrincipal } from '@orca/iam';
 import {
   PlatformDashboardService,
   type SystemDashboardOverviewResponseDto,
-} from '@smartchain/platform';
+} from '@orca/platform';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
@@ -21,9 +21,12 @@ const superAdmin: AuthPrincipal = {
   userId: '00000000-0000-4000-8000-000000000001',
   tenantId: null,
   sessionId: '00000000-0000-4000-8000-000000000002',
-  email: 'superadmin@smartchain.vn',
+  actorScope: 'PLATFORM',
+  email: 'superadmin@orca.vn',
   fullName: 'Super Administrator',
-  roles: ['SUPER_ADMIN'],
+  phone: null,
+  avatarUrl: null,
+  roles: ['ORCA_ADMIN'],
   permissions: ['*'],
 };
 
@@ -31,9 +34,12 @@ const tenantAdmin: AuthPrincipal = {
   userId: '00000000-0000-4000-8000-000000000003',
   tenantId: '00000000-0000-4000-8000-000000000004',
   sessionId: '00000000-0000-4000-8000-000000000005',
+  actorScope: 'TENANT',
   email: 'admin@acme.com',
   fullName: 'Tenant Admin',
-  roles: ['TENANT_ADMIN'],
+  phone: null,
+  avatarUrl: null,
+  roles: ['SELLER_OWNER'],
   permissions: [],
 };
 
@@ -184,7 +190,7 @@ describe('PlatformDashboardController', () => {
   });
 
   describe('GET /v1/platform/dashboard/overview', () => {
-    it('returns system dashboard overview for SUPER_ADMIN in unified envelope', async () => {
+    it('returns system dashboard overview for ORCA_ADMIN in unified envelope', async () => {
       const res = await fetch(`${baseUrl}/v1/platform/dashboard/overview`, {
         headers: { Authorization: 'Bearer test-token' },
       });
@@ -217,7 +223,7 @@ describe('PlatformDashboardController', () => {
       expect(body.data.tenants.total).toBe(50);
     });
 
-    it('returns 403 Forbidden when caller is not SUPER_ADMIN', async () => {
+    it('returns 403 Forbidden when caller is not ORCA_ADMIN', async () => {
       mockIamService.authenticate.mockResolvedValue(tenantAdmin);
 
       const res = await fetch(`${baseUrl}/v1/platform/dashboard/overview`, {
