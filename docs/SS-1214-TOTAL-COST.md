@@ -18,6 +18,8 @@ VND multiplication and summation use exact integer/rational arithmetic. Fraction
 
 Decision snapshot v2 records every evaluated option, selected freight/total/loss, P1 model/history and lot cost inputs, and the nearest baseline. `extraShippingFeeVnd` is the positive selected-minus-nearest freight; `savedGoodsValueVnd` is the positive reduction in expected write-off versus that baseline. Values are order totals repeated on allocation decision evidence. They must never be summed across children. If the nearest baseline cannot be priced, its comparison fields are null.
 
+`costSearch.activatingPolicies` retains the warehouse ID and rule ID/version of every eligible TOTAL_COST policy that activated the comparison. The selected warehouse's local policy remains in `matchedRuleId`/`ruleVersion`, including when that warehouse's own strategy is NEAREST_WAREHOUSE. These are separate provenance facts. Existing historical snapshots are not recalculated or rewritten; an absent activatingPolicies field means that provenance was not recorded by the older allocator.
+
 Example: HN freight 20,000; DN freight 33,000; DN has 20 units costing 9,000 each and can sell 10 before its outbound eligibility cutoff. An order rescuing the other 10 units selects DN, records 13,000 extra freight and 90,000 saved goods. The extra freight is already included in the selected seller freight, not an additional billing effect. This change creates no second freight debit.
 
 ## API and privacy

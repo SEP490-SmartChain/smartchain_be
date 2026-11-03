@@ -6039,7 +6039,16 @@ const admin = '00000300-0000-0000-0000-000000000001',
           tx.$queryRaw`SELECT * FROM public.orca_order_total_cost(${order.id}::uuid)`,
       );
       expect(decision.snapshot).toMatchObject({
-        costSearch: { globalOptimum: false },
+        costSearch: {
+          globalOptimum: false,
+          activatingPolicies: [
+            {
+              warehouseId: b.warehouse.id,
+              ruleId: null,
+              ruleVersion: null,
+            },
+          ],
+        },
       });
       expect(projection).toHaveLength(1);
       expect(decision.decisionReason).toBe('TOTAL_COST');

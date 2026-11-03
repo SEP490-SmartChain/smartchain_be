@@ -502,6 +502,16 @@ export class AllocationService {
                         method: 'BOUNDED_SUBSETS_RANKED_QUANTITIES',
                         maxPlans: 256,
                         globalOptimum: false,
+                        activatingPolicies: candidates
+                          .filter(
+                            (candidate) =>
+                              candidate.policy.strategy === 'TOTAL_COST',
+                          )
+                          .map((candidate) => ({
+                            warehouseId: candidate.id,
+                            ruleId: candidate.policy.ruleId,
+                            ruleVersion: candidate.policy.ruleVersion,
+                          })),
                         ...costSummary,
                         candidates: costEvidence,
                       },
