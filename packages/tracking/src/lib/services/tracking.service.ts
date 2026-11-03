@@ -1,47 +1,93 @@
 import { Injectable } from '@nestjs/common';
-import { PrismaService } from '@orca/db';
-import { DispatchRepository, DispatchService } from '@orca/dispatch';
+import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
+import { ApplicationError } from '@orca/shared';
+
+import type { TrackingQueryDto } from '../dto/tracking-query.dto';
+
+export interface TrackingTimeline {
+  readonly items: readonly {
+    readonly id: string;
+    readonly eventCode: string;
+    readonly standardStatus: string;
+    readonly eventTime: Date;
+    readonly isApplied: boolean;
+    readonly ignoreReason: string | null;
+  }[];
+  readonly pagination: {
+    readonly limit: number;
+    readonly hasNext: boolean;
+    readonly nextCursor: string | null;
+  };
+}
+
 @Injectable()
 export class TrackingService {
-  constructor(
-    private readonly db: PrismaService,
-    private readonly dispatch: DispatchRepository,
-    private readonly service: DispatchService,
-  ) {}
-  async pollReturns(): Promise<{ processed: number; failed: number }> {
-    const rows = await this.db.withSystemJobContext(
-      'dispatch_booking',
-      'shipment.read',
-      (tx) =>
-        tx.$queryRaw<
-          { id: string; tenantId: string; returnOrderId: string }[]
-        >`SELECT * FROM public.orca_reverse_tracking_due()`,
+  constructor(private readonly db: PrismaService) {}
+
+  /** Read model only: the owning shipment's RLS is authoritative; no raw carrier text or money. */
+  async timeline(
+    context: OrcaDatabaseContext,
+    shipmentId: string,
+    query: TrackingQueryDto,
+  ): Promise<TrackingTimeline> {
+    return this.db.withOrcaActor(
+      { ...context, action: 'shipment.read' },
+      async (tx) => {
+        const shipment = await tx.shipment.findFirst({
+          where: {
+            id: shipmentId,
+            ...(context.actorScope === 'TENANT'
+              ? { tenantId: context.tenantId }
+              : {}),
+          },
+          select: { id: true, tenantId: true },
+        });
+        if (!shipment)
+          throw new ApplicationError({
+            category: 'NOT_FOUND',
+            code: 'TRACKING.SHIPMENT_NOT_FOUND',
+            message: 'Shipment unavailable.',
+          });
+        const where = { shipmentId, tenantId: shipment.tenantId };
+        if (
+          query.cursor &&
+          !(await tx.trackingEvent.findFirst({
+            where: { ...where, id: query.cursor },
+            select: { id: true },
+          }))
+        ) {
+          throw new ApplicationError({
+            category: 'VALIDATION',
+            code: 'TRACKING.INVALID_CURSOR',
+            message: 'Invalid timeline cursor.',
+          });
+        }
+        const rows = await tx.trackingEvent.findMany({
+          where,
+          orderBy: [{ eventTime: 'desc' }, { id: 'desc' }],
+          take: query.limit + 1,
+          ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+          select: {
+            id: true,
+            eventCode: true,
+            standardStatus: true,
+            eventTime: true,
+            isApplied: true,
+            ignoreReason: true,
+          },
+        });
+        return {
+          items: rows.slice(0, query.limit),
+          pagination: {
+            limit: query.limit,
+            hasNext: rows.length > query.limit,
+            nextCursor:
+              rows.length > query.limit
+                ? (rows[query.limit - 1]?.id ?? null)
+                : null,
+          },
+        };
+      },
     );
-    let processed = 0,
-      failed = 0;
-    for (const row of rows) {
-      const job = {
-        tenantId: row.tenantId,
-        packageId: row.returnOrderId,
-        returnOrderId: row.returnOrderId,
-      };
-      try {
-        const update = await this.service.track(job);
-        await this.db.withOrcaContext(
-          { ...this.dispatch.context(job), action: 'shipment.update' },
-          (tx) =>
-            tx.$executeRaw`SELECT public.orca_reverse_tracking_apply(${row.id}::uuid,${update.status},${update.eventTime}::timestamptz,${update.eventCode})`,
-        );
-        processed++;
-      } catch {
-        failed++;
-        await this.db.withOrcaContext(
-          { ...this.dispatch.context(job), action: 'shipment.update' },
-          (tx) =>
-            tx.$executeRaw`SELECT public.orca_reverse_tracking_failure(${row.id}::uuid)`,
-        );
-      }
-    }
-    return { processed, failed };
   }
 }

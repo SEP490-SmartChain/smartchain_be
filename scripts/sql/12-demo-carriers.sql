@@ -35,9 +35,11 @@ BEGIN
     (gen_random_uuid(), ghtk_id, 'SANDBOX', 'https://services-staging.ghtklab.com', 'v1', true, now(), now()),
     (gen_random_uuid(), ghtk_id, 'PRODUCTION', 'https://services.giaohangtietkiem.vn', 'v1', true, now(), now()),
     -- VTP
-    (gen_random_uuid(), vtp_id, 'SANDBOX', 'https://partner.viettelpost.vn/v2', 'v2', true, now(), now()),
-    (gen_random_uuid(), vtp_id, 'PRODUCTION', 'https://api.viettelpost.vn/v2', 'v2', true, now(), now())
-  ON CONFLICT (carrier_id, environment, api_version) DO NOTHING;
+    (gen_random_uuid(), vtp_id, 'SANDBOX', 'https://partnerdev.viettelpost.vn', 'v2', true, now(), now()),
+    (gen_random_uuid(), vtp_id, 'PRODUCTION', 'https://partner.viettelpost.vn', 'v2', true, now(), now())
+  ON CONFLICT (carrier_id, environment, api_version) DO UPDATE
+    SET base_url = EXCLUDED.base_url, is_active = true, deleted_at = NULL, updated_at = now()
+    WHERE carrier_endpoints.carrier_id = vtp_id;
 
   -- 3. Carrier Services
   INSERT INTO public.carrier_services (

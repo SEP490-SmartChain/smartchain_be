@@ -27,6 +27,7 @@ export interface CarrierSnapshot {
   readonly code: string;
   readonly name: string;
   readonly isActive: boolean;
+  readonly monthlyPurchaseVolumeCount: number;
 }
 
 function isUniqueViolation(error: unknown): boolean {
@@ -149,7 +150,12 @@ export class CarrierCatalogWriteRepository {
 
   createCarrier(
     context: OrcaPlatformRlsContext,
-    input: { code: string; name: string; isActive?: boolean },
+    input: {
+      code: string;
+      name: string;
+      isActive?: boolean;
+      monthlyPurchaseVolumeCount?: number;
+    },
   ) {
     return this.run(
       context,
@@ -160,6 +166,7 @@ export class CarrierCatalogWriteRepository {
             code: input.code,
             name: input.name,
             isActive: input.isActive ?? false,
+            monthlyPurchaseVolumeCount: input.monthlyPurchaseVolumeCount ?? 0,
           },
         });
         return snapshot(created);
@@ -182,6 +189,9 @@ export class CarrierCatalogWriteRepository {
         data: {
           ...(input.name !== undefined ? { name: input.name } : {}),
           ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+          ...(input.monthlyPurchaseVolumeCount !== undefined
+            ? { monthlyPurchaseVolumeCount: input.monthlyPurchaseVolumeCount }
+            : {}),
         },
       });
       return { before: snapshot(current), after: snapshot(updated) };
@@ -454,5 +464,6 @@ function snapshot(row: CarrierSnapshot): CarrierSnapshot {
     code: row.code,
     name: row.name,
     isActive: row.isActive,
+    monthlyPurchaseVolumeCount: row.monthlyPurchaseVolumeCount,
   };
 }

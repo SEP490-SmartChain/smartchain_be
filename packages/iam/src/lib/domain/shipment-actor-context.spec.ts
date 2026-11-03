@@ -70,10 +70,29 @@ describe('Sprint 5 shipment and integration-health grants', () => {
       ).allowed,
     ).toBe(false);
   });
-  it('grants no shipment mutation to HTTP callers', () => {
-    for (const action of ['shipment.create', 'shipment.update'] as const)
-      expect(
-        decideOrcaDatabaseAction(platform('ORCA_ADMIN'), action).allowed,
-      ).toBe(false);
+  it('grants no shipment creation to HTTP callers', () => {
+    expect(
+      decideOrcaDatabaseAction(platform('ORCA_ADMIN'), 'shipment.create')
+        .allowed,
+    ).toBe(false);
+  });
+  it('lets only Ops Dispatcher and Admin request waybill cancellation (shipment.update)', () => {
+    for (const actor of [
+      platform('ORCA_ADMIN'),
+      platform('OPS_DISPATCHER', [warehouseId]),
+    ])
+      expect(decideOrcaDatabaseAction(actor, 'shipment.update').allowed).toBe(
+        true,
+      );
+    for (const actor of [
+      platform('WAREHOUSE_MANAGER', [warehouseId]),
+      platform('WAREHOUSE_STAFF', [warehouseId]),
+      platform('ORCA_ACCOUNTANT'),
+      seller('SELLER_OWNER'),
+      seller('SELLER_STAFF'),
+    ])
+      expect(decideOrcaDatabaseAction(actor, 'shipment.update').allowed).toBe(
+        false,
+      );
   });
 });

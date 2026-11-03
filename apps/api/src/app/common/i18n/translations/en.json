@@ -374,7 +374,7 @@
     "NOT_FOUND": "This claim or parcel is not visible in the current scope.",
     "INPUT_INVALID": "Check the claim fields.",
     "IDEMPOTENCY_CONFLICT": "This operation reference already has different content. Refresh the claim before continuing.",
-    "QUANTITY_EXCEEDED": "The quantity exceeds the parcel’s remaining unclaimed units. Refresh the parcel choices.",
+    "QUANTITY_EXCEEDED": "The quantity exceeds the remaining unclaimed units of the parcel item or linked return. Refresh the parcel choices.",
     "CONTRACT_SNAPSHOT_REQUIRED": "No confirmed contract covers the original order date. Ask the Accountant to review the source contract.",
     "DECLARED_COST_MISMATCH": "The declared cost differs from the original order snapshot. Refresh the parcel choices.",
     "DECLARED_COST_REQUIRED": "Enter the declared unit cost and provide supporting evidence.",

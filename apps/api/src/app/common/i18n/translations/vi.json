@@ -374,7 +374,7 @@
     "NOT_FOUND": "Không có quyền xem hồ sơ hoặc kiện hàng trong phạm vi hiện tại.",
     "INPUT_INVALID": "Kiểm tra các trường của khiếu nại.",
     "IDEMPOTENCY_CONFLICT": "Mã thao tác đã được dùng với nội dung khác. Làm mới hồ sơ trước khi tiếp tục.",
-    "QUANTITY_EXCEEDED": "Số lượng vượt phần còn có thể khiếu nại của kiện. Làm mới danh sách sản phẩm.",
+    "QUANTITY_EXCEEDED": "Số lượng vượt phần còn có thể khiếu nại của sản phẩm trong kiện hoặc đơn trả hàng liên kết. Làm mới danh sách sản phẩm.",
     "CONTRACT_SNAPSHOT_REQUIRED": "Chưa có hợp đồng đã xác nhận bao phủ ngày của đơn gốc. Nhờ kế toán rà soát hợp đồng nguồn.",
     "DECLARED_COST_MISMATCH": "Giá vốn khác dữ liệu đã ghi nhận của đơn gốc. Làm mới danh sách sản phẩm.",
     "DECLARED_COST_REQUIRED": "Nhập giá vốn khai báo và cung cấp bằng chứng đối chiếu.",

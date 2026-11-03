@@ -4,7 +4,7 @@ import type { Shipment } from '@prisma/client';
 import type { DispatchCarrierDirectory } from '@orca/catalog';
 import type { RatingService } from '@orca/rating';
 import type { DispatchRuleReader, RuleEngine } from '@orca/rules';
-import { ShipmentLabelStorage } from '@orca/shared';
+import { ApplicationError, ShipmentLabelStorage } from '@orca/shared';
 import { DispatchService } from './dispatch.service';
 import type {
   DispatchRepository,
@@ -45,6 +45,11 @@ function harness(state: 'UNKNOWN' | 'CONFIRMED' | 'INTENT' = 'UNKNOWN') {
     absent: jest.fn(),
     failure: jest.fn(),
     requested: jest.fn(),
+    hasCancelIntent: jest.fn().mockResolvedValue(false),
+    claimCancel: jest.fn().mockResolvedValue({ lease, attemptId: 'attempt-1' }),
+    cancelConfirmed: jest.fn(),
+    cancelUnknown: jest.fn(),
+    cancelRefused: jest.fn(),
   };
   const directory = {
     resolve: jest.fn().mockResolvedValue({
@@ -57,6 +62,7 @@ function harness(state: 'UNKNOWN' | 'CONFIRMED' | 'INTENT' = 'UNKNOWN') {
   const client = {
     resolve: jest.fn(),
     create: jest.fn(),
+    cancel: jest.fn(),
     label: jest.fn().mockResolvedValue(Buffer.from('%PDF-test')),
   };
   const breaker = {
@@ -164,6 +170,103 @@ describe('Dispatch crash recovery orchestration', () => {
       'DISPATCH.CIRCUIT_OPEN',
       null,
     );
+    expect(h.client.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('Dispatch cancellation orchestration', () => {
+  const uncertain = new ApplicationError({
+    category: 'DEPENDENCY_UNAVAILABLE',
+    code: 'DISPATCH.CANCELLATION_OUTCOME_UNCERTAIN',
+    message: 'uncertain',
+  });
+  const handover = new ApplicationError({
+    category: 'CONFLICT',
+    code: 'DISPATCH.CANCELLATION_HANDOVER_STARTED',
+    message: 'handover',
+  });
+
+  it('cancels by stable reference and only then marks the booking CANCELLED', async () => {
+    const h = harness('CONFIRMED');
+    h.client.cancel.mockResolvedValue(undefined);
+
+    await expect(h.service.cancel(h.job)).resolves.toBe('CANCELLED');
+
+    expect(h.client.cancel).toHaveBeenCalledWith(
+      expect.anything(),
+      'TEST123',
+      `orca-${id}`,
+    );
+    expect(h.repository.cancelConfirmed).toHaveBeenCalledWith(
+      h.job,
+      h.lease,
+      'attempt-1',
+    );
+    expect(h.repository.cancelUnknown).not.toHaveBeenCalled();
+  });
+
+  it('keeps the booking active as CANCEL_UNKNOWN when the carrier outcome is uncertain', async () => {
+    const h = harness('CONFIRMED');
+    h.client.cancel.mockRejectedValue(uncertain);
+
+    await expect(h.service.cancel(h.job)).resolves.toBe('UNKNOWN');
+
+    expect(h.repository.cancelUnknown).toHaveBeenCalledWith(
+      h.job,
+      h.lease,
+      'attempt-1',
+      'DISPATCH.CANCELLATION_OUTCOME_UNCERTAIN',
+      30000,
+    );
+    expect(h.repository.cancelConfirmed).not.toHaveBeenCalled();
+  });
+
+  it('treats an unclassified transport error as uncertain, never as cancelled', async () => {
+    const h = harness('CONFIRMED');
+    h.client.cancel.mockRejectedValue(new Error('socket hang up'));
+
+    await expect(h.service.cancel(h.job)).resolves.toBe('UNKNOWN');
+
+    expect(h.repository.cancelUnknown).toHaveBeenCalled();
+    expect(h.repository.cancelConfirmed).not.toHaveBeenCalled();
+  });
+
+  it('refuses without reversal when the carrier already started handover', async () => {
+    const h = harness('CONFIRMED');
+    h.client.cancel.mockRejectedValue(handover);
+
+    await expect(h.service.cancel(h.job)).resolves.toBe('REFUSED');
+
+    expect(h.repository.cancelRefused).toHaveBeenCalledWith(
+      h.job,
+      h.lease,
+      'attempt-1',
+      'DISPATCH.CANCELLATION_HANDOVER_STARTED',
+    );
+    expect(h.repository.cancelConfirmed).not.toHaveBeenCalled();
+  });
+
+  it('skips without any carrier call when no cancellable booking can be claimed', async () => {
+    const h = harness('CONFIRMED');
+    h.repository.claimCancel.mockResolvedValue(null);
+
+    await expect(h.service.cancel(h.job)).resolves.toBe('SKIPPED');
+
+    expect(h.client.cancel).not.toHaveBeenCalled();
+  });
+});
+
+describe('Dispatch job routing for operator cancellation', () => {
+  it('routes a package with a cancel intent to cancellation, never to booking', async () => {
+    const h = harness('CONFIRMED');
+    h.repository.hasCancelIntent.mockResolvedValue(true);
+    h.client.cancel.mockResolvedValue(undefined);
+
+    await h.service.process(h.job);
+
+    expect(h.client.cancel).toHaveBeenCalled();
+    expect(h.repository.cancelConfirmed).toHaveBeenCalled();
+    expect(h.repository.claim).not.toHaveBeenCalled();
     expect(h.client.create).not.toHaveBeenCalled();
   });
 });

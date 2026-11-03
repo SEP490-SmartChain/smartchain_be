@@ -4,20 +4,26 @@ import {
   Module,
   type DynamicModule,
   type ModuleMetadata,
-  type OnModuleInit,
   type OnModuleDestroy,
+  type OnModuleInit,
 } from '@nestjs/common';
-import { ConfigService, ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+
 import { DbModule } from '@orca/db';
 import { DispatchModule } from '@orca/dispatch';
+
+import { CarrierWebhookService } from './services/carrier-webhook.service';
+import { ReturnTrackingService } from './services/return-tracking.service';
+import { SlaMonitorService } from './services/sla-monitor.service';
 import { TrackingService } from './services/tracking.service';
+
 @Injectable()
 class ReturnTrackingPoller implements OnModuleInit, OnModuleDestroy {
   private timer: ReturnType<typeof setInterval> | undefined;
   private running = false;
   private readonly logger = new Logger(ReturnTrackingPoller.name);
   constructor(
-    private readonly service: TrackingService,
+    private readonly service: ReturnTrackingService,
     private readonly config: ConfigService,
   ) {}
   onModuleInit() {
@@ -46,16 +52,31 @@ class ReturnTrackingPoller implements OnModuleInit, OnModuleDestroy {
     }
   }
 }
-@Module({})
+
+/**
+ * TrackingModule — public API của package `@orca/tracking`.
+ *
+ * Chỉ những gì export ở đây (và re-export trong `src/index.ts`) mới được
+ * package khác nhìn thấy. Mọi thứ còn lại là nội bộ của package.
+ *
+ * Import trực tiếp cho API (timeline, webhook, SLA); `register()` thêm phần
+ * theo dõi vận đơn hoàn cho worker (cần dispatch).
+ */
+@Module({
+  imports: [ConfigModule, DbModule],
+  controllers: [],
+  providers: [TrackingService, CarrierWebhookService, SlaMonitorService],
+  exports: [TrackingService, CarrierWebhookService, SlaMonitorService],
+})
 export class TrackingModule {
   static register(options: {
     imports: NonNullable<ModuleMetadata['imports']>;
   }): DynamicModule {
     return {
       module: TrackingModule,
-      imports: [DbModule, ConfigModule, DispatchModule.register(options)],
-      providers: [TrackingService, ReturnTrackingPoller],
-      exports: [TrackingService],
+      imports: [DispatchModule.register(options)],
+      providers: [ReturnTrackingService, ReturnTrackingPoller],
+      exports: [ReturnTrackingService],
     };
   }
 }

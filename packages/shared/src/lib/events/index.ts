@@ -20,3 +20,4 @@ export * from './asn-received-events';
 export * from './return-notice-events';
 
 export * from './seller-notification-events';
+export * from './stock-availability-events';

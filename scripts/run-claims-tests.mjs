@@ -3,6 +3,21 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { get as httpGet } from 'node:http';
+
+// A referenced, bounded request also keeps Windows Node alive during startup.
+const storageHealthy = (url) =>
+  new Promise((resolve) => {
+    const request = httpGet(url, (response) => {
+      response.resume();
+      resolve(response.statusCode === 200);
+    });
+    request.on('error', () => resolve(false));
+    request.setTimeout(3000, () => {
+      request.destroy();
+      resolve(false);
+    });
+  });
 
 let container;
 let redisContainer;
@@ -134,7 +149,7 @@ try {
   let storageReady = false;
   for (let attempt = 0; attempt < 30; attempt++) {
     try {
-      if ((await fetch(`${storageEndpoint}/minio/health/live`)).ok) {
+      if (await storageHealthy(`${storageEndpoint}/minio/health/live`)) {
         storageReady = true;
         break;
       }

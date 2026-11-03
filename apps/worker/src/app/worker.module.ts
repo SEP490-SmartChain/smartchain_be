@@ -20,9 +20,13 @@ import {
 } from '@orca/inventory';
 import { OrdersWorkerModule } from '@orca/orders';
 import { RatingModule } from '@orca/rating';
-import { ReconciliationModule, ClaimsWorkerModule } from '@orca/reconciliation';
+import {
+  ReconciliationModule,
+  ReconciliationWorkerModule,
+  ClaimsWorkerModule,
+} from '@orca/reconciliation';
 import { createBullAsyncOptions } from '@orca/shared';
-import { TrackingModule } from '@orca/tracking';
+import { TrackingModule, TrackingWorkerModule } from '@orca/tracking';
 
 import { CarrierHealthProbeService } from './carrier-health-probe.service';
 import { WorkerHeartbeatService } from './worker-heartbeat.service';
@@ -56,7 +60,9 @@ import { workerEnvironmentSchema } from './environment.schema';
     RatingModule,
     DispatchWorkerModule.register({ imports: [UploadModule] }),
     TrackingModule.register({ imports: [UploadModule] }),
-    ReconciliationModule,
+    TrackingWorkerModule,
+    ReconciliationModule.register({ imports: [UploadModule] }),
+    ReconciliationWorkerModule.register({ imports: [UploadModule] }),
     ClaimsWorkerModule.register(BillingWorkerModule),
     FanoutWorkerModule,
   ],

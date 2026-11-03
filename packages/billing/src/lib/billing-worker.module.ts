@@ -13,6 +13,7 @@ import { SigningVerificationService } from './services/signing-verification.serv
 import { PlanChangeWorkerService } from './services/plan-change-worker.service';
 import { BillingClock } from './services/billing-clock';
 import { SignNowReceiptWorkerService } from './services/signnow-receipt-worker.service';
+import { SellerActivationWorkerService } from './services/seller-activation-worker.service';
 import { ServiceBillingPort } from '@orca/shared';
 import { BillingFacade } from './services/billing-facade.service';
 import { ServiceBillingOutboxService } from './services/service-billing-outbox.service';
@@ -40,6 +41,7 @@ import { PayoutWorkerModule } from './payout-worker.module';
     PlanChangeWorkerService,
     SignNowReceiptWorkerService,
     CommercialOutboxService,
+    SellerActivationWorkerService,
   ],
   exports: [ServiceBillingPort, BillingFacade, PayoutWorkerModule],
 })

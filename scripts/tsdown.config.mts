@@ -5,6 +5,7 @@ export default defineConfig({
     'seed-packed-order-fixture.ts',
     'replay-pending-webhooks.ts',
     'seed-admin-divisions.ts',
+    'settlement-benchmark.ts',
   ].map((file) => fileURLToPath(new URL(file, import.meta.url))),
   outDir: fileURLToPath(new URL('../dist/scripts', import.meta.url)),
   tsconfig: fileURLToPath(new URL('tsconfig.ops.json', import.meta.url)),

@@ -20,11 +20,12 @@ import {
   PRIVATE_ARTIFACT_S3,
   PrivateArtifactStorage,
 } from './services/private-artifact-storage';
-import { ShipmentLabelStorage } from '@orca/shared';
+import { SettlementFileStorage, ShipmentLabelStorage } from '@orca/shared';
 import {
   S3_LABEL_CLIENT,
   S3ShipmentLabelStorage,
 } from './adapters/s3-shipment-label-storage';
+import { S3SettlementFileStorage } from './adapters/s3-settlement-file-storage';
 
 @Module({
   imports: [ConfigModule],
@@ -61,6 +62,8 @@ import {
     },
     S3ShipmentLabelStorage,
     { provide: ShipmentLabelStorage, useExisting: S3ShipmentLabelStorage },
+    S3SettlementFileStorage,
+    { provide: SettlementFileStorage, useExisting: S3SettlementFileStorage },
     {
       provide: S3_UPLOAD_CONFIG,
       inject: [ConfigService],
@@ -112,6 +115,7 @@ import {
     EvidenceStorage,
     UploadRateLimiter,
     ShipmentLabelStorage,
+    SettlementFileStorage,
   ],
 })
 export class UploadModule {}

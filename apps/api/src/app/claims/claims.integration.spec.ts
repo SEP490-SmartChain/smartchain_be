@@ -12,6 +12,7 @@ import {
   MonthlyInvoiceService,
 } from '@orca/billing';
 import { ClaimCreditService, ClaimsService } from '@orca/reconciliation';
+import { ReturnWorkflowService } from '@orca/inventory';
 import { EvidenceStorage } from '@orca/shared';
 import { UploadModule } from '@orca/uploads';
 
@@ -320,6 +321,686 @@ function url(key: string): string {
           note: 'Synthetic Accountant reviewed evidence and cap',
         },
       );
+    // Independent QA probes: real restricted return request/authorization, committed
+    // pick provenance, real image verification, normal investigation/approval/ledger.
+    // Transport fixtures represent completed outbound delivery and an active reverse
+    // carrier booking; no real carrier or project database is contacted.
+    // Parent COD/retail amounts come from the existing synthetic claim fixture;
+    // these probes neither reconcile COD nor post any source except CLAIM_CREDIT.
+    // Claim money is derived only from the frozen per-item declared cost and cap.
+    async function qaPartialReturnFixture() {
+      const f = await fixture(4, '150000', '1000000');
+      const staff = '00000300-0000-0000-0000-000000000004';
+      await owner.platformUserWarehouse.create({
+        data: { platformUserId: staff, warehouseId: f.warehouse.id },
+      });
+      const secondProduct = await owner.product.create({
+        data: {
+          tenantId: f.seller.tenantId,
+          sku: randomUUID(),
+          name: 'Synthetic QA non-returned item B',
+          weightG: 10,
+          lengthCm: 1,
+          widthCm: 1,
+          heightCm: 1,
+          declaredValue: '150000',
+        },
+      });
+      const secondOrderItem = await owner.orderItem.create({
+        data: {
+          tenantId: f.seller.tenantId,
+          orderId: f.parcel.parentOrderId,
+          productId: secondProduct.id,
+          qty: 4,
+          unitPrice: '150000',
+          declaredCostSnapshotVnd: '150000',
+        },
+      });
+      const secondItem = await owner.fulfillmentOrderItem.create({
+        data: {
+          tenantId: f.seller.tenantId,
+          fulfillmentOrderId: f.parcel.id,
+          warehouseId: f.warehouse.id,
+          productId: secondProduct.id,
+          qty: 4,
+          parentOrderItemId: secondOrderItem.id,
+        },
+      });
+      const sourceFor = async (item: typeof f.fulfillmentItem) => {
+        const zone = await owner.warehouseZone.create({
+          data: {
+            warehouseId: f.warehouse.id,
+            code: randomUUID(),
+            zoneType: 'STORAGE',
+            isActive: true,
+          },
+        });
+        const bin = await owner.binLocation.create({
+          data: {
+            warehouseId: f.warehouse.id,
+            zoneId: zone.id,
+            code: randomUUID(),
+            barcode: randomUUID(),
+            maxWeightG: 1000000n,
+            maxVolumeM3: '10',
+            isActive: true,
+          },
+        });
+        const lot = await owner.productLot.create({
+          data: {
+            tenantId: f.seller.tenantId,
+            productId: item.productId,
+            lotCode: randomUUID(),
+            status: 'SELLABLE',
+            firstReceivedAt: new Date(),
+          },
+        });
+        const stock = await owner.inventoryStock.create({
+          data: {
+            tenantId: f.seller.tenantId,
+            warehouseId: f.warehouse.id,
+            productId: item.productId,
+            lotId: lot.id,
+            binId: bin.id,
+            stockState: 'SELLABLE',
+            onHandQty: 6,
+            unitWeightG: 10,
+            unitVolumeM3: '0.000001',
+          },
+        });
+        const source = await owner.fulfillmentItemLot.create({
+          data: {
+            tenantId: f.seller.tenantId,
+            warehouseId: f.warehouse.id,
+            fulfillmentItemId: item.id,
+            productId: item.productId,
+            lotId: lot.id,
+            binId: bin.id,
+            stockId: stock.id,
+            allocatedQty: 4,
+            pickedQty: 4,
+            returnedQty: 0,
+          },
+        });
+        const proof = await owner.pickConfirmation.create({
+          data: {
+            tenantId: f.seller.tenantId,
+            warehouseId: f.warehouse.id,
+            fulfillmentItemLotId: source.id,
+            qty: 4,
+            pickedByPlatformUserId: staff,
+            pickedAt: new Date(),
+            operationKey: randomUUID(),
+          },
+        });
+        await owner.inventoryTransaction.create({
+          data: {
+            tenantId: f.seller.tenantId,
+            warehouseId: f.warehouse.id,
+            productId: item.productId,
+            stockId: stock.id,
+            lotId: lot.id,
+            binId: bin.id,
+            type: 'PICK',
+            onHandDelta: -4,
+            reservedDelta: -4,
+            onHandAfter: 6,
+            reservedAfter: 0,
+            refType: 'pick_confirmation',
+            refId: proof.id,
+            operationKey: randomUUID(),
+            actorScope: 'PLATFORM',
+            actorPlatformUserId: staff,
+          },
+        });
+        return source;
+      };
+      const returnedSource = await sourceFor(f.fulfillmentItem);
+      await sourceFor(secondItem);
+      const carrier = await owner.carrier.create({
+        data: {
+          code: 'QA-RETURN-' + randomUUID(),
+          name: 'Synthetic QA return carrier',
+        },
+      });
+      const carrierService = await owner.carrierService.create({
+        data: {
+          carrierId: carrier.id,
+          code: 'SYNTHETIC',
+          name: 'Synthetic QA service',
+          transportMode: 'ROAD',
+          volumetricDivisor: 6000,
+        },
+      });
+      const account = await owner.carrierAccount.create({
+        data: {
+          warehouseId: f.warehouse.id,
+          carrierId: carrier.id,
+          environment: 'SANDBOX',
+          authType: 'API_TOKEN',
+          encryptedCredentials: { synthetic: true },
+          maskedPreview: 'synthetic',
+          pickupMapping: {},
+          status: 'CONNECTED',
+          keyVersion: 'synthetic',
+        },
+      });
+      const packed = await owner.packingRecord.create({
+        data: {
+          tenantId: f.seller.tenantId,
+          warehouseId: f.warehouse.id,
+          fulfillmentOrderId: f.parcel.id,
+          contentVerifiedAt: new Date(),
+          actualWeightG: 80,
+          actualLengthCm: 2,
+          actualWidthCm: 2,
+          actualHeightCm: 2,
+          packedByPlatformUserId: staff,
+          packedAt: new Date(),
+        },
+      });
+      await owner.standardShipmentStatus.upsert({
+        where: { code: 'QA_RETURN_DELIVERED' },
+        create: {
+          code: 'QA_RETURN_DELIVERED',
+          name: 'Synthetic QA delivered',
+          isTerminal: true,
+        },
+        update: {},
+      });
+      await owner.shipment.create({
+        data: {
+          tenantId: f.seller.tenantId,
+          warehouseId: f.warehouse.id,
+          fulfillmentOrderId: f.parcel.id,
+          carrierId: carrier.id,
+          serviceId: carrierService.id,
+          carrierAccountId: account.id,
+          packingRecordId: packed.id,
+          chargeableWeightG: 80,
+          shippingFee: 0,
+          status: 'QA_RETURN_DELIVERED',
+          deliveredAt: new Date(Date.now() - 86400000),
+          bookingState: 'COMPLETED',
+          active: false,
+          trackingNumber: 'QA-OUT-' + randomUUID(),
+          codAmountVnd: '200000',
+          ratingSnapshot: { synthetic: true },
+          dispatchSnapshot: { synthetic: true },
+          bookingRef: 'QA-OUT-' + randomUUID(),
+        },
+      });
+      // Booking requires PACKED at insertion; after successful delivery, transport
+      // leaves the child DISPATCHED and marks the aggregate parent DELIVERED.
+      await owner.fulfillmentOrder.update({
+        where: { id: f.parcel.id },
+        data: { status: 'DISPATCHED' },
+      });
+      await owner.order.update({
+        where: { id: f.parcel.parentOrderId },
+        data: { status: 'DELIVERED' },
+      });
+      const returns = new ReturnWorkflowService(
+        app,
+        { now: () => new Date() },
+        storage,
+      );
+      const r = await returns.request(
+        {
+          operationId: randomUUID(),
+          fulfillmentOrderId: f.parcel.id,
+          reason: 'Synthetic partial customer return of one A only',
+          lines: [{ fulfillmentItemLotId: returnedSource.id, qty: 1 }],
+          pickup: {
+            name: 'Synthetic QA',
+            phone: '0000000000',
+            address: 'Synthetic pickup address',
+            provinceCode: '01',
+            wardCode: '00001',
+          },
+        },
+        {
+          actorScope: 'TENANT',
+          tenantId: f.seller.tenantId,
+          sellerUserId: f.seller.seller.userId,
+          action: 'returns.create',
+          warehouseId: f.warehouse.id,
+        },
+      );
+      await returns.authorize(
+        r.id,
+        {
+          operationId: randomUUID(),
+          expectedVersion: 1,
+          parcel: { weightG: 10, lengthCm: 1, widthCm: 1, heightCm: 1 },
+        },
+        f.platformContext(ops, 'returns.update'),
+      );
+      const reverse = await owner.shipment.create({
+        data: {
+          tenantId: f.seller.tenantId,
+          warehouseId: f.warehouse.id,
+          fulfillmentOrderId: f.parcel.id,
+          carrierId: carrier.id,
+          serviceId: carrierService.id,
+          carrierAccountId: account.id,
+          packingRecordId: packed.id,
+          returnOrderId: r.id,
+          direction: 'RETURN',
+          bookingRef: 'orca-r-' + r.id,
+          bookingState: 'CONFIRMED',
+          active: true,
+          trackingNumber: 'QA-RET-' + randomUUID(),
+          chargeableWeightG: 10,
+          shippingFee: 0,
+          status: 'LABEL_CREATED',
+          codAmountVnd: '0',
+          ratingSnapshot: { synthetic: true },
+          dispatchSnapshot: { synthetic: true },
+        },
+      });
+      const lines = await owner.returnLine.findMany({
+        where: { returnOrderId: r.id },
+      });
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatchObject({
+        fulfillmentItemLotId: returnedSource.id,
+        requestedQty: 1,
+      });
+      return { ...f, secondItem, returnedSource, returnId: r.id, reverse };
+    }
+    async function qaRealClaimPhoto(
+      f: Awaited<ReturnType<typeof fixture>>,
+      c: Result,
+    ) {
+      const photos = new ClaimsService(app, storage, {
+        consume: async () => ({ isAllowed: true, retryAfterSeconds: 0 }),
+      });
+      const id = randomUUID();
+      const bytes = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6L9AAAAAASUVORK5CYII=',
+        'base64',
+      );
+      const signed = await photos.presign(
+        c.id,
+        {
+          expectedVersion: c.version,
+          evidenceId: id,
+          contentType: 'image/png',
+          fileSizeBytes: bytes.length,
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+        },
+        f.sellerContext('claim_evidence.create') as Parameters<
+          ClaimsService['presign']
+        >[2],
+      );
+      expect(
+        (
+          await fetch(signed.uploadUrl, {
+            method: signed.method,
+            headers: signed.headers,
+            body: new Uint8Array(bytes),
+          })
+        ).ok,
+      ).toBe(true);
+      await photos.confirm(
+        c.id,
+        id,
+        { expectedVersion: c.version },
+        f.sellerContext('claim_evidence.update') as Parameters<
+          ClaimsService['confirm']
+        >[3],
+      );
+      return { ...c, version: c.version + 1 };
+    }
+    it.each([
+      ['positive returned A quantity 1', 'returned', 1],
+      ['wrong item B absent from return', 'other', 1],
+      ['A quantity 2 exceeds one returned unit', 'returned', 2],
+    ] as const)(
+      'enforces the partial return source: %s',
+      async (_scenario, selected, qty) => {
+        const f = await qaPartialReturnFixture();
+        const id = randomUUID();
+        const opened = command(
+          app,
+          f.sellerContext('claim.create'),
+          'OPEN',
+          id,
+          id,
+          {
+            fulfillmentItemId:
+              selected === 'other' ? f.secondItem.id : f.fulfillmentItem.id,
+            returnOrderId: f.returnId,
+            affectedQty: qty,
+            incidentType: 'DAMAGED',
+            note: 'Synthetic damage explicitly attributed to this reverse transport',
+          },
+        );
+        if (selected === 'other' || qty > 1) {
+          await expect(opened).rejects.toThrow('CLAIM.QUANTITY_EXCEEDED');
+          expect(await owner.claim.count({ where: { id } })).toBe(0);
+          expect(
+            await owner.claimCreditIntent.count({ where: { claimId: id } }),
+          ).toBe(0);
+          expect(
+            await owner.sellerLedgerEntry.count({
+              where: { sourceType: 'APPROVED_CLAIM', sourceId: id },
+            }),
+          ).toBe(0);
+          return;
+        }
+        const c = await qaRealClaimPhoto(f, await opened);
+        const investigated = await command(
+          app,
+          f.platformContext(ops, 'claim_investigation.update'),
+          'INVESTIGATE',
+          id,
+          randomUUID(),
+          {
+            expectedVersion: c.version,
+            responsibility: 'CARRIER',
+            complete: true,
+            note: 'Synthetic review of explicitly return-bound carrier damage',
+          },
+        );
+        const approved = await approve(f, investigated);
+        await new LedgerFacade(worker, new BillingClock()).credit({
+          tenantId: f.seller.tenantId,
+          sourceType: 'APPROVED_CLAIM',
+          sourceId: id,
+        });
+        const recorded = await owner.claim.findUniqueOrThrow({ where: { id } });
+        const ledger = await owner.sellerLedgerEntry.findMany({
+          where: {
+            tenantId: f.seller.tenantId,
+            sourceType: 'APPROVED_CLAIM',
+            sourceId: id,
+          },
+        });
+        expect(recorded.returnOrderId).toBe(f.returnId);
+        expect(recorded.status).toBe('CREDITED');
+        expect(recorded.carrierDisputeId).not.toBeNull();
+        expect(ledger).toHaveLength(1);
+        expect(ledger[0]?.signedAmountVnd.toString()).toBe(
+          String(150000 * qty),
+        );
+        expect(approved.approvedAmountVnd).toBe('150000');
+      },
+    );
+    it.each(['before investigation', 'before approval'] as const)(
+      'credits a valid carrier claim when the return is delivered %s',
+      async (stage) => {
+        const f = await qaPartialReturnFixture();
+        const id = randomUUID();
+        const c = await qaRealClaimPhoto(
+          f,
+          await command(app, f.sellerContext('claim.create'), 'OPEN', id, id, {
+            fulfillmentItemId: f.fulfillmentItem.id,
+            returnOrderId: f.returnId,
+            affectedQty: 1,
+            incidentType: 'DAMAGED',
+            note: 'Synthetic damage to the one unit actually returned',
+          }),
+        );
+        const investigate = () =>
+          command(
+            app,
+            f.platformContext(ops, 'claim_investigation.update'),
+            'INVESTIGATE',
+            id,
+            randomUUID(),
+            {
+              expectedVersion: c.version,
+              responsibility: 'CARRIER',
+              complete: true,
+              note: 'Synthetic return-carrier damage with verified evidence',
+            },
+          );
+        const reviewed =
+          stage === 'before approval' ? await investigate() : null;
+        // Use the real restricted worker gateway, not an owner-authored status edit.
+        // This is exactly the mutation called by TrackingService.pollReturns.
+        const observationTime = new Date();
+        const [observation] = await worker.withOrcaContext(
+          {
+            actorScope: 'SYSTEM',
+            systemJob: 'dispatch_booking',
+            action: 'shipment.update',
+            tenantId: f.seller.tenantId,
+            jobId: f.returnId,
+          },
+          (tx) => tx.$queryRaw<{ applied: boolean }[]>`
+          SELECT public.orca_reverse_tracking_apply(
+            ${f.reverse.id}::uuid,${'DELIVERED'},${observationTime}::timestamptz,
+            ${'QA-DELIVERED-' + randomUUID()}) AS applied`,
+        );
+        expect(observation?.applied).toBe(true);
+        const terminal = await owner.shipment.findUniqueOrThrow({
+          where: { id: f.reverse.id },
+        });
+        expect(terminal).toMatchObject({
+          active: false,
+          status: 'DELIVERED',
+          bookingState: 'CONFIRMED',
+        });
+        expect(terminal.deliveredAt).not.toBeNull();
+        const approved = await approve(f, reviewed ?? (await investigate()));
+        expect(approved.approvedAmountVnd).toBe('150000');
+        const ledger = new LedgerFacade(worker, new BillingClock());
+        const credit = {
+          tenantId: f.seller.tenantId,
+          sourceType: 'APPROVED_CLAIM' as const,
+          sourceId: id,
+        };
+        await ledger.credit(credit);
+        await ledger.credit(credit);
+        expect(
+          (await owner.claim.findUniqueOrThrow({ where: { id } })).status,
+        ).toBe('CREDITED');
+        expect(
+          await owner.sellerLedgerEntry.count({
+            where: { sourceType: 'APPROVED_CLAIM', sourceId: id },
+          }),
+        ).toBe(1);
+      },
+    );
+    it('serializes return-specific units and releases them after rejection', async () => {
+      const f = await qaPartialReturnFixture();
+      const create = async (id: string) =>
+        command(app, f.sellerContext('claim.create'), 'OPEN', id, id, {
+          fulfillmentItemId: f.fulfillmentItem.id,
+          returnOrderId: f.returnId,
+          affectedQty: 1,
+          incidentType: 'DAMAGED',
+          note: 'Synthetic one-unit partial return damage',
+        });
+      const attempts = await Promise.allSettled([
+        create(randomUUID()),
+        create(randomUUID()),
+      ]);
+      expect(attempts.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(attempts.filter((r) => r.status === 'rejected')).toHaveLength(1);
+      const accepted = attempts.find((r) => r.status === 'fulfilled');
+      if (!accepted || accepted.status !== 'fulfilled')
+        throw new Error('One valid return claim required');
+      const photographed = await qaRealClaimPhoto(f, accepted.value);
+      const reviewed = await command(
+        app,
+        f.platformContext(ops, 'claim_investigation.update'),
+        'INVESTIGATE',
+        photographed.id,
+        randomUUID(),
+        {
+          expectedVersion: photographed.version,
+          responsibility: 'SELLER',
+          complete: true,
+          note: 'Synthetic evidence proves seller responsibility',
+        },
+      );
+      await command(
+        app,
+        f.platformContext(accountant, 'claim_decision.update'),
+        'REJECT',
+        reviewed.id,
+        randomUUID(),
+        {
+          expectedVersion: reviewed.version,
+          note: 'Synthetic reviewed seller responsibility',
+        },
+      );
+      await expect(create(randomUUID())).resolves.toMatchObject({
+        status: 'OPEN',
+      });
+      expect(
+        await owner.claimCreditIntent.count({
+          where: { tenantId: f.seller.tenantId },
+        }),
+      ).toBe(0);
+    });
+    it('blocks approval of a historical claim bound to an item absent from its return', async () => {
+      const f = await qaPartialReturnFixture();
+      const validId = randomUUID();
+      const openedValid = await command(
+        app,
+        f.sellerContext('claim.create'),
+        'OPEN',
+        validId,
+        validId,
+        {
+          fulfillmentItemId: f.fulfillmentItem.id,
+          returnOrderId: f.returnId,
+          affectedQty: 1,
+          incidentType: 'DAMAGED',
+          note: 'Synthetic valid source for legacy fixture',
+        },
+      );
+      const valid = await owner.claim.findUniqueOrThrow({
+        where: { id: validId },
+      });
+      const id = randomUUID();
+      // Owner fixtures model an invalid OPEN row created before the correction;
+      // no immutable evidence is rewritten and no trigger is disabled.
+      await owner.claim.create({
+        data: {
+          ...valid,
+          id,
+          fulfillmentItemId: f.secondItem.id,
+          evidenceKey: `claim:${id}`,
+        },
+      });
+      const c = await qaRealClaimPhoto(f, { ...openedValid, id });
+      const reviewed = await command(
+        app,
+        f.platformContext(ops, 'claim_investigation.update'),
+        'INVESTIGATE',
+        id,
+        randomUUID(),
+        {
+          expectedVersion: c.version,
+          responsibility: 'CARRIER',
+          complete: true,
+          note: 'Synthetic pre-correction attribution now requires source validation',
+        },
+      );
+      await expect(approve(f, reviewed)).rejects.toThrow(
+        'CLAIM.QUANTITY_EXCEEDED',
+      );
+      expect(
+        await owner.claimCreditIntent.count({ where: { claimId: id } }),
+      ).toBe(0);
+      await command(
+        app,
+        f.platformContext(accountant, 'claim_decision.update'),
+        'REJECT',
+        id,
+        randomUUID(),
+        {
+          expectedVersion: reviewed.version,
+          note: 'Reject invalid historical return source',
+        },
+      );
+    });
+    it('keeps a cancelled reverse booking ineligible at compensation approval', async () => {
+      const f = await qaPartialReturnFixture();
+      const id = randomUUID();
+      const c = await qaRealClaimPhoto(
+        f,
+        await command(app, f.sellerContext('claim.create'), 'OPEN', id, id, {
+          fulfillmentItemId: f.fulfillmentItem.id,
+          returnOrderId: f.returnId,
+          affectedQty: 1,
+          incidentType: 'DAMAGED',
+          note: 'Synthetic valid reverse source before cancellation',
+        }),
+      );
+      const reviewed = await command(
+        app,
+        f.platformContext(ops, 'claim_investigation.update'),
+        'INVESTIGATE',
+        id,
+        randomUUID(),
+        {
+          expectedVersion: c.version,
+          responsibility: 'CARRIER',
+          complete: true,
+          note: 'Synthetic evidence reviewed before cancellation',
+        },
+      );
+      await worker.withOrcaContext(
+        {
+          actorScope: 'SYSTEM',
+          systemJob: 'dispatch_booking',
+          action: 'shipment.update',
+          tenantId: f.seller.tenantId,
+          jobId: f.returnId,
+        },
+        (tx) =>
+          tx.$queryRaw`SELECT public.orca_reverse_tracking_apply(${f.reverse.id}::uuid,${'CANCELLED'},${new Date()}::timestamptz,${'QA-CANCELLED-' + randomUUID()})`,
+      );
+      await expect(approve(f, reviewed)).rejects.toThrow(
+        'CLAIM.CARRIER_REQUIRED',
+      );
+      expect(
+        await owner.claimCreditIntent.count({ where: { claimId: id } }),
+      ).toBe(0);
+    });
+    it('accepts tracked completed outbound evidence without binding it to the return leg', async () => {
+      const f = await qaPartialReturnFixture();
+      const id = randomUUID();
+      const c = await qaRealClaimPhoto(
+        f,
+        await command(app, f.sellerContext('claim.create'), 'OPEN', id, id, {
+          fulfillmentItemId: f.fulfillmentItem.id,
+          affectedQty: 1,
+          incidentType: 'DAMAGED',
+          note: 'Synthetic outbound transport damage discovered after delivery',
+        }),
+      );
+      const reviewed = await command(
+        app,
+        f.platformContext(ops, 'claim_investigation.update'),
+        'INVESTIGATE',
+        id,
+        randomUUID(),
+        {
+          expectedVersion: c.version,
+          responsibility: 'CARRIER',
+          complete: true,
+          note: 'Synthetic completed outbound carrier evidence',
+        },
+      );
+      const approved = await approve(f, reviewed);
+      expect(approved.approvedAmountVnd).toBe('150000');
+      await new LedgerFacade(worker, new BillingClock()).credit({
+        tenantId: f.seller.tenantId,
+        sourceType: 'APPROVED_CLAIM',
+        sourceId: id,
+      });
+      expect(
+        (await owner.claim.findUniqueOrThrow({ where: { id } })).status,
+      ).toBe('CREDITED');
+    });
     it('does not reuse parcel units with an unbound non-rejected historical claim', async () => {
       const f = await fixture();
       await owner.claim.create({

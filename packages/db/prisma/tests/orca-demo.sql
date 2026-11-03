@@ -1,4 +1,9 @@
 -- Seed acceptance checks on a disposable database, including safe repeat and real seller RLS.
+CREATE FUNCTION pg_temp.orca_demo_uuid(seed text) RETURNS uuid
+LANGUAGE sql IMMUTABLE STRICT AS $function$
+  SELECT (substr(hash,1,8)||'-'||substr(hash,9,4)||'-4'||substr(hash,14,3)||'-8'||substr(hash,18,3)||'-'||substr(hash,21,12))::uuid
+  FROM (SELECT md5(seed) AS hash) source;
+$function$;
 DO $$ BEGIN
   IF (SELECT count(*) FROM warehouses WHERE code IN ('ORCA-HN','ORCA-DN','ORCA-HCM')
       AND tenant_id IS NULL AND ownership_scope='PLATFORM') <> 3 THEN RAISE EXCEPTION 'Expected 3 platform warehouses'; END IF;
@@ -17,12 +22,12 @@ END $$;
 BEGIN;
 SET LOCAL ROLE app_user;
 SELECT set_config('app.actor_scope','TENANT',true),
- set_config('app.seller_user',md5('orca-demo-user-1-SELLER_OWNER')::uuid::text,true),
- set_config('app.current_tenant',md5('orca-demo-seller-1')::uuid::text,true),
+ set_config('app.seller_user',pg_temp.orca_demo_uuid('orca-demo-user-1-SELLER_OWNER')::text,true),
+ set_config('app.current_tenant',pg_temp.orca_demo_uuid('orca-demo-seller-1')::text,true),
  set_config('app.orca_action','inventory.read',true);
 DO $$ BEGIN
   IF (SELECT count(*) FROM inventory_stocks) <> 60 THEN RAISE EXCEPTION 'Seller RLS row count mismatch'; END IF;
-  IF EXISTS(SELECT 1 FROM inventory_stocks WHERE tenant_id<>md5('orca-demo-seller-1')::uuid) THEN
+  IF EXISTS(SELECT 1 FROM inventory_stocks WHERE tenant_id<>pg_temp.orca_demo_uuid('orca-demo-seller-1')) THEN
     RAISE EXCEPTION 'Seller RLS leak'; END IF;
 END $$;
 ROLLBACK;

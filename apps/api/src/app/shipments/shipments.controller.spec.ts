@@ -6,6 +6,7 @@ import { Test } from '@nestjs/testing';
 import { AuthGuard, IamService, type AuthPrincipal } from '@orca/iam';
 import { DispatchRepository, RedisCarrierBreaker } from '@orca/dispatch';
 import { ShipmentLabelStorage, ApplicationError } from '@orca/shared';
+import { TrackingService } from '@orca/tracking';
 import { ShipmentsController } from './shipments.controller';
 import { CarrierBreakersController } from './carrier-breakers.controller';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
@@ -32,8 +33,10 @@ describe('Shipment HTTP authorization and binary contract', () => {
     list: jest.fn(),
     detail: jest.fn(),
     breakerDirectory: jest.fn(),
+    requestCancel: jest.fn(),
   };
   const labels = { get: jest.fn(), put: jest.fn() };
+  const tracking = { timeline: jest.fn() };
   const breaker = { read: jest.fn() };
   beforeAll(async () => {
     const module = await Test.createTestingModule({
@@ -41,6 +44,7 @@ describe('Shipment HTTP authorization and binary contract', () => {
       providers: [
         { provide: DispatchRepository, useValue: repository },
         { provide: ShipmentLabelStorage, useValue: labels },
+        { provide: TrackingService, useValue: tracking },
         { provide: RedisCarrierBreaker, useValue: breaker },
         { provide: IamService, useValue: iam },
         { provide: APP_GUARD, useClass: AuthGuard },
@@ -74,6 +78,10 @@ describe('Shipment HTTP authorization and binary contract', () => {
     repository.list.mockResolvedValue({
       items: [],
       pagination: { limit: 20, hasNext: false, nextCursor: null },
+    });
+    tracking.timeline.mockResolvedValue({
+      items: [],
+      pagination: { limit: 50, hasNext: false, nextCursor: null },
     });
   });
   const get = (path: string) =>
@@ -117,6 +125,64 @@ describe('Shipment HTTP authorization and binary contract', () => {
     expect((await get(`/v1/shipments/${id}/label`)).status).toBe(409);
     expect(labels.get).not.toHaveBeenCalled();
   });
+  const post = (path: string) =>
+    fetch(url + path, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer test-only' },
+    });
+  it('requests waybill cancellation with the authenticated platform scope', async () => {
+    repository.requestCancel.mockResolvedValue('REQUESTED');
+
+    const r = await post(`/v1/shipments/${id}/cancel`);
+
+    expect(r.status).toBe(201);
+    expect(await r.json()).toMatchObject({
+      success: true,
+      data: { result: 'REQUESTED' },
+    });
+    expect(repository.requestCancel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorScope: 'PLATFORM',
+        action: 'shipment.update',
+      }),
+      id,
+    );
+  });
+  it.each([
+    'WAREHOUSE_MANAGER',
+    'WAREHOUSE_STAFF',
+    'SELLER_OWNER',
+    'SELLER_STAFF',
+    'ORCA_ACCOUNTANT',
+  ])(
+    'denies waybill cancellation to %s before the repository',
+    async (role) => {
+      iam.authenticate.mockResolvedValue({
+        ...actor,
+        actorScope: role.startsWith('SELLER') ? 'TENANT' : 'PLATFORM',
+        tenantId: role.startsWith('SELLER') ? tenantId : null,
+        roles: [role],
+      });
+
+      expect((await post(`/v1/shipments/${id}/cancel`)).status).toBe(403);
+      expect(repository.requestCancel).not.toHaveBeenCalled();
+    },
+  );
+  it('maps a non-cancellable shipment to a 422 business error', async () => {
+    repository.requestCancel.mockRejectedValueOnce(
+      new ApplicationError({
+        category: 'BUSINESS_RULE',
+        code: 'DISPATCH.CANCELLATION_NOT_ALLOWED',
+        message: 'Not cancellable.',
+      }),
+    );
+
+    expect((await post(`/v1/shipments/${id}/cancel`)).status).toBe(422);
+  });
+  it('rejects a malformed shipment id before the repository', async () => {
+    expect((await post('/v1/shipments/not-a-uuid/cancel')).status).toBe(400);
+    expect(repository.requestCancel).not.toHaveBeenCalled();
+  });
   it('missing scoped shipment returns 404', async () => {
     repository.detail.mockRejectedValueOnce(
       new ApplicationError({
@@ -150,6 +216,26 @@ describe('Shipment HTTP authorization and binary contract', () => {
       tenantId,
       action: 'shipment.read',
     });
+  });
+  it('passes the authenticated scope to timeline and rejects invalid pagination', async () => {
+    const result = await get(`/v1/shipments/${id}/timeline`);
+    expect(result.status).toBe(200);
+    expect(tracking.timeline).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorScope: 'PLATFORM',
+        action: 'shipment.read',
+      }),
+      id,
+      expect.objectContaining({ limit: 50 }),
+    );
+    tracking.timeline.mockClear();
+    expect((await get(`/v1/shipments/${id}/timeline?limit=101`)).status).toBe(
+      400,
+    );
+    expect(
+      (await get(`/v1/shipments/${id}/timeline?cursor=invalid`)).status,
+    ).toBe(400);
+    expect(tracking.timeline).not.toHaveBeenCalled();
   });
   it('unavailable Redis is explicit and does not pretend healthy', async () => {
     repository.breakerDirectory.mockResolvedValue([

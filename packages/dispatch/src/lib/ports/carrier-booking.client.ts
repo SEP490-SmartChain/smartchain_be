@@ -73,6 +73,10 @@ export abstract class CarrierBookingClient {
     account: CarrierBookingAccount,
     reference: string,
   ): Promise<CarrierWaybill>;
+  /**
+   * Resolves only when the carrier positively confirms cancellation. `reference` is the
+   * persisted stable package reference; carriers that cancel by waybill ignore it.
+   */
   abstract cancel(
     account: CarrierBookingAccount,
     trackingNumber: string,
