@@ -1,5 +1,6 @@
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
 
 import { DbModule } from '@orca/db';
 import { SmtpEmailTransport } from '@orca/iam';
@@ -12,12 +13,14 @@ import {
 } from './config/webhook-delivery.config';
 import { PrismaWebhookDeliveryRepository } from './repositories/prisma-webhook-delivery.repository';
 import { WebhookDeliveryRepository } from './repositories/webhook-delivery.repository';
+import { ChannelStockPublisher } from './services/channel-stock-publisher';
 import { FanoutService } from './services/fanout.service';
 import { WebhookDeliveryProcessor } from './services/webhook-delivery.processor';
 
 /** Worker-only wiring; API endpoint configuration never starts consumers. */
 @Module({
   imports: [
+    ConfigModule,
     DbModule,
     BullModule.registerQueue({ name: WEBHOOK_DELIVERY_QUEUE }),
   ],
@@ -28,6 +31,7 @@ import { WebhookDeliveryProcessor } from './services/webhook-delivery.processor'
     WebhookDeliveryTransport,
     FanoutService,
     WebhookDeliveryProcessor,
+    ChannelStockPublisher,
     {
       provide: WebhookDeliveryRepository,
       useClass: PrismaWebhookDeliveryRepository,

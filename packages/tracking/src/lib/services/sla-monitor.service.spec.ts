@@ -1,0 +1,170 @@
+import 'reflect-metadata';
+
+import { ConfigService } from '@nestjs/config';
+
+import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
+
+import { SlaMonitorService } from './sla-monitor.service';
+
+const context = {
+  actorScope: 'PLATFORM',
+  platformUserId: '00000000-0000-4000-8000-000000000002',
+  action: 'shipment.read',
+} as unknown as OrcaDatabaseContext;
+const exceptionId = '00000000-0000-4000-8000-000000000100';
+
+function exceptionRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: exceptionId,
+    reason_code: 'SLA.TRACKING_STALLED',
+    status: 'OPEN',
+    aggregate_type: 'shipment',
+    aggregate_id: '00000000-0000-4000-8000-000000000200',
+    warehouse_id: '00000000-0000-4000-8000-000000000300',
+    warehouse_code: 'HCM-01',
+    tracking_number: 'GHN-1',
+    ready_at: null,
+    deadline: null,
+    last_progress_at: '2026-10-20T08:00:00+07:00',
+    stall_hours: 48,
+    assigned_to_me: false,
+    is_assigned: false,
+    resolution_ref: null,
+    created_at: new Date('2026-10-22T01:00:00.000Z'),
+    updated_at: new Date('2026-10-22T01:00:00.000Z'),
+    ...overrides,
+  };
+}
+
+describe('SlaMonitorService', () => {
+  const queryRaw = jest.fn();
+  const withSystemJobContext = jest.fn();
+  let settings: Record<string, string | undefined>;
+  let service: SlaMonitorService;
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    settings = {};
+    const run = async (...args: unknown[]): Promise<unknown> => {
+      const work = args.find(
+        (
+          arg,
+        ): arg is (tx: { $queryRaw: typeof queryRaw }) => Promise<unknown> =>
+          typeof arg === 'function',
+      );
+      return work?.({ $queryRaw: queryRaw });
+    };
+    withSystemJobContext.mockImplementation(run);
+    const prisma = {
+      withOrcaActor: run,
+      withSystemJobContext,
+    } as unknown as PrismaService;
+    service = new SlaMonitorService(prisma, {
+      get: (key: string) => settings[key],
+    } as unknown as ConfigService);
+  });
+
+  describe('scan', () => {
+    it('runs the scan as the sla_monitor job with the configured stall threshold', async () => {
+      settings['SLA_TRACKING_STALL_HOURS'] = '72';
+      queryRaw.mockResolvedValueOnce([
+        {
+          result: {
+            openedHandoverOverdue: 1,
+            openedTrackingStalled: 0,
+            resolved: 2,
+          },
+        },
+      ]);
+      const now = new Date('2026-10-22T07:00:00.000Z');
+
+      await expect(service.scan(now)).resolves.toEqual({
+        openedHandoverOverdue: 1,
+        openedTrackingStalled: 0,
+        resolved: 2,
+      });
+
+      expect(withSystemJobContext.mock.calls[0]?.slice(0, 2)).toEqual([
+        'sla_monitor',
+        'exception.create',
+      ]);
+      expect(queryRaw.mock.calls[0]?.slice(1)).toEqual([now, 72]);
+    });
+
+    it.each(['0', '721', '1.5', 'abc'])(
+      'rejects with SLA.INVALID_STALL_HOURS when the threshold is %s',
+      async (value) => {
+        settings['SLA_TRACKING_STALL_HOURS'] = value;
+
+        await expect(service.scan(new Date())).rejects.toMatchObject({
+          code: 'SLA.INVALID_STALL_HOURS',
+        });
+
+        expect(queryRaw).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  describe('list', () => {
+    it('returns UTC evidence clocks and hides manual resolution references', async () => {
+      queryRaw.mockResolvedValueOnce([
+        exceptionRow(),
+        exceptionRow({
+          id: '00000000-0000-4000-8000-000000000101',
+          status: 'RESOLVED',
+          resolution_ref: 'MANUAL:operator-id',
+        }),
+        exceptionRow({ id: '00000000-0000-4000-8000-000000000102' }),
+      ]);
+
+      const page = await service.list(context, false, 2, undefined);
+
+      expect(page.items).toHaveLength(2);
+      expect(page.items[0]).toMatchObject({
+        lastProgressAt: '2026-10-20T01:00:00.000Z',
+        trackingNumber: 'GHN-1',
+        isAssignedToMe: false,
+      });
+      expect(page.items[1]?.resolution).toBeNull();
+      expect(page.pagination).toEqual({
+        limit: 2,
+        hasNext: true,
+        nextCursor: '2026-10-22T01:00:00.000Z',
+      });
+      expect(queryRaw.mock.calls[0]?.slice(1)).toEqual([false, 3, null]);
+    });
+
+    it('rejects with SLA.INVALID_CURSOR for a malformed cursor', async () => {
+      await expect(
+        service.list(context, true, 10, 'not-a-date'),
+      ).rejects.toMatchObject({ code: 'SLA.INVALID_CURSOR' });
+
+      expect(queryRaw).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('assign', () => {
+    it.each([
+      ['SLA_EXCEPTION_NOT_FOUND', 'SLA.EXCEPTION_NOT_FOUND'],
+      ['SLA_EXCEPTION_RESOLVED', 'SLA.EXCEPTION_RESOLVED'],
+      ['SLA_EXCEPTION_ASSIGNED', 'SLA.EXCEPTION_ASSIGNED'],
+    ])('maps %s to %s', async (databaseCode, code) => {
+      queryRaw.mockRejectedValueOnce(new Error(`ERROR: ${databaseCode}`));
+
+      await expect(service.assign(context, exceptionId)).rejects.toMatchObject({
+        code,
+      });
+    });
+
+    it('returns the assigned breach', async () => {
+      queryRaw.mockResolvedValueOnce([
+        { result: { id: exceptionId, status: 'ASSIGNED' } },
+      ]);
+
+      await expect(service.assign(context, exceptionId)).resolves.toEqual({
+        id: exceptionId,
+        status: 'ASSIGNED',
+      });
+    });
+  });
+});

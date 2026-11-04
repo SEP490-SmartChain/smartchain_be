@@ -64,6 +64,7 @@ export class CarrierAccountService {
     input: Record<string, string>,
     credentials: Readonly<Record<string, unknown>>,
   ) {
+    if (code === 'VIETTEL_POST' && Object.keys(input).length === 0) return {};
     if (
       code === 'GHTK' &&
       Object.keys(input).length === 1 &&

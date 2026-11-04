@@ -95,7 +95,11 @@ describe('RatingService.preview', () => {
         maxWidthCm: null,
         maxHeightCm: null,
         maxDimensionSumCm: null,
-        carrier: { name: 'Carrier', code: 'GHN' },
+        carrier: {
+          name: 'Carrier',
+          code: 'GHN',
+          monthlyPurchaseVolumeCount: 0,
+        },
       },
     ]);
     tariffs.effective.mockResolvedValue({

@@ -91,6 +91,11 @@ const DATABASE_ACTION_GRANTS: Readonly<
   'demo_payment.create': { roles: ['SELLER_OWNER'] },
   'finance.create': { roles: ['ORCA_ACCOUNTANT'] },
   'finance.update': { roles: ['ORCA_ACCOUNTANT'] },
+  // SS-1288 / UC-137–141: carrier settlement batches are the Accountant's work. Admin read of the
+  // screen matrix is not exposed by these endpoints; the SQL functions also require the Accountant.
+  'reconciliation.read': { roles: ['ORCA_ACCOUNTANT'] },
+  'reconciliation.create': { roles: ['ORCA_ACCOUNTANT'] },
+  'reconciliation.update': { roles: ['ORCA_ACCOUNTANT'] },
   // SS-1012 / UC-131–132: Owner review never grants financial posting.
   'seller_notification.read': { roles: ['SELLER_OWNER'] },
   'seller_notification.create': { roles: ['SELLER_OWNER'] },
@@ -204,6 +209,9 @@ const DATABASE_ACTION_GRANTS: Readonly<
       'WAREHOUSE_MANAGER',
     ],
   },
+  // UC-101 owner-approved 20/10/2026: only Ops Dispatcher and Admin request waybill cancellation.
+  // The SQL function re-checks role, warehouse assignment and the not-handed-over precondition.
+  'shipment.update': { roles: ['ORCA_ADMIN', 'OPS_DISPATCHER'] },
   // UC-154 carrier breaker/health view for platform operators only.
   'integration_health.read': { roles: ['ORCA_ADMIN', 'OPS_DISPATCHER'] },
   'asn.create': { roles: ['SELLER_OWNER', 'SELLER_STAFF'] },
@@ -228,8 +236,19 @@ const DATABASE_ACTION_GRANTS: Readonly<
     roles: ['WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'],
     requiresWarehouse: true,
   },
+  // UC-57: only the warehouse Manager opens a plan and takes its snapshot.
+  'count_internal.create': {
+    roles: ['WAREHOUSE_MANAGER'],
+    requiresWarehouse: true,
+  },
+  // UC-58: Staff submit blind observations; the Manager reviews and resnapshots.
   'count_internal.update': {
     roles: ['WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'],
+    requiresWarehouse: true,
+  },
+  // UC-59: posting COUNT_ADJUST is a narrow Manager authority, never generic inventory.update.
+  'count_adjustment.create': {
+    roles: ['WAREHOUSE_MANAGER'],
     requiresWarehouse: true,
   },
   'disposition.read': {

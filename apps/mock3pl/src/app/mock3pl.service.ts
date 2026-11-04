@@ -129,7 +129,7 @@ export class Mock3plService implements OnModuleInit, OnModuleDestroy {
       process.env['MOCK_AUTO_TRACKING'] === 'false'
         ? []
         : returned
-          ? ['IN_TRANSIT', 'RETURNING', 'RETURNED']
+          ? ['IN_TRANSIT', 'DELIVERY_FAILED', 'RETURNING', 'RETURNED']
           : ['IN_TRANSIT', 'DELIVERED'];
     const events = statuses.map(
       (status, i): MockCallback => ({

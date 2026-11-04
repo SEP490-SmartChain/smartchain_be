@@ -42,10 +42,22 @@ giới hạn 1–50, filter warehouse/carrier/environment và HTTP envelope chun
 - GHN: token 4–500, shopId 1–50 ký tự chữ/số/underscore/hyphen; pickupMapping.shop_id phải khớp.
   GHTK mới dùng pickupMapping.pick_address_id; kiểm tra ID trong danh sách điểm lấy hàng của token trước khi lưu.
   Mapping địa chỉ cũ vẫn được hỗ trợ. Booking dùng ID đã lưu, không bắt nhập lại địa chỉ.
+- Viettel Post: token được ping/xác minh và lưu mã hóa; không cần pickup mapping riêng. Endpoint SANDBOX dùng
+  `https://partnerdev.viettelpost.vn`, PRODUCTION dùng `https://partner.viettelpost.vn` theo tài liệu Open API.
+  Luồng vận đơn live hỗ trợ tạo đơn, hủy đơn và lấy nhãn; kết quả tạo không xác định được giữ trạng thái unresolved
+  vì tài liệu công khai chưa chỉ ra lookup theo mã tham chiếu ORCA.
 - URL theo registry/resolver SANDBOX/PRODUCTION. Encryption key không có fallback;
   API production bắt buộc CREDENTIAL_ENCRYPTION_KEY và CREDENTIAL_ENCRYPTION_KEY_VERSION.
 - Response chỉ trả projection an toàn/maskedPreview. Create/update/test/revoke ghi structured
   audit log; không ghi token, ciphertext hay pickup mapping. Không bổ sung MongoDB audit sink mới.
+
+## Bậc giá mua theo sản lượng ORCA
+
+`Carrier.monthlyPurchaseVolumeCount` là sản lượng tháng ORCA cam kết/thỏa thuận với từng hãng,
+do ORCA Admin cấu hình ở danh mục hãng. Đây là dữ liệu cấp nền tảng, không gắn vào hợp đồng
+riêng của shop và không lấy từ sản lượng đơn hiện tại. Khi worker báo giá đơn đã PACKED, Rating
+dùng giá trị này để chọn bậc trong bảng giá mua của hãng; giá shop trả ORCA vẫn lấy từ bảng giá
+bán gắn với `SellerContract.freightTariffVersionId`. Giá mua và giá bán vì vậy luôn tách biệt.
 
 Fixture PACKED và cách chạy integration: [hướng dẫn fixture](../../scripts/README-packed-order-fixture.md).
 

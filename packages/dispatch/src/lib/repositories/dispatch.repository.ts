@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { packedMoney, type ChildMoneyEvidence } from '../domain/parcel-money';
 import { Injectable } from '@nestjs/common';
 import { Prisma, type Shipment } from '@prisma/client';
@@ -571,6 +571,248 @@ export class DispatchRepository {
       },
     );
   }
+  /**
+   * Fences a confirmed booking as CANCEL_REQUESTED before any carrier call. CANCEL_UNKNOWN and an
+   * expired CANCEL_REQUESTED lease are retried here: carrier cancellation is idempotent by reference.
+   */
+  async claimCancel(
+    job: DispatchJobData,
+  ): Promise<{ lease: DispatchLease; attemptId: string } | null> {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        const row = await tx.shipment.findFirst({
+          where: {
+            tenantId: job.tenantId,
+            packingRecordId: job.packageId,
+            active: true,
+            trackingNumber: { not: null },
+            bookingState: {
+              in: ['CONFIRMED', 'CANCEL_REQUESTED', 'CANCEL_UNKNOWN'],
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+        });
+        const now = new Date();
+        if (
+          !row ||
+          !row.bookingRef ||
+          (row.bookingState !== 'CONFIRMED' && row.nextAttemptAt > now) ||
+          (row.leaseUntil && row.leaseUntil > now)
+        )
+          return null;
+        const snapshot = parseDispatchSnapshot(row.dispatchSnapshot);
+        const token = randomUUID();
+        const updated = await tx.shipment.updateMany({
+          where: {
+            id: row.id,
+            tenantId: job.tenantId,
+            version: row.version,
+            OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }],
+          },
+          data: {
+            bookingState: 'CANCEL_REQUESTED',
+            leaseToken: token,
+            leaseUntil: new Date(now.getTime() + 60000),
+            version: { increment: 1 },
+          },
+        });
+        if (!updated.count) return null;
+        const attempt = await tx.dispatchAttempt.create({
+          data: {
+            tenantId: job.tenantId,
+            fulfillmentOrderId: row.fulfillmentOrderId,
+            warehouseId: row.warehouseId,
+            carrierId: row.carrierId,
+            carrierAccountId: row.carrierAccountId,
+            credentialId: null,
+            attemptNo:
+              (await tx.dispatchAttempt.count({
+                where: {
+                  tenantId: job.tenantId,
+                  fulfillmentOrderId: row.fulfillmentOrderId,
+                },
+              })) + 1,
+            isFallback: row.candidateIndex > 0,
+            outcome: 'UNKNOWN',
+            durationMs: 0,
+            bookingState: 'CANCEL_REQUESTED',
+            bookingRef: row.bookingRef,
+            requestHash: createHash('sha256')
+              .update(`cancel:${row.bookingRef}`)
+              .digest('hex'),
+            fencingToken: token,
+          },
+        });
+        return {
+          lease: {
+            shipment: {
+              ...row,
+              bookingState: 'CANCEL_REQUESTED',
+              version: row.version + 1,
+              leaseToken: token,
+            },
+            token,
+            snapshot,
+            recover: false,
+          },
+          attemptId: attempt.id,
+        };
+      },
+    );
+  }
+  /** True when an operator has asked to cancel this package's active waybill. */
+  async hasCancelIntent(job: DispatchJobData): Promise<boolean> {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.read' },
+      async (tx) =>
+        (await tx.shipment.count({
+          where: {
+            tenantId: job.tenantId,
+            packingRecordId: job.packageId,
+            active: true,
+            bookingState: { in: ['CANCEL_REQUESTED', 'CANCEL_UNKNOWN'] },
+          },
+        })) > 0,
+    );
+  }
+  /**
+   * Operator entry (UC-101): the SQL function re-checks role, warehouse assignment and the
+   * not-handed-over precondition, and only moves CONFIRMED -> CANCEL_REQUESTED.
+   */
+  async requestCancel(
+    context: OrcaDatabaseContext,
+    id: string,
+  ): Promise<
+    'REQUESTED' | 'ALREADY_REQUESTED' | 'ALREADY_CANCELLED' | 'RETRY_SCHEDULED'
+  > {
+    try {
+      const rows = await this.db.withOrcaActor(
+        { ...context, action: 'shipment.update' },
+        (tx) =>
+          tx.$queryRaw<
+            { result: string }[]
+          >`SELECT orca_request_waybill_cancel(${id}::uuid) AS result`,
+      );
+      const result = rows[0]?.result;
+      if (
+        result === 'REQUESTED' ||
+        result === 'ALREADY_REQUESTED' ||
+        result === 'ALREADY_CANCELLED' ||
+        result === 'RETRY_SCHEDULED'
+      )
+        return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      if (message.includes('SHIPMENT_NOT_FOUND'))
+        throw dispatchFailure('SHIPMENT_NOT_FOUND');
+      if (message.includes('SHIPMENT_NOT_CANCELLABLE'))
+        throw dispatchFailure('CANCELLATION_NOT_ALLOWED');
+      throw error;
+    }
+    throw dispatchFailure('INVALID_CANCELLATION_RESULT');
+  }
+  /** The carrier positively confirmed cancellation; only now does the booking slot reopen. */
+  async cancelConfirmed(
+    job: DispatchJobData,
+    lease: DispatchLease,
+    attemptId: string,
+  ) {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        const row = await this.owned(tx, lease);
+        if (row.bookingState !== 'CANCEL_REQUESTED')
+          throw dispatchFailure('INVALID_CANCELLATION_STATE');
+        await tx.shipment.update({
+          where: { id: row.id },
+          data: {
+            bookingState: 'CANCELLED',
+            status: 'CANCELLED',
+            active: false,
+            cancelledAt: new Date(),
+            failureCode: null,
+            leaseToken: null,
+            leaseUntil: null,
+            version: { increment: 1 },
+          },
+        });
+        await this.finishAttempt(tx, job, lease, attemptId, {
+          outcome: 'SUCCESS',
+          bookingState: 'CANCELLED',
+        });
+        // The seller's freight fee for a cancelled waybill is voided once, in the same transaction.
+        await tx.$queryRaw`SELECT orca_dispatch_void_freight(${row.id}::uuid)`;
+      },
+    );
+  }
+  /**
+   * Outcome unknown: the carrier may have cancelled. The booking stays active (no new slot, no
+   * stock or fee reversal) and is retried; repeated uncertainty raises an operational exception.
+   */
+  async cancelUnknown(
+    job: DispatchJobData,
+    lease: DispatchLease,
+    attemptId: string,
+    reason: string,
+    delayMs: number,
+  ) {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        const row = await this.owned(tx, lease);
+        await tx.shipment.update({
+          where: { id: row.id },
+          data: {
+            bookingState: 'CANCEL_UNKNOWN',
+            verifyCount: { increment: 1 },
+            failureCode: reason,
+            nextAttemptAt: new Date(Date.now() + delayMs),
+            leaseToken: null,
+            leaseUntil: null,
+            version: { increment: 1 },
+          },
+        });
+        await this.finishAttempt(tx, job, lease, attemptId, {
+          outcome: 'CANCEL_UNKNOWN',
+          bookingState: 'CANCEL_UNKNOWN',
+        });
+        if (row.verifyCount >= 4) await this.exception(tx, row, reason);
+      },
+    );
+  }
+  /**
+   * Definite non-cancellation (e.g. carrier already started handover): the booking stays CONFIRMED
+   * and an operational exception asks a human to decide. Nothing is reversed.
+   */
+  async cancelRefused(
+    job: DispatchJobData,
+    lease: DispatchLease,
+    attemptId: string,
+    reason: string,
+  ) {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        const row = await this.owned(tx, lease);
+        await tx.shipment.update({
+          where: { id: row.id },
+          data: {
+            bookingState: 'CONFIRMED',
+            failureCode: reason,
+            leaseToken: null,
+            leaseUntil: null,
+            version: { increment: 1 },
+          },
+        });
+        await this.finishAttempt(tx, job, lease, attemptId, {
+          outcome: 'HTTP_ERROR',
+          bookingState: 'CONFIRMED',
+        });
+        await this.exception(tx, row, reason);
+      },
+    );
+  }
   private async exception(
     tx: Prisma.TransactionClient,
     row: Shipment,
@@ -770,6 +1012,9 @@ export class DispatchRepository {
           OR: [
             { bookingState: { in: ['INTENT', 'REQUESTED', 'UNKNOWN'] } },
             { bookingState: 'CONFIRMED', labelUrl: null },
+            // Operator-requested waybill cancellation (UC-101); uncertain ones retry a bounded number of times.
+            { bookingState: 'CANCEL_REQUESTED' },
+            { bookingState: 'CANCEL_UNKNOWN', verifyCount: { lt: 5 } },
           ],
           AND: [
             { OR: [{ leaseUntil: null }, { leaseUntil: { lte: new Date() } }] },

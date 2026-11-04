@@ -1,6 +1,14 @@
-import { Module } from '@nestjs/common';
+import {
+  Module,
+  type DynamicModule,
+  type ModuleMetadata,
+} from '@nestjs/common';
+
+import { DbModule } from '@orca/db';
 
 import { ReconciliationService } from './services/reconciliation.service';
+import { SettlementBatchService } from './services/settlement-batch.service';
+import { SettlementReviewService } from './services/settlement-review.service';
 
 /**
  * ReconciliationModule — public API của package `@orca/reconciliation`.
@@ -9,9 +17,24 @@ import { ReconciliationService } from './services/reconciliation.service';
  * package khác nhìn thấy. Mọi thứ còn lại là nội bộ của package.
  */
 @Module({
-  imports: [],
+  imports: [DbModule],
   controllers: [],
-  providers: [ReconciliationService],
-  exports: [ReconciliationService],
+  providers: [
+    ReconciliationService,
+    SettlementBatchService,
+    SettlementReviewService,
+  ],
+  exports: [
+    ReconciliationService,
+    SettlementBatchService,
+    SettlementReviewService,
+  ],
 })
-export class ReconciliationModule {}
+export class ReconciliationModule {
+  /** The composition root supplies the module that provides `SettlementFileStorage`. */
+  static register(options: {
+    imports: NonNullable<ModuleMetadata['imports']>;
+  }): DynamicModule {
+    return { module: ReconciliationModule, imports: options.imports };
+  }
+}

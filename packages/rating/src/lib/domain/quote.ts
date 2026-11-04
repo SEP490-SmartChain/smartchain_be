@@ -8,6 +8,7 @@ export interface QuoteCandidate {
   eligible: boolean;
   reason: string | null;
   purchase: FreightCalculation | null;
+  purchaseVolumeCount: number;
   rateCardId?: string;
   groupId?: string;
   version?: number;
@@ -63,6 +64,7 @@ export function isParcelQuote(v: unknown): v is ParcelQuote {
       record(c) &&
       typeof c['carrierId'] === 'string' &&
       typeof c['serviceId'] === 'string' &&
+      typeof c['purchaseVolumeCount'] === 'number' &&
       ((c['eligible'] === false &&
         typeof c['reason'] === 'string' &&
         c['purchase'] === null) ||

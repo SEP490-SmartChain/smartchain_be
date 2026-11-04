@@ -57,6 +57,35 @@ n8n là integration edge: chỉ gọi public APIs hoặc nhận signed outbound 
 Container không nhận DATABASE_URL, WORKER_DATABASE_URL hoặc credential PostgreSQL của ORCA;
 không ghi stock/ledger trực tiếp. Core API/worker không có `depends_on: n8n`.
 
+## WF-07 / WF-08 — trạng thái vận đơn và tồn khả dụng ra kênh bán (SS-1273, SS-1317)
+
+`workflows/orca-wf07-shipment-status.json` nhận `shipment.status_changed`/`shipment.returned`;
+`workflows/orca-wf08-available-stock.json` nhận `stock.available_changed` (UC-70). Cả hai:
+
+1. Webhook nhận raw body → node Crypto tính HMAC-SHA256 trên đúng byte nhận được.
+2. Code node so chữ ký `X-Orca-Signature` (so sánh độ dài cố định), `X-Orca-Event-Id` khớp body,
+   `sentAt` trong cửa sổ 5 phút (chống replay), body đúng projection đóng (không PII/tiền).
+3. POST cập nhật đã chiếu sang kênh (`/channel/shipment-events`, `/channel/stock-events`) với
+   credential **ORCA Mockchannel Header** (`X-Mockchannel-Token`).
+4. Chỉ trả 200 khi kênh trả 2xx kèm `applied`; lỗi/timeout của kênh trả 503 để fanout ORCA retry
+   theo backoff. Kênh tự dedup theo `eventId` và giữ bản mới nhất theo `eventTime` / `version`.
+
+Import inactive; bind Crypto **ORCA Shipment Webhook HMAC** / **ORCA Stock Webhook HMAC** bằng đúng
+secret của webhook endpoint seller đăng ký trong ORCA (topic tương ứng) và **ORCA Mockchannel Header**.
+URL kênh mặc định `http://host.docker.internal:2325/channel` cho demo local; đổi sang adapter kênh
+thật trước khi bật. Fanout ORCA chỉ gửi HTTPS, nên endpoint n8n phải là URL HTTPS của môi trường demo.
+
+n8n tắt: tracking/allocation vẫn commit; delivery ở trạng thái retry/EXHAUSTED và được gửi bù bằng
+replay có chủ đích (`packages/fanout/README.md`). Kênh không bao giờ ghi ngược tồn kho ORCA.
+
+```sh
+node infrastructure/n8n/build-channel-sync-workflows.mjs
+node --test infrastructure/n8n/channel-sync-workflows.test.mjs
+```
+
+Test bao phủ chữ ký giả/sai body/replay/khóa thừa, ACK chỉ khi kênh xác nhận, cấu trúc export và
+receiver mockchannel (token, dedup, event cũ không ghi đè). Chưa chạy runtime n8n thật trong container.
+
 ## Local setup
 
 ```bash

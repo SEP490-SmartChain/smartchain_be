@@ -3,8 +3,8 @@ import { PrismaService, type OrcaSystemRlsContext } from '@orca/db';
 import { ApplicationError } from '@orca/shared';
 import {
   parseRuleDefinition,
-  toRoutingRuleSnapshot,
 } from '../domain/rule-configuration';
+import { parseRuleSnapshots } from '../domain/rule-snapshot';
 import type { RoutingRuleSnapshot } from '../domain/rule-engine.types';
 
 @Injectable()
@@ -73,7 +73,18 @@ export class DispatchRuleReader {
             });
           const definition = parseRuleDefinition(snapshot.definition);
           snapshots.push(
-            toRoutingRuleSnapshot(definition, rule.id, rule.publishedVersion),
+            ...parseRuleSnapshots([
+              {
+                id: rule.id,
+                version: rule.publishedVersion,
+                kind: definition.kind,
+                priority: definition.priority,
+                isEnabled: true,
+                exceptionTenantId: definition.exceptionTenantId,
+                condition: definition.condition,
+                action: definition.action,
+              },
+            ]),
           );
         }
         return snapshots;

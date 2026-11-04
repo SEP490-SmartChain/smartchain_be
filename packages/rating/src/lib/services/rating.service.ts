@@ -142,6 +142,10 @@ export class RatingService {
               parcel.declaredValueVnd,
             );
             const candidates = services.map((service) => {
+              const purchaseVolumeCount =
+                context.actorScope === 'SYSTEM'
+                  ? service.carrier.monthlyPurchaseVolumeCount
+                  : input.volumeCount;
               try {
                 this.eligible(parcel, service);
                 const zone = zones.find(
@@ -152,9 +156,9 @@ export class RatingService {
                   (c) =>
                     c.serviceId === service.id &&
                     c.zone === zone &&
-                    input.volumeCount >= c.volumeTierMin &&
+                    purchaseVolumeCount >= c.volumeTierMin &&
                     (c.volumeTierMax === null ||
-                      input.volumeCount < c.volumeTierMax),
+                      purchaseVolumeCount < c.volumeTierMax),
                 );
                 if (cards.length !== 1)
                   throw ratingError('MISSING_OR_AMBIGUOUS_PURCHASE_CARD');
@@ -177,6 +181,7 @@ export class RatingService {
                 return {
                   carrierId: service.carrierId,
                   serviceId: service.id,
+                  purchaseVolumeCount,
                   rateCardId: band.id,
                   groupId: card.id,
                   version: card.version,
@@ -196,6 +201,7 @@ export class RatingService {
                 return {
                   carrierId: service.carrierId,
                   serviceId: service.id,
+                  purchaseVolumeCount,
                   eligible: false as const,
                   reason: String(error.code),
                   purchase: null,

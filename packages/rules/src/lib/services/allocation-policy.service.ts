@@ -6,10 +6,8 @@ import {
   ApplicationError,
 } from '@orca/shared';
 import { RuleEngine } from './rule-engine.service';
-import {
-  parseRuleDefinition,
-  toRoutingRuleSnapshot,
-} from '../domain/rule-configuration';
+import { parseRuleDefinition } from '../domain/rule-configuration';
+import { parseRuleSnapshots } from '../domain/rule-snapshot';
 
 @Injectable()
 export class AllocationPolicyService extends AllocationPolicyPort {
@@ -59,12 +57,20 @@ export class AllocationPolicyService extends AllocationPolicyPort {
           code: 'RULE.INVALID_CONFIGURATION',
           message: 'Published allocation policy is invalid.',
         });
+      const definition = parseRuleDefinition(snapshot.definition);
       rules.push(
-        toRoutingRuleSnapshot(
-          parseRuleDefinition(snapshot.definition),
-          row.id,
-          row.publishedVersion,
-        ),
+        ...parseRuleSnapshots([
+          {
+            id: row.id,
+            version: row.publishedVersion,
+            kind: definition.kind,
+            priority: definition.priority,
+            isEnabled: true,
+            exceptionTenantId: definition.exceptionTenantId,
+            condition: definition.condition,
+            action: definition.action,
+          },
+        ]),
       );
     }
     const result = this.engine.evaluate('ALLOCATION', { ...facts, rules });

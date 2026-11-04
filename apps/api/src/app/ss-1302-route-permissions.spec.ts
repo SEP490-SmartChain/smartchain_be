@@ -34,7 +34,16 @@ import { PasswordResetController } from './auth/password-reset.controller';
 import { RegistrationController } from './auth/registration.controller';
 import { CommercialController } from './billing/commercial.controller';
 import { CommercialAdminController } from './billing/commercial-admin.controller';
+import { SepayWebhookController } from './billing/sepay-webhook.controller';
+import { SepayUnmatchedController } from './billing/sepay-unmatched.controller';
+import { CarrierDisputeController } from './reconciliation/carrier-dispute.controller';
+import { SlaExceptionsController } from './shipments/sla-exceptions.controller';
+import { CarrierSettlementController } from './reconciliation/carrier-settlement.controller';
 import { SignNowWebhookController } from './billing/signnow-webhook.controller';
+import {
+  CarrierWebhookController,
+  SimulatorWebhookController,
+} from './tracking/carrier-webhook.controller';
 import { ServiceTariffsController } from './billing/service-tariffs.controller';
 import { InvoicesController } from './billing/invoices.controller';
 import { LedgerPayoutController } from './billing/ledger-payout.controller';
@@ -238,11 +247,16 @@ const AUDIT: readonly ControllerAudit[] = [
     controller: InventoryWorkflowController,
     methods: {
       counts: RECEIVERS,
+      // UC-57: only the Manager opens a plan and reads the option lists.
+      countOptions: MANAGER,
+      createCount: MANAGER,
+      assignCount: MANAGER,
       countEvidence: STAFF,
       observe: STAFF,
       reviewCount: MANAGER,
       resnapshot: MANAGER,
-      postCount: STAFF,
+      // UC-59: posting a count adjustment is a Manager authority, never Staff.
+      postCount: MANAGER,
       disposals: [...OWNER, ...RECEIVERS],
       requestDisposal: OWNER,
       reviewDisposal: MANAGER,
@@ -367,6 +381,40 @@ const AUDIT: readonly ControllerAudit[] = [
     },
   },
   { controller: SignNowWebhookController, methods: { receive: 'public' } },
+  { controller: SepayWebhookController, methods: { receive: 'public' } },
+  {
+    controller: CarrierSettlementController,
+    methods: {
+      upload: ['ORCA_ACCOUNTANT'],
+      list: ['ORCA_ACCOUNTANT'],
+      records: ['ORCA_ACCOUNTANT'],
+      complete: ['ORCA_ACCOUNTANT'],
+      match: ['ORCA_ACCOUNTANT'],
+      export: ['ORCA_ACCOUNTANT'],
+    },
+  },
+  {
+    controller: SlaExceptionsController,
+    methods: {
+      list: ['ORCA_ADMIN', 'OPS_DISPATCHER', 'WAREHOUSE_MANAGER'],
+      assign: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
+    },
+  },
+  {
+    controller: CarrierDisputeController,
+    methods: {
+      open: ['ORCA_ACCOUNTANT'],
+      list: ['ORCA_ACCOUNTANT'],
+      detail: ['ORCA_ACCOUNTANT'],
+      update: ['ORCA_ACCOUNTANT'],
+    },
+  },
+  {
+    controller: SepayUnmatchedController,
+    methods: { list: ['ORCA_ACCOUNTANT'], match: ['ORCA_ACCOUNTANT'] },
+  },
+  { controller: CarrierWebhookController, methods: { receive: 'public' } },
+  { controller: SimulatorWebhookController, methods: { receive: 'public' } },
   {
     controller: ServiceTariffsController,
     methods: {
@@ -660,7 +708,9 @@ const AUDIT: readonly ControllerAudit[] = [
     methods: {
       list: SHIPMENT_READERS,
       detail: SHIPMENT_READERS,
+      timeline: SHIPMENT_READERS,
       label: INTEGRATION_OPERATORS,
+      cancel: INTEGRATION_OPERATORS,
     },
   },
   {
