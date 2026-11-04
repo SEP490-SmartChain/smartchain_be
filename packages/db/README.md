@@ -92,6 +92,10 @@ Chi tiết và giới hạn: [SS-985](../../docs/SS-985-TWO-SCOPE-RLS.md).
 
 ## Kiểm thử DB dùng một lần
 
+For physical backup/WAL recovery followed by real inventory HTTP read/write and replay checks,
+run `node scripts/run-pitr-drill.mjs` from the repository root. Each chain has a unique output
+directory. See [the local recovery drill](../../docs/PITR-RECOVERY-DRILL.md) for commands and limits.
+
 `packages/db/prisma/tests/run-context-postgres.sh` creates its own loopback-only
 `orca_test` database, provisions restricted roles and runs Prisma/authorization
 integration suites sequentially. It sets `ORCA_DISPOSABLE_DB=1` only after creating

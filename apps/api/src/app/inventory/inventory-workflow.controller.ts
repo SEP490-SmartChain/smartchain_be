@@ -23,7 +23,9 @@ import {
   type AuthPrincipal,
 } from '@orca/iam';
 import {
+  CountAssignmentDto,
   CountObservationDto,
+  CountPlanDto,
   DispositionConfirmDto,
   DispositionRequestDto,
   InventoryWorkflowService,
@@ -37,7 +39,9 @@ import {
 } from '@orca/inventory';
 import type { OrcaDatabaseAction } from '@orca/db';
 import {
+  CountOptionsResponse,
   WorkflowCountPageDto,
+  WorkflowCountPlanResultDto,
   WorkflowDisposalPageDto,
   WorkflowPutbackPageDto,
   WorkflowPutbackOptionsDto,
@@ -175,9 +179,12 @@ export class InventoryWorkflowController {
   }
   @Post('counts/:id/post')
   @HttpCode(200)
-  @RequireOrcaAction('inventory.update')
-  @RequireRoles('WAREHOUSE_STAFF')
-  @ApiOperation({ summary: 'Atomically post approved count adjustments once' })
+  @RequireOrcaAction('count_adjustment.create')
+  @RequireRoles('WAREHOUSE_MANAGER')
+  @ApiOperation({
+    summary:
+      'Atomically post an approved count exactly once (UC-59 Manager authority)',
+  })
   @ApiOkEnvelope(WorkflowResultDto)
   postCount(
     @CurrentUser() actor: AuthPrincipal,
@@ -188,7 +195,60 @@ export class InventoryWorkflowController {
     return this.workflows.postCount(
       id,
       body,
-      this.context(actor, 'inventory.update', wh),
+      this.context(actor, 'count_adjustment.create', wh),
+    );
+  }
+  @Get('counts/options')
+  @RequireOrcaAction('count_internal.create')
+  @RequireRoles('WAREHOUSE_MANAGER')
+  @ApiOperation({
+    summary: 'Bounded bins, SKU and Staff options for a new count plan',
+  })
+  @ApiOkEnvelope(CountOptionsResponse)
+  countOptions(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' })) wh: string,
+  ) {
+    return this.workflows.countOptions(
+      this.context(actor, 'count_internal.create', wh),
+    );
+  }
+  @Post('counts')
+  @RequireOrcaAction('count_internal.create')
+  @RequireRoles('WAREHOUSE_MANAGER')
+  @ApiOperation({
+    summary:
+      'Create a cycle-count plan; the server derives the snapshot and expected quantities',
+  })
+  @ApiCreatedEnvelope(WorkflowCountPlanResultDto)
+  createCount(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' })) wh: string,
+    @Body() body: CountPlanDto,
+  ) {
+    return this.workflows.createCount(
+      body,
+      this.context(actor, 'count_internal.create', wh),
+    );
+  }
+  @Post('counts/:id/assignment')
+  @HttpCode(200)
+  @RequireOrcaAction('count_internal.update')
+  @RequireRoles('WAREHOUSE_MANAGER')
+  @ApiOperation({
+    summary: 'Reassign an unobserved count to another assigned Staff member',
+  })
+  @ApiOkEnvelope(WorkflowResultDto)
+  assignCount(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' })) wh: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() body: CountAssignmentDto,
+  ) {
+    return this.workflows.assignCount(
+      id,
+      body,
+      this.context(actor, 'count_internal.update', wh),
     );
   }
   @Get('disposals')

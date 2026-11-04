@@ -34,6 +34,7 @@ const ORCA_RESOURCES = [
   'execution',
   'execution_internal',
   'count_internal',
+  'count_adjustment',
   'returns',
   'return_receipt',
   'return_qc',

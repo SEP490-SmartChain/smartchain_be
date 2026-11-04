@@ -213,6 +213,13 @@ class PrivateEvidence extends EvidenceStorage {
       });
       return { ...f, c, l };
     }
+    function scans(f: Awaited<ReturnType<typeof fixture>>) {
+      return {
+        binScan: f.bin.code,
+        skuScan: f.product.sku,
+        lotScan: f.lot.lotCode,
+      };
+    }
     it('projects blind Staff counts while Manager receives the snapshot; rejects foreign warehouse and Owner', async () => {
       const f = await count();
       const staff = await service.counts(platform('count_internal.read'));
@@ -243,6 +250,7 @@ class PrivateEvidence extends EvidenceStorage {
         lineId: f.l.id,
         observedQty: 8,
         evidence,
+        ...scans(f),
       };
       await expect(
         service.observe(f.c.id, input, platform('count_internal.update')),
@@ -266,7 +274,7 @@ class PrivateEvidence extends EvidenceStorage {
         service.postCount(
           f.c.id,
           { operationId: randomUUID(), expectedVersion: 2 },
-          platform('inventory.update'),
+          platform('count_adjustment.create', true),
         ),
       ).rejects.toMatchObject({ code: 'INVENTORY.APPROVAL_REQUIRED' });
       await service.reviewCount(
@@ -279,12 +287,29 @@ class PrivateEvidence extends EvidenceStorage {
         },
         platform('count_internal.update', true),
       );
+      // UC-59: Staff never post a count adjustment, even after Manager approval.
+      await expect(
+        service.postCount(
+          f.c.id,
+          { operationId: randomUUID(), expectedVersion: 3 },
+          platform('inventory.update'),
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.FORBIDDEN' });
       const post = { operationId: randomUUID(), expectedVersion: 3 };
       expect(
-        (await service.postCount(f.c.id, post, platform('inventory.update')))
-          .status,
+        (
+          await service.postCount(
+            f.c.id,
+            post,
+            platform('count_adjustment.create', true),
+          )
+        ).status,
       ).toBe('POSTED');
-      await service.postCount(f.c.id, post, platform('inventory.update'));
+      await service.postCount(
+        f.c.id,
+        post,
+        platform('count_adjustment.create', true),
+      );
       expect(
         (
           await owner.inventoryStock.findUniqueOrThrow({
@@ -297,6 +322,12 @@ class PrivateEvidence extends EvidenceStorage {
           where: { refId: f.l.id, type: 'COUNT_ADJUST' },
         }),
       ).toBe(1);
+      // Posting releases the stock claim so a later plan can count the same position again.
+      expect(
+        await owner.cycleCountStockClaim.count({
+          where: { cycleCountId: f.c.id },
+        }),
+      ).toBe(0);
     });
     it('rejects Staff signing its own approval at the database boundary', async () => {
       const f = await count();
@@ -329,6 +360,7 @@ class PrivateEvidence extends EvidenceStorage {
           lineId: f.l.id,
           observedQty: 7,
           evidence,
+          ...scans(f),
         },
         platform('count_internal.update'),
       );
@@ -360,6 +392,1239 @@ class PrivateEvidence extends EvidenceStorage {
           })
         ).observedQty,
       ).toBeNull();
+    });
+    async function planFixture(
+      binCode = randomUUID(),
+      binCapacity = { maxWeightG: 1000000n, maxVolumeM3: '10', onHandQty: 12 },
+    ) {
+      const tenant = await owner.tenant.create({
+        data: {
+          id: randomUUID(),
+          name: `Synthetic ${binCode}`,
+          slug: randomUUID(),
+        },
+      });
+      const product = await owner.product.create({
+        data: {
+          id: randomUUID(),
+          tenantId: tenant.id,
+          sku: randomUUID(),
+          name: 'Synthetic counted product',
+          weightG: 100,
+          lengthCm: 10,
+          widthCm: 10,
+          heightCm: 10,
+          declaredValue: '1000',
+          trackExpiry: false,
+        },
+      });
+      const lot = await owner.productLot.create({
+        data: {
+          id: randomUUID(),
+          tenantId: tenant.id,
+          productId: product.id,
+          lotCode: randomUUID(),
+          status: 'SELLABLE',
+          firstReceivedAt: new Date(),
+        },
+      });
+      const zone = await owner.warehouseZone.create({
+        data: {
+          id: randomUUID(),
+          warehouseId,
+          code: randomUUID(),
+          zoneType: 'STORAGE',
+          isActive: true,
+        },
+      });
+      const bin = await owner.binLocation.create({
+        data: {
+          id: randomUUID(),
+          warehouseId,
+          zoneId: zone.id,
+          code: binCode,
+          barcode: randomUUID(),
+          maxWeightG: binCapacity.maxWeightG,
+          maxVolumeM3: binCapacity.maxVolumeM3,
+          isActive: true,
+        },
+      });
+      const stock = await owner.inventoryStock.create({
+        data: {
+          id: randomUUID(),
+          tenantId: tenant.id,
+          warehouseId,
+          productId: product.id,
+          lotId: lot.id,
+          binId: bin.id,
+          stockState: 'SELLABLE',
+          onHandQty: binCapacity.onHandQty,
+          unitWeightG: 100,
+          unitVolumeM3: '0.001',
+        },
+      });
+      return { tenant, product, lot, bin, stock };
+    }
+    it('creates one Manager plan over two sellers with a server-derived snapshot and platform journal', async () => {
+      const first = await planFixture();
+      const second = await planFixture();
+      const input = {
+        operationId: randomUUID(),
+        binIds: [first.bin.id, second.bin.id],
+        assigneeId: staffId,
+        reason: 'Scheduled periodic count',
+      };
+      const plan = await service.createCount(
+        input,
+        platform('count_internal.create', true),
+      );
+      expect(plan.status).toBe('PLANNED');
+      expect(plan.lineCount).toBe(2);
+      const lines = await owner.cycleCountLine.findMany({
+        where: { cycleCountId: plan.id },
+        orderBy: { tenantId: 'asc' },
+      });
+      expect(lines.map((l) => l.expectedQty)).toEqual([12, 12]);
+      expect(new Set(lines.map((l) => l.tenantId))).toEqual(
+        new Set([first.tenant.id, second.tenant.id]),
+      );
+      // Replay returns the committed plan; a changed intent conflicts.
+      expect(
+        await service.createCount(
+          input,
+          platform('count_internal.create', true),
+        ),
+      ).toEqual(plan);
+      await expect(
+        service.createCount(
+          { ...input, reason: 'A different periodic count' },
+          platform('count_internal.create', true),
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.IDEMPOTENCY_CONFLICT' });
+      // The command journal is warehouse-owned, not bound to either seller.
+      const journal = await owner.cycleCountOperation.findFirstOrThrow({
+        where: { cycleCountId: plan.id, kind: 'CREATE' },
+      });
+      expect(journal.warehouseId).toBe(warehouseId);
+      expect(journal.actorPlatformUserId).toBe(managerId);
+      // Staff and Owner cannot open a plan.
+      await expect(
+        service.createCount(
+          { ...input, operationId: randomUUID() },
+          platform('count_internal.create'),
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.FORBIDDEN' });
+      await expect(
+        service.createCount(
+          { ...input, operationId: randomUUID(), assigneeId: staffId },
+          {
+            actorScope: 'TENANT',
+            sellerUserId: sellerId,
+            tenantId,
+            warehouseId,
+            action: 'count_internal.create',
+          },
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.FORBIDDEN' });
+    });
+    it('refuses an assignee outside the counted warehouse and an empty filter result', async () => {
+      const other = await owner.warehouse.create({
+        data: {
+          id: randomUUID(),
+          code: randomUUID(),
+          name: 'Foreign warehouse',
+          address: 'Synthetic address',
+          provinceCode: '01',
+          wardCode: '00001',
+          latitude: 21,
+          longitude: 105,
+          dailyCapacity: 10,
+          operatingStartMinute: 0,
+          operatingEndMinute: 1440,
+        },
+      });
+      const foreignStaff = await principals.platformUser('WAREHOUSE_STAFF');
+      await principals.assignWarehouse(foreignStaff, other.id);
+      const first = await planFixture();
+      await expect(
+        service.createCount(
+          {
+            operationId: randomUUID(),
+            binIds: [first.bin.id],
+            assigneeId: foreignStaff,
+            reason: 'Cross-warehouse assignment attempt',
+          },
+          platform('count_internal.create', true),
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.INVALID_SOURCE' });
+      await expect(
+        service.createCount(
+          {
+            operationId: randomUUID(),
+            skuCodes: [`no-such-sku-${randomUUID()}`],
+            assigneeId: staffId,
+            reason: 'Empty selection attempt',
+          },
+          platform('count_internal.create', true),
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.INVALID_SOURCE' });
+    });
+    it('blocks overlapping active counts, including a PICK_SHORT spot count on the same position', async () => {
+      const first = await planFixture();
+      const plan = await service.createCount(
+        {
+          operationId: randomUUID(),
+          binIds: [first.bin.id],
+          assigneeId: staffId,
+          reason: 'First scheduled count',
+        },
+        platform('count_internal.create', true),
+      );
+      await expect(
+        service.createCount(
+          {
+            operationId: randomUUID(),
+            binIds: [first.bin.id],
+            assigneeId: staffId,
+            reason: 'Overlapping second count',
+          },
+          platform('count_internal.create', true),
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.COUNT_OVERLAP' });
+      // A PICK_SHORT spot count cannot claim the same position while the plan is active.
+      await expect(
+        app.withOrcaContext(platform('inventory.update'), async (tx) => {
+          const spot = randomUUID();
+          await tx.cycleCount.create({
+            data: {
+              id: spot,
+              warehouseId,
+              status: 'PLANNED',
+              snapshotAt: new Date(),
+              movementCutoffRef: `pick-short:${randomUUID()}`,
+              assignedToPlatformUserId: staffId,
+            },
+          });
+          await tx.cycleCountLine.create({
+            data: {
+              id: randomUUID(),
+              cycleCountId: spot,
+              tenantId: first.tenant.id,
+              warehouseId,
+              stockId: first.stock.id,
+              expectedQty: 12,
+              reviewStatus: 'PENDING',
+            },
+          });
+        }),
+      ).rejects.toThrow();
+      // The active plan holds exactly one claim on the position.
+      await expect(
+        owner.cycleCountStockClaim.count({ where: { cycleCountId: plan.id } }),
+      ).resolves.toBe(1);
+    });
+    it('rejects a scan that does not match the line and keeps zero as a valid blind count', async () => {
+      const f = await count();
+      await service.countEvidence(
+        f.c.id,
+        f.l.id,
+        evidence,
+        platform('count_internal.update'),
+      );
+      await expect(
+        service.observe(
+          f.c.id,
+          {
+            operationId: randomUUID(),
+            expectedVersion: 1,
+            lineId: f.l.id,
+            observedQty: 4,
+            evidence,
+            binScan: f.bin.code,
+            skuScan: 'WRONG-SKU',
+            lotScan: f.lot.lotCode,
+          },
+          platform('count_internal.update'),
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.SCAN_MISMATCH' });
+      await expect(
+        service.observe(
+          f.c.id,
+          {
+            operationId: randomUUID(),
+            expectedVersion: 1,
+            lineId: f.l.id,
+            observedQty: 4,
+            evidence,
+            binScan: 'WRONG-BIN',
+            skuScan: f.product.sku,
+            lotScan: f.lot.lotCode,
+          },
+          platform('count_internal.update'),
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.SCAN_MISMATCH' });
+      expect(
+        (
+          await owner.cycleCountLine.findUniqueOrThrow({
+            where: { id: f.l.id },
+          })
+        ).observedQty,
+      ).toBeNull();
+      const zero = await service.observe(
+        f.c.id,
+        {
+          operationId: randomUUID(),
+          expectedVersion: 1,
+          lineId: f.l.id,
+          observedQty: 0,
+          evidence,
+          ...scans(f),
+        },
+        platform('count_internal.update'),
+      );
+      expect(zero.status).toBe('REVIEW');
+      expect(
+        (
+          await owner.inventoryStock.findUniqueOrThrow({
+            where: { id: f.stock.id },
+          })
+        ).onHandQty,
+      ).toBe(10);
+    });
+    it('rolls the whole plan back when one line fails and never half-posts', async () => {
+      const first = await planFixture();
+      const second = await planFixture();
+      const plan = await service.createCount(
+        {
+          operationId: randomUUID(),
+          binIds: [first.bin.id, second.bin.id],
+          assigneeId: staffId,
+          reason: 'Two-line count for rollback',
+        },
+        platform('count_internal.create', true),
+      );
+      const lines = await owner.cycleCountLine.findMany({
+        where: { cycleCountId: plan.id },
+        orderBy: { id: 'asc' },
+      });
+      let version = 1;
+      for (const line of lines) {
+        const stock = await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: line.stockId },
+          include: {
+            product: { select: { sku: true } },
+            orcaBin: { select: { code: true } },
+            orcaLot: { select: { lotCode: true } },
+          },
+        });
+        await service.countEvidence(
+          plan.id,
+          line.id,
+          evidence,
+          platform('count_internal.update'),
+        );
+        await service.observe(
+          plan.id,
+          {
+            operationId: randomUUID(),
+            expectedVersion: version,
+            lineId: line.id,
+            observedQty: 9,
+            evidence,
+            binScan: stock.orcaBin?.code ?? '',
+            skuScan: stock.product.sku,
+            lotScan: stock.orcaLot?.lotCode ?? '',
+          },
+          platform('count_internal.update'),
+        );
+        version += 1;
+      }
+      await service.reviewCount(
+        plan.id,
+        {
+          operationId: randomUUID(),
+          expectedVersion: version,
+          decision: 'APPROVE',
+          reason: 'Reviewed both lines',
+        },
+        platform('count_internal.update', true),
+      );
+      version += 1;
+      // Stock moved after the snapshot on the second line only.
+      const movedStock = await owner.inventoryStock.findUniqueOrThrow({
+        where: { id: lines[1]!.stockId },
+      });
+      await owner.inventoryTransaction.create({
+        data: {
+          id: randomUUID(),
+          tenantId: lines[1]!.tenantId,
+          warehouseId,
+          stockId: lines[1]!.stockId,
+          productId: movedStock.productId,
+          type: 'PICK',
+          onHandDelta: -1,
+          reservedDelta: 0,
+          onHandAfter: movedStock.onHandQty,
+          reservedAfter: movedStock.reservedQty,
+          refType: 'rollback-test',
+          refId: randomUUID(),
+        },
+      });
+      await expect(
+        service.postCount(
+          plan.id,
+          { operationId: randomUUID(), expectedVersion: version },
+          platform('count_adjustment.create', true),
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.STALE_COUNT' });
+      expect(
+        await owner.inventoryTransaction.count({
+          where: {
+            type: 'COUNT_ADJUST',
+            refType: 'cycle_count_line',
+            refId: { in: lines.map((l) => l.id) },
+          },
+        }),
+      ).toBe(0);
+      const header = await owner.cycleCount.findUniqueOrThrow({
+        where: { id: plan.id },
+      });
+      expect(header.status).toBe('APPROVED');
+      for (const line of lines)
+        expect(
+          (
+            await owner.inventoryStock.findUniqueOrThrow({
+              where: { id: line.stockId },
+            })
+          ).onHandQty,
+        ).toBe(12);
+    });
+    // ---------- CR-06: real concurrency / boundary / revocation scenarios ----------
+    /** Drives one plan to a fully observed, Manager-approved state. */
+    async function approvedPlan(
+      fixturePromise: ReturnType<typeof planFixture>,
+      override?: { observedQty?: number },
+    ) {
+      const f = await fixturePromise;
+      const plan = await service.createCount(
+        {
+          operationId: randomUUID(),
+          binIds: [f.bin.id],
+          assigneeId: staffId,
+          reason: 'Approved plan fixture',
+        },
+        platform('count_internal.create', true),
+      );
+      const lines = await owner.cycleCountLine.findMany({
+        where: { cycleCountId: plan.id },
+        orderBy: { id: 'asc' },
+      });
+      let version = 1;
+      for (const line of lines) {
+        await service.countEvidence(
+          plan.id,
+          line.id,
+          evidence,
+          platform('count_internal.update'),
+        );
+        await service.observe(
+          plan.id,
+          {
+            operationId: randomUUID(),
+            expectedVersion: version,
+            lineId: line.id,
+            observedQty: override?.observedQty ?? 9,
+            evidence,
+            binScan: f.bin.code,
+            skuScan: f.product.sku,
+            lotScan: f.lot.lotCode,
+          },
+          platform('count_internal.update'),
+        );
+        version += 1;
+      }
+      await service.reviewCount(
+        plan.id,
+        {
+          operationId: randomUUID(),
+          expectedVersion: version,
+          decision: 'APPROVE',
+          reason: 'Reviewed physical count',
+        },
+        platform('count_internal.update', true),
+      );
+      version += 1;
+      return { ...f, plan, lines, version };
+    }
+
+    it('C05 race: two Managers creating a plan on the same stock yield one active claim', async () => {
+      const f = await planFixture();
+      const input = () => ({
+        operationId: randomUUID(),
+        binIds: [f.bin.id],
+        assigneeId: staffId,
+        reason: 'Concurrent overlap attempt',
+      });
+      const results = await Promise.allSettled([
+        service.createCount(input(), platform('count_internal.create', true)),
+        service.createCount(input(), platform('count_internal.create', true)),
+      ]);
+      const fulfilled = results.filter((r) => r.status === 'fulfilled');
+      const rejected = results.filter((r) => r.status === 'rejected');
+      expect(fulfilled).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
+      expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({
+        code: 'INVENTORY.COUNT_OVERLAP',
+      });
+      expect(
+        await owner.cycleCountStockClaim.count({
+          where: { stockId: f.stock.id },
+        }),
+      ).toBe(1);
+      const active = await owner.cycleCount.findMany({
+        where: { warehouseId, status: { not: 'POSTED' } },
+        select: { id: true },
+      });
+      expect(
+        await owner.cycleCountLine.count({
+          where: {
+            stockId: f.stock.id,
+            cycleCountId: { in: active.map((row) => row.id) },
+          },
+        }),
+      ).toBe(1);
+    });
+
+    it('C16 race: two concurrent posts produce exactly one COUNT_ADJUST per line', async () => {
+      const approved = await approvedPlan(planFixture());
+      const first = service.postCount(
+        approved.plan.id,
+        { operationId: randomUUID(), expectedVersion: approved.version },
+        platform('count_adjustment.create', true),
+      );
+      const second = service.postCount(
+        approved.plan.id,
+        { operationId: randomUUID(), expectedVersion: approved.version },
+        platform('count_adjustment.create', true),
+      );
+      const results = await Promise.allSettled([first, second]);
+      const fulfilled = results.filter((r) => r.status === 'fulfilled');
+      expect(fulfilled).toHaveLength(1);
+      expect(
+        (results.find((r) => r.status === 'rejected') as PromiseRejectedResult)
+          .reason,
+      ).toMatchObject({ code: expect.stringMatching(/^INVENTORY\./) });
+      for (const line of approved.lines)
+        expect(
+          await owner.inventoryTransaction.count({
+            where: { refId: line.id, type: 'COUNT_ADJUST' },
+          }),
+        ).toBe(1);
+      expect(
+        (
+          await owner.inventoryStock.findUniqueOrThrow({
+            where: { id: approved.stock.id },
+          })
+        ).onHandQty,
+      ).toBe(9);
+      // A lost response can be replayed with the same reference only.
+      expect(
+        await owner.cycleCountStockClaim.count({
+          where: { stockId: approved.stock.id },
+        }),
+      ).toBe(0);
+    });
+
+    it('C14 boundary: observed below reserved and over bin capacity both roll back', async () => {
+      // Reserved boundary: 9 units reserved, observed 5 -> the stock can never fall below holds.
+      const reserved = await approvedPlan(planFixture(), { observedQty: 5 });
+      await owner.inventoryStock.update({
+        where: { id: reserved.stock.id },
+        data: { reservedQty: 9 },
+      });
+      await expect(
+        service.postCount(
+          reserved.plan.id,
+          { operationId: randomUUID(), expectedVersion: reserved.version },
+          platform('count_adjustment.create', true),
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.STALE_COUNT' });
+      expect(
+        await owner.inventoryTransaction.count({
+          where: {
+            refId: { in: reserved.lines.map((l) => l.id) },
+            type: 'COUNT_ADJUST',
+          },
+        }),
+      ).toBe(0);
+      expect(
+        (
+          await owner.cycleCount.findUniqueOrThrow({
+            where: { id: reserved.plan.id },
+          })
+        ).status,
+      ).toBe('APPROVED');
+
+      // Capacity boundary: bin accepts 15 units of 100 g, the observed 20 would exceed it.
+      const capacity = await approvedPlan(
+        planFixture(randomUUID(), {
+          maxWeightG: 1500n,
+          maxVolumeM3: '10',
+          onHandQty: 12,
+        }),
+        { observedQty: 20 },
+      );
+      await expect(
+        service.postCount(
+          capacity.plan.id,
+          { operationId: randomUUID(), expectedVersion: capacity.version },
+          platform('count_adjustment.create', true),
+        ),
+      ).rejects.toThrow(/capacity/i);
+      expect(
+        await owner.inventoryTransaction.count({
+          where: {
+            refId: { in: capacity.lines.map((l) => l.id) },
+            type: 'COUNT_ADJUST',
+          },
+        }),
+      ).toBe(0);
+      expect(
+        (
+          await owner.inventoryStock.findUniqueOrThrow({
+            where: { id: capacity.stock.id },
+          })
+        ).onHandQty,
+      ).toBe(12);
+      expect(
+        await owner.cycleCountStockClaim.count({
+          where: { stockId: capacity.stock.id },
+        }),
+      ).toBe(1);
+    });
+
+    it('C17 revoke: a revoked warehouse assignment or role cannot post or observe', async () => {
+      const approved = await approvedPlan(planFixture());
+      const fresh = await planFixture();
+      const openPlan = await service.createCount(
+        {
+          operationId: randomUUID(),
+          binIds: [fresh.bin.id],
+          assigneeId: staffId,
+          reason: 'Observation after revocation',
+        },
+        platform('count_internal.create', true),
+      );
+      const line = await owner.cycleCountLine.findFirstOrThrow({
+        where: { cycleCountId: openPlan.id },
+      });
+      const restore = async () => {
+        await owner.platformUserWarehouse.updateMany({
+          where: { platformUserId: { in: [managerId, staffId] }, warehouseId },
+          data: { revokedAt: null },
+        });
+        await owner.platformUserRole.updateMany({
+          where: { platformUserId: managerId },
+          data: { revokedAt: null },
+        });
+      };
+      try {
+        await owner.platformUserWarehouse.updateMany({
+          where: { platformUserId: managerId, warehouseId },
+          data: { revokedAt: new Date() },
+        });
+        await expect(
+          service.postCount(
+            approved.plan.id,
+            { operationId: randomUUID(), expectedVersion: approved.version },
+            platform('count_adjustment.create', true),
+          ),
+        ).rejects.toMatchObject({ code: 'INVENTORY.FORBIDDEN' });
+        // Revoking the role itself keeps the denial after the assignment is restored.
+        await owner.platformUserWarehouse.updateMany({
+          where: { platformUserId: managerId, warehouseId },
+          data: { revokedAt: null },
+        });
+        await owner.platformUserRole.updateMany({
+          where: { platformUserId: managerId },
+          data: { revokedAt: new Date() },
+        });
+        await expect(
+          service.postCount(
+            approved.plan.id,
+            { operationId: randomUUID(), expectedVersion: approved.version },
+            platform('count_adjustment.create', true),
+          ),
+        ).rejects.toMatchObject({ code: 'INVENTORY.FORBIDDEN' });
+        await restore();
+        // Staff revocation blocks the blind observation too.
+        await owner.platformUserWarehouse.updateMany({
+          where: { platformUserId: staffId, warehouseId },
+          data: { revokedAt: new Date() },
+        });
+        await expect(
+          service.countEvidence(
+            openPlan.id,
+            line.id,
+            evidence,
+            platform('count_internal.update'),
+          ),
+        ).rejects.toMatchObject({ code: 'INVENTORY.FORBIDDEN' });
+      } finally {
+        await restore();
+      }
+      // Restored authority can still finish the count, proving no silent state damage.
+      await service.countEvidence(
+        openPlan.id,
+        line.id,
+        evidence,
+        platform('count_internal.update'),
+      );
+    });
+
+    it('C18 mixed role: a Manager who is also Staff cannot post with a read/update action', async () => {
+      const approved = await approvedPlan(planFixture());
+      const extraRole = await owner.platformUserRole.create({
+        data: {
+          id: randomUUID(),
+          platformUserId: managerId,
+          roleId: (
+            await owner.role.findFirstOrThrow({
+              where: { code: 'WAREHOUSE_STAFF' },
+            })
+          ).id,
+        },
+      });
+      try {
+        for (const action of [
+          'count_internal.read',
+          'count_internal.update',
+        ] as const)
+          await expect(
+            service.postCount(
+              approved.plan.id,
+              { operationId: randomUUID(), expectedVersion: approved.version },
+              platform(action, true),
+            ),
+          ).rejects.toMatchObject({ code: 'INVENTORY.FORBIDDEN' });
+        // SQL bypass of the same mixed principal is denied too.
+        await expect(
+          app.withOrcaContext(platform('count_internal.update', true), (tx) =>
+            tx.cycleCount.update({
+              where: { id: approved.plan.id },
+              data: {
+                status: 'POSTED',
+                postedAt: new Date(),
+                version: { increment: 1 },
+              },
+            }),
+          ),
+        ).rejects.toThrow();
+        expect(
+          (
+            await owner.cycleCount.findUniqueOrThrow({
+              where: { id: approved.plan.id },
+            })
+          ).status,
+        ).toBe('APPROVED');
+      } finally {
+        await owner.platformUserRole.delete({ where: { id: extraRole.id } });
+      }
+    });
+
+    it('C05 upgrade: the migration backfills claims for active counts created before it', async () => {
+      // Simulates the pre-upgrade state: an active count whose line has no claim row because the
+      // claim trigger did not exist when it was created (owner seed with triggers bypassed).
+      const f = await planFixture();
+      const legacy = randomUUID();
+      await owner.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(
+          `SET LOCAL session_replication_role = replica`,
+        );
+        await tx.cycleCount.create({
+          data: {
+            id: legacy,
+            warehouseId,
+            status: 'COUNTING',
+            snapshotAt: new Date(),
+            movementCutoffRef: `pick-short:${randomUUID()}`,
+            assignedToPlatformUserId: staffId,
+          },
+        });
+        await tx.cycleCountLine.create({
+          data: {
+            id: randomUUID(),
+            cycleCountId: legacy,
+            tenantId: f.tenant.id,
+            warehouseId,
+            stockId: f.stock.id,
+            expectedQty: 12,
+            reviewStatus: 'PENDING',
+          },
+        });
+      });
+      expect(
+        await owner.cycleCountStockClaim.count({
+          where: { stockId: f.stock.id },
+        }),
+      ).toBe(0);
+      // The migration statement (same text as migration.sql §A3) backfills the missing claims.
+      await owner.$executeRaw`INSERT INTO cycle_count_stock_claims(stock_id,warehouse_id,cycle_count_id)
+        SELECT l.stock_id,l.warehouse_id,l.cycle_count_id FROM cycle_count_lines l
+        JOIN cycle_counts c ON c.id=l.cycle_count_id AND c.warehouse_id=l.warehouse_id
+        WHERE c.status <> 'POSTED' AND c.id=${legacy}::uuid
+          AND NOT EXISTS(SELECT 1 FROM cycle_count_stock_claims x WHERE x.stock_id=l.stock_id)`;
+      expect(
+        await owner.cycleCountStockClaim.count({
+          where: { stockId: f.stock.id },
+        }),
+      ).toBe(1);
+      await expect(
+        service.createCount(
+          {
+            operationId: randomUUID(),
+            binIds: [f.bin.id],
+            assigneeId: staffId,
+            reason: 'Plan after upgrade backfill',
+          },
+          platform('count_internal.create', true),
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.COUNT_OVERLAP' });
+    });
+    // ---------- RR regression (review 2 + 3): atomicity, immutability, selection ----------
+    it('RR-01: a posted line has exactly one business movement, never a second one under a new key', async () => {
+      const approved = await approvedPlan(planFixture());
+      await service.postCount(
+        approved.plan.id,
+        { operationId: randomUUID(), expectedVersion: approved.version },
+        platform('count_adjustment.create', true),
+      );
+      const line = approved.lines[0]!;
+      await expect(
+        app.withOrcaContext(platform('count_adjustment.create', true), (tx) =>
+          tx.inventoryTransaction.create({
+            data: {
+              id: randomUUID(),
+              tenantId: line.tenantId,
+              warehouseId,
+              productId: approved.product.id,
+              stockId: approved.stock.id,
+              lotId: approved.lot.id,
+              binId: approved.bin.id,
+              type: 'COUNT_ADJUST',
+              onHandDelta: -3,
+              reservedDelta: 0,
+              onHandAfter: 6,
+              reservedAfter: 0,
+              refType: 'cycle_count_line',
+              refId: line.id,
+              operationKey: randomUUID(),
+              actorScope: 'PLATFORM',
+              actorPlatformUserId: managerId,
+            },
+          }),
+        ),
+      ).rejects.toThrow();
+      expect(
+        await owner.inventoryTransaction.count({
+          where: { refId: line.id, type: 'COUNT_ADJUST' },
+        }),
+      ).toBe(1);
+    });
+
+    it('RR-02: posting requires one committed movement and stock effect per line', async () => {
+      const approved = await approvedPlan(planFixture());
+      // Header-only posting must fail: no stock effect, no movement.
+      await expect(
+        app.withOrcaContext(platform('count_adjustment.create', true), (tx) =>
+          tx.cycleCount.update({
+            where: { id: approved.plan.id },
+            data: {
+              status: 'POSTED',
+              postedAt: new Date(),
+              version: { increment: 1 },
+            },
+          }),
+        ),
+      ).rejects.toThrow();
+      expect(
+        (
+          await owner.cycleCount.findUniqueOrThrow({
+            where: { id: approved.plan.id },
+          })
+        ).status,
+      ).toBe('APPROVED');
+      // The claim survives the rejected posting attempt.
+      expect(
+        await owner.cycleCountStockClaim.count({
+          where: { cycleCountId: approved.plan.id },
+        }),
+      ).toBe(1);
+      // The real post still succeeds with one movement and the observed stock.
+      await service.postCount(
+        approved.plan.id,
+        { operationId: randomUUID(), expectedVersion: approved.version },
+        platform('count_adjustment.create', true),
+      );
+      expect(
+        (
+          await owner.inventoryStock.findUniqueOrThrow({
+            where: { id: approved.stock.id },
+          })
+        ).onHandQty,
+      ).toBe(9);
+    });
+
+    it('RR-03: an APPROVED count can still be resnapshotted for a recount before posting', async () => {
+      const approved = await approvedPlan(planFixture());
+      // Stock moved after approval: posting is stale, the Manager needs a fresh round.
+      await owner.inventoryTransaction.create({
+        data: {
+          id: randomUUID(),
+          tenantId: approved.lines[0]!.tenantId,
+          warehouseId,
+          stockId: approved.stock.id,
+          productId: approved.product.id,
+          type: 'PICK',
+          onHandDelta: -1,
+          reservedDelta: 0,
+          onHandAfter: 11,
+          reservedAfter: 0,
+          refType: 'rr03-movement',
+          refId: randomUUID(),
+        },
+      });
+      await owner.inventoryStock.update({
+        where: { id: approved.stock.id },
+        data: { onHandQty: 11 },
+      });
+      await expect(
+        service.postCount(
+          approved.plan.id,
+          { operationId: randomUUID(), expectedVersion: approved.version },
+          platform('count_adjustment.create', true),
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.STALE_COUNT' });
+      const reset = await service.resnapshot(
+        approved.plan.id,
+        {
+          operationId: randomUUID(),
+          expectedVersion: approved.version,
+          decision: 'REJECT',
+          reason: 'Stock moved after approval; recount required',
+        },
+        platform('count_internal.update', true),
+      );
+      expect(reset).toMatchObject({ status: 'PLANNED', round: 2 });
+      const line = await owner.cycleCountLine.findFirstOrThrow({
+        where: { cycleCountId: approved.plan.id },
+      });
+      expect(line.observedQty).toBeNull();
+      expect(line.evidenceKey).toBeNull();
+      expect(line.expectedQty).toBe(11);
+      const header = await owner.cycleCount.findUniqueOrThrow({
+        where: { id: approved.plan.id },
+      });
+      expect(header.approvedByPlatformUserId).toBeNull();
+      // Round 2 can be counted and posted again.
+      await service.countEvidence(
+        approved.plan.id,
+        line.id,
+        evidence,
+        platform('count_internal.update'),
+      );
+      await service.observe(
+        approved.plan.id,
+        {
+          operationId: randomUUID(),
+          expectedVersion: reset.version,
+          lineId: line.id,
+          observedQty: 11,
+          evidence,
+          binScan: approved.bin.code,
+          skuScan: approved.product.sku,
+          lotScan: approved.lot.lotCode,
+        },
+        platform('count_internal.update'),
+      );
+      await service.reviewCount(
+        approved.plan.id,
+        {
+          operationId: randomUUID(),
+          expectedVersion: reset.version + 1,
+          decision: 'APPROVE',
+          reason: 'Round 2 reviewed',
+        },
+        platform('count_internal.update', true),
+      );
+      expect(
+        (
+          await service.postCount(
+            approved.plan.id,
+            { operationId: randomUUID(), expectedVersion: reset.version + 2 },
+            platform('count_adjustment.create', true),
+          )
+        ).status,
+      ).toBe('POSTED');
+    });
+
+    it('RR-06: a posted count freezes its lines, including expected snapshot and evidence', async () => {
+      const approved = await approvedPlan(planFixture());
+      await service.postCount(
+        approved.plan.id,
+        { operationId: randomUUID(), expectedVersion: approved.version },
+        platform('count_adjustment.create', true),
+      );
+      const line = approved.lines[0]!;
+      for (const data of [
+        { expectedQty: 999 },
+        { evidenceKey: 'forged-after-post' },
+        { observedQty: 5, varianceQty: -7 },
+        { reviewStatus: 'PENDING' as const },
+      ])
+        await expect(
+          app.withOrcaContext(platform('count_internal.update', true), (tx) =>
+            tx.cycleCountLine.update({ where: { id: line.id }, data }),
+          ),
+        ).rejects.toThrow();
+      const row = await owner.cycleCountLine.findUniqueOrThrow({
+        where: { id: line.id },
+      });
+      expect(row.expectedQty).toBe(12);
+      expect(row.observedQty).toBe(9);
+    });
+
+    it('RR-07: the read action can look at an assigned line but never persist an observation', async () => {
+      const f = await count();
+      await expect(
+        app.withOrcaContext(platform('count_internal.read'), (tx) =>
+          tx.cycleCountLine.update({
+            where: { id: f.l.id },
+            data: {
+              observedQty: 0,
+              varianceQty: -10,
+              evidenceKey: 'not-uploaded',
+            },
+          }),
+        ),
+      ).rejects.toThrow();
+      const row = await owner.cycleCountLine.findUniqueOrThrow({
+        where: { id: f.l.id },
+      });
+      expect(row.observedQty).toBeNull();
+      expect(row.evidenceKey).toBeNull();
+      expect(row.varianceQty).toBeNull();
+      // Reading still works under the read authority.
+      const listed = await service.counts(platform('count_internal.read'));
+      expect(listed.items.some((row) => row.id === f.c.id)).toBe(true);
+    });
+
+    it('RR-08: a SKU plan only ever contains mapped, scannable positions', async () => {
+      const mapped = await planFixture();
+      await owner.inventoryStock.create({
+        data: {
+          id: randomUUID(),
+          tenantId: mapped.tenant.id,
+          warehouseId,
+          productId: mapped.product.id,
+          positionKind: 'LEGACY_UNMAPPED',
+          onHandQty: 3,
+          stockState: 'RECEIVING',
+        },
+      });
+      const plan = await service.createCount(
+        {
+          operationId: randomUUID(),
+          skuCodes: [mapped.product.sku],
+          assigneeId: staffId,
+          reason: 'SKU plan over mapped positions only',
+        },
+        platform('count_internal.create', true),
+      );
+      const lines = await owner.cycleCountLine.findMany({
+        where: { cycleCountId: plan.id },
+        include: { orcaStock: true },
+      });
+      expect(lines.length).toBe(1);
+      expect(
+        lines.every(
+          (line) =>
+            line.orcaStock.positionKind === 'LOT_BIN' &&
+            !!line.orcaStock.binId &&
+            !!line.orcaStock.lotId,
+        ),
+      ).toBe(true);
+      // A filter that only resolves legacy positions is rejected instead of creating a plan.
+      const legacyTenant = await owner.tenant.create({
+        data: {
+          id: randomUUID(),
+          name: 'Synthetic legacy',
+          slug: randomUUID(),
+        },
+      });
+      const legacyProduct = await owner.product.create({
+        data: {
+          id: randomUUID(),
+          tenantId: legacyTenant.id,
+          sku: randomUUID(),
+          name: 'Legacy unmapped product',
+          weightG: 100,
+          lengthCm: 10,
+          widthCm: 10,
+          heightCm: 10,
+          declaredValue: '1000',
+          trackExpiry: false,
+        },
+      });
+      await owner.inventoryStock.create({
+        data: {
+          id: randomUUID(),
+          tenantId: legacyTenant.id,
+          warehouseId,
+          productId: legacyProduct.id,
+          positionKind: 'LEGACY_UNMAPPED',
+          onHandQty: 3,
+          stockState: 'RECEIVING',
+        },
+      });
+      await expect(
+        service.createCount(
+          {
+            operationId: randomUUID(),
+            skuCodes: [legacyProduct.sku],
+            assigneeId: staffId,
+            reason: 'Legacy-only selection must be rejected',
+          },
+          platform('count_internal.create', true),
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.INVALID_SOURCE' });
+    });
+
+    it('RR-09: count posting cannot move reservations or rewrite stock identity fields', async () => {
+      const approved = await approvedPlan(planFixture());
+      const line = approved.lines[0]!;
+      const attempts = [
+        // Reserved increase with a matching fake after-image in the ledger.
+        { onHandQty: 9, reservedQty: 3 },
+        // Reserved change alone (no on-hand move).
+        { reservedQty: 1 },
+        // Stock identity rewrite.
+        { binId: randomUUID() },
+      ];
+      for (const data of attempts)
+        await expect(
+          app.withOrcaContext(
+            platform('count_adjustment.create', true),
+            async (tx) => {
+              await tx.inventoryStock.update({
+                where: { id: approved.stock.id },
+                data: { ...data, version: { increment: 1 } },
+              });
+              await tx.inventoryTransaction.create({
+                data: {
+                  id: randomUUID(),
+                  tenantId: line.tenantId,
+                  warehouseId,
+                  productId: approved.product.id,
+                  stockId: approved.stock.id,
+                  lotId: approved.lot.id,
+                  binId: approved.bin.id,
+                  type: 'COUNT_ADJUST',
+                  onHandDelta: 9 - 12,
+                  reservedDelta: 0,
+                  onHandAfter: 9,
+                  reservedAfter: 3,
+                  refType: 'cycle_count_line',
+                  refId: line.id,
+                  operationKey: randomUUID(),
+                  actorScope: 'PLATFORM',
+                  actorPlatformUserId: managerId,
+                },
+              });
+              await tx.cycleCount.update({
+                where: { id: approved.plan.id },
+                data: {
+                  status: 'POSTED',
+                  postedAt: new Date(),
+                  version: { increment: 1 },
+                },
+              });
+            },
+          ),
+        ).rejects.toThrow();
+      const stock = await owner.inventoryStock.findUniqueOrThrow({
+        where: { id: approved.stock.id },
+      });
+      expect(stock.onHandQty).toBe(12);
+      expect(stock.reservedQty).toBe(0);
+      expect(stock.binId).toBe(approved.bin.id);
+      expect(
+        (
+          await owner.cycleCount.findUniqueOrThrow({
+            where: { id: approved.plan.id },
+          })
+        ).status,
+      ).toBe('APPROVED');
+      expect(
+        await owner.inventoryTransaction.count({
+          where: { refId: line.id, type: 'COUNT_ADJUST' },
+        }),
+      ).toBe(0);
+      expect(
+        await owner.cycleCountStockClaim.count({
+          where: { cycleCountId: approved.plan.id },
+        }),
+      ).toBe(1);
+      // The legitimate post still works and leaves reservations untouched.
+      await service.postCount(
+        approved.plan.id,
+        { operationId: randomUUID(), expectedVersion: approved.version },
+        platform('count_adjustment.create', true),
+      );
+      const after = await owner.inventoryStock.findUniqueOrThrow({
+        where: { id: approved.stock.id },
+      });
+      expect(after.onHandQty).toBe(9);
+      expect(after.reservedQty).toBe(0);
+    });
+
+    it('denies Staff count posting and count approval at the database boundary', async () => {
+      const f = await count();
+      await expect(
+        app.withOrcaContext(platform('inventory.update'), (tx) =>
+          tx.cycleCount.update({
+            where: { id: f.c.id },
+            data: {
+              status: 'POSTED',
+              postedAt: new Date(),
+              version: { increment: 1 },
+            },
+          }),
+        ),
+      ).rejects.toThrow();
+      await expect(
+        app.withOrcaContext(
+          { ...platform('count_adjustment.create'), platformUserId: staffId },
+          (tx) =>
+            tx.cycleCount.update({
+              where: { id: f.c.id },
+              data: {
+                status: 'POSTED',
+                postedAt: new Date(),
+                version: { increment: 1 },
+              },
+            }),
+        ),
+      ).rejects.toThrow();
+      // Manager cannot write the ledger balance through a snapshot action.
+      await expect(
+        app.withOrcaContext(platform('count_internal.create', true), (tx) =>
+          tx.inventoryStock.update({
+            where: { id: f.stock.id },
+            data: { onHandQty: 99 },
+          }),
+        ),
+      ).rejects.toThrow();
     });
     it('Owner request does not change stock and revoke blocks Manager approval', async () => {
       const f = await fixture();
