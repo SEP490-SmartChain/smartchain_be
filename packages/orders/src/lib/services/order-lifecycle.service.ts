@@ -3,6 +3,13 @@ import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { OrderAddressDirectory } from '@orca/catalog';
 import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
+import {
+  ApplicationError,
+  operationsRecoveryResult,
+  type OperationsAddressCorrection,
+  type OperationsCorrectionSource,
+  type OperationsCorrectionPrepared,
+} from '@orca/shared';
 import { orderIntakeError } from '../domain/order-intake.errors';
 import type {
   OrderCorrectionDto,
@@ -11,6 +18,79 @@ import type {
 
 @Injectable()
 export class OrderLifecycleService {
+  async correctionLocations() {
+    return this.directory.get();
+  }
+  async validateExceptionCorrection(
+    input: OperationsAddressCorrection,
+  ): Promise<void> {
+    const locations = await this.directory.get();
+    if (
+      !locations.some(
+        (row) =>
+          row.type === 'WARD' &&
+          row.code === input.toWardCode &&
+          row.parentCode === input.toProvinceCode,
+      ) ||
+      !locations.some(
+        (row) => row.type === 'PROVINCE' && row.code === input.toProvinceCode,
+      )
+    )
+      throw this.correctionFailure('INVALID_CORRECTION');
+  }
+  private correctionFailure(code?: string): ApplicationError {
+    const safeCode =
+      code && /^[A-Z_]{1,60}$/.test(code) ? code : 'CORRECTION_UNAVAILABLE';
+    return new ApplicationError({
+      category: safeCode === 'FORBIDDEN' ? 'AUTHORIZATION' : 'CONFLICT',
+      code: `OPERATIONS.${safeCode}`,
+      message:
+        'Address correction requires an editable blocked order, supported delivery codes and current record versions.',
+    });
+  }
+  async readExceptionCorrection(
+    tx: Prisma.TransactionClient,
+    exceptionId: string,
+  ): Promise<OperationsCorrectionSource> {
+    const [result] = await tx.$queryRaw<
+      { data: OperationsCorrectionSource & { error?: string } }[]
+    >`SELECT public.orca_order_exception_correction_view(${exceptionId}::uuid) AS data`;
+    const data = result?.data;
+    if (!data || data.error) throw this.correctionFailure(data?.error);
+    return {
+      exceptionVersion: data.exceptionVersion,
+      orderVersion: data.orderVersion,
+      recipientAddress: data.recipientAddress,
+      toProvinceCode: data.toProvinceCode,
+      toWardCode: data.toWardCode,
+    };
+  }
+  async correctException(
+    tx: Prisma.TransactionClient,
+    exceptionId: string,
+    operationId: string,
+    input: OperationsAddressCorrection,
+  ): Promise<OperationsCorrectionPrepared> {
+    const [result] = await tx.$queryRaw<
+      { data: OperationsCorrectionPrepared & { error?: string } }[]
+    >`SELECT public.orca_order_exception_correct(${exceptionId}::uuid,${operationId}::uuid,${input.expectedOrderVersion}::integer,${input.recipientAddress},${input.toProvinceCode},${input.toWardCode}) AS data`;
+    const data = result?.data;
+    if (
+      !data ||
+      data.error ||
+      !data.evidence ||
+      !('before' in data.evidence) ||
+      !('after' in data.evidence)
+    )
+      throw this.correctionFailure(data?.error);
+    return { job: operationsRecoveryResult(data.job), evidence: data.evidence };
+  }
+  async recoverException(tx: Prisma.TransactionClient, exceptionId: string) {
+    const [result] = await tx.$queryRaw<
+      { data: unknown }[]
+    >`SELECT public.orca_order_exception_recover(${exceptionId}::uuid) AS data`;
+    return operationsRecoveryResult(result?.data);
+  }
   constructor(
     private readonly db: PrismaService,
     private readonly directory: OrderAddressDirectory,

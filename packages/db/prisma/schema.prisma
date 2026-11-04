@@ -913,6 +913,7 @@ model User {
 }
 
 model PlatformUser {
+  exceptionOperations ExceptionOperation[]
   fulfillmentOperations FulfillmentOperation[]
   pickOperations PickOperation[]
   pickWaveRequestsCreated PickWaveRequest[] @relation("PickWaveRequestActor")
@@ -4044,6 +4045,9 @@ model ReconciliationPosting {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model OperationalException {
+  version                     Int                        @default(1)
+  sourceKey                   String?                    @unique @map("source_key")
+  operations                  ExceptionOperation[]
   id                          String                     @id @default(uuid()) @db.Uuid
   tenantId                    String?                    @map("tenant_id") @db.Uuid
   warehouseId                 String?                    @map("warehouse_id") @db.Uuid
@@ -4074,6 +4078,39 @@ model OperationalException {
   @@unique([tenantId, id])
   @@index([tenantId, createdAt])
   @@map("operational_exceptions")
+  @@index([status, id])
+  @@index([warehouseId, status, id])
+  @@index([aggregateType, aggregateId, status])
+  @@index([orderId, status])
+}
+
+model OperationsCollectionState {
+  id             Int       @id @default(1)
+  status         String    @default("NOT_READY")
+  queuesScanned  Int       @default(0) @map("queues_scanned")
+  checkedAt      DateTime? @map("checked_at") @db.Timestamptz(6)
+  lastSuccessAt  DateTime? @map("last_success_at") @db.Timestamptz(6)
+  @@map("operations_collection_state")
+}
+
+model ExceptionOperation {
+  id           String               @id @default(uuid()) @db.Uuid
+  exceptionId  String               @map("exception_id") @db.Uuid
+  operationId  String               @map("operation_id") @db.Uuid
+  actorId      String               @map("actor_id") @db.Uuid
+  requestHash  String               @map("request_hash")
+  retryJob     Json?                @map("retry_job") @db.JsonB
+  correctionEvidence Json?          @map("correction_evidence") @db.JsonB
+  kind         String
+  note         String
+  result       Json                 @db.JsonB
+  createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  exception    OperationalException @relation(fields: [exceptionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor        PlatformUser         @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([exceptionId, operationId])
+  @@index([exceptionId, createdAt])
+  @@map("exception_operations")
 }
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
