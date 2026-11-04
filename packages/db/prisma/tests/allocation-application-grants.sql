@@ -11,7 +11,9 @@ DO $$ DECLARE principal text; helper text; BEGIN
    'public.orca_order_backorder_reminder(uuid)',
    'public.orca_pick_billing_intent(uuid)',
    'public.orca_pick_wave_request_create(uuid,uuid,uuid,uuid,timestamptz,text)',
-   'public.orca_pick_wave_request_status(uuid)'
+   'public.orca_pick_wave_request_status(uuid)',
+   'public.orca_count_warehouse_staff(uuid)',
+   'public.orca_count_movement_valid(uuid,uuid,uuid,uuid,text,text,integer,integer)'
   ] LOOP
    IF NOT has_function_privilege(principal,helper,'EXECUTE') THEN
     RAISE EXCEPTION 'Missing application grant: % / %',principal,helper;
@@ -39,8 +41,28 @@ DO $$ DECLARE principal text; helper text; BEGIN
    '00000000-0000-0000-0000-000000000003')) THEN
    RAISE EXCEPTION 'Missing context exposed an order lot to %',principal;
   END IF;
+  IF EXISTS(SELECT 1 FROM public.orca_count_warehouse_staff(
+   '00000000-0000-0000-0000-000000000001')) THEN
+   RAISE EXCEPTION 'Missing context exposed count staff to %',principal;
+  END IF;
   EXECUTE 'RESET ROLE';
  END LOOP;
- RAISE NOTICE 'PASS: allocation application grants preserve context and worker boundaries';
+ IF has_function_privilege('orca_worker_app','public.orca_count_warehouse_staff(uuid)','EXECUTE') THEN
+  RAISE EXCEPTION 'Count staff directory granted to worker';
+ END IF;
+ IF NOT has_function_privilege('orca_worker_app',
+  'public.orca_count_movement_valid(uuid,uuid,uuid,uuid,text,text,integer,integer)','EXECUTE') THEN
+  RAISE EXCEPTION 'Worker cannot evaluate the shared count movement policy';
+ END IF;
+ IF has_table_privilege('orca_worker_app','public.cycle_counts','INSERT')
+  OR has_table_privilege('orca_worker_app','public.cycle_count_operations','INSERT') THEN
+  RAISE EXCEPTION 'Count write authority granted to worker';
+ END IF;
+ SET LOCAL ROLE orca_worker_app;
+ IF EXISTS(SELECT 1 FROM public.inventory_transactions) THEN
+  RAISE EXCEPTION 'Unscoped worker can read inventory movements';
+ END IF;
+ RESET ROLE;
+ RAISE NOTICE 'PASS: allocation and count application grants preserve context and worker boundaries';
 END $$;
 ROLLBACK;

@@ -7,6 +7,11 @@ export {
 } from './lib/dto/cancellation-putback.dto';
 export * from './lib/services/allocation-stock-reader';
 export { isAllocatable, planFefo } from './lib/domain/fefo-plan';
+export {
+  runArm as runFefoExperimentArm,
+  synthesizeConfig as synthesizeFefoExperiment,
+  type ExperimentConfig as FefoExperimentConfig,
+} from './lib/domain/fefo-experiment';
 export * from './lib/services/pick-shortage-inventory.service';
 export * from './lib/services/inventory.service';
 export * from './lib/domain/inventory-stock.types';

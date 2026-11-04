@@ -240,8 +240,19 @@ const DATABASE_ACTION_GRANTS: Readonly<
     roles: ['WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'],
     requiresWarehouse: true,
   },
+  // UC-57: only the warehouse Manager opens a plan and takes its snapshot.
+  'count_internal.create': {
+    roles: ['WAREHOUSE_MANAGER'],
+    requiresWarehouse: true,
+  },
+  // UC-58: Staff submit blind observations; the Manager reviews and resnapshots.
   'count_internal.update': {
     roles: ['WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'],
+    requiresWarehouse: true,
+  },
+  // UC-59: posting COUNT_ADJUST is a narrow Manager authority, never generic inventory.update.
+  'count_adjustment.create': {
+    roles: ['WAREHOUSE_MANAGER'],
     requiresWarehouse: true,
   },
   'disposition.read': {

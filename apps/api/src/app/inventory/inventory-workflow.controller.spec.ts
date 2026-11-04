@@ -40,6 +40,9 @@ describe('Sprint5 workflow/report HTTP role and validation boundary', () => {
   const iam = { authenticate: jest.fn() };
   const workflows = {
     counts: jest.fn(),
+    countOptions: jest.fn(),
+    createCount: jest.fn(),
+    assignCount: jest.fn(),
     observe: jest.fn(),
     reviewCount: jest.fn(),
     postCount: jest.fn(),
@@ -131,13 +134,50 @@ describe('Sprint5 workflow/report HTTP role and validation boundary', () => {
     expect((await fetch(`${url}${path}/counts`, { headers })).status).toBe(403);
     expect(workflows.counts).not.toHaveBeenCalled();
   });
-  it('separates Manager review from Staff physical posting', async () => {
+  it('keeps Manager review and Manager posting while Staff can neither (UC-59)', async () => {
     expect((await post(`counts/${id}/review`, review)).status).toBe(403);
     iam.authenticate.mockResolvedValue(principal('WAREHOUSE_MANAGER'));
     expect((await post(`counts/${id}/review`, review)).status).toBe(200);
-    expect((await post(`counts/${id}/post`, command)).status).toBe(403);
-    iam.authenticate.mockResolvedValue(principal('WAREHOUSE_STAFF'));
     expect((await post(`counts/${id}/post`, command)).status).toBe(200);
+    expect(workflows.postCount).toHaveBeenCalledWith(
+      id,
+      command,
+      expect.objectContaining({ action: 'count_adjustment.create' }),
+    );
+    // Staff may observe but never post a count adjustment.
+    iam.authenticate.mockResolvedValue(principal('WAREHOUSE_STAFF'));
+    expect((await post(`counts/${id}/post`, command)).status).toBe(403);
+    expect(workflows.postCount).toHaveBeenCalledTimes(1);
+  });
+  it('binds count plan creation to the Manager with the narrow create action', async () => {
+    workflows.createCount.mockResolvedValue({
+      id,
+      version: 1,
+      status: 'PLANNED',
+      lineCount: 2,
+    });
+    const plan = {
+      operationId: id,
+      binIds: [id],
+      assigneeId: id,
+      reason: 'Scheduled periodic count',
+    };
+    expect((await post('counts', plan)).status).toBe(403);
+    iam.authenticate.mockResolvedValue(principal('WAREHOUSE_MANAGER'));
+    expect((await post('counts', plan)).status).toBe(201);
+    expect(workflows.createCount).toHaveBeenCalledWith(
+      expect.objectContaining({ binIds: [id] }),
+      expect.objectContaining({ action: 'count_internal.create' }),
+    );
+    // The "at least one bounded filter" rule is a service rule (integration test covers it);
+    // the transport rejects malformed references and an unbounded reason.
+    for (const invalid of [
+      { ...plan, binIds: ['bad'] },
+      { ...plan, reason: 'no' },
+      { ...plan, skuCodes: Array.from({ length: 101 }, () => 'SKU') },
+    ])
+      expect((await post('counts', invalid)).status).toBe(400);
+    expect(workflows.createCount).toHaveBeenCalledTimes(1);
   });
   it.each([
     { ...command, tenantId: id },
@@ -145,6 +185,7 @@ describe('Sprint5 workflow/report HTTP role and validation boundary', () => {
     { ...command, operationId: 'bad' },
     { ...command, expectedVersion: '1' },
   ])('rejects invalid or injected count commands %j', async (input) => {
+    iam.authenticate.mockResolvedValue(principal('WAREHOUSE_MANAGER'));
     expect((await post(`counts/${id}/post`, input)).status).toBe(400);
     expect(workflows.postCount).not.toHaveBeenCalled();
   });
@@ -152,6 +193,9 @@ describe('Sprint5 workflow/report HTTP role and validation boundary', () => {
     const body = {
       ...command,
       lineId: id,
+      binScan: 'A-01-01',
+      skuScan: 'SKU-1',
+      lotScan: 'LOT-1',
       observedQty: 2,
       evidence: {
         contentType: 'image/png',
@@ -162,6 +206,9 @@ describe('Sprint5 workflow/report HTTP role and validation boundary', () => {
     expect((await post(`counts/${id}/observation`, body)).status).toBe(200);
     for (const invalid of [
       { ...body, observedQty: -1 },
+      // UC-58: the scanned label is required, never optional.
+      { ...body, skuScan: undefined },
+      { ...body, binScan: '' },
       { ...body, evidence: { ...body.evidence, contentType: 'image/svg+xml' } },
       { ...body, evidence: { ...body.evidence, fileSizeBytes: 5242881 } },
     ])
