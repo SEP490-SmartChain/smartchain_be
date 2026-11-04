@@ -22,7 +22,7 @@ jobs:
   # Tiêu đề PR sẽ thành commit message khi squash merge.
   pr-title:
     name: Lint tiêu đề PR
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       pull-requests: read
@@ -45,7 +45,7 @@ jobs:
 
   dependency-audit:
     name: Audit dependency production
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
@@ -62,7 +62,7 @@ jobs:
 
   zizmor:
     name: Zizmor workflow lint
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
@@ -76,7 +76,7 @@ jobs:
 
   trivy-fs:
     name: Trivy filesystem scan
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       actions: read
@@ -85,8 +85,13 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
+      - name: Install pinned Trivy from GitHub release
+        run: |
+          bash scripts/install-trivy.sh "$RUNNER_TEMP/trivy-bin"
+          echo "$RUNNER_TEMP/trivy-bin" >> "$GITHUB_PATH"
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          skip-setup-trivy: true
           scan-type: fs
           scan-ref: .
           skip-dirs: node_modules,dist
@@ -108,7 +113,7 @@ jobs:
 
   codeql:
     name: CodeQL
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       # Total evaluator budget, not Java heap size. Keep headroom for other job processes.
@@ -141,7 +146,7 @@ jobs:
 
   workflow-syntax:
     name: Shell · Compose
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
