@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import {
   parseReason,
   parseRuleDefinition,
+  toRoutingRuleSnapshot,
   parseVersion,
   referencedWarehouses,
 } from './rule-configuration';
@@ -113,6 +114,34 @@ describe('parseRuleDefinition', () => {
         action: { carrierServiceId, fallbackServiceIds },
       }).action,
     ).toEqual({ carrierServiceId, fallbackServiceIds });
+  });
+});
+
+describe('toRoutingRuleSnapshot', () => {
+  it('projects a published rule definition into the strict evaluator contract', () => {
+    const definition = parseRuleDefinition({
+      ...valid(),
+      name: 'Total cost policy',
+      warehouseId: '00000000-0000-4000-8000-000000000001',
+      action: { strategy: 'TOTAL_COST' },
+    });
+
+    expect(
+      toRoutingRuleSnapshot(
+        definition,
+        '00000000-0000-4000-8000-000000000002',
+        2,
+      ),
+    ).toEqual({
+      id: '00000000-0000-4000-8000-000000000002',
+      version: 2,
+      kind: 'ALLOCATION',
+      priority: 0,
+      isEnabled: true,
+      exceptionTenantId: null,
+      condition: { kind: 'ALL', conditions: [] },
+      action: { strategy: 'TOTAL_COST' },
+    });
   });
 });
 

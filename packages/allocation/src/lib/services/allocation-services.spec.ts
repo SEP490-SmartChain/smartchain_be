@@ -185,6 +185,19 @@ function fixture() {
   };
   const shortInventory = { request: jest.fn() };
   const stock = {
+    readCostInputs: jest.fn().mockResolvedValue([
+      {
+        warehouseId,
+        productId: 'product',
+        lotId: 'lot',
+        qty: 10,
+        remainingDays: 12,
+        unitCostVnd: '9000',
+        dailyVelocity: '1',
+        hasSufficientHistory: true,
+        modelVersion: '30D_BASELINE',
+      },
+    ]),
     read: jest
       .fn()
       .mockResolvedValue([
@@ -220,7 +233,7 @@ function fixture() {
   const allocation = new AllocationService(
     db as unknown as PrismaService,
     inventory as unknown as InventoryFacade,
-    stock as AllocationStockReader,
+    stock as unknown as AllocationStockReader,
     policy as AllocationPolicyPort,
     costs as AllocationCostPort,
     config,
@@ -287,6 +300,123 @@ afterEach(() => {
 });
 
 describe('allocation use-case branching and recovery', () => {
+  it('keeps a named-warehouse withdrawal independent of TOTAL_COST sales risk inputs', async () => {
+    const f = fixture();
+    f.order.findFirst.mockResolvedValue({
+      ...f.orderData,
+      kind: 'WITHDRAWAL',
+      requestedWarehouseId: warehouseId,
+      requestedLotId: 'named',
+      codAmount: new Prisma.Decimal(0),
+      shippingFeePayer: 'SENDER',
+    });
+    f.policy.evaluate.mockResolvedValue({ strategy: 'TOTAL_COST' });
+    f.stock.readCostInputs.mockResolvedValue([]);
+
+    await f.allocation.allocate(tenantId, 'order');
+
+    expect(f.fulfillmentOrder.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ warehouseId }),
+    });
+    expect(f.stock.readCostInputs).not.toHaveBeenCalled();
+  });
+  it('rescues the expiring DN lot and records the 13000 extra freight and 90000 saved goods', async () => {
+    const f = fixture();
+    f.order.findFirst.mockResolvedValue({
+      ...f.orderData,
+      items: [{ ...f.orderData.items[0], qty: 10 }],
+    });
+    f.warehouse.findMany.mockResolvedValue([
+      { id: warehouseId, provinceCode: '01', region: 'NORTH' },
+      { id: 'DN', provinceCode: '48', region: 'CENTRAL' },
+    ]);
+    f.stock.read.mockResolvedValue([
+      { warehouseId, productId: 'product', qty: 20, expiresOn: '2027-01-01' },
+      {
+        warehouseId: 'DN',
+        productId: 'product',
+        qty: 20,
+        expiresOn: '2026-11-09',
+      },
+    ]);
+    f.stock.readCostInputs.mockResolvedValue([
+      {
+        warehouseId,
+        productId: 'product',
+        lotId: 'HN',
+        qty: 20,
+        remainingDays: 90,
+        unitCostVnd: '9000',
+        dailyVelocity: '2',
+        hasSufficientHistory: true,
+        modelVersion: '30D_BASELINE',
+      },
+      {
+        warehouseId: 'DN',
+        productId: 'product',
+        lotId: 'DN',
+        qty: 20,
+        remainingDays: 20,
+        unitCostVnd: '9000',
+        dailyVelocity: '0.5',
+        hasSufficientHistory: true,
+        modelVersion: '30D_BASELINE',
+      },
+    ]);
+    f.policy.evaluate.mockResolvedValue({ strategy: 'TOTAL_COST' });
+    f.costs.estimate.mockImplementation(
+      async (unused: unknown, input: { warehouseId: string }) => ({
+        sellVnd: input.warehouseId === 'DN' ? '33000' : '20000',
+        tariffVersionId: 'tariff',
+        lineId: 'rate',
+      }),
+    );
+
+    await f.allocation.allocate(tenantId, 'order');
+
+    expect(f.fulfillmentOrder.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ warehouseId: 'DN' }),
+    });
+    expect(f.dispatchDecision.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        snapshot: expect.objectContaining({
+          costSearch: expect.objectContaining({
+            extraShippingFeeVnd: '13000',
+            savedGoodsValueVnd: '90000',
+          }),
+        }),
+      }),
+    });
+  });
+
+  it('requires manual review when expiring stock has no declared cost basis', async () => {
+    const f = fixture();
+    f.policy.evaluate.mockResolvedValue({ strategy: 'TOTAL_COST' });
+    f.stock.readCostInputs.mockResolvedValue([
+      {
+        warehouseId,
+        productId: 'product',
+        lotId: 'lot',
+        qty: 10,
+        remainingDays: 12,
+        unitCostVnd: null,
+        dailyVelocity: '1',
+        hasSufficientHistory: true,
+        modelVersion: '30D_BASELINE',
+      },
+    ]);
+
+    await f.allocation.allocate(tenantId, 'order');
+
+    expect(f.inventory.reserveFefo).not.toHaveBeenCalled();
+    expect(f.order.update).toHaveBeenCalledWith({
+      where: { id: 'order' },
+      data: expect.objectContaining({
+        status: 'MANUAL_REVIEW',
+        holdReason: 'ALLOCATION_COST_INPUT_REQUIRED',
+      }),
+    });
+  });
   it.each([
     null,
     { status: 'CANCELLED' },

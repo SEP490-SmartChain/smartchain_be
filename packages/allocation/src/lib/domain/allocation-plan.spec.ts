@@ -1,5 +1,38 @@
 import 'reflect-metadata';
-import { planWarehouses, splitCod } from './allocation-plan';
+import { allocationOptions, planWarehouses, splitCod } from './allocation-plan';
+
+describe('allocationOptions', () => {
+  it('includes split alternatives even when one warehouse can supply the whole order', () => {
+    const demand = ['rice', 'tea'].map((id) => ({
+      id,
+      productId: id,
+      qty: 1,
+      unitValueVnd: '100000',
+    }));
+    const options = allocationOptions(demand, [
+      { id: 'HN', rank: 0, stock: { rice: 1, tea: 1 } },
+      { id: 'DN', rank: 1, stock: { rice: 1 } },
+      { id: 'HCM', rank: 2, stock: { tea: 1 } },
+    ]);
+
+    expect(options).toContainEqual([
+      {
+        warehouseId: 'HN',
+        lines: demand.map((d) => ({ itemId: d.id, productId: d.id, qty: 1 })),
+      },
+    ]);
+    expect(options).toContainEqual([
+      {
+        warehouseId: 'DN',
+        lines: [{ itemId: 'rice', productId: 'rice', qty: 1 }],
+      },
+      {
+        warehouseId: 'HCM',
+        lines: [{ itemId: 'tea', productId: 'tea', qty: 1 }],
+      },
+    ]);
+  });
+});
 
 describe('planWarehouses', () => {
   const demand = [

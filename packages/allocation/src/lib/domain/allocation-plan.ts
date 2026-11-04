@@ -109,7 +109,7 @@ export function allocationOptions(
   const ranked = [...supply].sort(
     (a, b) => a.rank - b.rank || a.id.localeCompare(b.id),
   );
-  for (let size = 1; size <= 3 && !options.length; size++) {
+  for (let size = 1; size <= 3 && options.length < limit; size++) {
     const visit = (start: number, subset: WarehouseSupply[]): void => {
       if (options.length >= limit) return;
       if (subset.length === size) {
