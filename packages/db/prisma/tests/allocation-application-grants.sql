@@ -11,7 +11,9 @@ DO $$ DECLARE principal text; helper text; BEGIN
    'public.orca_order_backorder_reminder(uuid)',
    'public.orca_pick_billing_intent(uuid)',
    'public.orca_pick_wave_request_create(uuid,uuid,uuid,uuid,timestamptz,text)',
-   'public.orca_pick_wave_request_status(uuid)'
+   'public.orca_pick_wave_request_status(uuid)',
+   'public.orca_count_warehouse_staff(uuid)',
+   'public.orca_count_movement_valid(uuid,uuid,uuid,uuid,text,text,integer,integer)'
   ] LOOP
    IF NOT has_function_privilege(principal,helper,'EXECUTE') THEN
     RAISE EXCEPTION 'Missing application grant: % / %',principal,helper;
@@ -39,8 +41,20 @@ DO $$ DECLARE principal text; helper text; BEGIN
    '00000000-0000-0000-0000-000000000003')) THEN
    RAISE EXCEPTION 'Missing context exposed an order lot to %',principal;
   END IF;
+  IF EXISTS(SELECT 1 FROM public.orca_count_warehouse_staff(
+   '00000000-0000-0000-0000-000000000001')) THEN
+   RAISE EXCEPTION 'Missing context exposed count staff to %',principal;
+  END IF;
   EXECUTE 'RESET ROLE';
  END LOOP;
- RAISE NOTICE 'PASS: allocation application grants preserve context and worker boundaries';
+ FOREACH helper IN ARRAY ARRAY[
+  'public.orca_count_warehouse_staff(uuid)',
+  'public.orca_count_movement_valid(uuid,uuid,uuid,uuid,text,text,integer,integer)'
+ ] LOOP
+  IF has_function_privilege('orca_worker_app',helper,'EXECUTE') THEN
+   RAISE EXCEPTION 'Count application helper granted to worker: %',helper;
+  END IF;
+ END LOOP;
+ RAISE NOTICE 'PASS: allocation and count application grants preserve context and worker boundaries';
 END $$;
 ROLLBACK;

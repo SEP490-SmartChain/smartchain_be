@@ -84,6 +84,9 @@ Migration `20261022120000_allocation_application_grants` cấp EXECUTE cho sáu 
 allocation/picking có kiểm tra context cho cả `app_user` và `orca_app` đã tồn tại.
 RLS bootstrap cấp lại đúng allowlist này cho role được tạo sau migration (như CI),
 không cấp PUBLIC EXECUTE hoặc quyền gọi các queue/relay helper chỉ dành cho worker.
+Cycle-count bootstrap cũng cấp lại đúng hai helper `orca_count_warehouse_staff` và
+`orca_count_movement_valid` cho application role được tạo sau migration; PUBLIC và
+worker không được gọi hai helper này. `db:rls` kiểm tra cả thứ tự tạo role này.
 SS-985 không tái tạo policy tenant/admin/worker kiểu cũ trên resource đã có ORCA guards;
 resource/action/seller/warehouse policy thuộc migration. Runtime connection không dùng owner
 hoặc BYPASSRLS. Dùng `withOrcaContext/withOrcaActor`; helper legacy không đáp ứng ORCA.
