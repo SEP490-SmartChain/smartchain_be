@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { Injectable, Optional } from '@nestjs/common';
 import { Prisma, type StockDispositionRequest } from '@prisma/client';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
@@ -6,15 +7,19 @@ import { InventoryFacade } from '../domain/inventory-facade.types';
 import { inventoryError } from '../domain/inventory-operation.errors';
 import {
   assertWorkflowVersion,
+  canonicalWorkflow,
   workflowEvidenceObject,
   workflowJournal,
+  workflowOperationId,
   workflowQuantity,
   workflowReason,
   workflowRole,
   workflowStorage,
 } from '../domain/workflow-command';
 import {
+  CountAssignmentDto,
   CountObservationDto,
+  CountPlanDto,
   DispositionConfirmDto,
   DispositionRequestDto,
   PutbackConfirmDto,
@@ -28,6 +33,15 @@ import {
   InventoryRestorationService,
   type PutbackSource,
 } from './inventory-restoration.service';
+const COUNT_LINE_LIMIT = 200;
+/** BR-31 presentation only: never divides by zero and never decides approval. */
+function countVariancePercent(
+  varianceQty: number | null,
+  expectedQty: number,
+): number | null {
+  if (varianceQty === null || expectedQty === 0) return null;
+  return Number(((varianceQty / expectedQty) * 100).toFixed(2));
+}
 const COUNT_INCLUDE = {
   orcaCycleCountLineCycleCountId: {
     include: {
@@ -111,7 +125,13 @@ export class InventoryWorkflowService {
             id: c.id,
             version: c.version,
             status: c.status,
+            round: c.round,
             reviewReason: c.reviewReason,
+            createReason: c.createReason,
+            countWindowStart: c.countWindowStart?.toISOString() ?? null,
+            countWindowEnd: c.countWindowEnd?.toISOString() ?? null,
+            snapshotAt: c.snapshotAt.toISOString(),
+            assignedToPlatformUserId: c.assignedToPlatformUserId,
             lines: c.orcaCycleCountLineCycleCountId.map((l) => ({
               id: l.id,
               sku: l.orcaStock.product.sku,
@@ -120,8 +140,16 @@ export class InventoryWorkflowService {
               observedQty: l.observedQty,
               reviewStatus: l.reviewStatus,
               hasEvidence: !!l.evidenceKey,
+              // Blind counting: the snapshot, variance and money never leave the Manager projection.
               ...(manager
-                ? { expectedQty: l.expectedQty, varianceQty: l.varianceQty }
+                ? {
+                    expectedQty: l.expectedQty,
+                    varianceQty: l.varianceQty,
+                    variancePercent: countVariancePercent(
+                      l.varianceQty,
+                      l.expectedQty,
+                    ),
+                  }
                 : {}),
             })),
           })),
@@ -129,6 +157,150 @@ export class InventoryWorkflowService {
         };
       },
     );
+  }
+  /** Bounded server-side options for the plan form; never a broad list of foreign warehouses. */
+  async countOptions(context: OrcaRlsContext) {
+    return this.run(context, ['WAREHOUSE_MANAGER'], async (tx) => {
+      const bins = await tx.binLocation.findMany({
+        where: { warehouseId: context.warehouseId, isActive: true },
+        select: { id: true, code: true, barcode: true },
+        orderBy: { code: 'asc' },
+        take: 200,
+      });
+      // Bounded directory projection (CR-03): identity tables stay closed to count actions.
+      const staff = await tx.$queryRaw<{ id: string; fullName: string }[]>`
+        SELECT id, "fullName" FROM public.orca_count_warehouse_staff(${context.warehouseId}::uuid)`;
+      // RR-08: options and plan selection share the eligibility rule (mapped LOT_BIN positions).
+      const stocks = await tx.inventoryStock.findMany({
+        where: {
+          warehouseId: context.warehouseId,
+          positionKind: 'LOT_BIN',
+          binId: { not: null },
+          lotId: { not: null },
+        },
+        select: { product: { select: { sku: true } } },
+        orderBy: { id: 'asc' },
+        take: 500,
+      });
+      return {
+        bins,
+        staff: staff ?? [],
+        skuCodes: [...new Set(stocks.map((s) => s.product.sku))].sort(),
+      };
+    });
+  }
+  /** UC-57: the Manager opens the plan, the server resolves the snapshot inside one transaction. */
+  async createCount(input: CountPlanDto, context: OrcaRlsContext) {
+    workflowReason(input.reason);
+    const binIds = this.boundedList(input.binIds, 50, 'bin');
+    const skuCodes = this.boundedList(input.skuCodes, 100, 'sku');
+    if (!binIds.length && !skuCodes.length)
+      throw inventoryError(
+        'INVALID_SOURCE',
+        'At least one bin or SKU filter is required.',
+      );
+    const window = this.countWindow(
+      input.countWindowStart,
+      input.countWindowEnd,
+    );
+    const planId = randomUUID();
+    return this.run(context, ['WAREHOUSE_MANAGER'], async (tx) => {
+      await this.assertCountAssignee(tx, input.assigneeId, context);
+      return this.countJournal(
+        tx,
+        context,
+        'CREATE',
+        planId,
+        input,
+        async () => {
+          // One statement locks the candidate positions and reads the expected quantity they hold.
+          const rows = await tx.$queryRaw<
+            { id: string; tenant_id: string; on_hand_qty: number }[]
+          >`SELECT id, tenant_id, on_hand_qty FROM inventory_stocks
+             WHERE warehouse_id=${context.warehouseId}::uuid
+              AND position_kind='LOT_BIN' AND bin_id IS NOT NULL AND lot_id IS NOT NULL
+              AND (${binIds.length ? Prisma.sql`bin_id = ANY(${binIds}::uuid[])` : Prisma.sql`true`})
+              AND (${skuCodes.length ? Prisma.sql`product_id IN (SELECT id FROM products WHERE tenant_id=inventory_stocks.tenant_id AND sku = ANY(${skuCodes}::text[]))` : Prisma.sql`true`})
+             ORDER BY id ASC LIMIT ${COUNT_LINE_LIMIT + 1} FOR SHARE`;
+          if (!rows.length)
+            throw inventoryError(
+              'INVALID_SOURCE',
+              'Selected filters resolve no stock position.',
+            );
+          if (rows.length > COUNT_LINE_LIMIT)
+            throw inventoryError(
+              'LIMIT_EXCEEDED',
+              `A plan is limited to ${COUNT_LINE_LIMIT} stock positions; narrow the filters.`,
+            );
+          const id = planId;
+          await tx.cycleCount.create({
+            data: {
+              id,
+              warehouseId: context.warehouseId!,
+              status: 'PLANNED',
+              snapshotAt: new Date(),
+              movementCutoffRef: `plan:${randomUUID()}`,
+              assignedToPlatformUserId: input.assigneeId,
+              createReason: input.reason.trim(),
+              countWindowStart: window.start,
+              countWindowEnd: window.end,
+              round: 1,
+            },
+          });
+          for (const row of rows)
+            await tx.cycleCountLine.create({
+              data: {
+                id: randomUUID(),
+                cycleCountId: id,
+                tenantId: row.tenant_id,
+                warehouseId: context.warehouseId!,
+                stockId: row.id,
+                expectedQty: Number(row.on_hand_qty),
+                reviewStatus: 'PENDING',
+              },
+            });
+          return { id, version: 1, status: 'PLANNED', lineCount: rows.length };
+        },
+      );
+    }).catch((error: unknown) => {
+      throw this.countConflict(error);
+    });
+  }
+  /** UC-57: reassignment stays with the Manager and never rewrites captured observations. */
+  async assignCount(
+    id: string,
+    input: CountAssignmentDto,
+    context: OrcaRlsContext,
+  ) {
+    workflowReason(input.reason);
+    return this.run(context, ['WAREHOUSE_MANAGER'], async (tx) => {
+      const c = await this.count(tx, id, context);
+      await this.assertCountAssignee(tx, input.assigneeId, context);
+      return this.countJournal(tx, context, 'ASSIGN', id, input, async () => {
+        assertWorkflowVersion(c.version, input.expectedVersion);
+        if (!['PLANNED', 'COUNTING'].includes(c.status))
+          throw inventoryError(
+            'INVALID_STATE',
+            'Assignment is fixed once observations are submitted.',
+          );
+        if (
+          c.orcaCycleCountLineCycleCountId.some((l) => l.observedQty !== null)
+        )
+          throw inventoryError(
+            'INVALID_STATE',
+            'Captured observations cannot change hands; resnapshot first.',
+          );
+        await tx.cycleCount.update({
+          where: { id },
+          data: {
+            assignedToPlatformUserId: input.assigneeId,
+            reviewReason: input.reason.trim(),
+            version: { increment: 1 },
+          },
+        });
+        return { id, version: c.version + 1, status: c.status };
+      });
+    });
   }
   async countEvidence(
     id: string,
@@ -186,49 +358,43 @@ export class InventoryWorkflowService {
         (l) => l.id === input.lineId,
       );
       if (!line) throw inventoryError('NOT_FOUND', 'Count line unavailable.');
-      return workflowJournal(
-        tx,
-        context,
-        line.tenantId,
-        c.warehouseId,
-        'count.observe',
-        input,
-        async () => {
-          assertWorkflowVersion(c.version, input.expectedVersion);
-          if (
-            !['PLANNED', 'COUNTING'].includes(c.status) ||
-            line.observedQty !== null
-          )
-            throw inventoryError(
-              'INVALID_STATE',
-              'Physical observation is immutable; request a new snapshot.',
-            );
-          await tx.cycleCountLine.update({
-            where: { id: line.id },
-            data: {
-              observedQty: input.observedQty,
-              varianceQty: input.observedQty - line.expectedQty,
-              evidenceKey: evidence.objectKey,
-              evidenceMetadata: { ...evidence },
-            },
-          });
-          const complete = c.orcaCycleCountLineCycleCountId.every(
-            (l) => l.id === line.id || l.observedQty !== null,
+      // The scanned bin/SKU/lot are re-checked on the server; a wrong label never records a count.
+      this.assertCountScan(line, input);
+      return this.countJournal(tx, context, 'OBSERVE', id, input, async () => {
+        assertWorkflowVersion(c.version, input.expectedVersion);
+        if (
+          !['PLANNED', 'COUNTING'].includes(c.status) ||
+          line.observedQty !== null
+        )
+          throw inventoryError(
+            'INVALID_STATE',
+            'Physical observation is immutable; request a new snapshot.',
           );
-          await tx.cycleCount.update({
-            where: { id },
-            data: {
-              status: complete ? 'REVIEW' : 'COUNTING',
-              version: { increment: 1 },
-            },
-          });
-          return {
-            id,
-            version: c.version + 1,
+        await tx.cycleCountLine.update({
+          where: { id: line.id },
+          data: {
+            observedQty: input.observedQty,
+            varianceQty: input.observedQty - line.expectedQty,
+            evidenceKey: evidence.objectKey,
+            evidenceMetadata: { ...evidence },
+          },
+        });
+        const complete = c.orcaCycleCountLineCycleCountId.every(
+          (l) => l.id === line.id || l.observedQty !== null,
+        );
+        await tx.cycleCount.update({
+          where: { id },
+          data: {
             status: complete ? 'REVIEW' : 'COUNTING',
-          };
-        },
-      );
+            version: { increment: 1 },
+          },
+        });
+        return {
+          id,
+          version: c.version + 1,
+          status: complete ? 'REVIEW' : 'COUNTING',
+        };
+      });
     });
   }
   async reviewCount(
@@ -239,49 +405,40 @@ export class InventoryWorkflowService {
     workflowReason(input.reason);
     return this.run(context, ['WAREHOUSE_MANAGER'], async (tx) => {
       const c = await this.count(tx, id, context);
-      const first = c.orcaCycleCountLineCycleCountId[0];
-      if (!first)
+      if (!c.orcaCycleCountLineCycleCountId.length)
         throw inventoryError('INVALID_SOURCE', 'Count lines required.');
-      return workflowJournal(
-        tx,
-        context,
-        first.tenantId,
-        c.warehouseId,
-        'count.review',
-        input,
-        async () => {
-          assertWorkflowVersion(c.version, input.expectedVersion);
-          if (
-            c.status !== 'REVIEW' ||
-            c.orcaCycleCountLineCycleCountId.some(
-              (l) => l.observedQty === null || !l.evidenceKey,
-            )
+      return this.countJournal(tx, context, 'REVIEW', id, input, async () => {
+        assertWorkflowVersion(c.version, input.expectedVersion);
+        if (
+          c.status !== 'REVIEW' ||
+          c.orcaCycleCountLineCycleCountId.some(
+            (l) => l.observedQty === null || !l.evidenceKey,
           )
-            throw inventoryError(
-              'INVALID_STATE',
-              'Verified submitted observations required.',
-            );
-          const approved = input.decision === 'APPROVE';
-          await tx.cycleCountLine.updateMany({
-            where: { cycleCountId: id },
-            data: { reviewStatus: approved ? 'APPROVED' : 'REJECTED' },
-          });
-          await tx.cycleCount.update({
-            where: { id },
-            data: {
-              status: approved ? 'APPROVED' : 'REVIEW',
-              approvedByPlatformUserId: approved ? this.actor(context) : null,
-              reviewReason: input.reason.trim(),
-              version: { increment: 1 },
-            },
-          });
-          return {
-            id,
-            version: c.version + 1,
+        )
+          throw inventoryError(
+            'INVALID_STATE',
+            'Verified submitted observations required.',
+          );
+        const approved = input.decision === 'APPROVE';
+        await tx.cycleCountLine.updateMany({
+          where: { cycleCountId: id },
+          data: { reviewStatus: approved ? 'APPROVED' : 'REJECTED' },
+        });
+        await tx.cycleCount.update({
+          where: { id },
+          data: {
             status: approved ? 'APPROVED' : 'REVIEW',
-          };
-        },
-      );
+            approvedByPlatformUserId: approved ? this.actor(context) : null,
+            reviewReason: input.reason.trim(),
+            version: { increment: 1 },
+          },
+        });
+        return {
+          id,
+          version: c.version + 1,
+          status: approved ? 'APPROVED' : 'REVIEW',
+        };
+      });
     });
   }
   async resnapshot(
@@ -292,15 +449,13 @@ export class InventoryWorkflowService {
     workflowReason(input.reason);
     return this.run(context, ['WAREHOUSE_MANAGER'], async (tx) => {
       const c = await this.count(tx, id, context);
-      const first = c.orcaCycleCountLineCycleCountId[0];
-      if (!first)
+      if (!c.orcaCycleCountLineCycleCountId.length)
         throw inventoryError('INVALID_SOURCE', 'Count lines required.');
-      return workflowJournal(
+      return this.countJournal(
         tx,
         context,
-        first.tenantId,
-        c.warehouseId,
-        'count.resnapshot',
+        'RESNAPSHOT',
+        id,
         input,
         async () => {
           assertWorkflowVersion(c.version, input.expectedVersion);
@@ -309,7 +464,7 @@ export class InventoryWorkflowService {
               'INVALID_STATE',
               'Posted count cannot be rewritten.',
             );
-          // Preserve prior observations and review in an immutable journal before taking a new snapshot.
+          // Observations and review of the previous round stay in the immutable journal above.
           const previous = c.orcaCycleCountLineCycleCountId.map((l) => ({
             id: l.id,
             expectedQty: l.expectedQty,
@@ -339,64 +494,220 @@ export class InventoryWorkflowService {
             data: {
               status: 'PLANNED',
               snapshotAt: new Date(),
+              round: c.round + 1,
               approvedByPlatformUserId: null,
               reviewReason: input.reason.trim(),
               version: { increment: 1 },
             },
           });
-          return { id, version: c.version + 1, status: 'PLANNED', previous };
+          return {
+            id,
+            version: c.version + 1,
+            status: 'PLANNED',
+            round: c.round + 1,
+            previous,
+          };
         },
       );
     });
   }
+  /** UC-59: the Manager posts the reviewed plan; Staff never post a count adjustment. */
   async postCount(
     id: string,
     input: WorkflowCommandDto,
     context: OrcaRlsContext,
   ) {
-    return this.run(context, ['WAREHOUSE_STAFF'], async (tx) => {
+    return this.run(context, ['WAREHOUSE_MANAGER'], async (tx) => {
       const c = await this.count(tx, id, context);
-      const first = c.orcaCycleCountLineCycleCountId[0];
-      if (!first)
+      if (!c.orcaCycleCountLineCycleCountId.length)
         throw inventoryError('INVALID_SOURCE', 'Count lines required.');
-      return workflowJournal(
-        tx,
-        context,
-        first.tenantId,
-        c.warehouseId,
-        'count.post',
-        input,
-        async () => {
-          assertWorkflowVersion(c.version, input.expectedVersion);
-          if (c.status !== 'APPROVED')
-            throw inventoryError(
-              'APPROVAL_REQUIRED',
-              'Manager approval required.',
-            );
-          for (const line of c.orcaCycleCountLineCycleCountId)
-            await this.inventory.adjust(
-              {
-                tenantId: line.tenantId,
-                warehouseId: c.warehouseId,
-                operationKey: `count-post:${line.id}:${c.version}`,
-                stockId: line.stockId,
-                cycleCountLineId: line.id,
-              },
-              context,
-              tx,
-            );
-          await tx.cycleCount.update({
-            where: { id },
-            data: {
-              status: 'POSTED',
-              postedAt: new Date(),
-              version: { increment: 1 },
+      return this.countJournal(tx, context, 'POST', id, input, async () => {
+        assertWorkflowVersion(c.version, input.expectedVersion);
+        if (
+          c.status !== 'APPROVED' ||
+          c.approvedByPlatformUserId !== this.actor(context)
+        )
+          throw inventoryError(
+            'APPROVAL_REQUIRED',
+            'Manager approval required before posting.',
+          );
+        for (const line of c.orcaCycleCountLineCycleCountId)
+          await this.inventory.adjust(
+            {
+              tenantId: line.tenantId,
+              warehouseId: c.warehouseId,
+              operationKey: `count-post:${line.id}:${c.round}:${c.version}`,
+              stockId: line.stockId,
+              cycleCountLineId: line.id,
             },
-          });
-          return { id, version: c.version + 1, status: 'POSTED' };
-        },
-      );
+            context,
+            tx,
+          );
+        await tx.cycleCount.update({
+          where: { id },
+          data: {
+            status: 'POSTED',
+            postedAt: new Date(),
+            version: { increment: 1 },
+          },
+        });
+        return { id, version: c.version + 1, status: 'POSTED' };
+      });
     });
+  }
+  /**
+   * Platform/warehouse-owned idempotency journal for a plan that may mix sellers: the command
+   * identity never inherits the tenant of its first line.
+   */
+  private async countJournal<T>(
+    tx: Prisma.TransactionClient,
+    context: OrcaRlsContext,
+    kind: string,
+    cycleCountId: string | null,
+    input: { operationId: string },
+    work: () => Promise<T>,
+  ): Promise<T> {
+    workflowOperationId(input.operationId);
+    if (context.actorScope !== 'PLATFORM' || !context.warehouseId)
+      throw inventoryError('FORBIDDEN', 'Warehouse actor required.');
+    const warehouseId = context.warehouseId;
+    const actorId = context.platformUserId;
+    const requestHash = createHash('sha256')
+      .update(
+        canonicalWorkflow({
+          kind,
+          input,
+          actorId,
+          warehouseId,
+          // A plan has no resource reference before it exists; the create intent is the payload.
+          cycleCountId: kind === 'CREATE' ? null : cycleCountId,
+        }),
+      )
+      .digest('hex');
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'count:' + warehouseId + ':' + input.operationId},0))`;
+    const prior = await tx.cycleCountOperation.findUnique({
+      where: {
+        warehouseId_operationId: {
+          warehouseId,
+          operationId: input.operationId,
+        },
+      },
+    });
+    if (prior) {
+      if (prior.requestHash !== requestHash || prior.kind !== kind)
+        throw inventoryError(
+          'IDEMPOTENCY_CONFLICT',
+          'This operation reference has different immutable content.',
+        );
+      return prior.result as T;
+    }
+    const result = await work();
+    await tx.cycleCountOperation.create({
+      data: {
+        warehouseId,
+        operationId: input.operationId,
+        kind,
+        cycleCountId,
+        actorPlatformUserId: actorId,
+        requestHash,
+        result: JSON.parse(JSON.stringify(result)) as Prisma.InputJsonValue,
+      },
+    });
+    return result;
+  }
+  private boundedList(
+    values: readonly string[] | undefined,
+    limit: number,
+    label: string,
+  ): string[] {
+    if (!values) return [];
+    if (!Array.isArray(values) || values.length > limit)
+      throw inventoryError(
+        'INVALID_SOURCE',
+        `At most ${limit} ${label} filters are allowed.`,
+      );
+    const unique = [...new Set(values.map((v) => String(v).trim()))].filter(
+      Boolean,
+    );
+    if (unique.length !== values.length)
+      throw inventoryError('INVALID_SOURCE', 'Filter values must be unique.');
+    if (unique.some((v) => v.length === 0 || v.length > 64))
+      throw inventoryError('INVALID_SOURCE', 'Filter values must be bounded.');
+    return unique;
+  }
+  private countWindow(start?: string, end?: string) {
+    if (!start && !end) return { start: null, end: null };
+    if (!start || !end)
+      throw inventoryError(
+        'INVALID_SOURCE',
+        'A count window needs both a start and an end.',
+      );
+    const from = new Date(start);
+    const to = new Date(end);
+    if (
+      Number.isNaN(from.getTime()) ||
+      Number.isNaN(to.getTime()) ||
+      from >= to
+    )
+      throw inventoryError('INVALID_SOURCE', 'The count window is invalid.');
+    return { start: from, end: to };
+  }
+  private async assertCountAssignee(
+    tx: Prisma.TransactionClient,
+    assigneeId: string,
+    context: OrcaRlsContext,
+  ) {
+    const [row] = await tx.$queryRaw<{ allowed: boolean }[]>`
+      SELECT public.orca_putaway_staff(${assigneeId}::uuid,${context.warehouseId ?? null}::uuid) AS allowed`;
+    if (!row?.allowed)
+      throw inventoryError(
+        'INVALID_SOURCE',
+        'The assignee must be an active Staff member of this warehouse.',
+      );
+  }
+  /** The scanned bin, SKU and lot must match the snapshotted line before a quantity is recorded. */
+  private assertCountScan(
+    line: {
+      orcaStock: {
+        product: { sku: string };
+        orcaBin: { code: string } | null;
+        orcaLot: { lotCode: string } | null;
+      };
+    },
+    input: CountObservationDto,
+  ) {
+    const normalize = (value: unknown) =>
+      typeof value === 'string' ? value.trim().toLowerCase() : '';
+    if (
+      normalize(input.binScan) !==
+      normalize(line.orcaStock.orcaBin?.code ?? null)
+    )
+      throw inventoryError(
+        'SCAN_MISMATCH',
+        'The scanned bin does not match the count line.',
+      );
+    if (normalize(input.skuScan) !== normalize(line.orcaStock.product.sku))
+      throw inventoryError(
+        'SCAN_MISMATCH',
+        'The scanned SKU does not match the count line.',
+      );
+    const lotCode = line.orcaStock.orcaLot?.lotCode ?? null;
+    if (normalize(input.lotScan) !== normalize(lotCode))
+      throw inventoryError(
+        'SCAN_MISMATCH',
+        'The scanned lot does not match the count line.',
+      );
+  }
+  private countConflict(error: unknown) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    )
+      return inventoryError(
+        'COUNT_OVERLAP',
+        'An active count already covers this stock position.',
+      );
+    return error;
   }
   private async disposition(
     tx: Prisma.TransactionClient,

@@ -1084,99 +1084,108 @@ export class PrismaInventoryFacade extends InventoryFacade {
     context: OrcaRlsContext,
     tx?: Prisma.TransactionClient,
   ): Promise<readonly StockEffect[]> {
-    return this.operation('adjust', command, context, tx, async (client) => {
-      await client.$queryRaw`SELECT l.id FROM cycle_count_lines l JOIN cycle_counts c ON c.id=l.cycle_count_id AND c.warehouse_id=l.warehouse_id WHERE l.id=${command.cycleCountLineId}::uuid AND l.tenant_id=${command.tenantId}::uuid FOR SHARE OF c FOR UPDATE OF l`;
-      const line = await client.cycleCountLine.findFirst({
-        where: {
-          id: command.cycleCountLineId,
-          tenantId: command.tenantId,
-          warehouseId: command.warehouseId,
-          stockId: command.stockId,
-        },
-        include: { orcaCycleCount: true },
-      });
-      if (
-        !line ||
-        line.reviewStatus !== 'APPROVED' ||
-        !line.evidenceKey ||
-        line.observedQty === null ||
-        !line.orcaCycleCount.approvedByPlatformUserId ||
-        line.orcaCycleCount.status !== 'APPROVED'
-      )
-        throw inventoryError(
-          'COUNT_APPROVAL_REQUIRED',
-          'Reviewed physical count evidence is required.',
-        );
-      if (
-        await client.inventoryTransaction.count({
+    // UC-59: a reviewed count is posted by the Manager under its own narrow action.
+    return this.operation(
+      'adjust',
+      command,
+      context,
+      tx,
+      async (client) => {
+        await client.$queryRaw`SELECT l.id FROM cycle_count_lines l JOIN cycle_counts c ON c.id=l.cycle_count_id AND c.warehouse_id=l.warehouse_id WHERE l.id=${command.cycleCountLineId}::uuid AND l.tenant_id=${command.tenantId}::uuid FOR SHARE OF c FOR UPDATE OF l`;
+        const line = await client.cycleCountLine.findFirst({
           where: {
+            id: command.cycleCountLineId,
             tenantId: command.tenantId,
-            type: 'COUNT_ADJUST',
-            refType: 'cycle_count_line',
-            refId: line.id,
+            warehouseId: command.warehouseId,
+            stockId: command.stockId,
           },
-        })
-      )
-        throw inventoryError(
-          'ALREADY_ADJUSTED',
-          'Count has already been posted.',
-        );
-      const stock = await client.inventoryStock.findFirst({
-        where: {
-          id: command.stockId,
-          tenantId: command.tenantId,
-          warehouseId: command.warehouseId,
-        },
-      });
-      if (!stock || !stock.binId)
-        throw inventoryError(
-          'INVALID_SOURCE',
-          'Count requires a mapped position.',
-        );
-      await this.lockBins(client, command.warehouseId, [stock.binId]);
-      if (
-        await client.inventoryTransaction.count({
+          include: { orcaCycleCount: true },
+        });
+        if (
+          !line ||
+          line.reviewStatus !== 'APPROVED' ||
+          !line.evidenceKey ||
+          line.observedQty === null ||
+          !line.orcaCycleCount.approvedByPlatformUserId ||
+          line.orcaCycleCount.status !== 'APPROVED'
+        )
+          throw inventoryError(
+            'COUNT_APPROVAL_REQUIRED',
+            'Reviewed physical count evidence is required.',
+          );
+        if (
+          await client.inventoryTransaction.count({
+            where: {
+              tenantId: command.tenantId,
+              type: 'COUNT_ADJUST',
+              refType: 'cycle_count_line',
+              refId: line.id,
+            },
+          })
+        )
+          throw inventoryError(
+            'ALREADY_ADJUSTED',
+            'Count has already been posted.',
+          );
+        const stock = await client.inventoryStock.findFirst({
           where: {
+            id: command.stockId,
             tenantId: command.tenantId,
-            stockId: stock.id,
-            createdAt: { gt: line.orcaCycleCount.snapshotAt },
+            warehouseId: command.warehouseId,
           },
-        })
-      )
-        throw inventoryError(
-          'STALE_COUNT',
-          'Stock moved after the count snapshot.',
+        });
+        if (!stock || !stock.binId)
+          throw inventoryError(
+            'INVALID_SOURCE',
+            'Count requires a mapped position.',
+          );
+        await this.lockBins(client, command.warehouseId, [stock.binId]);
+        if (
+          await client.inventoryTransaction.count({
+            where: {
+              tenantId: command.tenantId,
+              stockId: stock.id,
+              createdAt: { gt: line.orcaCycleCount.snapshotAt },
+            },
+          })
+        )
+          throw inventoryError(
+            'STALE_COUNT',
+            'Stock moved after the count snapshot.',
+          );
+        const { count } = await client.inventoryStock.updateMany({
+          where: {
+            id: stock.id,
+            onHandQty: line.expectedQty,
+            reservedQty: { lte: line.observedQty },
+          },
+          data: { onHandQty: line.observedQty, version: { increment: 1 } },
+        });
+        if (count !== 1)
+          throw inventoryError(
+            'STALE_COUNT',
+            'Stock changed after the count snapshot or falls below reservations.',
+          );
+        const after = await client.inventoryStock.findUniqueOrThrow({
+          where: { id: stock.id },
+        });
+        await this.ledger(
+          client,
+          command,
+          context,
+          after,
+          'COUNT_ADJUST',
+          line.observedQty - line.expectedQty,
+          0,
+          'cycle_count_line',
+          line.id,
+          'adjust',
         );
-      const { count } = await client.inventoryStock.updateMany({
-        where: {
-          id: stock.id,
-          onHandQty: line.expectedQty,
-          reservedQty: { lte: line.observedQty },
-        },
-        data: { onHandQty: line.observedQty, version: { increment: 1 } },
-      });
-      if (count !== 1)
-        throw inventoryError(
-          'STALE_COUNT',
-          'Stock changed after the count snapshot or falls below reservations.',
-        );
-      const after = await client.inventoryStock.findUniqueOrThrow({
-        where: { id: stock.id },
-      });
-      await this.ledger(
-        client,
-        command,
-        context,
-        after,
-        'COUNT_ADJUST',
-        line.observedQty - line.expectedQty,
-        0,
-        'cycle_count_line',
-        line.id,
-        'adjust',
-      );
-      return [effect(after)];
-    });
+        return [effect(after)];
+      },
+      undefined,
+      ['inventory.update', 'count_adjustment.create'],
+    );
   }
 
   protected async operation<T extends StockEffect = StockEffect>(
@@ -1186,10 +1195,12 @@ export class PrismaInventoryFacade extends InventoryFacade {
     tx: Prisma.TransactionClient | undefined,
     work: (client: Prisma.TransactionClient) => Promise<readonly T[]>,
     decode?: (value: Prisma.JsonValue) => T[],
+    /** Method-specific authority allowlist; never a generic inventory/count action wildcard. */
+    actions: readonly OrcaRlsContext['action'][] = ['inventory.update'],
   ): Promise<readonly T[]> {
     if (
       context.actorScope === 'TENANT' ||
-      context.action !== 'inventory.update' ||
+      !actions.includes(context.action) ||
       (context.tenantId && context.tenantId !== command.tenantId) ||
       (context.actorScope === 'PLATFORM' &&
         context.warehouseId !== command.warehouseId)

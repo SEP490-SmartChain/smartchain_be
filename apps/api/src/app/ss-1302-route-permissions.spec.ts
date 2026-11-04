@@ -247,11 +247,16 @@ const AUDIT: readonly ControllerAudit[] = [
     controller: InventoryWorkflowController,
     methods: {
       counts: RECEIVERS,
+      // UC-57: only the Manager opens a plan and reads the option lists.
+      countOptions: MANAGER,
+      createCount: MANAGER,
+      assignCount: MANAGER,
       countEvidence: STAFF,
       observe: STAFF,
       reviewCount: MANAGER,
       resnapshot: MANAGER,
-      postCount: STAFF,
+      // UC-59: posting a count adjustment is a Manager authority, never Staff.
+      postCount: MANAGER,
       disposals: [...OWNER, ...RECEIVERS],
       requestDisposal: OWNER,
       reviewDisposal: MANAGER,

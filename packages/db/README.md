@@ -84,6 +84,11 @@ Migration `20261022120000_allocation_application_grants` cấp EXECUTE cho sáu 
 allocation/picking có kiểm tra context cho cả `app_user` và `orca_app` đã tồn tại.
 RLS bootstrap cấp lại đúng allowlist này cho role được tạo sau migration (như CI),
 không cấp PUBLIC EXECUTE hoặc quyền gọi các queue/relay helper chỉ dành cho worker.
+Cycle-count bootstrap cũng cấp lại đúng hai helper `orca_count_warehouse_staff` và
+`orca_count_movement_valid` cho application role được tạo sau migration; PUBLIC
+không được gọi hai helper này. Worker chỉ được EXECUTE predicate movement trong
+policy chung, không được gọi staff directory hoặc ghi count. `db:rls` kiểm tra
+thứ tự tạo role và các ranh giới quyền này.
 SS-985 không tái tạo policy tenant/admin/worker kiểu cũ trên resource đã có ORCA guards;
 resource/action/seller/warehouse policy thuộc migration. Runtime connection không dùng owner
 hoặc BYPASSRLS. Dùng `withOrcaContext/withOrcaActor`; helper legacy không đáp ứng ORCA.
@@ -91,6 +96,10 @@ SYSTEM chỉ dùng worker role và job allowlist hiện hành, không phải quy
 Chi tiết và giới hạn: [SS-985](../../docs/SS-985-TWO-SCOPE-RLS.md).
 
 ## Kiểm thử DB dùng một lần
+
+For physical backup/WAL recovery followed by real inventory HTTP read/write and replay checks,
+run `node scripts/run-pitr-drill.mjs` from the repository root. Each chain has a unique output
+directory. See [the local recovery drill](../../docs/PITR-RECOVERY-DRILL.md) for commands and limits.
 
 `packages/db/prisma/tests/run-context-postgres.sh` creates its own loopback-only
 `orca_test` database, provisions restricted roles and runs Prisma/authorization
