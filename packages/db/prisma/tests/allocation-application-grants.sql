@@ -47,14 +47,22 @@ DO $$ DECLARE principal text; helper text; BEGIN
   END IF;
   EXECUTE 'RESET ROLE';
  END LOOP;
- FOREACH helper IN ARRAY ARRAY[
-  'public.orca_count_warehouse_staff(uuid)',
-  'public.orca_count_movement_valid(uuid,uuid,uuid,uuid,text,text,integer,integer)'
- ] LOOP
-  IF has_function_privilege('orca_worker_app',helper,'EXECUTE') THEN
-   RAISE EXCEPTION 'Count application helper granted to worker: %',helper;
-  END IF;
- END LOOP;
+ IF has_function_privilege('orca_worker_app','public.orca_count_warehouse_staff(uuid)','EXECUTE') THEN
+  RAISE EXCEPTION 'Count staff directory granted to worker';
+ END IF;
+ IF NOT has_function_privilege('orca_worker_app',
+  'public.orca_count_movement_valid(uuid,uuid,uuid,uuid,text,text,integer,integer)','EXECUTE') THEN
+  RAISE EXCEPTION 'Worker cannot evaluate the shared count movement policy';
+ END IF;
+ IF has_table_privilege('orca_worker_app','public.cycle_counts','INSERT')
+  OR has_table_privilege('orca_worker_app','public.cycle_count_operations','INSERT') THEN
+  RAISE EXCEPTION 'Count write authority granted to worker';
+ END IF;
+ SET LOCAL ROLE orca_worker_app;
+ IF EXISTS(SELECT 1 FROM public.inventory_transactions) THEN
+  RAISE EXCEPTION 'Unscoped worker can read inventory movements';
+ END IF;
+ RESET ROLE;
  RAISE NOTICE 'PASS: allocation and count application grants preserve context and worker boundaries';
 END $$;
 ROLLBACK;
