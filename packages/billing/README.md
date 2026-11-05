@@ -135,11 +135,12 @@ New signing intents pin `pdfTextSnapshot: true` inside the hashed snapshot. The 
 User-requested demo exception to UC-08/BR-59: `POST /api/v1/commercial/mock-payments`
 accepts `{ contractId }` from the current Seller Owner. It requires
 `COMMERCIAL_MOCK_PAYMENTS_ENABLED=true` and is available in development, staging and
-production. `GET plans` exposes `mockPaymentsEnabled` for the UI. The switch defaults
-to true in every environment; set it to false to hide and disable the mock action.
+production only with explicit configuration. The switch defaults to false.
+The Seller contract UI no longer offers a mock-payment action; use invoice payment instructions.
+`GET plans` keeps the additive `mockPaymentsEnabled` field for compatibility.
 
 Deploy migration `20261015120000_demo_onboarding_payment` before deploying the API
-with the switch on (the default).
+with the switch explicitly on.
 It adds the narrow `demo_payment.create` Owner action and preserves existing finance
 grants. The authenticated actor remains the Owner through RLS. Only a signed, effective
 current contract with an issued initial invoice is eligible. Missing invoice preparation
@@ -167,3 +168,17 @@ Owner-scoped delivery intents and WF-11/WF-13 use the existing fanout and scoped
 public APIs. Business eligibility remains in Billing/Orders; no notification
 posts money or changes orders/stock. Contract, release order, recovery and tests:
 [SS-1035](../../docs/SS-1035-SELLER-NOTIFICATIONS.md).
+
+## Owner onboarding VietQR
+
+GET /api/v1/billing/invoices/:id/payment-instructions retains its Owner-only,
+own-seller read. For an outstanding ISSUED ONBOARDING invoice, an optional
+bankTransfer field supplies configured bank identity, exact transfer content
+and an offline-encoded NAPAS QRIBFTTA payload with CRC. Set SEPAY_BANK_CODE,
+SEPAY_BANK_BIN and SEPAY_ACCOUNT_NUMBER; SEPAY_ACCOUNT_NAME is optional. Missing
+or invalid bank settings omit QR and retain the existing manual instructions.
+QR amounts use current outstanding obligations, never the original total or
+client input. SERVICE/PLAN invoices do not acquire SePay auto-matching from
+this display change. Reading/scanning a QR does not mark an invoice PAID;
+verified SePay callbacks and the existing activation worker remain authoritative.
+No schema/migration or financial-write permission is added.
