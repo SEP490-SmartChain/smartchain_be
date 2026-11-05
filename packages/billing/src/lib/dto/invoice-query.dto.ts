@@ -80,6 +80,21 @@ export class InvoiceLineViewDto {
     | null;
 }
 
+export class InvoiceBankTransferDto {
+  @ApiProperty() bankCode!: string;
+  @ApiProperty({ description: 'NAPAS receiving bank BIN' }) bankBin!: string;
+  @ApiProperty() accountNumber!: string;
+  @ApiPropertyOptional() accountName?: string;
+  @ApiProperty({
+    description: 'Exact transfer content for SePay invoice matching',
+  })
+  content!: string;
+  @ApiProperty({
+    description: 'Locally encoded VietQR payload; no provider token or secret',
+  })
+  qrPayload!: string;
+}
+
 export class InvoicePaymentInstructionsDto {
   @ApiProperty() invoiceId!: string;
   @ApiProperty() reference!: string;
@@ -88,6 +103,8 @@ export class InvoicePaymentInstructionsDto {
   @ApiProperty({ enum: ['VERIFIED_BANK_TRANSFER'] })
   method!: 'VERIFIED_BANK_TRANSFER';
   @ApiProperty() verificationRequired!: boolean;
+  @ApiPropertyOptional({ type: InvoiceBankTransferDto })
+  bankTransfer?: InvoiceBankTransferDto;
 }
 
 export class CloseBillingPeriodDto {
