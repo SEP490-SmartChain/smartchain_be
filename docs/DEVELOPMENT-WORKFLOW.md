@@ -142,11 +142,27 @@ Nếu sửa workflow, shell hoặc Compose, chạy thêm kiểm tra tương ứn
 ## 7. Pull request
 
 1. Push nhánh và mở PR vào `main`.
-2. Tiêu đề PR dùng cùng định dạng Conventional Commits vì squash merge sẽ dùng tiêu đề này.
+2. Tiêu đề PR dùng cùng định dạng Conventional Commits.
 3. Điền đủ template, đặc biệt phần database, biến môi trường và deploy.
 4. PR phải nhỏ đủ để review; không trộn refactor diện rộng với tính năng nếu không bắt buộc.
 5. Mọi CI check phải xanh và review comment phải được xử lý trước merge.
-6. Dùng squash merge vào `main`, sau đó xoá nhánh công việc.
+6. Với nhánh công việc ngắn hạn, dùng squash merge vào `main`, sau đó xoá nhánh công việc.
+
+### Đồng bộ nhánh tích hợp `develop` đang tồn tại
+
+PR đồng bộ `main` vào `develop` và PR đưa `develop` vào `main` phải dùng **Create a merge
+commit**. Không squash hoặc rebase các PR giữa hai nhánh dài hạn này: cần giữ quan hệ
+ancestor để lần đồng bộ sau nhận diện đúng những commit đã được tích hợp.
+
+Nếu `main` có hotfix hoặc lần tích hợp trước đã bị squash, tạo nhánh đồng bộ từ
+`develop`, merge `main` vào nhánh đó, đối chiếu và giải quyết conflict, rồi mở PR về
+`develop`. Merge PR đồng bộ bằng merge commit trước khi hoàn tất PR `develop` vào
+`main`. Giữ các sửa đổi riêng trên `main` và các tính năng mới trên `develop` khi giải
+quyết conflict; không chọn một phía cho toàn bộ file khi chưa đối chiếu nội dung.
+
+Các nhánh tính năng ngắn hạn vẫn có thể squash theo quy trình thông thường. `develop`
+không tạo thêm môi trường deploy; đưa thay đổi vào `main` vẫn là thao tác phát hành
+production.
 
 ## 8. Production deployment
 
