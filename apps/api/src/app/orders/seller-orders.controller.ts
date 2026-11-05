@@ -148,7 +148,32 @@ class OrderAllocationDto {
   @ApiProperty({ type: [OrderAllocationLotDto] })
   lots!: OrderAllocationLotDto[];
 }
+class OrderAllocationCostDto {
+  @ApiProperty({
+    nullable: true,
+    description:
+      'Order-level incremental estimated freight versus the nearest feasible plan, integer VND. Already part of selected freight; never a second charge.',
+  })
+  extraShippingFeeVnd!: string | null;
+  @ApiProperty({
+    nullable: true,
+    description:
+      'Order-level reduction in expected stock write-off versus the nearest plan, integer VND.',
+  })
+  savedGoodsValueVnd!: string | null;
+  @ApiProperty({
+    enum: [false],
+    description: 'Bounded search does not establish a global optimum.',
+  })
+  globalOptimum!: false;
+}
 class OrderFulfillmentDto {
+  @ApiPropertyOptional({
+    type: OrderAllocationCostDto,
+    description:
+      'Seller Owner only; the same order-level summary may be attached to multiple children and must not be summed.',
+  })
+  allocationCost?: OrderAllocationCostDto;
   @ApiProperty({ type: OrderAllocationDto }) allocation!: OrderAllocationDto;
   @ApiPropertyOptional({ nullable: true }) warehouseName?: string | null;
   @ApiProperty({ format: 'uuid' }) id!: string;

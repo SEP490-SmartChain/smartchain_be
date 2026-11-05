@@ -89,6 +89,7 @@ import { ShipmentsController } from './shipments/shipments.controller';
 import { AdminDivisionsController } from './warehouse/admin-divisions.controller';
 import { PlatformDashboardController } from './platform/platform-dashboard.controller';
 import { ReportsController } from './platform/reports.controller';
+import { OperationsExceptionsController } from './platform/operations-exceptions.controller';
 import { PlatformTenantsController } from './platform/platform-tenants.controller';
 import { RulesController } from './rules/rules.controller';
 import { UploadsController } from './uploads/uploads.controller';
@@ -156,6 +157,16 @@ interface ControllerAudit {
 // Handler/service restrictions (UC-46/47, self-profile, upload purpose) are
 // additionally exercised by their HTTP suites; this suite never invokes handlers.
 const AUDIT: readonly ControllerAudit[] = [
+  {
+    controller: OperationsExceptionsController,
+    methods: {
+      list: ['ORCA_ADMIN', 'OPS_DISPATCHER', 'WAREHOUSE_MANAGER'],
+      detail: ['ORCA_ADMIN', 'OPS_DISPATCHER', 'WAREHOUSE_MANAGER'],
+      command: ['OPS_DISPATCHER'],
+      correctionSource: ['OPS_DISPATCHER'],
+      correct: ['OPS_DISPATCHER'],
+    },
+  },
   {
     controller: ReturnWorkflowController,
     // UC-105–110: read / request / physical operation / independent approval are distinct gates.
@@ -247,11 +258,16 @@ const AUDIT: readonly ControllerAudit[] = [
     controller: InventoryWorkflowController,
     methods: {
       counts: RECEIVERS,
+      // UC-57: only the Manager opens a plan and reads the option lists.
+      countOptions: MANAGER,
+      createCount: MANAGER,
+      assignCount: MANAGER,
       countEvidence: STAFF,
       observe: STAFF,
       reviewCount: MANAGER,
       resnapshot: MANAGER,
-      postCount: STAFF,
+      // UC-59: posting a count adjustment is a Manager authority, never Staff.
+      postCount: MANAGER,
       disposals: [...OWNER, ...RECEIVERS],
       requestDisposal: OWNER,
       reviewDisposal: MANAGER,

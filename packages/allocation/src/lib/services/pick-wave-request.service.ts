@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
-import { ApplicationError } from '@orca/shared';
+import { ApplicationError, operationsRecoveryResult } from '@orca/shared';
 import { Prisma } from '@prisma/client';
 import type { PickWaveDto } from '../dto/picking.dto';
 import { pickError } from '../domain/pick-scan';
@@ -15,6 +15,12 @@ interface WaveRequest {
 }
 @Injectable()
 export class PickWaveRequestService {
+  async recoverException(tx: Prisma.TransactionClient, exceptionId: string) {
+    const [result] = await tx.$queryRaw<
+      { data: unknown }[]
+    >`SELECT public.orca_pick_wave_exception_recover(${exceptionId}::uuid) AS data`;
+    return operationsRecoveryResult(result?.data);
+  }
   constructor(
     private readonly db: PrismaService,
     private readonly picking: PickingService,

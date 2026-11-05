@@ -19,6 +19,7 @@ import {
   ExpiryWorkerModule,
 } from '@orca/inventory';
 import { OrdersWorkerModule } from '@orca/orders';
+import { OperationsWorkerModule } from '@orca/platform';
 import { RatingModule } from '@orca/rating';
 import {
   ReconciliationModule,
@@ -47,6 +48,7 @@ import { workerEnvironmentSchema } from './environment.schema';
     BillingWorkerModule,
     IamWorkerModule,
     OrdersWorkerModule,
+    OperationsWorkerModule,
     InventoryWorkerModule,
     ReturnsWorkerModule,
     ExpiryWorkerModule,
