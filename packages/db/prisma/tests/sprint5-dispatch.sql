@@ -52,19 +52,20 @@ SELECT set_config('app.actor_scope','PLATFORM',true),set_config('app.platform_us
  set_config('app.seller_user','',true),set_config('app.current_tenant','',true),set_config('app.orca_action','shipment.update',true);
 SELECT orca_test_error($q$SELECT orca_dispatch_retry_label((SELECT id FROM operational_exceptions WHERE reason_code='DISPATCH.LABEL_RETRIES_EXHAUSTED'))$q$,'42501','S5 accountant cannot retry carrier labels');
 SELECT set_config('app.platform_user','00000300-0000-0000-0000-000000000002',true);
+SELECT set_config('app.orca_action','shipment.read',true);
 CREATE TEMP TABLE tmp_label_exception(id uuid) ON COMMIT DROP;
 GRANT SELECT,INSERT ON tmp_label_exception TO app_user;
 INSERT INTO tmp_label_exception SELECT id FROM orca_sla_exceptions(true,50,NULL) WHERE reason_code='DISPATCH.LABEL_RETRIES_EXHAUSTED';
 SELECT orca_test_assert((SELECT count(*)=1 FROM tmp_label_exception),'S5 Ops can see the scoped exhausted-label exception');
+SELECT set_config('app.orca_action','shipment.update',true);
 SELECT orca_sla_assign_exception((SELECT id FROM tmp_label_exception));
 SELECT orca_test_assert((orca_dispatch_retry_label((SELECT id FROM tmp_label_exception))->>'status')='ASSIGNED','S5 assigned Ops retry schedules label-only recovery');
-SELECT set_config('app.orca_action','shipment.read',true);
-SELECT orca_test_assert((SELECT label_retry_count=0 AND booking_state='CONFIRMED' AND tracking_number='S5-LABEL-TRACK' AND label_url IS NULL FROM shipments WHERE id='00005010-0000-4000-8000-000000000001'),'S5 Ops label recovery preserves confirmed waybill and resets only label retries');
 RESET SESSION AUTHORIZATION;
 SET SESSION AUTHORIZATION orca_worker_app;
 SELECT set_config('app.actor_scope','SYSTEM',true),set_config('app.system_job','dispatch_booking',true),
  set_config('app.job_id','00005000-0000-4000-8000-000000000001',true),set_config('app.current_tenant','00000100-0000-0000-0000-000000000001',true),
  set_config('app.platform_user','',true),set_config('app.seller_user','',true),set_config('app.orca_action','shipment.update',true);
+SELECT orca_test_assert((SELECT label_retry_count=0 AND booking_state='CONFIRMED' AND tracking_number='S5-LABEL-TRACK' AND label_url IS NULL FROM shipments WHERE id='00005010-0000-4000-8000-000000000001'),'S5 Ops label recovery preserves confirmed waybill and resets only label retries');
 UPDATE shipments SET label_url='shipment-labels/s5-test.pdf' WHERE id='00005010-0000-4000-8000-000000000001';
 SELECT orca_dispatch_resolve_label_exception('00005010-0000-4000-8000-000000000001','AUTO:LABEL_READY');
 SELECT orca_test_assert((SELECT status='RESOLVED' AND resolution_ref='AUTO:LABEL_READY' FROM operational_exceptions WHERE aggregate_id='00005010-0000-4000-8000-000000000001' AND reason_code='DISPATCH.LABEL_RETRIES_EXHAUSTED'),'S5 saved label resolves only its matching label exception');
