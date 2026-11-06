@@ -165,6 +165,9 @@ try {
         : process.env['ALLOCATION_TEST_INTAKE'] === '1'
           ? '--testPathPatterns=allocation.integration|order-ingest.controller|seller-withdrawal.controller'
           : '--testPathPatterns=allocation.integration',
+      ...(process.env['ALLOCATION_TEST_NAME']
+        ? [`--testNamePattern=${process.env['ALLOCATION_TEST_NAME']}`]
+        : []),
       '--runInBand',
       // Real PostgreSQL/Redis scenarios include fixture writes and multiple transactions.
       // This is the Jest case budget; production transaction timeouts stay unchanged.

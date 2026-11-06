@@ -19,6 +19,7 @@ import { RedisCarrierBreaker } from '../adapters/redis-carrier-breaker';
 import {
   DispatchRepository,
   type DispatchJobData,
+  type DispatchLease,
 } from '../repositories/dispatch.repository';
 import { dispatchFailure, retryDelayMs } from '../domain/dispatch-state';
 import {
@@ -343,12 +344,12 @@ export class DispatchService {
         }
         await this.repository.confirm(job, lease, result.trackingNumber);
         confirmed = true;
-        const key = `shipment-labels/${row.tenantId}/${row.id}.pdf`;
-        await this.labels.put(
-          key,
-          await this.client.label(account, result.trackingNumber),
+        await this.saveConfirmedLabel(
+          job,
+          lease,
+          account,
+          result.trackingNumber,
         );
-        await this.repository.labelSaved(job, lease, key);
         return;
       }
       let tracking = row.trackingNumber;
@@ -535,14 +536,16 @@ export class DispatchService {
         }
       }
       if (!tracking) throw dispatchFailure('INVALID_TRACKING');
-      const key = `shipment-labels/${row.tenantId}/${row.id}.pdf`;
-      await this.labels.put(key, await this.client.label(account, tracking));
-      await this.repository.labelSaved(job, lease, key);
+      await this.saveConfirmedLabel(job, lease, account, tracking);
+      return;
     } catch (error) {
-      const reason =
+      const candidateReason =
         error instanceof ApplicationError
           ? error.code
           : 'DISPATCH.DEPENDENCY_FAILURE';
+      const reason = /^[A-Z0-9_.-]{1,100}$/.test(candidateReason)
+        ? candidateReason
+        : 'DISPATCH.DEPENDENCY_FAILURE';
       if (
         !confirmed &&
         !requested &&
@@ -562,6 +565,33 @@ export class DispatchService {
         30000,
         attemptId,
       );
+    }
+  }
+
+  private async saveConfirmedLabel(
+    job: DispatchJobData,
+    lease: DispatchLease,
+    account: Awaited<ReturnType<DispatchCarrierDirectory['resolve']>>,
+    trackingNumber: string,
+  ) {
+    const row = lease.shipment;
+    const key = `shipment-labels/${row.tenantId}/${row.id}.pdf`;
+    try {
+      await this.labels.put(
+        key,
+        await this.client.label(account, trackingNumber),
+      );
+      await this.repository.labelSaved(job, lease, key);
+    } catch (error) {
+      const reason =
+        error instanceof ApplicationError
+          ? error.code
+          : 'DISPATCH.DEPENDENCY_FAILURE';
+      const delayMs = Math.min(
+        30000,
+        2000 * 2 ** Math.min(row.labelRetryCount, 4),
+      );
+      await this.repository.deferLabel(job, lease, reason, delayMs);
     }
   }
 }

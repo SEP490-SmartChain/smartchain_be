@@ -29,6 +29,7 @@ function harness(state: 'UNKNOWN' | 'CONFIRMED' | 'INTENT' = 'UNKNOWN') {
       candidateIndex: 0,
       bookingState: state,
       trackingNumber: state === 'CONFIRMED' ? 'TEST123' : null,
+      labelRetryCount: 0,
     } as unknown as Shipment,
     snapshot: {
       environment: 'SANDBOX',
@@ -40,6 +41,7 @@ function harness(state: 'UNKNOWN' | 'CONFIRMED' | 'INTENT' = 'UNKNOWN') {
     claim: jest.fn().mockResolvedValue(lease),
     context: jest.fn().mockReturnValue({}),
     defer: jest.fn(),
+    deferLabel: jest.fn(),
     confirm: jest.fn(),
     labelSaved: jest.fn(),
     absent: jest.fn(),
@@ -129,14 +131,13 @@ describe('Dispatch crash recovery orchestration', () => {
     });
     h.labels.put.mockRejectedValue(new Error('test fault'));
     await h.service.process(h.job);
-    expect(h.repository.defer).toHaveBeenCalledWith(
+    expect(h.repository.deferLabel).toHaveBeenCalledWith(
       h.job,
       h.lease,
       'DISPATCH.DEPENDENCY_FAILURE',
-      false,
-      30000,
-      undefined,
+      expect.any(Number),
     );
+    expect(h.repository.defer).not.toHaveBeenCalled();
     expect(h.client.create).not.toHaveBeenCalled();
     expect(h.repository.failure).not.toHaveBeenCalled();
   });
