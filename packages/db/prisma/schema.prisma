@@ -2348,6 +2348,7 @@ model Shipment {
   dispatchSnapshot                   Json?                   @map("dispatch_snapshot") @db.JsonB
   candidateIndex                     Int                     @default(0) @map("candidate_index")
   retryCount                         Int                     @default(0) @map("retry_count")
+  labelRetryCount                    Int                     @default(0) @map("label_retry_count")
   verifyCount                        Int                     @default(0) @map("verify_count")
   nextAttemptAt                      DateTime                @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
   leaseToken                         String?                 @map("lease_token") @db.Uuid
@@ -3304,6 +3305,7 @@ model Manifest {
   signedAt                       DateTime?          @map("signed_at") @db.Timestamptz(6)
   signedByPlatformUserId         String?            @map("signed_by_platform_user_id") @db.Uuid
   carrierAckRef                  String?            @map("carrier_ack_ref")
+  carrierSignerName              String?            @map("carrier_signer_name") @db.VarChar(150)
   evidenceKey                    String?            @map("evidence_key")
   createdAt                      DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                      DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
