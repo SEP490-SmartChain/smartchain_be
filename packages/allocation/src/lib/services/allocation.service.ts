@@ -104,10 +104,14 @@ export class AllocationService {
           },
         },
       });
+      const renewalRecovery =
+        order?.status === 'MANUAL_REVIEW' &&
+        order.holdReason === 'RESERVATION_RENEWAL_REQUIRED';
       if (
         !order ||
-        !['VALIDATED', 'BACKORDER', 'ALLOCATED'].includes(order.status) ||
-        order.holdReason
+        (!['VALIDATED', 'BACKORDER', 'ALLOCATED'].includes(order.status) &&
+          !renewalRecovery) ||
+        (order.holdReason && !renewalRecovery)
       )
         return;
       const [gate] = await tx.$queryRaw<
@@ -116,6 +120,31 @@ export class AllocationService {
       if (!gate?.allowed) return;
       if (order.status === 'ALLOCATED') {
         await this.renewExpired(tx, context, order);
+        return;
+      }
+      if (renewalRecovery) {
+        if (await this.renewExpired(tx, context, order)) {
+          const now = new Date();
+          await this.transition(
+            tx,
+            order,
+            'ALLOCATED',
+            'RESERVATION_RENEWED',
+            now,
+          );
+          await tx.operationalException.updateMany({
+            where: {
+              orderId: order.id,
+              tenantId: order.tenantId,
+              reasonCode: 'RESERVATION_RENEWAL_REQUIRED',
+              status: 'OPEN',
+            },
+            data: {
+              status: 'RESOLVED',
+              resolutionRef: `reservation-renewed:${order.id}`,
+            },
+          });
+        }
         return;
       }
       if (
@@ -581,7 +610,7 @@ export class AllocationService {
       status: OrderStatus;
       backorderSince: Date | null;
     },
-  ): Promise<void> {
+  ): Promise<boolean> {
     const parcels = await tx.fulfillmentOrder.findMany({
       where: {
         tenantId: order.tenantId,
@@ -592,6 +621,7 @@ export class AllocationService {
       select: { id: true, warehouseId: true },
     });
     await tx.$executeRawUnsafe('SAVEPOINT allocation_renewal');
+    let renewed = false;
     try {
       for (const parcel of parcels) {
         // Same lock as wave assignment: an assigned parcel is never renewed.
@@ -626,6 +656,7 @@ export class AllocationService {
         const completed = new Set(previous.map((r) => r.operationKey));
         const due = expired.filter((r) => !completed.has(`renew:${r.id}`));
         if (!due.length) continue;
+        renewed = true;
         const [warehouse] = await tx.$queryRaw<
           { allowed: boolean }[]
         >`SELECT public.orca_allocation_recovery_warehouse_eligible(${parcel.warehouseId}::uuid) AS allowed`;
@@ -657,6 +688,7 @@ export class AllocationService {
         }
       }
       await tx.$executeRawUnsafe('RELEASE SAVEPOINT allocation_renewal');
+      return renewed;
     } catch (error) {
       if (
         !(error instanceof ApplicationError) ||
@@ -668,6 +700,7 @@ export class AllocationService {
         throw error;
       await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT allocation_renewal');
       await tx.$executeRaw`SELECT public.orca_allocation_renewal_failure(${order.id}::uuid,${order.tenantId}::uuid)`;
+      return false;
     }
   }
   private async transition(
