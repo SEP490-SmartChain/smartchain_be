@@ -87,6 +87,11 @@ export interface SellerOrderDetail extends SellerOrderSummary {
       bookingState: string;
       active: boolean;
       direction: string;
+      latestEvent: {
+        standardStatus: string;
+        eventTime: Date;
+        isApplied: boolean;
+      } | null;
     }[];
   }[];
 }

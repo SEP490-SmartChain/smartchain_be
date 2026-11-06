@@ -411,6 +411,7 @@ const AUDIT: readonly ControllerAudit[] = [
     methods: {
       list: ['ORCA_ADMIN', 'OPS_DISPATCHER', 'WAREHOUSE_MANAGER'],
       assign: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
+      retryLabel: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
     },
   },
   {

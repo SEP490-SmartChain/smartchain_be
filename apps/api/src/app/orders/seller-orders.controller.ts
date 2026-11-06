@@ -134,6 +134,11 @@ class OrderShipmentDto {
   @ApiProperty() bookingState!: string;
   @ApiProperty() active!: boolean;
   @ApiProperty() direction!: string;
+  @ApiProperty({ nullable: true }) latestEvent!: {
+    standardStatus: string;
+    eventTime: string;
+    isApplied: boolean;
+  } | null;
 }
 class OrderAllocationLotDto {
   @ApiProperty({ nullable: true }) sku!: string | null;
