@@ -2749,6 +2749,40 @@ const admin = '00000300-0000-0000-0000-000000000001',
         ).reservedQty,
       ).toBe(1);
     });
+    it('serves the read-only manager backlog from real allocated fulfillment rows', async () => {
+      const f = await fixture(),
+        order = await f.order();
+      await allocation.allocate(tenantId, order.id);
+
+      const result = await picking.backlog(
+        f.context(manager, 'execution.read'),
+      );
+
+      expect(result.lines).toEqual([
+        expect.objectContaining({
+          orderCode: order.externalOrderCode,
+          parcelNo: 1,
+          sku: f.product.sku,
+          binCode: f.bin.code,
+          lotCode: f.lot.lotCode,
+          remainingQty: 2,
+          eligibility: 'READY',
+        }),
+      ]);
+      expect(result.pageTotals).toEqual({
+        lines: 1,
+        readyLines: 1,
+        blockedLines: 0,
+      });
+      const outOfScopeCodes = await app.withOrcaContext(
+        f.context(manager, 'execution.read'),
+        (tx) =>
+          tx.$queryRaw<{ parentOrderId: string; externalOrderCode: string }[]>`
+            SELECT parent_order_id AS "parentOrderId", external_order_code AS "externalOrderCode"
+            FROM public.orca_pick_order_codes(${randomUUID()}::uuid, ${[order.id]}::uuid[])`,
+      );
+      expect(outOfScopeCodes).toEqual([]);
+    });
     it('blocks wrong-lot scans, replays a correct partial pick and preserves picked stock on shortage', async () => {
       const f = await fixture(),
         order = await f.order();
