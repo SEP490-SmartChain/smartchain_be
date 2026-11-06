@@ -27,6 +27,7 @@ import {
   PickingService,
   PickWaveRequestService,
   PickWaveDto,
+  PickWavePreviewDto,
   PickScanDto,
   PickShortDto,
   PickReplacementDto,
@@ -91,9 +92,37 @@ class PickWaveListDto {
   @ApiProperty({ type: [PickWaveViewDto] }) items!: PickWaveViewDto[];
   @ApiProperty({ nullable: true, format: 'uuid' }) nextCursor!: string | null;
 }
+class PickWavePreviewViewDto {
+  @ApiProperty() parcelLimit!: number;
+  @ApiProperty() proposedParcels!: number;
+  @ApiProperty() proposedOrders!: number;
+  @ApiProperty() proposedLines!: number;
+  @ApiProperty() firstParcelTooLarge!: boolean;
+  @ApiProperty() candidateScanLimitReached!: boolean;
+}
+class PickBacklogLineDto {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty() orderCode!: string;
+  @ApiProperty({ minimum: 1 }) parcelNo!: number;
+  @ApiProperty() sku!: string;
+  @ApiProperty() productName!: string;
+  @ApiProperty() binCode!: string;
+  @ApiProperty() lotCode!: string;
+  @ApiProperty() remainingQty!: number;
+  @ApiProperty({ enum: ['READY', 'RESERVATION_REQUIRED'] })
+  eligibility!: string;
+}
+class PickBacklogDto {
+  @ApiProperty({ type: [PickBacklogLineDto] }) lines!: PickBacklogLineDto[];
+  @ApiProperty({ nullable: true, format: 'uuid' }) nextCursor!: string | null;
+  @ApiProperty({ type: 'object', additionalProperties: { type: 'number' } })
+  pageTotals!: Record<string, number>;
+}
 class PickLineViewDto {
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty() version!: number;
+  @ApiProperty() orderCode!: string;
+  @ApiProperty({ minimum: 1 }) parcelNo!: number;
   @ApiProperty() sku!: string;
   @ApiProperty() productName!: string;
   @ApiProperty() binCode!: string;
@@ -140,6 +169,46 @@ export class PickingController {
     cursor?: string,
   ) {
     return this.picking.list(
+      orcaDatabaseContext(actor, 'execution.read', { warehouseId }),
+      cursor,
+    );
+  }
+  @Post('waves/preview')
+  @HttpCode(200)
+  @RequireRoles('WAREHOUSE_MANAGER')
+  @RequireOrcaAction('execution.read')
+  @ApiOperation({
+    summary:
+      'Read-only wave capacity estimate; creation revalidates reservations and parent eligibility',
+  })
+  @ApiOkEnvelope(PickWavePreviewViewDto)
+  preview(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouseId: string,
+    @Body() input: PickWavePreviewDto,
+  ) {
+    return this.picking.previewWave(
+      input,
+      orcaDatabaseContext(actor, 'execution.read', { warehouseId }),
+    );
+  }
+  @Get('backlog')
+  @RequireRoles('WAREHOUSE_MANAGER')
+  @RequireOrcaAction('execution.read')
+  @ApiOperation({
+    summary:
+      'Read-only paginated pick backlog; no reservation or assignment side effects',
+  })
+  @ApiOkEnvelope(PickBacklogDto)
+  backlog(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouseId: string,
+    @Query('cursor', new ParseUUIDPipe({ version: '4', optional: true }))
+    cursor?: string,
+  ) {
+    return this.picking.backlog(
       orcaDatabaseContext(actor, 'execution.read', { warehouseId }),
       cursor,
     );

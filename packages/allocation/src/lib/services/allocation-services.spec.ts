@@ -65,7 +65,12 @@ const line = {
   orcaFulfillmentItem: {
     id: 'item',
     fulfillmentOrderId: 'parcel',
-    fulfillmentOrder: { status: 'PICK_ASSIGNED', parentOrderId: 'order' },
+    fulfillmentOrder: {
+      status: 'PICK_ASSIGNED',
+      parentOrderId: 'order',
+      sequenceNo: 1,
+      parentOrder: { externalOrderCode: 'ORDER-1' },
+    },
   },
 };
 const expired = {
@@ -141,6 +146,8 @@ function fixture() {
       manager: true,
       staff: true,
       warehouse: true,
+      parentOrderId: 'order',
+      externalOrderCode: 'ORDER-1',
     },
   ]);
   const execute = jest.fn().mockResolvedValue(1),
@@ -687,6 +694,242 @@ describe('picking use-case authorization, evidence and idempotency', () => {
         where: expect.objectContaining({ assignedToPlatformUserId: actor }),
       }),
     );
+  });
+  it('previews an unassigned pick backlog as a bounded read-only page', async () => {
+    const f = fixture();
+    f.fulfillmentItemLot.findMany.mockResolvedValue([
+      {
+        id: 'line-ready',
+        tenantId: 'tenant-1',
+        allocatedQty: 3,
+        pickedQty: 0,
+        orcaFulfillmentItem: {
+          fulfillmentOrder: {
+            sequenceNo: 1,
+            parentOrderId: 'order-ready',
+          },
+        },
+        orcaBin: { code: 'A-01' },
+        orcaProduct: { sku: 'SKU-1', name: 'Coffee' },
+        orcaLot: { lotCode: 'LOT-1' },
+        orcaInventoryReservationFulfillmentItemLotId: [
+          {
+            id: 'reservation-ready',
+            status: 'ACTIVE',
+            qty: 3,
+            consumedQty: 0,
+            assignedAt: null,
+            expiresAt: new Date('2099-01-01T00:00:00.000Z'),
+          },
+        ],
+      },
+      {
+        id: 'line-hold',
+        tenantId: 'tenant-1',
+        allocatedQty: 2,
+        pickedQty: 0,
+        orcaFulfillmentItem: {
+          fulfillmentOrder: {
+            sequenceNo: 2,
+            parentOrderId: 'order-hold',
+          },
+        },
+        orcaBin: { code: 'B-01' },
+        orcaProduct: { sku: 'SKU-2', name: 'Tea' },
+        orcaLot: { lotCode: 'LOT-2' },
+        orcaInventoryReservationFulfillmentItemLotId: [],
+      },
+    ]);
+    f.raw
+      .mockResolvedValueOnce([{ manager: true, staff: true, warehouse: true }])
+      .mockResolvedValueOnce([
+        { parentOrderId: 'order-ready', externalOrderCode: 'ORDER-READY' },
+        { parentOrderId: 'order-hold', externalOrderCode: 'ORDER-HOLD' },
+      ]);
+    const result = await f.picking.backlog(context('execution.read'));
+    expect(result).toMatchObject({
+      lines: [
+        {
+          id: 'line-ready',
+          orderCode: 'ORDER-READY',
+          parcelNo: 1,
+          remainingQty: 3,
+          eligibility: 'READY',
+        },
+        {
+          id: 'line-hold',
+          orderCode: 'ORDER-HOLD',
+          parcelNo: 2,
+          remainingQty: 2,
+          eligibility: 'RESERVATION_REQUIRED',
+        },
+      ],
+      nextCursor: null,
+      pageTotals: { lines: 2, readyLines: 1, blockedLines: 1 },
+    });
+    expect(f.fulfillmentItemLot.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          warehouseId,
+          pickWaveId: null,
+          orcaFulfillmentItem: {
+            fulfillmentOrder: {
+              status: 'STOCK_RESERVED',
+            },
+          },
+        }),
+        take: 101,
+      }),
+    );
+    expect(f.inventory.reserveFefo).not.toHaveBeenCalled();
+    expect(f.pickWave.create).not.toHaveBeenCalled();
+  });
+  it('hides historical pick lines whose expired reservations were renewed', async () => {
+    const f = fixture();
+    f.fulfillmentItemLot.findMany.mockResolvedValue([
+      {
+        id: 'line-superseded',
+        tenantId: 'tenant-1',
+        allocatedQty: 1,
+        pickedQty: 0,
+        orcaFulfillmentItem: {
+          fulfillmentOrder: { sequenceNo: 1, parentOrderId: 'order-1' },
+        },
+        orcaBin: { code: 'A-01' },
+        orcaProduct: { sku: 'SKU-1', name: 'Coffee' },
+        orcaLot: { lotCode: 'LOT-1' },
+        orcaInventoryReservationFulfillmentItemLotId: [
+          {
+            id: 'expired-renewed',
+            status: 'EXPIRED',
+            qty: 1,
+            consumedQty: 0,
+            assignedAt: null,
+            expiresAt: new Date('2000-01-01T00:00:00.000Z'),
+          },
+        ],
+      },
+      {
+        id: 'line-current',
+        tenantId: 'tenant-1',
+        allocatedQty: 1,
+        pickedQty: 0,
+        orcaFulfillmentItem: {
+          fulfillmentOrder: { sequenceNo: 1, parentOrderId: 'order-1' },
+        },
+        orcaBin: { code: 'A-02' },
+        orcaProduct: { sku: 'SKU-1', name: 'Coffee' },
+        orcaLot: { lotCode: 'LOT-1' },
+        orcaInventoryReservationFulfillmentItemLotId: [
+          {
+            id: 'active-current',
+            status: 'ACTIVE',
+            qty: 1,
+            consumedQty: 0,
+            assignedAt: null,
+            expiresAt: new Date('2099-01-01T00:00:00.000Z'),
+          },
+        ],
+      },
+    ]);
+    f.inventoryReservation.findMany.mockResolvedValue([
+      {
+        operationKey: 'renew:expired-renewed:stock-1',
+        fulfillmentItemLotId: 'line-current',
+      },
+    ]);
+    f.raw
+      .mockResolvedValueOnce([{ manager: true, staff: true, warehouse: true }])
+      .mockResolvedValueOnce([
+        { parentOrderId: 'order-1', externalOrderCode: 'ORDER-1' },
+      ]);
+
+    const result = await f.picking.backlog(context('execution.read'));
+
+    expect(result.lines).toEqual([
+      expect.objectContaining({ id: 'line-current', eligibility: 'READY' }),
+    ]);
+    expect(f.inventoryReservation.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          warehouseId,
+          OR: [
+            {
+              operationKey: { startsWith: 'renew:expired-renewed:' },
+            },
+          ],
+        }),
+      }),
+    );
+  });
+  it('previews wave parcel and line capacity without assigning stock', async () => {
+    const f = fixture();
+    f.fulfillmentOrder.findMany.mockResolvedValue([]);
+    const result = await f.picking.previewWave(
+      { cutoffAt: new Date().toISOString(), maxParcels: 20 },
+      context('execution.read'),
+    );
+    expect(result).toEqual({
+      parcelLimit: 20,
+      proposedParcels: 0,
+      proposedOrders: 0,
+      proposedLines: 0,
+      firstParcelTooLarge: false,
+      candidateScanLimitReached: false,
+    });
+    expect(f.fulfillmentOrder.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          warehouseId,
+          status: 'STOCK_RESERVED',
+        }),
+        take: 1000,
+      }),
+    );
+    expect(f.inventory.reserveFefo).not.toHaveBeenCalled();
+    expect(f.pickWave.create).not.toHaveBeenCalled();
+  });
+  it('previews eligible parcels in cutoff then creation/id order within the line ceiling', async () => {
+    const f = fixture();
+    f.raw
+      .mockResolvedValueOnce([
+        {
+          allowed: true,
+          eligible: true,
+          manager: true,
+          staff: true,
+          warehouse: true,
+        },
+      ])
+      .mockResolvedValueOnce([{ id: 'parcel', allowed: true }]);
+    f.fulfillmentOrder.findMany.mockResolvedValue([
+      {
+        id: 'parcel',
+        parentOrderId: 'parent',
+        items: [{ id: 'item', qty: 2 }],
+        inventoryReservations: [
+          {
+            id: 'reservation',
+            qty: 2,
+            expiresAt: new Date(Date.now() + 60000),
+            fulfillmentItemLotId: 'line',
+            orcaFulfillmentItemLot: { fulfillmentItemId: 'item' },
+          },
+        ],
+      },
+    ]);
+    const result = await f.picking.previewWave(
+      { cutoffAt: new Date(Date.now() - 1000).toISOString(), maxParcels: 10 },
+      context('execution.read'),
+    );
+    expect(result).toMatchObject({
+      parcelLimit: 10,
+      proposedParcels: 1,
+      proposedOrders: 1,
+      proposedLines: 1,
+    });
+    expect(f.fulfillmentOrder.create).not.toHaveBeenCalled();
+    expect(f.inventory.reserveFefo).not.toHaveBeenCalled();
   });
   it('returns only operational pick fields and matching open shortage evidence', async () => {
     const f = fixture();

@@ -243,6 +243,8 @@ const AUDIT: readonly ControllerAudit[] = [
     controller: PickingController,
     methods: {
       list: RECEIVERS,
+      backlog: MANAGER,
+      preview: MANAGER,
       lines: RECEIVERS,
       create: MANAGER,
       requestStatus: MANAGER,
