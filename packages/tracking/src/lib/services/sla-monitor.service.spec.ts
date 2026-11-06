@@ -30,6 +30,7 @@ function exceptionRow(overrides: Record<string, unknown> = {}) {
     assigned_to_me: false,
     is_assigned: false,
     resolution_ref: null,
+    can_retry_label: false,
     created_at: new Date('2026-10-22T01:00:00.000Z'),
     updated_at: new Date('2026-10-22T01:00:00.000Z'),
     ...overrides,
@@ -165,6 +166,45 @@ describe('SlaMonitorService', () => {
         id: exceptionId,
         status: 'ASSIGNED',
       });
+    });
+  });
+
+  describe('retryLabel', () => {
+    it('schedules only an explicitly owned label exception', async () => {
+      const updateContext = {
+        ...context,
+        action: 'shipment.update',
+      } as OrcaDatabaseContext;
+      queryRaw.mockResolvedValueOnce([
+        { result: { id: exceptionId, status: 'ASSIGNED' } },
+      ]);
+      await expect(
+        service.retryLabel(updateContext, exceptionId),
+      ).resolves.toEqual({
+        id: exceptionId,
+        status: 'ASSIGNED',
+      });
+      expect(queryRaw.mock.calls[0]?.[1]).toBe(exceptionId);
+    });
+
+    it.each([
+      [
+        'DISPATCH_LABEL_EXCEPTION_NOT_OWNED',
+        'DISPATCH.LABEL_EXCEPTION_NOT_OWNED',
+      ],
+      [
+        'DISPATCH_LABEL_RETRY_NOT_AVAILABLE',
+        'DISPATCH.LABEL_RETRY_NOT_AVAILABLE',
+      ],
+    ])('maps %s to %s', async (databaseCode, code) => {
+      const updateContext = {
+        ...context,
+        action: 'shipment.update',
+      } as OrcaDatabaseContext;
+      queryRaw.mockRejectedValueOnce(new Error(`ERROR: ${databaseCode}`));
+      await expect(
+        service.retryLabel(updateContext, exceptionId),
+      ).rejects.toMatchObject({ code });
     });
   });
 });
