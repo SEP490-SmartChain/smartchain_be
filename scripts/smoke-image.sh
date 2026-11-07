@@ -44,6 +44,9 @@ docker exec "$POSTGRES" pg_isready -U orca -d orca_smoke >/dev/null
 database_url="postgresql://orca:orca@${POSTGRES}:5432/orca_smoke?schema=public"
 
 if [ "$APP" = migrator ]; then
+  # Historical migrations grant functions to this runtime role before RLS bootstrap.
+  docker exec "$POSTGRES" psql -X -v ON_ERROR_STOP=1 -U orca -d orca_smoke \
+    -c 'CREATE ROLE app_user NOLOGIN NOSUPERUSER NOBYPASSRLS;'
   docker run --rm --network "$NETWORK" \
     -e DATABASE_URL="$database_url" \
     -e DIRECT_DATABASE_URL="$database_url" \
@@ -71,6 +74,13 @@ args=(
   -e DIRECT_DATABASE_URL="$database_url"
   -e AUTH_WEB_ORIGIN=https://app.orca.vn
   -e PASSWORD_RESET_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  # Synthetic credentials only: the smoke containers never read the VPS .env.
+  -e CREDENTIAL_ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000
+  -e S3_ENDPOINT=https://s3.example.invalid
+  -e S3_REGION=ap-southeast-1
+  -e S3_BUCKET=ci
+  -e S3_ACCESS_KEY=ci
+  -e S3_SECRET_KEY=ci
 )
 
 if [ "$APP" = api ]; then
@@ -82,12 +92,7 @@ if [ "$APP" = api ]; then
     -e MONGO_URL=mongodb://127.0.0.1:27017/orca_smoke
     -e JWT_ACCESS_SECRET=ci-smoke-access-secret-at-least-32-characters
     -e JWT_REFRESH_SECRET=ci-smoke-refresh-secret-at-least-32-characters
-    -e CREDENTIAL_ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000
-    -e S3_ENDPOINT=https://s3.example.invalid
-    -e S3_REGION=ap-southeast-1
-    -e S3_BUCKET=ci
-    -e S3_ACCESS_KEY=ci
-    -e S3_SECRET_KEY=ci
+    -e CREDENTIAL_ENCRYPTION_KEY_VERSION=ci-smoke-v1
   )
 fi
 
