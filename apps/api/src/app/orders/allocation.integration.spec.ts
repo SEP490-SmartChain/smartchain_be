@@ -2749,6 +2749,284 @@ const admin = '00000300-0000-0000-0000-000000000001',
         }),
       ).toBe(1);
     });
+    it.each(['CORRECTION', 'REDISPATCH'] as const)(
+      'SS-1208 rejects %s when any fulfillment child exists without changing parent or effects',
+      async (action) => {
+        const f = await fixture();
+        const created = await f.order(1);
+        const invalid = await owner.order.update({
+          where: { id: created.id },
+          data: { status: 'FAILED', holdReason: 'VALIDATION_FAILED' },
+        });
+        await owner.fulfillmentOrder.create({
+          data: {
+            tenantId,
+            parentOrderId: created.id,
+            warehouseId: f.warehouse.id,
+            sequenceNo: 1,
+            codAmount: '0',
+            chargeableWeightG: 10,
+            status: 'CREATED',
+          },
+        });
+        const lifecycle = new OrderLifecycleService(app, {
+          get: async () => [
+            { code: '01', type: 'PROVINCE', parentCode: null },
+            { code: '00001', type: 'WARD', parentCode: '01' },
+          ],
+        } as unknown as OrderAddressDirectory);
+        const before = await owner.order.findUniqueOrThrow({
+          where: { id: created.id },
+        });
+        await expect(
+          lifecycle.transition(
+            sellerContext('orders.update'),
+            created.id,
+            invalid.version,
+            action,
+            action === 'CORRECTION'
+              ? {
+                  expectedVersion: invalid.version,
+                  recipientName: 'Must not persist',
+                  recipientPhone: '0900000001',
+                  recipientAddress: 'Must not persist address',
+                  toProvinceCode: '01',
+                  toWardCode: '00001',
+                }
+              : undefined,
+          ),
+        ).rejects.toMatchObject({ code: 'ORDERS.EXECUTION_EXISTS' });
+        expect(
+          await owner.order.findUniqueOrThrow({ where: { id: created.id } }),
+        ).toEqual(before);
+        expect(
+          await owner.orderStatusHistory.count({
+            where: { orderId: created.id },
+          }),
+        ).toBe(0);
+        expect(
+          await owner.outboxEvent.count({ where: { aggregateId: created.id } }),
+        ).toBe(0);
+        expect(
+          await owner.fulfillmentOrder.count({
+            where: { parentOrderId: created.id },
+          }),
+        ).toBe(1);
+        expect(
+          await owner.inventoryReservation.count({
+            where: { fulfillmentOrder: { parentOrderId: created.id } },
+          }),
+        ).toBe(0);
+      },
+    );
+    it.each(['CORRECTION', 'REDISPATCH'] as const)(
+      'SS-1208 serializes %s against cancellation using the same parent version',
+      async (action) => {
+        const f = await fixture();
+        const created = await f.order(1);
+        const invalid = await owner.order.update({
+          where: { id: created.id },
+          data: { status: 'FAILED', holdReason: 'VALIDATION_FAILED' },
+        });
+        const lifecycle = new OrderLifecycleService(app, {
+          get: async () => [
+            { code: '01', type: 'PROVINCE', parentCode: null },
+            { code: '00001', type: 'WARD', parentCode: '01' },
+          ],
+        } as unknown as OrderAddressDirectory);
+        const cancellation = new OrderCancellationService(
+          app,
+          appModule.get(InventoryFacade),
+          {} as DispatchCarrierDirectory,
+          {} as CarrierBookingClient,
+        );
+        const results = await Promise.allSettled([
+          lifecycle.transition(
+            sellerContext('orders.update'),
+            created.id,
+            invalid.version,
+            action,
+            action === 'CORRECTION'
+              ? {
+                  expectedVersion: invalid.version,
+                  recipientName: 'Concurrent correction',
+                  recipientPhone: '0900000001',
+                  recipientAddress: 'Concurrent correction address',
+                  toProvinceCode: '01',
+                  toWardCode: '00001',
+                }
+              : undefined,
+          ),
+          cancellation.request(
+            sellerContext('order_cancel.create'),
+            created.id,
+            {
+              operationId: randomUUID(),
+              expectedVersion: invalid.version,
+              reason: 'Synthetic SS-1208 cancellation race',
+            },
+          ),
+        ]);
+        expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+        const rejected = results.filter((r) => r.status === 'rejected');
+        expect(rejected).toHaveLength(1);
+        expect(rejected[0]).toMatchObject({
+          reason: { code: 'ORDERS.STALE_VERSION' },
+        });
+        const final = await owner.order.findUniqueOrThrow({
+          where: { id: created.id },
+        });
+        expect(final.version).toBe(invalid.version + 1);
+        const lifecycleWon = results[0]?.status === 'fulfilled';
+        expect(final.holdReason).toBe(
+          lifecycleWon
+            ? action === 'CORRECTION'
+              ? 'VALIDATION_FAILED'
+              : null
+            : 'CANCEL_PENDING',
+        );
+        expect(final.status).toBe(
+          lifecycleWon && action === 'REDISPATCH' ? 'RECEIVED' : 'FAILED',
+        );
+        expect(final.recipientName).toBe(
+          lifecycleWon && action === 'CORRECTION'
+            ? 'Concurrent correction'
+            : invalid.recipientName,
+        );
+        expect(
+          await owner.orderStatusHistory.count({
+            where: { orderId: created.id },
+          }),
+        ).toBe(lifecycleWon ? 1 : 0);
+        expect(
+          await owner.outboxEvent.count({
+            where: { aggregateId: created.id, type: 'order.received' },
+          }),
+        ).toBe(lifecycleWon && action === 'REDISPATCH' ? 1 : 0);
+        expect(
+          await owner.outboxEvent.count({
+            where: {
+              aggregateId: created.id,
+              type: 'order.cancellation_requested',
+            },
+          }),
+        ).toBe(lifecycleWon ? 0 : 1);
+        expect(
+          await owner.fulfillmentOrder.count({
+            where: { parentOrderId: created.id },
+          }),
+        ).toBe(0);
+        expect(
+          await owner.inventoryStock.findUniqueOrThrow({
+            where: { id: f.stock.id },
+          }),
+        ).toMatchObject({ onHandQty: 4, reservedQty: 0 });
+      },
+    );
+    it.each(['CORRECTION', 'REDISPATCH'] as const)(
+      'SS-1208 rejects stale %s while real normalization and allocation create fulfillment',
+      async (action) => {
+        const f = await fixture();
+        const created = await f.order(1);
+        const invalid = await owner.order.update({
+          where: { id: created.id },
+          data: {
+            status: 'FAILED',
+            holdReason: 'VALIDATION_FAILED',
+            codAmount: '0',
+          },
+        });
+        const directory = {
+          get: async () => [
+            { code: '01', type: 'PROVINCE', parentCode: null },
+            { code: '00001', type: 'WARD', parentCode: '01' },
+          ],
+        } as unknown as OrderAddressDirectory;
+        const lifecycle = new OrderLifecycleService(app, directory);
+        const normalizer = new OrderNormalizerService(worker, directory);
+        await lifecycle.transition(
+          sellerContext('orders.update'),
+          created.id,
+          invalid.version,
+          'REDISPATCH',
+        );
+        const received = await owner.outboxEvent.findFirstOrThrow({
+          where: { aggregateId: created.id, type: 'order.received' },
+        });
+        const results = await Promise.allSettled([
+          (async () => {
+            await normalizer.normalize({
+              tenantId,
+              orderId: created.id,
+              eventId: received.id,
+            });
+            await Promise.all([
+              allocation.allocate(tenantId, created.id),
+              allocation.allocate(tenantId, created.id),
+            ]);
+          })(),
+          lifecycle.transition(
+            sellerContext('orders.update'),
+            created.id,
+            invalid.version,
+            action,
+            action === 'CORRECTION'
+              ? {
+                  expectedVersion: invalid.version,
+                  recipientName: 'Stale must not persist',
+                  recipientPhone: '0900000001',
+                  recipientAddress: 'Stale must not persist address',
+                  toProvinceCode: '01',
+                  toWardCode: '00001',
+                }
+              : undefined,
+          ),
+        ]);
+        expect(results[0]).toMatchObject({ status: 'fulfilled' });
+        expect(results[1]).toMatchObject({
+          status: 'rejected',
+          reason: { code: 'ORDERS.STALE_VERSION' },
+        });
+        expect(
+          await owner.order.findUniqueOrThrow({ where: { id: created.id } }),
+        ).toMatchObject({
+          status: 'ALLOCATED',
+          holdReason: null,
+          recipientName: invalid.recipientName,
+          recipientAddress: invalid.recipientAddress,
+        });
+        expect(
+          await owner.fulfillmentOrder.count({
+            where: { parentOrderId: created.id },
+          }),
+        ).toBe(1);
+        expect(
+          await owner.inventoryReservation.count({
+            where: { fulfillmentOrder: { parentOrderId: created.id } },
+          }),
+        ).toBe(1);
+        expect(
+          await owner.inventoryStock.findUniqueOrThrow({
+            where: { id: f.stock.id },
+          }),
+        ).toMatchObject({ onHandQty: 4, reservedQty: 1 });
+        for (const type of [
+          'order.received',
+          'order.validated',
+          'order.allocated',
+        ])
+          expect(
+            await owner.outboxEvent.count({
+              where: { aggregateId: created.id, type },
+            }),
+          ).toBe(1);
+        expect(
+          await owner.orderStatusHistory.count({
+            where: { orderId: created.id, reason: 'CORRECTION' },
+          }),
+        ).toBe(0);
+      },
+    );
     it('Sprint6 corrects only validation failures and redispatches the same parent once', async () => {
       const f = await fixture(),
         order = await f.order(1);
