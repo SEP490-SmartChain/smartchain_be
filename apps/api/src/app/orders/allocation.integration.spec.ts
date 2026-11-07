@@ -25,6 +25,7 @@ import {
   type OrcaRlsContext,
   type OrcaDatabaseContext,
 } from '@orca/db';
+import { CarrierWebhookService, TrackingIngestService } from '@orca/tracking';
 import { RulesModule } from '@orca/rules';
 import { RatingModule } from '@orca/rating';
 import { BillingFacade } from '@orca/billing';
@@ -547,12 +548,19 @@ const admin = '00000300-0000-0000-0000-000000000001',
       });
       return { ...f, order, parcel, sourceFixture: f };
     }
-    async function bookedFixture(shared?: {
-      inventory: Awaited<ReturnType<typeof fixture>>;
-      carrier: Carrier;
-      service: CarrierService;
-      account: CarrierAccount;
-    }) {
+    async function bookedFixture(
+      shared?: {
+        inventory: Awaited<ReturnType<typeof fixture>>;
+        carrier: Carrier;
+        service: CarrierService;
+        account: CarrierAccount;
+      },
+      uncertain?: {
+        trackingNumber: string | null;
+        contractId: string;
+        freightTariffId: string;
+      },
+    ) {
       const f = await pickedFixture(shared?.inventory);
       const packing = appModule.get(PackingService);
       const detail = await packing.detail(
@@ -618,19 +626,27 @@ const admin = '00000300-0000-0000-0000-000000000001',
           carrierId: carrier.id,
           serviceId: service.id,
           carrierAccountId: account.id,
-          trackingNumber: `GHN-${randomUUID().replaceAll('-', '').slice(0, 20)}`,
+          trackingNumber: uncertain
+            ? uncertain.trackingNumber
+            : `GHN-${randomUUID().replaceAll('-', '').slice(0, 20)}`,
           chargeableWeightG: 100,
           shippingFee: '10000',
-          status: 'CREATED',
-          bookingState: 'CONFIRMED',
+          status: uncertain ? 'LABEL_VERIFYING' : 'CREATED',
+          bookingState: uncertain ? 'UNKNOWN' : 'CONFIRMED',
           bookingRef: randomUUID(),
           codAmountVnd: '200000',
+          ...(uncertain
+            ? {
+                sellerFreightSnapshotVnd: '10000',
+                purchaseExpectedFeeVnd: '10000',
+              }
+            : {}),
           ratingSnapshot: { synthetic: true },
           dispatchSnapshot: {
             version: 1,
             packingVersion: 1,
-            contractId: randomUUID(),
-            freightTariffId: randomUUID(),
+            contractId: uncertain?.contractId ?? randomUUID(),
+            freightTariffId: uncertain?.freightTariffId ?? randomUUID(),
             freightLineId: randomUUID(),
             sellerFeeVnd: '10000',
             codVnd: '200000',
@@ -656,7 +672,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
       });
       await owner.fulfillmentOrder.update({
         where: { id: f.parcel.id },
-        data: { status: 'LABEL_CREATED' },
+        data: { status: uncertain ? 'LABEL_VERIFYING' : 'LABEL_CREATED' },
       });
       return { ...f, shipment, account, packing, carrier, service };
     }
@@ -2749,6 +2765,509 @@ const admin = '00000300-0000-0000-0000-000000000001',
         }),
       ).toBe(1);
     });
+    async function trackingFixture(hasTracking?: boolean) {
+      const inventory = await fixture();
+      const carrier = await owner.carrier.upsert({
+        where: { code: 'GHN' },
+        create: { code: 'GHN', name: 'Synthetic GHN tracking' },
+        update: {},
+      });
+      const service = await owner.carrierService.create({
+        data: {
+          carrierId: carrier.id,
+          code: randomUUID(),
+          name: 'Synthetic tracking service',
+          transportMode: 'ROAD',
+          volumetricDivisor: 6000,
+        },
+      });
+      const account = await owner.carrierAccount.create({
+        data: {
+          warehouseId: inventory.warehouse.id,
+          carrierId: carrier.id,
+          environment: 'SANDBOX',
+          authType: 'API_TOKEN',
+          encryptedCredentials: { synthetic: true },
+          maskedPreview: 'synthetic',
+          pickupMapping: {},
+          status: 'CONNECTED',
+          keyVersion: 'synthetic',
+        },
+      });
+      const callbackTrackingNumber = `GHN-${randomUUID().replaceAll('-', '').slice(0, 20)}`;
+      let uncertain: Parameters<typeof bookedFixture>[1];
+      if (hasTracking !== undefined) {
+        const tenant = await owner.tenant.findUniqueOrThrow({
+          where: { id: tenantId },
+        });
+        const contract = await owner.sellerContract.findUniqueOrThrow({
+          where: { id: tenant.currentContractId ?? '' },
+        });
+        if (!contract.freightTariffVersionId)
+          throw new Error('Missing fixture freight tariff');
+        uncertain = {
+          trackingNumber: hasTracking ? callbackTrackingNumber : null,
+          contractId: contract.id,
+          freightTariffId: contract.freightTariffVersionId,
+        };
+      }
+      for (const code of [
+        'LABEL_CREATED',
+        'LABEL_VERIFYING',
+        'IN_TRANSIT',
+        'PICKED_UP',
+        'DELIVERED',
+      ])
+        await owner.standardShipmentStatus.upsert({
+          where: { code },
+          create: { code, name: code, isTerminal: code === 'DELIVERED' },
+          update: {},
+        });
+      const f = await bookedFixture(
+        { inventory, carrier, service, account },
+        uncertain,
+      );
+      if (!uncertain)
+        await owner.shipment.update({
+          where: { id: f.shipment.id },
+          data: { status: 'LABEL_CREATED', lastEventAt: null },
+        });
+      const trackingNumber = uncertain
+        ? callbackTrackingNumber
+        : f.shipment.trackingNumber;
+      if (!trackingNumber) throw new Error('Missing synthetic tracking number');
+      const admission = new CarrierWebhookService(
+        app,
+        new ConfigService({
+          CARRIER_WEBHOOK_TOKEN_GHN: 'synthetic-ss1208-token',
+        }),
+      );
+      const receive = (status: string, time: string) =>
+        admission.receive({
+          carrierCode: 'GHN',
+          token: 'synthetic-ss1208-token',
+          contentType: 'application/json',
+          rawBody: Buffer.from(
+            JSON.stringify({
+              Type: 'switch_status',
+              Status: status,
+              OrderCode: trackingNumber,
+              ClientOrderCode: f.shipment.bookingRef,
+              Time: time,
+            }),
+          ),
+        });
+      return {
+        ...f,
+        callbackTrackingNumber: trackingNumber,
+        receive,
+        ingest: new TrackingIngestService(worker),
+      };
+    }
+    it('SS-1208 tracking admits concurrent duplicates once and records late events without regressing delivered state', async () => {
+      const f = await trackingFixture();
+      const stockBefore = await owner.inventoryStock.findUniqueOrThrow({
+        where: { id: f.stock.id },
+      });
+      const ledgerWhere = { tenantId, warehouseId: f.warehouse.id };
+      const ledgerBefore = await owner.inventoryTransaction.findMany({
+        where: ledgerWhere,
+        orderBy: { id: 'asc' },
+      });
+      const receiptWhere = { trackingNumber: f.callbackTrackingNumber };
+      await Promise.all([
+        f.receive('transporting', '2026-11-07T02:00:00Z'),
+        f.receive('transporting', '2026-11-07T02:00:00Z'),
+      ]);
+      expect(
+        await owner.carrierWebhookReceipt.count({ where: receiptWhere }),
+      ).toBe(1);
+      const outcomes = await Promise.all([
+        f.ingest.processOne(),
+        f.ingest.processOne(),
+      ]);
+      expect(outcomes.filter((r) => r === 'APPLIED')).toHaveLength(1);
+      expect(outcomes.filter((r) => r === 'IDLE')).toHaveLength(1);
+      await f.receive('transporting', '2026-11-07T02:00:00Z');
+      expect(await f.ingest.processOne()).toBe('IDLE');
+      expect(
+        await owner.carrierWebhookReceipt.count({ where: receiptWhere }),
+      ).toBe(1);
+      await f.receive('picked', '2026-11-07T01:00:00Z');
+      expect(await f.ingest.processOne()).toBe('RECORDED');
+      expect(
+        await owner.trackingEvent.findFirstOrThrow({
+          where: { shipmentId: f.shipment.id, eventCode: 'picked' },
+        }),
+      ).toMatchObject({ isApplied: false, ignoreReason: 'STALE_EVENT' });
+      await f.receive('delivered', '2026-11-07T03:00:00Z');
+      expect(await f.ingest.processOne()).toBe('APPLIED');
+      await f.receive('transporting', '2026-11-07T04:00:00Z');
+      expect(await f.ingest.processOne()).toBe('RECORDED');
+      expect(
+        await owner.trackingEvent.findFirstOrThrow({
+          where: {
+            shipmentId: f.shipment.id,
+            eventTime: new Date('2026-11-07T04:00:00Z'),
+          },
+        }),
+      ).toMatchObject({ isApplied: false, ignoreReason: 'INVALID_TRANSITION' });
+      expect(
+        await owner.shipment.findUniqueOrThrow({
+          where: { id: f.shipment.id },
+        }),
+      ).toMatchObject({
+        status: 'DELIVERED',
+        lastEventAt: new Date('2026-11-07T03:00:00Z'),
+      });
+      expect(
+        await owner.order.findUniqueOrThrow({ where: { id: f.order.id } }),
+      ).toMatchObject({ status: 'DELIVERED' });
+      expect(
+        await owner.trackingEvent.count({
+          where: { shipmentId: f.shipment.id },
+        }),
+      ).toBe(4);
+      expect(
+        await owner.trackingEvent.count({
+          where: { shipmentId: f.shipment.id, isApplied: true },
+        }),
+      ).toBe(2);
+      expect(
+        await owner.outboxEvent.count({
+          where: {
+            aggregateId: f.shipment.id,
+            type: 'shipment.status_changed',
+          },
+        }),
+      ).toBe(2);
+      expect(
+        await owner.carrierWebhookReceipt.count({
+          where: { ...receiptWhere, status: 'PROCESSED' },
+        }),
+      ).toBe(4);
+      expect(
+        await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: f.stock.id },
+        }),
+      ).toEqual(stockBefore);
+      expect(
+        await owner.inventoryTransaction.findMany({
+          where: ledgerWhere,
+          orderBy: { id: 'asc' },
+        }),
+      ).toEqual(ledgerBefore);
+    });
+    it('SS-1208 tracking rolls back apply and outbound effects together before retrying the durable receipt once', async () => {
+      const f = await trackingFixture();
+      await f.receive('transporting', '2026-11-07T02:00:00Z');
+      const before = await owner.shipment.findUniqueOrThrow({
+        where: { id: f.shipment.id },
+      });
+      const parentBefore = await owner.order.findUniqueOrThrow({
+        where: { id: f.order.id },
+      });
+      await owner.$executeRawUnsafe(
+        "CREATE FUNCTION ss1208_fail_tracking_event() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.type='shipment.status_changed' THEN RAISE EXCEPTION 'SS1208 injected tracking rollback'; END IF; RETURN NEW; END $$",
+      );
+      await owner.$executeRawUnsafe(
+        'CREATE TRIGGER ss1208_fail_tracking_event BEFORE INSERT ON outbox_events FOR EACH ROW EXECUTE FUNCTION ss1208_fail_tracking_event()',
+      );
+      try {
+        expect(await f.ingest.processOne()).toBe('FAILED');
+      } finally {
+        await owner.$executeRawUnsafe(
+          'DROP TRIGGER ss1208_fail_tracking_event ON outbox_events',
+        );
+        await owner.$executeRawUnsafe(
+          'DROP FUNCTION ss1208_fail_tracking_event()',
+        );
+      }
+      expect(
+        await owner.shipment.findUniqueOrThrow({
+          where: { id: f.shipment.id },
+        }),
+      ).toEqual(before);
+      expect(
+        await owner.order.findUniqueOrThrow({ where: { id: f.order.id } }),
+      ).toEqual(parentBefore);
+      expect(
+        await owner.trackingEvent.count({
+          where: { shipmentId: f.shipment.id },
+        }),
+      ).toBe(0);
+      expect(
+        await owner.outboxEvent.count({
+          where: {
+            aggregateId: f.shipment.id,
+            type: 'shipment.status_changed',
+          },
+        }),
+      ).toBe(0);
+      const receipt = await owner.carrierWebhookReceipt.findFirstOrThrow({
+        where: { trackingNumber: f.callbackTrackingNumber },
+      });
+      expect(receipt).toMatchObject({
+        status: 'RECEIVED',
+        attempts: 1,
+        lastError: 'TRACKING.INGEST_FAILED',
+      });
+      // Advance only this disposable receipt's retry schedule; no clock sleeps or production DB.
+      await owner.carrierWebhookReceipt.update({
+        where: { id: receipt.id },
+        data: { availableAt: await databaseNow() },
+      });
+      expect(await f.ingest.processOne()).toBe('APPLIED');
+      await f.receive('transporting', '2026-11-07T02:00:00Z');
+      expect(await f.ingest.processOne()).toBe('IDLE');
+      expect(
+        await owner.trackingEvent.count({
+          where: { shipmentId: f.shipment.id, isApplied: true },
+        }),
+      ).toBe(1);
+      expect(
+        await owner.outboxEvent.count({
+          where: {
+            aggregateId: f.shipment.id,
+            type: 'shipment.status_changed',
+          },
+        }),
+      ).toBe(1);
+      expect(
+        await owner.carrierWebhookReceipt.count({
+          where: { trackingNumber: f.callbackTrackingNumber },
+        }),
+      ).toBe(1);
+    });
+    it.each([false, true])(
+      'SS-1208 tracking defers callbacks during LABEL_VERIFYING and recovers by reference without create (tracking known=%s)',
+      async (hasTracking) => {
+        const f = await trackingFixture(hasTracking);
+        const trackingNumber = f.callbackTrackingNumber;
+        if (
+          !trackingNumber ||
+          !f.shipment.packingRecordId ||
+          !f.shipment.bookingRef
+        )
+          throw new Error('Missing synthetic booking identity');
+        const config = new ConfigService({
+          CARRIER_ENVIRONMENT: 'SANDBOX',
+          CREDENTIAL_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
+          CREDENTIAL_ENCRYPTION_KEY_VERSION: 'test',
+          REDIS_URL: process.env['ALLOCATION_TEST_REDIS_URL'],
+        });
+        const crypto = new CredentialCrypto(config);
+        await owner.carrierAccount.update({
+          where: { id: f.account.id },
+          data: {
+            encryptedCredentials: {
+              ...crypto.encrypt({ apiToken: 'synthetic-only', shopId: '1' }),
+            },
+            keyVersion: 'test',
+            pickupMapping: { shop_id: '1' },
+          },
+        });
+        const stockBefore = await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: f.stock.id },
+        });
+        const ledgerWhere = { tenantId, warehouseId: f.warehouse.id };
+        const ledgerBefore = await owner.inventoryTransaction.findMany({
+          where: ledgerWhere,
+          orderBy: { id: 'asc' },
+        });
+        await f.receive('transporting', '2026-11-07T02:00:00Z');
+        expect(await f.ingest.processOne()).toBe('DEFERRED');
+        const receipt = await owner.carrierWebhookReceipt.findFirstOrThrow({
+          where: { trackingNumber },
+        });
+        expect(receipt).toMatchObject({
+          status: 'RECEIVED',
+          attempts: 1,
+          lastError: hasTracking
+            ? 'TRACKING.SHIPMENT_NOT_TRACKABLE'
+            : 'TRACKING.SHIPMENT_NOT_FOUND',
+        });
+        expect(
+          await owner.trackingEvent.count({
+            where: { shipmentId: f.shipment.id },
+          }),
+        ).toBe(0);
+        const repository = new DispatchRepository(worker);
+        // Observe the real DB confirmation; no mocked implementation or swallowed failure.
+        const confirm = jest.spyOn(repository, 'confirm');
+        const catalogue = new RatingCatalogueService(worker);
+        const cache = new RatingCache(config);
+        const breaker = new RedisCarrierBreaker(config);
+        const create = jest.fn(async () => {
+          throw new Error('Unexpected create during recovery');
+        });
+        const resolveBooking = jest
+          .fn()
+          .mockResolvedValueOnce({
+            kind: 'UNRESOLVED',
+            reason: 'SYNTHETIC_LOOKUP_UNAVAILABLE',
+          })
+          .mockResolvedValue({ kind: 'FOUND', trackingNumber });
+        const label = jest.fn(async () =>
+          Buffer.from('%PDF-1.4 synthetic recovery label'),
+        );
+        const savedLabels = new Map<string, Uint8Array>();
+        const packedEvent = await owner.outboxEvent.findFirstOrThrow({
+          where: {
+            tenantId,
+            aggregateId: f.shipment.packingRecordId,
+            type: 'package.packed',
+          },
+        });
+        const job = {
+          tenantId,
+          packageId: f.shipment.packingRecordId,
+          eventId: packedEvent.id,
+        };
+        const dispatch = new DispatchService(
+          repository,
+          config,
+          new RatingService(
+            new TariffRepository(worker, catalogue),
+            catalogue,
+            config,
+            cache,
+          ),
+          new DispatchCarrierDirectory(
+            worker,
+            crypto,
+            new CarrierEndpointResolver(worker),
+            config,
+          ),
+          new DispatchRuleReader(worker),
+          new RuleEngine(),
+          breaker,
+          {
+            create,
+            resolve: resolveBooking,
+            label,
+            lookup: async () => {
+              throw new Error('Unexpected legacy lookup');
+            },
+            cancel: async () => {
+              throw new Error('Unexpected cancellation');
+            },
+            track: async () => {
+              throw new Error('Unexpected reverse tracking');
+            },
+          },
+          {
+            put: async (key, value) => {
+              savedLabels.set(key, value);
+            },
+            get: async (key) => savedLabels.get(key) ?? new Uint8Array(),
+          },
+        );
+        try {
+          await dispatch.process(job);
+          expect(
+            await owner.shipment.findUniqueOrThrow({
+              where: { id: f.shipment.id },
+            }),
+          ).toMatchObject({
+            bookingState: 'UNKNOWN',
+            status: 'LABEL_VERIFYING',
+            active: true,
+          });
+          expect(create).not.toHaveBeenCalled();
+          expect(label).not.toHaveBeenCalled();
+          expect(
+            await owner.shipment.count({
+              where: { packingRecordId: job.packageId },
+            }),
+          ).toBe(1);
+          await owner.shipment.update({
+            where: { id: f.shipment.id },
+            data: { nextAttemptAt: await databaseNow() },
+          });
+          await dispatch.process(job);
+          expect(confirm).toHaveBeenCalledTimes(1);
+          await expect(confirm.mock.results[0]?.value).resolves.toBeUndefined();
+          const confirmed = await owner.shipment.findUniqueOrThrow({
+            where: { id: f.shipment.id },
+          });
+          expect(confirmed).toMatchObject({
+            bookingState: 'CONFIRMED',
+            status: 'LABEL_CREATED',
+            trackingNumber,
+            active: true,
+            failureCode: null,
+          });
+          expect(savedLabels.has(confirmed.labelUrl ?? '')).toBe(true);
+          expect(resolveBooking).toHaveBeenCalledTimes(2);
+          for (const call of resolveBooking.mock.calls)
+            expect(call[1]).toBe(f.shipment.bookingRef);
+          expect(create).not.toHaveBeenCalled();
+          expect(label).toHaveBeenCalledTimes(1);
+          await owner.carrierWebhookReceipt.update({
+            where: { id: receipt.id },
+            data: { availableAt: await databaseNow() },
+          });
+          expect(await f.ingest.processOne()).toBe('APPLIED');
+          await f.receive('transporting', '2026-11-07T02:00:00Z');
+          expect(await f.ingest.processOne()).toBe('IDLE');
+          await dispatch.process(job);
+          expect(create).not.toHaveBeenCalled();
+          expect(resolveBooking).toHaveBeenCalledTimes(2);
+          expect(
+            await owner.shipment.findUniqueOrThrow({
+              where: { id: f.shipment.id },
+            }),
+          ).toMatchObject({
+            status: 'IN_TRANSIT',
+            trackingNumber,
+            bookingState: 'CONFIRMED',
+          });
+          expect(
+            await owner.shipment.count({
+              where: { packingRecordId: job.packageId },
+            }),
+          ).toBe(1);
+          expect(
+            await owner.trackingEvent.count({
+              where: { shipmentId: f.shipment.id, isApplied: true },
+            }),
+          ).toBe(1);
+          expect(
+            await owner.outboxEvent.count({
+              where: {
+                aggregateId: f.shipment.id,
+                type: 'shipment.status_changed',
+              },
+            }),
+          ).toBe(1);
+          expect(
+            await owner.billableEvent.count({
+              where: {
+                tenantId,
+                refType: 'PACKING_RECORD',
+                refId: job.packageId,
+                feeType: 'FREIGHT',
+              },
+            }),
+          ).toBe(1);
+          expect(
+            await owner.inventoryStock.findUniqueOrThrow({
+              where: { id: f.stock.id },
+            }),
+          ).toEqual(stockBefore);
+          expect(
+            await owner.inventoryTransaction.findMany({
+              where: ledgerWhere,
+              orderBy: { id: 'asc' },
+            }),
+          ).toEqual(ledgerBefore);
+        } finally {
+          await breaker.onModuleDestroy();
+          cache.onModuleDestroy();
+        }
+      },
+    );
     it.each(['CORRECTION', 'REDISPATCH'] as const)(
       'SS-1208 rejects %s when any fulfillment child exists without changing parent or effects',
       async (action) => {
