@@ -184,3 +184,5 @@ See `docs/AUTH-SCOPE.md` for the full acceptance scenarios.
   - Ghi bản ghi audit trail bất biến vào MongoDB collection `audit_logs` với action chuẩn hóa (`TENANT_SUSPENDED`, `TENANT_UNSUSPENDED`) và ghi đúng `oldStatus`. Tự động retry tối đa 3 lần.
 - **`TenantNotificationPort` / `SmtpTenantNotificationAdapter`**:
   - Gửi email thông báo trạng thái tới Tenant Admin, tự động escape HTML đầu vào và mask email trong log vận hành.
+
+Staff invitation jobs use stable colon-free IDs (invitation-<user UUID>) accepted by BullMQ. Replaying the outbox retains the same queue ID; payloads contain IDs only. No migration or permission change is required.

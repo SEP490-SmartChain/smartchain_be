@@ -111,7 +111,15 @@ export class DispatchRepository {
         where: {
           id: tenant.currentContractId,
           tenantId: job.tenantId,
-          status: { in: ['CONFIRMED', 'TERMINATING'] },
+          // BR-59: standard acceptance does not require individual Admin confirmation.
+          AND: [
+            {
+              OR: [
+                { contractKind: 'STANDARD', status: 'ACCEPTED' },
+                { status: { in: ['CONFIRMED', 'TERMINATING'] } },
+              ],
+            },
+          ],
           effectiveFrom: { lte: new Date() },
           OR: [
             { effectiveTo: null },
@@ -328,6 +336,7 @@ export class DispatchRepository {
           !row ||
           row.nextAttemptAt > new Date() ||
           (row.bookingState === 'CONFIRMED' && row.labelUrl) ||
+          (row.bookingState === 'CONFIRMED' && row.labelRetryCount >= 5) ||
           (row.leaseUntil && row.leaseUntil > new Date())
         )
           return null;
@@ -988,6 +997,7 @@ export class DispatchRepository {
           where: { id: row.id },
           data: {
             labelUrl: key,
+            labelRetryCount: 0,
             leaseToken: null,
             leaseUntil: null,
             version: { increment: 1 },
@@ -1006,6 +1016,36 @@ export class DispatchRepository {
             },
             data: { status: 'PUBLISHED', publishedAt: new Date() },
           });
+        await tx.$executeRaw`SELECT public.orca_dispatch_resolve_label_exception(${row.id}::uuid, 'AUTO:LABEL_READY')`;
+      },
+    );
+  }
+  async deferLabel(
+    job: DispatchJobData,
+    lease: DispatchLease,
+    reason: string,
+    delayMs: number,
+  ) {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        const row = await this.owned(tx, lease);
+        if (row.bookingState !== 'CONFIRMED' || row.labelUrl)
+          throw dispatchFailure('LABEL_RETRY_REQUIRES_CONFIRMED_BOOKING');
+        const nextCount = row.labelRetryCount + 1;
+        await tx.shipment.update({
+          where: { id: row.id },
+          data: {
+            labelRetryCount: { increment: 1 },
+            failureCode: reason,
+            nextAttemptAt: new Date(Date.now() + delayMs),
+            leaseToken: null,
+            leaseUntil: null,
+            version: { increment: 1 },
+          },
+        });
+        if (nextCount >= 5)
+          await tx.$executeRaw`SELECT public.orca_dispatch_open_label_exception(${row.id}::uuid, ${reason})`;
       },
     );
   }
@@ -1018,7 +1058,11 @@ export class DispatchRepository {
           nextAttemptAt: { lte: new Date() },
           OR: [
             { bookingState: { in: ['INTENT', 'REQUESTED', 'UNKNOWN'] } },
-            { bookingState: 'CONFIRMED', labelUrl: null },
+            {
+              bookingState: 'CONFIRMED',
+              labelUrl: null,
+              labelRetryCount: { lt: 5 },
+            },
             // Operator-requested waybill cancellation (UC-101); uncertain ones retry a bounded number of times.
             { bookingState: 'CANCEL_REQUESTED' },
             { bookingState: 'CANCEL_UNKNOWN', verifyCount: { lt: 5 } },
@@ -1033,6 +1077,7 @@ export class DispatchRepository {
           packingRecordId: true,
           returnOrderId: true,
           version: true,
+          labelRetryCount: true,
         },
         orderBy: { nextAttemptAt: 'asc' },
         take: limit,

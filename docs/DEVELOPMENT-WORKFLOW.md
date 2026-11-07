@@ -180,6 +180,12 @@ Sau khi PR merge vào `main`:
 `mock3pl` chỉ được build bởi quality gate như một project dev; CD không publish hoặc deploy image
 này. `workflow_dispatch` là đường force-rebuild nhưng release guard chỉ cho phép chạy từ `main`.
 
+Smoke test image chạy trên CI với env giả trong `scripts/smoke-image.sh`, không đọc `.env`
+trên VPS. API/worker phải nhận đủ biến theo schema production; DB tạm của migrator phải có
+role `app_user` (NOLOGIN, NOSUPERUSER, NOBYPASSRLS) trước khi chạy migration lịch sử có GRANT.
+Chạy `node --test scripts/smoke-image.test.mjs` để kiểm tra env và thứ tự khởi tạo này;
+test dùng Docker giả lập, không thay thế smoke test image thật trong CD.
+
 Vì không có staging runtime, thay đổi cần acceptance test phải được kiểm tra ở local/preview trước
 khi merge. Không tắt branch protection hoặc quality gate để rút ngắn đường deploy production.
 
