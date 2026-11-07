@@ -3,7 +3,11 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 
 export class ClaimQueryDto {
-  @ApiPropertyOptional({ format: 'uuid' })
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'Query parameter, not a body field. Required for Ops-scoped actions and must be the selected, currently assigned warehouse. Seller Owner can omit it; Accountant/Admin can omit it for global reads. If supplied, SQL still requires an exact claim-warehouse match.',
+  })
   @IsOptional()
   @IsUUID('4', { message: i18nMessage('validation.uuid') })
   warehouseId?: string;
@@ -165,4 +169,41 @@ export class ClaimDownloadResponseDto {
 export class ClaimCancelResponseDto {
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty() cancelled!: boolean;
+}
+
+/** Manager-only allowlisted task projection; intentionally excludes claim detail. */
+export class ClaimEvidenceTaskQueryDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID('4', { message: i18nMessage('validation.uuid') })
+  warehouseId!: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID('4', { message: i18nMessage('validation.uuid') })
+  after?: string;
+}
+
+export class ClaimEvidenceTaskItemResponseDto {
+  @ApiProperty({ format: 'uuid' }) claimId!: string;
+  @ApiProperty({ format: 'uuid' }) fulfillmentOrderId!: string;
+  @ApiProperty() sequenceNo!: number;
+  @ApiProperty({ enum: ['LOST', 'DAMAGED'] })
+  incidentType!: 'LOST' | 'DAMAGED';
+  @ApiProperty({ enum: ['OPEN', 'INVESTIGATING'] })
+  status!: 'OPEN' | 'INVESTIGATING';
+  @ApiProperty() version!: number;
+  @ApiProperty() canSubmitEvidence!: boolean;
+}
+
+export class ClaimEvidenceTasksPageResponseDto {
+  @ApiProperty({ type: () => [ClaimEvidenceTaskItemResponseDto] })
+  items!: ClaimEvidenceTaskItemResponseDto[];
+  @ApiProperty({ type: String, format: 'uuid', nullable: true })
+  nextAfter!: string | null;
+}
+
+export class ClaimEvidenceTaskConfirmResponseDto {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty({ format: 'date-time' }) verifiedAt!: string;
+  @ApiProperty() version!: number;
 }

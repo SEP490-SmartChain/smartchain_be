@@ -19,11 +19,20 @@ interface DatabaseActionGrant {
 const DATABASE_ACTION_GRANTS: Readonly<
   Partial<Record<OrcaDatabaseAction, DatabaseActionGrant>>
 > = {
+  // SS-1314: Ops requests are scoped to the selected, currently assigned warehouse.
+  // Seller Owner tenant scope and Accountant/Admin global reads keep their existing reach.
   'claim.read': {
     roles: ['SELLER_OWNER', 'OPS_DISPATCHER', 'ORCA_ACCOUNTANT', 'ORCA_ADMIN'],
+    requiresWarehouse: true,
   },
-  'claim.create': { roles: ['SELLER_OWNER', 'OPS_DISPATCHER'] },
-  'claim_options.read': { roles: ['SELLER_OWNER', 'OPS_DISPATCHER'] },
+  'claim.create': {
+    roles: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+    requiresWarehouse: true,
+  },
+  'claim_options.read': {
+    roles: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+    requiresWarehouse: true,
+  },
   'claim_investigation.update': {
     roles: ['OPS_DISPATCHER'],
     requiresWarehouse: true,
@@ -31,10 +40,32 @@ const DATABASE_ACTION_GRANTS: Readonly<
   'claim_decision.update': { roles: ['ORCA_ACCOUNTANT'] },
   'claim_evidence.read': {
     roles: ['SELLER_OWNER', 'OPS_DISPATCHER', 'ORCA_ACCOUNTANT', 'ORCA_ADMIN'],
+    requiresWarehouse: true,
   },
-  'claim_evidence.create': { roles: ['SELLER_OWNER', 'OPS_DISPATCHER'] },
-  'claim_evidence.update': { roles: ['SELLER_OWNER', 'OPS_DISPATCHER'] },
-  'claim_evidence.delete': { roles: ['SELLER_OWNER', 'OPS_DISPATCHER'] },
+  'claim_evidence.create': {
+    roles: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+    requiresWarehouse: true,
+  },
+  'claim_evidence.update': {
+    roles: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+    requiresWarehouse: true,
+  },
+  'claim_evidence.delete': {
+    roles: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+    requiresWarehouse: true,
+  },
+  'claim_evidence_task.read': {
+    roles: ['WAREHOUSE_MANAGER'],
+    requiresWarehouse: true,
+  },
+  'claim_evidence_task.create': {
+    roles: ['WAREHOUSE_MANAGER'],
+    requiresWarehouse: true,
+  },
+  'claim_evidence_task.update': {
+    roles: ['WAREHOUSE_MANAGER'],
+    requiresWarehouse: true,
+  },
   // SS-1134/1307/1139, UC-60–63 and UC-105–110. Scope and lifecycle are rechecked in SQL.
   'returns.read': {
     roles: [

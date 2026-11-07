@@ -1,5 +1,6 @@
 import { OrderLifecycleController } from './orders/order-lifecycle.controller';
 import { ClaimsController } from './claims/claims.controller';
+import { ClaimEvidenceTasksController } from './claims/claim-evidence-tasks.controller';
 import { OrderPolicyController } from './orders/order-policy.controller';
 import { PackingController } from './orders/packing.controller';
 import { OrderCancellationController } from './orders/order-cancellation.controller';
@@ -176,6 +177,10 @@ const AUDIT: readonly ControllerAudit[] = [
       ],
       cancel: ['SELLER_OWNER', 'OPS_DISPATCHER'],
     },
+  },
+  {
+    controller: ClaimEvidenceTasksController,
+    methods: { list: MANAGER, presign: MANAGER, confirm: MANAGER },
   },
   {
     controller: ReturnWorkflowController,

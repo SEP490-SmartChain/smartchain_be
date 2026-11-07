@@ -5,13 +5,22 @@ import { ConfigService } from '@nestjs/config';
 import { S3Client, CreateBucketCommand } from '@aws-sdk/client-s3';
 import { PrismaClient } from '@prisma/client';
 
-import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import {
+  PrismaService,
+  type OrcaDatabaseContext,
+  type OrcaPlatformRlsContext,
+  type OrcaRlsContext,
+} from '@orca/db';
 import {
   BillingClock,
   LedgerFacade,
   MonthlyInvoiceService,
 } from '@orca/billing';
-import { ClaimCreditService, ClaimsService } from '@orca/reconciliation';
+import {
+  ClaimCreditService,
+  ClaimEvidenceTaskService,
+  ClaimsService,
+} from '@orca/reconciliation';
 import { ReturnWorkflowService } from '@orca/inventory';
 import { EvidenceStorage } from '@orca/shared';
 import { UploadModule } from '@orca/uploads';
@@ -21,7 +30,10 @@ import {
   REHEARSAL_ACCOUNTANT,
 } from '../billing/finance-rehearsal.fixture';
 
+const admin = '00000300-0000-0000-0000-000000000001';
 const ops = '00000300-0000-0000-0000-000000000002';
+const manager = '00000300-0000-0000-0000-000000000003';
+const warehouseStaff = '00000300-0000-0000-0000-000000000004';
 const accountant = '00000300-0000-0000-0000-000000000005';
 type Result = {
   id: string;
@@ -29,6 +41,28 @@ type Result = {
   version: number;
   approvedAmountVnd: string | null;
 };
+
+function platformTaskContext(
+  platformUserId: string,
+  action: OrcaDatabaseContext['action'],
+  warehouseId?: string,
+): OrcaDatabaseContext {
+  return {
+    actorScope: 'PLATFORM',
+    platformUserId,
+    action,
+    ...(warehouseId ? { warehouseId } : {}),
+  };
+}
+
+function sellerTaskContext(
+  tenantId: string,
+  sellerUserId: string,
+  action: OrcaDatabaseContext['action'],
+): OrcaDatabaseContext {
+  return { actorScope: 'TENANT', tenantId, sellerUserId, action };
+}
+
 function url(key: string): string {
   const value = process.env[key];
   if (!value || process.env['ORCA_DISPOSABLE_DB'] !== '1')
@@ -215,7 +249,7 @@ function url(key: string): string {
         actor: string,
         action: OrcaRlsContext['action'],
         scoped = true,
-      ): OrcaRlsContext => ({
+      ): OrcaPlatformRlsContext => ({
         actorScope: 'PLATFORM',
         platformUserId: actor,
         action,
@@ -1175,8 +1209,9 @@ function url(key: string): string {
         }),
       ).toBe(1);
     });
-    it('denies an Ops action without selected warehouse and after live assignment revocation', async () => {
+    it('denies Ops without a selected warehouse, with a wrong selection, and after revocation', async () => {
       const f = await fixture(),
+        other = await fixture(),
         c = await photo(f, await open(f));
       const payload = {
         expectedVersion: c.version,
@@ -1184,10 +1219,34 @@ function url(key: string): string {
         complete: true,
         note: 'Scope must be live for every investigation',
       };
+      const wrongWarehouseRead = await app.withOrcaContext(
+        {
+          ...f.platformContext(ops, 'claim.read'),
+          warehouseId: other.warehouse.id,
+        },
+        (tx) =>
+          tx.$queryRaw<
+            { value: unknown }[]
+          >`SELECT public.orca_claim_json(${c.id}::uuid) AS value`,
+      );
+      expect(wrongWarehouseRead[0]?.value).toBeNull();
       await expect(
         command(
           app,
           f.platformContext(ops, 'claim_investigation.update', false),
+          'INVESTIGATE',
+          c.id,
+          randomUUID(),
+          payload,
+        ),
+      ).rejects.toThrow('CLAIM.NOT_FOUND');
+      await expect(
+        command(
+          app,
+          {
+            ...f.platformContext(ops, 'claim_investigation.update'),
+            warehouseId: other.warehouse.id,
+          },
           'INVESTIGATE',
           c.id,
           randomUUID(),
@@ -1885,6 +1944,606 @@ function url(key: string): string {
           >[2],
         ),
       ).rejects.toMatchObject({ code: 'CLAIM.EVIDENCE_EXPIRED' });
+    });
+
+    it('restricts the allowlisted task projection to assigned Warehouse Managers across all seven roles', async () => {
+      const f = await fixture(),
+        c = await open(f);
+      await owner.platformUserWarehouse.createMany({
+        data: [admin, manager, warehouseStaff, accountant].map(
+          (platformUserId) => ({ platformUserId, warehouseId: f.warehouse.id }),
+        ),
+      });
+      const tasks = new ClaimEvidenceTaskService(app, storage, {
+        consume: async () => ({ isAllowed: true, retryAfterSeconds: 0 }),
+      });
+      const page = await tasks.list(
+        platformTaskContext(
+          manager,
+          'claim_evidence_task.read',
+          f.warehouse.id,
+        ),
+        f.warehouse.id,
+      );
+      expect(page.items).toEqual([
+        {
+          claimId: c.id,
+          fulfillmentOrderId: f.parcel.id,
+          sequenceNo: 1,
+          incidentType: 'DAMAGED',
+          status: 'OPEN',
+          version: c.version,
+          canSubmitEvidence: true,
+        },
+      ]);
+      expect(Object.keys(page.items[0] ?? {}).sort()).toEqual(
+        [
+          'canSubmitEvidence',
+          'claimId',
+          'fulfillmentOrderId',
+          'incidentType',
+          'sequenceNo',
+          'status',
+          'version',
+        ].sort(),
+      );
+      const deniedActors: OrcaDatabaseContext[] = [
+        platformTaskContext(admin, 'claim_evidence_task.read', f.warehouse.id),
+        platformTaskContext(ops, 'claim_evidence_task.read', f.warehouse.id),
+        platformTaskContext(
+          warehouseStaff,
+          'claim_evidence_task.read',
+          f.warehouse.id,
+        ),
+        platformTaskContext(
+          accountant,
+          'claim_evidence_task.read',
+          f.warehouse.id,
+        ),
+        sellerTaskContext(
+          f.seller.tenantId,
+          f.seller.seller.userId,
+          'claim_evidence_task.read',
+        ),
+        sellerTaskContext(
+          f.seller.tenantId,
+          f.seller.staff.userId,
+          'claim_evidence_task.read',
+        ),
+      ];
+      for (const actor of deniedActors)
+        await expect(tasks.list(actor, f.warehouse.id)).rejects.toMatchObject({
+          code: 'CLAIM.FORBIDDEN',
+        });
+    });
+
+    it('requires a selected matching warehouse and a live Manager assignment for task reads', async () => {
+      const f = await fixture();
+      const assignment = await owner.platformUserWarehouse.create({
+        data: { platformUserId: manager, warehouseId: f.warehouse.id },
+      });
+      const tasks = new ClaimEvidenceTaskService(app, storage, {
+        consume: async () => ({ isAllowed: true, retryAfterSeconds: 0 }),
+      });
+      await expect(
+        tasks.list(
+          platformTaskContext(manager, 'claim_evidence_task.read'),
+          f.warehouse.id,
+        ),
+      ).rejects.toMatchObject({ code: 'CLAIM.FORBIDDEN' });
+      const foreignWarehouse = randomUUID();
+      await expect(
+        tasks.list(
+          platformTaskContext(
+            manager,
+            'claim_evidence_task.read',
+            f.warehouse.id,
+          ),
+          foreignWarehouse,
+        ),
+      ).rejects.toMatchObject({ code: 'CLAIM.FORBIDDEN' });
+      await expect(
+        tasks.list(
+          platformTaskContext(
+            manager,
+            'claim_evidence_task.read',
+            foreignWarehouse,
+          ),
+          foreignWarehouse,
+        ),
+      ).rejects.toMatchObject({ code: 'CLAIM.FORBIDDEN' });
+      await owner.platformUserWarehouse.update({
+        where: { id: assignment.id },
+        data: { revokedAt: new Date() },
+      });
+      await expect(
+        tasks.list(
+          platformTaskContext(
+            manager,
+            'claim_evidence_task.read',
+            f.warehouse.id,
+          ),
+          f.warehouse.id,
+        ),
+      ).rejects.toMatchObject({ code: 'CLAIM.FORBIDDEN' });
+    });
+
+    it('rejects a revoked Manager before waiting on the claim row lock', async () => {
+      const f = await fixture(),
+        c = await open(f);
+      const assignment = await owner.platformUserWarehouse.create({
+        data: { platformUserId: manager, warehouseId: f.warehouse.id },
+      });
+      await owner.platformUserWarehouse.update({
+        where: { id: assignment.id },
+        data: { revokedAt: new Date() },
+      });
+      const consume = jest.fn(async () => ({
+        isAllowed: true,
+        retryAfterSeconds: 0,
+      }));
+      const tasks = new ClaimEvidenceTaskService(app, storage, { consume });
+      let signalLocked: () => void = () => undefined;
+      let releaseLock: () => void = () => undefined;
+      const locked = new Promise<void>((resolve) => {
+        signalLocked = resolve;
+      });
+      const hold = new Promise<void>((resolve) => {
+        releaseLock = resolve;
+      });
+      const lockTransaction = owner.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM public.claims WHERE id=${c.id}::uuid FOR UPDATE`;
+        signalLocked();
+        await hold;
+      });
+      await locked;
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const outcome = await Promise.race([
+          tasks
+            .presign(
+              c.id,
+              f.warehouse.id,
+              {
+                expectedVersion: c.version,
+                evidenceId: randomUUID(),
+                contentType: 'image/png',
+                fileSizeBytes: 64,
+                sha256: 'a'.repeat(64),
+              },
+              platformTaskContext(
+                manager,
+                'claim_evidence_task.create',
+                f.warehouse.id,
+              ),
+            )
+            .then(
+              () => ({ kind: 'resolved' as const }),
+              (error: unknown) => ({ kind: 'rejected' as const, error }),
+            ),
+          new Promise<{ kind: 'blocked' }>((resolve) => {
+            timeout = setTimeout(() => resolve({ kind: 'blocked' }), 1000);
+          }),
+        ]);
+        expect(outcome).toMatchObject({
+          kind: 'rejected',
+          error: { code: 'CLAIM.NOT_FOUND' },
+        });
+        expect(consume).not.toHaveBeenCalled();
+      } finally {
+        if (timeout) clearTimeout(timeout);
+        releaseLock();
+        await lockTransaction;
+      }
+    });
+
+    it('rejects a Manager from another warehouse before waiting on the claim row lock', async () => {
+      const assignedWarehouse = await fixture();
+      const foreignWarehouse = await fixture();
+      const c = await open(foreignWarehouse);
+      await owner.platformUserWarehouse.create({
+        data: {
+          platformUserId: manager,
+          warehouseId: assignedWarehouse.warehouse.id,
+        },
+      });
+      const consume = jest.fn(async () => ({
+        isAllowed: true,
+        retryAfterSeconds: 0,
+      }));
+      const tasks = new ClaimEvidenceTaskService(app, storage, { consume });
+      let signalLocked: () => void = () => undefined;
+      let releaseLock: () => void = () => undefined;
+      const locked = new Promise<void>((resolve) => {
+        signalLocked = resolve;
+      });
+      const hold = new Promise<void>((resolve) => {
+        releaseLock = resolve;
+      });
+      const lockTransaction = owner.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM public.claims WHERE id=${c.id}::uuid FOR UPDATE`;
+        signalLocked();
+        await hold;
+      });
+      await locked;
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const outcome = await Promise.race([
+          tasks
+            .presign(
+              c.id,
+              assignedWarehouse.warehouse.id,
+              {
+                expectedVersion: c.version,
+                evidenceId: randomUUID(),
+                contentType: 'image/png',
+                fileSizeBytes: 64,
+                sha256: 'a'.repeat(64),
+              },
+              platformTaskContext(
+                manager,
+                'claim_evidence_task.create',
+                assignedWarehouse.warehouse.id,
+              ),
+            )
+            .then(
+              () => ({ kind: 'resolved' as const }),
+              (error: unknown) => ({ kind: 'rejected' as const, error }),
+            ),
+          new Promise<{ kind: 'blocked' }>((resolve) => {
+            timeout = setTimeout(() => resolve({ kind: 'blocked' }), 1000);
+          }),
+        ]);
+        expect(outcome).toMatchObject({
+          kind: 'rejected',
+          error: { code: 'CLAIM.NOT_FOUND' },
+        });
+        expect(consume).not.toHaveBeenCalled();
+      } finally {
+        if (timeout) clearTimeout(timeout);
+        releaseLock();
+        await lockTransaction;
+      }
+    });
+
+    it('creates no evidence intent when the limiter denies or errors', async () => {
+      const f = await fixture(),
+        c = await open(f),
+        evidenceId = randomUUID();
+      await owner.platformUserWarehouse.create({
+        data: { platformUserId: manager, warehouseId: f.warehouse.id },
+      });
+      const input = {
+        expectedVersion: c.version,
+        evidenceId,
+        contentType: 'image/png' as const,
+        fileSizeBytes: 64,
+        sha256: 'a'.repeat(64),
+      };
+      const actor = platformTaskContext(
+        manager,
+        'claim_evidence_task.create',
+        f.warehouse.id,
+      );
+      const deniedTasks = new ClaimEvidenceTaskService(app, storage, {
+        consume: async () => ({ isAllowed: false, retryAfterSeconds: 29 }),
+      });
+      await expect(
+        deniedTasks.presign(c.id, f.warehouse.id, input, actor),
+      ).rejects.toMatchObject({
+        code: 'CLAIM.EVIDENCE_RATE_LIMITED',
+        category: 'RATE_LIMIT',
+        details: { retryAfter: 29 },
+      });
+      expect(
+        await owner.claimEvidence.count({ where: { id: evidenceId } }),
+      ).toBe(0);
+
+      const failedLimiterTasks = new ClaimEvidenceTaskService(app, storage, {
+        consume: async () => {
+          throw new Error('Synthetic Redis failure');
+        },
+      });
+      await expect(
+        failedLimiterTasks.presign(c.id, f.warehouse.id, input, actor),
+      ).rejects.toMatchObject({
+        code: 'CLAIM.EVIDENCE_RATE_LIMITER_UNAVAILABLE',
+        category: 'DEPENDENCY_UNAVAILABLE',
+      });
+      expect(
+        await owner.claimEvidence.count({ where: { id: evidenceId } }),
+      ).toBe(0);
+    });
+
+    it('marks signer failures and permits retry with the same evidenceId', async () => {
+      const f = await fixture(),
+        c = await open(f),
+        evidenceId = randomUUID();
+      await owner.platformUserWarehouse.create({
+        data: { platformUserId: manager, warehouseId: f.warehouse.id },
+      });
+      const input = {
+        expectedVersion: c.version,
+        evidenceId,
+        contentType: 'image/png' as const,
+        fileSizeBytes: 64,
+        sha256: 'a'.repeat(64),
+      };
+      const actor = platformTaskContext(
+        manager,
+        'claim_evidence_task.create',
+        f.warehouse.id,
+      );
+      const failingStorage = {
+        signUpload: async () => {
+          throw new Error('Synthetic signer failure');
+        },
+        verify: async () => undefined,
+      } as unknown as EvidenceStorage;
+      const failedSignerTasks = new ClaimEvidenceTaskService(
+        app,
+        failingStorage,
+        { consume: async () => ({ isAllowed: true, retryAfterSeconds: 0 }) },
+      );
+
+      await expect(
+        failedSignerTasks.presign(c.id, f.warehouse.id, input, actor),
+      ).rejects.toThrow('Synthetic signer failure');
+      expect(
+        await owner.claimEvidence.findUniqueOrThrow({
+          where: { id: evidenceId },
+        }),
+      ).toMatchObject({
+        cancellationReason: 'PRESIGN_FAILED',
+        cancelledAt: expect.any(Date),
+        cancelledByActorId: manager,
+      });
+
+      const retryTasks = new ClaimEvidenceTaskService(app, storage, {
+        consume: async () => ({ isAllowed: true, retryAfterSeconds: 0 }),
+      });
+      await expect(
+        retryTasks.presign(c.id, f.warehouse.id, input, actor),
+      ).resolves.toMatchObject({ id: evidenceId });
+      expect(
+        await owner.claimEvidence.findUniqueOrThrow({
+          where: { id: evidenceId },
+        }),
+      ).toMatchObject({
+        cancellationReason: null,
+        cancelledAt: null,
+        verifiedAt: null,
+      });
+      expect(
+        await owner.claimEvidence.count({ where: { id: evidenceId } }),
+      ).toBe(1);
+    });
+
+    it('keeps B upload confirmable when concurrent presign A fails after B receives its URL', async () => {
+      const f = await fixture(),
+        c = await open(f),
+        evidenceId = randomUUID();
+      await owner.platformUserWarehouse.create({
+        data: { platformUserId: manager, warehouseId: f.warehouse.id },
+      });
+      const bytes = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6L9AAAAAASUVORK5CYII=',
+        'base64',
+      );
+      const input = {
+        expectedVersion: c.version,
+        evidenceId,
+        contentType: 'image/png' as const,
+        fileSizeBytes: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      };
+      const actor = platformTaskContext(
+        manager,
+        'claim_evidence_task.create',
+        f.warehouse.id,
+      );
+      const limiter = {
+        consume: async () => ({ isAllowed: true, retryAfterSeconds: 0 }),
+      };
+      let enteredSigner: () => void = () => undefined;
+      const signerEntered = new Promise<void>((resolve) => {
+        enteredSigner = resolve;
+      });
+      let failSigner: () => void = () => undefined;
+      const pendingSignature = new Promise<never>((_, reject) => {
+        failSigner = () => reject(new Error('Synthetic signer failure A'));
+      });
+      const tasksA = new ClaimEvidenceTaskService(
+        app,
+        {
+          signUpload: async () => {
+            enteredSigner();
+            return pendingSignature;
+          },
+        } as unknown as EvidenceStorage,
+        limiter,
+      );
+      const tasksB = new ClaimEvidenceTaskService(app, storage, limiter);
+      const outcomeA = expect(
+        tasksA.presign(c.id, f.warehouse.id, input, actor),
+      ).rejects.toThrow('Synthetic signer failure A');
+      try {
+        // A has committed its new intent, but storage signing is still blocked.
+        await signerEntered;
+        const uploadB = await tasksB.presign(
+          c.id,
+          f.warehouse.id,
+          input,
+          actor,
+        );
+        expect(uploadB.id).toBe(evidenceId);
+        failSigner();
+        await outcomeA;
+        expect(
+          await owner.claimEvidence.findUniqueOrThrow({
+            where: { id: evidenceId },
+          }),
+        ).toMatchObject({
+          cancelledAt: null,
+          cancellationReason: null,
+          presignIssuedAt: expect.any(Date),
+        });
+        const put = await fetch(uploadB.uploadUrl, {
+          method: uploadB.method,
+          headers: uploadB.headers,
+          body: new Uint8Array(bytes),
+        });
+        expect(put.ok).toBe(true);
+        await expect(
+          tasksB.confirm(
+            c.id,
+            f.warehouse.id,
+            evidenceId,
+            { expectedVersion: c.version },
+            platformTaskContext(
+              manager,
+              'claim_evidence_task.update',
+              f.warehouse.id,
+            ),
+          ),
+        ).resolves.toMatchObject({ id: evidenceId, version: c.version + 1 });
+        expect(
+          await owner.claimEvidence.count({ where: { id: evidenceId } }),
+        ).toBe(1);
+      } finally {
+        failSigner();
+        await outcomeA;
+      }
+    });
+
+    it('uploads and confirms a private image for an assigned Manager with only signed headers', async () => {
+      const f = await fixture(),
+        c = await open(f);
+      await owner.platformUserWarehouse.create({
+        data: { platformUserId: manager, warehouseId: f.warehouse.id },
+      });
+      const tasks = new ClaimEvidenceTaskService(app, storage, {
+        consume: async () => ({ isAllowed: true, retryAfterSeconds: 0 }),
+      });
+      const evidenceId = randomUUID();
+      const bytes = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6L9AAAAAASUVORK5CYII=',
+        'base64',
+      );
+      const input = {
+        expectedVersion: c.version,
+        evidenceId,
+        contentType: 'image/png' as const,
+        fileSizeBytes: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      };
+      const upload = await tasks.presign(
+        c.id,
+        f.warehouse.id,
+        input,
+        platformTaskContext(
+          manager,
+          'claim_evidence_task.create',
+          f.warehouse.id,
+        ),
+      );
+      expect(Object.keys(upload.headers).sort()).toEqual(
+        ['Content-Type', 'x-amz-checksum-sha256'].sort(),
+      );
+      const put = await fetch(upload.uploadUrl, {
+        method: upload.method,
+        headers: upload.headers,
+        body: new Uint8Array(bytes),
+      });
+      expect(put.ok).toBe(true);
+      const confirmed = await tasks.confirm(
+        c.id,
+        f.warehouse.id,
+        evidenceId,
+        { expectedVersion: c.version },
+        platformTaskContext(
+          manager,
+          'claim_evidence_task.update',
+          f.warehouse.id,
+        ),
+      );
+      expect(confirmed).toMatchObject({
+        id: evidenceId,
+        version: c.version + 1,
+      });
+      expect(confirmed.verifiedAt).toBeTruthy();
+      expect(
+        await owner.claimEvidence.findUniqueOrThrow({
+          where: { id: evidenceId },
+        }),
+      ).toMatchObject({ verifiedAt: expect.any(Date) });
+      expect(
+        await owner.claim.findUniqueOrThrow({ where: { id: c.id } }),
+      ).toMatchObject({ version: c.version + 1, status: 'OPEN' });
+    });
+
+    it('does not confirm a Manager upload after the warehouse assignment is revoked between PUT and confirm', async () => {
+      const f = await fixture(),
+        c = await open(f);
+      const assignment = await owner.platformUserWarehouse.create({
+        data: { platformUserId: manager, warehouseId: f.warehouse.id },
+      });
+      const tasks = new ClaimEvidenceTaskService(app, storage, {
+        consume: async () => ({ isAllowed: true, retryAfterSeconds: 0 }),
+      });
+      const evidenceId = randomUUID();
+      const bytes = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6L9AAAAAASUVORK5CYII=',
+        'base64',
+      );
+      const input = {
+        expectedVersion: c.version,
+        evidenceId,
+        contentType: 'image/png' as const,
+        fileSizeBytes: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      };
+      const upload = await tasks.presign(
+        c.id,
+        f.warehouse.id,
+        input,
+        platformTaskContext(
+          manager,
+          'claim_evidence_task.create',
+          f.warehouse.id,
+        ),
+      );
+      const put = await fetch(upload.uploadUrl, {
+        method: upload.method,
+        headers: upload.headers,
+        body: new Uint8Array(bytes),
+      });
+      expect(put.ok).toBe(true);
+      await owner.platformUserWarehouse.update({
+        where: { id: assignment.id },
+        data: { revokedAt: new Date() },
+      });
+      await expect(
+        tasks.confirm(
+          c.id,
+          f.warehouse.id,
+          evidenceId,
+          { expectedVersion: c.version },
+          platformTaskContext(
+            manager,
+            'claim_evidence_task.update',
+            f.warehouse.id,
+          ),
+        ),
+      ).rejects.toMatchObject({ code: 'CLAIM.NOT_FOUND' });
+      expect(
+        await owner.claimEvidence.findUniqueOrThrow({
+          where: { id: evidenceId },
+        }),
+      ).toMatchObject({ verifiedAt: null });
+      expect(
+        await owner.claim.findUniqueOrThrow({ where: { id: c.id } }),
+      ).toMatchObject({ version: c.version, status: 'OPEN' });
     });
   },
 );

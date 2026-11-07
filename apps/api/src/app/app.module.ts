@@ -20,6 +20,7 @@ import { LoggerModule } from 'nestjs-pino';
 import { BullModule } from '@nestjs/bullmq';
 import { AllocationModule } from '@orca/allocation';
 import { ClaimsController } from './claims/claims.controller';
+import { ClaimEvidenceTasksController } from './claims/claim-evidence-tasks.controller';
 import { BillingModule, BillingNotificationSource } from '@orca/billing';
 import { ServiceTariffsController } from './billing/service-tariffs.controller';
 import { InvoicesController } from './billing/invoices.controller';
@@ -150,6 +151,7 @@ import { createLoggerParams } from './config/logger.config';
   ],
   controllers: [
     ClaimsController,
+    ClaimEvidenceTasksController,
     InventoryWorkflowController,
     ReturnWorkflowController,
     LotTraceController,

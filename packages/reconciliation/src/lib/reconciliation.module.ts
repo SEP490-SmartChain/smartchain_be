@@ -9,6 +9,7 @@ import { DbModule } from '@orca/db';
 
 import { ReconciliationService } from './services/reconciliation.service';
 import { ClaimsService } from './services/claims.service';
+import { ClaimEvidenceTaskService } from './services/claim-evidence-task.service';
 import { SettlementBatchService } from './services/settlement-batch.service';
 import { SettlementReviewService } from './services/settlement-review.service';
 
@@ -37,8 +38,8 @@ export class ReconciliationModule {
     return {
       module: ReconciliationModule,
       imports: [DbModule, storageModule],
-      providers: [ClaimsService],
-      exports: [ClaimsService],
+      providers: [ClaimsService, ClaimEvidenceTaskService],
+      exports: [ClaimsService, ClaimEvidenceTaskService],
     };
   }
   /** The composition root supplies the module that provides `SettlementFileStorage`. */

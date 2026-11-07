@@ -47,6 +47,7 @@ const ORCA_RESOURCES = [
   'claim_investigation',
   'claim_decision',
   'claim_evidence',
+  'claim_evidence_task',
   'contract',
   'finance',
   'demo_payment',

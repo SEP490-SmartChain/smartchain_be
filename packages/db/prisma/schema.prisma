@@ -3694,6 +3694,7 @@ model ClaimEvidence {
   fileSizeBytes Int @map("file_size_bytes")
   sha256 String
   verifiedAt DateTime? @map("verified_at") @db.Timestamptz(6)
+  presignIssuedAt DateTime? @map("presign_issued_at") @db.Timestamptz(6)
   cancellationReason String? @map("cancellation_reason")
   cancelledByScope ActorScope? @map("cancelled_by_scope")
   cancelledByActorId String? @map("cancelled_by_actor_id") @db.Uuid
