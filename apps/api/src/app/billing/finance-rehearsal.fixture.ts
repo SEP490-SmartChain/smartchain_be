@@ -59,6 +59,13 @@ export async function seedFinanceSeller(
   db: PrismaClient,
   name: string,
   creditLimitVnd = '5000000',
+  claimCapVnd = '1000000',
+  qaOptions: {
+    standard?: boolean;
+    effectiveTo?: Date;
+    acceptedAt?: Date;
+    unconfirmedCustom?: boolean;
+  } = {},
 ) {
   const tenantId = randomUUID();
   await db.tenant.create({ data: { id: tenantId, name, slug: tenantId } });
@@ -155,19 +162,34 @@ export async function seedFinanceSeller(
   const contract = await db.sellerContract.create({
     data: {
       tenantId,
-      contractKind: 'CUSTOM',
+      contractKind: qaOptions.standard ? 'STANDARD' : 'CUSTOM',
       agreementVersionRef: 'SS1041-SYNTHETIC-HISTORY',
       planVersionId: version.id,
       serviceTariffVersionId: tariff.id,
       freightTariffVersionId: freight.id,
-      status: 'CONFIRMED',
-      confirmedByPlatformUserId: '00000300-0000-0000-0000-000000000001',
-      confirmedAt: new Date('2026-09-01'),
+      status: qaOptions.unconfirmedCustom
+        ? 'DRAFT'
+        : qaOptions.standard
+          ? 'ACCEPTED'
+          : 'CONFIRMED',
+      acceptedByUserId: qaOptions.standard ? seller.userId : undefined,
+      acceptedAt: qaOptions.standard
+        ? (qaOptions.acceptedAt ?? new Date('2026-09-01'))
+        : undefined,
+      confirmedByPlatformUserId:
+        qaOptions.standard || qaOptions.unconfirmedCustom
+          ? undefined
+          : '00000300-0000-0000-0000-000000000001',
+      confirmedAt:
+        qaOptions.standard || qaOptions.unconfirmedCustom
+          ? undefined
+          : new Date('2026-09-01'),
+      effectiveTo: qaOptions.effectiveTo,
       signedEvidenceKey: 'synthetic-contract-no-real-signature',
       effectiveFrom: new Date('2026-09-01'),
       depositRequiredVnd: REHEARSAL_MONEY.deposit,
       creditLimitVnd,
-      claimCapVnd: '1000000',
+      claimCapVnd,
     },
   });
   const obligation = await db.paymentObligation.create({
@@ -232,7 +254,10 @@ export async function seedFinanceSeller(
     where: { id: tenantId },
     data: {
       currentContractId: contract.id,
-      serviceStatus: 'ACTIVE',
+      serviceStatus:
+        qaOptions.effectiveTo || qaOptions.unconfirmedCustom
+          ? 'SUSPENDED'
+          : 'ACTIVE',
       serviceActivatedAt: new Date('2026-09-01'),
     },
   });

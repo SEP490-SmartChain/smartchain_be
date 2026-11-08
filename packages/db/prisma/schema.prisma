@@ -696,6 +696,9 @@ enum AISuggestionStatus {
 }
 
 model Tenant {
+  claimEvidence ClaimEvidence[]
+  claimCommands ClaimCommand[]
+  claimCreditIntents ClaimCreditIntent[]
   orderCancellations OrderCancellation[]
   sellerNotifications SellerNotification[]
   withdrawalAddress SellerWithdrawalAddress?
@@ -872,6 +875,7 @@ model TenantUsageCounter {
 }
 
 model User {
+  claimsOpened Claim[] @relation("ClaimOpenedBySeller")
   sellerNotificationClaims SellerNotification[] @relation("SellerNotificationClaimant")
   withdrawalAddresses SellerWithdrawalAddress[]
   receiptNotificationClaims ReceiptNotification[] @relation("ReceiptNotificationClaimant")
@@ -914,6 +918,7 @@ model User {
 
 model PlatformUser {
   exceptionOperations ExceptionOperation[]
+  claimsOpened Claim[] @relation("ClaimOpenedByPlatform")
   fulfillmentOperations FulfillmentOperation[]
   pickOperations PickOperation[]
   pickWaveRequestsCreated PickWaveRequest[] @relation("PickWaveRequestActor")
@@ -2074,6 +2079,7 @@ model FulfillmentOrder {
 }
 
 model FulfillmentOrderItem {
+  claims Claim[]
   id                 String           @id @default(uuid()) @db.Uuid
   tenantId           String           @map("tenant_id") @db.Uuid
   fulfillmentOrderId String           @map("fulfillment_order_id") @db.Uuid
@@ -2674,6 +2680,7 @@ model OutboxEvent {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model SellerContract {
+  claims Claim[]
   billingDailyRuns                BillingDailyRun[]
   version                         Int                        @default(1)
   agreementId                     String?                    @map("agreement_id") @db.Uuid
@@ -3573,11 +3580,29 @@ model CycleCountStockClaim {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model Claim {
+  version Int @default(1)
+  fulfillmentItemId String? @map("fulfillment_item_id") @db.Uuid
+  contractId String? @map("contract_id") @db.Uuid
+  incidentType String? @map("incident_type")
+  description String?
+  declaredCostSource String? @map("declared_cost_source")
+  createdBySellerUserId String? @map("created_by_seller_user_id") @db.Uuid
+  createdByPlatformUserId String? @map("created_by_platform_user_id") @db.Uuid
+  investigationNote String? @map("investigation_note")
+  investigationCompletedAt DateTime? @map("investigation_completed_at") @db.Timestamptz(6)
+  decisionNote String? @map("decision_note")
+  evidence ClaimEvidence[]
+  commands ClaimCommand[]
+  creditIntent ClaimCreditIntent?
+  fulfillmentItem FulfillmentOrderItem? @relation(fields:[tenantId,fulfillmentItemId],references:[tenantId,id],onDelete:Restrict)
+  contract SellerContract? @relation(fields:[tenantId,contractId],references:[tenantId,id],onDelete:Restrict)
+  createdBySeller User? @relation("ClaimOpenedBySeller",fields:[tenantId,createdBySellerUserId],references:[tenantId,id],onDelete:Restrict)
+  createdByPlatform PlatformUser? @relation("ClaimOpenedByPlatform",fields:[createdByPlatformUserId],references:[id],onDelete:Restrict)
   id                             String              @id @default(uuid()) @db.Uuid
   tenantId                       String              @map("tenant_id") @db.Uuid
   fulfillmentOrderId             String              @map("fulfillment_order_id") @db.Uuid
   returnOrderId                  String?             @map("return_order_id") @db.Uuid
-  responsibility                 ClaimResponsibility
+  responsibility                 ClaimResponsibility?
   status                         ClaimStatus
   affectedQty                    Int                 @map("affected_qty")
   declaredCostSnapshotVnd        Decimal             @map("declared_cost_snapshot_vnd") @db.Decimal(20, 0)
@@ -3645,6 +3670,64 @@ model BillableEvent {
 }
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
+model ClaimCreditIntent {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  claimId String @unique @map("claim_id") @db.Uuid
+  attempts Int @default(0)
+  availableAt DateTime @default(now()) @map("available_at") @db.Timestamptz(6)
+  completedAt DateTime? @map("completed_at") @db.Timestamptz(6)
+  lastError String? @map("last_error")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant Tenant @relation(fields:[tenantId],references:[id],onDelete:Restrict)
+  claim Claim @relation(fields:[tenantId,claimId],references:[tenantId,id],onDelete:Restrict)
+  @@index([completedAt,availableAt])
+  @@unique([tenantId,claimId])
+  @@map("claim_credit_intents")
+}
+
+model ClaimEvidence {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  claimId String @map("claim_id") @db.Uuid
+  uploaderScope ActorScope @map("uploader_scope")
+  uploaderId String @map("uploader_id") @db.Uuid
+  objectKey String @unique @map("object_key")
+  contentType String @map("content_type")
+  fileSizeBytes Int @map("file_size_bytes")
+  sha256 String
+  verifiedAt DateTime? @map("verified_at") @db.Timestamptz(6)
+  presignIssuedAt DateTime? @map("presign_issued_at") @db.Timestamptz(6)
+  cancellationReason String? @map("cancellation_reason")
+  cancelledByScope ActorScope? @map("cancelled_by_scope")
+  cancelledByActorId String? @map("cancelled_by_actor_id") @db.Uuid
+  cancelledAt DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant Tenant @relation(fields:[tenantId],references:[id],onDelete:Restrict)
+  claim Claim @relation(fields:[tenantId,claimId],references:[tenantId,id],onDelete:Restrict)
+  @@unique([tenantId,id])
+  @@index([tenantId,claimId,createdAt])
+  @@map("claim_evidence")
+}
+
+model ClaimCommand {
+  id String @id @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  claimId String @map("claim_id") @db.Uuid
+  actorScope ActorScope @map("actor_scope")
+  actorId String @map("actor_id") @db.Uuid
+  kind String
+  requestHash String @map("request_hash")
+  note String
+  result Json @db.JsonB
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant Tenant @relation(fields:[tenantId],references:[id],onDelete:Restrict)
+  claim Claim @relation(fields:[tenantId,claimId],references:[tenantId,id],onDelete:Restrict)
+  @@unique([tenantId,id])
+  @@index([tenantId,claimId,createdAt])
+  @@map("claim_commands")
+}
+
 model Invoice {
   id                             String              @id @default(uuid()) @db.Uuid
   tenantId                       String              @map("tenant_id") @db.Uuid

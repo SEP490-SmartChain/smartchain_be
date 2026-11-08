@@ -78,6 +78,28 @@ const CORE: Readonly<Record<AuthzAction, readonly OrcaRole[]>> = {
 const RESOURCE: Readonly<
   Partial<Record<OrcaDatabaseAction, readonly OrcaRole[]>>
 > = {
+  'claim.read': [
+    'SELLER_OWNER',
+    'OPS_DISPATCHER',
+    'ORCA_ACCOUNTANT',
+    'ORCA_ADMIN',
+  ],
+  'claim.create': ['SELLER_OWNER', 'OPS_DISPATCHER'],
+  'claim_options.read': ['SELLER_OWNER', 'OPS_DISPATCHER'],
+  'claim_investigation.update': ['OPS_DISPATCHER'],
+  'claim_decision.update': ['ORCA_ACCOUNTANT'],
+  'claim_evidence.read': [
+    'SELLER_OWNER',
+    'OPS_DISPATCHER',
+    'ORCA_ACCOUNTANT',
+    'ORCA_ADMIN',
+  ],
+  'claim_evidence.create': ['SELLER_OWNER', 'OPS_DISPATCHER'],
+  'claim_evidence.update': ['SELLER_OWNER', 'OPS_DISPATCHER'],
+  'claim_evidence.delete': ['SELLER_OWNER', 'OPS_DISPATCHER'],
+  'claim_evidence_task.read': ['WAREHOUSE_MANAGER'],
+  'claim_evidence_task.create': ['WAREHOUSE_MANAGER'],
+  'claim_evidence_task.update': ['WAREHOUSE_MANAGER'],
   'report_options.read': [
     'SELLER_OWNER',
     'SELLER_STAFF',
@@ -200,6 +222,106 @@ describe('SS-1302 resource permission matrix', () => {
       }
     },
   );
+
+  it.each([
+    'claim.read',
+    'claim.create',
+    'claim_options.read',
+    'claim_investigation.update',
+    'claim_evidence.read',
+    'claim_evidence.create',
+    'claim_evidence.update',
+    'claim_evidence.delete',
+  ] as const)('requires selected live assignment for Ops %s', (action) => {
+    expect(
+      decideOrcaDatabaseAction(actor('OPS_DISPATCHER'), action).allowed,
+    ).toBe(false);
+    expect(
+      decideOrcaDatabaseAction(actor('OPS_DISPATCHER'), action, {
+        warehouseId,
+      }).allowed,
+    ).toBe(true);
+    expect(
+      decideOrcaDatabaseAction(actor('OPS_DISPATCHER'), action, {
+        warehouseId: foreignId,
+      }).allowed,
+    ).toBe(false);
+    expect(
+      decideOrcaDatabaseAction(
+        { ...actor('OPS_DISPATCHER'), warehouseIds: [] },
+        action,
+        { warehouseId },
+      ).allowed,
+    ).toBe(false);
+  });
+
+  it.each([
+    'claim_evidence_task.read',
+    'claim_evidence_task.create',
+    'claim_evidence_task.update',
+  ] as const)(
+    'requires selected live assignment for Warehouse Manager %s',
+    (action) => {
+      expect(
+        decideOrcaDatabaseAction(actor('WAREHOUSE_MANAGER'), action).allowed,
+      ).toBe(false);
+      expect(
+        decideOrcaDatabaseAction(actor('WAREHOUSE_MANAGER'), action, {
+          warehouseId,
+        }).allowed,
+      ).toBe(true);
+      expect(
+        decideOrcaDatabaseAction(actor('WAREHOUSE_MANAGER'), action, {
+          warehouseId: foreignId,
+        }).allowed,
+      ).toBe(false);
+      expect(
+        decideOrcaDatabaseAction(
+          { ...actor('WAREHOUSE_MANAGER'), warehouseIds: [] },
+          action,
+          { warehouseId },
+        ).allowed,
+      ).toBe(false);
+    },
+  );
+
+  it.each([
+    'claim.read',
+    'claim.create',
+    'claim_options.read',
+    'claim_evidence.read',
+    'claim_evidence.create',
+    'claim_evidence.update',
+    'claim_evidence.delete',
+  ] as const)(
+    'keeps Seller Owner claim scope warehouse-independent for %s',
+    (action) => {
+      expect(
+        decideOrcaDatabaseAction(actor('SELLER_OWNER'), action).allowed,
+      ).toBe(true);
+    },
+  );
+
+  it.each(['claim.read', 'claim_evidence.read'] as const)(
+    'keeps global Accountant/Admin claim read for %s',
+    (action) => {
+      expect(
+        decideOrcaDatabaseAction(actor('ORCA_ACCOUNTANT'), action).allowed,
+      ).toBe(true);
+      expect(
+        decideOrcaDatabaseAction(actor('ORCA_ADMIN'), action).allowed,
+      ).toBe(true);
+    },
+  );
+
+  it('keeps Accountant claim decision independent of warehouse selection', () => {
+    expect(
+      decideOrcaDatabaseAction(
+        actor('ORCA_ACCOUNTANT'),
+        'claim_decision.update',
+      ).allowed,
+    ).toBe(true);
+  });
 
   it.each(['SELLER_OWNER', 'SELLER_STAFF'] as const)(
     'denies another seller to %s',
