@@ -156,6 +156,8 @@ jobs:
           persist-credentials: false
       - name: ShellCheck
         run: shellcheck --severity=error scripts/*.sh infrastructure/vps/*.sh
+      - name: Verify pinned Cosign installer
+        run: bash scripts/install-cosign.sh "$RUNNER_TEMP/cosign-bin"
       - name: Kiểm tra Docker Compose
         env:
           SLOT: ci
