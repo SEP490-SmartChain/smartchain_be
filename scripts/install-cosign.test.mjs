@@ -15,8 +15,8 @@ import { test } from 'node:test';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const hashes = {
-  amd64: 'bcfeae05557a9f313ee4392d2f335d0ff69ebbfd232019e3736fb04999fe1734',
-  arm64: '2cbcea1873ad76274c3f241ef175d204654e3aac3e73e6ec4504e5227015cb0a',
+  amd64: '351a4616969b3017e738675cf9558aa0736c8e4b7f0d9959cce368c27deffb13',
+  arm64: '10b2badf9e2fdb04ccd7f1d53aba4bbc318c576103b2f83bf39d1d3419fbf4d4',
 };
 
 function runInstaller({
@@ -37,10 +37,17 @@ const tool = path.basename(process.argv[1]);
 const input = tool === 'sha256sum' ? fs.readFileSync(0, 'utf8') : '';
 fs.appendFileSync(process.env.CALL_LOG, JSON.stringify({tool, args, input}) + '\n');
 if (tool === 'uname') { console.log(args[0] === '-s' ? process.env.TEST_OS : process.env.TEST_ARCH); process.exit(0); }
-if (tool === 'curl') {
-  fs.writeFileSync(args[args.indexOf('--output') + 1], 'synthetic downloaded binary');
-  process.stdout.write(process.env.FAILURE === 'download' ? '503' : '200');
-  process.exit(process.env.FAILURE === 'download' ? 22 : 0);
+if (tool === 'docker') {
+  if (args[0] === 'create') {
+    if (process.env.FAILURE === 'create') process.exit(125);
+    console.log('fixture-container');
+  } else if (args[0] === 'cp') {
+    if (process.env.FAILURE === 'copy') process.exit(1);
+    fs.writeFileSync(args[2], 'synthetic image binary');
+  } else if (args[0] !== 'rm') {
+    throw new Error('Unexpected Docker command');
+  }
+  process.exit(0);
 }
 if (tool === 'sha256sum') process.exit(process.env.FAILURE === 'checksum' ? 1 : 0);
 if (tool === 'install') {
@@ -55,7 +62,7 @@ throw new Error('Unexpected boundary: ' + tool);
     mkdirSync(scratch);
     writeFileSync(join(binaryDir, 'cosign'), 'existing trusted binary');
     writeFileSync(log, '');
-    for (const name of ['uname', 'curl', 'sha256sum', 'install']) {
+    for (const name of ['uname', 'docker', 'sha256sum', 'install']) {
       writeFileSync(join(directory, name), cli, { mode: 0o700 });
     }
     const result = spawnSync(
@@ -102,36 +109,25 @@ for (const [arch, platform] of [
   test(`installs verified pinned Cosign for ${arch}`, () => {
     const result = runInstaller({ arch });
     assert.equal(result.status, 0, result.stderr);
+    const operations = result.calls.filter(({ tool }) => tool !== 'uname');
     assert.deepEqual(
-      result.calls
-        .filter(({ tool }) => tool !== 'uname')
-        .map(({ tool }) => tool),
-      ['curl', 'sha256sum', 'install'],
+      operations.map(({ tool, args }) => (tool === 'docker' ? args[0] : tool)),
+      ['create', 'cp', 'sha256sum', 'install', 'rm'],
     );
-    const download = result.calls.find(({ tool }) => tool === 'curl');
-    assert.equal(
-      download.args.at(-1),
-      `https://github.com/sigstore/cosign/releases/download/v2.5.2/cosign-linux-${platform}`,
-    );
-    for (const flag of [
-      '--fail',
-      '--show-error',
-      '--location',
-      '--retry-all-errors',
-    ])
-      assert.ok(download.args.includes(flag));
-    for (const [flag, value] of [
-      ['--retry', '3'],
-      ['--retry-delay', '2'],
-      ['--retry-max-time', '500'],
-      ['--connect-timeout', '15'],
-      ['--max-time', '120'],
-      ['--proto', '=https'],
-      ['--proto-redir', '=https'],
-      ['--write-out', '%{http_code}'],
-    ]) {
-      assert.equal(download.args[download.args.indexOf(flag) + 1], value, flag);
-    }
+    assert.deepEqual(operations[0].args, [
+      'create',
+      '--platform',
+      `linux/${platform}`,
+      '--network',
+      'none',
+      'ghcr.io/sigstore/cosign/cosign@sha256:23d07b53d59a1233e1ab5e7d082cf4182fc90067d2f86a662ba3003215cb0c95',
+    ]);
+    assert.deepEqual(operations[1].args, [
+      'cp',
+      'fixture-container:/ko-app/cosign',
+      'cosign',
+    ]);
+    assert.deepEqual(operations.at(-1).args, ['rm', 'fixture-container']);
     const check = result.calls.find(({ tool }) => tool === 'sha256sum');
     assert.deepEqual(check.args, ['--check', '--strict']);
     assert.equal(check.input, `${hashes[platform]}  cosign\n`);
@@ -141,17 +137,27 @@ for (const [arch, platform] of [
   });
 }
 
-test('download failure reports HTTP status and preserves curl exit and old binary', () => {
-  const result = runInstaller({ failure: 'download' });
-  assert.equal(result.status, 22);
-  assert.match(result.stderr, /HTTP 503, curl exit 22/);
-  assert.equal(result.installed, 'existing trusted binary');
-  assert.equal(
-    result.calls.some(({ tool }) => ['sha256sum', 'install'].includes(tool)),
-    false,
-  );
-  assert.doesNotMatch(result.stdout, /verified-version/);
-});
+for (const [failure, code, expected] of [
+  ['create', 125, ['create']],
+  ['copy', 1, ['create', 'cp', 'rm']],
+]) {
+  test(`preserves the installed binary on Docker ${failure} failure`, () => {
+    const result = runInstaller({ failure });
+    assert.equal(result.status, code);
+    assert.equal(result.installed, 'existing trusted binary');
+    assert.deepEqual(
+      result.calls
+        .filter(({ tool }) => tool === 'docker')
+        .map(({ args }) => args[0]),
+      expected,
+    );
+    assert.equal(
+      result.calls.some(({ tool }) => ['sha256sum', 'install'].includes(tool)),
+      false,
+    );
+    assert.doesNotMatch(result.stdout, /verified-version/);
+  });
+}
 
 test('checksum failure never installs or executes the download', () => {
   const result = runInstaller({ failure: 'checksum' });
@@ -174,7 +180,7 @@ for (const options of [
     const result = runInstaller(options);
     assert.equal(result.status, 1);
     assert.equal(
-      result.calls.some(({ tool }) => tool === 'curl'),
+      result.calls.some(({ tool }) => tool === 'docker'),
       false,
     );
     assert.equal(result.installed, 'existing trusted binary');

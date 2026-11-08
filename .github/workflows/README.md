@@ -67,19 +67,16 @@ Docker socket access.
 
 ## Cosign download failures
 
-Build and deploy jobs use `scripts/install-cosign.sh` to install Cosign v2.5.2
-from the official GitHub release. Linux amd64/arm64 checksums are pinned from the
-previous installer action. Downloads retry up to three times after the initial
-attempt, with connection and transfer timeouts, and report the final HTTP status
-and curl exit code on failure. A failed download or checksum never installs or
-executes the downloaded file; image signing and signature verification remain required.
+Build and deploy jobs use `scripts/install-cosign.sh` to extract Cosign v2.5.2
+from the official Sigstore image pinned by manifest digest. The script checks
+the extracted Linux amd64/arm64 binary against a pinned SHA-256 before installing
+it. Image signing and signature verification remain required.
 
 Run `node --test scripts/install-cosign.test.mjs` for the installer regression tests.
 The PR `Shell · Compose` job also downloads, verifies and runs the pinned binary
 on its Linux runner, so the real installation is checked before release.
-Repeated HTTP errors still fail the job; investigate the reported status rather than
-bypassing signature or checksum verification. Run CI on the commit containing this
-script update; rerunning an older run retains its original installer.
+Run CI on the commit containing this script update. Rerunning an older run uses
+the installer from that commit.
 
 ## GitHub Environment
 
