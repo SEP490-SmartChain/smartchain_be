@@ -182,8 +182,11 @@ jobs:
           IMAGE: ${{ steps.ref.outputs.value }}
         run: bash scripts/smoke-image.sh "$APP" "$IMAGE"
 
-      - if: steps.mode.outputs.build == 'true'
-        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+      - name: Install pinned Cosign
+        if: steps.mode.outputs.build == 'true'
+        run: |
+          bash scripts/install-cosign.sh "$RUNNER_TEMP/cosign-bin"
+          echo "$RUNNER_TEMP/cosign-bin" >> "$GITHUB_PATH"
 
       - name: Sign immutable image
         if: steps.mode.outputs.build == 'true'
