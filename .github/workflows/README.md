@@ -32,7 +32,13 @@ pinned to its manifest digest. This avoids release asset downloads that returned
 HTTP 504. The pinned scan action still uses the severity, secret detection,
 failure handling and SARIF settings in `ci.yml`.
 
-### CodeQL memory failures
+### CodeQL setup and memory
+
+The CodeQL job requests the newest complete stable CodeQL 2.x bundle in the
+GitHub runner tool cache, with a minimum version of 2.26.0. The Action resolves
+the requested version from that cache before attempting a release download.
+If the runner has no compatible bundle, the job uses the version linked to the
+pinned Action.
 
 The CodeQL job sets `CODEQL_RAM=3072` and `CODEQL_THREADS=1` for both initialization and analysis.
 These supported environment variables override inherited runner settings in the pinned Action.
