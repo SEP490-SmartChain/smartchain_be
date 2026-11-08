@@ -27,13 +27,18 @@ builds one image at a time. The quality gate still generates the native Prisma c
 engine loading from the built API/worker paths. Deployment and bootstrap connect to the VPS over
 SSH with the configured known-hosts secret.
 
-The PR filesystem scan installs Trivy 0.70.0 directly from its GitHub release and
-verifies the archive against the release's SHA-256 checksum before running the
-pinned scan action. This avoids the upstream installer's `get.trivy.dev` download
-endpoint, which failed DNS resolution on the hosted runner. Scan severity,
-secret detection, failure handling and SARIF output stay configured in `ci.yml`.
+The PR filesystem scan extracts Trivy 0.70.0 from the official Docker Hub image,
+pinned to its manifest digest. This avoids release asset downloads that returned
+HTTP 504. The pinned scan action still uses the severity, secret detection,
+failure handling and SARIF settings in `ci.yml`.
 
-### CodeQL memory failures
+### CodeQL setup and memory
+
+The CodeQL job requests the newest complete stable CodeQL 2.x bundle in the
+GitHub runner tool cache, with a minimum version of 2.26.0. The Action resolves
+the requested version from that cache before attempting a release download.
+If the runner has no compatible bundle, the job uses the version linked to the
+pinned Action.
 
 The CodeQL job sets `CODEQL_RAM=3072` and `CODEQL_THREADS=1` for both initialization and analysis.
 These supported environment variables override inherited runner settings in the pinned Action.
@@ -65,6 +70,19 @@ artifacts:
 `mock3pl` remains a local/dev project and participates in the code quality gate, but CD does not
 publish or deploy it. Traefik routes `production-api` and the long-lived n8n service; it has no
 Docker socket access.
+
+## Cosign download failures
+
+Build and deploy jobs use `scripts/install-cosign.sh` to extract Cosign v2.5.2
+from the official Sigstore image pinned by manifest digest. The script checks
+the extracted Linux amd64/arm64 binary against a pinned SHA-256 before installing
+it. Image signing and signature verification remain required.
+
+Run `node --test scripts/install-cosign.test.mjs` for the installer regression tests.
+The PR `Shell · Compose` job also downloads, verifies and runs the pinned binary
+on its Linux runner, so the real installation is checked before release.
+Run CI on the commit containing this script update. Rerunning an older run uses
+the installer from that commit.
 
 ## GitHub Environment
 

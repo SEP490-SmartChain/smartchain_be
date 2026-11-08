@@ -109,6 +109,9 @@ jobs:
       - name: Smoke script regression tests
         run: node --test scripts/smoke-image.test.mjs
 
+      - name: Cosign installer regression tests
+        run: node --test scripts/install-cosign.test.mjs
+
       # Xác định base/head SHA cho nx affected
       - uses: nrwl/nx-set-shas@dbe0650947e5f2c81f59190a38512cf49126fe6b # v4.3.0
         if: inputs.affected-only
