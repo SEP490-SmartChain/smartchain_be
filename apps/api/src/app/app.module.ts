@@ -158,8 +158,8 @@ import { createLoggerParams } from './config/logger.config';
   ],
   controllers: [
     OperationsExceptionsController,
-    ClaimsController,
     ClaimEvidenceTasksController,
+    ClaimsController,
     InventoryWorkflowController,
     ReturnWorkflowController,
     LotTraceController,
