@@ -27,6 +27,12 @@ builds one image at a time. The quality gate still generates the native Prisma c
 engine loading from the built API/worker paths. Deployment and bootstrap connect to the VPS over
 SSH with the configured known-hosts secret.
 
+The PR filesystem scan installs Trivy 0.70.0 directly from its GitHub release and
+verifies the archive against the release's SHA-256 checksum before running the
+pinned scan action. This avoids the upstream installer's `get.trivy.dev` download
+endpoint, which failed DNS resolution on the hosted runner. Scan severity,
+secret detection, failure handling and SARIF output stay configured in `ci.yml`.
+
 ### CodeQL memory failures
 
 The CodeQL job sets `CODEQL_RAM=3072` and `CODEQL_THREADS=1` for both initialization and analysis.

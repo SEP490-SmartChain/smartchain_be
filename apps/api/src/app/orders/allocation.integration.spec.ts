@@ -1,9 +1,10 @@
 import 'reflect-metadata';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { Queue, QueueEvents, Worker } from 'bullmq';
 import {
+  Prisma,
   PrismaClient,
   type Carrier,
   type CarrierService,
@@ -27,17 +28,34 @@ import {
 import { RulesModule } from '@orca/rules';
 import { RatingModule } from '@orca/rating';
 import { BillingFacade } from '@orca/billing';
-import { InventoryFacade, CancellationPutbackService } from '@orca/inventory';
+import {
+  AllocationStockReader,
+  InventoryFacade,
+  CancellationPutbackService,
+} from '@orca/inventory';
 import {
   OrderCancellationService,
   CarrierBookingClient,
   Mock3plCarrierBookingClient,
   RoutingCarrierBookingClient,
   RealCarrierBookingClient,
+  DispatchRepository,
+  DispatchService,
+  RedisCarrierBreaker,
+  type CarrierBookingAccount,
+  type PackedCarrierParcel,
   type CarrierBookingHttpClient,
 } from '@orca/dispatch';
-import type { DispatchCarrierDirectory } from '@orca/catalog';
 import {
+  DispatchCarrierDirectory,
+  CredentialCrypto,
+  CarrierEndpointResolver,
+  RatingCatalogueService,
+} from '@orca/catalog';
+import { RatingService, RatingCache, TariffRepository } from '@orca/rating';
+import { DispatchRuleReader, RuleEngine } from '@orca/rules';
+import {
+  AllocationCostPort,
   AllocationPolicyPort,
   EvidenceStorage,
   UploadRateLimiter,
@@ -362,7 +380,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
       }
       return row.value;
     }
-    async function fixture(stockQty = 4) {
+    async function fixture(stockQty = 4, fixtureTenantId = tenantId) {
       const warehouse = await owner.warehouse.create({
         data: {
           id: randomUUID(),
@@ -390,7 +408,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
       const product = await owner.product.create({
         data: {
           id: randomUUID(),
-          tenantId,
+          tenantId: fixtureTenantId,
           sku: randomUUID(),
           name: 'Synthetic rice',
           weightG: 10,
@@ -424,7 +442,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
       const lot = await owner.productLot.create({
         data: {
           id: randomUUID(),
-          tenantId,
+          tenantId: fixtureTenantId,
           productId: product.id,
           lotCode: randomUUID(),
           firstReceivedAt: new Date('2026-01-01'),
@@ -434,7 +452,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
       const stock = await owner.inventoryStock.create({
         data: {
           id: randomUUID(),
-          tenantId,
+          tenantId: fixtureTenantId,
           warehouseId: warehouse.id,
           productId: product.id,
           lotId: lot.id,
@@ -449,7 +467,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
         const created = await owner.order.create({
           data: {
             id: randomUUID(),
-            tenantId,
+            tenantId: fixtureTenantId,
             externalOrderCode: randomUUID(),
             sourceChannel: 'synthetic',
             recipientName: 'Synthetic recipient',
@@ -468,7 +486,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
         await owner.orderItem.create({
           data: {
             id: randomUUID(),
-            tenantId,
+            tenantId: fixtureTenantId,
             orderId: created.id,
             productId: product.id,
             qty,
@@ -491,7 +509,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
     async function pickedFixture(shared?: Awaited<ReturnType<typeof fixture>>) {
       const f = shared ?? (await fixture(4)),
         order = await f.order(2);
-      await allocation.allocate(tenantId, order.id);
+      await allocation.allocate(order.tenantId, order.id);
       const wave = await picking.createWave(
         {
           clientScanId: randomUUID(),
@@ -642,6 +660,340 @@ const admin = '00000300-0000-0000-0000-000000000001',
       });
       return { ...f, shipment, account, packing, carrier, service };
     }
+    it('dispatches a newly picked and packed order under an ACCEPTED standard contract without Admin confirmation', async () => {
+      const previous = await owner.tenant.findUniqueOrThrow({
+        where: { id: tenantId },
+      });
+      const source = await owner.sellerContract.findUniqueOrThrow({
+        where: { id: previous.currentContractId ?? '' },
+      });
+      const seller = await owner.tenant.create({
+        data: {
+          id: randomUUID(),
+          name: 'Synthetic dispatch regression seller',
+          slug: randomUUID(),
+        },
+      });
+      const dispatchTenantId = seller.id;
+      const dispatchSellerOwner = randomUUID();
+      await owner.user.create({
+        data: {
+          id: dispatchSellerOwner,
+          tenantId: dispatchTenantId,
+          email: `${dispatchSellerOwner}@example.test`,
+          passwordHash: 'synthetic-only',
+          fullName: 'Synthetic dispatch Owner',
+          emailVerifiedAt: new Date(),
+        },
+      });
+      const ownerRole = await owner.role.findUniqueOrThrow({
+        where: { code: 'SELLER_OWNER' },
+      });
+      await owner.userRole.create({
+        data: {
+          userId: dispatchSellerOwner,
+          tenantId: dispatchTenantId,
+          roleId: ownerRole.id,
+        },
+      });
+      const standard = await owner.sellerContract.create({
+        data: {
+          ...source,
+          tenantId: dispatchTenantId,
+          id: randomUUID(),
+          contractKind: 'STANDARD',
+          status: 'ACCEPTED',
+          acceptedByUserId: dispatchSellerOwner,
+          acceptedAt: new Date(),
+          confirmedByPlatformUserId: null,
+          confirmedAt: null,
+          signedEvidenceKey: null,
+        },
+      });
+      const cache = new RatingCache(
+        new ConfigService({
+          REDIS_URL: process.env['ALLOCATION_TEST_REDIS_URL'] ?? '',
+        }),
+      );
+      let breaker: RedisCarrierBreaker | undefined;
+      try {
+        await owner.tenant.update({
+          where: { id: dispatchTenantId },
+          data: { currentContractId: standard.id, serviceStatus: 'ACTIVE' },
+        });
+        const f = await pickedFixture(await fixture(4, dispatchTenantId));
+        const packing = appModule.get(PackingService);
+        const detail = await packing.detail(
+          f.context(staff, 'packing.read'),
+          f.parcel.id,
+        );
+        const packed = (await packing.pack(
+          f.context(staff, 'packing.create'),
+          f.parcel.id,
+          {
+            operationId: randomUUID(),
+            expectedVersion: f.parcel.version,
+            actualWeightG: 100,
+            actualLengthCm: '10',
+            actualWidthCm: '8',
+            actualHeightCm: '5',
+            contents: detail.items.map((i) => ({ itemId: i.id, qty: i.qty })),
+            materials: [],
+          },
+        )) as { id: string };
+        const event = await owner.outboxEvent.findFirstOrThrow({
+          where: {
+            tenantId: dispatchTenantId,
+            aggregateId: packed.id,
+            type: 'package.packed',
+          },
+        });
+        const job = {
+          tenantId: dispatchTenantId,
+          packageId: packed.id,
+          eventId: event.id,
+        };
+        const repository = new DispatchRepository(worker);
+
+        // This is the production query that previously rejected STANDARD/ACCEPTED.
+        expect((await repository.loadPacked(job)).contract.id).toBe(
+          standard.id,
+        );
+        await expect(
+          repository.loadPacked({ ...job, tenantId: randomUUID() }),
+        ).rejects.toMatchObject({ code: 'DISPATCH.PACKED_EVIDENCE_REQUIRED' });
+
+        const customAccepted = await owner.sellerContract.create({
+          data: {
+            ...source,
+            tenantId: dispatchTenantId,
+            id: randomUUID(),
+            status: 'ACCEPTED',
+            acceptedByUserId: dispatchSellerOwner,
+            acceptedAt: new Date(),
+          },
+        });
+        await owner.tenant.update({
+          where: { id: dispatchTenantId },
+          data: { currentContractId: customAccepted.id },
+        });
+        await expect(repository.loadPacked(job)).rejects.toMatchObject({
+          code: 'DISPATCH.CONTRACT_REQUIRED',
+        });
+        expect(
+          await owner.shipment.count({ where: { packingRecordId: packed.id } }),
+        ).toBe(0);
+        await owner.tenant.update({
+          where: { id: dispatchTenantId },
+          data: { currentContractId: standard.id },
+        });
+
+        const carrier = await owner.carrier.upsert({
+          where: { code: 'GHN' },
+          create: { code: 'GHN', name: 'Synthetic GHN' },
+          update: {},
+        });
+        const service = await owner.carrierService.create({
+          data: {
+            carrierId: carrier.id,
+            code: `QA-${randomUUID()}`,
+            name: 'Synthetic standard',
+            transportMode: 'ROAD',
+            volumetricDivisor: 6000,
+          },
+        });
+        const config = new ConfigService({
+          CARRIER_ENVIRONMENT: 'SANDBOX',
+          CREDENTIAL_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
+          CREDENTIAL_ENCRYPTION_KEY_VERSION: 'test',
+          DISPATCH_DEFAULT_SERVICE_ID: service.id,
+          DISPATCH_SERVICE_MAPPING_JSON: JSON.stringify({ [service.id]: '2' }),
+          DISPATCH_ADDRESS_MAPPING_JSON: JSON.stringify({
+            '01:00001': {
+              newAddress: true,
+              provinceName: 'Synthetic province',
+              wardName: 'Synthetic ward',
+            },
+          }),
+          REDIS_URL: process.env['ALLOCATION_TEST_REDIS_URL'],
+        });
+        const crypto = new CredentialCrypto(config);
+        const account = await owner.carrierAccount.create({
+          data: {
+            warehouseId: f.warehouse.id,
+            carrierId: carrier.id,
+            environment: 'SANDBOX',
+            status: 'CONNECTED',
+            authType: 'API_TOKEN',
+            encryptedCredentials: {
+              ...crypto.encrypt({ apiToken: 'synthetic-only', shopId: '1' }),
+            },
+            keyVersion: 'test',
+            maskedPreview: 'synthetic',
+            pickupMapping: { shop_id: '1' },
+          },
+        });
+        await owner.warehouse.update({
+          where: { id: f.warehouse.id },
+          data: { contactName: 'Synthetic sender', contactPhone: '0900000001' },
+        });
+        const zone = await owner.carrierZone.upsert({
+          where: {
+            carrierId_fromProvince_toProvince: {
+              carrierId: carrier.id,
+              fromProvince: '01',
+              toProvince: '01',
+            },
+          },
+          create: {
+            carrierId: carrier.id,
+            fromProvince: '01',
+            toProvince: '01',
+            zone: `TEST-${service.id}`,
+            etaDays: 2,
+          },
+          update: {},
+        });
+        const rate = await owner.carrierRateCard.create({
+          data: {
+            groupId: randomUUID(),
+            carrierId: carrier.id,
+            serviceId: service.id,
+            zone: zone.zone,
+            status: 'DRAFT',
+            baseWeightG: 1000,
+            basePrice: '10000',
+            stepWeightG: 500,
+            stepPrice: '0',
+            effectiveAt: new Date('2026-01-01'),
+            roundingPolicy: {
+              version: 1,
+              divisor: 6000,
+              roundingGram: 500,
+              returnFeeVnd: '0',
+              declaredValuePpm: 0,
+            },
+          },
+        });
+        await owner.carrierRateCard.update({
+          where: { id: rate.id },
+          data: { status: 'PUBLISHED' },
+        });
+        const catalogue = new RatingCatalogueService(worker);
+        breaker = new RedisCarrierBreaker(config);
+        const trackingNumber = `QA-${randomUUID().replaceAll('-', '').slice(0, 20)}`;
+        const create = jest.fn(
+          async (
+            _account: CarrierBookingAccount,
+            parcel: PackedCarrierParcel,
+          ) => ({
+            trackingNumber,
+            reference: parcel.reference,
+          }),
+        );
+        const labelBytes = Buffer.from('%PDF-1.4 synthetic test label');
+        const storedLabels = new Map<string, Uint8Array>();
+        const dispatch = new DispatchService(
+          repository,
+          config,
+          new RatingService(
+            new TariffRepository(worker, catalogue),
+            catalogue,
+            config,
+            cache,
+          ),
+          new DispatchCarrierDirectory(
+            worker,
+            crypto,
+            new CarrierEndpointResolver(worker),
+            config,
+          ),
+          new DispatchRuleReader(worker),
+          new RuleEngine(),
+          breaker,
+          {
+            create,
+            label: async () => labelBytes,
+            resolve: async () => ({ kind: 'UNRESOLVED', reason: 'TEST_ONLY' }),
+            lookup: async () => {
+              throw new Error('Unexpected lookup');
+            },
+            cancel: async () => {
+              throw new Error('Unexpected cancellation');
+            },
+            track: async () => {
+              throw new Error('Unexpected tracking');
+            },
+          },
+          {
+            put: async (key, value) => {
+              storedLabels.set(key, value);
+            },
+            get: async (key) => storedLabels.get(key) ?? new Uint8Array(),
+          },
+        );
+
+        await dispatch.process(job);
+        await dispatch.process(job);
+
+        const shipment = await owner.shipment.findFirstOrThrow({
+          where: { packingRecordId: packed.id },
+        });
+        expect(shipment).toMatchObject({
+          bookingState: 'CONFIRMED',
+          trackingNumber,
+          carrierAccountId: account.id,
+        });
+        expect(shipment.codAmountVnd?.toFixed(0)).toBe('230000');
+        expect(shipment.labelUrl).toBe(
+          `shipment-labels/${dispatchTenantId}/${shipment.id}.pdf`,
+        );
+        expect(storedLabels.get(shipment.labelUrl ?? '')).toEqual(labelBytes);
+        expect(create).toHaveBeenCalledTimes(1);
+        expect(create).toHaveBeenCalledWith(
+          expect.objectContaining({ environment: 'SANDBOX' }),
+          expect.objectContaining({
+            status: 'PACKED',
+            contentsVerified: true,
+            weightG: 100,
+            codVnd: '230000',
+          }),
+        );
+        expect(
+          await owner.shipment.count({ where: { packingRecordId: packed.id } }),
+        ).toBe(1);
+        expect(
+          await owner.outboxEvent.findUniqueOrThrow({
+            where: { id: event.id },
+          }),
+        ).toMatchObject({ status: 'PUBLISHED' });
+        expect(
+          await owner.fulfillmentOrder.findUniqueOrThrow({
+            where: { id: f.parcel.id },
+          }),
+        ).toMatchObject({ status: 'LABEL_CREATED' });
+        const options = await packing.handoverOptions(
+          f.context(staff, 'handover.read'),
+        );
+        expect(options.shipments).toEqual([
+          expect.objectContaining({
+            id: shipment.id,
+            trackingNumber,
+          }),
+        ]);
+        expect(
+          await owner.sellerContract.findUniqueOrThrow({
+            where: { id: standard.id },
+          }),
+        ).toMatchObject({
+          status: 'ACCEPTED',
+          confirmedByPlatformUserId: null,
+        });
+      } finally {
+        await breaker?.onModuleDestroy();
+        cache.onModuleDestroy();
+      }
+    });
     async function handoverPhoto(
       packing: PackingService,
       context: OrcaDatabaseContext,
@@ -698,7 +1050,18 @@ const admin = '00000300-0000-0000-0000-000000000001',
       expect(saved).toMatchObject({
         status: 'SIGNED',
         carrierAckRef: null,
+        carrierSignerName: input.carrierSignerName,
         evidenceKey,
+      });
+      const printOptions = await f.packing.handoverOptions(
+        f.context(staff, 'handover.read'),
+      );
+      expect(
+        printOptions.manifests.find((m) => m.id === manifest.id),
+      ).toMatchObject({
+        carrierSignerName: input.carrierSignerName,
+        signedAt: saved.signedAt,
+        hasHandoverPhoto: true,
       });
       expect(saved.manifestCode).toMatch(/^BG-\d{8}-[A-F0-9]{12}$/);
       expect(
@@ -2743,6 +3106,40 @@ const admin = '00000300-0000-0000-0000-000000000001',
         ).reservedQty,
       ).toBe(1);
     });
+    it('serves the read-only manager backlog from real allocated fulfillment rows', async () => {
+      const f = await fixture(),
+        order = await f.order();
+      await allocation.allocate(tenantId, order.id);
+
+      const result = await picking.backlog(
+        f.context(manager, 'execution.read'),
+      );
+
+      expect(result.lines).toEqual([
+        expect.objectContaining({
+          orderCode: order.externalOrderCode,
+          parcelNo: 1,
+          sku: f.product.sku,
+          binCode: f.bin.code,
+          lotCode: f.lot.lotCode,
+          remainingQty: 2,
+          eligibility: 'READY',
+        }),
+      ]);
+      expect(result.pageTotals).toEqual({
+        lines: 1,
+        readyLines: 1,
+        blockedLines: 0,
+      });
+      const outOfScopeCodes = await app.withOrcaContext(
+        f.context(manager, 'execution.read'),
+        (tx) =>
+          tx.$queryRaw<{ parentOrderId: string; externalOrderCode: string }[]>`
+            SELECT parent_order_id AS "parentOrderId", external_order_code AS "externalOrderCode"
+            FROM public.orca_pick_order_codes(${randomUUID()}::uuid, ${[order.id]}::uuid[])`,
+      );
+      expect(outOfScopeCodes).toEqual([]);
+    });
     it('blocks wrong-lot scans, replays a correct partial pick and preserves picked stock on shortage', async () => {
       const f = await fixture(),
         order = await f.order();
@@ -3352,6 +3749,53 @@ const admin = '00000300-0000-0000-0000-000000000001',
           candidates: expect.any(Array),
         },
       });
+      const projection = (sellerUserId: string, seller = tenantId) =>
+        app.withOrcaContext(
+          {
+            actorScope: 'TENANT',
+            sellerUserId,
+            tenantId: seller,
+            action: 'orders.read',
+          },
+          (tx) =>
+            tx.$queryRaw<
+              {
+                parcel_id: string;
+                extra_shipping_fee_vnd: string;
+                saved_goods_value_vnd: string;
+              }[]
+            >`SELECT * FROM public.orca_order_total_cost(${order.id}::uuid)`,
+        );
+      expect(await projection(sellerOwner)).toEqual([
+        {
+          parcel_id: parcel.id,
+          extra_shipping_fee_vnd: '0',
+          saved_goods_value_vnd: '0',
+        },
+      ]);
+      expect(await projection(sellerOwner, randomUUID())).toEqual([]);
+      const sellerStaff = await owner.user.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          email: `${randomUUID()}@example.test`,
+          passwordHash: 'synthetic-only',
+          fullName: 'Synthetic seller Staff',
+        },
+      });
+      const sellerStaffRole = await owner.role.findUniqueOrThrow({
+        where: { code: 'SELLER_STAFF' },
+      });
+      await owner.userRole.create({
+        data: { userId: sellerStaff.id, tenantId, roleId: sellerStaffRole.id },
+      });
+      expect(await projection(sellerStaff.id)).toEqual([]);
+      await allocation.allocate(tenantId, order.id);
+      expect(
+        await owner.dispatchDecision.count({
+          where: { fulfillmentOrderId: parcel.id, kind: 'ALLOCATION' },
+        }),
+      ).toBe(1);
     });
     it('leaves durable operational evidence when allocation or wave retries are exhausted', async () => {
       const f = await fixture(),
@@ -5832,6 +6276,206 @@ const admin = '00000300-0000-0000-0000-000000000001',
           where: { id: replacementPosition.id },
         }),
       ).toMatchObject({ onHandQty: 0, reservedQty: 0 });
+    });
+    it('QA cost horizon ends at outbound eligibility cutoff', async () => {
+      const f = await fixture(0);
+      await owner.product.update({
+        where: { id: f.product.id },
+        data: {
+          trackExpiry: true,
+          shelfLifeDays: 365,
+          minOutboundDays: 4,
+          declaredCostVnd: '10000',
+        },
+      });
+      const today = new Date(
+        new Date().toLocaleDateString('en-CA', {
+          timeZone: 'Asia/Ho_Chi_Minh',
+        }) + 'T00:00:00Z',
+      );
+      const expiry = new Date(today.getTime() + 6 * 86400000);
+      const lot = await owner.productLot.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          productId: f.product.id,
+          lotCode: randomUUID(),
+          firstReceivedAt: new Date('2026-01-01'),
+          manufacturedOn: new Date('2026-01-01'),
+          expiresOn: expiry,
+          status: 'SELLABLE',
+        },
+      });
+      await owner.inventoryStock.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          warehouseId: f.warehouse.id,
+          productId: f.product.id,
+          lotId: lot.id,
+          binId: f.bin.id,
+          onHandQty: 10,
+          stockState: 'SELLABLE',
+          unitWeightG: 10,
+          unitVolumeM3: '0.000001',
+        },
+      });
+      const order = await f.order(1);
+      const rows = await worker.withSystemJobContext(
+        'order_allocation',
+        'inventory.update',
+        (tx) =>
+          workerModule
+            .get(AllocationStockReader)
+            .readCostInputs(tx, tenantId, new Date(), [f.product.id]),
+        { tenantId, jobId: order.id },
+      );
+      const row = rows.find((r) => r.lotId === lot.id);
+      expect(row?.remainingDays).toBe(2);
+      for (const minimum of [5, 6]) {
+        await owner.product.update({
+          where: { id: f.product.id },
+          data: { minOutboundDays: minimum },
+        });
+        const boundary = await worker.withSystemJobContext(
+          'order_allocation',
+          'inventory.update',
+          (tx) =>
+            workerModule
+              .get(AllocationStockReader)
+              .readCostInputs(tx, tenantId, new Date(), [f.product.id]),
+          { tenantId, jobId: order.id },
+        );
+        expect(boundary.find((r) => r.lotId === lot.id)?.remainingDays).toBe(
+          6 - minimum,
+        );
+      }
+      await owner.product.update({
+        where: { id: f.product.id },
+        data: { trackExpiry: false },
+      });
+      const untracked = await worker.withSystemJobContext(
+        'order_allocation',
+        'inventory.update',
+        (tx) =>
+          workerModule
+            .get(AllocationStockReader)
+            .readCostInputs(tx, tenantId, new Date(), [f.product.id]),
+        { tenantId, jobId: order.id },
+      );
+      expect(
+        untracked.find((r) => r.lotId === lot.id)?.remainingDays,
+      ).toBeNull();
+    });
+    it('QA mixed warehouse policies retain total-cost explanation for the chosen nearest warehouse', async () => {
+      const a = await fixture(),
+        b = await fixture(),
+        order = await a.order();
+      await owner.warehouse.update({
+        where: { id: b.warehouse.id },
+        data: { provinceCode: '48', wardCode: '20194', region: 'CENTRAL' },
+      });
+      await owner.inventoryStock.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          warehouseId: b.warehouse.id,
+          productId: a.product.id,
+          lotId: a.lot.id,
+          binId: b.bin.id,
+          onHandQty: 4,
+          stockState: 'SELLABLE',
+          unitWeightG: 10,
+          unitVolumeM3: '0.000001',
+        },
+      });
+      const rule = jest
+        .spyOn(workerModule.get(AllocationPolicyPort), 'evaluate')
+        .mockImplementation(async (_tx, input) => ({
+          strategy:
+            input.warehouseId === b.warehouse.id
+              ? 'TOTAL_COST'
+              : 'NEAREST_WAREHOUSE',
+          ruleId: null,
+          ruleVersion: null,
+        }));
+      const prices = jest
+        .spyOn(workerModule.get(AllocationCostPort), 'estimate')
+        .mockImplementation(async (_tx, input) => ({
+          sellVnd: input.warehouseId === a.warehouse.id ? '20000' : '33000',
+          tariffVersionId: 'synthetic',
+          lineId: 'synthetic',
+        }));
+      try {
+        await allocation.allocate(tenantId, order.id);
+      } finally {
+        rule.mockRestore();
+        prices.mockRestore();
+      }
+      const parcel = await owner.fulfillmentOrder.findFirstOrThrow({
+        where: { parentOrderId: order.id },
+      });
+      const decision = await owner.dispatchDecision.findFirstOrThrow({
+        where: { fulfillmentOrderId: parcel.id, kind: 'ALLOCATION' },
+      });
+      const projection = await app.withOrcaContext(
+        {
+          actorScope: 'TENANT',
+          sellerUserId: sellerOwner,
+          tenantId,
+          action: 'orders.read',
+        },
+        (tx) =>
+          tx.$queryRaw`SELECT * FROM public.orca_order_total_cost(${order.id}::uuid)`,
+      );
+      expect(decision.snapshot).toMatchObject({
+        costSearch: {
+          globalOptimum: false,
+          activatingPolicies: [
+            {
+              warehouseId: b.warehouse.id,
+              ruleId: null,
+              ruleVersion: null,
+            },
+          ],
+        },
+      });
+      expect(projection).toHaveLength(1);
+      expect(decision.decisionReason).toBe('TOTAL_COST');
+      await owner.dispatchDecision.create({
+        data: {
+          ...decision,
+          snapshot: {
+            ...(decision.snapshot as Prisma.InputJsonObject),
+            costSearch: {
+              ...((decision.snapshot as Prisma.InputJsonObject)
+                .costSearch as Prisma.InputJsonObject),
+              extraShippingFeeVnd: '17000',
+              savedGoodsValueVnd: '81000',
+            },
+          },
+          id: randomUUID(),
+          decisionVersion: decision.decisionVersion + 1,
+          decisionReason: 'NEAREST_WAREHOUSE',
+        },
+      });
+      const historical = await app.withOrcaContext(
+        {
+          actorScope: 'TENANT',
+          sellerUserId: sellerOwner,
+          tenantId,
+          action: 'orders.read',
+        },
+        (tx) =>
+          tx.$queryRaw`SELECT * FROM public.orca_order_total_cost(${order.id}::uuid)`,
+      );
+      expect(historical).toEqual([
+        {
+          parcel_id: parcel.id,
+          extra_shipping_fee_vnd: '17000',
+          saved_goods_value_vnd: '81000',
+        },
+      ]);
     });
   },
 );

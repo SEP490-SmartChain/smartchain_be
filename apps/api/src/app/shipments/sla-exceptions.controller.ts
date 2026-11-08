@@ -98,4 +98,21 @@ export class SlaExceptionsController {
       id,
     );
   }
+
+  @Post(':id/retry-label')
+  @RequireRoles('ORCA_ADMIN', 'OPS_DISPATCHER')
+  @RequireOrcaAction('shipment.update')
+  @ApiOperation({
+    summary:
+      'Retry carrier label retrieval for an owned confirmed shipment; never creates a new waybill',
+  })
+  retryLabel(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.monitor.retryLabel(
+      orcaDatabaseContext(actor, 'shipment.update'),
+      id,
+    );
+  }
 }

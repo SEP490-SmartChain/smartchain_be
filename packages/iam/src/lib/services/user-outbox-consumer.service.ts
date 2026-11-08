@@ -265,7 +265,7 @@ export class UserOutboxConsumerService
           // Enqueue email job — payload contains IDs only, no secrets (see convention §4.2)
           await this.invitationQueue.enqueue({
             version: 1,
-            jobId: `invitation:${event.aggregateId}`,
+            jobId: `invitation-${event.aggregateId}`,
             tenantId: event.tenantId,
             userId: event.aggregateId,
           });

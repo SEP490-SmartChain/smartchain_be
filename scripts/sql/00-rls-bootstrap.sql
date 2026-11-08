@@ -348,6 +348,23 @@ DO $$ DECLARE principal text; BEGIN
  END LOOP;
 END $$;
 
+-- Cycle-count helpers are granted during migration only to existing request roles.
+-- Restore the same narrow grants when bootstrap provisions a role after replay.
+DO $$ DECLARE principal text; helper text; BEGIN
+ FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+   FOREACH helper IN ARRAY ARRAY[
+    'public.orca_count_warehouse_staff(uuid)',
+    'public.orca_count_movement_valid(uuid,uuid,uuid,uuid,text,text,integer,integer)'
+   ] LOOP
+    IF to_regprocedure(helper) IS NOT NULL THEN
+     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO %I',to_regprocedure(helper),principal);
+    END IF;
+   END LOOP;
+  END IF;
+ END LOOP;
+END $$;
+
 DO $$ BEGIN
  IF to_regprocedure('public.orca_warehouse_outbox_evidence_allowed(text,text,uuid,uuid,jsonb,text)') IS NOT NULL THEN
   GRANT EXECUTE ON FUNCTION public.orca_warehouse_outbox_evidence_allowed(text,text,uuid,uuid,jsonb,text) TO app_user;

@@ -247,6 +247,38 @@ export class SellerOrdersService {
         },
         take: 300,
       });
+      const shipmentIds = shipments.map((shipment) => shipment.id);
+      const latestTrackingEvents = shipmentIds.length
+        ? await tx.$queryRaw<
+            {
+              shipment_id: string;
+              standard_status: string;
+              event_time: Date;
+              is_applied: boolean;
+            }[]
+          >`
+            SELECT DISTINCT ON (shipment_id)
+              shipment_id::text, standard_status, event_time, is_applied
+            FROM public.tracking_events
+            WHERE tenant_id = ${context.tenantId}::uuid
+              AND shipment_id = ANY(${shipmentIds}::uuid[])
+            ORDER BY shipment_id, event_time DESC, id DESC
+          `
+        : [];
+      const latestTrackingByShipment = new Map(
+        latestTrackingEvents.map((event) => [
+          event.shipment_id,
+          {
+            standardStatus: event.standard_status,
+            eventTime: event.event_time,
+            isApplied: event.is_applied,
+          },
+        ]),
+      );
+      const shipmentProgress = shipments.map((shipment) => ({
+        ...shipment,
+        latestEvent: latestTrackingByShipment.get(shipment.id) ?? null,
+      }));
       // Only names/codes for products already belonging to this seller's visible order leave this read model.
       await PrismaService.applyOrcaContext(tx, {
         ...context,
@@ -288,6 +320,15 @@ export class SellerOrdersService {
           }[];
         }[]
       >`SELECT * FROM public.orca_order_allocation(${id}::uuid)`;
+      const allocationCosts = includeMoney
+        ? await tx.$queryRaw<
+            {
+              parcel_id: string;
+              extra_shipping_fee_vnd: string | null;
+              saved_goods_value_vnd: string | null;
+            }[]
+          >`SELECT * FROM public.orca_order_total_cost(${id}::uuid)`
+        : [];
       const locations = includeMoney
         ? await tx.adminDivision.findMany({
             where: {
@@ -365,13 +406,27 @@ export class SellerOrdersService {
             lots: allocation.find((a) => a.parcel_id === child.id)?.lots ?? [],
           },
           ...(includeMoney ? { codAmount: child.codAmount?.toString() } : {}),
+          ...(includeMoney &&
+          allocationCosts.some((cost) => cost.parcel_id === child.id)
+            ? {
+                allocationCost: {
+                  extraShippingFeeVnd:
+                    allocationCosts.find((cost) => cost.parcel_id === child.id)
+                      ?.extra_shipping_fee_vnd ?? null,
+                  savedGoodsValueVnd:
+                    allocationCosts.find((cost) => cost.parcel_id === child.id)
+                      ?.saved_goods_value_vnd ?? null,
+                  globalOptimum: false as const,
+                },
+              }
+            : {}),
           items: child.items.map((item) => ({
             productId: item.productId,
             qty: item.qty,
             ...lineNames(item.productId),
           })),
           parcels: child.orcaPackingRecordFulfillmentOrderId,
-          shipments: shipments.filter(
+          shipments: shipmentProgress.filter(
             (shipment) => shipment.fulfillmentOrderId === child.id,
           ),
         })),

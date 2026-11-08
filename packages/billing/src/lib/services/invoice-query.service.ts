@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
@@ -8,6 +9,7 @@ import type { CursorPaginatedData } from '@orca/shared';
 import { commercialError } from '../domain/commercial.errors';
 import { allocationState } from '../domain/commercial.rules';
 import { billingDate } from '../domain/billing-calendar';
+import { bankTransferQr } from '../domain/bank-transfer-qr';
 import { invoicePdf } from '../domain/invoice-pdf';
 import type {
   InvoiceQueryDto,
@@ -72,6 +74,7 @@ export class InvoiceQueryService {
   constructor(
     private readonly db: PrismaService,
     private readonly clock: BillingClock,
+    @Optional() private readonly config?: ConfigService,
   ) {}
 
   private seller(actor: AuthPrincipal, target?: string): string {
@@ -221,6 +224,19 @@ export class InvoiceQueryService {
         'This invoice has no outstanding payable obligation.',
         'BUSINESS_RULE',
       );
+    const bankTransfer =
+      invoice.documentType === 'ONBOARDING'
+        ? bankTransferQr(
+            {
+              bankCode: this.config?.get<string>('SEPAY_BANK_CODE'),
+              bankBin: this.config?.get<string>('SEPAY_BANK_BIN'),
+              accountNumber: this.config?.get<string>('SEPAY_ACCOUNT_NUMBER'),
+              accountName: this.config?.get<string>('SEPAY_ACCOUNT_NAME'),
+            },
+            invoice.invoiceNo,
+            invoice.outstandingVnd,
+          )
+        : undefined;
     return {
       invoiceId: id,
       reference: invoice.invoiceNo,
@@ -228,6 +244,7 @@ export class InvoiceQueryService {
       dueOn: invoice.dueOn,
       method: 'VERIFIED_BANK_TRANSFER',
       verificationRequired: true,
+      ...(bankTransfer ? { bankTransfer } : {}),
     };
   }
 

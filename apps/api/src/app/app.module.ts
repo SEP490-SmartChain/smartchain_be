@@ -32,7 +32,14 @@ import { FanoutModule, SellerNotificationService } from '@orca/fanout';
 import { AuthGuard, IamModule } from '@orca/iam';
 import { InventoryModule } from '@orca/inventory';
 import { OrdersModule, OrderNotificationSource } from '@orca/orders';
-import { AiGatewayModule, PlatformModule } from '@orca/platform';
+import {
+  AiGatewayModule,
+  PlatformModule,
+  OperationsExceptionService,
+} from '@orca/platform';
+import { OperationsRecoveryPort, OperationsCorrectionPort } from '@orca/shared';
+import { OperationsRecoveryAdapter } from './platform/operations-recovery.adapter';
+import { OperationsExceptionsController } from './platform/operations-exceptions.controller';
 import { RatingModule } from '@orca/rating';
 import { ReconciliationModule } from '@orca/reconciliation';
 import { RulesModule } from '@orca/rules';
@@ -148,6 +155,7 @@ import { createLoggerParams } from './config/logger.config';
     PlatformModule,
   ],
   controllers: [
+    OperationsExceptionsController,
     InventoryWorkflowController,
     ReturnWorkflowController,
     LotTraceController,
@@ -224,6 +232,9 @@ import { createLoggerParams } from './config/logger.config';
     BinRelocationController,
   ],
   providers: [
+    OperationsExceptionService,
+    { provide: OperationsRecoveryPort, useClass: OperationsRecoveryAdapter },
+    { provide: OperationsCorrectionPort, useExisting: OperationsRecoveryPort },
     {
       provide: SellerNotificationService,
       inject: [

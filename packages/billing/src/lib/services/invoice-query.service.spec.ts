@@ -1,4 +1,5 @@
 import { Test } from '@nestjs/testing';
+import { ConfigService } from '@nestjs/config';
 import { Prisma, type InvoiceStatus } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
@@ -21,7 +22,11 @@ const actor: AuthPrincipal = {
   avatarUrl: null,
 };
 
-async function fixture(count = 101, status: InvoiceStatus = 'ISSUED') {
+async function fixture(
+  count = 101,
+  status: InvoiceStatus = 'ISSUED',
+  config: Record<string, string> = {},
+) {
   const rows = Array.from({ length: count }, (_, i) => ({
     id: `line-${i}`,
     lineNo: i + 1,
@@ -75,6 +80,10 @@ async function fixture(count = 101, status: InvoiceStatus = 'ISSUED') {
   const module = await Test.createTestingModule({
     providers: [
       InvoiceQueryService,
+      {
+        provide: ConfigService,
+        useValue: { get: (key: string) => config[key] },
+      },
       { provide: PrismaService, useValue: db },
       {
         provide: BillingClock,
@@ -161,6 +170,144 @@ describe('InvoiceQueryService.pdf', () => {
         f.service.pdf(actor, id, '10220002-0000-4000-8000-000000000001'),
       ).rejects.toMatchObject({ code: 'COMMERCIAL.INVOICE_SCOPE_DENIED' });
       expect(f.db.withOrcaActor).not.toHaveBeenCalled();
+    } finally {
+      await f.module.close();
+    }
+  });
+});
+
+const receiving = {
+  SEPAY_BANK_CODE: 'MB',
+  SEPAY_BANK_BIN: '970422',
+  SEPAY_ACCOUNT_NUMBER: '000123456789',
+};
+const payable = (documentType = 'ONBOARDING', paid = '250') => ({
+  id,
+  contractId: id,
+  invoiceNo: `ONB-${id}`,
+  documentType,
+  status: 'ISSUED',
+  periodKey: '2026-11',
+  issuedAt: new Date('2026-11-01'),
+  dueOn: new Date('2026-11-08'),
+  totalVnd: new Prisma.Decimal('1000'),
+  orcaPaymentObligationInvoiceId: [
+    {
+      amountDueVnd: new Prisma.Decimal('1000'),
+      ledgerOffsets: [],
+      orcaPaymentAllocationPaymentObligationId: [
+        {
+          amountVnd: new Prisma.Decimal(paid),
+          orcaPaymentTransaction: { status: 'VERIFIED' },
+        },
+      ],
+    },
+  ],
+});
+
+describe('InvoiceQueryService.paymentInstructions', () => {
+  it('encodes only the outstanding amount on the authenticated Owner read path', async () => {
+    const f = await fixture(1, 'ISSUED', receiving);
+    try {
+      f.tx.invoice.findFirst.mockResolvedValue(payable());
+      const result = await f.service.paymentInstructions(actor, id);
+      expect(result.amountVnd).toBe('750');
+      expect(result.verificationRequired).toBe(true);
+      expect(result.bankTransfer).toMatchObject({
+        bankCode: 'MB',
+        content: `ORCAONB${id.replaceAll('-', '').toUpperCase()}`,
+      });
+      expect(result.bankTransfer?.qrPayload).toContain('5403750');
+      expect(f.db.withOrcaActor).toHaveBeenCalledWith(
+        expect.objectContaining({ tenantId: id, action: 'finance.read' }),
+        expect.any(Function),
+      );
+      expect(f.tx.invoice.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id, tenantId: id } }),
+      );
+    } finally {
+      await f.module.close();
+    }
+  });
+  it.each(['PLAN', 'ADJUSTMENT'])(
+    'preserves manual instructions without automatic SePay QR for %s',
+    async (kind) => {
+      const f = await fixture(1, 'ISSUED', receiving);
+      try {
+        f.tx.invoice.findFirst.mockResolvedValue(payable(kind));
+        expect(
+          (await f.service.paymentInstructions(actor, id)).bankTransfer,
+        ).toBeUndefined();
+      } finally {
+        await f.module.close();
+      }
+    },
+  );
+  it('keeps legacy instructions when bank setup is missing', async () => {
+    const f = await fixture(1);
+    try {
+      f.tx.invoice.findFirst.mockResolvedValue(payable());
+      expect(await f.service.paymentInstructions(actor, id)).toMatchObject({
+        amountVnd: '750',
+        method: 'VERIFIED_BANK_TRANSFER',
+      });
+      expect(
+        (await f.service.paymentInstructions(actor, id)).bankTransfer,
+      ).toBeUndefined();
+    } finally {
+      await f.module.close();
+    }
+  });
+  it.each([
+    ['ONBOARDING', '1000'],
+    ['SERVICE', '250'],
+  ])('rejects a paid or non-payable invoice %s', async (kind, paid) => {
+    const f = await fixture(1, 'ISSUED', receiving);
+    try {
+      f.tx.invoice.findFirst.mockResolvedValue(payable(kind, paid));
+      await expect(
+        f.service.paymentInstructions(actor, id),
+      ).rejects.toMatchObject({ code: 'COMMERCIAL.INVOICE_NOT_PAYABLE' });
+    } finally {
+      await f.module.close();
+    }
+  });
+  it.each([
+    { ...actor, roles: ['SELLER_STAFF'] as const },
+    {
+      ...actor,
+      actorScope: 'PLATFORM' as const,
+      tenantId: null,
+      roles: ['ORCA_ACCOUNTANT'] as const,
+    },
+  ])(
+    'rejects non-Owner instructions before reading financial data %#',
+    async (principal) => {
+      const f = await fixture(1, 'ISSUED', receiving);
+      try {
+        await expect(
+          f.service.paymentInstructions(principal, id),
+        ).rejects.toMatchObject({ code: 'COMMERCIAL.INVOICE_OWNER_REQUIRED' });
+        expect(f.db.withOrcaActor).not.toHaveBeenCalled();
+      } finally {
+        await f.module.close();
+      }
+    },
+  );
+  it('does not find a different seller invoice and does not expose webhook credentials', async () => {
+    const f = await fixture(1, 'ISSUED', {
+      ...receiving,
+      SEPAY_WEBHOOK_SECRET: 'synthetic-private-secret',
+    });
+    try {
+      f.tx.invoice.findFirst.mockResolvedValueOnce(null);
+      await expect(
+        f.service.paymentInstructions(actor, id),
+      ).rejects.toMatchObject({ code: 'COMMERCIAL.INVOICE_NOT_FOUND' });
+      f.tx.invoice.findFirst.mockResolvedValue(payable());
+      expect(
+        JSON.stringify(await f.service.paymentInstructions(actor, id)),
+      ).not.toContain('synthetic-private-secret');
     } finally {
       await f.module.close();
     }

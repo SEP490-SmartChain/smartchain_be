@@ -13,7 +13,10 @@ export interface SlaScanResult {
   readonly resolved: number;
 }
 
-export type SlaReason = 'SLA.HANDOVER_OVERDUE' | 'SLA.TRACKING_STALLED';
+export type SlaReason =
+  | 'SLA.HANDOVER_OVERDUE'
+  | 'SLA.TRACKING_STALLED'
+  | 'DISPATCH.LABEL_RETRIES_EXHAUSTED';
 
 export interface SlaExceptionView {
   readonly id: string;
@@ -31,6 +34,7 @@ export interface SlaExceptionView {
   readonly isAssigned: boolean;
   readonly isAssignedToMe: boolean;
   readonly resolution: string | null;
+  readonly canRetryLabel: boolean;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -51,6 +55,7 @@ interface ExceptionRow {
   readonly assigned_to_me: boolean;
   readonly is_assigned: boolean;
   readonly resolution_ref: string | null;
+  readonly can_retry_label: boolean;
   readonly created_at: Date;
   readonly updated_at: Date;
 }
@@ -157,6 +162,7 @@ export class SlaMonitorService {
         isAssigned: row.is_assigned,
         isAssignedToMe: row.assigned_to_me,
         resolution: resolution(row.resolution_ref),
+        canRetryLabel: row.can_retry_label,
         createdAt: row.created_at.toISOString(),
         updatedAt: row.updated_at.toISOString(),
       })),
@@ -211,6 +217,45 @@ export class SlaMonitorService {
           category: 'CONFLICT',
           code: 'SLA.EXCEPTION_ASSIGNED',
           message: 'Another operator already owns this breach.',
+          cause: error,
+        });
+      throw error;
+    }
+  }
+
+  async retryLabel(
+    context: OrcaDatabaseContext,
+    exceptionId: string,
+  ): Promise<{ id: string; status: 'ASSIGNED' }> {
+    try {
+      const rows = await this.prisma.withOrcaActor(
+        { ...context, action: 'shipment.update' },
+        (tx) => tx.$queryRaw<{ result: { id: string; status: 'ASSIGNED' } }[]>`
+          SELECT orca_dispatch_retry_label(${exceptionId}::uuid) AS result`,
+      );
+      const result = rows[0]?.result;
+      if (!result)
+        throw new ApplicationError({
+          category: 'DEPENDENCY_UNAVAILABLE',
+          code: 'DISPATCH.LABEL_RETRY_FAILED',
+          message: 'The label retry could not be scheduled.',
+        });
+      return result;
+    } catch (error) {
+      if (error instanceof ApplicationError) throw error;
+      const message = error instanceof Error ? error.message : '';
+      if (message.includes('DISPATCH_LABEL_EXCEPTION_NOT_OWNED'))
+        throw new ApplicationError({
+          category: 'AUTHORIZATION',
+          code: 'DISPATCH.LABEL_EXCEPTION_NOT_OWNED',
+          message: 'Assign this label exception to yourself before retrying.',
+          cause: error,
+        });
+      if (message.includes('DISPATCH_LABEL_RETRY_NOT_AVAILABLE'))
+        throw new ApplicationError({
+          category: 'CONFLICT',
+          code: 'DISPATCH.LABEL_RETRY_NOT_AVAILABLE',
+          message: 'The shipment is no longer eligible for a label retry.',
           cause: error,
         });
       throw error;

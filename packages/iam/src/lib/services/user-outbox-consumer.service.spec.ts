@@ -278,4 +278,47 @@ describe('UserOutboxConsumerService profile updates', () => {
     });
     expect(h.invitationQueue.enqueue).not.toHaveBeenCalled();
   });
+  it('replays invitations with the same colon-free BullMQ ID and IDs-only payload', async () => {
+    const h = harness({
+      ...claimedRow,
+      type: 'user.staff_invited',
+      payload: {
+        actorUserId: 'actor-1',
+        userId: 'user-1',
+        createdAt: payload.updatedAt,
+      },
+    });
+    h.invitationQueue.enqueue.mockImplementation(async (job) => {
+      if (job.jobId.includes(':'))
+        throw new Error('Custom Id cannot contain :');
+    });
+    for (let replay = 0; replay < 2; replay++) {
+      expect(await h.service.processPendingEvents()).toEqual({
+        processed: 1,
+        succeeded: 1,
+        failed: 0,
+      });
+    }
+    expect(h.invitationQueue.enqueue).toHaveBeenCalledTimes(2);
+    expect(h.invitationQueue.enqueue.mock.calls.map(([job]) => job)).toEqual([
+      {
+        version: 1,
+        jobId: 'invitation-user-1',
+        tenantId: 'tenant-1',
+        userId: 'user-1',
+      },
+      {
+        version: 1,
+        jobId: 'invitation-user-1',
+        tenantId: 'tenant-1',
+        userId: 'user-1',
+      },
+    ]);
+    expect(h.auditLog.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'IAM_STAFF_INVITED',
+        outboxEventId: claimedRow.id,
+      }),
+    );
+  });
 });

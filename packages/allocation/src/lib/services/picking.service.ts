@@ -12,10 +12,15 @@ import { pickError, validatePickScan } from '../domain/pick-scan';
 import { newPickEvidence, pickEvidenceObject } from '../domain/pick-evidence';
 import type {
   PickWaveDto,
+  PickWavePreviewDto,
   PickScanDto,
   PickShortDto,
   PickReplacementDto,
 } from '../dto/picking.dto';
+import {
+  boundedWaveParcelLimit,
+  PICK_WAVE_MAX_LINES,
+} from '../domain/wave-capacity';
 
 const LINE_SELECT = {
   id: true,
@@ -190,6 +195,161 @@ export class PickingService {
       };
     });
   }
+  /** Read-only, warehouse-scoped view of unassigned pick lines. It never reserves stock. */
+  async backlog(context: OrcaRlsContext, cursor?: string) {
+    this.scope(context, 'execution.read');
+    return this.db.withOrcaContext(context, async (tx) => {
+      // Backlog planning is a manager responsibility; Staff should only see assigned waves.
+      await this.role(tx, context, true);
+      const now = new Date();
+      const rows = await tx.fulfillmentItemLot.findMany({
+        where: {
+          warehouseId: context.warehouseId,
+          pickWaveId: null,
+          ...(cursor ? { id: { gt: cursor } } : {}),
+          allocatedQty: { gt: 0 },
+          orcaFulfillmentItem: {
+            fulfillmentOrder: {
+              status: 'STOCK_RESERVED',
+            },
+          },
+        },
+        select: {
+          id: true,
+          tenantId: true,
+          allocatedQty: true,
+          pickedQty: true,
+          orcaFulfillmentItem: {
+            select: {
+              fulfillmentOrder: {
+                select: {
+                  sequenceNo: true,
+                  parentOrderId: true,
+                },
+              },
+            },
+          },
+          orcaBin: { select: { code: true } },
+          orcaProduct: { select: { sku: true, name: true } },
+          orcaLot: { select: { lotCode: true } },
+          orcaInventoryReservationFulfillmentItemLotId: {
+            where: { status: { in: ['ACTIVE', 'PICK_ASSIGNED', 'EXPIRED'] } },
+            select: {
+              id: true,
+              status: true,
+              qty: true,
+              consumedQty: true,
+              assignedAt: true,
+              expiresAt: true,
+            },
+          },
+        },
+        orderBy: { id: 'asc' },
+        take: 101,
+      });
+      const orderCodes = await this.pickOrderCodes(
+        tx,
+        context.warehouseId,
+        rows.map(
+          (row) => row.orcaFulfillmentItem.fulfillmentOrder.parentOrderId,
+        ),
+      );
+
+      // A successful reservation renewal creates a replacement pick line and
+      // leaves the old line/reservation as audit history. Do not show that old
+      // line as another unreserved demand; it would otherwise look like stock
+      // disappeared and could be picked twice in planning.
+      const expiredReservations = rows.flatMap((row) =>
+        row.orcaInventoryReservationFulfillmentItemLotId
+          .filter((reservation) => reservation.status === 'EXPIRED')
+          .map((reservation) => ({
+            id: reservation.id,
+            tenantId: row.tenantId,
+            lineId: row.id,
+          })),
+      );
+      const renewalReservations = expiredReservations.length
+        ? await tx.inventoryReservation.findMany({
+            where: {
+              warehouseId: context.warehouseId,
+              OR: expiredReservations.map((reservation) => ({
+                operationKey: { startsWith: `renew:${reservation.id}:` },
+              })),
+            },
+            select: { operationKey: true, fulfillmentItemLotId: true },
+          })
+        : [];
+      const supersededLineIds = new Set(
+        expiredReservations
+          .filter((reservation) =>
+            renewalReservations.some(
+              (replacement) =>
+                replacement.fulfillmentItemLotId !== reservation.lineId &&
+                replacement.operationKey?.startsWith(
+                  `renew:${reservation.id}:`,
+                ) === true,
+            ),
+          )
+          .map((reservation) => reservation.lineId),
+      );
+      const page = rows
+        .slice(0, 100)
+        .filter(
+          (row) =>
+            row.pickedQty < row.allocatedQty && !supersededLineIds.has(row.id),
+        )
+        .map((row) => {
+          const remainingQty = Math.max(0, row.allocatedQty - row.pickedQty);
+          const reservedQty =
+            row.orcaInventoryReservationFulfillmentItemLotId.reduce(
+              (sum, reservation) => {
+                const isUsable =
+                  (reservation.status === 'ACTIVE' &&
+                    reservation.assignedAt === null &&
+                    reservation.expiresAt !== null &&
+                    reservation.expiresAt > now) ||
+                  (reservation.status === 'PICK_ASSIGNED' &&
+                    (reservation.expiresAt === null ||
+                      reservation.expiresAt > now));
+                return isUsable
+                  ? sum + reservation.qty - reservation.consumedQty
+                  : sum;
+              },
+              0,
+            );
+          return {
+            id: row.id,
+            orderCode: orderCodes.get(
+              row.orcaFulfillmentItem.fulfillmentOrder.parentOrderId,
+            )!,
+            parcelNo: row.orcaFulfillmentItem.fulfillmentOrder.sequenceNo,
+            sku: row.orcaProduct.sku,
+            productName: row.orcaProduct.name,
+            binCode: row.orcaBin.code,
+            lotCode: row.orcaLot.lotCode,
+            remainingQty,
+            eligibility:
+              reservedQty >= remainingQty && remainingQty > 0
+                ? 'READY'
+                : 'RESERVATION_REQUIRED',
+          };
+        });
+      const nextCursor = rows.length > 100 ? (rows[99]?.id ?? null) : null;
+      const readyLines = page.filter(
+        (line) => line.eligibility === 'READY',
+      ).length;
+      return {
+        lines: page,
+        nextCursor,
+        // Totals are explicitly page-scoped; clients must not present them as warehouse totals.
+        pageTotals: {
+          lines: page.length,
+          readyLines,
+          blockedLines: page.length - readyLines,
+        },
+      };
+    });
+  }
   async lines(waveId: string, context: OrcaRlsContext, cursor?: string) {
     this.scope(context, 'execution.read');
     return this.db.withOrcaContext(context, async (tx) => {
@@ -247,6 +407,16 @@ export class PickingService {
           id: true,
           version: true,
           pickedQty: true,
+          orcaFulfillmentItem: {
+            select: {
+              fulfillmentOrder: {
+                select: {
+                  sequenceNo: true,
+                  parentOrderId: true,
+                },
+              },
+            },
+          },
           orcaBin: { select: { code: true } },
           orcaProduct: { select: { sku: true, name: true } },
           orcaLot: { select: { lotCode: true } },
@@ -259,6 +429,13 @@ export class PickingService {
         take: 501,
       });
       const rows = page.slice(0, 500);
+      const orderCodes = await this.pickOrderCodes(
+        tx,
+        context.warehouseId,
+        rows.map(
+          (row) => row.orcaFulfillmentItem.fulfillmentOrder.parentOrderId,
+        ),
+      );
       const shorts = await tx.operationalException.findMany({
         where: {
           warehouseId: context.warehouseId,
@@ -278,6 +455,10 @@ export class PickingService {
         lines: rows.map((row) => ({
           id: row.id,
           version: row.version,
+          orderCode: orderCodes.get(
+            row.orcaFulfillmentItem.fulfillmentOrder.parentOrderId,
+          )!,
+          parcelNo: row.orcaFulfillmentItem.fulfillmentOrder.sequenceNo,
           sku: row.orcaProduct.sku,
           productName: row.orcaProduct.name,
           binCode: row.orcaBin.code,
@@ -292,6 +473,123 @@ export class PickingService {
       };
     });
   }
+  async previewWave(input: PickWavePreviewDto, context: OrcaRlsContext) {
+    this.scope(context, 'execution.read');
+    return this.db.withOrcaContext(context, async (tx) => {
+      await this.role(tx, context, true);
+      const cutoff = new Date(input.cutoffAt);
+      if (cutoff > new Date() || cutoff < new Date(Date.now() - 7 * 86400000))
+        throw pickError(
+          'INVALID_CUTOFF',
+          'Choose a committed cut-off within the preceding week.',
+          'VALIDATION',
+        );
+      const parcelLimit = boundedWaveParcelLimit(input.maxParcels);
+      const now = new Date();
+      const candidates = await tx.fulfillmentOrder.findMany({
+        where: {
+          warehouseId: context.warehouseId,
+          status: 'STOCK_RESERVED',
+          createdAt: { lte: cutoff },
+          inventoryReservations: {
+            some: {
+              status: 'ACTIVE',
+              expiresAt: { gt: now },
+              assignedAt: null,
+            },
+            none: {
+              OR: [
+                { status: 'ACTIVE', expiresAt: { lte: now } },
+                { status: { in: ['PICK_ASSIGNED', 'CONSUMED'] } },
+              ],
+            },
+          },
+        },
+        select: {
+          id: true,
+          parentOrderId: true,
+          items: { select: { id: true, qty: true } },
+          inventoryReservations: {
+            where: {
+              status: 'ACTIVE',
+              assignedAt: null,
+              expiresAt: { gt: now },
+            },
+            select: {
+              id: true,
+              qty: true,
+              expiresAt: true,
+              fulfillmentItemLotId: true,
+              orcaFulfillmentItemLot: { select: { fulfillmentItemId: true } },
+            },
+          },
+        },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        take: 1000,
+      });
+      const selected: { id: string; parentOrderId: string; lines: number }[] =
+        [];
+      let lineCount = 0;
+      let firstParcelTooLarge = false;
+      const readiness = candidates.length
+        ? await tx.$queryRaw<{ id: string; allowed: boolean }[]>`
+            SELECT id, public.orca_pick_parent_ready(id) AS allowed
+            FROM fulfillment_orders WHERE id::text = ANY(${candidates.map((item) => item.id)}::text[])`
+        : [];
+      const readyIds = new Set(
+        readiness.filter((item) => item.allowed).map((item) => item.id),
+      );
+      for (const candidate of candidates) {
+        if (selected.length >= parcelLimit) break;
+        if (!readyIds.has(candidate.id)) continue;
+        const holds = candidate.inventoryReservations;
+        if (
+          !candidate.items.length ||
+          !holds.length ||
+          holds.some(
+            (hold) =>
+              !hold.expiresAt ||
+              hold.expiresAt <= now ||
+              !hold.fulfillmentItemLotId,
+          )
+        )
+          continue;
+        const complete = candidate.items.every(
+          (item) =>
+            holds.reduce(
+              (sum, hold) =>
+                sum +
+                (hold.orcaFulfillmentItemLot?.fulfillmentItemId === item.id
+                  ? hold.qty
+                  : 0),
+              0,
+            ) === item.qty,
+        );
+        if (!complete) continue;
+        if (lineCount + holds.length > PICK_WAVE_MAX_LINES) {
+          firstParcelTooLarge = selected.length === 0;
+          break;
+        }
+        selected.push({
+          id: candidate.id,
+          parentOrderId: candidate.parentOrderId,
+          lines: holds.length,
+        });
+        lineCount += holds.length;
+      }
+      return {
+        parcelLimit,
+        proposedParcels: selected.length,
+        proposedOrders: new Set(selected.map((parcel) => parcel.parentOrderId))
+          .size,
+        proposedLines: lineCount,
+        firstParcelTooLarge,
+        candidateScanLimitReached:
+          candidates.length === 1000 && selected.length < parcelLimit,
+      };
+    });
+  }
+
   async createWave(
     input: PickWaveDto,
     context: OrcaRlsContext,
@@ -327,11 +625,12 @@ export class PickingService {
               'AUTHORIZATION',
             );
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'pick-wave:' + context.warehouseId},0))`;
+          const parcelLimit = boundedWaveParcelLimit(input.maxParcels);
           const now = new Date();
           const selected = [];
           let selectedLines = 0;
           let after: { id: string; createdAt: Date } | undefined;
-          selection: while (selected.length < 50) {
+          selection: while (selected.length < parcelLimit) {
             const parcels = await tx.fulfillmentOrder.findMany({
               where: {
                 warehouseId: context.warehouseId,
@@ -378,6 +677,8 @@ export class PickingService {
                   tenantId: parcel.tenantId,
                   warehouseId: context.warehouseId,
                   status: 'ACTIVE',
+                  assignedAt: null,
+                  expiresAt: { gt: now },
                 },
                 include: {
                   orcaFulfillmentItemLot: {
@@ -420,7 +721,7 @@ export class PickingService {
                 )
               )
                 continue;
-              if (selectedLines + holds.length > 500) {
+              if (selectedLines + holds.length > PICK_WAVE_MAX_LINES) {
                 if (!selected.length)
                   throw pickError(
                     'WAVE_TOO_LARGE',
@@ -430,7 +731,7 @@ export class PickingService {
               }
               selectedLines += holds.length;
               selected.push({ parcel, holds });
-              if (selected.length === 50) break selection;
+              if (selected.length === parcelLimit) break selection;
             }
           }
           if (!selected.length)
@@ -997,6 +1298,28 @@ export class PickingService {
         'AUTHORIZATION',
       );
     return r.manager;
+  }
+  private async pickOrderCodes(
+    tx: Prisma.TransactionClient,
+    warehouseId: string,
+    parentOrderIds: string[],
+  ): Promise<Map<string, string>> {
+    const uniqueOrderIds = [...new Set(parentOrderIds)];
+    if (uniqueOrderIds.length === 0) return new Map();
+    const rows = await tx.$queryRaw<
+      { parentOrderId: string; externalOrderCode: string }[]
+    >`SELECT parent_order_id AS "parentOrderId", external_order_code AS "externalOrderCode"
+      FROM public.orca_pick_order_codes(${warehouseId}::uuid, ${uniqueOrderIds}::uuid[])`;
+    const codes = new Map(
+      rows.map((row) => [row.parentOrderId, row.externalOrderCode]),
+    );
+    if (uniqueOrderIds.some((id) => !codes.has(id)))
+      throw pickError(
+        'ORDER_REFERENCE_UNAVAILABLE',
+        'Pick order reference is unavailable for this warehouse.',
+        'NOT_FOUND',
+      );
+    return codes;
   }
   private scope(
     context: OrcaRlsContext,

@@ -19,6 +19,10 @@ interface DatabaseActionGrant {
 const DATABASE_ACTION_GRANTS: Readonly<
   Partial<Record<OrcaDatabaseAction, DatabaseActionGrant>>
 > = {
+  'exception.read': {
+    roles: ['OPS_DISPATCHER', 'WAREHOUSE_MANAGER', 'ORCA_ADMIN'],
+  },
+  'exception.update': { roles: ['OPS_DISPATCHER'] },
   // SS-1134/1307/1139, UC-60–63 and UC-105–110. Scope and lifecycle are rechecked in SQL.
   'returns.read': {
     roles: [

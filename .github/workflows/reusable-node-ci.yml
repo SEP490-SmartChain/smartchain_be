@@ -106,6 +106,9 @@ jobs:
       # từ dependency hoặc package.json của PR; các bước cần thiết được gọi tường minh bên dưới.
       - run: npm ci --ignore-scripts --no-audit --no-fund
 
+      - name: Smoke script regression tests
+        run: node --test scripts/smoke-image.test.mjs
+
       # Xác định base/head SHA cho nx affected
       - uses: nrwl/nx-set-shas@dbe0650947e5f2c81f59190a38512cf49126fe6b # v4.3.0
         if: inputs.affected-only

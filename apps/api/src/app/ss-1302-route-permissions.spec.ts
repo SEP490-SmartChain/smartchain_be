@@ -89,6 +89,7 @@ import { ShipmentsController } from './shipments/shipments.controller';
 import { AdminDivisionsController } from './warehouse/admin-divisions.controller';
 import { PlatformDashboardController } from './platform/platform-dashboard.controller';
 import { ReportsController } from './platform/reports.controller';
+import { OperationsExceptionsController } from './platform/operations-exceptions.controller';
 import { PlatformTenantsController } from './platform/platform-tenants.controller';
 import { RulesController } from './rules/rules.controller';
 import { UploadsController } from './uploads/uploads.controller';
@@ -156,6 +157,16 @@ interface ControllerAudit {
 // Handler/service restrictions (UC-46/47, self-profile, upload purpose) are
 // additionally exercised by their HTTP suites; this suite never invokes handlers.
 const AUDIT: readonly ControllerAudit[] = [
+  {
+    controller: OperationsExceptionsController,
+    methods: {
+      list: ['ORCA_ADMIN', 'OPS_DISPATCHER', 'WAREHOUSE_MANAGER'],
+      detail: ['ORCA_ADMIN', 'OPS_DISPATCHER', 'WAREHOUSE_MANAGER'],
+      command: ['OPS_DISPATCHER'],
+      correctionSource: ['OPS_DISPATCHER'],
+      correct: ['OPS_DISPATCHER'],
+    },
+  },
   {
     controller: ReturnWorkflowController,
     // UC-105–110: read / request / physical operation / independent approval are distinct gates.
@@ -232,6 +243,8 @@ const AUDIT: readonly ControllerAudit[] = [
     controller: PickingController,
     methods: {
       list: RECEIVERS,
+      backlog: MANAGER,
+      preview: MANAGER,
       lines: RECEIVERS,
       create: MANAGER,
       requestStatus: MANAGER,
@@ -398,6 +411,7 @@ const AUDIT: readonly ControllerAudit[] = [
     methods: {
       list: ['ORCA_ADMIN', 'OPS_DISPATCHER', 'WAREHOUSE_MANAGER'],
       assign: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
+      retryLabel: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
     },
   },
   {
