@@ -248,7 +248,7 @@ export class MonthlyInvoiceService {
         where: {
           tenantId,
           accountKind: 'OPERATING',
-          entryType: 'ADJUST',
+          entryType: { in: ['ADJUST', 'CLAIM_CREDIT'] },
           effectiveAt: { lt: period.end },
           invoiceAdjustmentLines: { none: {} },
         },
@@ -270,15 +270,42 @@ export class MonthlyInvoiceService {
           unitPriceVnd: e.unitPriceVnd,
           amountVnd: e.amountVnd,
         });
-      for (const e of adjustments)
-        append(contractAt(e.effectiveAt), {
-          ledgerEntryId: e.id,
-          descriptionSnapshot: `ADJUST ${e.sourceType}`,
-          quantity: new Prisma.Decimal(1),
-          unit: 'ADJUST',
-          unitPriceVnd: e.signedAmountVnd.negated(),
-          amountVnd: e.signedAmountVnd.negated(),
-        });
+      const claimCreditIds = adjustments
+        .filter((e) => e.entryType === 'CLAIM_CREDIT')
+        .map((e) => e.id);
+      const claimContracts = new Map(
+        (claimCreditIds.length
+          ? await tx.$queryRaw<
+              { ledger_id: string; contract_id: string }[]
+            >`SELECT * FROM public.orca_claim_statement_contracts(${tenantId}::uuid,${claimCreditIds}::uuid[])`
+          : []
+        ).map((source) => [source.ledger_id, source.contract_id]),
+      );
+      for (const e of adjustments) {
+        const frozenContract = claimContracts.get(e.id);
+        if (e.entryType === 'CLAIM_CREDIT' && !frozenContract)
+          throw commercialError(
+            'BILLING_SOURCE_CONTRACT',
+            'Reconcile the original contract for this claim credit.',
+          );
+        append(
+          contractAt(
+            e.effectiveAt,
+            frozenContract ? { contractId: frozenContract } : undefined,
+          ),
+          {
+            ledgerEntryId: e.id,
+            descriptionSnapshot:
+              e.entryType === 'CLAIM_CREDIT'
+                ? 'CLAIM_CREDIT'
+                : `ADJUST ${e.sourceType}`,
+            quantity: new Prisma.Decimal(1),
+            unit: e.entryType === 'CLAIM_CREDIT' ? 'CLAIM' : 'ADJUST',
+            unitPriceVnd: e.signedAmountVnd.negated(),
+            amountVnd: e.signedAmountVnd.negated(),
+          },
+        );
+      }
       const ids = prior.map((x) => x.id);
       for (const [contractId, lines] of groups)
         ids.push(
