@@ -33,13 +33,15 @@ docker run -d --name "$POSTGRES" --network "$NETWORK" \
   -e POSTGRES_DB=orca_smoke \
   postgres:15-alpine >/dev/null
 
+# The init-time PostgreSQL server accepts sockets before the fixture DB exists.
+# Wait for the final TCP listener before provisioning runtime roles.
 for _ in $(seq 30); do
-  if docker exec "$POSTGRES" pg_isready -U orca -d orca_smoke >/dev/null 2>&1; then
+  if docker exec "$POSTGRES" pg_isready -h 127.0.0.1 -U orca -d orca_smoke >/dev/null 2>&1; then
     break
   fi
   sleep 1
 done
-docker exec "$POSTGRES" pg_isready -U orca -d orca_smoke >/dev/null
+docker exec "$POSTGRES" pg_isready -h 127.0.0.1 -U orca -d orca_smoke >/dev/null
 
 database_url="postgresql://orca:orca@${POSTGRES}:5432/orca_smoke?schema=public"
 
@@ -55,6 +57,10 @@ if [ "$APP" = migrator ]; then
 fi
 
 if [ "$APP" = worker ]; then
+  # Startup-only fixture: provision the worker identity in the disposable DB.
+  docker exec "$POSTGRES" psql -X -v ON_ERROR_STOP=1 -U orca -d orca_smoke \
+    -c "CREATE ROLE orca_worker_app LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'orca_worker_smoke_only';"
+
   docker run -d --name "$REDIS" --network "$NETWORK" --network-alias redis \
     redis:7-alpine >/dev/null
 
@@ -98,6 +104,7 @@ fi
 
 if [ "$APP" = worker ]; then
   args+=(
+    -e WORKER_DATABASE_URL="postgresql://orca_worker_app:orca_worker_smoke_only@${POSTGRES}:5432/orca_smoke?schema=public"
     -e REDIS_URL="redis://${REDIS}:6379"
     -e SMTP_HOST=127.0.0.1
     -e SMTP_PORT=587
