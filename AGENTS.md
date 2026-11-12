@@ -71,6 +71,8 @@ hoặc review code. Đây là cổng bắt buộc, không phải tài liệu tha
   số UC hoặc role của orca cũ làm yêu cầu ORCA.
 - Khi chạm persistence, authorization hoặc worker, đọc bàn giao DB và schema/migration liên
   quan trước khi sửa; phân biệt constraint đã có với orchestration còn thiếu.
+- Khi thiết kế, sửa hoặc review tính năng AI, đọc thêm
+  [`docs/AI-IMPLEMENTATION-RULES.md`](docs/AI-IMPLEMENTATION-RULES.md) cùng các quy tắc trên.
 
 ## 4. Tổng quan repo (đã xác minh)
 
