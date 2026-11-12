@@ -8,6 +8,45 @@ export const workerEnvironmentSchema = Joi.object({
   NODE_ENV: Joi.string()
     .valid('development', 'test', 'production')
     .default('development'),
+  DEMAND_FORECAST_ENABLED: Joi.boolean()
+    .truthy('true')
+    .falsy('false')
+    .default(false),
+  DEMAND_FORECAST_ENDPOINT: Joi.when('DEMAND_FORECAST_ENABLED', {
+    is: true,
+    then: Joi.string()
+      .uri({ scheme: ['https'] })
+      .custom((value: string, helpers) => {
+        const endpoint = new URL(value);
+        return endpoint.username ||
+          endpoint.password ||
+          endpoint.search ||
+          endpoint.hash
+          ? helpers.error('any.invalid')
+          : value;
+      })
+      .required(),
+    otherwise: Joi.string().allow('').optional(),
+  }),
+  DEMAND_FORECAST_API_KEY: Joi.when('DEMAND_FORECAST_ENABLED', {
+    is: true,
+    then: Joi.string()
+      .pattern(/^[A-Za-z0-9._~+/=-]+$/)
+      .max(4096)
+      .required()
+      .messages({ 'string.pattern.base': '{{#label}} has an invalid format' }),
+    otherwise: Joi.string().allow('').optional(),
+  }),
+  DEMAND_FORECAST_MODEL_ID: Joi.when('DEMAND_FORECAST_ENABLED', {
+    is: true,
+    then: Joi.string().trim().min(1).max(128).required(),
+    otherwise: Joi.string().allow('').optional(),
+  }),
+  DEMAND_FORECAST_TIMEOUT_MS: Joi.number()
+    .integer()
+    .min(1000)
+    .max(30000)
+    .default(10000),
   SIGNNOW_API_BASE_URL: Joi.string()
     .valid('https://api.signnow.com', 'https://api-eval.signnow.com')
     .default('https://api-eval.signnow.com'),

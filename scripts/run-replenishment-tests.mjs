@@ -72,6 +72,10 @@ try {
       ],
       text,
     );
+  // Order-admission and subsequent migrations expect the request roles to exist.
+  sql(
+    "CREATE ROLE app_user NOLOGIN NOSUPERUSER NOBYPASSRLS; CREATE ROLE orca_app LOGIN PASSWORD 'orca_app' NOSUPERUSER NOBYPASSRLS;",
+  );
   const migrations = 'packages/db/prisma/migrations';
   for (const migration of readdirSync(migrations).sort()) {
     if (!migration.match(/^\d/)) continue;
@@ -118,7 +122,7 @@ try {
       'node_modules/nx/dist/bin/nx.js',
       'run',
       'inventory:integration',
-      '--testPathPatterns=replenishment.integration',
+      '--testPathPatterns=(replenishment|demand-forecast)\\.integration',
       '--runInBand',
       '--skipNxCache',
     ],
