@@ -10,6 +10,7 @@ does not approve QC, post stock, complete receiving or send a seller notificatio
 `GET /v1/warehouses/:warehouseId/asns/:id/receiving` requires `asn.read`.
 Assigned Staff and Manager can read the receipt revision, operational SKU expiry
 settings, seller-declared `cartonCount`, per-line `declaredQty` and recorded counts.
+The per-line `barcode` is the product's scan code, or `null` when none is configured.
 These declaration fields support comparison in both Staff and Manager receiving
 views. They never prefill or create actual counts. Uncounted lines have `count: null`;
 a saved zero has a count with `receivedQty: 0`. Seller lot/expiry declarations,
