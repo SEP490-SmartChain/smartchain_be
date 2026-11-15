@@ -179,6 +179,8 @@ jobs:
         run: shellcheck --severity=error scripts/*.sh infrastructure/vps/*.sh
       - name: Verify pinned Cosign installer
         run: bash scripts/install-cosign.sh "$RUNNER_TEMP/cosign-bin"
+      - name: Test production route configuration
+        run: node --test scripts/switch-domain.test.mjs
       - name: Kiểm tra Docker Compose
         env:
           SLOT: ci
@@ -203,3 +205,4 @@ jobs:
           docker compose -f infrastructure/docker/docker-compose.n8n.yml config --quiet
           docker compose -f infrastructure/docker/docker-compose.prod.yml config --quiet
           docker compose -f infrastructure/docker/docker-compose.traefik.yml config --quiet
+          docker compose -f infrastructure/docker/docker-compose.pgadmin.yml config --quiet

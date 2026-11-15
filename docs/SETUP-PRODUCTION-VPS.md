@@ -157,6 +157,43 @@ clients use HTTPS on port `443`. After a hostname change:
 bash /srv/orca/scripts/switch-domain.sh
 ```
 
+### 4.1 Enable the pgAdmin 4 web interface
+
+Point the `pgadmin.orcaaxis.tech` DNS record at the Traefik origin. The pgAdmin Compose project
+bootstraps its login using `POSTGRES_USER` and `POSTGRES_PASSWORD` from `/srv/orca/.env`.
+
+Set `PGADMIN_HOST=pgadmin.orcaaxis.tech` in `/srv/orca/.env`. The next production CD run starts the
+`orca-pgadmin` Compose project, waits for its health check, then publishes the HTTPS route. If an
+enabled pgAdmin fails to start, CD stops before the application rollout and keeps the existing
+Traefik routes. To apply the configuration outside CD after the files are synchronized, run
+`bash /srv/orca/scripts/switch-domain.sh`. The pgAdmin project uses a named volume for its
+configuration and connects to PostgreSQL over `orca-data`. Only Traefik serves the web UI.
+
+Sign in at `https://pgadmin.orcaaxis.tech` with `<POSTGRES_USER>@orcaaxis.tech` (for example,
+`orcaaxis@orcaaxis.tech`) and `POSTGRES_PASSWORD`. In **Servers → Register → Server**, name the
+server `ORCA Production` and use these connection settings.
+
+| pgAdmin field        | Value                                                         |
+| -------------------- | ------------------------------------------------------------- |
+| Host name/address    | `orcaaxis-postgres`                                           |
+| Port                 | `5432`                                                        |
+| Maintenance database | `POSTGRES_DB` from `/srv/orca/.env` (default `orca` if unset) |
+| Username             | `POSTGRES_USER` from `/srv/orca/.env`                         |
+| Password             | `POSTGRES_PASSWORD` from `/srv/orca/.env`                     |
+
+pgAdmin disables saving PostgreSQL connection passwords. The bootstrap credentials create the
+pgAdmin account on first startup. When rotating `POSTGRES_PASSWORD`, change the existing web
+account's password through pgAdmin as well.
+
+To remove access, clear `PGADMIN_HOST`, rerun `switch-domain.sh`, then stop only the pgAdmin
+service and remove its DNS record. Retain the volume to preserve pgAdmin settings.
+
+```bash
+cd /srv/orca
+docker compose -p orca-pgadmin -f infrastructure/docker/docker-compose.pgadmin.yml \
+  --env-file .env stop pgadmin
+```
+
 ## 5. GitHub deployment settings
 
 Configure the secrets and variables listed in `.github/workflows/README.md`. The pinned SSH host

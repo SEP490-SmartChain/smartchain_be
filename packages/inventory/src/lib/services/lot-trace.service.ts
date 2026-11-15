@@ -1,5 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
+import {
+  Prisma,
+  type FulfillmentOrderStatus,
+  type LotStatus,
+} from '@prisma/client';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
 import {
   assertWorkflowVersion,
@@ -8,6 +13,105 @@ import {
 } from '../domain/workflow-command';
 import { inventoryError } from '../domain/inventory-operation.errors';
 import type { RecallNotifyDto } from '../dto/return-workflow.dto';
+type TracePickRow = {
+  readonly id: string;
+  readonly qty: number;
+  readonly pickedAt: string;
+  readonly pickerId: string;
+};
+type TraceShipmentRow = {
+  readonly id: string;
+  readonly trackingNumber: string | null;
+  readonly deliveredAt: string | null;
+  readonly status: string;
+};
+type TraceQueryRow = {
+  readonly id: string;
+  readonly lot_id: string;
+  readonly lot_code: string;
+  readonly lot_status: LotStatus;
+  readonly lot_version: number;
+  readonly sku: string;
+  readonly bin_code: string;
+  readonly allocated_qty: number;
+  readonly picked_qty: number;
+  readonly returned_qty: number;
+  readonly fulfillment_order_id: string;
+  readonly order_id: string;
+  readonly order_status: FulfillmentOrderStatus;
+  readonly picks: unknown;
+  readonly shipments: unknown;
+};
+
+function invalidTraceProjection(): never {
+  throw inventoryError(
+    'SOURCE_MISMATCH',
+    'Trace projection is inconsistent with its provenance.',
+  );
+}
+
+function isTraceRecord(
+  value: unknown,
+): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function requiredString(
+  record: Readonly<Record<string, unknown>>,
+  key: string,
+): string {
+  const value = record[key];
+  if (typeof value !== 'string') return invalidTraceProjection();
+  return value;
+}
+
+function requiredNumber(
+  record: Readonly<Record<string, unknown>>,
+  key: string,
+): number {
+  const value = record[key];
+  if (typeof value !== 'number' || !Number.isFinite(value))
+    return invalidTraceProjection();
+  return value;
+}
+
+function nullableString(
+  record: Readonly<Record<string, unknown>>,
+  key: string,
+): string | null {
+  const value = record[key];
+  if (value !== null && typeof value !== 'string')
+    return invalidTraceProjection();
+  return value;
+}
+
+/** Narrow the json_agg projection without trusting DB bytes blindly. */
+function tracePicks(value: unknown): TracePickRow[] {
+  if (!Array.isArray(value)) return invalidTraceProjection();
+  return value.map((entry) => {
+    if (!isTraceRecord(entry)) return invalidTraceProjection();
+    return {
+      id: requiredString(entry, 'id'),
+      qty: requiredNumber(entry, 'qty'),
+      pickedAt: requiredString(entry, 'pickedAt'),
+      pickerId: requiredString(entry, 'pickerId'),
+    };
+  });
+}
+
+function traceShipments(value: unknown): TraceShipmentRow[] {
+  if (!Array.isArray(value)) return invalidTraceProjection();
+  return value.map((entry) => {
+    if (!isTraceRecord(entry)) return invalidTraceProjection();
+    return {
+      id: requiredString(entry, 'id'),
+      trackingNumber: nullableString(entry, 'trackingNumber'),
+      deliveredAt: nullableString(entry, 'deliveredAt'),
+      status: requiredString(entry, 'status'),
+    };
+  });
+}
+
 @Injectable()
 export class LotTraceService {
   constructor(private readonly db: PrismaService) {}
@@ -19,7 +123,9 @@ export class LotTraceService {
   ) {
     if (context.actorScope !== 'PLATFORM' || context.action !== 'trace.read')
       throw inventoryError('FORBIDDEN', 'Scoped trace authority required.');
-    return this.db.withOrcaContext(context, async (tx) => {
+    if (!context.warehouseId)
+      throw inventoryError('WAREHOUSE_REQUIRED', 'Warehouse scope required.');
+    const rows = await this.db.withOrcaContext(context, async (tx) => {
       await workflowRole(
         tx,
         context,
@@ -27,86 +133,72 @@ export class LotTraceService {
           ? ['OPS_DISPATCHER']
           : ['OPS_DISPATCHER', 'WAREHOUSE_MANAGER'],
       );
-      const rows = await tx.fulfillmentItemLot.findMany({
-        where: {
-          warehouseId: context.warehouseId,
-          ...(kind === 'lot'
-            ? { lotId: id }
-            : { orcaFulfillmentItem: { fulfillmentOrderId: id } }),
-          ...(cursor ? { id: { gt: cursor } } : {}),
-        },
-        orderBy: { id: 'asc' },
-        take: 51,
-        select: {
-          id: true,
-          allocatedQty: true,
-          pickedQty: true,
-          returnedQty: true,
-          lotId: true,
-          orcaLot: { select: { lotCode: true, status: true, version: true } },
-          orcaProduct: { select: { sku: true } },
-          orcaBin: { select: { code: true } },
-          orcaPickConfirmationFulfillmentItemLotId: {
-            select: {
-              id: true,
-              qty: true,
-              pickedAt: true,
-              pickedByPlatformUserId: true,
-            },
-          },
-          orcaFulfillmentItem: {
-            select: {
-              fulfillmentOrderId: true,
-              fulfillmentOrder: {
-                select: {
-                  parentOrderId: true,
-                  status: true,
-                  shipments: {
-                    where: { direction: 'OUTBOUND' },
-                    select: {
-                      id: true,
-                      trackingNumber: true,
-                      deliveredAt: true,
-                      status: true,
-                    },
-                  },
-                },
-              },
-            },
-          },
-        },
-      });
-      return {
-        items: rows.slice(0, 50).map((l) => ({
-          id: l.id,
-          lotId: l.lotId,
-          lotCode: l.orcaLot.lotCode,
-          lotStatus: l.orcaLot.status,
-          lotVersion: l.orcaLot.version,
-          sku: l.orcaProduct.sku,
-          binCode: l.orcaBin.code,
-          allocatedQty: l.allocatedQty,
-          pickedQty: l.pickedQty,
-          returnedQty: l.returnedQty,
-          fulfillmentOrderId: l.orcaFulfillmentItem.fulfillmentOrderId,
-          orderId: l.orcaFulfillmentItem.fulfillmentOrder.parentOrderId,
-          status: l.orcaFulfillmentItem.fulfillmentOrder.status,
-          picks: l.orcaPickConfirmationFulfillmentItemLotId.map((p) => ({
-            id: p.id,
-            qty: p.qty,
-            pickedAt: p.pickedAt.toISOString(),
-            pickerId: p.pickedByPlatformUserId,
-          })),
-          shipments: l.orcaFulfillmentItem.fulfillmentOrder.shipments.map(
-            (s) => ({
-              ...s,
-              deliveredAt: s.deliveredAt?.toISOString() ?? null,
-            }),
-          ),
-        })),
-        nextCursor: rows.length > 50 ? rows[49]?.id : null,
-      };
+      // One joined projection instead of nested relation loading: the 10k-row measurement
+      // showed per-page relation queries + repeated RLS evaluation dominated the NFR budget.
+      const scope =
+        kind === 'lot'
+          ? Prisma.sql`l.lot_id=${id}::uuid`
+          : Prisma.sql`f.id=${id}::uuid`;
+      const afterCursor = cursor
+        ? Prisma.sql`AND l.id>${cursor}::uuid`
+        : Prisma.empty;
+      return tx.$queryRaw<TraceQueryRow[]>(Prisma.sql`
+        SELECT l.id, l.lot_id, lot.lot_code, lot.status::text AS lot_status,
+         lot.version AS lot_version, p.sku, b.code AS bin_code,
+         l.allocated_qty, l.picked_qty, l.returned_qty,
+         f.id AS fulfillment_order_id, f.parent_order_id AS order_id,
+         f.status::text AS order_status,
+         COALESCE((SELECT json_agg(json_build_object(
+           'id', pc.id, 'qty', pc.qty,
+           'pickedAt', to_char(pc.picked_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+           'pickerId', pc.picked_by_platform_user_id) ORDER BY pc.picked_at, pc.id)
+          FROM pick_confirmations pc
+          WHERE pc.tenant_id=l.tenant_id AND pc.fulfillment_item_lot_id=l.id
+           AND pc.warehouse_id=l.warehouse_id), '[]'::json) AS picks,
+         COALESCE((SELECT json_agg(json_build_object(
+           'id', s.id, 'trackingNumber', s.tracking_number,
+           'deliveredAt', CASE WHEN s.delivered_at IS NULL THEN NULL ELSE
+             to_char(s.delivered_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END,
+           'status', s.status) ORDER BY s.created_at, s.id)
+          FROM shipments s
+          WHERE s.tenant_id=l.tenant_id AND s.fulfillment_order_id=f.id
+           AND s.direction='OUTBOUND'), '[]'::json) AS shipments
+        FROM fulfillment_item_lots l
+        JOIN product_lots lot ON lot.id=l.lot_id
+        JOIN products p ON p.id=l.product_id
+        JOIN bin_locations b ON b.id=l.bin_id
+        JOIN fulfillment_order_items i ON i.id=l.fulfillment_item_id
+        JOIN fulfillment_orders f ON f.id=i.fulfillment_order_id
+        WHERE l.warehouse_id=${context.warehouseId}::uuid
+         AND ${scope} ${afterCursor}
+        ORDER BY l.id ASC LIMIT 51`);
     });
+    return {
+      items: rows.slice(0, 50).map((l) => ({
+        id: l.id,
+        lotId: l.lot_id,
+        lotCode: l.lot_code,
+        lotStatus: l.lot_status,
+        lotVersion: l.lot_version,
+        sku: l.sku,
+        binCode: l.bin_code,
+        allocatedQty: l.allocated_qty,
+        pickedQty: l.picked_qty,
+        returnedQty: l.returned_qty,
+        fulfillmentOrderId: l.fulfillment_order_id,
+        orderId: l.order_id,
+        status: l.order_status,
+        picks: tracePicks(l.picks),
+        // Key order keeps the frozen wire declaration stable.
+        shipments: traceShipments(l.shipments).map((shipment) => ({
+          deliveredAt: shipment.deliveredAt,
+          id: shipment.id,
+          status: shipment.status,
+          trackingNumber: shipment.trackingNumber,
+        })),
+      })),
+      nextCursor: rows.length > 50 ? (rows[49]?.id ?? null) : null,
+    };
   }
   async affected(lotId: string, context: OrcaRlsContext, cursor?: string) {
     if (context.actorScope !== 'PLATFORM' || context.action !== 'trace.read')
@@ -146,7 +238,7 @@ export class LotTraceService {
       });
       return {
         items: rows.slice(0, 50),
-        nextCursor: rows.length > 50 ? rows[49]?.id : null,
+        nextCursor: rows.length > 50 ? (rows[49]?.id ?? null) : null,
       };
     });
   }
@@ -200,7 +292,7 @@ export class LotTraceService {
           return {
             queued: created,
             examined: rows.slice(0, 50).length,
-            nextCursor: rows.length > 50 ? rows[49]?.parcelId : null,
+            nextCursor: rows.length > 50 ? (rows[49]?.parcelId ?? null) : null,
           };
         },
       );

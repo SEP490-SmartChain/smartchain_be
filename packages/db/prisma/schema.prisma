@@ -2376,6 +2376,7 @@ model Shipment {
   @@unique([carrierId, trackingNumber])
   @@index([tenantId, status, createdAt])
   @@index([credentialId])
+  @@index([tenantId, fulfillmentOrderId])
   @@map("shipments")
 }
 
@@ -3147,6 +3148,7 @@ model FulfillmentItemLot {
   @@unique([tenantId, id, warehouseId])
   @@unique([tenantId, id])
   @@index([tenantId, createdAt])
+  @@index([warehouseId, lotId, id])
   @@map("fulfillment_item_lots")
 }
 
@@ -3242,6 +3244,7 @@ model PickConfirmation {
   @@unique([tenantId, id])
   @@unique([tenantId, operationKey])
   @@index([tenantId, createdAt])
+  @@index([tenantId, fulfillmentItemLotId, warehouseId], map: "pick_confirmations_tenant_id_fulfillment_item_lot_id_wareho_idx")
   @@map("pick_confirmations")
 }
 

@@ -252,6 +252,9 @@ export class DispatchService {
     const claimed = await this.repository.claimCancel(job);
     if (!claimed) return 'SKIPPED';
     const { lease, attemptId } = claimed;
+    // A concurrent return arrival after the operator request must win over the cancellation:
+    // never call the carrier/void freight once the warehouse has physically received the parcel.
+    if (!(await this.repository.cancelStillEligible(lease))) return 'SKIPPED';
     const row = lease.shipment,
       candidate = lease.snapshot.candidates[row.candidateIndex];
     if (
