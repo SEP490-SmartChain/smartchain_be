@@ -24,6 +24,7 @@ import { RedisCarrierBreaker } from '../adapters/redis-carrier-breaker';
 import {
   DispatchRepository,
   type DispatchJobData,
+  type DispatchLease,
 } from '../repositories/dispatch.repository';
 import { dispatchFailure, retryDelayMs } from '../domain/dispatch-state';
 import {
@@ -266,6 +267,9 @@ export class DispatchService {
     const claimed = await this.repository.claimCancel(job);
     if (!claimed) return 'SKIPPED';
     const { lease, attemptId } = claimed;
+    // A concurrent return arrival after the operator request must win over the cancellation:
+    // never call the carrier/void freight once the warehouse has physically received the parcel.
+    if (!(await this.repository.cancelStillEligible(lease))) return 'SKIPPED';
     const row = lease.shipment,
       candidate = lease.snapshot.candidates[row.candidateIndex];
     if (
@@ -358,13 +362,12 @@ export class DispatchService {
         }
         await this.repository.confirm(job, lease, result.trackingNumber);
         confirmed = true;
-        const recovered = await this.client.label(
+        await this.saveConfirmedLabel(
+          job,
+          lease,
           account,
           result.trackingNumber,
         );
-        const key = this.labelKey(row.tenantId, row.id, recovered);
-        await this.labels.put(key, recovered);
-        await this.repository.labelSaved(job, lease, key);
         return;
       }
       let tracking = row.trackingNumber;
@@ -571,15 +574,16 @@ export class DispatchService {
         }
       }
       if (!tracking) throw dispatchFailure('INVALID_TRACKING');
-      const label = await this.client.label(account, tracking);
-      const key = this.labelKey(row.tenantId, row.id, label);
-      await this.labels.put(key, label);
-      await this.repository.labelSaved(job, lease, key);
+      await this.saveConfirmedLabel(job, lease, account, tracking);
+      return;
     } catch (error) {
-      const reason =
+      const candidateReason =
         error instanceof ApplicationError
           ? error.code
           : 'DISPATCH.DEPENDENCY_FAILURE';
+      const reason = /^[A-Z0-9_.-]{1,100}$/.test(candidateReason)
+        ? candidateReason
+        : 'DISPATCH.DEPENDENCY_FAILURE';
       if (
         !confirmed &&
         !requested &&
@@ -599,6 +603,31 @@ export class DispatchService {
         30000,
         attemptId,
       );
+    }
+  }
+
+  private async saveConfirmedLabel(
+    job: DispatchJobData,
+    lease: DispatchLease,
+    account: Awaited<ReturnType<DispatchCarrierDirectory['resolve']>>,
+    trackingNumber: string,
+  ) {
+    const row = lease.shipment;
+    try {
+      const label = await this.client.label(account, trackingNumber);
+      const key = this.labelKey(row.tenantId, row.id, label);
+      await this.labels.put(key, label);
+      await this.repository.labelSaved(job, lease, key);
+    } catch (error) {
+      const reason =
+        error instanceof ApplicationError
+          ? error.code
+          : 'DISPATCH.DEPENDENCY_FAILURE';
+      const delayMs = Math.min(
+        30000,
+        2000 * 2 ** Math.min(row.labelRetryCount, 4),
+      );
+      await this.repository.deferLabel(job, lease, reason, delayMs);
     }
   }
 }

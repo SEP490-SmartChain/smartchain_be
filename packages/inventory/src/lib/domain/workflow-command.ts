@@ -28,6 +28,14 @@ export function assertWorkflowVersion(actual: number, expected: number): void {
       'Reload the current workflow before continuing.',
     );
 }
+/** A stable UUID operation reference is required before any journal lookup happens. */
+export function workflowOperationId(id: string): void {
+  if (!UUID.test(id))
+    throw inventoryError(
+      'INVALID_OPERATION_KEY',
+      'A stable UUID operation reference is required.',
+    );
+}
 export function workflowQuantity(qty: number): void {
   if (!Number.isSafeInteger(qty) || qty <= 0 || qty > 1000000)
     throw inventoryError(

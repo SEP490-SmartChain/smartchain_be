@@ -15,6 +15,7 @@ import {
   type SkuSalesVelocitySummary,
 } from '../domain/allocation-suggestion.types';
 import { inventoryError } from '../domain/inventory-operation.errors';
+import { replenishmentProvinceRegions } from '../domain/replenishment-province-regions';
 
 @Injectable()
 export class SalesVelocityService {
@@ -25,19 +26,8 @@ export class SalesVelocityService {
   ) {}
 
   regionalBaseline(): Readonly<Record<string, number>> {
-    return this.mapping(
-      'REPLENISHMENT_REGIONAL_SHARES_JSON',
-      DEFAULT_REGIONAL_SHARE,
-      false,
-    );
-  }
-  private mapping<T extends string | number>(
-    key: string,
-    fallback: Readonly<Record<string, T>>,
-    regions: boolean,
-  ): Readonly<Record<string, T>> {
-    const raw = this.config.get<string>(key);
-    if (!raw) return fallback;
+    const raw = this.config.get<string>('REPLENISHMENT_REGIONAL_SHARES_JSON');
+    if (!raw) return DEFAULT_REGIONAL_SHARE;
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
@@ -51,21 +41,17 @@ export class SalesVelocityService {
       !parsed ||
       typeof parsed !== 'object' ||
       Array.isArray(parsed) ||
-      Object.values(parsed).some((v) =>
-        regions
-          ? typeof v !== 'string' || !['NORTH', 'CENTRAL', 'SOUTH'].includes(v)
-          : typeof v !== 'number' || !Number.isFinite(v) || v < 0,
+      Object.values(parsed).some(
+        (v) => typeof v !== 'number' || !Number.isFinite(v) || v < 0,
       ) ||
-      (!regions &&
-        Object.values(parsed).reduce<number>((sum, v) => sum + Number(v), 0) <=
-          0)
+      Object.values(parsed).reduce<number>((sum, v) => sum + Number(v), 0) <= 0
     )
       throw inventoryError(
         'INVALID_REPLENISHMENT_CONFIG',
         'Replenishment configuration is invalid.',
       );
-    // Every value has been validated against the expected configuration kind above.
-    return parsed as Readonly<Record<string, T>>;
+    // Every value has been validated above.
+    return parsed as Readonly<Record<string, number>>;
   }
   async computeProductVelocity(
     tenantId: string,
@@ -100,11 +86,7 @@ export class SalesVelocityService {
       { provinceCode: string; quantity: number; samples: number }[]
     >(Prisma.sql`
       SELECT * FROM orca_replenishment_sales(${tenantId}::uuid,${productId}::uuid,${windowStart}::timestamptz,${windowEnd}::timestamptz)`);
-    const regions = this.mapping(
-      'REPLENISHMENT_PROVINCE_REGIONS_JSON',
-      { '01': 'NORTH', '48': 'CENTRAL', '79': 'SOUTH' },
-      true,
-    );
+    const regions = replenishmentProvinceRegions(this.config);
     const sold = new Map<string, number>();
     let sampleSize = 0,
       unmappedSamples = 0;

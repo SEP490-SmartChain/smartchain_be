@@ -22,7 +22,7 @@ jobs:
   # Tiêu đề PR sẽ thành commit message khi squash merge.
   pr-title:
     name: Lint tiêu đề PR
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       pull-requests: read
@@ -45,7 +45,7 @@ jobs:
 
   dependency-audit:
     name: Audit dependency production
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
@@ -62,7 +62,7 @@ jobs:
 
   zizmor:
     name: Zizmor workflow lint
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
@@ -76,7 +76,7 @@ jobs:
 
   trivy-fs:
     name: Trivy filesystem scan
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       actions: read
@@ -85,8 +85,13 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
+      - name: Install Trivy from pinned official image
+        run: |
+          bash scripts/install-trivy.sh "$RUNNER_TEMP/trivy-bin"
+          echo "$RUNNER_TEMP/trivy-bin" >> "$GITHUB_PATH"
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          skip-setup-trivy: true
           scan-type: fs
           scan-ref: .
           skip-dirs: node_modules,dist
@@ -108,7 +113,7 @@ jobs:
 
   codeql:
     name: CodeQL
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       # Total evaluator budget, not Java heap size. Keep headroom for other job processes.
@@ -121,8 +126,29 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
+      - name: Select CodeQL bundle
+        id: codeql-tools
+        shell: bash
+        run: |
+          # The Action resolves a versioned URL against the runner tool cache first.
+          versions=()
+          for bundle in "$RUNNER_TOOL_CACHE"/CodeQL/*; do
+            version=${bundle##*/}
+            [[ "$version" =~ ^2\.[0-9]+\.[0-9]+$ ]] || continue
+            [[ -f "$bundle/x64.complete" && -x "$bundle/x64/codeql/codeql" ]] || continue
+            versions+=("$version")
+          done
+          version=$(printf '%s\n' "${versions[@]}" | sort -V | tail -n 1)
+          if [[ -n "$version" && "$(printf '%s\n' 2.26.0 "$version" | sort -V | head -n 1)" == 2.26.0 ]]; then
+            echo "Using CodeQL bundle $version from the runner cache"
+            echo "bundle=https://github.com/github/codeql-action/releases/download/codeql-bundle-v$version/codeql-bundle-linux64.tar.gz" >> "$GITHUB_OUTPUT"
+          else
+            echo "Using the bundle linked to the CodeQL Action"
+            echo 'bundle=linked' >> "$GITHUB_OUTPUT"
+          fi
       - uses: github/codeql-action/init@02c5e83432fe5497fd85b873b6c9f16a8578e1d9 # v3.37.0
         with:
+          tools: ${{ steps.codeql-tools.outputs.bundle }}
           languages: javascript-typescript
           queries: security-extended,security-and-quality
       - uses: github/codeql-action/analyze@02c5e83432fe5497fd85b873b6c9f16a8578e1d9 # v3.37.0
@@ -141,7 +167,7 @@ jobs:
 
   workflow-syntax:
     name: Shell · Compose
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
@@ -151,6 +177,10 @@ jobs:
           persist-credentials: false
       - name: ShellCheck
         run: shellcheck --severity=error scripts/*.sh infrastructure/vps/*.sh
+      - name: Verify pinned Cosign installer
+        run: bash scripts/install-cosign.sh "$RUNNER_TEMP/cosign-bin"
+      - name: Test production route configuration
+        run: node --test scripts/switch-domain.test.mjs
       - name: Kiểm tra Docker Compose
         env:
           SLOT: ci
@@ -175,3 +205,4 @@ jobs:
           docker compose -f infrastructure/docker/docker-compose.n8n.yml config --quiet
           docker compose -f infrastructure/docker/docker-compose.prod.yml config --quiet
           docker compose -f infrastructure/docker/docker-compose.traefik.yml config --quiet
+          docker compose -f infrastructure/docker/docker-compose.pgadmin.yml config --quiet

@@ -12,6 +12,7 @@ import { UploadModule } from '@orca/uploads';
 import { FanoutWorkerModule } from '@orca/fanout';
 import { IamWorkerModule } from '@orca/iam';
 import {
+  DemandForecastWorkerModule,
   InboundPutawayWorkerModule,
   ReceiptBillingWorkerModule,
   InventoryWorkerModule,
@@ -19,10 +20,15 @@ import {
   ExpiryWorkerModule,
 } from '@orca/inventory';
 import { OrdersWorkerModule } from '@orca/orders';
+import {
+  DemandForecastProviderModule,
+  OperationsWorkerModule,
+} from '@orca/platform';
 import { RatingModule } from '@orca/rating';
 import {
   ReconciliationModule,
   ReconciliationWorkerModule,
+  ClaimsWorkerModule,
 } from '@orca/reconciliation';
 import { createBullAsyncOptions } from '@orca/shared';
 import { TrackingModule, TrackingWorkerModule } from '@orca/tracking';
@@ -48,9 +54,11 @@ import { RateIntelligenceWorkerModule } from './rate-collection-worker.module';
     BillingWorkerModule,
     IamWorkerModule,
     OrdersWorkerModule,
+    OperationsWorkerModule,
     InventoryWorkerModule,
     ReturnsWorkerModule,
     ExpiryWorkerModule,
+    DemandForecastWorkerModule.register(DemandForecastProviderModule),
     InboundPutawayWorkerModule,
     AllocationWorkerModule.register([
       RatingModule,
@@ -63,6 +71,7 @@ import { RateIntelligenceWorkerModule } from './rate-collection-worker.module';
     TrackingWorkerModule,
     ReconciliationModule.register({ imports: [UploadModule] }),
     ReconciliationWorkerModule.register({ imports: [UploadModule] }),
+    ClaimsWorkerModule.register(BillingWorkerModule),
     FanoutWorkerModule,
     RateIntelligenceWorkerModule,
   ],

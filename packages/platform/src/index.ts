@@ -19,7 +19,12 @@ export * from './lib/domain/rate-quote-view';
 export * from './lib/dto/rate-proposal.dto';
 export * from './lib/services/rate-change-detection.service';
 export * from './lib/services/rate-proposal.service';
+export * from './lib/services/operations-exception.service';
+export * from './lib/dto/operations-exception.dto';
+export * from './lib/operations-worker.module';
+export * from './lib/services/operations-queue-reader.service';
 export * from './lib/ai/ai-gateway.module';
+export { DemandForecastProviderModule } from './lib/ai/forecast/demand-forecast-provider.module';
 export * from './lib/ai/ai-gateway.service';
 export type {
   AiPackagingResult,

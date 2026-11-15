@@ -725,6 +725,9 @@ enum AISuggestionStatus {
 }
 
 model Tenant {
+  claimEvidence ClaimEvidence[]
+  claimCommands ClaimCommand[]
+  claimCreditIntents ClaimCreditIntent[]
   orderCancellations OrderCancellation[]
   sellerNotifications SellerNotification[]
   withdrawalAddress SellerWithdrawalAddress?
@@ -901,6 +904,7 @@ model TenantUsageCounter {
 }
 
 model User {
+  claimsOpened Claim[] @relation("ClaimOpenedBySeller")
   sellerNotificationClaims SellerNotification[] @relation("SellerNotificationClaimant")
   withdrawalAddresses SellerWithdrawalAddress[]
   receiptNotificationClaims ReceiptNotification[] @relation("ReceiptNotificationClaimant")
@@ -942,6 +946,8 @@ model User {
 }
 
 model PlatformUser {
+  exceptionOperations ExceptionOperation[]
+  claimsOpened Claim[] @relation("ClaimOpenedByPlatform")
   fulfillmentOperations FulfillmentOperation[]
   pickOperations PickOperation[]
   pickWaveRequestsCreated PickWaveRequest[] @relation("PickWaveRequestActor")
@@ -1008,6 +1014,7 @@ model PlatformUser {
   orcaStockDispositionRequestApprovedByPlatformUserId    StockDispositionRequest[]     @relation("OrcaStockDispositionRequestApprovedByPlatformUserId")
   orcaCycleCountAssignedToPlatformUserId                 CycleCount[]                  @relation("OrcaCycleCountAssignedToPlatformUserId")
   orcaCycleCountApprovedByPlatformUserId                 CycleCount[]                  @relation("OrcaCycleCountApprovedByPlatformUserId")
+  orcaCycleCountOperationActorPlatformUserId             CycleCountOperation[]        @relation("OrcaCycleCountOperationActorPlatformUserId")
   orcaClaimInvestigatedByPlatformUserId                  Claim[]                       @relation("OrcaClaimInvestigatedByPlatformUserId")
   orcaClaimApprovedByPlatformUserId                      Claim[]                       @relation("OrcaClaimApprovedByPlatformUserId")
   orcaPaymentTransactionVerifiedByPlatformUserId         PaymentTransaction[]          @relation("OrcaPaymentTransactionVerifiedByPlatformUserId")
@@ -1441,6 +1448,8 @@ model Warehouse {
   orcaStockDispositionRequestWarehouseId StockDispositionRequest[] @relation("OrcaStockDispositionRequestWarehouseId")
   orcaCycleCountWarehouseId              CycleCount[]              @relation("OrcaCycleCountWarehouseId")
   orcaCycleCountLineWarehouseId          CycleCountLine[]          @relation("OrcaCycleCountLineWarehouseId")
+  orcaCycleCountOperationWarehouseId     CycleCountOperation[]     @relation("OrcaCycleCountOperationWarehouseId")
+  orcaCycleCountStockClaimWarehouseId    CycleCountStockClaim[]    @relation("OrcaCycleCountStockClaimWarehouseId")
   orcaInventoryDailySnapshotWarehouseId  InventoryDailySnapshot[]  @relation("OrcaInventoryDailySnapshotWarehouseId")
   orcaOperationalExceptionWarehouseId    OperationalException[]    @relation("OrcaOperationalExceptionWarehouseId")
   orcaAISuggestionWarehouseId            AISuggestion[]            @relation("OrcaAISuggestionWarehouseId")
@@ -2111,6 +2120,7 @@ model FulfillmentOrder {
 }
 
 model FulfillmentOrderItem {
+  claims Claim[]
   id                 String           @id @default(uuid()) @db.Uuid
   tenantId           String           @map("tenant_id") @db.Uuid
   fulfillmentOrderId String           @map("fulfillment_order_id") @db.Uuid
@@ -2588,6 +2598,7 @@ model Shipment {
   dispatchSnapshot                   Json?                   @map("dispatch_snapshot") @db.JsonB
   candidateIndex                     Int                     @default(0) @map("candidate_index")
   retryCount                         Int                     @default(0) @map("retry_count")
+  labelRetryCount                    Int                     @default(0) @map("label_retry_count")
   verifyCount                        Int                     @default(0) @map("verify_count")
   nextAttemptAt                      DateTime                @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
   leaseToken                         String?                 @map("lease_token") @db.Uuid
@@ -2609,6 +2620,7 @@ model Shipment {
   @@unique([carrierId, trackingNumber])
   @@index([tenantId, status, createdAt])
   @@index([credentialId])
+  @@index([tenantId, fulfillmentOrderId])
   @@map("shipments")
 }
 
@@ -2913,6 +2925,7 @@ model OutboxEvent {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model SellerContract {
+  claims Claim[]
   billingDailyRuns                BillingDailyRun[]
   version                         Int                        @default(1)
   agreementId                     String?                    @map("agreement_id") @db.Uuid
@@ -3379,6 +3392,7 @@ model FulfillmentItemLot {
   @@unique([tenantId, id, warehouseId])
   @@unique([tenantId, id])
   @@index([tenantId, createdAt])
+  @@index([warehouseId, lotId, id])
   @@map("fulfillment_item_lots")
 }
 
@@ -3474,6 +3488,7 @@ model PickConfirmation {
   @@unique([tenantId, id])
   @@unique([tenantId, operationKey])
   @@index([tenantId, createdAt])
+  @@index([tenantId, fulfillmentItemLotId, warehouseId], map: "pick_confirmations_tenant_id_fulfillment_item_lot_id_wareho_idx")
   @@map("pick_confirmations")
 }
 
@@ -3544,6 +3559,7 @@ model Manifest {
   signedAt                       DateTime?          @map("signed_at") @db.Timestamptz(6)
   signedByPlatformUserId         String?            @map("signed_by_platform_user_id") @db.Uuid
   carrierAckRef                  String?            @map("carrier_ack_ref")
+  carrierSignerName              String?            @map("carrier_signer_name") @db.VarChar(150)
   evidenceKey                    String?            @map("evidence_key")
   createdAt                      DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                      DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -3720,6 +3736,10 @@ model StockDispositionRequest {
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model CycleCount {
   reviewReason String? @map("review_reason")
+  countWindowStart DateTime? @map("count_window_start") @db.Timestamptz(6)
+  countWindowEnd DateTime? @map("count_window_end") @db.Timestamptz(6)
+  createReason String? @map("create_reason")
+  round Int @default(1)
   id                             String           @id @default(uuid()) @db.Uuid
   warehouseId                    String           @map("warehouse_id") @db.Uuid
   status                         CycleCountStatus
@@ -3735,6 +3755,8 @@ model CycleCount {
   orcaAssignedToPlatformUser     PlatformUser     @relation("OrcaCycleCountAssignedToPlatformUserId", fields: [assignedToPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   orcaApprovedByPlatformUser     PlatformUser?    @relation("OrcaCycleCountApprovedByPlatformUserId", fields: [approvedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   orcaCycleCountLineCycleCountId CycleCountLine[] @relation("OrcaCycleCountLineCycleCountId")
+  orcaCycleCountOperationCycleCountId CycleCountOperation[] @relation("OrcaCycleCountOperationCycleCountId")
+  orcaCycleCountStockClaimCycleCountId CycleCountStockClaim[] @relation("OrcaCycleCountStockClaimCycleCountId")
 
   @@unique([id, warehouseId])
   @@map("cycle_counts")
@@ -3769,13 +3791,66 @@ model CycleCountLine {
   @@map("cycle_count_lines")
 }
 
+/// Platform/warehouse-owned command journal for cycle-count plans. A plan can mix sellers, so the
+/// journal must not inherit the tenant of its first line (SS-1144/SS-1147).
+model CycleCountOperation {
+  id                    String       @id @default(uuid()) @db.Uuid
+  warehouseId           String       @map("warehouse_id") @db.Uuid
+  operationId           String       @map("operation_id") @db.Uuid
+  kind                  String
+  cycleCountId          String?      @map("cycle_count_id") @db.Uuid
+  actorPlatformUserId   String       @map("actor_platform_user_id") @db.Uuid
+  requestHash           String       @map("request_hash")
+  result                Json
+  createdAt             DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  orcaWarehouse         Warehouse    @relation("OrcaCycleCountOperationWarehouseId", fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  orcaActorPlatformUser PlatformUser @relation("OrcaCycleCountOperationActorPlatformUserId", fields: [actorPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  orcaCycleCount        CycleCount?  @relation("OrcaCycleCountOperationCycleCountId", fields: [cycleCountId, warehouseId], references: [id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([warehouseId, operationId])
+  @@index([cycleCountId])
+  @@map("cycle_count_operations")
+}
+
+/// One active count claim per stock position. The unique key serialises concurrent plan creation
+/// and is released when the plan is posted.
+model CycleCountStockClaim {
+  stockId        String     @id @map("stock_id") @db.Uuid
+  warehouseId    String     @map("warehouse_id") @db.Uuid
+  cycleCountId   String     @map("cycle_count_id") @db.Uuid
+  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  orcaWarehouse  Warehouse  @relation("OrcaCycleCountStockClaimWarehouseId", fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  orcaCycleCount CycleCount @relation("OrcaCycleCountStockClaimCycleCountId", fields: [cycleCountId, warehouseId], references: [id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([cycleCountId])
+  @@map("cycle_count_stock_claims")
+}
+
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model Claim {
+  version Int @default(1)
+  fulfillmentItemId String? @map("fulfillment_item_id") @db.Uuid
+  contractId String? @map("contract_id") @db.Uuid
+  incidentType String? @map("incident_type")
+  description String?
+  declaredCostSource String? @map("declared_cost_source")
+  createdBySellerUserId String? @map("created_by_seller_user_id") @db.Uuid
+  createdByPlatformUserId String? @map("created_by_platform_user_id") @db.Uuid
+  investigationNote String? @map("investigation_note")
+  investigationCompletedAt DateTime? @map("investigation_completed_at") @db.Timestamptz(6)
+  decisionNote String? @map("decision_note")
+  evidence ClaimEvidence[]
+  commands ClaimCommand[]
+  creditIntent ClaimCreditIntent?
+  fulfillmentItem FulfillmentOrderItem? @relation(fields:[tenantId,fulfillmentItemId],references:[tenantId,id],onDelete:Restrict)
+  contract SellerContract? @relation(fields:[tenantId,contractId],references:[tenantId,id],onDelete:Restrict)
+  createdBySeller User? @relation("ClaimOpenedBySeller",fields:[tenantId,createdBySellerUserId],references:[tenantId,id],onDelete:Restrict)
+  createdByPlatform PlatformUser? @relation("ClaimOpenedByPlatform",fields:[createdByPlatformUserId],references:[id],onDelete:Restrict)
   id                             String              @id @default(uuid()) @db.Uuid
   tenantId                       String              @map("tenant_id") @db.Uuid
   fulfillmentOrderId             String              @map("fulfillment_order_id") @db.Uuid
   returnOrderId                  String?             @map("return_order_id") @db.Uuid
-  responsibility                 ClaimResponsibility
+  responsibility                 ClaimResponsibility?
   status                         ClaimStatus
   affectedQty                    Int                 @map("affected_qty")
   declaredCostSnapshotVnd        Decimal             @map("declared_cost_snapshot_vnd") @db.Decimal(20, 0)
@@ -3843,6 +3918,64 @@ model BillableEvent {
 }
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
+model ClaimCreditIntent {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  claimId String @unique @map("claim_id") @db.Uuid
+  attempts Int @default(0)
+  availableAt DateTime @default(now()) @map("available_at") @db.Timestamptz(6)
+  completedAt DateTime? @map("completed_at") @db.Timestamptz(6)
+  lastError String? @map("last_error")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant Tenant @relation(fields:[tenantId],references:[id],onDelete:Restrict)
+  claim Claim @relation(fields:[tenantId,claimId],references:[tenantId,id],onDelete:Restrict)
+  @@index([completedAt,availableAt])
+  @@unique([tenantId,claimId])
+  @@map("claim_credit_intents")
+}
+
+model ClaimEvidence {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  claimId String @map("claim_id") @db.Uuid
+  uploaderScope ActorScope @map("uploader_scope")
+  uploaderId String @map("uploader_id") @db.Uuid
+  objectKey String @unique @map("object_key")
+  contentType String @map("content_type")
+  fileSizeBytes Int @map("file_size_bytes")
+  sha256 String
+  verifiedAt DateTime? @map("verified_at") @db.Timestamptz(6)
+  presignIssuedAt DateTime? @map("presign_issued_at") @db.Timestamptz(6)
+  cancellationReason String? @map("cancellation_reason")
+  cancelledByScope ActorScope? @map("cancelled_by_scope")
+  cancelledByActorId String? @map("cancelled_by_actor_id") @db.Uuid
+  cancelledAt DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant Tenant @relation(fields:[tenantId],references:[id],onDelete:Restrict)
+  claim Claim @relation(fields:[tenantId,claimId],references:[tenantId,id],onDelete:Restrict)
+  @@unique([tenantId,id])
+  @@index([tenantId,claimId,createdAt])
+  @@map("claim_evidence")
+}
+
+model ClaimCommand {
+  id String @id @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  claimId String @map("claim_id") @db.Uuid
+  actorScope ActorScope @map("actor_scope")
+  actorId String @map("actor_id") @db.Uuid
+  kind String
+  requestHash String @map("request_hash")
+  note String
+  result Json @db.JsonB
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant Tenant @relation(fields:[tenantId],references:[id],onDelete:Restrict)
+  claim Claim @relation(fields:[tenantId,claimId],references:[tenantId,id],onDelete:Restrict)
+  @@unique([tenantId,id])
+  @@index([tenantId,claimId,createdAt])
+  @@map("claim_commands")
+}
+
 model Invoice {
   id                             String              @id @default(uuid()) @db.Uuid
   tenantId                       String              @map("tenant_id") @db.Uuid
@@ -4245,6 +4378,9 @@ model ReconciliationPosting {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model OperationalException {
+  version                     Int                        @default(1)
+  sourceKey                   String?                    @unique @map("source_key")
+  operations                  ExceptionOperation[]
   id                          String                     @id @default(uuid()) @db.Uuid
   tenantId                    String?                    @map("tenant_id") @db.Uuid
   warehouseId                 String?                    @map("warehouse_id") @db.Uuid
@@ -4275,6 +4411,39 @@ model OperationalException {
   @@unique([tenantId, id])
   @@index([tenantId, createdAt])
   @@map("operational_exceptions")
+  @@index([status, id])
+  @@index([warehouseId, status, id])
+  @@index([aggregateType, aggregateId, status])
+  @@index([orderId, status])
+}
+
+model OperationsCollectionState {
+  id             Int       @id @default(1)
+  status         String    @default("NOT_READY")
+  queuesScanned  Int       @default(0) @map("queues_scanned")
+  checkedAt      DateTime? @map("checked_at") @db.Timestamptz(6)
+  lastSuccessAt  DateTime? @map("last_success_at") @db.Timestamptz(6)
+  @@map("operations_collection_state")
+}
+
+model ExceptionOperation {
+  id           String               @id @default(uuid()) @db.Uuid
+  exceptionId  String               @map("exception_id") @db.Uuid
+  operationId  String               @map("operation_id") @db.Uuid
+  actorId      String               @map("actor_id") @db.Uuid
+  requestHash  String               @map("request_hash")
+  retryJob     Json?                @map("retry_job") @db.JsonB
+  correctionEvidence Json?          @map("correction_evidence") @db.JsonB
+  kind         String
+  note         String
+  result       Json                 @db.JsonB
+  createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  exception    OperationalException @relation(fields: [exceptionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor        PlatformUser         @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([exceptionId, operationId])
+  @@index([exceptionId, createdAt])
+  @@map("exception_operations")
 }
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.

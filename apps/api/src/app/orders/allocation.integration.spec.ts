@@ -1,9 +1,10 @@
 import 'reflect-metadata';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { Queue, QueueEvents, Worker } from 'bullmq';
 import {
+  Prisma,
   PrismaClient,
   type Carrier,
   type CarrierService,
@@ -24,20 +25,38 @@ import {
   type OrcaRlsContext,
   type OrcaDatabaseContext,
 } from '@orca/db';
+import { CarrierWebhookService, TrackingIngestService } from '@orca/tracking';
 import { RulesModule } from '@orca/rules';
 import { RatingModule } from '@orca/rating';
 import { BillingFacade } from '@orca/billing';
-import { InventoryFacade, CancellationPutbackService } from '@orca/inventory';
+import {
+  AllocationStockReader,
+  InventoryFacade,
+  CancellationPutbackService,
+} from '@orca/inventory';
 import {
   OrderCancellationService,
   CarrierBookingClient,
   Mock3plCarrierBookingClient,
   RoutingCarrierBookingClient,
   RealCarrierBookingClient,
+  DispatchRepository,
+  DispatchService,
+  RedisCarrierBreaker,
+  type CarrierBookingAccount,
+  type PackedCarrierParcel,
   type CarrierBookingHttpClient,
 } from '@orca/dispatch';
-import type { DispatchCarrierDirectory } from '@orca/catalog';
 import {
+  DispatchCarrierDirectory,
+  CredentialCrypto,
+  CarrierEndpointResolver,
+  RatingCatalogueService,
+} from '@orca/catalog';
+import { RatingService, RatingCache, TariffRepository } from '@orca/rating';
+import { DispatchRuleReader, RuleEngine } from '@orca/rules';
+import {
+  AllocationCostPort,
   AllocationPolicyPort,
   EvidenceStorage,
   UploadRateLimiter,
@@ -362,7 +381,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
       }
       return row.value;
     }
-    async function fixture(stockQty = 4) {
+    async function fixture(stockQty = 4, fixtureTenantId = tenantId) {
       const warehouse = await owner.warehouse.create({
         data: {
           id: randomUUID(),
@@ -390,7 +409,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
       const product = await owner.product.create({
         data: {
           id: randomUUID(),
-          tenantId,
+          tenantId: fixtureTenantId,
           sku: randomUUID(),
           name: 'Synthetic rice',
           weightG: 10,
@@ -424,7 +443,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
       const lot = await owner.productLot.create({
         data: {
           id: randomUUID(),
-          tenantId,
+          tenantId: fixtureTenantId,
           productId: product.id,
           lotCode: randomUUID(),
           firstReceivedAt: new Date('2026-01-01'),
@@ -434,7 +453,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
       const stock = await owner.inventoryStock.create({
         data: {
           id: randomUUID(),
-          tenantId,
+          tenantId: fixtureTenantId,
           warehouseId: warehouse.id,
           productId: product.id,
           lotId: lot.id,
@@ -449,7 +468,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
         const created = await owner.order.create({
           data: {
             id: randomUUID(),
-            tenantId,
+            tenantId: fixtureTenantId,
             externalOrderCode: randomUUID(),
             sourceChannel: 'synthetic',
             recipientName: 'Synthetic recipient',
@@ -468,7 +487,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
         await owner.orderItem.create({
           data: {
             id: randomUUID(),
-            tenantId,
+            tenantId: fixtureTenantId,
             orderId: created.id,
             productId: product.id,
             qty,
@@ -491,7 +510,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
     async function pickedFixture(shared?: Awaited<ReturnType<typeof fixture>>) {
       const f = shared ?? (await fixture(4)),
         order = await f.order(2);
-      await allocation.allocate(tenantId, order.id);
+      await allocation.allocate(order.tenantId, order.id);
       const wave = await picking.createWave(
         {
           clientScanId: randomUUID(),
@@ -529,12 +548,19 @@ const admin = '00000300-0000-0000-0000-000000000001',
       });
       return { ...f, order, parcel, sourceFixture: f };
     }
-    async function bookedFixture(shared?: {
-      inventory: Awaited<ReturnType<typeof fixture>>;
-      carrier: Carrier;
-      service: CarrierService;
-      account: CarrierAccount;
-    }) {
+    async function bookedFixture(
+      shared?: {
+        inventory: Awaited<ReturnType<typeof fixture>>;
+        carrier: Carrier;
+        service: CarrierService;
+        account: CarrierAccount;
+      },
+      uncertain?: {
+        trackingNumber: string | null;
+        contractId: string;
+        freightTariffId: string;
+      },
+    ) {
       const f = await pickedFixture(shared?.inventory);
       const packing = appModule.get(PackingService);
       const detail = await packing.detail(
@@ -600,19 +626,27 @@ const admin = '00000300-0000-0000-0000-000000000001',
           carrierId: carrier.id,
           serviceId: service.id,
           carrierAccountId: account.id,
-          trackingNumber: `GHN-${randomUUID().replaceAll('-', '').slice(0, 20)}`,
+          trackingNumber: uncertain
+            ? uncertain.trackingNumber
+            : `GHN-${randomUUID().replaceAll('-', '').slice(0, 20)}`,
           chargeableWeightG: 100,
           shippingFee: '10000',
-          status: 'CREATED',
-          bookingState: 'CONFIRMED',
+          status: uncertain ? 'LABEL_VERIFYING' : 'CREATED',
+          bookingState: uncertain ? 'UNKNOWN' : 'CONFIRMED',
           bookingRef: randomUUID(),
           codAmountVnd: '200000',
+          ...(uncertain
+            ? {
+                sellerFreightSnapshotVnd: '10000',
+                purchaseExpectedFeeVnd: '10000',
+              }
+            : {}),
           ratingSnapshot: { synthetic: true },
           dispatchSnapshot: {
             version: 1,
             packingVersion: 1,
-            contractId: randomUUID(),
-            freightTariffId: randomUUID(),
+            contractId: uncertain?.contractId ?? randomUUID(),
+            freightTariffId: uncertain?.freightTariffId ?? randomUUID(),
             freightLineId: randomUUID(),
             sellerFeeVnd: '10000',
             codVnd: '200000',
@@ -638,10 +672,344 @@ const admin = '00000300-0000-0000-0000-000000000001',
       });
       await owner.fulfillmentOrder.update({
         where: { id: f.parcel.id },
-        data: { status: 'LABEL_CREATED' },
+        data: { status: uncertain ? 'LABEL_VERIFYING' : 'LABEL_CREATED' },
       });
       return { ...f, shipment, account, packing, carrier, service };
     }
+    it('dispatches a newly picked and packed order under an ACCEPTED standard contract without Admin confirmation', async () => {
+      const previous = await owner.tenant.findUniqueOrThrow({
+        where: { id: tenantId },
+      });
+      const source = await owner.sellerContract.findUniqueOrThrow({
+        where: { id: previous.currentContractId ?? '' },
+      });
+      const seller = await owner.tenant.create({
+        data: {
+          id: randomUUID(),
+          name: 'Synthetic dispatch regression seller',
+          slug: randomUUID(),
+        },
+      });
+      const dispatchTenantId = seller.id;
+      const dispatchSellerOwner = randomUUID();
+      await owner.user.create({
+        data: {
+          id: dispatchSellerOwner,
+          tenantId: dispatchTenantId,
+          email: `${dispatchSellerOwner}@example.test`,
+          passwordHash: 'synthetic-only',
+          fullName: 'Synthetic dispatch Owner',
+          emailVerifiedAt: new Date(),
+        },
+      });
+      const ownerRole = await owner.role.findUniqueOrThrow({
+        where: { code: 'SELLER_OWNER' },
+      });
+      await owner.userRole.create({
+        data: {
+          userId: dispatchSellerOwner,
+          tenantId: dispatchTenantId,
+          roleId: ownerRole.id,
+        },
+      });
+      const standard = await owner.sellerContract.create({
+        data: {
+          ...source,
+          tenantId: dispatchTenantId,
+          id: randomUUID(),
+          contractKind: 'STANDARD',
+          status: 'ACCEPTED',
+          acceptedByUserId: dispatchSellerOwner,
+          acceptedAt: new Date(),
+          confirmedByPlatformUserId: null,
+          confirmedAt: null,
+          signedEvidenceKey: null,
+        },
+      });
+      const cache = new RatingCache(
+        new ConfigService({
+          REDIS_URL: process.env['ALLOCATION_TEST_REDIS_URL'] ?? '',
+        }),
+      );
+      let breaker: RedisCarrierBreaker | undefined;
+      try {
+        await owner.tenant.update({
+          where: { id: dispatchTenantId },
+          data: { currentContractId: standard.id, serviceStatus: 'ACTIVE' },
+        });
+        const f = await pickedFixture(await fixture(4, dispatchTenantId));
+        const packing = appModule.get(PackingService);
+        const detail = await packing.detail(
+          f.context(staff, 'packing.read'),
+          f.parcel.id,
+        );
+        const packed = (await packing.pack(
+          f.context(staff, 'packing.create'),
+          f.parcel.id,
+          {
+            operationId: randomUUID(),
+            expectedVersion: f.parcel.version,
+            actualWeightG: 100,
+            actualLengthCm: '10',
+            actualWidthCm: '8',
+            actualHeightCm: '5',
+            contents: detail.items.map((i) => ({ itemId: i.id, qty: i.qty })),
+            materials: [],
+          },
+        )) as { id: string };
+        const event = await owner.outboxEvent.findFirstOrThrow({
+          where: {
+            tenantId: dispatchTenantId,
+            aggregateId: packed.id,
+            type: 'package.packed',
+          },
+        });
+        const job = {
+          tenantId: dispatchTenantId,
+          packageId: packed.id,
+          eventId: event.id,
+        };
+        const repository = new DispatchRepository(worker);
+
+        // This is the production query that previously rejected STANDARD/ACCEPTED.
+        expect((await repository.loadPacked(job)).contract.id).toBe(
+          standard.id,
+        );
+        await expect(
+          repository.loadPacked({ ...job, tenantId: randomUUID() }),
+        ).rejects.toMatchObject({ code: 'DISPATCH.PACKED_EVIDENCE_REQUIRED' });
+
+        const customAccepted = await owner.sellerContract.create({
+          data: {
+            ...source,
+            tenantId: dispatchTenantId,
+            id: randomUUID(),
+            status: 'ACCEPTED',
+            acceptedByUserId: dispatchSellerOwner,
+            acceptedAt: new Date(),
+          },
+        });
+        await owner.tenant.update({
+          where: { id: dispatchTenantId },
+          data: { currentContractId: customAccepted.id },
+        });
+        await expect(repository.loadPacked(job)).rejects.toMatchObject({
+          code: 'DISPATCH.CONTRACT_REQUIRED',
+        });
+        expect(
+          await owner.shipment.count({ where: { packingRecordId: packed.id } }),
+        ).toBe(0);
+        await owner.tenant.update({
+          where: { id: dispatchTenantId },
+          data: { currentContractId: standard.id },
+        });
+
+        const carrier = await owner.carrier.upsert({
+          where: { code: 'GHN' },
+          create: { code: 'GHN', name: 'Synthetic GHN' },
+          update: {},
+        });
+        const service = await owner.carrierService.create({
+          data: {
+            carrierId: carrier.id,
+            code: `QA-${randomUUID()}`,
+            name: 'Synthetic standard',
+            transportMode: 'ROAD',
+            volumetricDivisor: 6000,
+          },
+        });
+        const config = new ConfigService({
+          CARRIER_ENVIRONMENT: 'SANDBOX',
+          CREDENTIAL_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
+          CREDENTIAL_ENCRYPTION_KEY_VERSION: 'test',
+          DISPATCH_DEFAULT_SERVICE_ID: service.id,
+          DISPATCH_SERVICE_MAPPING_JSON: JSON.stringify({ [service.id]: '2' }),
+          DISPATCH_ADDRESS_MAPPING_JSON: JSON.stringify({
+            '01:00001': {
+              newAddress: true,
+              provinceName: 'Synthetic province',
+              wardName: 'Synthetic ward',
+            },
+          }),
+          REDIS_URL: process.env['ALLOCATION_TEST_REDIS_URL'],
+        });
+        const crypto = new CredentialCrypto(config);
+        const account = await owner.carrierAccount.create({
+          data: {
+            warehouseId: f.warehouse.id,
+            carrierId: carrier.id,
+            environment: 'SANDBOX',
+            status: 'CONNECTED',
+            authType: 'API_TOKEN',
+            encryptedCredentials: {
+              ...crypto.encrypt({ apiToken: 'synthetic-only', shopId: '1' }),
+            },
+            keyVersion: 'test',
+            maskedPreview: 'synthetic',
+            pickupMapping: { shop_id: '1' },
+          },
+        });
+        await owner.warehouse.update({
+          where: { id: f.warehouse.id },
+          data: { contactName: 'Synthetic sender', contactPhone: '0900000001' },
+        });
+        const zone = await owner.carrierZone.upsert({
+          where: {
+            carrierId_fromProvince_toProvince: {
+              carrierId: carrier.id,
+              fromProvince: '01',
+              toProvince: '01',
+            },
+          },
+          create: {
+            carrierId: carrier.id,
+            fromProvince: '01',
+            toProvince: '01',
+            zone: `TEST-${service.id}`,
+            etaDays: 2,
+          },
+          update: {},
+        });
+        const rate = await owner.carrierRateCard.create({
+          data: {
+            groupId: randomUUID(),
+            carrierId: carrier.id,
+            serviceId: service.id,
+            zone: zone.zone,
+            status: 'DRAFT',
+            baseWeightG: 1000,
+            basePrice: '10000',
+            stepWeightG: 500,
+            stepPrice: '0',
+            effectiveAt: new Date('2026-01-01'),
+            roundingPolicy: {
+              version: 1,
+              divisor: 6000,
+              roundingGram: 500,
+              returnFeeVnd: '0',
+              declaredValuePpm: 0,
+            },
+          },
+        });
+        await owner.carrierRateCard.update({
+          where: { id: rate.id },
+          data: { status: 'PUBLISHED' },
+        });
+        const catalogue = new RatingCatalogueService(worker);
+        breaker = new RedisCarrierBreaker(config);
+        const trackingNumber = `QA-${randomUUID().replaceAll('-', '').slice(0, 20)}`;
+        const create = jest.fn(
+          async (
+            _account: CarrierBookingAccount,
+            parcel: PackedCarrierParcel,
+          ) => ({
+            trackingNumber,
+            reference: parcel.reference,
+          }),
+        );
+        const labelBytes = Buffer.from('%PDF-1.4 synthetic test label');
+        const storedLabels = new Map<string, Uint8Array>();
+        const dispatch = new DispatchService(
+          repository,
+          config,
+          new RatingService(
+            new TariffRepository(worker, catalogue),
+            catalogue,
+            config,
+            cache,
+          ),
+          new DispatchCarrierDirectory(
+            worker,
+            crypto,
+            new CarrierEndpointResolver(worker),
+            config,
+          ),
+          new DispatchRuleReader(worker),
+          new RuleEngine(),
+          breaker,
+          {
+            create,
+            label: async () => labelBytes,
+            resolve: async () => ({ kind: 'UNRESOLVED', reason: 'TEST_ONLY' }),
+            lookup: async () => {
+              throw new Error('Unexpected lookup');
+            },
+            cancel: async () => {
+              throw new Error('Unexpected cancellation');
+            },
+            track: async () => {
+              throw new Error('Unexpected tracking');
+            },
+          },
+          {
+            put: async (key, value) => {
+              storedLabels.set(key, value);
+            },
+            get: async (key) => storedLabels.get(key) ?? new Uint8Array(),
+          },
+        );
+
+        await dispatch.process(job);
+        await dispatch.process(job);
+
+        const shipment = await owner.shipment.findFirstOrThrow({
+          where: { packingRecordId: packed.id },
+        });
+        expect(shipment).toMatchObject({
+          bookingState: 'CONFIRMED',
+          trackingNumber,
+          carrierAccountId: account.id,
+        });
+        expect(shipment.codAmountVnd?.toFixed(0)).toBe('230000');
+        expect(shipment.labelUrl).toBe(
+          `shipment-labels/${dispatchTenantId}/${shipment.id}.pdf`,
+        );
+        expect(storedLabels.get(shipment.labelUrl ?? '')).toEqual(labelBytes);
+        expect(create).toHaveBeenCalledTimes(1);
+        expect(create).toHaveBeenCalledWith(
+          expect.objectContaining({ environment: 'SANDBOX' }),
+          expect.objectContaining({
+            status: 'PACKED',
+            contentsVerified: true,
+            weightG: 100,
+            codVnd: '230000',
+          }),
+        );
+        expect(
+          await owner.shipment.count({ where: { packingRecordId: packed.id } }),
+        ).toBe(1);
+        expect(
+          await owner.outboxEvent.findUniqueOrThrow({
+            where: { id: event.id },
+          }),
+        ).toMatchObject({ status: 'PUBLISHED' });
+        expect(
+          await owner.fulfillmentOrder.findUniqueOrThrow({
+            where: { id: f.parcel.id },
+          }),
+        ).toMatchObject({ status: 'LABEL_CREATED' });
+        const options = await packing.handoverOptions(
+          f.context(staff, 'handover.read'),
+        );
+        expect(options.shipments).toEqual([
+          expect.objectContaining({
+            id: shipment.id,
+            trackingNumber,
+          }),
+        ]);
+        expect(
+          await owner.sellerContract.findUniqueOrThrow({
+            where: { id: standard.id },
+          }),
+        ).toMatchObject({
+          status: 'ACCEPTED',
+          confirmedByPlatformUserId: null,
+        });
+      } finally {
+        await breaker?.onModuleDestroy();
+        cache.onModuleDestroy();
+      }
+    });
     async function handoverPhoto(
       packing: PackingService,
       context: OrcaDatabaseContext,
@@ -698,7 +1066,18 @@ const admin = '00000300-0000-0000-0000-000000000001',
       expect(saved).toMatchObject({
         status: 'SIGNED',
         carrierAckRef: null,
+        carrierSignerName: input.carrierSignerName,
         evidenceKey,
+      });
+      const printOptions = await f.packing.handoverOptions(
+        f.context(staff, 'handover.read'),
+      );
+      expect(
+        printOptions.manifests.find((m) => m.id === manifest.id),
+      ).toMatchObject({
+        carrierSignerName: input.carrierSignerName,
+        signedAt: saved.signedAt,
+        hasHandoverPhoto: true,
       });
       expect(saved.manifestCode).toMatch(/^BG-\d{8}-[A-F0-9]{12}$/);
       expect(
@@ -1340,6 +1719,266 @@ const admin = '00000300-0000-0000-0000-000000000001',
         ),
       ).rejects.toMatchObject({ code: 'ORDERS.FORBIDDEN' });
     });
+    it('P0 keeps a mismatched physical parcel count in DRAFT without handover or stock effects', async () => {
+      const f = await bookedFixture();
+      const manifest = (await f.packing.manifest(
+        f.context(manager, 'handover.create'),
+        { operationId: randomUUID(), shipmentIds: [f.shipment.id] },
+      )) as { id: string };
+      const stock = await owner.inventoryStock.findUniqueOrThrow({
+        where: { id: f.stock.id },
+      });
+      const parcel = await owner.fulfillmentOrder.findUniqueOrThrow({
+        where: { id: f.parcel.id },
+      });
+      const input = {
+        operationId: randomUUID(),
+        confirmedParcelCount: 2,
+        carrierSignerName: 'Synthetic P0 driver',
+        carrierAckRef: 'SYNTHETIC-P0-ACK',
+        evidenceKey: await handoverPhoto(
+          f.packing,
+          f.context(staff, 'handover.update'),
+          manifest.id,
+        ),
+      };
+
+      await expect(
+        f.packing.sign(f.context(staff, 'handover.update'), manifest.id, input),
+      ).rejects.toMatchObject({ code: 'PACK.PARCEL_COUNT_MISMATCH' });
+
+      expect(
+        await owner.manifest.findUniqueOrThrow({ where: { id: manifest.id } }),
+      ).toMatchObject({ status: 'DRAFT', signedAt: null });
+      expect(
+        await owner.fulfillmentOrder.findUniqueOrThrow({
+          where: { id: f.parcel.id },
+        }),
+      ).toEqual(parcel);
+      expect(
+        await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: f.stock.id },
+        }),
+      ).toEqual(stock);
+      expect(
+        await owner.manifestShipment.findUniqueOrThrow({
+          where: {
+            manifestId_shipmentId: {
+              manifestId: manifest.id,
+              shipmentId: f.shipment.id,
+            },
+          },
+        }),
+      ).toMatchObject({ confirmedAt: null });
+      expect(
+        await owner.outboxEvent.count({
+          where: { aggregateId: f.parcel.id, type: 'parcel.handed_over' },
+        }),
+      ).toBe(0);
+      expect(
+        await owner.fulfillmentOperation.count({
+          where: { operationKey: input.operationId },
+        }),
+      ).toBe(0);
+    });
+
+    it('P0 denies signing after assignment revoke even with an already verified photograph', async () => {
+      const f = await bookedFixture();
+      const manifest = (await f.packing.manifest(
+        f.context(manager, 'handover.create'),
+        { operationId: randomUUID(), shipmentIds: [f.shipment.id] },
+      )) as { id: string };
+      const input = {
+        operationId: randomUUID(),
+        confirmedParcelCount: 1,
+        carrierSignerName: 'Synthetic P0 driver',
+        carrierAckRef: 'SYNTHETIC-P0-ACK',
+        evidenceKey: await handoverPhoto(
+          f.packing,
+          f.context(staff, 'handover.update'),
+          manifest.id,
+        ),
+      };
+      const parcel = await owner.fulfillmentOrder.findUniqueOrThrow({
+        where: { id: f.parcel.id },
+      });
+      const stock = await owner.inventoryStock.findUniqueOrThrow({
+        where: { id: f.stock.id },
+      });
+      await owner.platformUserWarehouse.updateMany({
+        where: { platformUserId: staff, warehouseId: f.warehouse.id },
+        data: { revokedAt: await databaseNow() },
+      });
+
+      await expect(
+        f.packing.sign(f.context(staff, 'handover.update'), manifest.id, input),
+      ).rejects.toMatchObject({ code: 'PACK.FORBIDDEN' });
+
+      expect(
+        await owner.manifest.findUniqueOrThrow({ where: { id: manifest.id } }),
+      ).toMatchObject({ status: 'DRAFT', signedAt: null });
+      expect(
+        await owner.fulfillmentOrder.findUniqueOrThrow({
+          where: { id: f.parcel.id },
+        }),
+      ).toEqual(parcel);
+      expect(
+        await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: f.stock.id },
+        }),
+      ).toEqual(stock);
+      expect(
+        await owner.outboxEvent.count({
+          where: { aggregateId: f.parcel.id, type: 'parcel.handed_over' },
+        }),
+      ).toBe(0);
+      expect(
+        await owner.fulfillmentOperation.count({
+          where: { operationKey: input.operationId },
+        }),
+      ).toBe(0);
+    });
+
+    it.each([
+      ['SELLER_OWNER', false, false],
+      ['SELLER_STAFF', false, false],
+      ['ORCA_ADMIN', false, false],
+      ['OPS_DISPATCHER', false, false],
+      ['WAREHOUSE_MANAGER', true, false],
+      ['WAREHOUSE_STAFF', true, true],
+      ['ORCA_ACCOUNTANT', false, false],
+    ] as const)(
+      'P0 enforces %s draft and physical sign authority independently',
+      async (roleCode, canDraft, canSign) => {
+        const f = await bookedFixture();
+        const actorId = randomUUID();
+        const role = await owner.role.findUniqueOrThrow({
+          where: { code: roleCode },
+        });
+        const tenantActor =
+          roleCode === 'SELLER_OWNER' || roleCode === 'SELLER_STAFF';
+        if (tenantActor) {
+          await owner.user.create({
+            data: {
+              id: actorId,
+              tenantId,
+              email: `${actorId}@example.test`,
+              passwordHash: 'synthetic-only',
+              fullName: 'Synthetic P0 seller',
+            },
+          });
+          await owner.userRole.create({
+            data: { userId: actorId, roleId: role.id, tenantId },
+          });
+        } else {
+          await owner.platformUser.create({
+            data: {
+              id: actorId,
+              email: `${actorId}@example.test`,
+              passwordHash: 'synthetic-only',
+              fullName: 'Synthetic P0 platform actor',
+            },
+          });
+          await owner.platformUserRole.create({
+            data: { platformUserId: actorId, roleId: role.id },
+          });
+          await owner.platformUserWarehouse.create({
+            data: {
+              id: randomUUID(),
+              platformUserId: actorId,
+              warehouseId: f.warehouse.id,
+            },
+          });
+        }
+        const context = (
+          action: OrcaDatabaseContext['action'],
+        ): OrcaDatabaseContext =>
+          tenantActor
+            ? { actorScope: 'TENANT', sellerUserId: actorId, tenantId, action }
+            : f.context(actorId, action);
+        const draft = {
+          operationId: randomUUID(),
+          shipmentIds: [f.shipment.id],
+        };
+        let manifest: { id: string };
+        if (canDraft) {
+          manifest = (await f.packing.manifest(
+            context('handover.create'),
+            draft,
+          )) as { id: string };
+        } else {
+          await expect(
+            f.packing.manifest(context('handover.create'), draft),
+          ).rejects.toMatchObject({ code: 'PACK.FORBIDDEN' });
+          expect(
+            await owner.manifestShipment.count({
+              where: { shipmentId: f.shipment.id },
+            }),
+          ).toBe(0);
+          expect(
+            await owner.fulfillmentOperation.count({
+              where: { operationKey: draft.operationId },
+            }),
+          ).toBe(0);
+          manifest = (await f.packing.manifest(
+            f.context(manager, 'handover.create'),
+            { ...draft, operationId: randomUUID() },
+          )) as { id: string };
+        }
+        const input = {
+          operationId: randomUUID(),
+          confirmedParcelCount: 1,
+          carrierSignerName: 'Synthetic P0 driver',
+          carrierAckRef: 'SYNTHETIC-P0-ACK',
+          evidenceKey: await handoverPhoto(
+            f.packing,
+            f.context(canSign ? actorId : staff, 'handover.update'),
+            manifest.id,
+          ),
+        };
+        const stock = await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: f.stock.id },
+        });
+        if (canSign) {
+          await expect(
+            f.packing.sign(context('handover.update'), manifest.id, input),
+          ).resolves.toMatchObject({ id: manifest.id, status: 'SIGNED' });
+        } else {
+          await expect(
+            f.packing.sign(context('handover.update'), manifest.id, input),
+          ).rejects.toMatchObject({ code: 'PACK.FORBIDDEN' });
+        }
+        expect(
+          await owner.manifest.findUniqueOrThrow({
+            where: { id: manifest.id },
+          }),
+        ).toMatchObject({ status: canSign ? 'SIGNED' : 'DRAFT' });
+        expect(
+          await owner.fulfillmentOrder.findUniqueOrThrow({
+            where: { id: f.parcel.id },
+          }),
+        ).toMatchObject({
+          status: canSign ? 'HANDED_OVER' : 'LABEL_CREATED',
+          handedOverAt: canSign ? expect.any(Date) : null,
+        });
+        expect(
+          await owner.inventoryStock.findUniqueOrThrow({
+            where: { id: f.stock.id },
+          }),
+        ).toEqual(stock);
+        expect(
+          await owner.outboxEvent.count({
+            where: { aggregateId: f.parcel.id, type: 'parcel.handed_over' },
+          }),
+        ).toBe(canSign ? 1 : 0);
+        expect(
+          await owner.fulfillmentOperation.count({
+            where: { operationKey: input.operationId },
+          }),
+        ).toBe(canSign ? 1 : 0);
+      },
+    );
+
     it('Sprint6 signs immutable handover with live Staff authority and rejects subsequent whole-order cancellation', async () => {
       const f = await bookedFixture();
       const command = {
@@ -2386,6 +3025,787 @@ const admin = '00000300-0000-0000-0000-000000000001',
         }),
       ).toBe(1);
     });
+    async function trackingFixture(hasTracking?: boolean) {
+      const inventory = await fixture();
+      const carrier = await owner.carrier.upsert({
+        where: { code: 'GHN' },
+        create: { code: 'GHN', name: 'Synthetic GHN tracking' },
+        update: {},
+      });
+      const service = await owner.carrierService.create({
+        data: {
+          carrierId: carrier.id,
+          code: randomUUID(),
+          name: 'Synthetic tracking service',
+          transportMode: 'ROAD',
+          volumetricDivisor: 6000,
+        },
+      });
+      const account = await owner.carrierAccount.create({
+        data: {
+          warehouseId: inventory.warehouse.id,
+          carrierId: carrier.id,
+          environment: 'SANDBOX',
+          authType: 'API_TOKEN',
+          encryptedCredentials: { synthetic: true },
+          maskedPreview: 'synthetic',
+          pickupMapping: {},
+          status: 'CONNECTED',
+          keyVersion: 'synthetic',
+        },
+      });
+      const callbackTrackingNumber = `GHN-${randomUUID().replaceAll('-', '').slice(0, 20)}`;
+      let uncertain: Parameters<typeof bookedFixture>[1];
+      if (hasTracking !== undefined) {
+        const tenant = await owner.tenant.findUniqueOrThrow({
+          where: { id: tenantId },
+        });
+        const contract = await owner.sellerContract.findUniqueOrThrow({
+          where: { id: tenant.currentContractId ?? '' },
+        });
+        if (!contract.freightTariffVersionId)
+          throw new Error('Missing fixture freight tariff');
+        uncertain = {
+          trackingNumber: hasTracking ? callbackTrackingNumber : null,
+          contractId: contract.id,
+          freightTariffId: contract.freightTariffVersionId,
+        };
+      }
+      for (const code of [
+        'LABEL_CREATED',
+        'LABEL_VERIFYING',
+        'IN_TRANSIT',
+        'PICKED_UP',
+        'DELIVERED',
+      ])
+        await owner.standardShipmentStatus.upsert({
+          where: { code },
+          create: { code, name: code, isTerminal: code === 'DELIVERED' },
+          update: {},
+        });
+      const f = await bookedFixture(
+        { inventory, carrier, service, account },
+        uncertain,
+      );
+      if (!uncertain)
+        await owner.shipment.update({
+          where: { id: f.shipment.id },
+          data: { status: 'LABEL_CREATED', lastEventAt: null },
+        });
+      const trackingNumber = uncertain
+        ? callbackTrackingNumber
+        : f.shipment.trackingNumber;
+      if (!trackingNumber) throw new Error('Missing synthetic tracking number');
+      const admission = new CarrierWebhookService(
+        app,
+        new ConfigService({
+          CARRIER_WEBHOOK_TOKEN_GHN: 'synthetic-ss1208-token',
+        }),
+      );
+      const receive = (status: string, time: string) =>
+        admission.receive({
+          carrierCode: 'GHN',
+          token: 'synthetic-ss1208-token',
+          contentType: 'application/json',
+          rawBody: Buffer.from(
+            JSON.stringify({
+              Type: 'switch_status',
+              Status: status,
+              OrderCode: trackingNumber,
+              ClientOrderCode: f.shipment.bookingRef,
+              Time: time,
+            }),
+          ),
+        });
+      return {
+        ...f,
+        callbackTrackingNumber: trackingNumber,
+        receive,
+        ingest: new TrackingIngestService(worker),
+      };
+    }
+    it('SS-1208 tracking admits concurrent duplicates once and records late events without regressing delivered state', async () => {
+      const f = await trackingFixture();
+      const stockBefore = await owner.inventoryStock.findUniqueOrThrow({
+        where: { id: f.stock.id },
+      });
+      const ledgerWhere = { tenantId, warehouseId: f.warehouse.id };
+      const ledgerBefore = await owner.inventoryTransaction.findMany({
+        where: ledgerWhere,
+        orderBy: { id: 'asc' },
+      });
+      const receiptWhere = { trackingNumber: f.callbackTrackingNumber };
+      await Promise.all([
+        f.receive('transporting', '2026-11-07T02:00:00Z'),
+        f.receive('transporting', '2026-11-07T02:00:00Z'),
+      ]);
+      expect(
+        await owner.carrierWebhookReceipt.count({ where: receiptWhere }),
+      ).toBe(1);
+      const outcomes = await Promise.all([
+        f.ingest.processOne(),
+        f.ingest.processOne(),
+      ]);
+      expect(outcomes.filter((r) => r === 'APPLIED')).toHaveLength(1);
+      expect(outcomes.filter((r) => r === 'IDLE')).toHaveLength(1);
+      await f.receive('transporting', '2026-11-07T02:00:00Z');
+      expect(await f.ingest.processOne()).toBe('IDLE');
+      expect(
+        await owner.carrierWebhookReceipt.count({ where: receiptWhere }),
+      ).toBe(1);
+      await f.receive('picked', '2026-11-07T01:00:00Z');
+      expect(await f.ingest.processOne()).toBe('RECORDED');
+      expect(
+        await owner.trackingEvent.findFirstOrThrow({
+          where: { shipmentId: f.shipment.id, eventCode: 'picked' },
+        }),
+      ).toMatchObject({ isApplied: false, ignoreReason: 'STALE_EVENT' });
+      await f.receive('delivered', '2026-11-07T03:00:00Z');
+      expect(await f.ingest.processOne()).toBe('APPLIED');
+      await f.receive('transporting', '2026-11-07T04:00:00Z');
+      expect(await f.ingest.processOne()).toBe('RECORDED');
+      expect(
+        await owner.trackingEvent.findFirstOrThrow({
+          where: {
+            shipmentId: f.shipment.id,
+            eventTime: new Date('2026-11-07T04:00:00Z'),
+          },
+        }),
+      ).toMatchObject({ isApplied: false, ignoreReason: 'INVALID_TRANSITION' });
+      expect(
+        await owner.shipment.findUniqueOrThrow({
+          where: { id: f.shipment.id },
+        }),
+      ).toMatchObject({
+        status: 'DELIVERED',
+        lastEventAt: new Date('2026-11-07T03:00:00Z'),
+      });
+      expect(
+        await owner.order.findUniqueOrThrow({ where: { id: f.order.id } }),
+      ).toMatchObject({ status: 'DELIVERED' });
+      expect(
+        await owner.trackingEvent.count({
+          where: { shipmentId: f.shipment.id },
+        }),
+      ).toBe(4);
+      expect(
+        await owner.trackingEvent.count({
+          where: { shipmentId: f.shipment.id, isApplied: true },
+        }),
+      ).toBe(2);
+      expect(
+        await owner.outboxEvent.count({
+          where: {
+            aggregateId: f.shipment.id,
+            type: 'shipment.status_changed',
+          },
+        }),
+      ).toBe(2);
+      expect(
+        await owner.carrierWebhookReceipt.count({
+          where: { ...receiptWhere, status: 'PROCESSED' },
+        }),
+      ).toBe(4);
+      expect(
+        await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: f.stock.id },
+        }),
+      ).toEqual(stockBefore);
+      expect(
+        await owner.inventoryTransaction.findMany({
+          where: ledgerWhere,
+          orderBy: { id: 'asc' },
+        }),
+      ).toEqual(ledgerBefore);
+    });
+    it('SS-1208 tracking rolls back apply and outbound effects together before retrying the durable receipt once', async () => {
+      const f = await trackingFixture();
+      await f.receive('transporting', '2026-11-07T02:00:00Z');
+      const before = await owner.shipment.findUniqueOrThrow({
+        where: { id: f.shipment.id },
+      });
+      const parentBefore = await owner.order.findUniqueOrThrow({
+        where: { id: f.order.id },
+      });
+      await owner.$executeRawUnsafe(
+        "CREATE FUNCTION ss1208_fail_tracking_event() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.type='shipment.status_changed' THEN RAISE EXCEPTION 'SS1208 injected tracking rollback'; END IF; RETURN NEW; END $$",
+      );
+      await owner.$executeRawUnsafe(
+        'CREATE TRIGGER ss1208_fail_tracking_event BEFORE INSERT ON outbox_events FOR EACH ROW EXECUTE FUNCTION ss1208_fail_tracking_event()',
+      );
+      try {
+        expect(await f.ingest.processOne()).toBe('FAILED');
+      } finally {
+        await owner.$executeRawUnsafe(
+          'DROP TRIGGER ss1208_fail_tracking_event ON outbox_events',
+        );
+        await owner.$executeRawUnsafe(
+          'DROP FUNCTION ss1208_fail_tracking_event()',
+        );
+      }
+      expect(
+        await owner.shipment.findUniqueOrThrow({
+          where: { id: f.shipment.id },
+        }),
+      ).toEqual(before);
+      expect(
+        await owner.order.findUniqueOrThrow({ where: { id: f.order.id } }),
+      ).toEqual(parentBefore);
+      expect(
+        await owner.trackingEvent.count({
+          where: { shipmentId: f.shipment.id },
+        }),
+      ).toBe(0);
+      expect(
+        await owner.outboxEvent.count({
+          where: {
+            aggregateId: f.shipment.id,
+            type: 'shipment.status_changed',
+          },
+        }),
+      ).toBe(0);
+      const receipt = await owner.carrierWebhookReceipt.findFirstOrThrow({
+        where: { trackingNumber: f.callbackTrackingNumber },
+      });
+      expect(receipt).toMatchObject({
+        status: 'RECEIVED',
+        attempts: 1,
+        lastError: 'TRACKING.INGEST_FAILED',
+      });
+      // Advance only this disposable receipt's retry schedule; no clock sleeps or production DB.
+      await owner.carrierWebhookReceipt.update({
+        where: { id: receipt.id },
+        data: { availableAt: await databaseNow() },
+      });
+      expect(await f.ingest.processOne()).toBe('APPLIED');
+      await f.receive('transporting', '2026-11-07T02:00:00Z');
+      expect(await f.ingest.processOne()).toBe('IDLE');
+      expect(
+        await owner.trackingEvent.count({
+          where: { shipmentId: f.shipment.id, isApplied: true },
+        }),
+      ).toBe(1);
+      expect(
+        await owner.outboxEvent.count({
+          where: {
+            aggregateId: f.shipment.id,
+            type: 'shipment.status_changed',
+          },
+        }),
+      ).toBe(1);
+      expect(
+        await owner.carrierWebhookReceipt.count({
+          where: { trackingNumber: f.callbackTrackingNumber },
+        }),
+      ).toBe(1);
+    });
+    it.each([false, true])(
+      'SS-1208 tracking defers callbacks during LABEL_VERIFYING and recovers by reference without create (tracking known=%s)',
+      async (hasTracking) => {
+        const f = await trackingFixture(hasTracking);
+        const trackingNumber = f.callbackTrackingNumber;
+        if (
+          !trackingNumber ||
+          !f.shipment.packingRecordId ||
+          !f.shipment.bookingRef
+        )
+          throw new Error('Missing synthetic booking identity');
+        const config = new ConfigService({
+          CARRIER_ENVIRONMENT: 'SANDBOX',
+          CREDENTIAL_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
+          CREDENTIAL_ENCRYPTION_KEY_VERSION: 'test',
+          REDIS_URL: process.env['ALLOCATION_TEST_REDIS_URL'],
+        });
+        const crypto = new CredentialCrypto(config);
+        await owner.carrierAccount.update({
+          where: { id: f.account.id },
+          data: {
+            encryptedCredentials: {
+              ...crypto.encrypt({ apiToken: 'synthetic-only', shopId: '1' }),
+            },
+            keyVersion: 'test',
+            pickupMapping: { shop_id: '1' },
+          },
+        });
+        const stockBefore = await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: f.stock.id },
+        });
+        const ledgerWhere = { tenantId, warehouseId: f.warehouse.id };
+        const ledgerBefore = await owner.inventoryTransaction.findMany({
+          where: ledgerWhere,
+          orderBy: { id: 'asc' },
+        });
+        await f.receive('transporting', '2026-11-07T02:00:00Z');
+        expect(await f.ingest.processOne()).toBe('DEFERRED');
+        const receipt = await owner.carrierWebhookReceipt.findFirstOrThrow({
+          where: { trackingNumber },
+        });
+        expect(receipt).toMatchObject({
+          status: 'RECEIVED',
+          attempts: 1,
+          lastError: hasTracking
+            ? 'TRACKING.SHIPMENT_NOT_TRACKABLE'
+            : 'TRACKING.SHIPMENT_NOT_FOUND',
+        });
+        expect(
+          await owner.trackingEvent.count({
+            where: { shipmentId: f.shipment.id },
+          }),
+        ).toBe(0);
+        const repository = new DispatchRepository(worker);
+        // Observe the real DB confirmation; no mocked implementation or swallowed failure.
+        const confirm = jest.spyOn(repository, 'confirm');
+        const catalogue = new RatingCatalogueService(worker);
+        const cache = new RatingCache(config);
+        const breaker = new RedisCarrierBreaker(config);
+        const create = jest.fn(async () => {
+          throw new Error('Unexpected create during recovery');
+        });
+        const resolveBooking = jest
+          .fn()
+          .mockResolvedValueOnce({
+            kind: 'UNRESOLVED',
+            reason: 'SYNTHETIC_LOOKUP_UNAVAILABLE',
+          })
+          .mockResolvedValue({ kind: 'FOUND', trackingNumber });
+        const label = jest.fn(async () =>
+          Buffer.from('%PDF-1.4 synthetic recovery label'),
+        );
+        const savedLabels = new Map<string, Uint8Array>();
+        const packedEvent = await owner.outboxEvent.findFirstOrThrow({
+          where: {
+            tenantId,
+            aggregateId: f.shipment.packingRecordId,
+            type: 'package.packed',
+          },
+        });
+        const job = {
+          tenantId,
+          packageId: f.shipment.packingRecordId,
+          eventId: packedEvent.id,
+        };
+        const dispatch = new DispatchService(
+          repository,
+          config,
+          new RatingService(
+            new TariffRepository(worker, catalogue),
+            catalogue,
+            config,
+            cache,
+          ),
+          new DispatchCarrierDirectory(
+            worker,
+            crypto,
+            new CarrierEndpointResolver(worker),
+            config,
+          ),
+          new DispatchRuleReader(worker),
+          new RuleEngine(),
+          breaker,
+          {
+            create,
+            resolve: resolveBooking,
+            label,
+            lookup: async () => {
+              throw new Error('Unexpected legacy lookup');
+            },
+            cancel: async () => {
+              throw new Error('Unexpected cancellation');
+            },
+            track: async () => {
+              throw new Error('Unexpected reverse tracking');
+            },
+          },
+          {
+            put: async (key, value) => {
+              savedLabels.set(key, value);
+            },
+            get: async (key) => savedLabels.get(key) ?? new Uint8Array(),
+          },
+        );
+        try {
+          await dispatch.process(job);
+          expect(
+            await owner.shipment.findUniqueOrThrow({
+              where: { id: f.shipment.id },
+            }),
+          ).toMatchObject({
+            bookingState: 'UNKNOWN',
+            status: 'LABEL_VERIFYING',
+            active: true,
+          });
+          expect(create).not.toHaveBeenCalled();
+          expect(label).not.toHaveBeenCalled();
+          expect(
+            await owner.shipment.count({
+              where: { packingRecordId: job.packageId },
+            }),
+          ).toBe(1);
+          await owner.shipment.update({
+            where: { id: f.shipment.id },
+            data: { nextAttemptAt: await databaseNow() },
+          });
+          await dispatch.process(job);
+          expect(confirm).toHaveBeenCalledTimes(1);
+          await expect(confirm.mock.results[0]?.value).resolves.toBeUndefined();
+          const confirmed = await owner.shipment.findUniqueOrThrow({
+            where: { id: f.shipment.id },
+          });
+          expect(confirmed).toMatchObject({
+            bookingState: 'CONFIRMED',
+            status: 'LABEL_CREATED',
+            trackingNumber,
+            active: true,
+            failureCode: null,
+          });
+          expect(savedLabels.has(confirmed.labelUrl ?? '')).toBe(true);
+          expect(resolveBooking).toHaveBeenCalledTimes(2);
+          for (const call of resolveBooking.mock.calls)
+            expect(call[1]).toBe(f.shipment.bookingRef);
+          expect(create).not.toHaveBeenCalled();
+          expect(label).toHaveBeenCalledTimes(1);
+          await owner.carrierWebhookReceipt.update({
+            where: { id: receipt.id },
+            data: { availableAt: await databaseNow() },
+          });
+          expect(await f.ingest.processOne()).toBe('APPLIED');
+          await f.receive('transporting', '2026-11-07T02:00:00Z');
+          expect(await f.ingest.processOne()).toBe('IDLE');
+          await dispatch.process(job);
+          expect(create).not.toHaveBeenCalled();
+          expect(resolveBooking).toHaveBeenCalledTimes(2);
+          expect(
+            await owner.shipment.findUniqueOrThrow({
+              where: { id: f.shipment.id },
+            }),
+          ).toMatchObject({
+            status: 'IN_TRANSIT',
+            trackingNumber,
+            bookingState: 'CONFIRMED',
+          });
+          expect(
+            await owner.shipment.count({
+              where: { packingRecordId: job.packageId },
+            }),
+          ).toBe(1);
+          expect(
+            await owner.trackingEvent.count({
+              where: { shipmentId: f.shipment.id, isApplied: true },
+            }),
+          ).toBe(1);
+          expect(
+            await owner.outboxEvent.count({
+              where: {
+                aggregateId: f.shipment.id,
+                type: 'shipment.status_changed',
+              },
+            }),
+          ).toBe(1);
+          expect(
+            await owner.billableEvent.count({
+              where: {
+                tenantId,
+                refType: 'PACKING_RECORD',
+                refId: job.packageId,
+                feeType: 'FREIGHT',
+              },
+            }),
+          ).toBe(1);
+          expect(
+            await owner.inventoryStock.findUniqueOrThrow({
+              where: { id: f.stock.id },
+            }),
+          ).toEqual(stockBefore);
+          expect(
+            await owner.inventoryTransaction.findMany({
+              where: ledgerWhere,
+              orderBy: { id: 'asc' },
+            }),
+          ).toEqual(ledgerBefore);
+        } finally {
+          await breaker.onModuleDestroy();
+          cache.onModuleDestroy();
+        }
+      },
+    );
+    it.each(['CORRECTION', 'REDISPATCH'] as const)(
+      'SS-1208 rejects %s when any fulfillment child exists without changing parent or effects',
+      async (action) => {
+        const f = await fixture();
+        const created = await f.order(1);
+        const invalid = await owner.order.update({
+          where: { id: created.id },
+          data: { status: 'FAILED', holdReason: 'VALIDATION_FAILED' },
+        });
+        await owner.fulfillmentOrder.create({
+          data: {
+            tenantId,
+            parentOrderId: created.id,
+            warehouseId: f.warehouse.id,
+            sequenceNo: 1,
+            codAmount: '0',
+            chargeableWeightG: 10,
+            status: 'CREATED',
+          },
+        });
+        const lifecycle = new OrderLifecycleService(app, {
+          get: async () => [
+            { code: '01', type: 'PROVINCE', parentCode: null },
+            { code: '00001', type: 'WARD', parentCode: '01' },
+          ],
+        } as unknown as OrderAddressDirectory);
+        const before = await owner.order.findUniqueOrThrow({
+          where: { id: created.id },
+        });
+        await expect(
+          lifecycle.transition(
+            sellerContext('orders.update'),
+            created.id,
+            invalid.version,
+            action,
+            action === 'CORRECTION'
+              ? {
+                  expectedVersion: invalid.version,
+                  recipientName: 'Must not persist',
+                  recipientPhone: '0900000001',
+                  recipientAddress: 'Must not persist address',
+                  toProvinceCode: '01',
+                  toWardCode: '00001',
+                }
+              : undefined,
+          ),
+        ).rejects.toMatchObject({ code: 'ORDERS.EXECUTION_EXISTS' });
+        expect(
+          await owner.order.findUniqueOrThrow({ where: { id: created.id } }),
+        ).toEqual(before);
+        expect(
+          await owner.orderStatusHistory.count({
+            where: { orderId: created.id },
+          }),
+        ).toBe(0);
+        expect(
+          await owner.outboxEvent.count({ where: { aggregateId: created.id } }),
+        ).toBe(0);
+        expect(
+          await owner.fulfillmentOrder.count({
+            where: { parentOrderId: created.id },
+          }),
+        ).toBe(1);
+        expect(
+          await owner.inventoryReservation.count({
+            where: { fulfillmentOrder: { parentOrderId: created.id } },
+          }),
+        ).toBe(0);
+      },
+    );
+    it.each(['CORRECTION', 'REDISPATCH'] as const)(
+      'SS-1208 serializes %s against cancellation using the same parent version',
+      async (action) => {
+        const f = await fixture();
+        const created = await f.order(1);
+        const invalid = await owner.order.update({
+          where: { id: created.id },
+          data: { status: 'FAILED', holdReason: 'VALIDATION_FAILED' },
+        });
+        const lifecycle = new OrderLifecycleService(app, {
+          get: async () => [
+            { code: '01', type: 'PROVINCE', parentCode: null },
+            { code: '00001', type: 'WARD', parentCode: '01' },
+          ],
+        } as unknown as OrderAddressDirectory);
+        const cancellation = new OrderCancellationService(
+          app,
+          appModule.get(InventoryFacade),
+          {} as DispatchCarrierDirectory,
+          {} as CarrierBookingClient,
+        );
+        const results = await Promise.allSettled([
+          lifecycle.transition(
+            sellerContext('orders.update'),
+            created.id,
+            invalid.version,
+            action,
+            action === 'CORRECTION'
+              ? {
+                  expectedVersion: invalid.version,
+                  recipientName: 'Concurrent correction',
+                  recipientPhone: '0900000001',
+                  recipientAddress: 'Concurrent correction address',
+                  toProvinceCode: '01',
+                  toWardCode: '00001',
+                }
+              : undefined,
+          ),
+          cancellation.request(
+            sellerContext('order_cancel.create'),
+            created.id,
+            {
+              operationId: randomUUID(),
+              expectedVersion: invalid.version,
+              reason: 'Synthetic SS-1208 cancellation race',
+            },
+          ),
+        ]);
+        expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+        const rejected = results.filter((r) => r.status === 'rejected');
+        expect(rejected).toHaveLength(1);
+        expect(rejected[0]).toMatchObject({
+          reason: { code: 'ORDERS.STALE_VERSION' },
+        });
+        const final = await owner.order.findUniqueOrThrow({
+          where: { id: created.id },
+        });
+        expect(final.version).toBe(invalid.version + 1);
+        const lifecycleWon = results[0]?.status === 'fulfilled';
+        expect(final.holdReason).toBe(
+          lifecycleWon
+            ? action === 'CORRECTION'
+              ? 'VALIDATION_FAILED'
+              : null
+            : 'CANCEL_PENDING',
+        );
+        expect(final.status).toBe(
+          lifecycleWon && action === 'REDISPATCH' ? 'RECEIVED' : 'FAILED',
+        );
+        expect(final.recipientName).toBe(
+          lifecycleWon && action === 'CORRECTION'
+            ? 'Concurrent correction'
+            : invalid.recipientName,
+        );
+        expect(
+          await owner.orderStatusHistory.count({
+            where: { orderId: created.id },
+          }),
+        ).toBe(lifecycleWon ? 1 : 0);
+        expect(
+          await owner.outboxEvent.count({
+            where: { aggregateId: created.id, type: 'order.received' },
+          }),
+        ).toBe(lifecycleWon && action === 'REDISPATCH' ? 1 : 0);
+        expect(
+          await owner.outboxEvent.count({
+            where: {
+              aggregateId: created.id,
+              type: 'order.cancellation_requested',
+            },
+          }),
+        ).toBe(lifecycleWon ? 0 : 1);
+        expect(
+          await owner.fulfillmentOrder.count({
+            where: { parentOrderId: created.id },
+          }),
+        ).toBe(0);
+        expect(
+          await owner.inventoryStock.findUniqueOrThrow({
+            where: { id: f.stock.id },
+          }),
+        ).toMatchObject({ onHandQty: 4, reservedQty: 0 });
+      },
+    );
+    it.each(['CORRECTION', 'REDISPATCH'] as const)(
+      'SS-1208 rejects stale %s while real normalization and allocation create fulfillment',
+      async (action) => {
+        const f = await fixture();
+        const created = await f.order(1);
+        const invalid = await owner.order.update({
+          where: { id: created.id },
+          data: {
+            status: 'FAILED',
+            holdReason: 'VALIDATION_FAILED',
+            codAmount: '0',
+          },
+        });
+        const directory = {
+          get: async () => [
+            { code: '01', type: 'PROVINCE', parentCode: null },
+            { code: '00001', type: 'WARD', parentCode: '01' },
+          ],
+        } as unknown as OrderAddressDirectory;
+        const lifecycle = new OrderLifecycleService(app, directory);
+        const normalizer = new OrderNormalizerService(worker, directory);
+        await lifecycle.transition(
+          sellerContext('orders.update'),
+          created.id,
+          invalid.version,
+          'REDISPATCH',
+        );
+        const received = await owner.outboxEvent.findFirstOrThrow({
+          where: { aggregateId: created.id, type: 'order.received' },
+        });
+        const results = await Promise.allSettled([
+          (async () => {
+            await normalizer.normalize({
+              tenantId,
+              orderId: created.id,
+              eventId: received.id,
+            });
+            await Promise.all([
+              allocation.allocate(tenantId, created.id),
+              allocation.allocate(tenantId, created.id),
+            ]);
+          })(),
+          lifecycle.transition(
+            sellerContext('orders.update'),
+            created.id,
+            invalid.version,
+            action,
+            action === 'CORRECTION'
+              ? {
+                  expectedVersion: invalid.version,
+                  recipientName: 'Stale must not persist',
+                  recipientPhone: '0900000001',
+                  recipientAddress: 'Stale must not persist address',
+                  toProvinceCode: '01',
+                  toWardCode: '00001',
+                }
+              : undefined,
+          ),
+        ]);
+        expect(results[0]).toMatchObject({ status: 'fulfilled' });
+        expect(results[1]).toMatchObject({
+          status: 'rejected',
+          reason: { code: 'ORDERS.STALE_VERSION' },
+        });
+        expect(
+          await owner.order.findUniqueOrThrow({ where: { id: created.id } }),
+        ).toMatchObject({
+          status: 'ALLOCATED',
+          holdReason: null,
+          recipientName: invalid.recipientName,
+          recipientAddress: invalid.recipientAddress,
+        });
+        expect(
+          await owner.fulfillmentOrder.count({
+            where: { parentOrderId: created.id },
+          }),
+        ).toBe(1);
+        expect(
+          await owner.inventoryReservation.count({
+            where: { fulfillmentOrder: { parentOrderId: created.id } },
+          }),
+        ).toBe(1);
+        expect(
+          await owner.inventoryStock.findUniqueOrThrow({
+            where: { id: f.stock.id },
+          }),
+        ).toMatchObject({ onHandQty: 4, reservedQty: 1 });
+        for (const type of [
+          'order.received',
+          'order.validated',
+          'order.allocated',
+        ])
+          expect(
+            await owner.outboxEvent.count({
+              where: { aggregateId: created.id, type },
+            }),
+          ).toBe(1);
+        expect(
+          await owner.orderStatusHistory.count({
+            where: { orderId: created.id, reason: 'CORRECTION' },
+          }),
+        ).toBe(0);
+      },
+    );
     it('Sprint6 corrects only validation failures and redispatches the same parent once', async () => {
       const f = await fixture(),
         order = await f.order(1);
@@ -2742,6 +4162,40 @@ const admin = '00000300-0000-0000-0000-000000000001',
           })
         ).reservedQty,
       ).toBe(1);
+    });
+    it('serves the read-only manager backlog from real allocated fulfillment rows', async () => {
+      const f = await fixture(),
+        order = await f.order();
+      await allocation.allocate(tenantId, order.id);
+
+      const result = await picking.backlog(
+        f.context(manager, 'execution.read'),
+      );
+
+      expect(result.lines).toEqual([
+        expect.objectContaining({
+          orderCode: order.externalOrderCode,
+          parcelNo: 1,
+          sku: f.product.sku,
+          binCode: f.bin.code,
+          lotCode: f.lot.lotCode,
+          remainingQty: 2,
+          eligibility: 'READY',
+        }),
+      ]);
+      expect(result.pageTotals).toEqual({
+        lines: 1,
+        readyLines: 1,
+        blockedLines: 0,
+      });
+      const outOfScopeCodes = await app.withOrcaContext(
+        f.context(manager, 'execution.read'),
+        (tx) =>
+          tx.$queryRaw<{ parentOrderId: string; externalOrderCode: string }[]>`
+            SELECT parent_order_id AS "parentOrderId", external_order_code AS "externalOrderCode"
+            FROM public.orca_pick_order_codes(${randomUUID()}::uuid, ${[order.id]}::uuid[])`,
+      );
+      expect(outOfScopeCodes).toEqual([]);
     });
     it('blocks wrong-lot scans, replays a correct partial pick and preserves picked stock on shortage', async () => {
       const f = await fixture(),
@@ -3352,6 +4806,53 @@ const admin = '00000300-0000-0000-0000-000000000001',
           candidates: expect.any(Array),
         },
       });
+      const projection = (sellerUserId: string, seller = tenantId) =>
+        app.withOrcaContext(
+          {
+            actorScope: 'TENANT',
+            sellerUserId,
+            tenantId: seller,
+            action: 'orders.read',
+          },
+          (tx) =>
+            tx.$queryRaw<
+              {
+                parcel_id: string;
+                extra_shipping_fee_vnd: string;
+                saved_goods_value_vnd: string;
+              }[]
+            >`SELECT * FROM public.orca_order_total_cost(${order.id}::uuid)`,
+        );
+      expect(await projection(sellerOwner)).toEqual([
+        {
+          parcel_id: parcel.id,
+          extra_shipping_fee_vnd: '0',
+          saved_goods_value_vnd: '0',
+        },
+      ]);
+      expect(await projection(sellerOwner, randomUUID())).toEqual([]);
+      const sellerStaff = await owner.user.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          email: `${randomUUID()}@example.test`,
+          passwordHash: 'synthetic-only',
+          fullName: 'Synthetic seller Staff',
+        },
+      });
+      const sellerStaffRole = await owner.role.findUniqueOrThrow({
+        where: { code: 'SELLER_STAFF' },
+      });
+      await owner.userRole.create({
+        data: { userId: sellerStaff.id, tenantId, roleId: sellerStaffRole.id },
+      });
+      expect(await projection(sellerStaff.id)).toEqual([]);
+      await allocation.allocate(tenantId, order.id);
+      expect(
+        await owner.dispatchDecision.count({
+          where: { fulfillmentOrderId: parcel.id, kind: 'ALLOCATION' },
+        }),
+      ).toBe(1);
     });
     it('leaves durable operational evidence when allocation or wave retries are exhausted', async () => {
       const f = await fixture(),
@@ -5832,6 +7333,206 @@ const admin = '00000300-0000-0000-0000-000000000001',
           where: { id: replacementPosition.id },
         }),
       ).toMatchObject({ onHandQty: 0, reservedQty: 0 });
+    });
+    it('QA cost horizon ends at outbound eligibility cutoff', async () => {
+      const f = await fixture(0);
+      await owner.product.update({
+        where: { id: f.product.id },
+        data: {
+          trackExpiry: true,
+          shelfLifeDays: 365,
+          minOutboundDays: 4,
+          declaredCostVnd: '10000',
+        },
+      });
+      const today = new Date(
+        new Date().toLocaleDateString('en-CA', {
+          timeZone: 'Asia/Ho_Chi_Minh',
+        }) + 'T00:00:00Z',
+      );
+      const expiry = new Date(today.getTime() + 6 * 86400000);
+      const lot = await owner.productLot.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          productId: f.product.id,
+          lotCode: randomUUID(),
+          firstReceivedAt: new Date('2026-01-01'),
+          manufacturedOn: new Date('2026-01-01'),
+          expiresOn: expiry,
+          status: 'SELLABLE',
+        },
+      });
+      await owner.inventoryStock.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          warehouseId: f.warehouse.id,
+          productId: f.product.id,
+          lotId: lot.id,
+          binId: f.bin.id,
+          onHandQty: 10,
+          stockState: 'SELLABLE',
+          unitWeightG: 10,
+          unitVolumeM3: '0.000001',
+        },
+      });
+      const order = await f.order(1);
+      const rows = await worker.withSystemJobContext(
+        'order_allocation',
+        'inventory.update',
+        (tx) =>
+          workerModule
+            .get(AllocationStockReader)
+            .readCostInputs(tx, tenantId, new Date(), [f.product.id]),
+        { tenantId, jobId: order.id },
+      );
+      const row = rows.find((r) => r.lotId === lot.id);
+      expect(row?.remainingDays).toBe(2);
+      for (const minimum of [5, 6]) {
+        await owner.product.update({
+          where: { id: f.product.id },
+          data: { minOutboundDays: minimum },
+        });
+        const boundary = await worker.withSystemJobContext(
+          'order_allocation',
+          'inventory.update',
+          (tx) =>
+            workerModule
+              .get(AllocationStockReader)
+              .readCostInputs(tx, tenantId, new Date(), [f.product.id]),
+          { tenantId, jobId: order.id },
+        );
+        expect(boundary.find((r) => r.lotId === lot.id)?.remainingDays).toBe(
+          6 - minimum,
+        );
+      }
+      await owner.product.update({
+        where: { id: f.product.id },
+        data: { trackExpiry: false },
+      });
+      const untracked = await worker.withSystemJobContext(
+        'order_allocation',
+        'inventory.update',
+        (tx) =>
+          workerModule
+            .get(AllocationStockReader)
+            .readCostInputs(tx, tenantId, new Date(), [f.product.id]),
+        { tenantId, jobId: order.id },
+      );
+      expect(
+        untracked.find((r) => r.lotId === lot.id)?.remainingDays,
+      ).toBeNull();
+    });
+    it('QA mixed warehouse policies retain total-cost explanation for the chosen nearest warehouse', async () => {
+      const a = await fixture(),
+        b = await fixture(),
+        order = await a.order();
+      await owner.warehouse.update({
+        where: { id: b.warehouse.id },
+        data: { provinceCode: '48', wardCode: '20194', region: 'CENTRAL' },
+      });
+      await owner.inventoryStock.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          warehouseId: b.warehouse.id,
+          productId: a.product.id,
+          lotId: a.lot.id,
+          binId: b.bin.id,
+          onHandQty: 4,
+          stockState: 'SELLABLE',
+          unitWeightG: 10,
+          unitVolumeM3: '0.000001',
+        },
+      });
+      const rule = jest
+        .spyOn(workerModule.get(AllocationPolicyPort), 'evaluate')
+        .mockImplementation(async (_tx, input) => ({
+          strategy:
+            input.warehouseId === b.warehouse.id
+              ? 'TOTAL_COST'
+              : 'NEAREST_WAREHOUSE',
+          ruleId: null,
+          ruleVersion: null,
+        }));
+      const prices = jest
+        .spyOn(workerModule.get(AllocationCostPort), 'estimate')
+        .mockImplementation(async (_tx, input) => ({
+          sellVnd: input.warehouseId === a.warehouse.id ? '20000' : '33000',
+          tariffVersionId: 'synthetic',
+          lineId: 'synthetic',
+        }));
+      try {
+        await allocation.allocate(tenantId, order.id);
+      } finally {
+        rule.mockRestore();
+        prices.mockRestore();
+      }
+      const parcel = await owner.fulfillmentOrder.findFirstOrThrow({
+        where: { parentOrderId: order.id },
+      });
+      const decision = await owner.dispatchDecision.findFirstOrThrow({
+        where: { fulfillmentOrderId: parcel.id, kind: 'ALLOCATION' },
+      });
+      const projection = await app.withOrcaContext(
+        {
+          actorScope: 'TENANT',
+          sellerUserId: sellerOwner,
+          tenantId,
+          action: 'orders.read',
+        },
+        (tx) =>
+          tx.$queryRaw`SELECT * FROM public.orca_order_total_cost(${order.id}::uuid)`,
+      );
+      expect(decision.snapshot).toMatchObject({
+        costSearch: {
+          globalOptimum: false,
+          activatingPolicies: [
+            {
+              warehouseId: b.warehouse.id,
+              ruleId: null,
+              ruleVersion: null,
+            },
+          ],
+        },
+      });
+      expect(projection).toHaveLength(1);
+      expect(decision.decisionReason).toBe('TOTAL_COST');
+      await owner.dispatchDecision.create({
+        data: {
+          ...decision,
+          snapshot: {
+            ...(decision.snapshot as Prisma.InputJsonObject),
+            costSearch: {
+              ...((decision.snapshot as Prisma.InputJsonObject)
+                .costSearch as Prisma.InputJsonObject),
+              extraShippingFeeVnd: '17000',
+              savedGoodsValueVnd: '81000',
+            },
+          },
+          id: randomUUID(),
+          decisionVersion: decision.decisionVersion + 1,
+          decisionReason: 'NEAREST_WAREHOUSE',
+        },
+      });
+      const historical = await app.withOrcaContext(
+        {
+          actorScope: 'TENANT',
+          sellerUserId: sellerOwner,
+          tenantId,
+          action: 'orders.read',
+        },
+        (tx) =>
+          tx.$queryRaw`SELECT * FROM public.orca_order_total_cost(${order.id}::uuid)`,
+      );
+      expect(historical).toEqual([
+        {
+          parcel_id: parcel.id,
+          extra_shipping_fee_vnd: '17000',
+          saved_goods_value_vnd: '81000',
+        },
+      ]);
     });
   },
 );

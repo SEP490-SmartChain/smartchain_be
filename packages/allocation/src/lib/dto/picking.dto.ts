@@ -49,6 +49,29 @@ export class PickWaveDto {
   @ApiProperty()
   @IsUUID('4', { message: i18nMessage('validation.uuid') })
   assigneeId!: string;
+  @ApiPropertyOptional({
+    minimum: 1,
+    maximum: 50,
+    default: 50,
+    description:
+      'Requested cart parcel slots; server hard-clamps at 50 and 500 pick lines',
+  })
+  @IsOptional()
+  @IsInt({ message: i18nMessage('validation.integer') })
+  @Min(1, { message: i18nMessage('validation.minimum', { min: 1 }) })
+  @Max(50, { message: i18nMessage('validation.maximum', { max: 50 }) })
+  maxParcels?: number;
+}
+export class PickWavePreviewDto {
+  @ApiProperty()
+  @IsDateString({}, { message: i18nMessage('validation.isoDate') })
+  cutoffAt!: string;
+  @ApiPropertyOptional({ minimum: 1, maximum: 50, default: 50 })
+  @IsOptional()
+  @IsInt({ message: i18nMessage('validation.integer') })
+  @Min(1, { message: i18nMessage('validation.minimum', { min: 1 }) })
+  @Max(50, { message: i18nMessage('validation.maximum', { max: 50 }) })
+  maxParcels?: number;
 }
 export class PickScanDto {
   @ApiProperty()

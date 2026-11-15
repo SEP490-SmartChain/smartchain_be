@@ -15,11 +15,29 @@ http:
       tls:
         certResolver: letsencrypt
 
+    # BEGIN PGADMIN
+    pgadmin:
+      rule: Host(`__PGADMIN_HOST__`)
+      entryPoints: [websecure]
+      middlewares: [pgadmin-proxy-headers]
+      service: pgadmin
+      tls:
+        certResolver: letsencrypt
+    # END PGADMIN
+
   middlewares:
     production-marker:
       headers:
         customResponseHeaders:
           X-Served-By: production
+
+    # BEGIN PGADMIN
+    pgadmin-proxy-headers:
+      headers:
+        customRequestHeaders:
+          X-Scheme: ''
+          X-Script-Name: ''
+    # END PGADMIN
 
   services:
     production-api:
@@ -39,6 +57,13 @@ http:
           path: /healthz
           interval: 10s
           timeout: 3s
+
+    # BEGIN PGADMIN
+    pgadmin:
+      loadBalancer:
+        servers:
+          - url: http://pgadmin:8080
+    # END PGADMIN
 
 tls:
   options:

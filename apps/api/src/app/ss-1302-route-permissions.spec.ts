@@ -1,4 +1,6 @@
 import { OrderLifecycleController } from './orders/order-lifecycle.controller';
+import { ClaimsController } from './claims/claims.controller';
+import { ClaimEvidenceTasksController } from './claims/claim-evidence-tasks.controller';
 import { OrderPolicyController } from './orders/order-policy.controller';
 import { PackingController } from './orders/packing.controller';
 import { OrderCancellationController } from './orders/order-cancellation.controller';
@@ -91,6 +93,7 @@ import { ShipmentsController } from './shipments/shipments.controller';
 import { AdminDivisionsController } from './warehouse/admin-divisions.controller';
 import { PlatformDashboardController } from './platform/platform-dashboard.controller';
 import { ReportsController } from './platform/reports.controller';
+import { OperationsExceptionsController } from './platform/operations-exceptions.controller';
 import { PlatformTenantsController } from './platform/platform-tenants.controller';
 import { RulesController } from './rules/rules.controller';
 import { UploadsController } from './uploads/uploads.controller';
@@ -158,6 +161,40 @@ interface ControllerAudit {
 // Handler/service restrictions (UC-46/47, self-profile, upload purpose) are
 // additionally exercised by their HTTP suites; this suite never invokes handlers.
 const AUDIT: readonly ControllerAudit[] = [
+  {
+    controller: OperationsExceptionsController,
+    methods: {
+      list: ['ORCA_ADMIN', 'OPS_DISPATCHER', 'WAREHOUSE_MANAGER'],
+      detail: ['ORCA_ADMIN', 'OPS_DISPATCHER', 'WAREHOUSE_MANAGER'],
+      command: ['OPS_DISPATCHER'],
+      correctionSource: ['OPS_DISPATCHER'],
+      correct: ['OPS_DISPATCHER'],
+    },
+  },
+  {
+    controller: ClaimsController,
+    methods: {
+      list: ['SELLER_OWNER', 'OPS_DISPATCHER', 'ORCA_ACCOUNTANT', 'ORCA_ADMIN'],
+      get: ['SELLER_OWNER', 'OPS_DISPATCHER', 'ORCA_ACCOUNTANT', 'ORCA_ADMIN'],
+      options: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+      create: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+      investigate: ['OPS_DISPATCHER'],
+      decide: ['ORCA_ACCOUNTANT'],
+      presign: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+      confirm: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+      download: [
+        'SELLER_OWNER',
+        'OPS_DISPATCHER',
+        'ORCA_ACCOUNTANT',
+        'ORCA_ADMIN',
+      ],
+      cancel: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+    },
+  },
+  {
+    controller: ClaimEvidenceTasksController,
+    methods: { list: MANAGER, presign: MANAGER, confirm: MANAGER },
+  },
   {
     controller: ReturnWorkflowController,
     // UC-105–110: read / request / physical operation / independent approval are distinct gates.
@@ -234,6 +271,8 @@ const AUDIT: readonly ControllerAudit[] = [
     controller: PickingController,
     methods: {
       list: RECEIVERS,
+      backlog: MANAGER,
+      preview: MANAGER,
       lines: RECEIVERS,
       create: MANAGER,
       requestStatus: MANAGER,
@@ -249,11 +288,16 @@ const AUDIT: readonly ControllerAudit[] = [
     controller: InventoryWorkflowController,
     methods: {
       counts: RECEIVERS,
+      // UC-57: only the Manager opens a plan and reads the option lists.
+      countOptions: MANAGER,
+      createCount: MANAGER,
+      assignCount: MANAGER,
       countEvidence: STAFF,
       observe: STAFF,
       reviewCount: MANAGER,
       resnapshot: MANAGER,
-      postCount: STAFF,
+      // UC-59: posting a count adjustment is a Manager authority, never Staff.
+      postCount: MANAGER,
       disposals: [...OWNER, ...RECEIVERS],
       requestDisposal: OWNER,
       reviewDisposal: MANAGER,
@@ -395,6 +439,7 @@ const AUDIT: readonly ControllerAudit[] = [
     methods: {
       list: ['ORCA_ADMIN', 'OPS_DISPATCHER', 'WAREHOUSE_MANAGER'],
       assign: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
+      retryLabel: ['ORCA_ADMIN', 'OPS_DISPATCHER'],
     },
   },
   {

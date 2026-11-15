@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { packedMoney, type ChildMoneyEvidence } from '../domain/parcel-money';
 import { Injectable } from '@nestjs/common';
+import { operationsRecoveryResult } from '@orca/shared';
 import { Prisma, type Shipment } from '@prisma/client';
 import {
   PrismaService,
@@ -31,6 +32,12 @@ export interface DispatchLease {
 }
 @Injectable()
 export class DispatchRepository {
+  async recoverException(tx: Prisma.TransactionClient, exceptionId: string) {
+    const [result] = await tx.$queryRaw<
+      { data: unknown }[]
+    >`SELECT public.orca_dispatch_exception_recover(${exceptionId}::uuid) AS data`;
+    return operationsRecoveryResult(result?.data);
+  }
   constructor(private readonly db: PrismaService) {}
   context(job: DispatchJobData): OrcaSystemRlsContext {
     if (job.returnOrderId && job.returnOrderId !== job.packageId)
@@ -104,7 +111,15 @@ export class DispatchRepository {
         where: {
           id: tenant.currentContractId,
           tenantId: job.tenantId,
-          status: { in: ['CONFIRMED', 'TERMINATING'] },
+          // BR-59: standard acceptance does not require individual Admin confirmation.
+          AND: [
+            {
+              OR: [
+                { contractKind: 'STANDARD', status: 'ACCEPTED' },
+                { status: { in: ['CONFIRMED', 'TERMINATING'] } },
+              ],
+            },
+          ],
           effectiveFrom: { lte: new Date() },
           OR: [
             { effectiveTo: null },
@@ -314,6 +329,10 @@ export class DispatchRepository {
                   direction: 'OUTBOUND' as const,
                 }),
             active: true,
+            // A cancellation that is already requested/uncertain owns the row; only the
+            // dedicated claimCancel path may fence it, otherwise a booking retry could flip
+            // a cancel intent into a fallback shipment.
+            bookingState: { notIn: ['CANCEL_REQUESTED', 'CANCEL_UNKNOWN'] },
           },
           orderBy: { createdAt: 'desc' },
         });
@@ -321,6 +340,7 @@ export class DispatchRepository {
           !row ||
           row.nextAttemptAt > new Date() ||
           (row.bookingState === 'CONFIRMED' && row.labelUrl) ||
+          (row.bookingState === 'CONFIRMED' && row.labelRetryCount >= 5) ||
           (row.leaseUntil && row.leaseUntil > new Date())
         )
           return null;
@@ -584,7 +604,17 @@ export class DispatchRepository {
         const row = await tx.shipment.findFirst({
           where: {
             tenantId: job.tenantId,
-            packingRecordId: job.packageId,
+            // Bind the cancel intent to one direction: an OUTBOUND job may only cancel its
+            // outbound booking and a RETURN job only the reverse booking created for its return.
+            ...(job.returnOrderId
+              ? {
+                  returnOrderId: job.returnOrderId,
+                  direction: 'RETURN' as const,
+                }
+              : {
+                  packingRecordId: job.packageId,
+                  direction: 'OUTBOUND' as const,
+                }),
             active: true,
             trackingNumber: { not: null },
             bookingState: {
@@ -599,6 +629,14 @@ export class DispatchRepository {
           !row.bookingRef ||
           (row.bookingState !== 'CONFIRMED' && row.nextAttemptAt > now) ||
           (row.leaseUntil && row.leaseUntil > now)
+        )
+          return null;
+        // Staff may receive the parcel (return ARRIVED) between the operator request and this
+        // worker claim. Lock and re-check the return case before any carrier call; an arrived or
+        // otherwise ineligible return supersedes the cancel intent instead of reversing freight.
+        if (
+          row.direction === 'RETURN' &&
+          !(await this.reverseCancelEligible(tx, job, row))
         )
           return null;
         const snapshot = parseDispatchSnapshot(row.dispatchSnapshot);
@@ -669,13 +707,127 @@ export class DispatchRepository {
         (await tx.shipment.count({
           where: {
             tenantId: job.tenantId,
-            packingRecordId: job.packageId,
+            ...(job.returnOrderId
+              ? {
+                  returnOrderId: job.returnOrderId,
+                  direction: 'RETURN' as const,
+                }
+              : {
+                  packingRecordId: job.packageId,
+                  direction: 'OUTBOUND' as const,
+                }),
             active: true,
             bookingState: { in: ['CANCEL_REQUESTED', 'CANCEL_UNKNOWN'] },
           },
         })) > 0,
     );
   }
+  /**
+   * Re-check a reverse cancel immediately before the carrier call (the claim lease can outlive a
+   * concurrent return arrival). Returns false and supersedes the intent when the return case has
+   * already arrived/handed over, so the worker must not call the carrier or reverse freight.
+   */
+  async cancelStillEligible(lease: DispatchLease): Promise<boolean> {
+    return this.db.withOrcaContext(
+      {
+        ...this.context({
+          tenantId: lease.shipment.tenantId,
+          packageId: lease.shipment.returnOrderId ?? lease.shipment.id,
+          ...(lease.shipment.returnOrderId
+            ? { returnOrderId: lease.shipment.returnOrderId }
+            : {}),
+        }),
+        action: 'shipment.update',
+      },
+      async (tx) => {
+        const row = await this.owned(tx, lease);
+        if (row.direction !== 'RETURN') return true;
+        return this.reverseCancelEligible(
+          tx,
+          {
+            tenantId: row.tenantId,
+            packageId: row.returnOrderId ?? row.id,
+            ...(row.returnOrderId ? { returnOrderId: row.returnOrderId } : {}),
+          },
+          row,
+        );
+      },
+    );
+  }
+
+  /**
+   * Locks the return case and verifies the reverse cancellation preconditions. When the case is
+   * no longer cancelable it rotates the shipment back to CONFIRMED and raises one operational
+   * exception; the caller must then skip the carrier call.
+   */
+  private async reverseCancelEligible(
+    tx: Prisma.TransactionClient,
+    job: DispatchJobData,
+    row: Shipment,
+  ): Promise<boolean> {
+    if (!row.returnOrderId)
+      return this.supersedeReverseCancel(
+        tx,
+        row,
+        'DISPATCH.RETURN_CANCEL_SOURCE_MISMATCH',
+      );
+    // The worker role intentionally lacks UPDATE on return_orders; a narrow SECURITY DEFINER
+    // function performs the read-and-lock under the caller's own dispatch_booking job identity.
+    const [returnCase] = await tx.$queryRaw<
+      {
+        arrived_at: Date | null;
+        status: string;
+        authorized: boolean;
+        has_parcel: boolean;
+      }[]
+    >`SELECT * FROM public.orca_reverse_cancel_eligibility(
+       ${row.returnOrderId}::uuid, ${job.tenantId}::uuid, ${row.warehouseId}::uuid)`;
+    const eligible =
+      row.pickedUpAt === null &&
+      row.deliveredAt === null &&
+      returnCase !== undefined &&
+      returnCase.arrived_at === null &&
+      (returnCase.status === 'AUTHORIZED' ||
+        returnCase.status === 'IN_TRANSIT') &&
+      returnCase.authorized &&
+      returnCase.has_parcel;
+    if (eligible) return true;
+    return this.supersedeReverseCancel(
+      tx,
+      row,
+      returnCase?.arrived_at !== null
+        ? 'DISPATCH.CANCEL_SUPERSEDED_BY_ARRIVAL'
+        : 'DISPATCH.CANCEL_SUPERSEDED_BY_RETURN_STATE',
+    );
+  }
+
+  private async supersedeReverseCancel(
+    tx: Prisma.TransactionClient,
+    row: Shipment,
+    reason: string,
+  ): Promise<false> {
+    const updated = await tx.shipment.updateMany({
+      where: {
+        id: row.id,
+        tenantId: row.tenantId,
+        version: row.version,
+        // CAS against the exact state observed: CONFIRMED when arrival raced the first claim,
+        // or CANCEL_REQUESTED/CANCEL_UNKNOWN when the worker already fenced the intent.
+        bookingState: row.bookingState,
+      },
+      data: {
+        bookingState: 'CONFIRMED',
+        failureCode: reason,
+        leaseToken: null,
+        leaseUntil: null,
+        nextAttemptAt: new Date(),
+        version: { increment: 1 },
+      },
+    });
+    if (updated.count === 1) await this.exception(tx, row, reason);
+    return false;
+  }
+
   /**
    * Operator entry (UC-101): the SQL function re-checks role, warehouse assignment and the
    * not-handed-over precondition, and only moves CONFIRMED -> CANCEL_REQUESTED.
@@ -824,7 +976,7 @@ export class DispatchRepository {
         aggregateType: 'shipment',
         aggregateId: row.id,
         reasonCode: reason,
-        status: 'OPEN',
+        status: { not: 'RESOLVED' },
       },
     });
     if (existing) return;
@@ -981,6 +1133,7 @@ export class DispatchRepository {
           where: { id: row.id },
           data: {
             labelUrl: key,
+            labelRetryCount: 0,
             leaseToken: null,
             leaseUntil: null,
             version: { increment: 1 },
@@ -999,6 +1152,36 @@ export class DispatchRepository {
             },
             data: { status: 'PUBLISHED', publishedAt: new Date() },
           });
+        await tx.$executeRaw`SELECT public.orca_dispatch_resolve_label_exception(${row.id}::uuid, 'AUTO:LABEL_READY')`;
+      },
+    );
+  }
+  async deferLabel(
+    job: DispatchJobData,
+    lease: DispatchLease,
+    reason: string,
+    delayMs: number,
+  ) {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        const row = await this.owned(tx, lease);
+        if (row.bookingState !== 'CONFIRMED' || row.labelUrl)
+          throw dispatchFailure('LABEL_RETRY_REQUIRES_CONFIRMED_BOOKING');
+        const nextCount = row.labelRetryCount + 1;
+        await tx.shipment.update({
+          where: { id: row.id },
+          data: {
+            labelRetryCount: { increment: 1 },
+            failureCode: reason,
+            nextAttemptAt: new Date(Date.now() + delayMs),
+            leaseToken: null,
+            leaseUntil: null,
+            version: { increment: 1 },
+          },
+        });
+        if (nextCount >= 5)
+          await tx.$executeRaw`SELECT public.orca_dispatch_open_label_exception(${row.id}::uuid, ${reason})`;
       },
     );
   }
@@ -1011,7 +1194,11 @@ export class DispatchRepository {
           nextAttemptAt: { lte: new Date() },
           OR: [
             { bookingState: { in: ['INTENT', 'REQUESTED', 'UNKNOWN'] } },
-            { bookingState: 'CONFIRMED', labelUrl: null },
+            {
+              bookingState: 'CONFIRMED',
+              labelUrl: null,
+              labelRetryCount: { lt: 5 },
+            },
             // Operator-requested waybill cancellation (UC-101); uncertain ones retry a bounded number of times.
             { bookingState: 'CANCEL_REQUESTED' },
             { bookingState: 'CANCEL_UNKNOWN', verifyCount: { lt: 5 } },
@@ -1026,6 +1213,7 @@ export class DispatchRepository {
           packingRecordId: true,
           returnOrderId: true,
           version: true,
+          labelRetryCount: true,
         },
         orderBy: { nextAttemptAt: 'asc' },
         take: limit,

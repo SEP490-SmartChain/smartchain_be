@@ -29,6 +29,7 @@ function harness(state: 'UNKNOWN' | 'CONFIRMED' | 'INTENT' = 'UNKNOWN') {
       candidateIndex: 0,
       bookingState: state,
       trackingNumber: state === 'CONFIRMED' ? 'TEST123' : null,
+      labelRetryCount: 0,
     } as unknown as Shipment,
     snapshot: {
       environment: 'SANDBOX',
@@ -40,6 +41,7 @@ function harness(state: 'UNKNOWN' | 'CONFIRMED' | 'INTENT' = 'UNKNOWN') {
     claim: jest.fn().mockResolvedValue(lease),
     context: jest.fn().mockReturnValue({}),
     defer: jest.fn(),
+    deferLabel: jest.fn(),
     confirm: jest.fn(),
     labelSaved: jest.fn(),
     absent: jest.fn(),
@@ -47,6 +49,7 @@ function harness(state: 'UNKNOWN' | 'CONFIRMED' | 'INTENT' = 'UNKNOWN') {
     requested: jest.fn(),
     hasCancelIntent: jest.fn().mockResolvedValue(false),
     claimCancel: jest.fn().mockResolvedValue({ lease, attemptId: 'attempt-1' }),
+    cancelStillEligible: jest.fn().mockResolvedValue(true),
     cancelConfirmed: jest.fn(),
     cancelUnknown: jest.fn(),
     cancelRefused: jest.fn(),
@@ -129,14 +132,13 @@ describe('Dispatch crash recovery orchestration', () => {
     });
     h.labels.put.mockRejectedValue(new Error('test fault'));
     await h.service.process(h.job);
-    expect(h.repository.defer).toHaveBeenCalledWith(
+    expect(h.repository.deferLabel).toHaveBeenCalledWith(
       h.job,
       h.lease,
       'DISPATCH.DEPENDENCY_FAILURE',
-      false,
-      30000,
-      undefined,
+      expect.any(Number),
     );
+    expect(h.repository.defer).not.toHaveBeenCalled();
     expect(h.client.create).not.toHaveBeenCalled();
     expect(h.repository.failure).not.toHaveBeenCalled();
   });
@@ -253,6 +255,18 @@ describe('Dispatch cancellation orchestration', () => {
     await expect(h.service.cancel(h.job)).resolves.toBe('SKIPPED');
 
     expect(h.client.cancel).not.toHaveBeenCalled();
+  });
+
+  it('skips and never calls the carrier when the return arrived after the cancel request', async () => {
+    const h = harness('CONFIRMED');
+    h.repository.cancelStillEligible.mockResolvedValue(false);
+
+    await expect(h.service.cancel(h.job)).resolves.toBe('SKIPPED');
+
+    expect(h.client.cancel).not.toHaveBeenCalled();
+    expect(h.repository.cancelConfirmed).not.toHaveBeenCalled();
+    expect(h.repository.cancelUnknown).not.toHaveBeenCalled();
+    expect(h.repository.cancelRefused).not.toHaveBeenCalled();
   });
 });
 

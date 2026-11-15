@@ -437,6 +437,7 @@ export class PackingService {
           parcelCount: true,
           carrierAccountId: true,
           carrierAckRef: true,
+          carrierSignerName: true,
           signedAt: true,
           evidenceKey: true,
           orcaManifestShipmentManifestId: {
@@ -759,6 +760,7 @@ export class PackingService {
               signedAt: now,
               signedByPlatformUserId: context.platformUserId,
               carrierAckRef: input.carrierAckRef ?? null,
+              carrierSignerName: input.carrierSignerName,
               evidenceKey: input.evidenceKey,
             },
           });

@@ -56,6 +56,48 @@ function harness() {
   return { http, client: new RealCarrierBookingClient(http) };
 }
 describe('Real carrier booking contract', () => {
+  it('preserves fractional centimetres for GHTK instead of rejecting measured parcel data', async () => {
+    const { http, client } = harness();
+    http.request.mockResolvedValue({
+      status: 200,
+      data: {
+        success: true,
+        order: { partner_id: parcel.reference, label: 'TEST123' },
+      },
+    });
+
+    await client.create(account('GHTK'), {
+      ...parcel,
+      serviceCode: 'road',
+      lengthCm: 10.5,
+      widthCm: 12.25,
+      heightCm: 15.75,
+    });
+
+    expect(http.request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          products: [
+            expect.objectContaining({
+              length: 10.5,
+              width: 12.25,
+              height: 15.75,
+            }),
+          ],
+        }),
+      }),
+    );
+  });
+
+  it('continues to reject fractional centimetres for GHN before sending a request', async () => {
+    const { http, client } = harness();
+
+    await expect(
+      client.create(account('GHN'), { ...parcel, lengthCm: 10.5 }),
+    ).rejects.toMatchObject({ code: 'DISPATCH.INVALID_PACKED_MEASUREMENTS' });
+    expect(http.request).not.toHaveBeenCalled();
+  });
+
   it.each(['GHN', 'GHTK'] as const)(
     'forwards bounded delivery instructions to %s with sender-paid collection',
     async (carrier) => {

@@ -20,14 +20,25 @@ as a force-rebuild path.
 | `reusable-vps-deploy.yml` | Verify artifacts, sync files, backup, deploy, and rollback         |
 | `bootstrap-vps.yml`       | One-time `/srv/orca` and Docker-network bootstrap                  |
 
-All jobs use GitHub-hosted `self-hosted` runners. Each job receives a fresh VM; there is no
+All jobs use GitHub-hosted `ubuntu-latest` runners. Each job receives a fresh VM; there is no
 persistent runner to register on the VPS. See [GitHub-hosted runners](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners).
 Nx uses one parallel task, CodeQL uses one thread with a 3 GiB total memory budget, and Docker
 builds one image at a time. The quality gate still generates the native Prisma client and verifies
 engine loading from the built API/worker paths. Deployment and bootstrap connect to the VPS over
 SSH with the configured known-hosts secret.
 
-### CodeQL memory failures
+The PR filesystem scan extracts Trivy 0.70.0 from the official Docker Hub image,
+pinned to its manifest digest. This avoids release asset downloads that returned
+HTTP 504. The pinned scan action still uses the severity, secret detection,
+failure handling and SARIF settings in `ci.yml`.
+
+### CodeQL setup and memory
+
+The CodeQL job requests the newest complete stable CodeQL 2.x bundle in the
+GitHub runner tool cache, with a minimum version of 2.26.0. The Action resolves
+the requested version from that cache before attempting a release download.
+If the runner has no compatible bundle, the job uses the version linked to the
+pinned Action.
 
 The CodeQL job sets `CODEQL_RAM=3072` and `CODEQL_THREADS=1` for both initialization and analysis.
 These supported environment variables override inherited runner settings in the pinned Action.
@@ -59,6 +70,19 @@ artifacts:
 `mock3pl` remains a local/dev project and participates in the code quality gate, but CD does not
 publish or deploy it. Traefik routes `production-api` and the long-lived n8n service; it has no
 Docker socket access.
+
+## Cosign download failures
+
+Build and deploy jobs use `scripts/install-cosign.sh` to extract Cosign v2.5.2
+from the official Sigstore image pinned by manifest digest. The script checks
+the extracted Linux amd64/arm64 binary against a pinned SHA-256 before installing
+it. Image signing and signature verification remain required.
+
+Run `node --test scripts/install-cosign.test.mjs` for the installer regression tests.
+The PR `Shell · Compose` job also downloads, verifies and runs the pinned binary
+on its Linux runner, so the real installation is checked before release.
+Run CI on the commit containing this script update. Rerunning an older run uses
+the installer from that commit.
 
 ## GitHub Environment
 

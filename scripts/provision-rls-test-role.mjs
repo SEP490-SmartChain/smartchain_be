@@ -38,6 +38,12 @@ const statements = [
   // CI may create orca_app after migrations. Restore only the boolean predicates
   // used by its existing RLS policies; freight source/posting stay worker-only.
   `DO $$ BEGIN
+    IF to_regprocedure('public.orca_claim_statement_contracts(uuid,uuid[])') IS NOT NULL THEN
+      GRANT EXECUTE ON FUNCTION public.orca_claim_statement_contracts(uuid,uuid[]) TO ${APP_ROLE};
+    END IF;
+    IF to_regprocedure('public.orca_claim_actor(uuid,uuid,text)') IS NOT NULL THEN
+      GRANT EXECUTE ON FUNCTION public.orca_claim_actor(uuid,uuid,text),public.orca_claim_visible(uuid),public.orca_claim_json(uuid),public.orca_claim_list(uuid,text),public.orca_claim_options(text,uuid),public.orca_claim_command(text,uuid,uuid,jsonb),public.orca_claim_evidence_operation(text,uuid,uuid,jsonb) TO ${APP_ROLE};
+    END IF;
     IF to_regprocedure('public.orca_putback_actor(uuid,uuid,uuid)') IS NOT NULL THEN
       GRANT EXECUTE ON FUNCTION public.orca_putback_actor(uuid,uuid,uuid) TO ${APP_ROLE};
     END IF;
@@ -49,6 +55,15 @@ const statements = [
     END IF;
   END $$;`,
   // Migrations own this role's scoped grants and RLS. Do not grant worker blanket access.
+  `DO $$ BEGIN
+    IF to_regprocedure('public.orca_order_exception_can_retry(uuid)') IS NOT NULL THEN
+      GRANT EXECUTE ON FUNCTION public.orca_order_exception_can_retry(uuid) TO ${APP_ROLE};
+    END IF;
+    IF to_regprocedure('public.orca_exception_reader()') IS NOT NULL THEN
+      GRANT EXECUTE ON FUNCTION orca_exception_reader(),orca_exception_scope(uuid,uuid,uuid,text,uuid,boolean),orca_exception_authorized(uuid,boolean),orca_exception_assignee_allowed(uuid,uuid),orca_exception_warehouses(),orca_exception_assignees(uuid),orca_exception_sources(uuid[]),orca_exception_business_resolved(uuid),orca_exception_retry_event_allowed(uuid,uuid,uuid,uuid,text,text,jsonb),orca_operations_collection_status(),orca_order_exception_recover(uuid),orca_dispatch_exception_recover(uuid),orca_pick_wave_exception_recover(uuid) TO ${APP_ROLE};
+      GRANT EXECUTE ON FUNCTION orca_order_exception_correction_view(uuid),orca_order_exception_correct(uuid,uuid,integer,text,text,text),orca_order_exception_can_correct(uuid) TO ${APP_ROLE};
+    END IF;
+  END $$;`,
   `ALTER ROLE orca_worker_app LOGIN PASSWORD 'orca_worker_ci_test_only' NOSUPERUSER NOBYPASSRLS`,
 ];
 

@@ -1,5 +1,7 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsDateString,
   IsIn,
   IsInt,
@@ -36,8 +38,58 @@ export class WorkflowReviewDto extends WorkflowCommandDto {
   decision!: 'APPROVE' | 'REJECT';
   @ApiProperty() @IsString() @MinLength(3) @MaxLength(1000) reason!: string;
 }
+export class CountPlanDto {
+  @ApiProperty({ format: 'uuid' }) @IsUUID('4') operationId!: string;
+  @ApiPropertyOptional({ type: [String], maxItems: 50 })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsUUID('4', { each: true })
+  binIds?: string[];
+  @ApiPropertyOptional({ type: [String], maxItems: 100 })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  @MaxLength(64, { each: true })
+  skuCodes?: string[];
+  @ApiPropertyOptional({ format: 'date-time' })
+  @IsOptional()
+  @IsDateString()
+  countWindowStart?: string;
+  @ApiPropertyOptional({ format: 'date-time' })
+  @IsOptional()
+  @IsDateString()
+  countWindowEnd?: string;
+  @ApiProperty({ format: 'uuid' }) @IsUUID('4') assigneeId!: string;
+  @ApiProperty() @IsString() @MinLength(3) @MaxLength(1000) reason!: string;
+}
+export class CountAssignmentDto extends WorkflowCommandDto {
+  @ApiProperty({ format: 'uuid' }) @IsUUID('4') assigneeId!: string;
+  @ApiProperty() @IsString() @MinLength(3) @MaxLength(1000) reason!: string;
+}
 export class CountObservationDto extends WorkflowCommandDto {
   @ApiProperty() @IsUUID('4') lineId!: string;
+  @ApiProperty({
+    description: 'Scanned bin code; verified against the snapshotted line.',
+  })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(160)
+  binScan!: string;
+  @ApiProperty({
+    description: 'Scanned SKU; verified against the snapshotted line.',
+  })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(160)
+  skuScan!: string;
+  @ApiProperty({
+    description: 'Scanned lot code; empty only for a non-lot position.',
+  })
+  @IsString()
+  @MaxLength(160)
+  lotScan!: string;
   @ApiProperty({ minimum: 0 })
   @IsInt()
   @Min(0)

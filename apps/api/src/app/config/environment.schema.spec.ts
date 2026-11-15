@@ -1,6 +1,16 @@
 import { environmentSchema } from './environment.schema';
 
 describe('environmentSchema', () => {
+  it('disables mock payments by default and requires explicit demo opt-in', () => {
+    expect(
+      environmentSchema.validate({}).value.COMMERCIAL_MOCK_PAYMENTS_ENABLED,
+    ).toBe(false);
+    expect(
+      environmentSchema.validate({ COMMERCIAL_MOCK_PAYMENTS_ENABLED: 'true' })
+        .value.COMMERCIAL_MOCK_PAYMENTS_ENABLED,
+    ).toBe(true);
+  });
+
   it('keeps optional AI off by default and requires explicit key/model when enabled', () => {
     const defaults = environmentSchema.validate({});
     expect(defaults.error).toBeUndefined();

@@ -2,11 +2,14 @@ import {
   Module,
   type DynamicModule,
   type ModuleMetadata,
+  type Type,
 } from '@nestjs/common';
 
 import { DbModule } from '@orca/db';
 
 import { ReconciliationService } from './services/reconciliation.service';
+import { ClaimsService } from './services/claims.service';
+import { ClaimEvidenceTaskService } from './services/claim-evidence-task.service';
 import { SettlementBatchService } from './services/settlement-batch.service';
 import { SettlementReviewService } from './services/settlement-review.service';
 
@@ -31,6 +34,14 @@ import { SettlementReviewService } from './services/settlement-review.service';
   ],
 })
 export class ReconciliationModule {
+  static withClaimsStorage(storageModule: Type<unknown>): DynamicModule {
+    return {
+      module: ReconciliationModule,
+      imports: [DbModule, storageModule],
+      providers: [ClaimsService, ClaimEvidenceTaskService],
+      exports: [ClaimsService, ClaimEvidenceTaskService],
+    };
+  }
   /** The composition root supplies the module that provides `SettlementFileStorage`. */
   static register(options: {
     imports: NonNullable<ModuleMetadata['imports']>;

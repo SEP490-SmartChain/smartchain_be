@@ -375,8 +375,12 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
       parcel.weightG <= 0 ||
       parcel.weightG > 50000 ||
       ![parcel.lengthCm, parcel.widthCm, parcel.heightCm].every(
-        (v) => Number.isInteger(v) && v > 0 && v <= 200,
+        (v) => Number.isFinite(v) && v > 0 && v <= 200,
       ) ||
+      (account.carrier !== 'GHTK' &&
+        ![parcel.lengthCm, parcel.widthCm, parcel.heightCm].every(
+          Number.isInteger,
+        )) ||
       !boundedText(parcel.content, 120)
     )
       throw bookingError('INVALID_PACKED_MEASUREMENTS', 'VALIDATION');
@@ -453,6 +457,9 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
             name: parcel.content,
             weight: weightKg,
             quantity: 1,
+            length: parcel.lengthCm,
+            width: parcel.widthCm,
+            height: parcel.heightCm,
           },
         ],
         order: {
