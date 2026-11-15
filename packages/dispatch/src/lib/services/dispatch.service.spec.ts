@@ -49,6 +49,7 @@ function harness(state: 'UNKNOWN' | 'CONFIRMED' | 'INTENT' = 'UNKNOWN') {
     requested: jest.fn(),
     hasCancelIntent: jest.fn().mockResolvedValue(false),
     claimCancel: jest.fn().mockResolvedValue({ lease, attemptId: 'attempt-1' }),
+    cancelStillEligible: jest.fn().mockResolvedValue(true),
     cancelConfirmed: jest.fn(),
     cancelUnknown: jest.fn(),
     cancelRefused: jest.fn(),
@@ -254,6 +255,18 @@ describe('Dispatch cancellation orchestration', () => {
     await expect(h.service.cancel(h.job)).resolves.toBe('SKIPPED');
 
     expect(h.client.cancel).not.toHaveBeenCalled();
+  });
+
+  it('skips and never calls the carrier when the return arrived after the cancel request', async () => {
+    const h = harness('CONFIRMED');
+    h.repository.cancelStillEligible.mockResolvedValue(false);
+
+    await expect(h.service.cancel(h.job)).resolves.toBe('SKIPPED');
+
+    expect(h.client.cancel).not.toHaveBeenCalled();
+    expect(h.repository.cancelConfirmed).not.toHaveBeenCalled();
+    expect(h.repository.cancelUnknown).not.toHaveBeenCalled();
+    expect(h.repository.cancelRefused).not.toHaveBeenCalled();
   });
 });
 

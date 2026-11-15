@@ -42,6 +42,7 @@ class PrivateLabels extends ShipmentLabelStorage {
       db: PrismaService,
       api: PrismaService,
       repository: DispatchRepository,
+      operator: DispatchRepository,
       service: DispatchService,
       breaker: RedisCarrierBreaker,
       cache: RatingCache;
@@ -50,6 +51,7 @@ class PrivateLabels extends ShipmentLabelStorage {
       opsId: string,
       sellerId: string,
       serviceId: string,
+      freightTariffVersionId: string,
       contractId: string;
     const labels = new PrivateLabels(),
       scenario = `p3-${randomUUID()}`,
@@ -125,6 +127,120 @@ class PrivateLabels extends ShipmentLabelStorage {
         },
       );
       return { tenantId, packageId: r.id, returnOrderId: r.id };
+    }
+    /** Relay-compatible job reconstructed from the durable due row, exactly like DispatchRelay. */
+    function relayJob(row: {
+      tenantId: string;
+      packingRecordId: string | null;
+      returnOrderId: string | null;
+    }): DispatchJobData {
+      const packageId = row.returnOrderId ?? row.packingRecordId;
+      if (!packageId) throw new Error('Due shipment identity required');
+      return {
+        tenantId: row.tenantId,
+        packageId,
+        ...(row.returnOrderId ? { returnOrderId: row.returnOrderId } : {}),
+      };
+    }
+    const cancelContext = () => ({
+      actorScope: 'PLATFORM' as const,
+      platformUserId: opsId,
+      warehouseId,
+      action: 'shipment.update' as const,
+    });
+    async function dueRow(shipmentId: string) {
+      return (await repository.due(1000)).find((row) => row.id === shipmentId);
+    }
+    async function mockCounter(key: string): Promise<number> {
+      const response = await fetch(
+        `${mock}/v1/counters?scenarioId=${scenario}`,
+        { headers },
+      );
+      expect(response.ok).toBe(true);
+      const counters = (await response.json()) as Record<string, string>;
+      return Number(counters[key] ?? '0');
+    }
+    /** Real WAREHOUSE_STAFF principal assigned to the fixture warehouse. */
+    async function warehouseStaffId(): Promise<string> {
+      const role = await owner.role.upsert({
+        where: { code: 'WAREHOUSE_STAFF' },
+        create: { code: 'WAREHOUSE_STAFF', name: 'WAREHOUSE_STAFF' },
+        update: {},
+      });
+      const id = randomUUID();
+      await owner.platformUser.create({
+        data: {
+          id,
+          email: `p3-c11-${id}@example.test`,
+          passwordHash: 'synthetic-fixture-hash',
+          fullName: 'C11 WAREHOUSE_STAFF',
+          status: 'ACTIVE',
+        },
+      });
+      await owner.platformUserRole.create({
+        data: { platformUserId: id, roleId: role.id },
+      });
+      await owner.platformUserWarehouse.create({
+        data: { platformUserId: id, warehouseId },
+      });
+      return id;
+    }
+    async function bookedReturn() {
+      const job = await newReturn();
+      await service.prepare(job);
+      await service.process(job);
+      const shipment = await repository.existing(job);
+      if (!shipment) throw new Error('Reverse shipment required');
+      return { job, shipment };
+    }
+    async function returnFixture(job: DispatchJobData) {
+      const returnOrder = await owner.returnOrder.findUniqueOrThrow({
+        where: { id: job.packageId },
+      });
+      const packing = await owner.packingRecord.findFirstOrThrow({
+        where: {
+          tenantId,
+          warehouseId,
+          fulfillmentOrderId: returnOrder.fulfillmentOrderId,
+        },
+        orderBy: { packedAt: 'desc' },
+      });
+      const account = await owner.carrierAccount.findFirstOrThrow({
+        where: { warehouseId },
+      });
+      return { returnOrder, packing, account };
+    }
+    function fixtureSnapshot(
+      packingVersion: number,
+      accountId: string,
+      carrierId: string,
+    ) {
+      return {
+        version: 1 as const,
+        packingVersion,
+        contractId,
+        freightTariffId: randomUUID(),
+        freightLineId: randomUUID(),
+        sellerFeeVnd: '15000',
+        codVnd: '0',
+        declaredValueVnd: '0',
+        environment: 'SANDBOX' as const,
+        candidates: [
+          {
+            accountId,
+            carrierId,
+            carrierCode: 'GHN',
+            serviceId,
+            serviceCode: '2',
+            purchaseVnd: '19000',
+            rateCardId: randomUUID(),
+            rateCardVersion: 1,
+            chargeableWeightG: 500,
+          },
+        ],
+        ruleId: null,
+        ruleVersion: null,
+      };
     }
     beforeAll(async () => {
       for (const key of [
@@ -273,6 +389,7 @@ class PrivateLabels extends ShipmentLabelStorage {
         where: { id: freight.id },
         data: { status: 'PUBLISHED' },
       });
+      freightTariffVersionId = freight.id;
       const old = await owner.sellerContract.findFirstOrThrow({
         where: { tenantId },
       });
@@ -314,6 +431,7 @@ class PrivateLabels extends ShipmentLabelStorage {
       cache = new RatingCache(new ConfigService());
       breaker = new RedisCarrierBreaker(config);
       repository = new DispatchRepository(db);
+      operator = new DispatchRepository(api);
       service = new DispatchService(
         repository,
         config,
@@ -582,6 +700,638 @@ class PrivateLabels extends ShipmentLabelStorage {
           },
         ),
       ).rejects.toThrow();
+    });
+    it('confirms a reverse waybill cancellation once, voids only the return freight and keeps the return case and stock untouched', async () => {
+      await profile({ trackingIntervalMs: 60000 });
+      const { job, shipment } = await bookedReturn();
+      expect(shipment).toMatchObject({
+        direction: 'RETURN',
+        bookingState: 'CONFIRMED',
+        active: true,
+        returnOrderId: job.packageId,
+      });
+      const returnOrder = await owner.returnOrder.findUniqueOrThrow({
+        where: { id: job.packageId },
+      });
+      const stockBefore = await owner.inventoryStock.aggregate({
+        where: { tenantId },
+        _sum: { onHandQty: true, reservedQty: true },
+      });
+      const ledgerBefore = await owner.sellerLedgerEntry.findMany({
+        where: { tenantId, sourceType: 'BILLABLE_EVENT' },
+        select: { id: true },
+      });
+      const freightBefore = await owner.billableEvent.findFirstOrThrow({
+        where: {
+          refType: 'RETURN_ORDER',
+          refId: job.packageId,
+          componentKey: 'return-freight',
+        },
+      });
+      expect((await service.prepare(job)).id).toBe(shipment.id);
+      expect(await operator.requestCancel(cancelContext(), shipment.id)).toBe(
+        'REQUESTED',
+      );
+      expect(
+        (await owner.shipment.findUniqueOrThrow({ where: { id: shipment.id } }))
+          .bookingState,
+      ).toBe('CANCEL_REQUESTED');
+      expect(await operator.requestCancel(cancelContext(), shipment.id)).toBe(
+        'ALREADY_REQUESTED',
+      );
+      const due = await dueRow(shipment.id);
+      if (!due)
+        throw new Error(
+          'Cancellation intent not discoverable by the dispatch scan',
+        );
+      expect(due.returnOrderId).toBe(job.packageId);
+      expect(due.packingRecordId).toBeTruthy();
+      const relay = relayJob(due);
+      expect(relay).toEqual({
+        tenantId,
+        packageId: job.packageId,
+        returnOrderId: job.packageId,
+      });
+      // The cancellation fence owns the row: a booking claim cannot fall back onto it.
+      expect(await repository.claim(job)).toBeNull();
+      await service.process(relay);
+      const cancelled = await owner.shipment.findUniqueOrThrow({
+        where: { id: shipment.id },
+      });
+      expect(cancelled).toMatchObject({
+        bookingState: 'CANCELLED',
+        status: 'CANCELLED',
+        active: false,
+        failureCode: null,
+      });
+      expect(cancelled.cancelledAt).not.toBeNull();
+      expect(await dueRow(shipment.id)).toBeUndefined();
+      const reversals = await owner.freightFeeReversal.findMany({
+        where: { shipmentId: shipment.id },
+      });
+      expect(reversals).toHaveLength(1);
+      expect(reversals[0]).toMatchObject({
+        billableEventId: freightBefore.id,
+        reason: 'WAYBILL_CANCELLED',
+      });
+      expect(reversals[0]?.amountVnd.toFixed(0)).toBe(
+        freightBefore.amountVnd.toFixed(0),
+      );
+      expect(
+        (
+          await owner.billableEvent.findUniqueOrThrow({
+            where: { id: freightBefore.id },
+          })
+        ).amountVnd.toFixed(0),
+      ).toBe(freightBefore.amountVnd.toFixed(0));
+      expect(
+        await owner.billableEvent.count({
+          where: { refId: job.packageId, componentKey: 'return-freight' },
+        }),
+      ).toBe(1);
+      expect(
+        await owner.sellerLedgerEntry.findMany({
+          where: { tenantId, sourceType: 'BILLABLE_EVENT' },
+          select: { id: true },
+        }),
+      ).toEqual(ledgerBefore);
+      const returnAfter = await owner.returnOrder.findUniqueOrThrow({
+        where: { id: job.packageId },
+      });
+      expect(returnAfter).toMatchObject({
+        status: returnOrder.status,
+        arrivedAt: null,
+        version: returnOrder.version,
+      });
+      expect(['AUTHORIZED', 'IN_TRANSIT']).toContain(returnAfter.status);
+      expect(
+        await owner.inventoryStock.aggregate({
+          where: { tenantId },
+          _sum: { onHandQty: true, reservedQty: true },
+        }),
+      ).toEqual(stockBefore);
+      const attempts = await owner.dispatchAttempt.count({
+        where: { tenantId, fulfillmentOrderId: shipment.fulfillmentOrderId },
+      });
+      await service.process(relay);
+      await service.process(job);
+      expect(
+        await owner.shipment.findUniqueOrThrow({ where: { id: shipment.id } }),
+      ).toMatchObject({ bookingState: 'CANCELLED', active: false });
+      expect(
+        await owner.freightFeeReversal.count({
+          where: { shipmentId: shipment.id },
+        }),
+      ).toBe(1);
+      expect(
+        await owner.dispatchAttempt.count({
+          where: { tenantId, fulfillmentOrderId: shipment.fulfillmentOrderId },
+        }),
+      ).toBe(attempts);
+      expect(await operator.requestCancel(cancelContext(), shipment.id)).toBe(
+        'ALREADY_CANCELLED',
+      );
+      await profile();
+    });
+    it('keeps an uncertain reverse cancellation active, replays a restart without effects and confirms exactly once after recovery', async () => {
+      await profile({ trackingIntervalMs: 60000 });
+      const { job, shipment } = await bookedReturn();
+      const freight = await owner.billableEvent.findFirstOrThrow({
+        where: {
+          refType: 'RETURN_ORDER',
+          refId: job.packageId,
+          componentKey: 'return-freight',
+        },
+      });
+      expect(await operator.requestCancel(cancelContext(), shipment.id)).toBe(
+        'REQUESTED',
+      );
+      const due = await dueRow(shipment.id);
+      if (!due)
+        throw new Error(
+          'Cancellation intent not discoverable by the dispatch scan',
+        );
+      const relay = relayJob(due);
+      await profile({ errorRate: 1, trackingIntervalMs: 60000 });
+      await service.process(relay);
+      let row = await owner.shipment.findUniqueOrThrow({
+        where: { id: shipment.id },
+      });
+      expect(row).toMatchObject({
+        bookingState: 'CANCEL_UNKNOWN',
+        active: true,
+        verifyCount: 1,
+        failureCode: 'DISPATCH.CARRIER_UNAVAILABLE',
+      });
+      expect(
+        await owner.freightFeeReversal.count({
+          where: { shipmentId: shipment.id },
+        }),
+      ).toBe(0);
+      const attempts = await owner.dispatchAttempt.count({
+        where: { tenantId, fulfillmentOrderId: shipment.fulfillmentOrderId },
+      });
+      // The unresolved row holds a retry lease: a restart tick must not duplicate the effect.
+      await service.process(relay);
+      row = await owner.shipment.findUniqueOrThrow({
+        where: { id: shipment.id },
+      });
+      expect(row).toMatchObject({
+        bookingState: 'CANCEL_UNKNOWN',
+        active: true,
+        verifyCount: 1,
+      });
+      expect(
+        await owner.dispatchAttempt.count({
+          where: { tenantId, fulfillmentOrderId: shipment.fulfillmentOrderId },
+        }),
+      ).toBe(attempts);
+      expect(
+        await owner.freightFeeReversal.count({
+          where: { shipmentId: shipment.id },
+        }),
+      ).toBe(0);
+      // A committed carrier cancellation whose response was lost stays uncertain and active.
+      await owner.shipment.update({
+        where: { id: shipment.id },
+        data: { nextAttemptAt: new Date(0) },
+      });
+      await profile({
+        timeoutRate: 1,
+        timeoutMs: 50,
+        timeoutStage: 'AFTER_COMMIT',
+        trackingIntervalMs: 60000,
+      });
+      await service.process(relay);
+      row = await owner.shipment.findUniqueOrThrow({
+        where: { id: shipment.id },
+      });
+      expect(row).toMatchObject({
+        bookingState: 'CANCEL_UNKNOWN',
+        active: true,
+        verifyCount: 2,
+        failureCode: 'DISPATCH.CANCELLATION_OUTCOME_UNCERTAIN',
+      });
+      expect(
+        await owner.freightFeeReversal.count({
+          where: { shipmentId: shipment.id },
+        }),
+      ).toBe(0);
+      // The carrier positively confirms on the replay: one CANCELLED transition, one reversal.
+      await owner.shipment.update({
+        where: { id: shipment.id },
+        data: { nextAttemptAt: new Date(0) },
+      });
+      await profile({ trackingIntervalMs: 60000 });
+      await service.process(relay);
+      row = await owner.shipment.findUniqueOrThrow({
+        where: { id: shipment.id },
+      });
+      expect(row).toMatchObject({
+        bookingState: 'CANCELLED',
+        status: 'CANCELLED',
+        active: false,
+      });
+      const reversals = await owner.freightFeeReversal.findMany({
+        where: { shipmentId: shipment.id },
+      });
+      expect(reversals).toHaveLength(1);
+      expect(reversals[0]?.amountVnd.toFixed(0)).toBe(
+        freight.amountVnd.toFixed(0),
+      );
+      expect(
+        await owner.billableEvent.count({
+          where: { refId: job.packageId, componentKey: 'return-freight' },
+        }),
+      ).toBe(1);
+      await service.process(relay);
+      expect(
+        await owner.shipment.findUniqueOrThrow({ where: { id: shipment.id } }),
+      ).toMatchObject({ bookingState: 'CANCELLED', active: false });
+      expect(
+        await owner.freightFeeReversal.count({
+          where: { shipmentId: shipment.id },
+        }),
+      ).toBe(1);
+      expect(await operator.requestCancel(cancelContext(), shipment.id)).toBe(
+        'ALREADY_CANCELLED',
+      );
+      await profile();
+    });
+    it('refuses a reverse cancellation after the carrier started handover without reversing freight', async () => {
+      await profile({ trackingIntervalMs: 100 });
+      const { shipment } = await bookedReturn();
+      const tracking = shipment.trackingNumber;
+      if (!tracking) throw new Error('Confirmed reverse waybill required');
+      // Let the simulator advance the waybill past CREATED so cancellation is a hard refusal.
+      let carrierStatus = 'LABEL_CREATED';
+      for (let n = 0; n < 100 && carrierStatus === 'LABEL_CREATED'; n++) {
+        const response = await fetch(
+          `${mock}/v1/tracking/${tracking}?scenarioId=${scenario}`,
+          { headers },
+        );
+        if (response.ok) {
+          const body = (await response.json()) as { status?: string };
+          carrierStatus = body.status ?? carrierStatus;
+        }
+        if (carrierStatus === 'LABEL_CREATED') await delay(100);
+      }
+      expect(carrierStatus).not.toBe('LABEL_CREATED');
+      expect(await operator.requestCancel(cancelContext(), shipment.id)).toBe(
+        'REQUESTED',
+      );
+      const due = await dueRow(shipment.id);
+      if (!due)
+        throw new Error(
+          'Cancellation intent not discoverable by the dispatch scan',
+        );
+      const relay = relayJob(due);
+      await service.process(relay);
+      let row = await owner.shipment.findUniqueOrThrow({
+        where: { id: shipment.id },
+      });
+      expect(row).toMatchObject({
+        bookingState: 'CONFIRMED',
+        active: true,
+        failureCode: 'DISPATCH.CANCELLATION_HANDOVER_STARTED',
+      });
+      const exception = {
+        aggregateId: shipment.id,
+        reasonCode: 'DISPATCH.CANCELLATION_HANDOVER_STARTED',
+      };
+      expect(
+        await owner.freightFeeReversal.count({
+          where: { shipmentId: shipment.id },
+        }),
+      ).toBe(0);
+      expect(await owner.operationalException.count({ where: exception })).toBe(
+        1,
+      );
+      // A deliberate re-request refuses again without duplicating the exception or reversal.
+      expect(await operator.requestCancel(cancelContext(), shipment.id)).toBe(
+        'REQUESTED',
+      );
+      await service.process(relay);
+      row = await owner.shipment.findUniqueOrThrow({
+        where: { id: shipment.id },
+      });
+      expect(row).toMatchObject({ bookingState: 'CONFIRMED', active: true });
+      expect(
+        await owner.freightFeeReversal.count({
+          where: { shipmentId: shipment.id },
+        }),
+      ).toBe(0);
+      expect(await owner.operationalException.count({ where: exception })).toBe(
+        1,
+      );
+      await profile();
+    });
+    it('binds a cancel intent to its direction so an outbound job never claims the reverse waybill', async () => {
+      const job = await newReturn();
+      const fixture = await returnFixture(job);
+      // Created first on purpose: the reverse row created below is the newest row for this packing
+      // record, so a packing-only predicate would wrongly prefer the reverse waybill.
+      const outbound = await owner.shipment.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          fulfillmentOrderId: fixture.returnOrder.fulfillmentOrderId,
+          warehouseId,
+          packingRecordId: fixture.packing.id,
+          carrierId: fixture.account.carrierId,
+          serviceId,
+          carrierAccountId: fixture.account.id,
+          bookingRef: `orca-out-${randomUUID()}`,
+          bookingState: 'CONFIRMED',
+          direction: 'OUTBOUND',
+          active: true,
+          status: 'LABEL_CREATED',
+          trackingNumber: `OUT-${randomUUID()}`,
+          chargeableWeightG: 500,
+          shippingFee: 0,
+          purchaseExpectedFeeVnd: 0,
+          sellerFreightSnapshotVnd: 15000,
+          codAmountVnd: 0,
+          ratingSnapshot: {},
+          dispatchSnapshot: fixtureSnapshot(
+            fixture.packing.version,
+            fixture.account.id,
+            fixture.account.carrierId,
+          ),
+        },
+      });
+      await service.prepare(job);
+      await service.process(job);
+      const reverse = await repository.existing(job);
+      if (!reverse) throw new Error('Reverse shipment required');
+      expect(reverse.packingRecordId).toBe(fixture.packing.id);
+      expect(await operator.requestCancel(cancelContext(), reverse.id)).toBe(
+        'REQUESTED',
+      );
+      const outboundJob: DispatchJobData = {
+        tenantId,
+        packageId: fixture.packing.id,
+      };
+      expect(await repository.hasCancelIntent(outboundJob)).toBe(false);
+      expect(await repository.hasCancelIntent(job)).toBe(true);
+      const outboundClaim = await repository.claimCancel(outboundJob);
+      expect(outboundClaim?.lease.shipment.id).toBe(outbound.id);
+      expect(outboundClaim?.lease.shipment.direction).toBe('OUTBOUND');
+      const reverseClaim = await repository.claimCancel(job);
+      expect(reverseClaim?.lease.shipment.id).toBe(reverse.id);
+      expect(reverseClaim?.lease.shipment.direction).toBe('RETURN');
+      await owner.shipment.update({
+        where: { id: outbound.id },
+        data: {
+          leaseToken: null,
+          leaseUntil: null,
+          bookingState: 'CONFIRMED',
+          active: false,
+        },
+      });
+      await owner.shipment.update({
+        where: { id: reverse.id },
+        data: { leaseToken: null, leaseUntil: null },
+      });
+    });
+    it('still cancels an outbound waybill through packing correlation and voids outbound freight once', async () => {
+      const job = await newReturn();
+      const fixture = await returnFixture(job);
+      // One active OUTBOUND booking per fulfillment order is a database invariant.
+      await owner.shipment.updateMany({
+        where: {
+          fulfillmentOrderId: fixture.returnOrder.fulfillmentOrderId,
+          direction: 'OUTBOUND',
+          active: true,
+        },
+        data: { active: false, bookingState: 'CONFIRMED' },
+      });
+      const outbound = await owner.shipment.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          fulfillmentOrderId: fixture.returnOrder.fulfillmentOrderId,
+          warehouseId,
+          packingRecordId: fixture.packing.id,
+          carrierId: fixture.account.carrierId,
+          serviceId,
+          carrierAccountId: fixture.account.id,
+          bookingRef: `orca-out-${randomUUID()}`,
+          bookingState: 'CONFIRMED',
+          direction: 'OUTBOUND',
+          active: true,
+          status: 'LABEL_CREATED',
+          trackingNumber: `OUT-${randomUUID()}`,
+          chargeableWeightG: 500,
+          shippingFee: 0,
+          purchaseExpectedFeeVnd: 0,
+          sellerFreightSnapshotVnd: 15000,
+          codAmountVnd: 0,
+          ratingSnapshot: {},
+          dispatchSnapshot: fixtureSnapshot(
+            fixture.packing.version,
+            fixture.account.id,
+            fixture.account.carrierId,
+          ),
+        },
+      });
+      const freight = await owner.billableEvent.create({
+        data: {
+          id: randomUUID(),
+          tenantId,
+          feeType: 'FREIGHT',
+          refType: 'PACKING_RECORD',
+          refId: fixture.packing.id,
+          componentKey: 'outbound-freight',
+          eventAt: new Date(),
+          tariffVersionRef: freightTariffVersionId,
+          freightTariffVersionId,
+          quantity: '1',
+          unit: 'PARCEL',
+          unitPriceVnd: '19000',
+          amountVnd: '19000',
+          calculationSnapshot: {},
+        },
+      });
+      await owner.fulfillmentOrder.update({
+        where: { id: fixture.returnOrder.fulfillmentOrderId },
+        data: { status: 'LABEL_CREATED' },
+      });
+      expect(await operator.requestCancel(cancelContext(), outbound.id)).toBe(
+        'REQUESTED',
+      );
+      const outboundJob: DispatchJobData = {
+        tenantId,
+        packageId: fixture.packing.id,
+      };
+      const claimed = await repository.claimCancel(outboundJob);
+      expect(claimed?.lease.shipment.id).toBe(outbound.id);
+      if (!claimed) throw new Error('Outbound cancellation claim required');
+      await repository.cancelConfirmed(
+        outboundJob,
+        claimed.lease,
+        claimed.attemptId,
+      );
+      expect(
+        await owner.shipment.findUniqueOrThrow({ where: { id: outbound.id } }),
+      ).toMatchObject({
+        bookingState: 'CANCELLED',
+        status: 'CANCELLED',
+        active: false,
+      });
+      const reversals = await owner.freightFeeReversal.findMany({
+        where: { shipmentId: outbound.id },
+      });
+      expect(reversals).toHaveLength(1);
+      expect(reversals[0]).toMatchObject({
+        billableEventId: freight.id,
+        reason: 'WAYBILL_CANCELLED',
+      });
+      expect(reversals[0]?.amountVnd.toFixed(0)).toBe(
+        freight.amountVnd.toFixed(0),
+      );
+      expect(
+        (
+          await owner.billableEvent.findUniqueOrThrow({
+            where: { id: freight.id },
+          })
+        ).amountVnd.toFixed(0),
+      ).toBe('19000');
+    });
+    it('supersedes a reverse cancel when the return arrives before the carrier call, without carrier effect or reversal', async () => {
+      await profile({ trackingIntervalMs: 60000 });
+      const { job, shipment } = await bookedReturn();
+      const returnOrder = await owner.returnOrder.findUniqueOrThrow({
+        where: { id: job.packageId },
+      });
+      expect(returnOrder.status).toBe('AUTHORIZED');
+      expect(await operator.requestCancel(cancelContext(), shipment.id)).toBe(
+        'REQUESTED',
+      );
+      // Warehouse physically receives the parcel after the operator request but before the worker.
+      const returns = new ReturnWorkflowService(api, { now: () => new Date() });
+      await returns.arrive(
+        job.packageId,
+        {
+          operationId: randomUUID(),
+          expectedVersion: returnOrder.version,
+          parcelScan: job.packageId,
+        },
+        {
+          actorScope: 'PLATFORM',
+          platformUserId: await warehouseStaffId(),
+          warehouseId,
+          action: 'return_receipt.update',
+        },
+      );
+      const arrived = await owner.returnOrder.findUniqueOrThrow({
+        where: { id: job.packageId },
+      });
+      expect(arrived.status).toBe('ARRIVED');
+      expect(arrived.arrivedAt).not.toBeNull();
+      const carrierCancelsBefore = await mockCounter('GHN:cancel');
+      expect(await service.cancel(job)).toBe('SKIPPED');
+      const superseded = await owner.shipment.findUniqueOrThrow({
+        where: { id: shipment.id },
+      });
+      expect(superseded).toMatchObject({
+        bookingState: 'CONFIRMED',
+        status: 'LABEL_CREATED',
+        active: true,
+        failureCode: 'DISPATCH.CANCEL_SUPERSEDED_BY_ARRIVAL',
+      });
+      // Arrival wins: no carrier cancellation, no freight reversal, one operator exception.
+      expect(await mockCounter('GHN:cancel')).toBe(carrierCancelsBefore);
+      expect(
+        await owner.freightFeeReversal.count({
+          where: { shipmentId: shipment.id },
+        }),
+      ).toBe(0);
+      expect(
+        await owner.billableEvent.count({
+          where: { refId: job.packageId, componentKey: 'return-freight' },
+        }),
+      ).toBe(1);
+      const exception = {
+        aggregateId: shipment.id,
+        reasonCode: 'DISPATCH.CANCEL_SUPERSEDED_BY_ARRIVAL',
+      };
+      expect(await owner.operationalException.count({ where: exception })).toBe(
+        1,
+      );
+      // A restart tick must not multiply the exception, the carrier call or the reversal.
+      await service.process(job);
+      expect(await owner.operationalException.count({ where: exception })).toBe(
+        1,
+      );
+      expect(
+        await owner.freightFeeReversal.count({
+          where: { shipmentId: shipment.id },
+        }),
+      ).toBe(0);
+      expect(await mockCounter('GHN:cancel')).toBe(carrierCancelsBefore);
+      await profile();
+    });
+    it('recovers an exhausted uncertain cancellation through an explicit retry that resets the bounded counter', async () => {
+      await profile({ trackingIntervalMs: 60000 });
+      const { job, shipment } = await bookedReturn();
+      const freight = await owner.billableEvent.findFirstOrThrow({
+        where: {
+          refType: 'RETURN_ORDER',
+          refId: job.packageId,
+          componentKey: 'return-freight',
+        },
+      });
+      expect(await operator.requestCancel(cancelContext(), shipment.id)).toBe(
+        'REQUESTED',
+      );
+      const exhausted = await owner.shipment.update({
+        where: { id: shipment.id },
+        data: {
+          bookingState: 'CANCEL_UNKNOWN',
+          verifyCount: 5,
+          nextAttemptAt: new Date(Date.now() + 3600000),
+        },
+      });
+      // The bounded relay predicate (verify_count < 5) excludes an exhausted uncertainty.
+      expect(await dueRow(shipment.id)).toBeUndefined();
+      expect(await operator.requestCancel(cancelContext(), shipment.id)).toBe(
+        'RETRY_SCHEDULED',
+      );
+      const retried = await owner.shipment.findUniqueOrThrow({
+        where: { id: shipment.id },
+      });
+      expect(retried.verifyCount).toBe(0);
+      expect(retried.version).toBeGreaterThan(exhausted.version);
+      expect(retried.nextAttemptAt.getTime()).toBeLessThanOrEqual(Date.now());
+      const due = await dueRow(shipment.id);
+      if (!due)
+        throw new Error('Explicit retry not discoverable by the dispatch scan');
+      const relay = relayJob(due);
+      const carrierCancelsBefore = await mockCounter('GHN:cancel');
+      await service.process(relay);
+      const confirmed = await owner.shipment.findUniqueOrThrow({
+        where: { id: shipment.id },
+      });
+      expect(confirmed).toMatchObject({
+        bookingState: 'CANCELLED',
+        status: 'CANCELLED',
+        active: false,
+      });
+      expect(await mockCounter('GHN:cancel')).toBe(carrierCancelsBefore + 1);
+      const reversals = await owner.freightFeeReversal.findMany({
+        where: { shipmentId: shipment.id },
+      });
+      expect(reversals).toHaveLength(1);
+      expect(reversals[0]?.amountVnd.toFixed(0)).toBe(
+        freight.amountVnd.toFixed(0),
+      );
+      expect(
+        await owner.billableEvent.count({
+          where: { refId: job.packageId, componentKey: 'return-freight' },
+        }),
+      ).toBe(1);
+      await profile();
     });
   },
 );

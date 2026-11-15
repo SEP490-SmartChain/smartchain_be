@@ -55,3 +55,6 @@ _to_delete/
 # Local run output and Nx native binaries
 *.log
 .nx/
+
+# P3 raw evidence (local run-scoped logs/binary) is never committed
+/artifacts

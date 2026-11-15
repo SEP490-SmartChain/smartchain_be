@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "generatedBy": "scripts/p3/check-contracts.mjs",
+  "endpointCount": { "requests": 21, "responses": 23, "wireInterfaces": 70 },
+  "sourceSha": "eb5891cd299675b62bbf244d3249a5ae4f77f6f45d6fd712de0ca02dd2ca2e8f",
+  "wireSha": "35d8727bb8a0ddb253a41c2572604fbe395cc08aac52933cf60a2e2ce5289d2f",
+  "fixturesSha": "578688c2cb8eb76694345dc350421c36dfd6772adb0ba089ca6e03d14f22f5cf",
+  "files": {
+    "docs/p3/contracts/p3-wire.generated.ts": "35d8727bb8a0ddb253a41c2572604fbe395cc08aac52933cf60a2e2ce5289d2f",
+    "docs/p3/contracts/canonical-fixtures.json": "578688c2cb8eb76694345dc350421c36dfd6772adb0ba089ca6e03d14f22f5cf"
+  },
+  "sources": [
+    {
+      "path": "apps/api/src/app/inventory/inventory-workflow.controller.ts",
+      "sha256": "31ceba00b9a3692ddc9159a8020c3a51f2600a9523f4c0c4b1dfceb5a4240a07"
+    },
+    {
+      "path": "apps/api/src/app/inventory/lot-trace.controller.ts",
+      "sha256": "4fdb27b77e7fc009bb3e16a08fd1bf02fdd2fbbeeaaa8c40907481b0319da163"
+    },
+    {
+      "path": "apps/api/src/app/inventory/return-workflow.controller.ts",
+      "sha256": "40940318a701d9cf0ffc9750d97878e9d1bd2ecb75a6684329b21bde2c64146b"
+    },
+    {
+      "path": "packages/inventory/src/lib/dto/inventory-workflow.dto.ts",
+      "sha256": "24140d73cae4285d30a94a8275ffa6927a6e7dfa9eb03eb9455b56b679c30724"
+    },
+    {
+      "path": "packages/inventory/src/lib/dto/return-workflow.dto.ts",
+      "sha256": "96bb0d016fd8073a5807a980b0763f78415c8c549f52af7226eb3cd32eb3694d"
+    },
+    {
+      "path": "packages/inventory/src/lib/services/lot-recall.service.ts",
+      "sha256": "6dea1dcce490572ee9fd8ad0beced19884a9a3386bc5c5cab3bbe21fa535a5eb"
+    },
+    {
+      "path": "packages/inventory/src/lib/services/lot-trace.service.ts",
+      "sha256": "a4f7c1b743db50a14ad5c0169931ca9e18eea6b5942ead27315ceb55db8207dc"
+    }
+  ]
+}
