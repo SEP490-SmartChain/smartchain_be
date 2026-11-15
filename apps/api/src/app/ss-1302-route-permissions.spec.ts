@@ -85,6 +85,7 @@ import { PlatformCarrierAccountsController } from './platform/platform-carrier-a
 import { PlatformCarriersController } from './platform/platform-carriers.controller';
 import { PlatformTariffsController } from './platform/platform-tariffs.controller';
 import { PlatformRateIntelligenceController } from './platform/platform-rate-intelligence.controller';
+import { PlatformRateProposalController } from './platform/platform-rate-proposal.controller';
 import { CarrierBreakersController } from './shipments/carrier-breakers.controller';
 import { ShipmentsController } from './shipments/shipments.controller';
 import { AdminDivisionsController } from './warehouse/admin-divisions.controller';
@@ -697,15 +698,34 @@ const AUDIT: readonly ControllerAudit[] = [
       preview: ADMIN,
       read: TARIFF_STAFF,
       close: TARIFF_STAFF,
+      purchaseSuggestion: TARIFF_STAFF,
     },
   },
   {
     controller: PlatformRateIntelligenceController,
     methods: {
       jobs: TARIFF_STAFF,
+      scenarios: TARIFF_STAFF,
+      createScenario: TARIFF_STAFF,
+      updateScenario: TARIFF_STAFF,
+      updateScenarioStatus: TARIFF_STAFF,
+      collect: TARIFF_STAFF,
       snapshots: TARIFF_STAFF,
       previewImport: TARIFF_STAFF,
       import: TARIFF_STAFF,
+    },
+  },
+  {
+    controller: PlatformRateProposalController,
+    methods: {
+      quotes: INTEGRATION_OPERATORS,
+      alerts: INTEGRATION_OPERATORS,
+      list: INTEGRATION_OPERATORS,
+      get: INTEGRATION_OPERATORS,
+      generate: INTEGRATION_OPERATORS,
+      approve: INTEGRATION_OPERATORS,
+      remove: INTEGRATION_OPERATORS,
+      reject: INTEGRATION_OPERATORS,
     },
   },
   {
