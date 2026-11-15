@@ -127,7 +127,7 @@ export class ReceiptStockService {
         )
           throw receiptStockError(
             'CONFLICT',
-            'Manager approval and the current complete receipt revision are required.',
+            'The current finalized receipt revision is required.',
           );
         await this.inventory.receive(
           {

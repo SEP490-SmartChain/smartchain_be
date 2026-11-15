@@ -117,8 +117,14 @@ Hành vi của repository (đã kiểm thử với PostgreSQL thật):
 
 UC-40 discrepancy reporting is documented in [RECEIPT-DISCREPANCY.md](RECEIPT-DISCREPANCY.md).
 
-UC-41 Manager disposition and its pending Seller notification intent are documented in
-[RECEIPT-REVIEW.md](RECEIPT-REVIEW.md). Stock posting is a separate receiving command.
+UC-41 receipt disposition is documented in [RECEIPT-REVIEW.md](RECEIPT-REVIEW.md).
+Assigned Staff can finalize the current round at `POST receiving/reviews/finalize` with
+verified video, current count and inspection evidence, and all required discrepancy reports.
+If no units will enter receiving or quarantine stock, finalization completes the receipt and ASN.
+Otherwise Staff posts the recorded disposition to stock before putaway. The existing Manager
+decision API remains available for compatibility. The immutable evidence and seller notification
+intent commit with either decision route. Putaway accepts an unambiguous barcode of the task
+product as well as its SKU.
 
 SS-1072 reviewed actual-stock recognition through the P3 facade is documented in
 [RECEIPT-STOCK.md](RECEIPT-STOCK.md). Received positions remain non-sellable until putaway.

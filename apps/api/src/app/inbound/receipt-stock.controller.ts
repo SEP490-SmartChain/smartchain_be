@@ -66,7 +66,7 @@ export class ReceiptStockController {
   @RequireOrcaAction('inventory.update')
   @ApiOperation({
     summary:
-      'SS-1072: Staff recognizes Manager-reviewed actual goods through InventoryFacade.receive; no SELLABLE stock before putaway',
+      'SS-1072: Staff records finalized physical goods through InventoryFacade.receive; no SELLABLE stock before putaway',
   })
   @ApiOkEnvelope(ReceiptStockResponseDto)
   @ApiErrorEnvelope(400, 'Invalid operation, receipt revision or bin IDs')

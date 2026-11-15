@@ -605,7 +605,7 @@ const AUDIT: readonly ControllerAudit[] = [
   },
   {
     controller: ReceiptReviewController,
-    methods: { get: RECEIVERS, decide: MANAGER },
+    methods: { get: RECEIVERS, decide: MANAGER, finalize: STAFF },
   },
   {
     controller: ReceiptCartonController,
@@ -616,7 +616,7 @@ const AUDIT: readonly ControllerAudit[] = [
     methods: { get: RECEIVERS, post: STAFF },
   },
   {
-    // UC-42/43: assigned Manager plans/assigns; assigned Staff confirms scans.
+    // UC-42/43: assigned Manager plans/assigns; assigned Staff confirms the storage bin.
     controller: PutawayController,
     methods: {
       waiting: RECEIVERS,
