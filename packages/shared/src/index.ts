@@ -12,6 +12,7 @@ export * from './lib/constants/redis.constants';
 export * from './lib/ports/routing-target-directory';
 export * from './lib/ports/allocation-policy.port';
 export * from './lib/ports/allocation-cost.port';
+export * from './lib/ports/purchase-cost.port';
 export * from './lib/ports/packaging-ai';
 export * from './lib/ports/demand-forecast.port';
 export * from './lib/ports/seller-notification-source';

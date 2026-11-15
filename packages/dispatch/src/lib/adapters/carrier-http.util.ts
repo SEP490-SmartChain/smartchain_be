@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { shipmentLabelFormat } from '@orca/shared';
 import { bookingError } from '../domain/carrier-booking.errors';
 
 /** Narrow untrusted provider JSON to a plain object, or null. */
@@ -19,6 +20,8 @@ export async function fetchPdfLabel(
     headers: Record<string, string>;
     params?: Record<string, string>;
     maxBytes: number;
+    /** GHN serves its A5 label as a printable HTML page; only carriers that do so opt in. */
+    acceptHtml?: boolean;
   },
 ): Promise<Uint8Array> {
   try {
@@ -32,10 +35,11 @@ export async function fetchPdfLabel(
       validateStatus: () => true,
     });
     const bytes = Buffer.from(response.data);
+    const format = shipmentLabelFormat(bytes);
     if (
       response.status !== 200 ||
-      bytes.length < 5 ||
-      bytes.subarray(0, 5).toString() !== '%PDF-'
+      format === null ||
+      (format === 'html' && !options.acceptHtml)
     )
       throw bookingError('LABEL_NOT_PDF', 'DEPENDENCY_RESPONSE');
     return bytes;

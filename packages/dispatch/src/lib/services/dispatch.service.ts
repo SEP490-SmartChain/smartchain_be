@@ -9,7 +9,12 @@ import {
 import { RatingService } from '@orca/rating';
 import { DispatchRuleReader, RuleEngine } from '@orca/rules';
 import type { OrcaSystemRlsContext } from '@orca/db';
-import { ApplicationError, ShipmentLabelStorage } from '@orca/shared';
+import {
+  ApplicationError,
+  ShipmentLabelStorage,
+  shipmentLabelFormat,
+  shipmentLabelKey,
+} from '@orca/shared';
 import {
   CarrierBookingClient,
   type CarrierParty,
@@ -225,6 +230,16 @@ export class DispatchService {
       tariffRevision: quote.sellerTariffRevision ?? null,
     } as unknown as Prisma.InputJsonValue);
   }
+  /** The object extension follows the carrier's actual label format (PDF, or GHN's HTML page). */
+  private labelKey(
+    tenantId: string,
+    shipmentId: string,
+    label: Uint8Array,
+  ): string {
+    const format = shipmentLabelFormat(label);
+    if (!format) throw dispatchFailure('LABEL_NOT_PDF');
+    return shipmentLabelKey(tenantId, shipmentId, format);
+  }
   private async party(
     context: OrcaSystemRlsContext,
     name: string | null,
@@ -417,22 +432,42 @@ export class DispatchService {
             required.some((k) => typeof mapping[k] !== 'string' || !mapping[k])
           )
             throw dispatchFailure('ADDRESS_MAPPING_REQUIRED');
-          sender = {
-            pickupAddressId:
-              typeof mapping['pick_address_id'] === 'string'
-                ? mapping['pick_address_id']
-                : undefined,
-            name: String(mapping['pick_name'] ?? ''),
-            phone: String(mapping['pick_tel'] ?? ''),
-            address: String(mapping['pick_address'] ?? ''),
-            province: String(mapping['pick_province'] ?? ''),
-            ward: String(mapping['pick_ward'] ?? ''),
-            district:
-              typeof mapping['pick_district'] === 'string'
-                ? mapping['pick_district']
-                : undefined,
-            newAddress: !mapping['pick_district'],
-          };
+          const pickupAddressId =
+            typeof mapping['pick_address_id'] === 'string'
+              ? mapping['pick_address_id']
+              : undefined;
+          if (
+            pickupAddressId &&
+            required.some((k) => typeof mapping[k] !== 'string' || !mapping[k])
+          ) {
+            // GHTK still requires the full pickup details next to pick_address_id; derive them from the warehouse.
+            sender = {
+              ...(await this.party(
+                this.repository.context(job),
+                warehouse.contactName,
+                warehouse.contactPhone,
+                warehouse.address,
+                warehouse.provinceCode,
+                warehouse.wardCode,
+                warehouse.districtCode,
+              )),
+              pickupAddressId,
+            };
+          } else {
+            sender = {
+              pickupAddressId,
+              name: String(mapping['pick_name'] ?? ''),
+              phone: String(mapping['pick_tel'] ?? ''),
+              address: String(mapping['pick_address'] ?? ''),
+              province: String(mapping['pick_province'] ?? ''),
+              ward: String(mapping['pick_ward'] ?? ''),
+              district:
+                typeof mapping['pick_district'] === 'string'
+                  ? mapping['pick_district']
+                  : undefined,
+              newAddress: !mapping['pick_district'],
+            };
+          }
         }
         const parcel: PackedCarrierParcel = {
           reference: row.bookingRef,
@@ -578,12 +613,10 @@ export class DispatchService {
     trackingNumber: string,
   ) {
     const row = lease.shipment;
-    const key = `shipment-labels/${row.tenantId}/${row.id}.pdf`;
     try {
-      await this.labels.put(
-        key,
-        await this.client.label(account, trackingNumber),
-      );
+      const label = await this.client.label(account, trackingNumber);
+      const key = this.labelKey(row.tenantId, row.id, label);
+      await this.labels.put(key, label);
       await this.repository.labelSaved(job, lease, key);
     } catch (error) {
       const reason =

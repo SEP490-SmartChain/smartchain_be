@@ -202,6 +202,35 @@ enum DeploymentEnvironment {
   PRODUCTION
 }
 
+enum RateCollectionSource {
+  SANDBOX_API
+  PRODUCTION_API
+  CONTRACT_IMPORT
+}
+
+enum RateCollectionStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  PARTIAL
+  FAILED
+}
+
+enum RateCollectionTrigger {
+  MANUAL
+  SCHEDULE
+}
+
+enum RateReceiverArea {
+  WARD
+  COMMUNE
+}
+
+enum RateScenarioSource {
+  AUTO
+  MANUAL
+}
+
 enum IntegrationAuthType {
   API_KEY
   BASIC
@@ -924,6 +953,9 @@ model PlatformUser {
   pickWaveRequestsCreated PickWaveRequest[] @relation("PickWaveRequestActor")
   pickWaveRequestsAssigned PickWaveRequest[] @relation("PickWaveRequestAssignee")
   visualLayoutRevisions WarehouseVisualLayout[]
+  rateCollectionJobs RateCollectionJob[]
+  rateCollectionScenarios RateCollectionScenario[] @relation("RateScenarioCreator")
+  updatedRateSamplePlannerConfigs RateSamplePlannerConfig[] @relation("RatePlannerConfigEditor")
   receiptCartonConfirmations ReceiptCartonConfirmation[] @relation("ReceiptCartonActor")
   phone                            String?
   avatarUrl                        String?              @map("avatar_url")
@@ -1382,6 +1414,7 @@ model Warehouse {
   inventoryReservations     InventoryReservation[]
   inventoryTransactions     InventoryTransaction[]
   fulfillmentOrders         FulfillmentOrder[]
+  rateCollectionScenarios   RateCollectionScenario[]
   platformAssignments       PlatformUserWarehouse[]
 
   ownershipScope                         OwnershipScope            @default(PLATFORM) @map("ownership_scope")
@@ -1549,6 +1582,10 @@ model Carrier {
   reconciliationBatches ReconciliationBatch[]
   disputeTickets        DisputeTicket[]
   integrationFailures   IntegrationFailure[]
+  rateCollectionJobs   RateCollectionJob[]
+  rateCollectionScenarios RateCollectionScenario[]
+  rateSnapshots        RateSnapshot[]
+  rateQuoteObservations RateQuoteObservation[]
 
   orcaCarrierAccountCarrierId CarrierAccount[] @relation("OrcaCarrierAccountCarrierId")
 
@@ -1594,8 +1631,12 @@ model CarrierService {
   rateQuotes        RateQuote[]
   dispatchDecisions DispatchDecision[]
   shipments         Shipment[]
+  rateSnapshots     RateSnapshot[]
+  rateCollectionScenarios RateCollectionScenario[]
+  rateQuoteObservations RateQuoteObservation[]
 
   @@unique([carrierId, code])
+  @@unique([carrierId, id])
   @@index([carrierId, isActive])
   @@map("carrier_services")
 }
@@ -2203,6 +2244,209 @@ model CarrierRateCard {
   @@map("carrier_rate_cards")
   @@index([groupId])
   @@unique([groupId, minWeightG])
+}
+
+model RateCollectionJob {
+  id                         String               @id @default(uuid()) @db.Uuid
+  carrierId                  String               @map("carrier_id") @db.Uuid
+  source                     RateCollectionSource
+  environment                DeploymentEnvironment?
+  status                     RateCollectionStatus
+  startedAt                  DateTime             @default(now()) @map("started_at") @db.Timestamptz(6)
+  finishedAt                 DateTime?            @map("finished_at") @db.Timestamptz(6)
+  recordCount                Int                  @default(0) @map("record_count")
+  errorCode                  String?              @map("error_code")
+  triggeredBy                RateCollectionTrigger @map("triggered_by")
+  isSample                   Boolean              @default(false) @map("is_sample")
+  createdByPlatformUserId    String?              @map("created_by_platform_user_id") @db.Uuid
+  idempotencyKey             String?              @map("idempotency_key") @db.VarChar(100)
+  contentHash                String               @map("content_hash") @db.VarChar(64)
+  carrierAccountId           String?              @map("carrier_account_id") @db.Uuid
+  createdAt                  DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  carrier                    Carrier              @relation(fields: [carrierId], references: [id], onDelete: Restrict)
+  carrierAccount             CarrierAccount?      @relation(fields: [carrierAccountId], references: [id], onDelete: Restrict)
+  createdByPlatformUser      PlatformUser?        @relation(fields: [createdByPlatformUserId], references: [id], onDelete: Restrict)
+  snapshots                  RateSnapshot[]
+  quoteObservations          RateQuoteObservation[]
+
+  @@unique([createdByPlatformUserId, idempotencyKey])
+  @@index([carrierId, startedAt(sort: Desc)])
+  @@map("rate_collection_jobs")
+}
+
+model RateSnapshot {
+  id              String             @id @default(uuid()) @db.Uuid
+  collectionJobId String             @map("collection_job_id") @db.Uuid
+  carrierId       String             @map("carrier_id") @db.Uuid
+  serviceId       String             @map("service_id") @db.Uuid
+  originZone      String             @map("origin_zone") @db.VarChar(80)
+  destZone        String             @map("dest_zone") @db.VarChar(80)
+  receiverArea    RateReceiverArea   @map("receiver_area")
+  weightMinG      Int                @map("weight_min_g")
+  weightMaxG      Int                @map("weight_max_g")
+  baseWeightG     Int                @map("base_weight_g")
+  basePriceVnd    Decimal            @map("base_price_vnd") @db.Decimal(14, 2)
+  stepWeightG     Int                @map("step_weight_g")
+  stepPriceVnd    Decimal            @map("step_price_vnd") @db.Decimal(14, 2)
+  vatIncluded     Boolean            @default(false) @map("vat_included")
+  effectiveFrom   DateTime           @map("effective_from") @db.Timestamptz(6)
+  recordedAt      DateTime           @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  version         Int                @default(1)
+  source          RateCollectionSource
+  environment     DeploymentEnvironment?
+  isSample        Boolean            @default(false) @map("is_sample")
+  carrier         Carrier            @relation(fields: [carrierId], references: [id], onDelete: Restrict)
+  service         CarrierService     @relation(fields: [carrierId, serviceId], references: [carrierId, id], onDelete: Restrict)
+  collectionJob   RateCollectionJob  @relation(fields: [collectionJobId], references: [id], onDelete: Restrict)
+
+  @@unique([carrierId, serviceId, originZone, destZone, receiverArea, weightMinG, weightMaxG, effectiveFrom, version])
+  @@index([carrierId, serviceId, originZone, destZone, weightMinG, recordedAt(sort: Desc)])
+  @@index([collectionJobId])
+  @@map("rate_snapshots")
+}
+
+model RateCollectionScenario {
+  id                      String          @id @default(uuid()) @db.Uuid
+  carrierId               String          @map("carrier_id") @db.Uuid
+  serviceId               String          @map("service_id") @db.Uuid
+  name                    String          @db.VarChar(120)
+  originZone              String          @map("origin_zone") @db.VarChar(80)
+  destZone                String          @map("dest_zone") @db.VarChar(80)
+  receiverArea            RateReceiverArea @map("receiver_area")
+  originDivisionCode      String          @map("origin_division_code") @db.VarChar(32)
+  destinationDivisionCode String          @map("destination_division_code") @db.VarChar(32)
+  weightG                 Int             @map("weight_g")
+  lengthCm                Int             @map("length_cm")
+  widthCm                 Int             @map("width_cm")
+  heightCm                Int             @map("height_cm")
+  declaredValueVnd        Decimal         @default(0) @map("declared_value_vnd") @db.Decimal(14, 2)
+  codValueVnd             Decimal         @default(0) @map("cod_value_vnd") @db.Decimal(14, 2)
+  isCod                   Boolean         @default(false) @map("is_cod")
+  sourceKind              RateScenarioSource @default(MANUAL) @map("source_kind")
+  sampleGroupId           String?         @map("sample_group_id") @db.VarChar(160)
+  sampleOrderCount        Int             @default(0) @map("sample_order_count")
+  originWarehouseId       String?         @map("origin_warehouse_id") @db.Uuid
+  isActive                Boolean         @default(true) @map("is_active")
+  isSample                Boolean         @default(true) @map("is_sample")
+  createdByPlatformUserId String?         @map("created_by_platform_user_id") @db.Uuid
+  createdAt               DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+  carrier                 Carrier         @relation(fields: [carrierId], references: [id], onDelete: Restrict)
+  service                 CarrierService  @relation(fields: [carrierId, serviceId], references: [carrierId, id], onDelete: Restrict)
+  createdByPlatformUser   PlatformUser?   @relation("RateScenarioCreator", fields: [createdByPlatformUserId], references: [id], onDelete: Restrict)
+  originWarehouse         Warehouse?      @relation(fields: [originWarehouseId], references: [id], onDelete: Restrict)
+  observations            RateQuoteObservation[]
+
+  @@unique([carrierId, serviceId, name])
+  @@index([carrierId, isActive])
+  @@map("rate_collection_scenarios")
+}
+
+model RateSamplePlannerConfig {
+  id                      String        @id @default("default") @db.VarChar(32)
+  fallbackWeightPointsG   Int[]         @map("fallback_weight_points_g")
+  defaultRoutes           Json          @map("default_routes") @db.JsonB
+  thresholdOffsetsG       Int[]         @default([1]) @map("threshold_offsets_g")
+  historyLookbackDays     Int           @default(90) @map("history_lookback_days")
+  maxHistoryGroups        Int           @default(500) @map("max_history_groups")
+  maxSamplesPerWarehouse  Int           @default(200) @map("max_samples_per_warehouse")
+  maxSamplesPerCarrier   Int           @default(500) @map("max_samples_per_carrier")
+  maxTotalSamples         Int           @default(10000) @map("max_total_samples")
+  defaultLengthCm         Int           @default(10) @map("default_length_cm")
+  defaultWidthCm          Int           @default(10) @map("default_width_cm")
+  defaultHeightCm         Int           @default(10) @map("default_height_cm")
+  version                 Int           @default(1)
+  updatedByPlatformUserId String?       @map("updated_by_platform_user_id") @db.Uuid
+  updatedAt               DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedBy               PlatformUser? @relation("RatePlannerConfigEditor", fields: [updatedByPlatformUserId], references: [id], onDelete: Restrict)
+
+  @@map("rate_sample_planner_configs")
+}
+
+model RateQuoteObservation {
+  id              String                 @id @default(uuid()) @db.Uuid
+  collectionJobId String                 @map("collection_job_id") @db.Uuid
+  scenarioId      String                 @map("scenario_id") @db.Uuid
+  carrierId       String                 @map("carrier_id") @db.Uuid
+  serviceId       String                 @map("service_id") @db.Uuid
+  quotedPriceVnd  Decimal?               @map("quoted_price_vnd") @db.Decimal(14, 2)
+  deliveryDays    Decimal?               @map("delivery_days") @db.Decimal(6, 2)
+  feeBreakdown    Json                   @map("fee_breakdown") @db.JsonB
+  isDeliverable   Boolean                @map("is_deliverable")
+  errorCode       String?                @map("error_code") @db.VarChar(100)
+  recordedAt      DateTime               @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  isSample        Boolean                @default(true) @map("is_sample")
+  collectionJob   RateCollectionJob      @relation(fields: [collectionJobId], references: [id], onDelete: Restrict)
+  scenario        RateCollectionScenario @relation(fields: [scenarioId], references: [id], onDelete: Restrict)
+  carrier         Carrier                @relation(fields: [carrierId], references: [id], onDelete: Restrict)
+  service         CarrierService         @relation(fields: [carrierId, serviceId], references: [carrierId, id], onDelete: Restrict)
+
+  @@unique([collectionJobId, scenarioId])
+  @@index([scenarioId, recordedAt(sort: Desc)])
+  @@map("rate_quote_observations")
+}
+
+enum RateChangeAlertStatus {
+  OPEN
+  PROPOSED
+  DISMISSED
+}
+
+enum RateProposalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum RateOptimizationObjective {
+  CHEAPEST
+  FASTEST
+  BALANCED
+}
+
+/// Evidence only; the foreign keys live in the migration so these models stay relation-free.
+model RateChangeAlert {
+  id              String                  @id @default(uuid()) @db.Uuid
+  collectionJobId String                  @map("collection_job_id") @db.Uuid
+  previousJobId   String                  @map("previous_job_id") @db.Uuid
+  scenarioId      String                  @map("scenario_id") @db.Uuid
+  carrierId       String                  @map("carrier_id") @db.Uuid
+  serviceId       String                  @map("service_id") @db.Uuid
+  oldPriceVnd     Decimal                 @map("old_price_vnd") @db.Decimal(14, 2)
+  newPriceVnd     Decimal                 @map("new_price_vnd") @db.Decimal(14, 2)
+  deltaPct        Decimal                 @map("delta_pct") @db.Decimal(8, 2)
+  thresholdPct    Decimal                 @map("threshold_pct") @db.Decimal(5, 2)
+  status          RateChangeAlertStatus   @default(OPEN)
+  proposalId      String?                 @map("proposal_id") @db.Uuid
+  isSample        Boolean                 @default(true) @map("is_sample")
+  createdAt       DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([collectionJobId, scenarioId])
+  @@index([status, createdAt(sort: Desc)])
+  @@index([collectionJobId])
+  @@map("rate_change_alerts")
+}
+
+model RateRuleProposal {
+  id                       String                    @id @default(uuid()) @db.Uuid
+  objective                RateOptimizationObjective
+  status                   RateProposalStatus        @default(PENDING)
+  basis                    Json                      @db.JsonB
+  proposedRules            Json                      @map("proposed_rules") @db.JsonB
+  decisions                Json                      @db.JsonB
+  summary                  Json                      @db.JsonB
+  scenarioCount            Int                       @map("scenario_count")
+  expectedSavingPct        Decimal?                  @map("expected_saving_pct") @db.Decimal(7, 2)
+  isSample                 Boolean                   @default(true) @map("is_sample")
+  createdByPlatformUserId  String                    @map("created_by_platform_user_id") @db.Uuid
+  decidedByPlatformUserId  String?                   @map("decided_by_platform_user_id") @db.Uuid
+  decidedAt                DateTime?                 @map("decided_at") @db.Timestamptz(6)
+  decisionNote             String?                   @map("decision_note") @db.VarChar(500)
+  publishedRuleIds         Json                      @default("[]") @map("published_rule_ids") @db.JsonB
+  createdAt                DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([status, createdAt(sort: Desc)])
+  @@map("rate_rule_proposals")
 }
 
 model RateQuote {
@@ -3370,6 +3614,7 @@ model CarrierAccount {
   orcaManifestCarrierAccountId            Manifest[]                @relation("OrcaManifestCarrierAccountId")
   orcaWarehouse                           Warehouse                 @relation("OrcaCarrierAccountWarehouseId", fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   orcaCarrier                             Carrier                   @relation("OrcaCarrierAccountCarrierId", fields: [carrierId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  rateCollectionJobs                      RateCollectionJob[]
 
   @@unique([id, warehouseId])
   @@unique([id, warehouseId, carrierId])

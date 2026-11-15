@@ -6,6 +6,7 @@ import { Test } from '@nestjs/testing';
 
 import { RatingCatalogueService } from '@orca/catalog';
 import { AuthGuard, IamService, type AuthPrincipal } from '@orca/iam';
+import { RateProposalService } from '@orca/platform';
 import { RatingService, TariffRepository } from '@orca/rating';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
@@ -40,6 +41,7 @@ describe('Platform tariff HTTP contract', () => {
   };
   const rating = { preview: jest.fn() };
   const catalogue = { services: jest.fn(), zoneCodes: jest.fn() };
+  const proposals = { purchaseCardSuggestion: jest.fn() };
   const policy = {
     version: 1,
     divisor: 5000,
@@ -72,6 +74,7 @@ describe('Platform tariff HTTP contract', () => {
         { provide: TariffRepository, useValue: tariffs },
         { provide: RatingService, useValue: rating },
         { provide: RatingCatalogueService, useValue: catalogue },
+        { provide: RateProposalService, useValue: proposals },
         { provide: IamService, useValue: iam },
         { provide: APP_GUARD, useClass: AuthGuard },
         { provide: APP_FILTER, useClass: HttpExceptionFilter },
@@ -119,6 +122,26 @@ describe('Platform tariff HTTP contract', () => {
     });
     expect((await request('purchase', input)).status).toBe(403);
     expect(tariffs.writePurchase).not.toHaveBeenCalled();
+  });
+  it('suggests purchase card bands from API prices for a valid service and zone', async () => {
+    const serviceId = randomUUID();
+    proposals.purchaseCardSuggestion.mockResolvedValue({ bands: [] });
+    const response = await request(
+      `purchase/api-suggestion?serviceId=${serviceId}&zone=NOI_TINH`,
+    );
+    expect(response.status).toBe(200);
+    expect(proposals.purchaseCardSuggestion).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'carrier_purchase.read' }),
+      serviceId,
+      'NOI_TINH',
+    );
+  });
+  it('rejects a purchase card suggestion with an invalid zone', async () => {
+    const response = await request(
+      `purchase/api-suggestion?serviceId=${randomUUID()}&zone=bad zone`,
+    );
+    expect(response.status).toBe(400);
+    expect(proposals.purchaseCardSuggestion).not.toHaveBeenCalled();
   });
   it('permits Accountant tariff reads with the standard pagination envelope', async () => {
     iam.authenticate.mockResolvedValue({
