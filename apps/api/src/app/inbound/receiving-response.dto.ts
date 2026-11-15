@@ -31,6 +31,7 @@ class ReceivingLineResponseDto {
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty() lineNo!: number;
   @ApiProperty() sku!: string;
+  @ApiProperty({ type: String, nullable: true }) barcode!: string | null;
   @ApiProperty() productName!: string;
   @ApiProperty({ minimum: 1, maximum: 1000000 }) declaredQty!: number;
   @ApiProperty() trackLot!: boolean;

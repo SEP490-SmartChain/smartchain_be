@@ -88,6 +88,7 @@ const enabled = Boolean(
       receivedQty = 7,
       lotQuantities = [receivedQty],
       withMedia = true,
+      extraProduct?: { id: string; quantity: number },
     ) {
       const asn = await owner.inboundShipment.create({
         data: {
@@ -110,6 +111,18 @@ const enabled = Boolean(
           declaredQty: 10,
         },
       });
+      const extraLine = extraProduct
+        ? await owner.inboundLine.create({
+            data: {
+              tenantId,
+              warehouseId,
+              inboundShipmentId: asn.id,
+              productId: extraProduct.id,
+              lineNo: 2,
+              declaredQty: extraProduct.quantity,
+            },
+          })
+        : undefined;
       const checked = await arrival.checkIn(
         asn.id,
         1,
@@ -164,6 +177,7 @@ const enabled = Boolean(
         recordId: lot?.recordId,
         lots: counted.lots,
         lineId: line.id,
+        extraLineId: extraLine?.id,
         receiptId: checked.receiptId,
       };
     }
@@ -1127,6 +1141,185 @@ const enabled = Boolean(
           }),
         ).toBe(qty === 0 ? 0 : 1);
       }
+    });
+    it.each([0, 7, 10])(
+      'lets assigned Staff close a receipt of %i units with verified video',
+      async (qty) => {
+        const f = await ready(qty);
+        const input = await command(f);
+        const finalize = context(staff, warehouseId, 'asn_review.update');
+        await expect(
+          reviews.finalize(f.asnId, input, finalize),
+        ).rejects.toMatchObject({
+          code: 'INBOUND.REVIEW_CONFLICT',
+        });
+        expect((await reviews.get(f.asnId, read(staff))).hasVerifiedVideo).toBe(
+          false,
+        );
+        const { evidence: video } = await evidence.presign(
+          f.asnId,
+          null,
+          {
+            operationKey: randomUUID(),
+            expectedRound: 1,
+            contentType: 'video/mp4',
+            fileSizeBytes: 1024,
+            sha256: 'b'.repeat(64),
+          },
+          context(staff, warehouseId, 'asn_evidence.create'),
+        );
+        await evidence.confirm(
+          f.asnId,
+          null,
+          video.id,
+          context(staff, warehouseId, 'asn_evidence.update'),
+        );
+        await expect(
+          reviews.finalize(f.asnId, { ...input, decision: 'RETURN' }, finalize),
+        ).rejects.toMatchObject({ code: 'INBOUND.REVIEW_INVALID' });
+        await expect(
+          reviews.finalize(
+            f.asnId,
+            input,
+            context(otherStaff, otherWarehouse, 'asn_review.update'),
+          ),
+        ).rejects.toThrow();
+        const current = await command(f);
+        const result = await reviews.finalize(f.asnId, current, finalize);
+        expect(await reviews.finalize(f.asnId, current, finalize)).toEqual(
+          result,
+        );
+        expect(await reviews.get(f.asnId, read(manager))).toMatchObject({
+          asnStatus: qty ? 'READY_FOR_PUTAWAY' : 'COMPLETED',
+          status: qty ? 'APPROVED' : 'COMPLETED',
+          items: [result],
+        });
+        expect(
+          await owner.receiptNotification.count({
+            where: { reviewId: result.id },
+          }),
+        ).toBe(1);
+        expect(
+          await owner.inventoryTransaction.count({
+            where: {
+              refType: 'receiving_record',
+              refId: { in: f.lots.map((lot) => lot.recordId) },
+            },
+          }),
+        ).toBe(0);
+      },
+    );
+    it('finalizes two counted SKUs with one verified video shared by the receipt', async () => {
+      const shipment = await fixture(false, 10, [10], false, {
+        id: expiryProduct,
+        quantity: 4,
+      });
+      if (!shipment.extraLineId || !shipment.recordId) {
+        throw new Error(
+          'Expected two shipment lines and the first physical count',
+        );
+      }
+      const { evidence: video } = await evidence.presign(
+        shipment.asnId,
+        null,
+        {
+          operationKey: randomUUID(),
+          expectedRound: 1,
+          contentType: 'video/mp4',
+          fileSizeBytes: 1024,
+          sha256: 'b'.repeat(64),
+        },
+        context(staff, warehouseId, 'asn_evidence.create'),
+      );
+      await evidence.confirm(
+        shipment.asnId,
+        null,
+        video.id,
+        context(staff, warehouseId, 'asn_evidence.update'),
+      );
+      await inspections.propose(
+        shipment.asnId,
+        shipment.recordId,
+        { ...input(), acceptedQty: 10 },
+        context(staff, warehouseId, 'asn_qc.create'),
+      );
+      const partial = await reviews.get(shipment.asnId, read(staff));
+      expect(partial).toMatchObject({
+        hasVerifiedVideo: true,
+        canApprove: false,
+        blockers: expect.arrayContaining([
+          {
+            code: 'COUNT_REQUIRED',
+            inboundLineId: shipment.extraLineId,
+            receivingRecordId: null,
+          },
+        ]),
+      });
+      const secondCount = await counts.record(
+        shipment.asnId,
+        {
+          operationKey: randomUUID(),
+          expectedVersion: partial.receiptVersion,
+          inboundLineId: shipment.extraLineId,
+          receivedQty: 4,
+          lots: [
+            {
+              lotCode: `SECOND-${randomUUID()}`,
+              receivedQty: 4,
+              manufacturedOn: '2026-10-01',
+              expiresOn: '2027-01-09',
+            },
+          ],
+        },
+        context(staff, warehouseId, 'asn_count.create'),
+      );
+      const secondLot = secondCount.lots[0];
+      if (!secondLot)
+        throw new Error('Expected counted lot for the second SKU');
+      await inspections.propose(
+        shipment.asnId,
+        secondLot.recordId,
+        {
+          ...input(),
+          acceptedQty: 4,
+          expectedVersion: secondCount.receiptVersion,
+        },
+        context(staff, warehouseId, 'asn_qc.create'),
+      );
+      const complete = await counts.get(
+        shipment.asnId,
+        context(staff, warehouseId, 'asn.read'),
+      );
+      expect(
+        complete.lines.map((line) => [line.id, line.count?.receivedQty]),
+      ).toEqual([
+        [shipment.lineId, 10],
+        [shipment.extraLineId, 4],
+      ]);
+      const saved = await reviews.finalize(
+        shipment.asnId,
+        await command(shipment),
+        context(staff, warehouseId, 'asn_review.update'),
+      );
+      expect(saved.inspectionIds).toHaveLength(2);
+      expect(
+        await owner.receiptEvidence.count({
+          where: {
+            receiptId: shipment.receiptId,
+            verifiedAt: { not: null },
+            deletedAt: null,
+          },
+        }),
+      ).toBe(1);
+      expect(
+        await owner.receiptNotification.findUniqueOrThrow({
+          where: { reviewId: saved.id },
+        }),
+      ).toMatchObject({ payload: { receivedQty: 14, acceptedQty: 14 } });
+      expect(await reviews.get(shipment.asnId, read(staff))).toMatchObject({
+        asnStatus: 'READY_FOR_PUTAWAY',
+        status: 'APPROVED',
+      });
     });
     it('denies Staff and unrelated roles, mixed identity, foreign warehouse and live assignment revocation', async () => {
       const f = await ready(),

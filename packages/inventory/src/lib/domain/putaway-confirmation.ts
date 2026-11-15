@@ -8,11 +8,11 @@ export interface PutawayAssignmentInput {
 export interface PutawayConfirmationInput {
   readonly operationKey: string;
   readonly expectedVersion: number;
-  readonly fromBinScan: string;
+  readonly fromBinScan?: string;
   readonly toBinScan: string;
-  readonly skuScan: string;
-  readonly lotScan: string;
-  readonly qty: number;
+  readonly skuScan?: string;
+  readonly lotScan?: string;
+  readonly qty?: number;
 }
 export function putawayError(
   kind: 'INVALID' | 'FORBIDDEN' | 'NOT_FOUND' | 'CONFLICT',
@@ -72,27 +72,37 @@ export function putawayCommand(
           lotScan: input.lotScan,
           qty: input.qty,
         };
-  if (
-    !('assigneeId' in input) &&
-    (![input.fromBinScan, input.toBinScan, input.skuScan, input.lotScan].every(
-      (v) =>
-        typeof v === 'string' &&
-        v.trim() === v &&
-        v.length > 0 &&
-        v.length <= 128,
-    ) ||
-      !Number.isInteger(input.qty) ||
-      input.qty < 1 ||
-      input.qty >= 2147483647)
-  )
-    throw putawayError(
-      'INVALID',
-      'Scan both bins, SKU and lot and confirm a positive whole task quantity.',
-    );
+  if (!('assigneeId' in input)) {
+    const scans = [input.fromBinScan, input.skuScan, input.lotScan];
+    const hasLegacyEvidence =
+      scans.some((scan) => scan !== undefined) || input.qty !== undefined;
+    if (
+      !validBinOrItemCode(input.toBinScan) ||
+      (hasLegacyEvidence &&
+        (!scans.every(validBinOrItemCode) ||
+          input.qty === undefined ||
+          !Number.isInteger(input.qty) ||
+          input.qty < 1 ||
+          input.qty >= 2147483647))
+    )
+      throw putawayError(
+        'INVALID',
+        'Confirm the storage bin, or provide the complete set of scans and task quantity.',
+      );
+  }
   if ((kind === 'ASSIGN') !== 'assigneeId' in input)
     throw putawayError('INVALID', 'Invalid putaway command.');
   return {
     key: `putaway-${kind.toLowerCase()}:${task.toLowerCase()}:${actor.toLowerCase()}:${input.operationKey.toLowerCase()}`,
     hash: createHash('sha256').update(JSON.stringify(payload)).digest('hex'),
   };
+}
+
+function validBinOrItemCode(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.trim() === value &&
+    value.length > 0 &&
+    value.length <= 128
+  );
 }
