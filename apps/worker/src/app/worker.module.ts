@@ -12,6 +12,7 @@ import { UploadModule } from '@orca/uploads';
 import { FanoutWorkerModule } from '@orca/fanout';
 import { IamWorkerModule } from '@orca/iam';
 import {
+  DemandForecastWorkerModule,
   InboundPutawayWorkerModule,
   ReceiptBillingWorkerModule,
   InventoryWorkerModule,
@@ -19,11 +20,15 @@ import {
   ExpiryWorkerModule,
 } from '@orca/inventory';
 import { OrdersWorkerModule } from '@orca/orders';
-import { OperationsWorkerModule } from '@orca/platform';
+import {
+  DemandForecastProviderModule,
+  OperationsWorkerModule,
+} from '@orca/platform';
 import { RatingModule } from '@orca/rating';
 import {
   ReconciliationModule,
   ReconciliationWorkerModule,
+  ClaimsWorkerModule,
 } from '@orca/reconciliation';
 import { createBullAsyncOptions } from '@orca/shared';
 import { TrackingModule, TrackingWorkerModule } from '@orca/tracking';
@@ -52,6 +57,7 @@ import { workerEnvironmentSchema } from './environment.schema';
     InventoryWorkerModule,
     ReturnsWorkerModule,
     ExpiryWorkerModule,
+    DemandForecastWorkerModule.register(DemandForecastProviderModule),
     InboundPutawayWorkerModule,
     AllocationWorkerModule.register([
       RatingModule,
@@ -64,6 +70,7 @@ import { workerEnvironmentSchema } from './environment.schema';
     TrackingWorkerModule,
     ReconciliationModule.register({ imports: [UploadModule] }),
     ReconciliationWorkerModule.register({ imports: [UploadModule] }),
+    ClaimsWorkerModule.register(BillingWorkerModule),
     FanoutWorkerModule,
   ],
   providers: [WorkerHeartbeatService, CarrierHealthProbeService],

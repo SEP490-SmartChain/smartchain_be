@@ -6,6 +6,50 @@ const storageConfig = {
 };
 
 describe('workerEnvironmentSchema', () => {
+  const forecastConfig = {
+    DEMAND_FORECAST_ENABLED: 'true',
+    DEMAND_FORECAST_ENDPOINT: 'https://model.example.test/predict',
+    DEMAND_FORECAST_API_KEY: 'synthetic-token',
+    DEMAND_FORECAST_MODEL_ID: 'forecast-v1',
+  };
+
+  it('defaults forecast to disabled with no provider configuration', () => {
+    expect(workerEnvironmentSchema.validate({}).value).toMatchObject({
+      DEMAND_FORECAST_ENABLED: false,
+      DEMAND_FORECAST_TIMEOUT_MS: 10000,
+    });
+    expect(
+      workerEnvironmentSchema.validate(forecastConfig).error,
+    ).toBeUndefined();
+  });
+
+  it.each([
+    'http://model.example.test/predict',
+    'https://user:pass@model.example.test/predict',
+    'https://model.example.test/predict?token=synthetic',
+    'https://model.example.test/predict#fragment',
+  ])('rejects unsupported forecast URL %s when enabled', (endpoint) => {
+    expect(
+      workerEnvironmentSchema.validate({
+        ...forecastConfig,
+        DEMAND_FORECAST_ENDPOINT: endpoint,
+      }).error,
+    ).toBeDefined();
+  });
+
+  it('requires credentials when enabled and keeps invalid tokens out of errors', () => {
+    expect(
+      workerEnvironmentSchema.validate({ DEMAND_FORECAST_ENABLED: true }).error,
+    ).toBeDefined();
+    const invalidToken = 'invalid synthetic token';
+    const { error } = workerEnvironmentSchema.validate({
+      ...forecastConfig,
+      DEMAND_FORECAST_API_KEY: invalidToken,
+    });
+    expect(error?.message).toContain('DEMAND_FORECAST_API_KEY');
+    expect(error?.message).not.toContain(invalidToken);
+  });
+
   it('rejects a missing encryption key in production', () => {
     expect(
       workerEnvironmentSchema.validate({

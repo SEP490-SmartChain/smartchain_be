@@ -52,6 +52,15 @@ export {
 } from './lib/dto/receipt-stock.dto';
 export { ReceiptStockService } from './lib/services/receipt-stock.service';
 export * from './lib/expiry-worker.module';
+export {
+  DEMAND_FORECAST_JOB,
+  DEMAND_FORECAST_QUEUE,
+  DemandForecastWorkerModule,
+} from './lib/demand-forecast-worker.module';
+export type {
+  DemandForecastJobInput,
+  DemandForecastJobResult,
+} from './lib/services/demand-forecast.service';
 export * from './lib/services/expiry-scan.service';
 export * from './lib/dto/expiry-query.dto';
 export * from './lib/services/inventory-expiry.service';

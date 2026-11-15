@@ -8,12 +8,7 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
-import {
-  ApiBearerAuth,
-  ApiOperation,
-  ApiProperty,
-  ApiTags,
-} from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   CurrentUser,
   RequireOrcaAction,
@@ -28,26 +23,23 @@ import {
   RecallNotifyDto,
   WorkflowListQueryDto,
 } from '@orca/inventory';
-import { ApiOkEnvelope } from '../common/openapi/api-envelope.decorator';
-class TracePageDto {
-  @ApiProperty({ type: [Object] }) items!: object[];
-  @ApiProperty({ type: String, nullable: true }) nextCursor!: string | null;
-}
-class RecallResultDto {
-  @ApiProperty() id!: string;
-  @ApiProperty() version!: number;
-  @ApiProperty() status!: string;
-  @ApiProperty() releasedQty!: number;
-  @ApiProperty() reallocatedQty!: number;
-  @ApiProperty() recoveryCount!: number;
-}
-class RecallNoticeResultDto {
-  @ApiProperty() queued!: number;
-  @ApiProperty() examined!: number;
-  @ApiProperty({ type: String, nullable: true }) nextCursor!: string | null;
-}
+import {
+  ApiErrorEnvelope,
+  ApiOkEnvelope,
+} from '../common/openapi/api-envelope.decorator';
+import {
+  AffectedTracePageDto,
+  LotTracePageDto,
+  RecallNoticeResultDto,
+  RecallResultDto,
+} from './lot-trace-response.dto';
 @ApiTags('lot trace and recall')
 @ApiBearerAuth()
+@ApiErrorEnvelope(401, 'Authentication is required')
+@ApiErrorEnvelope(
+  403,
+  'Ops/Manager role, live warehouse assignment or recall scope denied',
+)
 @Controller('v1/warehouses/:warehouseId/trace')
 export class LotTraceController {
   constructor(
@@ -61,7 +53,8 @@ export class LotTraceController {
     summary:
       'Forward lot trace from original provenance, picks and outbound shipments',
   })
-  @ApiOkEnvelope(TracePageDto)
+  @ApiOkEnvelope(LotTracePageDto)
+  @ApiErrorEnvelope(400, 'Lot id or cursor is not a UUID')
   forward(
     @CurrentUser() a: AuthPrincipal,
     @Param('warehouseId', new ParseUUIDPipe({ version: '4' })) wh: string,
@@ -82,7 +75,8 @@ export class LotTraceController {
     summary:
       'Reverse trace of a parcel to its original lot, bin, picker and pick time',
   })
-  @ApiOkEnvelope(TracePageDto)
+  @ApiOkEnvelope(LotTracePageDto)
+  @ApiErrorEnvelope(400, 'Parcel id or cursor is not a UUID')
   backward(
     @CurrentUser() a: AuthPrincipal,
     @Param('warehouseId', new ParseUUIDPipe({ version: '4' })) wh: string,
@@ -103,7 +97,8 @@ export class LotTraceController {
     summary:
       'Audited paginated affected delivered recipients; masked contact projection',
   })
-  @ApiOkEnvelope(TracePageDto)
+  @ApiOkEnvelope(AffectedTracePageDto)
+  @ApiErrorEnvelope(400, 'Lot id or cursor is not a UUID')
   affected(
     @CurrentUser() a: AuthPrincipal,
     @Param('warehouseId', new ParseUUIDPipe({ version: '4' })) wh: string,
@@ -125,6 +120,12 @@ export class LotTraceController {
       'Block lot, release unpicked holds and replace eligible same-warehouse stock; shortage/picked goods create recovery exceptions',
   })
   @ApiOkEnvelope(RecallResultDto)
+  @ApiErrorEnvelope(400, 'Invalid recall command or lot id')
+  @ApiErrorEnvelope(404, 'Lot does not exist in the recall scope')
+  @ApiErrorEnvelope(
+    409,
+    'Already recalled, stale version, replay mismatch or stock source mismatch',
+  )
   recall(
     @CurrentUser() a: AuthPrincipal,
     @Param('warehouseId', new ParseUUIDPipe({ version: '4' })) wh: string,
@@ -146,6 +147,11 @@ export class LotTraceController {
       'Queue one signed seller-channel customer notice per affected delivered parcel, in a bounded page',
   })
   @ApiOkEnvelope(RecallNoticeResultDto)
+  @ApiErrorEnvelope(400, 'Invalid notification command or cursor')
+  @ApiErrorEnvelope(
+    409,
+    'Lot is not recall-eligible, stale version or replay mismatch',
+  )
   notify(
     @CurrentUser() a: AuthPrincipal,
     @Param('warehouseId', new ParseUUIDPipe({ version: '4' })) wh: string,

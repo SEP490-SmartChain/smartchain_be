@@ -5,3 +5,6 @@
 /.nx/workspace-data
 # Pinned third-party dataset (MIT); never reformatted so its SHA256 stays verifiable
 /scripts/data
+
+# P3 raw evidence is run-scoped and not formatted/committed
+/artifacts

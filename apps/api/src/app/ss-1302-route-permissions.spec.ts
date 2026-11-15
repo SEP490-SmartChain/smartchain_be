@@ -1,4 +1,6 @@
 import { OrderLifecycleController } from './orders/order-lifecycle.controller';
+import { ClaimsController } from './claims/claims.controller';
+import { ClaimEvidenceTasksController } from './claims/claim-evidence-tasks.controller';
 import { OrderPolicyController } from './orders/order-policy.controller';
 import { PackingController } from './orders/packing.controller';
 import { OrderCancellationController } from './orders/order-cancellation.controller';
@@ -166,6 +168,30 @@ const AUDIT: readonly ControllerAudit[] = [
       correctionSource: ['OPS_DISPATCHER'],
       correct: ['OPS_DISPATCHER'],
     },
+  },
+  {
+    controller: ClaimsController,
+    methods: {
+      list: ['SELLER_OWNER', 'OPS_DISPATCHER', 'ORCA_ACCOUNTANT', 'ORCA_ADMIN'],
+      get: ['SELLER_OWNER', 'OPS_DISPATCHER', 'ORCA_ACCOUNTANT', 'ORCA_ADMIN'],
+      options: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+      create: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+      investigate: ['OPS_DISPATCHER'],
+      decide: ['ORCA_ACCOUNTANT'],
+      presign: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+      confirm: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+      download: [
+        'SELLER_OWNER',
+        'OPS_DISPATCHER',
+        'ORCA_ACCOUNTANT',
+        'ORCA_ADMIN',
+      ],
+      cancel: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+    },
+  },
+  {
+    controller: ClaimEvidenceTasksController,
+    methods: { list: MANAGER, presign: MANAGER, confirm: MANAGER },
   },
   {
     controller: ReturnWorkflowController,
