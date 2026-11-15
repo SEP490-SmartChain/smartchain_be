@@ -643,7 +643,7 @@ const SELF_TEST_SCENARIOS = [
       'event.jsonl': JSON.stringify({
         event: 'otp.sent',
         otp: 123456,
-        token: 'sk_live_abcdef123456',
+        token: 'synthetic-p3-canary',
       }),
     },
   },
