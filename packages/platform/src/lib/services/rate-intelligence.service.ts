@@ -5,7 +5,12 @@ import { Prisma, type RateReceiverArea } from '@prisma/client';
 import { PrismaService, type OrcaPlatformRlsContext } from '@orca/db';
 import { ApplicationError } from '@orca/shared';
 
-import type { RateCsvPreviewDto } from '../dto/rate-intelligence.dto';
+import type {
+  CreateRateCollectionScenarioDto,
+  RateCsvPreviewDto,
+  UpdateRateCollectionScenarioDto,
+  UpdateRateCollectionScenarioStatusDto,
+} from '../dto/rate-intelligence.dto';
 
 const CSV_COLUMNS = [
   'serviceCode',
@@ -360,7 +365,7 @@ export class RateIntelligenceService {
     return this.db.withOrcaContext(
       { ...context, action: 'carrier_purchase.create' },
       async (tx) => {
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'rate-import:' + actorId + ':' + idempotencyKey}, 0))`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'rate-import:' + actorId + ':' + idempotencyKey}, 0))`;
         const prior = await tx.rateCollectionJob.findFirst({
           where: { createdByPlatformUserId: actorId, idempotencyKey },
           select: {
@@ -380,7 +385,7 @@ export class RateIntelligenceService {
             });
           return { ...prior, replayed: true };
         }
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'rate-snapshot:' + carrierId}, 0))`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'rate-snapshot:' + carrierId}, 0))`;
         const jobId = randomUUID();
         const now = new Date();
         await tx.rateCollectionJob.create({
@@ -460,6 +465,7 @@ export class RateIntelligenceService {
           orderBy: { startedAt: 'desc' },
           select: {
             id: true,
+            carrierAccountId: true,
             source: true,
             environment: true,
             status: true,
@@ -472,6 +478,266 @@ export class RateIntelligenceService {
             carrier: { select: { code: true, name: true } },
           },
         }),
+    );
+  }
+
+  /** Sample routes with the names an admin recognises: origin warehouse and destination province. */
+  listScenarios(context: OrcaPlatformRlsContext, carrierId?: string) {
+    return this.db.withOrcaContext(
+      { ...context, action: 'carrier_purchase.read' },
+      async (tx) => {
+        const rows = await tx.rateCollectionScenario.findMany({
+          where: carrierId ? { carrierId } : undefined,
+          orderBy: [{ carrierId: 'asc' }, { name: 'asc' }],
+          take: 500,
+          select: {
+            id: true,
+            carrierId: true,
+            serviceId: true,
+            name: true,
+            originZone: true,
+            destZone: true,
+            receiverArea: true,
+            originDivisionCode: true,
+            destinationDivisionCode: true,
+            weightG: true,
+            lengthCm: true,
+            widthCm: true,
+            heightCm: true,
+            declaredValueVnd: true,
+            codValueVnd: true,
+            isActive: true,
+            isSample: true,
+            sourceKind: true,
+            sampleOrderCount: true,
+            originWarehouseId: true,
+            isCod: true,
+            updatedAt: true,
+            carrier: { select: { code: true, name: true } },
+            service: { select: { code: true, name: true } },
+          },
+        });
+        const wards = await tx.adminDivision.findMany({
+          where: {
+            code: {
+              in: [...new Set(rows.map((row) => row.destinationDivisionCode))],
+            },
+          },
+          select: { code: true, parent: { select: { name: true } } },
+        });
+        await PrismaService.applyOrcaContext(tx, {
+          ...context,
+          action: 'warehouse.read',
+        });
+        const warehouses = await tx.warehouse.findMany({
+          where: {
+            id: {
+              in: [
+                ...new Set(
+                  rows.flatMap((row) =>
+                    row.originWarehouseId ? [row.originWarehouseId] : [],
+                  ),
+                ),
+              ],
+            },
+          },
+          select: { id: true, name: true },
+        });
+        await PrismaService.applyOrcaContext(tx, {
+          ...context,
+          action: 'carrier_purchase.read',
+        });
+        const warehouseName = new Map(
+          warehouses.map((row) => [row.id, row.name]),
+        );
+        const provinceName = new Map(
+          wards.map((row) => [row.code, row.parent?.name ?? null]),
+        );
+        return rows.map((row) => ({
+          ...row,
+          originWarehouseName: row.originWarehouseId
+            ? (warehouseName.get(row.originWarehouseId) ?? null)
+            : null,
+          destinationProvinceName:
+            provinceName.get(row.destinationDivisionCode) ?? null,
+        }));
+      },
+    );
+  }
+
+  async createScenario(
+    context: OrcaPlatformRlsContext,
+    dto: CreateRateCollectionScenarioDto,
+  ) {
+    const actorId = context.platformUserId;
+    if (!actorId) invalidCsv('A platform actor is required.');
+    const service = await this.db.withOrcaContext(
+      { ...context, action: 'carrier.read' },
+      async (tx) => {
+        const service = await tx.carrierService.findFirst({
+          where: {
+            id: dto.serviceId,
+            isActive: true,
+            deletedAt: null,
+            carrier: { isActive: true, deletedAt: null },
+          },
+          select: { id: true, carrierId: true },
+        });
+        if (!service) invalidCsv('Choose an active carrier service.');
+        const divisions = await tx.adminDivision.findMany({
+          where: {
+            code: { in: [dto.originDivisionCode, dto.destinationDivisionCode] },
+          },
+          include: {
+            parent: {
+              include: {
+                parent: true,
+                locationMappings: { where: { carrierId: service.carrierId } },
+              },
+            },
+            locationMappings: { where: { carrierId: service.carrierId } },
+          },
+        });
+        const origin = divisions.find(
+          (row) => row.code === dto.originDivisionCode,
+        );
+        const destination = divisions.find(
+          (row) => row.code === dto.destinationDivisionCode,
+        );
+        if (
+          !origin ||
+          !destination ||
+          origin.type !== 'WARD' ||
+          destination.type !== 'WARD'
+        )
+          invalidCsv('Choose configured origin and destination ward codes.');
+        const expectedCodes = new Set([
+          dto.originDivisionCode,
+          dto.destinationDivisionCode,
+          origin.parentCode ?? '',
+          destination.parentCode ?? '',
+        ]);
+        const mapped = await tx.carrierLocationMapping.findMany({
+          where: {
+            carrierId: service.carrierId,
+            divisionCode: { in: [...expectedCodes].filter(Boolean) },
+          },
+          select: { divisionCode: true },
+        });
+        if (
+          new Set(mapped.map((item) => item.divisionCode)).size <
+          expectedCodes.size
+        )
+          invalidCsv(
+            'Add carrier mappings for origin/destination district and ward first.',
+          );
+        return service;
+      },
+    );
+    return this.db.withOrcaContext(
+      { ...context, action: 'carrier_purchase.create' },
+      (tx) =>
+        tx.rateCollectionScenario.create({
+          data: {
+            carrierId: service.carrierId,
+            serviceId: service.id,
+            name: dto.name.trim(),
+            originZone: dto.originZone.trim().toUpperCase(),
+            destZone: dto.destZone.trim().toUpperCase(),
+            receiverArea: dto.receiverArea,
+            originDivisionCode: dto.originDivisionCode,
+            destinationDivisionCode: dto.destinationDivisionCode,
+            weightG: dto.weightG,
+            lengthCm: dto.lengthCm,
+            widthCm: dto.widthCm,
+            heightCm: dto.heightCm,
+            declaredValueVnd: new Prisma.Decimal(dto.declaredValueVnd ?? 0),
+            codValueVnd: new Prisma.Decimal(dto.codValueVnd ?? 0),
+            isSample: true,
+            createdByPlatformUserId: actorId,
+          },
+          select: {
+            id: true,
+            carrierId: true,
+            serviceId: true,
+            name: true,
+            isActive: true,
+            isSample: true,
+            updatedAt: true,
+          },
+        }),
+    );
+  }
+
+  async updateScenario(
+    context: OrcaPlatformRlsContext,
+    id: string,
+    dto: UpdateRateCollectionScenarioDto,
+  ) {
+    const expectedUpdatedAt = new Date(dto.expectedUpdatedAt);
+    if (!Number.isFinite(expectedUpdatedAt.getTime()))
+      invalidCsv('expectedUpdatedAt must be a valid timestamp.');
+    return this.db.withOrcaContext(
+      { ...context, action: 'carrier_purchase.update' },
+      async (tx) => {
+        const result = await tx.rateCollectionScenario.updateMany({
+          where: { id, updatedAt: expectedUpdatedAt },
+          data: { isActive: dto.isActive },
+        });
+        if (result.count !== 1)
+          throw new ApplicationError({
+            category: 'CONFLICT',
+            code: 'RATE_INTELLIGENCE.STALE_SCENARIO',
+            message: 'The scenario changed. Reload it before saving.',
+          });
+        return tx.rateCollectionScenario.findFirstOrThrow({
+          where: { id },
+          select: {
+            id: true,
+            carrierId: true,
+            serviceId: true,
+            name: true,
+            isActive: true,
+            isSample: true,
+            sourceKind: true,
+            updatedAt: true,
+          },
+        });
+      },
+    );
+  }
+
+  async updateScenarioStatus(
+    context: OrcaPlatformRlsContext,
+    id: string,
+    dto: UpdateRateCollectionScenarioStatusDto,
+  ) {
+    const expectedUpdatedAt = new Date(dto.expectedUpdatedAt);
+    if (!Number.isFinite(expectedUpdatedAt.getTime()))
+      invalidCsv('expectedUpdatedAt must be a valid timestamp.');
+    return this.db.withOrcaContext(
+      { ...context, action: 'carrier_purchase.update' },
+      async (tx) => {
+        const changed = await tx.rateCollectionScenario.updateMany({
+          where: { id, updatedAt: expectedUpdatedAt },
+          data: { isActive: dto.isActive },
+        });
+        if (changed.count !== 1)
+          throw new ApplicationError({
+            category: 'CONFLICT',
+            code: 'RATE_INTELLIGENCE.STALE_SCENARIO',
+            message: 'The route changed. Reload it before saving.',
+          });
+        return tx.rateCollectionScenario.findFirstOrThrow({
+          where: { id },
+          select: {
+            id: true,
+            isActive: true,
+            sourceKind: true,
+            updatedAt: true,
+          },
+        });
+      },
     );
   }
 

@@ -1151,6 +1151,7 @@ Internal warehouse_return_notices tracks SMTP claim/ACK/UNKNOWN separately from
 seller webhook deliveries; return_event_receipts/failures and warehouse notices
 have forced RLS with function-only access. Request DTOs receive only scoped notice
 status. See [P3 integration](docs/SPRINT6-P3-RETURNS-RECALL.md).
+
 ## Rate intelligence snapshots (SS-1268)
 
 `rate_collection_jobs` records each platform collection/import event, including carrier, source, environment, result, trigger, actor, sample marker and content digest. `rate_snapshots` stores append-only purchase-rate observations keyed by carrier/service, route, receiving area, weight range, effective date and version. The pair `(carrier_id, service_id)` is constrained to an actual carrier service. These observations are separate from operational `carrier_rate_cards`; only the existing rating tariff lifecycle makes a purchase rate active for `@orca/rating`.

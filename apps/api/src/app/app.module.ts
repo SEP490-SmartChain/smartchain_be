@@ -85,6 +85,7 @@ import { HealthController } from './health.controller';
 import { PlatformCarriersController } from './platform/platform-carriers.controller';
 import { PlatformTariffsController } from './platform/platform-tariffs.controller';
 import { PlatformRateIntelligenceController } from './platform/platform-rate-intelligence.controller';
+import { PlatformRateProposalController } from './platform/platform-rate-proposal.controller';
 import { PlatformDashboardController } from './platform/platform-dashboard.controller';
 import { PlatformTenantsController } from './platform/platform-tenants.controller';
 import { UploadsController } from './uploads/uploads.controller';
@@ -146,7 +147,7 @@ import { createLoggerParams } from './config/logger.config';
     FanoutModule,
     ReconciliationModule.register({ imports: [UploadModule] }),
     UploadModule,
-    PlatformModule,
+    PlatformModule.register({ imports: [RatingModule] }),
   ],
   controllers: [
     InventoryWorkflowController,
@@ -183,6 +184,7 @@ import { createLoggerParams } from './config/logger.config';
     PlatformCarriersController,
     PlatformTariffsController,
     PlatformRateIntelligenceController,
+    PlatformRateProposalController,
     PlatformCarrierAccountsController,
     PlatformDashboardController,
     AuthController,

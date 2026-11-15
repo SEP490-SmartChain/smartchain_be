@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { Logger } from '@nestjs/common';
 import { DeploymentEnvironment } from '@prisma/client';
 import { CARRIER_DEFAULT_ENDPOINTS } from '@orca/catalog';
 import { RealCarrierBookingClient } from './real-carrier-booking.client';
@@ -231,6 +232,125 @@ describe('Real carrier booking contract', () => {
       );
     },
   );
+  describe('GHTK Express value limit', () => {
+    const ghtkParcel = { ...parcel, serviceCode: 'road' };
+    it('rejects with DISPATCH.CARRIER_VALUE_LIMIT_EXCEEDED before calling GHTK when declared value + COD reaches 20,000,000', async () => {
+      const { http, client } = harness();
+
+      await expect(
+        client.create(account('GHTK'), {
+          ...ghtkParcel,
+          codVnd: '15000000',
+          declaredValueVnd: '5000000',
+        }),
+      ).rejects.toMatchObject({
+        code: 'DISPATCH.CARRIER_VALUE_LIMIT_EXCEEDED',
+        category: 'BUSINESS_RULE',
+        retryable: false,
+      });
+      expect(http.request).not.toHaveBeenCalled();
+    });
+    it('books with GHTK when declared value + COD stays just below 20,000,000', async () => {
+      const { http, client } = harness();
+      http.request.mockResolvedValue({
+        status: 200,
+        data: {
+          success: true,
+          order: { partner_id: parcel.reference, label: 'TEST123' },
+        },
+      });
+
+      await expect(
+        client.create(account('GHTK'), {
+          ...ghtkParcel,
+          codVnd: '14999999',
+          declaredValueVnd: '5000000',
+        }),
+      ).resolves.toMatchObject({ trackingNumber: 'TEST123' });
+    });
+    it('does not apply the GHTK limit to GHN bookings', async () => {
+      const { http, client } = harness();
+      http.request.mockResolvedValue({
+        status: 200,
+        data: { code: 200, data: { order_code: 'TEST123' } },
+      });
+
+      await expect(
+        client.create(account('GHN'), {
+          ...parcel,
+          codVnd: '15000000',
+          declaredValueVnd: '5000000',
+        }),
+      ).resolves.toMatchObject({ trackingNumber: 'TEST123' });
+    });
+  });
+  describe('carrier rejection logging', () => {
+    afterEach(() => jest.restoreAllMocks());
+    it.each([
+      [
+        'GHN',
+        '2',
+        { code: 400, message: 'Số điện thoại 0912345678 không hợp lệ' },
+      ],
+      [
+        'GHTK',
+        'road',
+        { success: false, message: 'Số điện thoại 0912345678 không hợp lệ' },
+      ],
+    ] as const)(
+      'logs a masked %s rejection reason and returns only DISPATCH.CARRIER_REJECTED',
+      async (carrier, serviceCode, data) => {
+        const { http, client } = harness();
+        const warn = jest
+          .spyOn(Logger.prototype, 'warn')
+          .mockImplementation(() => undefined);
+        http.request.mockResolvedValue({ status: 200, data });
+
+        const failure = client.create(account(carrier), {
+          ...parcel,
+          serviceCode,
+        });
+
+        await expect(failure).rejects.toMatchObject({
+          code: 'DISPATCH.CARRIER_REJECTED',
+          details: undefined,
+        });
+        await expect(failure).rejects.not.toMatchObject({
+          message: expect.stringContaining('không hợp lệ'),
+        });
+        expect(warn).toHaveBeenCalledWith(
+          expect.objectContaining({
+            event: 'carrier_request_rejected',
+            carrier,
+            bookingRef: parcel.reference,
+            carrierMessage: 'Số điện thoại *** không hợp lệ',
+          }),
+        );
+        expect(JSON.stringify(warn.mock.calls)).not.toContain('0912345678');
+      },
+    );
+    it('logs the carrier host and HTTP status for a non-2xx refusal', async () => {
+      const { http, client } = harness();
+      const warn = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+      http.request.mockResolvedValue({
+        status: 400,
+        data: { code: 400, message: 'Invalid ward' },
+      });
+
+      await expect(client.create(account('GHN'), parcel)).rejects.toMatchObject(
+        { code: 'DISPATCH.CARRIER_REJECTED' },
+      );
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          httpStatus: 400,
+          carrierCode: '400',
+          carrierMessage: 'Invalid ward',
+        }),
+      );
+    });
+  });
   it('treats a successful HTTP response without a tracking number as uncertain', async () => {
     const { http, client } = harness();
     http.request.mockResolvedValue({

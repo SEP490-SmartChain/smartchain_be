@@ -13,6 +13,10 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import { RatingCatalogueService } from '@orca/catalog';
+import {
+  PurchaseCardSuggestionQueryDto,
+  RateProposalService,
+} from '@orca/platform';
 import type { OrcaPlatformRlsContext } from '@orca/db';
 import {
   CurrentUser,
@@ -42,6 +46,7 @@ export class PlatformTariffsController {
     private readonly tariffs: TariffRepository,
     private readonly rating: RatingService,
     private readonly catalogue: RatingCatalogueService,
+    private readonly proposals: RateProposalService,
   ) {}
   private context(
     actor: AuthPrincipal,
@@ -79,6 +84,21 @@ export class PlatformTariffsController {
     return this.tariffs.listPurchase(
       this.context(actor, 'carrier_purchase.read'),
       query,
+    );
+  }
+  @Get('purchase/api-suggestion')
+  @ApiOperation({
+    summary:
+      'Suggest purchase card bands from the newest carrier API prices for a service and zone',
+  })
+  purchaseSuggestion(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query() query: PurchaseCardSuggestionQueryDto,
+  ) {
+    return this.proposals.purchaseCardSuggestion(
+      this.context(actor, 'carrier_purchase.read'),
+      query.serviceId,
+      query.zone,
     );
   }
   @Post('purchase') createPurchase(

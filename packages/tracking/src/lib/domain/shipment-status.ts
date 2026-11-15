@@ -19,9 +19,23 @@ export type StandardShipmentStatus =
 const TRANSITIONS: Readonly<
   Record<StandardShipmentStatus, readonly StandardShipmentStatus[]>
 > = {
-  LABEL_CREATED: ['PICKED_UP', 'IN_TRANSIT', 'CANCELLED'],
-  PICKED_UP: ['IN_TRANSIT', 'DELIVERED', 'DELIVERY_FAILED'],
-  IN_TRANSIT: ['DELIVERED', 'DELIVERY_FAILED'],
+  // Hãng có thể bỏ qua trạng thái trung gian (trả hàng không qua giao thất bại, mất callback "picked"):
+  // cho phép nhảy tiến để vận đơn không kẹt. Khớp migration 20261115090000.
+  LABEL_CREATED: [
+    'PICKED_UP',
+    'IN_TRANSIT',
+    'DELIVERED',
+    'DELIVERY_FAILED',
+    'CANCELLED',
+  ],
+  PICKED_UP: [
+    'IN_TRANSIT',
+    'DELIVERED',
+    'DELIVERY_FAILED',
+    'RETURNING',
+    'RETURNED',
+  ],
+  IN_TRANSIT: ['DELIVERED', 'DELIVERY_FAILED', 'RETURNING', 'RETURNED'],
   DELIVERY_FAILED: ['IN_TRANSIT', 'DELIVERED', 'RETURNING', 'RETURNED'],
   RETURNING: ['RETURNED'],
   DELIVERED: [],

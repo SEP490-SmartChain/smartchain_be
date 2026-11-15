@@ -6,6 +6,8 @@ import {
   Headers,
   Post,
   Query,
+  Param,
+  Patch,
   UploadedFile,
   UseInterceptors,
   ForbiddenException,
@@ -30,6 +32,11 @@ import {
 import {
   RateCsvPreviewDto,
   RateIntelligenceService,
+  RateCollectionQueueService,
+  CreateRateCollectionScenarioDto,
+  UpdateRateCollectionScenarioDto,
+  UpdateRateCollectionScenarioStatusDto,
+  RateCollectionRunDto,
   RateSnapshotListQueryDto,
   type RateImportServiceOption,
 } from '@orca/platform';
@@ -48,6 +55,7 @@ export class PlatformRateIntelligenceController {
   constructor(
     private readonly intelligence: RateIntelligenceService,
     private readonly catalogue: RatingCatalogueService,
+    private readonly collectionQueue: RateCollectionQueueService,
   ) {}
 
   private context(
@@ -109,6 +117,67 @@ export class PlatformRateIntelligenceController {
   jobs(@CurrentUser() actor: AuthPrincipal) {
     return this.intelligence.listJobs(
       this.context(actor, 'carrier_purchase.read'),
+    );
+  }
+
+  @Get('scenarios')
+  scenarios(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query('carrierId') carrierId?: string,
+  ) {
+    return this.intelligence.listScenarios(
+      this.context(actor, 'carrier_purchase.read'),
+      carrierId,
+    );
+  }
+
+  @Post('scenarios')
+  createScenario(
+    @CurrentUser() actor: AuthPrincipal,
+    @Body() body: CreateRateCollectionScenarioDto,
+  ) {
+    return this.intelligence.createScenario(
+      this.context(actor, 'carrier_purchase.create'),
+      body,
+    );
+  }
+
+  @Post('scenarios/:id')
+  updateScenario(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('id') id: string,
+    @Body() body: UpdateRateCollectionScenarioDto,
+  ) {
+    return this.intelligence.updateScenario(
+      this.context(actor, 'carrier_purchase.update'),
+      id,
+      body,
+    );
+  }
+
+  @Patch('scenarios/:id/status')
+  updateScenarioStatus(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('id') id: string,
+    @Body() body: UpdateRateCollectionScenarioStatusDto,
+  ) {
+    return this.intelligence.updateScenarioStatus(
+      this.context(actor, 'carrier_purchase.update'),
+      id,
+      body,
+    );
+  }
+
+  @Post('collect')
+  collect(
+    @CurrentUser() actor: AuthPrincipal,
+    @Body() body: RateCollectionRunDto,
+    @Headers('idempotency-key') key?: string,
+  ) {
+    return this.collectionQueue.enqueueManual(
+      this.context(actor, 'carrier_purchase.create'),
+      body.carrierAccountId,
+      key ?? '',
     );
   }
 

@@ -88,6 +88,33 @@ describe('decideTransition', () => {
       ).toBe(true);
   });
 
+  it.each([
+    ['LABEL_CREATED', 'DELIVERED'],
+    ['LABEL_CREATED', 'DELIVERY_FAILED'],
+    ['PICKED_UP', 'RETURNING'],
+    ['PICKED_UP', 'RETURNED'],
+    ['IN_TRANSIT', 'RETURNING'],
+    ['IN_TRANSIT', 'RETURNED'],
+  ] as const)(
+    'applies %s -> %s when the carrier skips intermediate statuses',
+    (current, next) => {
+      expect(
+        decideTransition({ current, next, eventTime: T1, lastEventAt: T0 }),
+      ).toEqual({ apply: true });
+    },
+  );
+
+  it.each([
+    ['LABEL_CREATED', 'RETURNING'],
+    ['DELIVERED', 'RETURNING'],
+    ['RETURNED', 'IN_TRANSIT'],
+    ['CANCELLED', 'PICKED_UP'],
+  ] as const)('still rejects %s -> %s', (current, next) => {
+    expect(
+      decideTransition({ current, next, eventTime: T1, lastEventAt: T0 }),
+    ).toEqual({ apply: false, reason: 'INVALID_TRANSITION' });
+  });
+
   it('marks terminal statuses', () => {
     expect(isTerminalShipmentStatus('DELIVERED')).toBe(true);
     expect(isTerminalShipmentStatus('RETURNED')).toBe(true);

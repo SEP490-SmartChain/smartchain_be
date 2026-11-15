@@ -30,6 +30,7 @@ import { TrackingModule, TrackingWorkerModule } from '@orca/tracking';
 import { CarrierHealthProbeService } from './carrier-health-probe.service';
 import { WorkerHeartbeatService } from './worker-heartbeat.service';
 import { workerEnvironmentSchema } from './environment.schema';
+import { RateIntelligenceWorkerModule } from './rate-collection-worker.module';
 
 /**
  * Worker chỉ *lắp ghép* các feature library — không chứa nghiệp vụ.
@@ -63,6 +64,7 @@ import { workerEnvironmentSchema } from './environment.schema';
     ReconciliationModule.register({ imports: [UploadModule] }),
     ReconciliationWorkerModule.register({ imports: [UploadModule] }),
     FanoutWorkerModule,
+    RateIntelligenceWorkerModule,
   ],
   providers: [WorkerHeartbeatService, CarrierHealthProbeService],
 })

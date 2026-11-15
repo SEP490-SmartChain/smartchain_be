@@ -15,6 +15,7 @@ export * from './lib/services/rating-catalogue.service';
 export * from './lib/services/catalog.service';
 export * from './lib/services/order-locations.service';
 export * from './lib/services/carrier-ping.service';
+export * from './lib/services/carrier-rate-quote.service';
 export {
   carrierAlreadyConfigured,
   carrierApiTokenRequired,

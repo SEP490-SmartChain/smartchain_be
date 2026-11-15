@@ -10,6 +10,15 @@ export * from './lib/services/platform-dashboard.service';
 export * from './lib/services/platform.service';
 export * from './lib/dto/rate-intelligence.dto';
 export * from './lib/services/rate-intelligence.service';
+export * from './lib/services/rate-collection-queue';
+export * from './lib/services/rate-sample-planner.service';
+export * from './lib/domain/rate-optimizer';
+export * from './lib/domain/rate-change';
+export * from './lib/domain/rate-proposal';
+export * from './lib/domain/rate-quote-view';
+export * from './lib/dto/rate-proposal.dto';
+export * from './lib/services/rate-change-detection.service';
+export * from './lib/services/rate-proposal.service';
 export * from './lib/ai/ai-gateway.module';
 export * from './lib/ai/ai-gateway.service';
 export type {

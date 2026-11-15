@@ -1174,7 +1174,6 @@ export class DispatchRepository {
               ? { tenantId: context.tenantId }
               : {}),
             ...(query.warehouseId ? { warehouseId: query.warehouseId } : {}),
-            ...(query.cursor ? { id: { gt: query.cursor } } : {}),
           },
           select: {
             id: true,
@@ -1194,8 +1193,10 @@ export class DispatchRepository {
             failureCode: true,
             createdAt: true,
           },
-          orderBy: { id: 'asc' },
+          // Shipment ids are random UUIDs, so newest-first needs createdAt with id as tie-break.
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take: query.limit + 1,
+          ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
         });
         return {
           items: items
