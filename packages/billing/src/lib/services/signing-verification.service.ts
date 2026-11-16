@@ -10,10 +10,11 @@ import { expectedSnapshotTexts } from '../adapters/orca-template-layout';
 import { record, string } from '../adapters/signnow-validation';
 import { commercialError } from '../domain/commercial.errors';
 import { canonicalJson, sha256 } from '../domain/commercial.rules';
-import { SignNowPort } from '../ports/signnow.port';
+import { SignNowPort, type SigningDocument } from '../ports/signnow.port';
 
 interface FrozenSnapshot {
   readonly templateHash: string;
+  readonly adminSignerEmail: string | null;
   readonly providerOwnerEmail: string;
   readonly compositionMode: string;
   readonly pdfTextSnapshot: boolean;
@@ -35,11 +36,61 @@ function snapshotOf(request: ContractSigningRequest): FrozenSnapshot {
   );
   return {
     templateHash: string(snapshot['templateHash']),
+    adminSignerEmail:
+      snapshot['adminSignerEmail'] == null
+        ? null
+        : string(snapshot['adminSignerEmail']),
     providerOwnerEmail: string(snapshot['providerOwnerEmail']),
     compositionMode: string(snapshot['compositionMode']),
     pdfTextSnapshot: snapshot['pdfTextSnapshot'] === true,
     values,
   };
+}
+
+function matchingInvites(
+  document: SigningDocument,
+  ownerEmail: string,
+  adminEmail: string | null,
+) {
+  const owner = document.invites.find(
+    (item) =>
+      item.roleId === document.roleId &&
+      item.email.toLowerCase() === ownerEmail.toLowerCase(),
+  );
+  const admin = adminEmail
+    ? document.invites.find(
+        (item) =>
+          item.roleId === document.adminRole?.id &&
+          item.email.toLowerCase() === adminEmail,
+      )
+    : undefined;
+  if (
+    !owner ||
+    (adminEmail && (!admin || admin.id === owner.id)) ||
+    document.invites.length !== (adminEmail ? 2 : 1)
+  )
+    return null;
+  return { owner, admin };
+}
+
+const UNSUCCESSFUL_INVITE_STATUSES = [
+  'canceled',
+  'cancelled',
+  'skipped',
+  'declined',
+  'expired',
+];
+
+function haveInvitesClosed(document: SigningDocument): boolean {
+  return (
+    document.invites.some(({ status }) =>
+      UNSUCCESSFUL_INVITE_STATUSES.includes(status),
+    ) &&
+    document.invites.every(
+      ({ status }) =>
+        status === 'fulfilled' || UNSUCCESSFUL_INVITE_STATUSES.includes(status),
+    )
+  );
 }
 
 @Injectable()
@@ -136,19 +187,26 @@ export class SigningVerificationService {
     tenantId: string,
     contractId: string,
     documentId: string,
-  ): Promise<'WAITING' | 'COMPLETED' | 'STOPPED'> {
+  ): Promise<'WAITING' | 'COMPLETED' | 'STOPPED' | 'CLOSED'> {
     const row = await this.transaction(tenantId, contractId, async (tx) => {
       await tx.$queryRaw`SELECT id FROM contract_signing_requests WHERE tenant_id=${tenantId}::uuid AND contract_id=${contractId}::uuid FOR UPDATE`;
       const found = await tx.contractSigningRequest.findFirst({
         where: { tenantId, contractId },
       });
-      if (!found || !(await this.currentOwner(tx, found))) return null;
+      if (!found) return null;
+      if (found.status === 'UNKNOWN' && !(await this.currentOwner(tx, found)))
+        return null;
       if (found.documentId && found.documentId !== documentId)
         throw commercialError(
           'SIGNNOW_DOCUMENT_MISMATCH',
           'The candidate does not match the durable document mapping.',
         );
-      if (found.status !== 'UNKNOWN') return found;
+      if (
+        found.status !== 'UNKNOWN' &&
+        found.status !== 'FAILED' &&
+        found.status !== 'CANCELLED'
+      )
+        return found;
       if (found.leaseUntil && found.leaseUntil > new Date()) return null;
       return tx.contractSigningRequest.update({
         where: { id: found.id },
@@ -156,9 +214,14 @@ export class SigningVerificationService {
       });
     });
     if (!row) return 'WAITING';
-    if (row.status !== 'UNKNOWN') return this.process(tenantId, contractId);
-    const snapshot = snapshotOf(row);
+    if (
+      row.status !== 'UNKNOWN' &&
+      row.status !== 'FAILED' &&
+      row.status !== 'CANCELLED'
+    )
+      return this.process(tenantId, contractId);
     try {
+      const snapshot = snapshotOf(row);
       if (row.providerEnvironment !== this.signNow.environment())
         throw commercialError(
           'SIGNNOW_ENVIRONMENT_CHANGED',
@@ -167,6 +230,7 @@ export class SigningVerificationService {
       const candidate = await this.signNow.getDocument(
         documentId,
         row.signerRole,
+        Boolean(snapshot.adminSignerEmail),
       );
       if (
         candidate.name !== `ORCA-${row.id}` ||
@@ -180,7 +244,31 @@ export class SigningVerificationService {
           'The candidate is not the provider copy created for this intent.',
         );
       let data: Prisma.ContractSigningRequestUpdateManyMutationInput;
-      if (row.stage === 'COPY') {
+      if (row.status !== 'UNKNOWN') {
+        if (row.documentId !== documentId) return 'STOPPED';
+        const isUninvitedCopy =
+          row.stage === 'PREFILL' &&
+          !row.attemptStartedAt &&
+          candidate.invites.length === 0;
+        const matched = matchingInvites(
+          candidate,
+          row.signerEmail,
+          snapshot.adminSignerEmail,
+        );
+        if (
+          !isUninvitedCopy &&
+          (!matched ||
+            (row.inviteId && row.inviteId !== matched.owner.id) ||
+            !haveInvitesClosed(candidate))
+        )
+          return 'STOPPED';
+        await this.save(tenantId, contractId, row, {
+          status: 'CANCELLED',
+          errorCode: 'COMMERCIAL.SIGNNOW_INVITES_CLOSED',
+          leaseUntil: null,
+        });
+        return 'CLOSED';
+      } else if (row.stage === 'COPY') {
         if (candidate.invites.length !== 0)
           throw commercialError(
             'SIGNNOW_DOCUMENT_MISMATCH',
@@ -195,17 +283,18 @@ export class SigningVerificationService {
           errorCode: null,
         };
       } else if (row.stage === 'INVITE') {
-        const invite = candidate.invites[0];
+        const invites = matchingInvites(
+          candidate,
+          row.signerEmail,
+          snapshot.adminSignerEmail,
+        );
         const values = expectedSnapshotTexts(
           snapshot.values,
           snapshot.compositionMode,
         );
         if (candidate.invites.length === 0) return 'STOPPED'; // No proof of a failed create; never issue another invite blindly.
         if (
-          candidate.invites.length !== 1 ||
-          !invite ||
-          invite.email.toLowerCase() !== row.signerEmail.toLowerCase() ||
-          invite.roleId !== candidate.roleId ||
+          !invites ||
           Object.keys(candidate.texts).length !== Object.keys(values).length ||
           !Object.entries(values).every(
             ([key, value]) =>
@@ -220,7 +309,7 @@ export class SigningVerificationService {
             'The authoritative invitation does not match this intent.',
           );
         data = {
-          inviteId: invite.id,
+          inviteId: invites.owner.id,
           stage: 'VERIFY',
           status: 'IN_PROGRESS',
           attemptStartedAt: null,
@@ -230,7 +319,7 @@ export class SigningVerificationService {
       } else return 'STOPPED';
       const linked = await this.transaction(tenantId, contractId, (tx) =>
         tx.contractSigningRequest.updateMany({
-          where: { id: row.id, status: 'UNKNOWN', leaseUntil: row.leaseUntil },
+          where: { id: row.id, status: row.status, leaseUntil: row.leaseUntil },
           data,
         }),
       );
@@ -239,7 +328,7 @@ export class SigningVerificationService {
     } finally {
       await this.transaction(tenantId, contractId, (tx) =>
         tx.contractSigningRequest.updateMany({
-          where: { id: row.id, status: 'UNKNOWN', leaseUntil: row.leaseUntil },
+          where: { id: row.id, status: row.status, leaseUntil: row.leaseUntil },
           data: { leaseUntil: null },
         }),
       );
@@ -352,10 +441,12 @@ export class SigningVerificationService {
           snapshot.values,
           snapshot.compositionMode,
           request.signerRole,
+          Boolean(snapshot.adminSignerEmail),
         );
         const document = await this.signNow.getDocument(
           documentId,
           request.signerRole,
+          Boolean(snapshot.adminSignerEmail),
         );
         const expected = expectedSnapshotTexts(
           snapshot.values,
@@ -400,6 +491,7 @@ export class SigningVerificationService {
         const document = await this.signNow.getDocument(
           documentId,
           request.signerRole,
+          Boolean(snapshot.adminSignerEmail),
         );
         if (document.invites.length > 0)
           throw commercialError(
@@ -410,10 +502,19 @@ export class SigningVerificationService {
           attemptStartedAt: new Date(),
         });
         unmappedCreate = true;
+        const adminRole = document.adminRole;
+        if (snapshot.adminSignerEmail && !adminRole)
+          throw commercialError(
+            'SIGNNOW_TEMPLATE_INVALID',
+            'The required ORCA signature role is missing.',
+          );
         const inviteId = await this.signNow.createInvite(
           documentId,
           document.roleId,
           request.signerEmail,
+          snapshot.adminSignerEmail && adminRole
+            ? { roleId: adminRole.id, email: snapshot.adminSignerEmail }
+            : undefined,
         );
         request = await this.save(tenantId, contractId, request, {
           inviteId,
@@ -426,16 +527,17 @@ export class SigningVerificationService {
       const document = await this.signNow.getDocument(
         documentId,
         request.signerRole,
+        Boolean(snapshot.adminSignerEmail),
       );
-      const invite = document.invites.find(
-        (item) => item.id === request.inviteId,
+      const invites = matchingInvites(
+        document,
+        request.signerEmail,
+        snapshot.adminSignerEmail,
       );
       if (
-        !invite ||
+        !invites ||
+        invites.owner.id !== request.inviteId ||
         document.name !== `ORCA-${request.id}` ||
-        document.invites.length !== 1 ||
-        invite.email.toLowerCase() !== request.signerEmail.toLowerCase() ||
-        invite.roleId !== document.roleId ||
         document.ownerEmail !== snapshot.providerOwnerEmail
       )
         throw commercialError(
@@ -461,29 +563,52 @@ export class SigningVerificationService {
           'SIGNNOW_SNAPSHOT_MISMATCH',
           'Signed commercial terms differ from the frozen agreement.',
         );
-      if (invite.status !== 'fulfilled') {
+      const statuses = [
+        invites.owner.status,
+        ...(invites.admin ? [invites.admin.status] : []),
+      ];
+      if (!statuses.every((status) => status === 'fulfilled')) {
+        const areInvitesClosed = haveInvitesClosed(document);
         await this.save(tenantId, contractId, request, {
           leaseUntil: null,
           // Provider callbacks remain immediate; fallback polling stays within the API budget.
           nextAttemptAt: new Date(Date.now() + 120000),
-          errorCode: null,
-          ...(['canceled', 'skipped'].includes(invite.status)
-            ? { status: 'CANCELLED' }
-            : {}),
+          errorCode: areInvitesClosed
+            ? 'COMMERCIAL.SIGNNOW_INVITES_CLOSED'
+            : null,
+          ...(areInvitesClosed ? { status: 'CANCELLED' } : {}),
         });
-        return ['canceled', 'skipped'].includes(invite.status)
-          ? 'STOPPED'
-          : 'WAITING';
+        return areInvitesClosed ? 'STOPPED' : 'WAITING';
       }
       const history = await this.signNow.history(documentId);
       const signatures = history.filter(
         (event) =>
           event.email?.toLowerCase() === request.signerEmail.toLowerCase() &&
           ['added_signature', 'signed'].includes(event.event) &&
-          (event.fieldId === null ||
-            document.requiredSignatureFieldIds.includes(event.fieldId)),
+          ((!snapshot.adminSignerEmail && event.fieldId === null) ||
+            (event.fieldId !== null &&
+              document.requiredSignatureFieldIds.includes(event.fieldId))),
       );
-      if (signatures.length === 0)
+      const adminFields = document.adminRole?.requiredSignatureFieldIds ?? [];
+      const hasAdminEvidence =
+        !snapshot.adminSignerEmail ||
+        (adminFields.length > 0 &&
+          adminFields.every((fieldId) =>
+            history.some(
+              (event) =>
+                event.email?.toLowerCase() === snapshot.adminSignerEmail &&
+                ['added_signature', 'signed'].includes(event.event) &&
+                event.fieldId === fieldId,
+            ),
+          ));
+      if (
+        signatures.length === 0 ||
+        !hasAdminEvidence ||
+        (snapshot.adminSignerEmail &&
+          !document.requiredSignatureFieldIds.every((fieldId) =>
+            signatures.some((event) => event.fieldId === fieldId),
+          ))
+      )
         throw commercialError(
           'SIGNNOW_HISTORY_INCOMPLETE',
           'The authoritative signer audit trail is not yet available.',

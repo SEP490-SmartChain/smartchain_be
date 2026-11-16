@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 
 import { commercialError } from '../domain/commercial.errors';
 import {
+  ORCA_ADMIN_SIGNING_ROLE,
   SignNowPort,
   type SigningDocument,
   type SigningHistoryEvent,
@@ -55,25 +56,45 @@ export class SignNowAdapter extends SignNowPort {
     return this.http.environment();
   }
 
+  override adminSignerEmail(): string | undefined {
+    return (
+      this.config
+        .get<string>('SIGNNOW_ADMIN_SIGNER_EMAIL')
+        ?.trim()
+        .toLowerCase() || undefined
+    );
+  }
+
   override async getDocument(
     documentId: string,
     roleName: string,
+    requiresAdmin = false,
   ): Promise<SigningDocument> {
     const document = record(
       await this.http.json('GET', `/document/${providerId(documentId)}`),
     );
     if (providerId(document['id']) !== documentId) invalid();
     const roles = array(document['roles']).map(record);
-    const role = roles[0];
-    // User-selected standard template has exactly one Seller Owner signer.
-    if (roles.length !== 1 || !role || role['name'] !== roleName) {
+    const role = roles.find((item) => item['name'] === roleName);
+    const adminRole = requiresAdmin
+      ? roles.find((item) => item['name'] === ORCA_ADMIN_SIGNING_ROLE)
+      : undefined;
+    if (
+      roles.length !== (requiresAdmin ? 2 : 1) ||
+      !role ||
+      (requiresAdmin && (!adminRole || adminRole === role))
+    ) {
       throw commercialError(
         'SIGNNOW_TEMPLATE_INVALID',
-        'Use the approved one-signer template and role.',
+        'Use the approved template with the required signing roles.',
         'BUSINESS_RULE',
       );
     }
     const roleId = providerId(role['unique_id']);
+    const adminRoleId = adminRole
+      ? providerId(adminRole['unique_id'])
+      : undefined;
+    if (adminRoleId === roleId) invalid();
     const pageCount = Number(document['page_count']);
     if (!Number.isInteger(pageCount) || pageCount < 1 || pageCount > 100)
       invalid();
@@ -88,8 +109,14 @@ export class SignNowAdapter extends SignNowPort {
       if (
         names.has(name) ||
         ids.has(id) ||
-        field['role_id'] !== roleId ||
-        field['role'] !== roleName ||
+        !(
+          (field['role_id'] === roleId && field['role'] === roleName) ||
+          (adminRoleId &&
+            field['role_id'] === adminRoleId &&
+            field['role'] === ORCA_ADMIN_SIGNING_ROLE &&
+            field['type'] === 'signature' &&
+            attributes['required'] === true)
+        ) ||
         !Number.isInteger(page) ||
         page >= pageCount ||
         fieldNumber(attributes, 'width') === 0 ||
@@ -112,6 +139,19 @@ export class SignNowAdapter extends SignNowPort {
       // Keep the template id fallback only when the provider has not assigned one.
       .map((field) => providerId(field['field_id'] ?? field['id']));
     if (new Set(signatureIds).size !== signatureIds.length) invalid();
+    const adminSignatureIds = adminRoleId
+      ? fields
+          .filter((field) => field['role_id'] === adminRoleId)
+          .map((field) => providerId(field['field_id'] ?? field['id']))
+      : [];
+    if (
+      requiresAdmin &&
+      (signatureIds.length === 0 ||
+        adminSignatureIds.length === 0 ||
+        new Set([...signatureIds, ...adminSignatureIds]).size !==
+          signatureIds.length + adminSignatureIds.length)
+    )
+      invalid();
     const invites = array(document['field_invites'] ?? []).map((value) => {
       const invite = record(value);
       return {
@@ -122,6 +162,8 @@ export class SignNowAdapter extends SignNowPort {
       };
     });
     const renderedElements = array(document['texts'] ?? []).map(record);
+    if (new Set(invites.map((invite) => invite.id)).size !== invites.length)
+      invalid();
     const texts = Object.fromEntries(
       fields
         .filter((field) => field['type'] === 'text')
@@ -166,6 +208,14 @@ export class SignNowAdapter extends SignNowPort {
       roleId,
       roleName,
       requiredSignatureFieldIds: signatureIds,
+      ...(adminRoleId
+        ? {
+            adminRole: {
+              id: adminRoleId,
+              requiredSignatureFieldIds: adminSignatureIds,
+            },
+          }
+        : {}),
       fieldNames: fields.map((field) => string(fieldAttributes(field)['name'])),
       invites,
     };
@@ -188,6 +238,7 @@ export class SignNowAdapter extends SignNowPort {
     values: Readonly<Record<string, string>>,
     mode: string,
     roleName: string,
+    requiresAdmin = false,
   ): Promise<void> {
     const document = record(
       await this.http.json('GET', `/document/${providerId(documentId)}`),
@@ -198,7 +249,13 @@ export class SignNowAdapter extends SignNowPort {
         roleName,
         Number(document['page_count']),
       );
-      await this.putPreparedFields(documentId, prepared, document);
+      await this.putPreparedFields(
+        documentId,
+        prepared,
+        document,
+        roleName,
+        requiresAdmin,
+      );
       return;
     }
     const fields = documentFields(document);
@@ -257,13 +314,21 @@ export class SignNowAdapter extends SignNowPort {
             }),
       };
     });
-    await this.putPreparedFields(documentId, editedFields, document);
+    await this.putPreparedFields(
+      documentId,
+      editedFields,
+      document,
+      roleName,
+      requiresAdmin,
+    );
   }
 
   private async putPreparedFields(
     documentId: string,
     fields: Record<string, unknown>[],
     document: Record<string, unknown>,
+    roleName: string,
+    requiresAdmin: boolean,
   ): Promise<void> {
     const texts = fields
       .filter((field) => field['type'] === 'text')
@@ -289,7 +354,8 @@ export class SignNowAdapter extends SignNowPort {
     if (rendered.some((matches) => matches.length > 0)) {
       const prepared = await this.getDocument(
         documentId,
-        string(fields[0]?.['role']),
+        roleName,
+        requiresAdmin,
       );
       if (
         texts.every(
@@ -323,6 +389,7 @@ export class SignNowAdapter extends SignNowPort {
     documentId: string,
     roleId: string,
     signerEmail: string,
+    admin?: { roleId: string; email: string },
   ): Promise<string> {
     const redirectOrigin = new URL(
       this.config.getOrThrow<string>('AUTH_WEB_ORIGIN'),
@@ -331,35 +398,51 @@ export class SignNowAdapter extends SignNowPort {
       '/settings/contract?signing=returned',
       redirectOrigin,
     ).href;
+    const recipients = [
+      { email: signerEmail, roleId, redirectUri },
+      ...(admin
+        ? [
+            {
+              ...admin,
+              redirectUri: new URL('/admin/tenants', redirectOrigin).href,
+            },
+          ]
+        : []),
+    ];
     const response = record(
       await this.http.json(
         'POST',
         `/v2/documents/${providerId(documentId)}/embedded-invites`,
         {
-          invites: [
-            {
-              email: signerEmail,
-              role_id: providerId(roleId),
-              order: 1,
-              auth_method: 'password',
-              delivery_type: 'link',
-              redirect_uri: redirectUri,
-              close_redirect_uri: redirectUri,
-              decline_redirect_uri: redirectUri,
-              redirect_target: 'self',
-              language: 'en',
-            },
-          ],
+          invites: recipients.map((recipient) => ({
+            email: recipient.email,
+            role_id: providerId(recipient.roleId),
+            order: 1,
+            auth_method: 'password',
+            delivery_type: 'link',
+            redirect_uri: recipient.redirectUri,
+            close_redirect_uri: recipient.redirectUri,
+            decline_redirect_uri: recipient.redirectUri,
+            redirect_target: 'self',
+            language: 'en',
+          })),
         },
       ),
     );
     const invites = array(response['data']).map(record);
-    const invite = invites[0];
+    const invite = invites.find((item) => item['role_id'] === roleId);
     if (
-      invites.length !== 1 ||
       !invite ||
-      invite['email'] !== signerEmail ||
-      invite['role_id'] !== roleId
+      invites.length !== recipients.length ||
+      !recipients.every((recipient) =>
+        invites.some(
+          (item) =>
+            item['role_id'] === recipient.roleId &&
+            item['email'] === recipient.email,
+        ),
+      ) ||
+      new Set(invites.map((item) => providerId(item['id']))).size !==
+        invites.length
     )
       invalid();
     return providerId(invite['id']);

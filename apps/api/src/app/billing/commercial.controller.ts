@@ -316,7 +316,8 @@ export class CommercialController {
   @RequireOrcaAction('contract.read')
   @ApiOkEnvelope(SigningSessionDto)
   @ApiOperation({
-    summary: 'Current Seller Owner obtains a 15-minute embedded signing link',
+    summary:
+      'Assigned ORCA Admin or current Seller Owner obtains their own 15-minute signing link',
   })
   @Header('Cache-Control', 'no-store')
   session(

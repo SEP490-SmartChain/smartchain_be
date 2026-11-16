@@ -5,7 +5,11 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
-import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
+import {
+  orcaDatabaseContext,
+  PlatformStaffService,
+  type AuthPrincipal,
+} from '@orca/iam';
 import { PrivateArtifactStorage } from '@orca/uploads';
 
 import { commercialError } from '../domain/commercial.errors';
@@ -23,7 +27,6 @@ import type {
 } from '../dto/commercial.dto';
 import { mockPaymentsEnabled } from './mock-onboarding-payment.service';
 import { SignNowPort } from '../ports/signnow.port';
-import { ORCA_REFERENCE_16_SHA256 } from '../adapters/orca-template-layout';
 
 export const COMMERCIAL_TEMPLATE_FIELDS = [
   'seller_name',
@@ -59,6 +62,7 @@ export class PlanCatalogService {
     private readonly signNow: SignNowPort,
     private readonly artifacts: PrivateArtifactStorage,
     private readonly config: ConfigService,
+    private readonly platformStaff: PlatformStaffService,
   ) {}
 
   async preview(
@@ -110,7 +114,11 @@ export class PlanCatalogService {
           include: {
             orcaPlan: true,
             agreements: {
-              where: { retiredAt: null },
+              where: {
+                retiredAt: null,
+                requiresAdminSignature: true,
+                adminSignerEmail: this.signNow.adminSignerEmail() ?? null,
+              },
               orderBy: { publishedAt: 'desc' },
               take: 1,
             },
@@ -146,7 +154,8 @@ export class PlanCatalogService {
     );
     return {
       plans,
-      signingConfigured: this.signNow.isConfigured(),
+      signingConfigured:
+        this.signNow.isConfigured() && Boolean(this.signNow.adminSignerEmail()),
       mockPaymentsEnabled: mockPaymentsEnabled(this.config),
     };
   }
@@ -157,7 +166,7 @@ export class PlanCatalogService {
   ): Promise<{ id: string }> {
     if (
       (input.code === 'BASIC' &&
-        (input.monthlyFeeVnd !== '7000000' ||
+        (input.monthlyFeeVnd !== '4000000' ||
           input.salesOrderAllowance !== 500 ||
           input.warehouseAllowance !== 1)) ||
       (input.code === 'STANDARD' &&
@@ -194,8 +203,9 @@ export class PlanCatalogService {
         });
         if (
           latest &&
-          latest.versionNo === input.expectedVersionNo + 1 &&
-          latest.publishedByPlatformUserId === actor.userId &&
+          (latest.versionNo === input.expectedVersionNo ||
+            (latest.versionNo === input.expectedVersionNo + 1 &&
+              latest.publishedByPlatformUserId === actor.userId)) &&
           latest.monthlyFeeVnd.equals(input.monthlyFeeVnd) &&
           latest.salesOrderAllowance === input.salesOrderAllowance &&
           latest.warehouseAllowance === input.warehouseAllowance &&
@@ -236,6 +246,12 @@ export class PlanCatalogService {
       code: string;
       versionNo: number;
       monthlyFeeVnd: string;
+      warehouseAllowance: number;
+      salesOrderAllowance: number;
+      storageAllowanceM3: string;
+      includedServices: string[];
+      effectiveFrom: string;
+      effectiveTo: string | null;
     }[];
     serviceTariffs: {
       id: string;
@@ -291,6 +307,16 @@ export class PlanCatalogService {
             code: plan.orcaPlan.code,
             versionNo: plan.versionNo,
             monthlyFeeVnd: plan.monthlyFeeVnd.toFixed(0),
+            warehouseAllowance: plan.warehouseAllowance,
+            salesOrderAllowance: plan.salesOrderAllowance,
+            storageAllowanceM3: plan.storageAllowanceM3.toString(),
+            includedServices: Array.isArray(plan.includedServices)
+              ? plan.includedServices.filter(
+                  (item): item is string => typeof item === 'string',
+                )
+              : [],
+            effectiveFrom: plan.effectiveFrom.toISOString(),
+            effectiveTo: plan.effectiveTo?.toISOString() ?? null,
           })),
           serviceTariffs,
           freightTariffs,
@@ -337,39 +363,45 @@ export class PlanCatalogService {
         );
       return { plan, service, freight };
     });
+    const mode = input.compositionMode ?? 'EXISTING_FIELDS';
+    if (mode === 'ORCA_REFERENCE_16_V1')
+      throw commercialError(
+        'SIGNNOW_TEMPLATE_INVALID',
+        'Publish a two-role template with existing signature fields.',
+        'BUSINESS_RULE',
+      );
+    const adminSignerEmail = this.signNow.adminSignerEmail();
+    if (
+      !adminSignerEmail ||
+      !(await this.platformStaff.hasActiveAdminEmail(actor, adminSignerEmail))
+    )
+      throw commercialError(
+        'SIGNNOW_ADMIN_SIGNER_UNAVAILABLE',
+        'Configure an active ORCA Admin before publishing these terms.',
+        'BUSINESS_RULE',
+      );
     const template = await this.signNow.getDocument(
       templateId,
       input.signerRole,
+      true,
     );
-    const mode = input.compositionMode ?? 'EXISTING_FIELDS';
     if (
       template.requiredSignatureFieldIds.length === 0 ||
-      (mode === 'ORCA_REFERENCE_16_V1'
-        ? template.pageCount !== 16
-        : ![
-            ...COMMERCIAL_TEMPLATE_FIELDS,
-            ...(mode === 'BUSINESS_PROFILE_V1'
-              ? BUSINESS_PROFILE_TEMPLATE_FIELDS
-              : []),
-          ].every((name) => template.fieldNames.includes(name)))
+      !template.adminRole?.requiredSignatureFieldIds.length ||
+      ![
+        ...COMMERCIAL_TEMPLATE_FIELDS,
+        ...(mode === 'BUSINESS_PROFILE_V1'
+          ? BUSINESS_PROFILE_TEMPLATE_FIELDS
+          : []),
+      ].every((name) => template.fieldNames.includes(name))
     ) {
       throw commercialError(
         'SIGNNOW_TEMPLATE_FIELDS_MISSING',
-        'Add the required Seller Owner signature and commercial snapshot fields before publishing.',
+        'Add both required signatures and commercial snapshot fields before publishing.',
         'BUSINESS_RULE',
       );
     }
     const pdf = await this.signNow.download(templateId, false, true);
-    if (
-      mode === 'ORCA_REFERENCE_16_V1' &&
-      sha256(pdf) !== ORCA_REFERENCE_16_SHA256
-    ) {
-      throw commercialError(
-        'SIGNNOW_TEMPLATE_LAYOUT_MISMATCH',
-        'Review a new layout version before using a different reference PDF.',
-        'BUSINESS_RULE',
-      );
-    }
     const id = randomUUID();
     const key = `commercial/agreements/${id}/original.pdf`;
     await this.artifacts.putImmutable(key, pdf, 'application/pdf');
@@ -383,6 +415,8 @@ export class PlanCatalogService {
           freightTariffVersionId: terms.freight.id,
           templateId,
           signerRole: input.signerRole,
+          requiresAdminSignature: true,
+          adminSignerEmail,
           providerOwnerEmail: template.ownerEmail,
           compositionMode: mode,
           templateHash: sha256(pdf),

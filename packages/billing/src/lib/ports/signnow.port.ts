@@ -1,3 +1,5 @@
+export const ORCA_ADMIN_SIGNING_ROLE = 'ORCA Admin';
+
 export interface SigningDocument {
   readonly id: string;
   readonly name: string;
@@ -11,6 +13,10 @@ export interface SigningDocument {
   readonly roleName: string;
   /** Provider audit field_ids for the required signature fields, not template IDs. */
   readonly requiredSignatureFieldIds: readonly string[];
+  readonly adminRole?: {
+    id: string;
+    requiredSignatureFieldIds: readonly string[];
+  };
   readonly fieldNames: readonly string[];
   readonly invites: readonly {
     id: string;
@@ -30,11 +36,13 @@ export interface SigningHistoryEvent {
 }
 
 export abstract class SignNowPort {
+  abstract adminSignerEmail(): string | undefined;
   abstract environment(): string;
   abstract isConfigured(): boolean;
   abstract getDocument(
     documentId: string,
     roleName: string,
+    requiresAdmin?: boolean,
   ): Promise<SigningDocument>;
   abstract copyTemplate(templateId: string, name: string): Promise<string>;
   abstract prefill(
@@ -42,11 +50,13 @@ export abstract class SignNowPort {
     values: Readonly<Record<string, string>>,
     mode: string,
     roleName: string,
+    requiresAdmin?: boolean,
   ): Promise<void>;
   abstract createInvite(
     documentId: string,
     roleId: string,
     signerEmail: string,
+    admin?: { roleId: string; email: string },
   ): Promise<string>;
   abstract signingLink(documentId: string, inviteId: string): Promise<string>;
   abstract download(

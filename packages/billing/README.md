@@ -49,13 +49,16 @@ Staff and warehouse roles do not receive financial fields. Identity determines t
 Prefix `/api/v1/commercial`, standard JSON envelopes; explicit DTOs in Swagger.
 
 - `GET plans`, `GET published-terms`, `POST plan-versions`, `POST agreements`.
+- The admin-only published terms response includes each plan version's quotas, included services and effective dates for the version details view.
 - `GET agreements/:id/preview`, `GET contracts`, `GET tenants/:tenantId/contracts`.
 - `POST signing-requests`: stable operation UUID, agreement ID/version.
 - `GET signing-requests/:id`, `POST signing-requests/:id/session`.
 - `GET signing-requests/:id/original-pdf`, `signed-pdf`, `history`.
-- `POST tenants/:tenantId/signing-requests/:requestId/reconcile`: UNKNOWN only.
+- `POST tenants/:tenantId/signing-requests/:requestId/reconcile`: Admin verifies an uncertain or stopped signing request, or requeues the initial invoice for a verified request.
 - `POST custom-inquiries`, `GET custom-inquiries` (Owner own seller), `GET tenants/:tenantId/custom-inquiries` (Admin).
+- `GET custom-inquiries/pending-sellers?cursor=…` (ORCA Admin). Returns seller ID, name and stage for pending requests and custom drafts. The Admin directory opens the seller's Contract tab from this list.
 - `POST tenants/:tenantId/custom-contracts`, `POST tenants/:tenantId/contracts/:id/signed-evidence`, `confirm`.
+- `GET tenants/:tenantId/contracts/:id/signed-pdf` issues a temporary URL for saved contract evidence. Only an ORCA Admin can preview saved evidence while a custom contract is in draft.
 - `GET invoices`, `GET financial-sellers`, `GET tenants/:tenantId/invoices`.
 - `POST tenants/:tenantId/invoices/:id/bank-evidence`, `bank-receipts`.
 - `GET quotas`, `GET tenants/:tenantId/quotas`, `POST plan-changes`, `POST tenants/:tenantId/plan-changes/:id/schedule`.
@@ -69,7 +72,14 @@ serializes fresh references; another reference returns `COMMERCIAL.CUSTOM_INQUIR
 (409), while an identical original reference replays without another event. The latest
 20 persisted inquiries expose only operation reference, message and submission time.
 Existing duplicate history is retained. A current contract uses the plan-change flow.
+Apply migration `20261115020000_custom_inquiry_inbox` to authorize the Admin inbox
+read of inquiry keys under `contract.read`. Inquiry messages remain accessible
+through the seller-specific route.
 The effective quota plan is resolved independently of the latest 20 history entries.
+For a new custom contract, publish or select an Enterprise plan version with
+the agreed monthly fee and quotas. The initial invoice uses that version's fee
+plus the deposit recorded in the contract.
+Publishing identical terms again returns the latest matching version without creating a new one.
 
 PostgreSQL concurrency/isolation regression: with `ORCA_DISPOSABLE_DB=1` and
 `BILLING_TEST_OWNER_URL` / `BILLING_TEST_APP_URL` pointing to a dedicated `*_test`
@@ -83,7 +93,8 @@ API and worker need the same provider and private storage. No signNow secret in 
 
 - `SIGNNOW_API_BASE_URL`: approved eval/production origin.
 - `SIGNNOW_ACCESS_TOKEN`: server credential; empty disables signing.
-- `SIGNNOW_TEMPLATE_ID`: one-signer normal document template member.
+- `SIGNNOW_TEMPLATE_ID`: reviewed two-role SignNow template ID.
+- `SIGNNOW_ADMIN_SIGNER_EMAIL`: email of the authorized ORCA representative with a current PLATFORM `ORCA_ADMIN` account.
 - `SIGNNOW_TIMEOUT_MS`: bounded timeout, default 15 seconds.
 - `SIGNNOW_WEBHOOK_SECRET`: separate callback shared secret.
 - `AUTH_WEB_ORIGIN`: ORCA signing return origin.
@@ -93,9 +104,41 @@ API and worker need the same provider and private storage. No signNow secret in 
 
 Use `.env.example`, never commit real credentials. The additive SS-990 migration was tested only on disposable PostgreSQL. Apply to project environments through reviewed deployment/cutover; do not fabricate accepted legacy contracts.
 
+## Standard contracts with two SignNow signers
+
+For new Basic and Standard contracts (UC-08, BR-59), ORCA Admin and Seller
+Owner sign the same document in the same signing step. The worker checks both
+fulfilled invitations and the signature audit for each role before recording
+acceptance and queuing the initial invoice.
+
+Apply migration `20261115000000_commercial_bilateral_signing` before rollout.
+Prepare a SignNow template with required signatures for the configured Seller
+Owner role and the exact `ORCA Admin` role. Keep the frozen text fields under
+the Seller Owner role. Set both environment variables and publish new Basic
+and Standard agreement versions using `BUSINESS_PROFILE_V1` or `EXISTING_FIELDS`.
+Requests already created follow the signing mode captured in their snapshots.
+
+Migration `20261115010000_commercial_signer_preflight` binds newly published
+terms to the configured email after IAM verifies an active, unambiguous
+ORCA Admin. Republish agreements after migration or a signer email change.
+Opening a signing link still requires the live authenticated signer and the
+provider invitation for that role.
+
+An Owner can replace an unsuccessful draft after ORCA confirms that no
+provider document was created or that the old invitations have closed. For a
+known provider document with a stopped request, Admin can submit the document
+ID for reconciliation. Close outstanding invitations in SignNow first. The
+worker preserves the old request and its evidence. Ambiguous creates remain
+subject to provider reconciliation.
+
+The assigned Admin opens the seller's Contract tab at `/admin/tenants`. The
+Seller Owner uses `/settings/contract`. The existing session endpoint issues an
+individual private link. Changing the configured admin email applies to future
+requests. The configured representative must have authority to sign for ORCA.
+
 ## Uncertainty and money
 
-Persist COPY/INVITE attempts before network calls. Lost responses become UNKNOWN, not blind duplicate creates. Admin candidate reconciliation requires worker proof of origin/name/owner, frozen terms and exact signer/role. Only fulfilled provider invitation, matching signer history, private PDF/audit and fresh Owner authority accept a standard contract. Original PDF bytes identify templates; prepared/audited downloads have separate evidence hashes.
+Persist COPY/INVITE attempts before network calls. Lost responses become UNKNOWN, not blind duplicate creates. Admin candidate reconciliation requires worker proof of origin/name/owner, frozen terms and the assigned signer roles. Acceptance requires fulfilled invitations for the request, matching signature history, private PDF/audit and fresh Owner authority. Original PDF bytes identify templates; prepared/audited downloads have separate evidence hashes.
 
 Verified bank references have cross-provider replay protection. Receipt/allocations/ledger/activation are atomic. Fee and deposit allocate independently; excess is recorded for future settlement. Payment never clears Admin suspension. Callback/ReturnUrl/unverified input cannot post money. No unrestricted wallet or automatic refund.
 
@@ -116,7 +159,7 @@ API tests may need 1024 MB. Set `CHECK_LOCAL_PARALLEL=1` for serial `npm.cmd run
 
 Only BASIC and STANDARD may publish standard signNow agreements. ENTERPRISE follows the negotiated custom-contract workflow with separately signed PDF evidence and Admin confirmation.
 
-The user confirmed Basic at 7,000,000 VND/month for the demo on 2026-10-13. New Basic versions use that fee with 1 warehouse / 500 orders; existing versions and contracts retain their original amounts. Standard remains 12,000,000 VND / 3 warehouses / 1,500 orders. Monthly fees, deposits and service debt limits are different quantities.
+Basic is standardized at 4,000,000 VND/month (1 warehouse / 500 parent orders / 10 m³) and Standard at 12,000,000 VND/month (3 warehouses / 1,500 parent orders / 30 m³), with default deposit 3,000,000 VND and credit limit 5,000,000 VND per Report 1, ORCA_SRS_v1.2, and BR-52. Existing historical versions and contracts keep their recorded amounts. Monthly fees, deposits and service debt limits are different quantities.
 
 `BUSINESS_PROFILE_V1` adds ten named fields to the eleven commercial fields: declared address, registration number, representative name/title, authority basis, phone, authenticated Owner email, preparation date and both tariff version references. The nested business profile is required only for this explicit template version. Validate it, freeze its allowlisted values in the hashed snapshot and reject changed-profile retries with the same operation UUID. It never supplies tenant, authenticated email, price, role or bank authority. Existing template modes and intents retain their original mapping.
 

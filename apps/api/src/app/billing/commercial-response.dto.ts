@@ -33,6 +33,14 @@ export class InquiryViewDto extends InquiryStateDto {
 export class InquiryListDto {
   @ApiProperty({ type: [InquiryViewDto] }) inquiries!: InquiryViewDto[];
 }
+export class InquirySellerDto extends CommercialIdDto {
+  @ApiProperty() name!: string;
+  @ApiProperty({ enum: ['REQUESTED', 'DRAFT'] }) stage!: 'REQUESTED' | 'DRAFT';
+}
+export class InquiryInboxDto {
+  @ApiProperty({ type: [InquirySellerDto] }) sellers!: InquirySellerDto[];
+  @ApiProperty({ nullable: true, format: 'uuid' }) nextCursor!: string | null;
+}
 export class ReconciliationQueuedDto {
   @ApiProperty() queued!: boolean;
 }
@@ -95,6 +103,8 @@ export class SigningStateDto extends CommercialIdDto {
     | string
     | null;
   @ApiProperty() hasEvidence!: boolean;
+  @ApiProperty({ required: false }) canSignAsOrcaAdmin?: boolean;
+  @ApiProperty({ required: false }) canRestartSigning?: boolean;
 }
 export class ContractsResponseDto extends ServiceStateDto {
   @ApiProperty({ nullable: true }) currentContractId!: string | null;
@@ -135,6 +145,14 @@ export class PlanChoiceDto extends SellerResourceDto {
   @ApiProperty() code!: string;
   @ApiProperty() versionNo!: number;
   @ApiProperty() monthlyFeeVnd!: string;
+  @ApiProperty() warehouseAllowance!: number;
+  @ApiProperty() salesOrderAllowance!: number;
+  @ApiProperty() storageAllowanceM3!: string;
+  @ApiProperty({ type: [String] }) includedServices!: string[];
+  @ApiProperty({ format: 'date-time' }) effectiveFrom!: string;
+  @ApiProperty({ format: 'date-time', nullable: true }) effectiveTo!:
+    | string
+    | null;
 }
 export class PublishedTermsDto {
   @ApiProperty({ type: [PlanChoiceDto] }) plans!: PlanChoiceDto[];

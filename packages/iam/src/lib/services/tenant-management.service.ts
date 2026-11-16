@@ -50,6 +50,7 @@ export class TenantManagementService {
       limit = 20,
       search,
       status,
+      serviceStatus,
       registeredFrom,
       registeredTo,
       sortBy = 'createdAt',
@@ -69,6 +70,7 @@ export class TenantManagementService {
       limit,
       search,
       status,
+      serviceStatus,
       registeredFrom,
       registeredTo,
       sortBy,
@@ -167,6 +169,7 @@ export class TenantManagementService {
       name: data.name,
       slug: data.slug,
       status: data.status,
+      ...(data.serviceStatus ? { serviceStatus: data.serviceStatus } : {}),
       adminEmail: data.adminEmail,
       subscription: {
         planCode: data.subscription.planCode,

@@ -383,6 +383,33 @@ describe('signNow protocol and evidence allowlist', () => {
       },
     );
   });
+  it('creates one embedded invite per signer in the same step', async () => {
+    const admin = { roleId: '1'.repeat(40), email: 'admin@example.test' };
+    http.json.mockResolvedValue({
+      data: [
+        { id: '2'.repeat(40), email: admin.email, role_id: admin.roleId },
+        { id: inviteId, email: signer, role_id: roleId },
+      ],
+    });
+
+    await expect(
+      adapter.createInvite(documentId, roleId, signer, admin),
+    ).resolves.toBe(inviteId);
+    expect(http.json).toHaveBeenCalledWith(
+      'POST',
+      `/v2/documents/${documentId}/embedded-invites`,
+      {
+        invites: [
+          expect.objectContaining({ email: signer, role_id: roleId, order: 1 }),
+          expect.objectContaining({
+            email: admin.email,
+            role_id: admin.roleId,
+            order: 1,
+          }),
+        ],
+      },
+    );
+  });
   it.each([
     'http://app.signnow.com/a',
     'https://app.signnow.com.attacker.test/a',

@@ -35,6 +35,7 @@ export function contractView(
     creditLimitVnd: row.creditLimitVnd.toFixed(0),
     effectiveFrom: row.effectiveFrom.toISOString().slice(0, 10),
     version: row.version,
+    hasSignedEvidence: Boolean(row.signedEvidenceKey),
     acceptedAt: row.acceptedAt?.toISOString() ?? null,
     confirmedAt: row.confirmedAt?.toISOString() ?? null,
   };
@@ -53,6 +54,25 @@ function ownSeller(actor: AuthPrincipal): string {
     );
   }
   return actor.tenantId;
+}
+
+function canReplaceSigningRequest(row: {
+  status: string;
+  documentId: string | null;
+  inviteId: string | null;
+  attemptStartedAt: Date | null;
+  leaseUntil: Date | null;
+  errorCode: string | null;
+}): boolean {
+  return (
+    !row.leaseUntil &&
+    ((row.status === 'FAILED' &&
+      !row.documentId &&
+      !row.inviteId &&
+      !row.attemptStartedAt) ||
+      (row.status === 'CANCELLED' &&
+        row.errorCode === 'COMMERCIAL.SIGNNOW_INVITES_CLOSED'))
+  );
 }
 
 @Injectable()
@@ -136,9 +156,29 @@ export class SellerContractService {
           'Verify your email and resolve account restrictions before signing.',
           'BUSINESS_RULE',
         );
+      let canReplaceCurrent = false;
       if (
-        tenant.currentContractId ||
-        tenant.serviceStatus !== 'PENDING_ACTIVATION'
+        tenant.currentContractId &&
+        tenant.serviceStatus === 'PENDING_ACTIVATION'
+      ) {
+        await PrismaService.applyOrcaContext(
+          tx,
+          orcaDatabaseContext(actor, 'contract.read', { tenantId }),
+        );
+        const previousSigning = await tx.contractSigningRequest.findFirst({
+          where: {
+            tenantId,
+            contractId: tenant.currentContractId,
+            contract: { status: 'DRAFT', contractKind: 'STANDARD' },
+          },
+        });
+        canReplaceCurrent = Boolean(
+          previousSigning && canReplaceSigningRequest(previousSigning),
+        );
+      }
+      if (
+        tenant.serviceStatus !== 'PENDING_ACTIVATION' ||
+        (tenant.currentContractId && !canReplaceCurrent)
       )
         throw commercialError(
           'CURRENT_CONTRACT_EXISTS',
@@ -199,6 +239,18 @@ export class SellerContractService {
           'The Seller Owner must use a different identity from the signNow document sender.',
           'BUSINESS_RULE',
         );
+      const adminSignerEmail = this.signNow.adminSignerEmail();
+      if (
+        !adminSignerEmail ||
+        adminSignerEmail === owner.email.toLowerCase() ||
+        !agreement.requiresAdminSignature ||
+        agreement.adminSignerEmail !== adminSignerEmail
+      )
+        throw commercialError(
+          'SIGNNOW_ADMIN_SIGNER_UNAVAILABLE',
+          'Configure a separate ORCA representative and publish a two-role signing template.',
+          'BUSINESS_RULE',
+        );
       const contractId = randomUUID();
       if (
         agreement.compositionMode === 'BUSINESS_PROFILE_V1' &&
@@ -255,6 +307,7 @@ export class SellerContractService {
         freightTariffVersionId: agreement.freightTariffVersionId,
         templateHash: agreement.templateHash,
         providerOwnerEmail: agreement.providerOwnerEmail,
+        adminSignerEmail,
         compositionMode: agreement.compositionMode,
         pdfTextSnapshot: true,
         ...(businessProfile ? { businessProfile: { ...businessProfile } } : {}),
@@ -358,6 +411,8 @@ export class SellerContractService {
     actor: AuthPrincipal,
     id: string,
   ): Promise<{ signingUrl: string; expiresInSeconds: number }> {
+    if (actor.actorScope === 'PLATFORM' && actor.roles.includes('ORCA_ADMIN'))
+      return this.adminSigningSession(actor, id);
     const tenantId = ownSeller(actor);
     const context = orcaDatabaseContext(actor, 'contract.read', { tenantId });
     const row = await this.prisma.withOrcaActor(context, (tx) =>
@@ -381,6 +436,45 @@ export class SellerContractService {
         'SIGNING_SESSION_UNAVAILABLE',
         'This signing session is not ready or belongs to a different current signer.',
       );
+    const snapshot = row.snapshot;
+    if (
+      snapshot &&
+      typeof snapshot === 'object' &&
+      !Array.isArray(snapshot) &&
+      typeof snapshot['adminSignerEmail'] === 'string'
+    ) {
+      if (sha256(canonicalJson(snapshot)) !== row.snapshotHash)
+        throw commercialError(
+          'SIGNING_SNAPSHOT_CHANGED',
+          'The signing snapshot is inconsistent.',
+        );
+      const document = await this.signNow.getDocument(
+        row.documentId,
+        row.signerRole,
+        true,
+      );
+      if (
+        document.name !== `ORCA-${row.id}` ||
+        document.invites.length !== 2 ||
+        !document.invites.some(
+          (invite) =>
+            invite.id === row.inviteId &&
+            invite.roleId === document.roleId &&
+            invite.email.toLowerCase() === row.signerEmail.toLowerCase() &&
+            invite.status === 'pending',
+        ) ||
+        !document.invites.some(
+          (invite) =>
+            invite.roleId === document.adminRole?.id &&
+            invite.email.toLowerCase() === snapshot['adminSignerEmail'] &&
+            ['pending', 'fulfilled'].includes(invite.status),
+        )
+      )
+        throw commercialError(
+          'SIGNING_SESSION_UNAVAILABLE',
+          'This signing session is not ready or belongs to a different current signer.',
+        );
+    }
     const signingUrl = await this.signNow.signingLink(
       row.documentId,
       row.inviteId,
@@ -401,6 +495,78 @@ export class SellerContractService {
         'SIGNING_SESSION_UNAVAILABLE',
         'The signing scope changed. Refresh this agreement.',
       );
+    return { signingUrl, expiresInSeconds: 900 };
+  }
+
+  private async adminSigningSession(
+    actor: AuthPrincipal,
+    id: string,
+  ): Promise<{ signingUrl: string; expiresInSeconds: number }> {
+    const context = orcaDatabaseContext(actor, 'contract.read');
+    const read = () =>
+      this.prisma.withOrcaActor(context, (tx) =>
+        tx.contractSigningRequest.findFirst({
+          where: { id, status: 'IN_PROGRESS' },
+        }),
+      );
+    const unavailable = (category: 'AUTHORIZATION' | 'CONFLICT' = 'CONFLICT') =>
+      commercialError(
+        'SIGNING_SESSION_UNAVAILABLE',
+        'This signing session is not ready or belongs to a different current signer.',
+        category,
+      );
+    const row = await read();
+    const snapshot = row?.snapshot;
+    if (
+      !row ||
+      !snapshot ||
+      typeof snapshot !== 'object' ||
+      Array.isArray(snapshot) ||
+      sha256(canonicalJson(snapshot)) !== row.snapshotHash ||
+      snapshot['adminSignerEmail'] !== actor.email.toLowerCase()
+    )
+      throw unavailable('AUTHORIZATION');
+    if (
+      !row.documentId ||
+      !row.inviteId ||
+      row.providerEnvironment !== this.signNow.environment()
+    )
+      throw unavailable();
+    const document = await this.signNow.getDocument(
+      row.documentId,
+      row.signerRole,
+      true,
+    );
+    const invite = document.invites.find(
+      (item) =>
+        item.roleId === document.adminRole?.id &&
+        item.email.toLowerCase() === actor.email.toLowerCase(),
+    );
+    if (
+      !invite ||
+      invite.status !== 'pending' ||
+      document.name !== `ORCA-${row.id}` ||
+      document.invites.length !== 2 ||
+      !document.invites.some(
+        (item) =>
+          item.id === row.inviteId &&
+          item.roleId === document.roleId &&
+          item.email.toLowerCase() === row.signerEmail.toLowerCase() &&
+          ['pending', 'fulfilled'].includes(item.status),
+      )
+    )
+      throw unavailable();
+    const signingUrl = await this.signNow.signingLink(
+      row.documentId,
+      invite.id,
+    );
+    const current = await read();
+    if (
+      current?.documentId !== row.documentId ||
+      current.inviteId !== row.inviteId ||
+      current.snapshotHash !== row.snapshotHash
+    )
+      throw unavailable();
     return { signingUrl, expiresInSeconds: 900 };
   }
 
@@ -456,14 +622,24 @@ export class SellerContractService {
       orcaDatabaseContext(actor, 'contract.read', { tenantId }),
       (tx) =>
         tx.sellerContract.findFirst({
-          where: { id, tenantId, status: { not: 'DRAFT' } },
+          where: {
+            id,
+            tenantId,
+            OR: [
+              { status: { not: 'DRAFT' } },
+              ...(actor.actorScope === 'PLATFORM' &&
+              actor.roles.includes('ORCA_ADMIN')
+                ? [{ status: 'DRAFT', contractKind: 'CUSTOM' } as const]
+                : []),
+            ],
+          },
           select: { signedEvidenceKey: true },
         }),
     );
     if (!row?.signedEvidenceKey)
       throw commercialError(
         'SIGNING_EVIDENCE_NOT_FOUND',
-        'The confirmed signed PDF is unavailable.',
+        'The signed PDF is unavailable.',
         'NOT_FOUND',
       );
     return this.artifacts.download(row.signedEvidenceKey);
@@ -534,7 +710,30 @@ export class SellerContractService {
                 : undefined,
             );
           }),
-          signingRequests: signingRequests.map((row) => this.signingView(row)),
+          signingRequests: signingRequests.map((row) => ({
+            ...this.signingView(row),
+            ...(actor.actorScope === 'TENANT' &&
+            tenant.serviceStatus === 'PENDING_ACTIVATION' &&
+            row.contractId === tenant.currentContractId &&
+            contracts.some(
+              (contract) =>
+                contract.id === row.contractId &&
+                contract.status === 'DRAFT' &&
+                contract.contractKind === 'STANDARD',
+            ) &&
+            canReplaceSigningRequest(row)
+              ? { canRestartSigning: true }
+              : {}),
+            ...(actor.actorScope === 'PLATFORM' &&
+            actor.roles.includes('ORCA_ADMIN') &&
+            row.status === 'IN_PROGRESS' &&
+            !!row.snapshot &&
+            typeof row.snapshot === 'object' &&
+            !Array.isArray(row.snapshot) &&
+            row.snapshot['adminSignerEmail'] === actor.email.toLowerCase()
+              ? { canSignAsOrcaAdmin: true }
+              : {}),
+          })),
           serviceStatus: tenant.serviceStatus,
           serviceVersion: tenant.serviceVersion,
           currentContractId: tenant.currentContractId,

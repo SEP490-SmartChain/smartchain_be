@@ -40,6 +40,7 @@ const input = {
 describe('PlanCatalogService.publishAgreement', () => {
   let code: string;
   let planAvailable: boolean;
+  let hasActiveAdminEmail: jest.Mock;
   let fields: string[];
   let pages: number;
   let create: jest.Mock;
@@ -49,6 +50,7 @@ describe('PlanCatalogService.publishAgreement', () => {
   beforeEach(() => {
     code = 'BASIC';
     planAvailable = true;
+    hasActiveAdminEmail = jest.fn().mockResolvedValue(true);
     fields = [...COMMERCIAL_TEMPLATE_FIELDS];
     pages = 30;
     create = jest.fn(
@@ -83,6 +85,10 @@ describe('PlanCatalogService.publishAgreement', () => {
         id: input.templateId,
         pageCount: pages,
         fieldNames: fields,
+        adminRole: {
+          id: 'admin-role',
+          requiredSignatureFieldIds: ['admin-signature'],
+        },
         requiredSignatureFieldIds: ['b'.repeat(40)],
         ownerEmail: 'sender@example.test',
       })),
@@ -91,10 +97,28 @@ describe('PlanCatalogService.publishAgreement', () => {
     storage = { putImmutable: jest.fn(async () => 'synthetic-hash') };
     service = new PlanCatalogService(
       prisma as unknown as PrismaService,
-      provider as unknown as SignNowPort,
+      {
+        ...provider,
+        adminSignerEmail: () => 'admin@example.test',
+      } as unknown as SignNowPort,
       storage as unknown as PrivateArtifactStorage,
       new ConfigService(),
+      {
+        hasActiveAdminEmail,
+      } as unknown as import('@orca/iam').PlatformStaffService,
     );
+  });
+  it('rejects an inactive or unauthorized representative before preparing a template', async () => {
+    hasActiveAdminEmail.mockResolvedValue(false);
+    await expect(service.publishAgreement(admin, input)).rejects.toMatchObject({
+      code: 'COMMERCIAL.SIGNNOW_ADMIN_SIGNER_UNAVAILABLE',
+    });
+    expect(hasActiveAdminEmail).toHaveBeenCalledWith(
+      admin,
+      'admin@example.test',
+    );
+    expect(provider.getDocument).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
   });
   it.each(['BASIC', 'STANDARD'])(
     'publishes the complete new template and freezes its original PDF for %s',
@@ -155,7 +179,7 @@ describe('PlanCatalogService.publishAgreement', () => {
       expect(create).not.toHaveBeenCalled();
     },
   );
-  it('keeps the old 16-page reference hash guard rather than applying it to the new PDF', async () => {
+  it('rejects new publication of the legacy single-signer layout', async () => {
     pages = 16;
     await expect(
       service.publishAgreement(admin, {
@@ -163,7 +187,7 @@ describe('PlanCatalogService.publishAgreement', () => {
         compositionMode: 'ORCA_REFERENCE_16_V1',
       }),
     ).rejects.toMatchObject({
-      code: 'COMMERCIAL.SIGNNOW_TEMPLATE_LAYOUT_MISMATCH',
+      code: 'COMMERCIAL.SIGNNOW_TEMPLATE_INVALID',
     });
     expect(storage.putImmutable).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
@@ -215,10 +239,12 @@ describe('PlanCatalogService.publishAgreement', () => {
 describe('PlanCatalogService.createVersion', () => {
   function fixture() {
     const create = jest.fn(async () => ({ id }));
+    const latest = jest.fn();
+    latest.mockResolvedValue(null);
     const tx = {
       subscriptionPlan: { findUnique: jest.fn(async () => ({ id })) },
       $queryRaw: jest.fn(async () => []),
-      servicePlanVersion: { findFirst: jest.fn(async () => null), create },
+      servicePlanVersion: { findFirst: latest, create },
     };
     const service = new PlanCatalogService(
       {
@@ -230,33 +256,60 @@ describe('PlanCatalogService.createVersion', () => {
       {} as SignNowPort,
       {} as PrivateArtifactStorage,
       new ConfigService(),
+      {} as import('@orca/iam').PlatformStaffService,
     );
-    return { service, create };
+    return { service, create, latest };
   }
   const command = {
     expectedVersionNo: 0,
     code: 'BASIC' as const,
     name: 'Basic',
-    monthlyFeeVnd: '7000000',
+    monthlyFeeVnd: '4000000',
     salesOrderAllowance: 500,
     warehouseAllowance: 1,
-    storageAllowanceM3: '1',
+    storageAllowanceM3: '10',
     includedServices: [],
     effectiveFrom: '2026-10-13',
   };
-  it('publishes Basic at the explicitly confirmed 7M fee', async () => {
+  it('publishes Basic at the SRS 4M fee', async () => {
     const f = fixture();
     await expect(f.service.createVersion(admin, command)).resolves.toEqual({
       id,
     });
     expect(f.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
-        monthlyFeeVnd: new Prisma.Decimal('7000000'),
+        monthlyFeeVnd: new Prisma.Decimal('4000000'),
         versionNo: 1,
       }),
     });
   });
-  it.each(['4000000', '8000000'])(
+  it.each([0, 1])(
+    'returns the existing Enterprise version when identical terms are sent with expected version %s',
+    async (expectedVersionNo) => {
+      const f = fixture();
+      const terms = {
+        ...command,
+        code: 'ENTERPRISE' as const,
+        name: 'Enterprise KiotViet',
+        monthlyFeeVnd: '8000000',
+      };
+      f.latest.mockResolvedValue({
+        ...terms,
+        id,
+        versionNo: 1,
+        publishedByPlatformUserId: admin.userId,
+        monthlyFeeVnd: new Prisma.Decimal(terms.monthlyFeeVnd),
+        storageAllowanceM3: new Prisma.Decimal(terms.storageAllowanceM3),
+        effectiveFrom: new Date(terms.effectiveFrom),
+      });
+
+      await expect(
+        f.service.createVersion(admin, { ...terms, expectedVersionNo }),
+      ).resolves.toEqual({ id });
+      expect(f.create).not.toHaveBeenCalled();
+    },
+  );
+  it.each(['5000000', '7000000', '8000000'])(
     'rejects unapproved Basic price %s without publishing',
     async (fee) => {
       const f = fixture();

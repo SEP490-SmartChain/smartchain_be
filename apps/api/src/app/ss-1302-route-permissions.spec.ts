@@ -409,6 +409,7 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: CommercialAdminController,
     methods: {
+      pendingInquirySellers: FINANCIAL,
       reconcile: CONTRACT_WRITERS,
       inquire: CONTRACT_WRITERS,
       ownInquiries: FINANCIAL,
