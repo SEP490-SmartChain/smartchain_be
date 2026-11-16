@@ -17,6 +17,8 @@ const current: Prisma.UserGetPayload<{
   tenantId,
   email: 'staff@example.test',
   passwordHash: 'not-returned-by-the-repository',
+  googleSub: null,
+  version: 1,
   fullName: 'Test Staff',
   phone: '0987654321',
   avatarUrl: 'https://cdn.example.test/staff.webp',
