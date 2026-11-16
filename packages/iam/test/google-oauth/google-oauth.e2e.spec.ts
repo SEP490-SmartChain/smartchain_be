@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { Controller, Get, Param } from '@nestjs/common';
@@ -531,72 +531,85 @@ describe('Google OAuth E2E — HTTP route precedence and cookie transport', () =
 });
 
 describe('Google OAuth E2E — cross-package data-flow audit', () => {
-  const workspaceRoot = path.resolve(__dirname, '../../../../..');
+  const backendRoot = path.resolve(__dirname, '../../../..');
+  const frontendRoot = path.resolve(backendRoot, '../smartchain_fe');
+  const hasFrontendRepo = existsSync(
+    path.join(frontendRoot, 'src/features/google-oauth/shared/contracts.ts'),
+  );
+  const itIfFrontend = hasFrontendRepo ? it : it.skip;
 
-  function readWorkspaceFile(relative: string): string {
-    return readFileSync(path.join(workspaceRoot, relative), 'utf8');
+  function readBackendFile(relative: string): string {
+    return readFileSync(path.join(backendRoot, relative), 'utf8');
   }
 
-  it('keeps FE and BE contracts aligned on status, onboardingToken and googleProfile', () => {
-    const feContracts = readWorkspaceFile(
-      'smartchain_fe/src/features/google-oauth/shared/contracts.ts',
-    );
-    expect(feContracts).toContain("status: 'AUTHENTICATED'");
-    expect(feContracts).toContain("status: 'ONBOARDING_REQUIRED'");
-    expect(feContracts).toContain('onboardingToken');
-    expect(feContracts).toContain('googleProfile');
-    expect(feContracts).toContain('tenantSlug');
-    expect(feContracts).toContain('accessToken');
-    expect(feContracts).not.toContain('refreshToken');
-  });
+  function readFrontendFile(relative: string): string {
+    return readFileSync(path.join(frontendRoot, relative), 'utf8');
+  }
+
+  itIfFrontend(
+    'keeps FE and BE contracts aligned on status, onboardingToken and googleProfile',
+    () => {
+      const feContracts = readFrontendFile(
+        'src/features/google-oauth/shared/contracts.ts',
+      );
+      expect(feContracts).toContain("status: 'AUTHENTICATED'");
+      expect(feContracts).toContain("status: 'ONBOARDING_REQUIRED'");
+      expect(feContracts).toContain('onboardingToken');
+      expect(feContracts).toContain('googleProfile');
+      expect(feContracts).toContain('tenantSlug');
+      expect(feContracts).toContain('accessToken');
+      expect(feContracts).not.toContain('refreshToken');
+    },
+  );
 
   it('keeps passwordHash empty for Google-created users', () => {
-    const onboarding = readWorkspaceFile(
-      'smartchain_be/packages/iam/src/lib/google-oauth/features/google-business-onboarding/google-business-onboarding.service.ts',
+    const onboarding = readBackendFile(
+      'packages/iam/src/lib/google-oauth/features/google-business-onboarding/google-business-onboarding.service.ts',
     );
     expect(onboarding).toContain('passwordHash');
     expect(onboarding).toMatch(/passwordHash:\s*''/);
   });
 
   it('wires the Google controllers before dynamic auth routes in IamModule', () => {
-    const moduleSource = readWorkspaceFile(
-      'smartchain_be/packages/iam/src/lib/iam.module.ts',
-    );
+    const moduleSource = readBackendFile('packages/iam/src/lib/iam.module.ts');
     expect(moduleSource).toContain('...C03_CONTROLLERS');
     expect(moduleSource).toContain('...C06_CONTROLLERS');
     expect(moduleSource.indexOf('...C03_CONTROLLERS')).toBeLessThan(
       moduleSource.indexOf('...C06_CONTROLLERS'),
     );
-    const appModuleSource = readWorkspaceFile(
-      'smartchain_be/apps/api/src/app/app.module.ts',
-    );
+    const appModuleSource = readBackendFile('apps/api/src/app/app.module.ts');
     expect(appModuleSource).toContain('IamModule');
   });
 
-  it('integrates the FE login and onboarding flows with the authenticated forms', () => {
-    const loginForm = readWorkspaceFile(
-      'smartchain_fe/src/features/auth/components/LoginForm.tsx',
-    );
-    expect(loginForm).toContain('GoogleLoginFlow');
-    const registerForm = readWorkspaceFile(
-      'smartchain_fe/src/features/auth/components/RegisterBusinessForm.tsx',
-    );
-    expect(registerForm).toContain('GoogleOnboardingStep');
-    expect(registerForm).toContain('googleOnboarding');
-    const vi = JSON.parse(
-      readWorkspaceFile('smartchain_fe/messages/vi.json'),
-    ) as Record<string, Record<string, unknown>>;
-    const en = JSON.parse(
-      readWorkspaceFile('smartchain_fe/messages/en.json'),
-    ) as Record<string, Record<string, unknown>>;
-    for (const key of [
-      'google_sign_in',
-      'google_or_divider',
-      'google_onboarding_badge',
-      'google_link_heading',
-    ]) {
-      expect(vi['Auth']?.[key]).toBeTruthy();
-      expect(en['Auth']?.[key]).toBeTruthy();
-    }
-  });
+  itIfFrontend(
+    'integrates the FE login and onboarding flows with the authenticated forms',
+    () => {
+      const loginForm = readFrontendFile(
+        'src/features/auth/components/LoginForm.tsx',
+      );
+      expect(loginForm).toContain('GoogleLoginFlow');
+      const registerForm = readFrontendFile(
+        'src/features/auth/components/RegisterBusinessForm.tsx',
+      );
+      expect(registerForm).toContain('GoogleOnboardingStep');
+      expect(registerForm).toContain('googleOnboarding');
+      const vi = JSON.parse(readFrontendFile('messages/vi.json')) as Record<
+        string,
+        Record<string, unknown>
+      >;
+      const en = JSON.parse(readFrontendFile('messages/en.json')) as Record<
+        string,
+        Record<string, unknown>
+      >;
+      for (const key of [
+        'google_sign_in',
+        'google_or_divider',
+        'google_onboarding_badge',
+        'google_link_heading',
+      ]) {
+        expect(vi['Auth']?.[key]).toBeTruthy();
+        expect(en['Auth']?.[key]).toBeTruthy();
+      }
+    },
+  );
 });
