@@ -188,7 +188,7 @@ import {
       inject: [ConfigService],
       useFactory: (config: ConfigService) =>
         new JwtGoogleOnboardingTokenAdapter({
-          secret:
+          secret: () =>
             config.get<string>('GOOGLE_ONBOARDING_TOKEN_SECRET')?.trim() ||
             config.getOrThrow<string>('JWT_ACCESS_SECRET'),
         }),

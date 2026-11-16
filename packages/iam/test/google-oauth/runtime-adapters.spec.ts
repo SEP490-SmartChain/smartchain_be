@@ -226,6 +226,23 @@ describe('C11 JwtGoogleOnboardingTokenAdapter', () => {
         }),
     ).toThrow('at least 16 characters');
   });
+
+  it('defers secret resolution when configured with a lazy provider', () => {
+    const adapter = new JwtGoogleOnboardingTokenAdapter({
+      secret: () => {
+        throw new Error('secret missing');
+      },
+      nowSeconds: () => NOW_SECONDS,
+    });
+    expect(() => adapter.issue(claims)).toThrow('secret missing');
+
+    const ready = new JwtGoogleOnboardingTokenAdapter({
+      secret: () => secret,
+      nowSeconds: () => NOW_SECONDS,
+    });
+    const token = ready.issue(claims);
+    expect(ready.verify(token).googleSub).toBe(claims.googleSub);
+  });
 });
 
 interface FakePrisma {

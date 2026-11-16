@@ -11,12 +11,21 @@ const ONBOARDING_ISSUER = 'orca';
 const ONBOARDING_AUDIENCE = 'orca:google-onboarding';
 
 export interface JwtGoogleOnboardingTokenOptions {
-  readonly secret: string;
+  readonly secret: string | (() => string);
   readonly nowSeconds?: () => number;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+function validateOnboardingSecret(secret: string): string {
+  if (secret.trim().length < 16) {
+    throw new Error(
+      'GOOGLE_ONBOARDING_TOKEN_SECRET must be at least 16 characters.',
+    );
+  }
+  return secret;
 }
 
 function invalidOnboardingToken(): GoogleOAuthDomainError {
@@ -37,16 +46,17 @@ function invalidOnboardingToken(): GoogleOAuthDomainError {
 export class JwtGoogleOnboardingTokenAdapter
   implements GoogleOnboardingTokenPort
 {
-  private readonly secret: string;
+  private readonly getSecret: () => string;
   private readonly nowSeconds: () => number;
 
   constructor(options: JwtGoogleOnboardingTokenOptions) {
-    if (options.secret.trim().length < 16) {
-      throw new Error(
-        'GOOGLE_ONBOARDING_TOKEN_SECRET must be at least 16 characters.',
-      );
+    if (typeof options.secret === 'string') {
+      const staticSecret = validateOnboardingSecret(options.secret);
+      this.getSecret = () => staticSecret;
+    } else {
+      const resolveSecret = options.secret;
+      this.getSecret = () => validateOnboardingSecret(resolveSecret());
     }
-    this.secret = options.secret;
     this.nowSeconds =
       options.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
   }
@@ -64,7 +74,7 @@ export class JwtGoogleOnboardingTokenAdapter
         iat: issuedAt,
         exp: issuedAt + ONBOARDING_TTL_SECONDS,
       },
-      this.secret,
+      this.getSecret(),
       {
         algorithm: 'HS256',
         issuer: ONBOARDING_ISSUER,
@@ -79,7 +89,7 @@ export class JwtGoogleOnboardingTokenAdapter
     }
     let payload: unknown;
     try {
-      payload = jwt.verify(token, this.secret, {
+      payload = jwt.verify(token, this.getSecret(), {
         algorithms: ['HS256'],
         issuer: ONBOARDING_ISSUER,
         audience: ONBOARDING_AUDIENCE,
