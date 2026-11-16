@@ -15,71 +15,74 @@ CREATE OR REPLACE FUNCTION public.orca_google_oauth_outbox_allowed(
   warehouse uuid,
   owner_scope text
 ) RETURNS boolean
-LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog, public AS $$
-  SELECT nullif(current_setting('app.platform_user', true), '') IS NULL
-    AND seller IS NOT NULL
-    AND seller = nullif(current_setting('app.current_tenant', true), '')::uuid
-    AND warehouse IS NULL
-    AND owner_scope = 'TENANT'
-    AND aggregate_type = 'user'
-    AND (
-      (
-        event_type IN ('user.google_linked', 'user.invitation_accepted_via_google')
-        AND current_setting('app.actor_scope', true) = 'TENANT'
-        AND current_setting('app.orca_action', true) = 'auth.google_oauth.update'
-        AND aggregate = nullif(current_setting('app.seller_user', true), '')::uuid
-        AND EXISTS (
-          SELECT 1
-          FROM public.users u
-          JOIN public.tenants t ON t.id = u.tenant_id
-          WHERE u.id = aggregate
-            AND u.tenant_id = seller
-            AND u.deleted_at IS NULL
-            AND u.status = 'ACTIVE'
-            AND u.google_sub IS NOT NULL
-            AND t.deleted_at IS NULL
-            AND t.status = 'ACTIVE'
-        )
-      )
-      OR (
-        event_type = 'user.google_business_registered'
-        AND current_setting('app.orca_action', true) = 'auth.google_oauth.onboarding'
-        AND nullif(current_setting('app.seller_user', true), '') IS NULL
-        AND EXISTS (
-          SELECT 1
-          FROM public.users u
-          JOIN public.tenants t ON t.id = u.tenant_id
-          WHERE u.id = aggregate
-            AND u.tenant_id = seller
-            AND u.deleted_at IS NULL
-            AND u.status = 'ACTIVE'
-            AND u.google_sub IS NOT NULL
-            AND lower(u.email) = nullif(current_setting('app.login_email', true), '')
-            AND t.deleted_at IS NULL
-            AND t.status = 'ACTIVE'
-        )
-      )
-    )
-$$;
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = pg_catalog, public AS $$
+BEGIN
+  IF event_type NOT IN (
+    'user.google_linked',
+    'user.invitation_accepted_via_google',
+    'user.google_business_registered'
+  )
+    OR aggregate_type IS DISTINCT FROM 'user'
+    OR owner_scope IS DISTINCT FROM 'TENANT'
+    OR warehouse IS NOT NULL
+    OR seller IS NULL
+    OR nullif(current_setting('app.platform_user', true), '') IS NOT NULL
+    OR nullif(current_setting('app.current_tenant', true), '') IS NULL
+    OR seller IS DISTINCT FROM nullif(current_setting('app.current_tenant', true), '')::uuid
+  THEN
+    RETURN false;
+  END IF;
 
-REVOKE ALL ON FUNCTION public.orca_google_oauth_outbox_allowed(text, text, uuid, uuid, uuid, text) FROM PUBLIC;
-DO $$ BEGIN
-  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
-    GRANT EXECUTE ON FUNCTION public.orca_google_oauth_outbox_allowed(text, text, uuid, uuid, uuid, text) TO app_user;
+  IF event_type IN ('user.google_linked', 'user.invitation_accepted_via_google') THEN
+    RETURN current_setting('app.actor_scope', true) = 'TENANT'
+      AND current_setting('app.orca_action', true) = 'auth.google_oauth.update'
+      AND nullif(current_setting('app.seller_user', true), '') IS NOT NULL
+      AND aggregate = nullif(current_setting('app.seller_user', true), '')::uuid
+      AND EXISTS (
+        SELECT 1
+        FROM public.users u
+        JOIN public.tenants t ON t.id = u.tenant_id
+        WHERE u.id = aggregate
+          AND u.tenant_id = seller
+          AND u.deleted_at IS NULL
+          AND u.status = 'ACTIVE'
+          AND u.google_sub IS NOT NULL
+          AND t.deleted_at IS NULL
+          AND t.status = 'ACTIVE'
+      );
   END IF;
-  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'orca_app') THEN
-    GRANT EXECUTE ON FUNCTION public.orca_google_oauth_outbox_allowed(text, text, uuid, uuid, uuid, text) TO orca_app;
-  END IF;
-  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'orca_worker_app') THEN
-    GRANT EXECUTE ON FUNCTION public.orca_google_oauth_outbox_allowed(text, text, uuid, uuid, uuid, text) TO orca_worker_app;
-  END IF;
+
+  RETURN event_type = 'user.google_business_registered'
+    AND current_setting('app.orca_action', true) = 'auth.google_oauth.onboarding'
+    AND nullif(current_setting('app.seller_user', true), '') IS NULL
+    AND EXISTS (
+      SELECT 1
+      FROM public.users u
+      JOIN public.tenants t ON t.id = u.tenant_id
+      WHERE u.id = aggregate
+        AND u.tenant_id = seller
+        AND u.deleted_at IS NULL
+        AND u.status = 'ACTIVE'
+        AND u.google_sub IS NOT NULL
+        AND lower(u.email) = nullif(current_setting('app.login_email', true), '')
+        AND t.deleted_at IS NULL
+        AND t.status = 'ACTIVE'
+    );
 END $$;
+
+-- Boolean RLS predicate referenced by outbox_events INSERT policies for all request
+-- and test roles (e.g. orca_app provisioned after migrations); SECURITY INVOKER keeps
+-- caller table privileges and RLS intact.
+REVOKE ALL ON FUNCTION public.orca_google_oauth_outbox_allowed(text, text, uuid, uuid, uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.orca_google_oauth_outbox_allowed(text, text, uuid, uuid, uuid, text) TO PUBLIC;
 
 DO $$ DECLARE p record; BEGIN
   FOR p IN
     SELECT polname, pg_get_expr(polwithcheck, polrelid) AS checked
     FROM pg_policy
-    WHERE polrelid = 'public.outbox_events'::regclass AND polcmd = 'a'
+    WHERE polrelid = 'public.outbox_events'::regclass
+      AND polcmd = 'a'
+      AND polname IN ('orca_create', 'orca_create_guard')
   LOOP
     IF p.checked IS NULL THEN
       CONTINUE;
