@@ -198,9 +198,10 @@ export class GoogleIdTokenVerifierAdapter
     const jwks = await this.jwksFetcher();
     const next = new Map<string, ReturnType<typeof createPublicKey>>();
     for (const jwk of jwks.keys) {
-      if (typeof jwk.kid !== 'string') continue;
+      const kid = jwk['kid'];
+      if (typeof kid !== 'string') continue;
       if (jwk.kty !== 'RSA') continue;
-      next.set(jwk.kid, createPublicKey({ key: jwk, format: 'jwk' }));
+      next.set(kid, createPublicKey({ key: jwk, format: 'jwk' }));
     }
     this.keys = next;
     this.keysExpiresAt = now + DEFAULT_JWKS_TTL_SECONDS;
