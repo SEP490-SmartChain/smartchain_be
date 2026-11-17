@@ -97,6 +97,8 @@ export * from './lib/domain/allocation-suggestion.types';
 export * from './lib/domain/allocation-calculator';
 export * from './lib/dto/allocation-suggestion.dto';
 export * from './lib/services/sales-velocity.service';
+export * from './lib/demand-forecast-api.module';
+export * from './lib/services/demand-forecast-runs.service';
 export * from './lib/services/allocation-suggestion.service';
 export * from './lib/services/low-stock-scan.service';
 export { ReceiptCartonService } from './lib/services/receipt-carton.service';

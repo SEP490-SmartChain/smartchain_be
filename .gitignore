@@ -58,3 +58,7 @@ _to_delete/
 
 # P3 raw evidence (local run-scoped logs/binary) is never committed
 /artifacts
+
+# Local database dumps must never be committed
+/backup-*.sql
+/schema-diagram.sql

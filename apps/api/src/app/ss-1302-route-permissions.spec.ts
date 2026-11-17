@@ -78,6 +78,7 @@ import {
   WarehouseInventoryNotificationSettingsController,
 } from './inventory/inventory-notification-settings.controller';
 import { InventoryReservationsController } from './inventory/inventory-reservations.controller';
+import { DemandForecastController } from './inventory/demand-forecast.controller';
 import { InventoryStocksController } from './inventory/inventory-stocks.controller';
 import { OrderIngestController } from './orders/order-ingest.controller';
 import { SellerOrdersController } from './orders/seller-orders.controller';
@@ -659,6 +660,11 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: InventoryStocksController,
     methods: { list: SELLERS, summary: SELLERS, runningLow: SELLERS },
+  },
+  {
+    // UC-164 optional AI: own Seller Owner only; RLS repeats the owner gate.
+    controller: DemandForecastController,
+    methods: { create: OWNER, list: OWNER, status: OWNER, retry: OWNER },
   },
   {
     controller: InventoryExpiryController,
