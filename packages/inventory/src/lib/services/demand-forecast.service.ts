@@ -7,7 +7,10 @@ import {
   type DemandForecastPoint,
   type DemandForecastPrediction,
 } from '@orca/shared';
-import { MODEL_VERSION_30D_BASELINE } from '../domain/allocation-suggestion.types';
+import {
+  DEMAND_BASELINE_METHOD,
+  weekdayTrendBaseline,
+} from '../domain/demand-baseline';
 import {
   replenishmentProvinceRegions,
   type DemandForecastRegion,
@@ -22,16 +25,23 @@ export interface DemandForecastJobInput {
   readonly productId: string;
   readonly region: DemandForecastRegion;
   readonly forecastStartDate: string;
+  readonly persisted?: boolean;
 }
 
 export type DemandForecastJobResult =
-  | ({ readonly status: 'PREDICTED' } & DemandForecastPrediction)
+  | ({
+      readonly status: 'PREDICTED';
+      readonly history: readonly DemandForecastPoint[];
+      readonly baseline: readonly DemandForecastPoint[];
+    } & DemandForecastPrediction)
   | {
       readonly status:
         | 'DISABLED'
         | 'INSUFFICIENT_DATA'
         | 'PROVIDER_UNAVAILABLE';
-      readonly fallback: typeof MODEL_VERSION_30D_BASELINE;
+      readonly fallback: typeof DEMAND_BASELINE_METHOD;
+      readonly history?: readonly DemandForecastPoint[];
+      readonly baseline?: readonly DemandForecastPoint[];
     };
 
 interface ProvincialDailySale extends DemandForecastPoint {
@@ -59,26 +69,32 @@ export class DemandForecastService {
     jobId: string,
     input: DemandForecastJobInput,
   ): Promise<DemandForecastJobResult> {
-    const fallback = MODEL_VERSION_30D_BASELINE;
+    const fallback = DEMAND_BASELINE_METHOD;
     const enabled = this.config.get<boolean | string>(
       'DEMAND_FORECAST_ENABLED',
     );
-    if (enabled !== true && enabled !== 'true') {
-      return { status: 'DISABLED', fallback };
-    }
+    const isEnabled = enabled === true || enabled === 'true';
+    // A disabled model reports DISABLED even without history; it still shows a baseline when it can.
+    const noHistory = isEnabled ? 'INSUFFICIENT_DATA' : 'DISABLED';
 
     const { tenantId, productId, region, forecastStartDate } = input;
     const provinceRegions = replenishmentProvinceRegions(this.config);
     const lookbackStart = addDays(forecastStartDate, -LOOKBACK_DAYS);
     const historyStart = addDays(forecastStartDate, -HISTORY_DAYS);
-    const sales = await this.db.withSystemJobContext(
+    const { sales, productName } = await this.db.withSystemJobContext(
       'demand_forecast',
       'inventory.read',
-      (tx) =>
-        tx.$queryRaw<ProvincialDailySale[]>(Prisma.sql`
+      async (tx) => {
+        const sales = await tx.$queryRaw<ProvincialDailySale[]>(Prisma.sql`
         SELECT * FROM public.orca_demand_forecast_history(
           ${tenantId}::uuid, ${productId}::uuid, ${lookbackStart}::date, ${forecastStartDate}::date
-        )`),
+        )`);
+        // Only the display name leaves the database, for web market research.
+        const [product] = await tx.$queryRaw<{ name: string | null }[]>(
+          Prisma.sql`SELECT public.orca_demand_forecast_product_name(${tenantId}::uuid, ${productId}::uuid) AS name`,
+        );
+        return { sales, productName: product?.name ?? null };
+      },
       { jobId, tenantId },
     );
 
@@ -87,7 +103,7 @@ export class DemandForecastService {
     for (const sale of sales) {
       if (sale.units <= 0) continue;
       if (!Object.hasOwn(provinceRegions, sale.provinceCode)) {
-        return { status: 'INSUFFICIENT_DATA', fallback };
+        return { status: noHistory, fallback };
       }
       if (provinceRegions[sale.provinceCode] !== region) continue;
       if (sale.date <= historyStart) coversWindowStart = true;
@@ -99,23 +115,31 @@ export class DemandForecastService {
       }
     }
     if (!coversWindowStart || !regionalSales.size) {
-      return { status: 'INSUFFICIENT_DATA', fallback };
+      return { status: noHistory, fallback };
     }
 
     const history = Array.from({ length: HISTORY_DAYS }, (_, offset) => {
       const date = addDays(historyStart, offset);
       return { date, units: regionalSales.get(date) ?? 0 };
     });
+    const baseline = weekdayTrendBaseline(history, forecastStartDate, 30);
+    if (!isEnabled) {
+      return { status: 'DISABLED', fallback, history, baseline };
+    }
     const startedAt = performance.now();
     let outcome: 'PREDICTED' | 'PROVIDER_UNAVAILABLE' | 'FAILED' = 'FAILED';
     try {
-      const prediction = await this.model.predict({ history, horizonDays: 30 });
+      const prediction = await this.model.predict({
+        history,
+        horizonDays: 30,
+        ...(productName ? { context: { productName, region, baseline } } : {}),
+      });
       if (!prediction) {
         outcome = 'PROVIDER_UNAVAILABLE';
-        return { status: outcome, fallback };
+        return { status: outcome, fallback, history, baseline };
       }
       outcome = 'PREDICTED';
-      return { status: outcome, ...prediction };
+      return { status: outcome, ...prediction, history, baseline };
     } finally {
       this.logger.log({
         jobId,

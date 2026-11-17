@@ -315,6 +315,17 @@ $$;
 -- PLATFORM_ALL không phải actor scope. Admin/Accountant vẫn qua action policy.
 -- ============================================================================
 
+-- UC-164 demand forecast run predicates; PUBLIC EXECUTE is revoked in their migration.
+DO $$ DECLARE principal text; BEGIN
+ IF to_regprocedure('public.orca_forecast_run_owner(uuid)') IS NOT NULL THEN
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_forecast_run_owner(uuid),public.orca_forecast_run_worker(uuid,uuid) TO %I',principal);
+   END IF;
+  END LOOP;
+ END IF;
+END $$;
+
 -- Only the own-seller aggregate read model; PUBLIC EXECUTE is revoked in its migration.
 DO $$ BEGIN
  IF to_regprocedure('public.orca_closeout_snapshot(uuid)') IS NOT NULL THEN
