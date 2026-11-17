@@ -17,6 +17,7 @@ import {
 import {
   CurrentUser,
   RequireOrcaAction,
+  RequireRoles,
   orcaDatabaseContext,
   type AuthPrincipal,
 } from '@orca/iam';
@@ -69,6 +70,7 @@ export class ReceiptCartonController {
   }
   @Post()
   @HttpCode(200)
+  @RequireRoles('WAREHOUSE_MANAGER')
   @RequireOrcaAction('asn_review.create')
   @ApiOperation({
     summary:

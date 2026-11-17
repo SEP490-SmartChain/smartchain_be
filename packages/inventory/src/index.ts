@@ -29,6 +29,8 @@ export * from './lib/dto/asn-command.dto';
 export * from './lib/services/asn.service';
 export * from './lib/services/asn-arrival.service';
 export * from './lib/services/receipt-count.service';
+export * from './lib/services/putaway-planning.service';
+export { InventoryClock } from './lib/adapters/inventory-clock';
 export * from './lib/services/receipt-evidence.service';
 export * from './lib/dto/receipt-evidence.dto';
 export * from './lib/dto/receipt-count.dto';
@@ -117,3 +119,33 @@ export { ReturnStockService } from './lib/services/return-stock.service';
 export { LotTraceService } from './lib/services/lot-trace.service';
 export { LotRecallService } from './lib/services/lot-recall.service';
 export { ReturnsWorkerModule } from './lib/returns-worker.module';
+
+// Mobile inbound & putaway (WAREHOUSE_STAFF, C03–C12)
+export * from './lib/mobile-inbound/features/asn-lookup';
+export * from './lib/mobile-inbound/features/video-evidence';
+export * from './lib/mobile-inbound/features/count-discrepancy';
+export * from './lib/mobile-inbound/features/qr-putaway';
+export * from './lib/mobile-inbound/mobile-inbound.module';
+export * from './lib/mobile-inbound/runtime/system-mobile-clock';
+export * from './lib/mobile-inbound/runtime/seller-notification.worker';
+export * from './lib/mobile-inbound/runtime/mobile-inbound.repository';
+export * from './lib/mobile-inbound/runtime/prisma-mobile-inbound.repository';
+export {
+  MobileInboundDomainError,
+  type ConfirmMobilePutawayDto,
+  type ConfirmMobileVideoResponseDto,
+  type ContentPersistence,
+  type MobileActorPrincipal,
+  type MobileAsnLineDto,
+  type MobileAsnLookupResponseDto,
+  type MobileBinLookupResponseDto,
+  type MobileCountSubmissionResultDto,
+  type MobileInspectionOutcome,
+  type MobileInspectionSessionDto,
+  type MobilePutawayCompletionDto,
+  type MobilePutawayLineEffectDto,
+  type PresignMobileVideoDto,
+  type PresignMobileVideoResponseDto,
+  type SubmitMobileCountDto,
+  type SubmitMobileCountLineInput,
+} from './lib/mobile-inbound/shared/entities';

@@ -9,6 +9,8 @@ import {
 } from '../domain/putaway-bin-override';
 import { putawayError } from '../domain/putaway-confirmation';
 
+type PutawayOverrideRole = 'WAREHOUSE_MANAGER' | 'WAREHOUSE_STAFF';
+
 export interface PutawayBinOverrideResult {
   readonly id: string;
   readonly taskId: string;
@@ -40,7 +42,7 @@ export class PutawayBinOverrideService {
     if (typeof search !== 'string' || search.length > 64)
       throw putawayError('INVALID', 'Use a bounded bin search.');
     return this.db.withOrcaContext(context, async (tx) => {
-      await this.manager(tx);
+      await this.requireLiveRole(tx, 'WAREHOUSE_MANAGER');
       const task = await this.task(tx, taskId, context);
       const [ready] = await tx.$queryRaw<
         { ready: boolean }[]
@@ -85,7 +87,7 @@ export class PutawayBinOverrideService {
   ): Promise<PutawayBinOverrideResult[]> {
     this.scope(context, 'putaway.read');
     return this.db.withOrcaContext(context, async (tx) => {
-      await this.manager(tx);
+      await this.requireLiveRole(tx, 'WAREHOUSE_MANAGER');
       const task = await this.task(tx, taskId, context);
       const rows = await tx.putawayBinOverride.findMany({
         where: { taskId: task.id, warehouseId: task.warehouseId },
@@ -101,6 +103,23 @@ export class PutawayBinOverrideService {
     input: PutawayBinOverrideInput,
     context: OrcaRlsContext,
   ): Promise<PutawayBinOverrideResult> {
+    return this.updateDestination(taskId, input, context, 'WAREHOUSE_MANAGER');
+  }
+
+  async overrideMobileDestination(
+    taskId: string,
+    input: PutawayBinOverrideInput,
+    context: OrcaRlsContext,
+  ): Promise<PutawayBinOverrideResult> {
+    return this.updateDestination(taskId, input, context, 'WAREHOUSE_STAFF');
+  }
+
+  private async updateDestination(
+    taskId: string,
+    input: PutawayBinOverrideInput,
+    context: OrcaRlsContext,
+    role: PutawayOverrideRole,
+  ): Promise<PutawayBinOverrideResult> {
     this.scope(context, 'putaway.update');
     const command = putawayBinOverrideCommand(
       taskId,
@@ -109,12 +128,23 @@ export class PutawayBinOverrideService {
     );
     try {
       return await this.db.withOrcaContext(context, async (tx) => {
-        await this.manager(tx);
+        await this.requireLiveRole(tx, role);
         const initial = await this.task(tx, taskId, context);
         await tx.$executeRaw`SET LOCAL lock_timeout='3s'`;
         await tx.$queryRaw`SELECT id FROM receiving_records WHERE id=${initial.receivingRecordId}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
         await tx.$queryRaw`SELECT id FROM putaway_tasks WHERE id=${initial.id}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
+        await this.requireLiveRole(tx, role);
         const task = await this.task(tx, taskId, context);
+        if (
+          role === 'WAREHOUSE_STAFF' &&
+          task.assignedToPlatformUserId !== null &&
+          task.assignedToPlatformUserId !== context.platformUserId
+        ) {
+          throw putawayError(
+            'FORBIDDEN',
+            'This task is assigned to another warehouse user.',
+          );
+        }
         const prior = await tx.putawayBinOverride.findUnique({
           where: {
             tenantId_operationKey: {
@@ -256,14 +286,17 @@ export class PutawayBinOverrideService {
     };
   }
 
-  private async manager(tx: Prisma.TransactionClient): Promise<void> {
-    const [role] = await tx.$queryRaw<
+  private async requireLiveRole(
+    tx: Prisma.TransactionClient,
+    role: PutawayOverrideRole,
+  ): Promise<void> {
+    const [grant] = await tx.$queryRaw<
       { allowed: boolean }[]
-    >`SELECT public.orca_has_platform_role(ARRAY['WAREHOUSE_MANAGER']) AS allowed`;
-    if (!role?.allowed)
+    >`SELECT public.orca_has_platform_role(ARRAY[${role}::text]) AS allowed`;
+    if (!grant?.allowed)
       throw putawayError(
         'FORBIDDEN',
-        'Only the live assigned Manager may change a suggested bin.',
+        'An assigned warehouse user with the required role is needed to change a suggested bin.',
       );
   }
 
@@ -279,7 +312,7 @@ export class PutawayBinOverrideService {
     )
       throw putawayError(
         'FORBIDDEN',
-        'Assigned Manager warehouse context is required.',
+        'Assigned warehouse context is required.',
       );
   }
 }
