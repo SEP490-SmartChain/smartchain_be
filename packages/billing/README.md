@@ -57,7 +57,8 @@ Prefix `/api/v1/commercial`, standard JSON envelopes; explicit DTOs in Swagger.
 - `POST tenants/:tenantId/signing-requests/:requestId/reconcile`: Admin verifies an uncertain or stopped signing request, or requeues the initial invoice for a verified request.
 - `POST custom-inquiries`, `GET custom-inquiries` (Owner own seller), `GET tenants/:tenantId/custom-inquiries` (Admin).
 - `GET custom-inquiries/pending-sellers?cursor=…` (ORCA Admin). Returns seller ID, name and stage for pending requests and custom drafts. The Admin directory opens the seller's Contract tab from this list.
-- `POST tenants/:tenantId/custom-contracts`, `POST tenants/:tenantId/contracts/:id/signed-evidence`, `confirm`.
+- `POST tenants/:tenantId/custom-contracts` requires a custom-plan inquiry from that Seller Owner. Without one, the API returns `COMMERCIAL.CUSTOM_INQUIRY_REQUIRED` (409). The seller must still be pending activation and have no current contract.
+- `POST tenants/:tenantId/contracts/:id/signed-evidence`, `confirm`.
 - `GET tenants/:tenantId/contracts/:id/signed-pdf` issues a temporary URL for saved contract evidence. Only an ORCA Admin can preview saved evidence while a custom contract is in draft.
 - `GET invoices`, `GET financial-sellers`, `GET tenants/:tenantId/invoices`.
 - `POST tenants/:tenantId/invoices/:id/bank-evidence`, `bank-receipts`.
