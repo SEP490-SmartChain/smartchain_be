@@ -345,6 +345,27 @@ export class CustomContractService {
             'CUSTOM_CONTRACT_NOT_ELIGIBLE',
             'Use a pending seller without a current agreement.',
           );
+        await PrismaService.applyOrcaContext(
+          tx,
+          orcaDatabaseContext(actor, 'contract.read', { tenantId }),
+        );
+        const inquiry = await tx.tenantSetting.findFirst({
+          where: {
+            tenantId,
+            key: { startsWith: 'commercial.customInquiry.' },
+            deletedAt: null,
+          },
+          select: { id: true },
+        });
+        if (!inquiry)
+          throw commercialError(
+            'CUSTOM_INQUIRY_REQUIRED',
+            'The Seller Owner must request a custom plan before ORCA can create the contract.',
+          );
+        await PrismaService.applyOrcaContext(
+          tx,
+          orcaDatabaseContext(actor, 'contract.create', { tenantId }),
+        );
         const plan = await tx.servicePlanVersion.findUnique({
           where: { id: input.planVersionId },
           include: { orcaPlan: { select: { code: true, deletedAt: true } } },
