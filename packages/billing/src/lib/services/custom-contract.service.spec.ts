@@ -169,6 +169,10 @@ describe('CustomContractService negotiated Enterprise boundaries', () => {
     'rejects a %s version for a new custom contract',
     async (code) => {
       const f = fixture();
+      await f.service.inquire(actor('SELLER_OWNER'), {
+        operationKey: userId,
+        message: 'Synthetic negotiation',
+      });
       f.tx.servicePlanVersion.findUnique.mockResolvedValue({
         id: userId,
         orcaPlan: { code, deletedAt: null },
@@ -211,6 +215,10 @@ describe('CustomContractService negotiated Enterprise boundaries', () => {
   );
   it('records explicit Enterprise amounts without applying Basic or Standard prices', async () => {
     const f = fixture();
+    await f.service.inquire(actor('SELLER_OWNER'), {
+      operationKey: userId,
+      message: 'Synthetic negotiation',
+    });
     const result = await f.service.create(actor('ORCA_ADMIN'), tenantId, input);
     expect(result).toMatchObject({
       contractKind: 'CUSTOM',
@@ -225,7 +233,24 @@ describe('CustomContractService negotiated Enterprise boundaries', () => {
         claimCapVnd: new Prisma.Decimal('4000000'),
       }),
     });
-    expect(f.outbox).not.toHaveBeenCalled();
+    expect(f.tx.tenantSetting.findFirst).toHaveBeenLastCalledWith({
+      where: {
+        tenantId,
+        key: { startsWith: 'commercial.customInquiry.' },
+        deletedAt: null,
+      },
+      select: { id: true },
+    });
+    expect(f.outbox).toHaveBeenCalledTimes(1);
+  });
+  it('blocks Admin from attaching a custom draft before the Owner requests it', async () => {
+    const f = fixture();
+    await expect(
+      f.service.create(actor('ORCA_ADMIN'), tenantId, input),
+    ).rejects.toMatchObject({ code: 'COMMERCIAL.CUSTOM_INQUIRY_REQUIRED' });
+    expect(f.tx.servicePlanVersion.findUnique).not.toHaveBeenCalled();
+    expect(f.create).not.toHaveBeenCalled();
+    expect(f.tx.tenant.update).not.toHaveBeenCalled();
   });
   it.each(['ACTIVE', 'SUSPENDED', 'CLOSED'])(
     'does not attach a new draft to a seller in %s',

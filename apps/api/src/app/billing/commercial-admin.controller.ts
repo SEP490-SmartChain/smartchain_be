@@ -151,8 +151,15 @@ export class CommercialAdminController {
 
   @Post('tenants/:tenantId/custom-contracts')
   @RequireOrcaAction('contract.create')
-  @ApiOperation({ summary: 'Admin records negotiated custom contract terms' })
+  @ApiOperation({
+    summary:
+      'Admin records negotiated terms after the Seller Owner requests a custom plan',
+  })
   @ApiCreatedEnvelope(ContractViewDto)
+  @ApiErrorEnvelope(
+    409,
+    'Seller inquiry required or seller is no longer eligible',
+  )
   custom(
     @CurrentUser() actor: AuthPrincipal,
     @Param('tenantId', ParseUUIDPipe) tenantId: string,
