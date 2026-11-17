@@ -222,6 +222,105 @@ describe('durable signNow orchestration', () => {
     };
   };
 
+  it.each([
+    { ownerStatus: 'canceled', adminStatus: 'pending', outcome: 'STOPPED' },
+    { ownerStatus: 'canceled', adminStatus: 'fulfilled', outcome: 'CLOSED' },
+  ])(
+    'only clears a failed signing request after both invitations close ($outcome)',
+    async ({ ownerStatus, adminStatus, outcome }) => {
+      ready();
+      row.status = 'FAILED';
+      roles = [];
+      const adminEmail = 'admin@example.test';
+      const adminRoleId = '1'.repeat(40);
+      row.snapshot = { ...snapshot, adminSignerEmail: adminEmail };
+      row.snapshotHash = sha256(canonicalJson(row.snapshot));
+      document = {
+        ...document,
+        adminRole: {
+          id: adminRoleId,
+          requiredSignatureFieldIds: ['2'.repeat(40)],
+        },
+        invites: [
+          { id: inviteId, email: signerEmail, roleId, status: ownerStatus },
+          {
+            id: '3'.repeat(40),
+            email: adminEmail,
+            roleId: adminRoleId,
+            status: adminStatus,
+          },
+        ],
+      };
+
+      await expect(
+        service.reconcile(tenantId, contractId, documentId),
+      ).resolves.toBe(outcome);
+      expect(row.status).toBe(outcome === 'CLOSED' ? 'CANCELLED' : 'FAILED');
+      expect(row.leaseUntil).toBeNull();
+      expect(accepted).not.toHaveBeenCalled();
+      expect(provider.createInvite).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { adminStatus: 'pending', hasAdminHistory: false, outcome: 'WAITING' },
+    { adminStatus: 'fulfilled', hasAdminHistory: false, outcome: 'WAITING' },
+    { adminStatus: 'fulfilled', hasAdminHistory: true, outcome: 'COMPLETED' },
+  ])(
+    'requires a fulfilled ORCA invitation and its own signature audit ($adminStatus, $hasAdminHistory)',
+    async ({ adminStatus, hasAdminHistory, outcome }) => {
+      ready();
+      const adminEmail = 'admin@example.test';
+      const adminRoleId = '1'.repeat(40);
+      const adminFieldId = '2'.repeat(40);
+      row.snapshot = { ...snapshot, adminSignerEmail: adminEmail };
+      row.snapshotHash = sha256(canonicalJson(row.snapshot));
+      document = {
+        ...document,
+        adminRole: {
+          id: adminRoleId,
+          requiredSignatureFieldIds: [adminFieldId],
+        },
+        invites: [
+          ...document.invites,
+          {
+            id: '3'.repeat(40),
+            email: adminEmail,
+            roleId: adminRoleId,
+            status: adminStatus,
+          },
+        ],
+      };
+      const history = await provider.history();
+      provider.history.mockResolvedValue(
+        hasAdminHistory
+          ? [
+              ...history,
+              {
+                id: '4'.repeat(40),
+                documentId,
+                event: 'added_signature',
+                created: 1791800001,
+                email: adminEmail,
+                fieldId: adminFieldId,
+                ip: null,
+              },
+            ]
+          : history,
+      );
+      provider.history.mockClear();
+
+      await expect(service.process(tenantId, contractId)).resolves.toBe(
+        outcome,
+      );
+
+      expect(accepted).toHaveBeenCalledTimes(outcome === 'COMPLETED' ? 1 : 0);
+      expect(updateContract).toHaveBeenCalledTimes(
+        outcome === 'COMPLETED' ? 1 : 0,
+      );
+    },
+  );
+
   it.each([undefined, '12000000'])(
     'requires matching rendered PDF data for new intents (%s)',
     async (renderedValue) => {

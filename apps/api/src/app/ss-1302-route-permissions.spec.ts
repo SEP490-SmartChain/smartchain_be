@@ -382,6 +382,7 @@ const AUDIT: readonly ControllerAudit[] = [
       mockPayment: OWNER,
       finalizeClosure: CONTRACT_WRITERS,
       plansList: FINANCIAL,
+      rates: FINANCIAL,
       preview: FINANCIAL,
       contractPdf: FINANCIAL,
       originalPdf: FINANCIAL,
@@ -409,6 +410,7 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: CommercialAdminController,
     methods: {
+      pendingInquirySellers: FINANCIAL,
       reconcile: CONTRACT_WRITERS,
       inquire: CONTRACT_WRITERS,
       ownInquiries: FINANCIAL,

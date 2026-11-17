@@ -1,5 +1,5 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { TenantStatus } from '@prisma/client';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { SellerServiceStatus, TenantStatus } from '@prisma/client';
 
 export class TenantSubscriptionSummaryDto {
   @ApiProperty({
@@ -65,6 +65,8 @@ export class TenantQuotaDto {
 }
 
 export class TenantSummaryResponseDto {
+  @ApiPropertyOptional({ enum: SellerServiceStatus })
+  serviceStatus?: SellerServiceStatus;
   @ApiProperty({
     description: 'Workspace UUID identifier',
     example: '123e4567-e89b-12d3-a456-426614174000',

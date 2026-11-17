@@ -106,7 +106,7 @@ function fixture() {
     servicePlanVersion: {
       findUnique: jest.fn(async () => ({
         id: userId,
-        orcaPlan: { code: 'ENTERPRISE' },
+        orcaPlan: { code: 'ENTERPRISE', deletedAt: null },
       })),
     },
     serviceTariffVersion: { findFirst: jest.fn(async () => ({ id: userId })) },
@@ -165,6 +165,22 @@ const input = {
 };
 const command = { expectedVersion: 1, reason: 'Synthetic agreed terms' };
 describe('CustomContractService negotiated Enterprise boundaries', () => {
+  it.each(['BASIC', 'STANDARD'])(
+    'rejects a %s version for a new custom contract',
+    async (code) => {
+      const f = fixture();
+      f.tx.servicePlanVersion.findUnique.mockResolvedValue({
+        id: userId,
+        orcaPlan: { code, deletedAt: null },
+      });
+      await expect(
+        f.service.create(actor('ORCA_ADMIN'), tenantId, input),
+      ).rejects.toMatchObject({
+        code: 'COMMERCIAL.CUSTOM_PLAN_VERSION_REQUIRED',
+      });
+      expect(f.create).not.toHaveBeenCalled();
+    },
+  );
   it.each(roles.filter((role) => role !== 'ORCA_ADMIN'))(
     'denies %s from creating or confirming Enterprise contracts',
     async (role) => {

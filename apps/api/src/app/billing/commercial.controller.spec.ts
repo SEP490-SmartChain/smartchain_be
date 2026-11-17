@@ -64,7 +64,11 @@ describe('SS-990 HTTP security and envelope', () => {
   };
   const mockPayments = { pay: jest.fn() };
   const bank = { post: jest.fn() };
-  const customs = { inquiries: jest.fn(), inquire: jest.fn() };
+  const customs = {
+    inquiries: jest.fn(),
+    inquire: jest.fn(),
+    pendingInquirySellers: jest.fn(),
+  };
   const lifecycle = {
     setService: jest.fn(),
     finalizeClosure: jest.fn(),
@@ -221,6 +225,26 @@ describe('SS-990 HTTP security and envelope', () => {
       error: { code: 'AUTH.FORBIDDEN', statusCode: 403 },
     });
     expect(customs.inquiries).not.toHaveBeenCalled();
+  });
+  it('validates the Admin inbox cursor before querying pending sellers', async () => {
+    iam.authenticate.mockResolvedValue(principal('ORCA_ADMIN'));
+    customs.pendingInquirySellers.mockResolvedValue({
+      sellers: [],
+      nextCursor: null,
+    });
+    const path = `${baseUrl}/custom-inquiries/pending-sellers`;
+    const invalid = await fetch(`${path}?cursor=invalid`, {
+      headers: authorization,
+    });
+    expect(invalid.status).toBe(400);
+    expect(customs.pendingInquirySellers).not.toHaveBeenCalled();
+
+    const valid = await fetch(path, { headers: authorization });
+    expect(valid.status).toBe(200);
+    await expect(valid.json()).resolves.toMatchObject({
+      success: true,
+      data: { sellers: [], nextCursor: null },
+    });
   });
   it.each([
     'SELLER_OWNER',

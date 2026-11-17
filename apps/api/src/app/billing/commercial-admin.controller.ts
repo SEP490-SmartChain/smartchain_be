@@ -5,6 +5,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
@@ -15,10 +16,11 @@ import {
   ApiConsumes,
   ApiOperation,
   ApiProperty,
+  ApiPropertyOptional,
   ApiTags,
 } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, Min } from 'class-validator';
+import { IsInt, IsOptional, IsUUID, Min } from 'class-validator';
 
 import {
   BankReceiptDto,
@@ -44,6 +46,7 @@ import {
   ReconciliationQueuedDto,
   InquiryStateDto,
   InquiryListDto,
+  InquiryInboxDto,
   CommercialVersionDto,
   InvoicesResponseDto,
   BankEvidenceResponseDto,
@@ -56,6 +59,12 @@ interface UploadedPdf {
 }
 class ContractEvidenceUploadDto {
   @ApiProperty() @Type(() => Number) @IsInt() @Min(1) expectedVersion!: number;
+}
+class InquiryInboxQueryDto {
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID('4')
+  cursor?: string;
 }
 
 @ApiTags('commercial')
@@ -71,11 +80,24 @@ export class CommercialAdminController {
     private readonly reconciliation: SigningReconciliationService,
   ) {}
 
+  @Get('custom-inquiries/pending-sellers')
+  @RequireOrcaAction('contract.read')
+  @ApiOperation({
+    summary: 'ORCA Admin lists sellers awaiting custom contract preparation',
+  })
+  @ApiOkEnvelope(InquiryInboxDto)
+  pendingInquirySellers(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query() query: InquiryInboxQueryDto,
+  ) {
+    return this.customs.pendingInquirySellers(actor, query.cursor);
+  }
+
   @Post('tenants/:tenantId/signing-requests/:requestId/reconcile')
   @RequireOrcaAction('contract.update')
   @ApiOperation({
     summary:
-      'Admin queues an UNKNOWN signing candidate; worker verifies origin, snapshot and signer',
+      'Admin reconciles a signing request or requeues the initial invoice for a verified contract',
   })
   @ApiCreatedEnvelope(ReconciliationQueuedDto)
   reconcile(

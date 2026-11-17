@@ -16,6 +16,8 @@ model CommercialAgreement {
   serviceTariffVersionId String @map("service_tariff_version_id") @db.Uuid
   freightTariffVersionId String @map("freight_tariff_version_id") @db.Uuid
   templateId String @map("template_id")
+  requiresAdminSignature Boolean @default(false) @map("requires_admin_signature")
+  adminSignerEmail String? @map("admin_signer_email")
   signerRole String @map("signer_role")
   providerOwnerEmail String @map("provider_owner_email")
   compositionMode String @default("EXISTING_FIELDS") @map("composition_mode")

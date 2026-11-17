@@ -1,5 +1,5 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
-import { TenantStatus } from '@prisma/client';
+import { TenantStatus, type Prisma } from '@prisma/client';
 import { ApplicationError, type CursorPaginatedData } from '@orca/shared';
 
 import {
@@ -42,6 +42,30 @@ export class TenantManagementService {
     @Optional() private readonly notificationPort?: TenantNotificationPort,
   ) {}
 
+  static async readRegisteredContacts(
+    tx: Pick<Prisma.TransactionClient, 'tenantSetting'>,
+    tenantId: string,
+  ): Promise<{ phone: string | null; taxId: string | null }> {
+    const settings = await tx.tenantSetting.findMany({
+      where: {
+        tenantId,
+        deletedAt: null,
+        key: { in: ['COMPANY_PHONE', 'COMPANY_TAX_ID'] },
+      },
+      select: { key: true, value: true },
+    });
+    const phone = settings.find(
+      (setting) => setting.key === 'COMPANY_PHONE',
+    )?.value;
+    const taxId = settings.find(
+      (setting) => setting.key === 'COMPANY_TAX_ID',
+    )?.value;
+    return {
+      phone: typeof phone === 'string' && phone.trim() ? phone : null,
+      taxId: typeof taxId === 'string' && taxId.trim() ? taxId : null,
+    };
+  }
+
   async listTenants(
     query: TenantListQueryDto,
   ): Promise<CursorPaginatedData<TenantSummaryResponseDto>> {
@@ -50,6 +74,7 @@ export class TenantManagementService {
       limit = 20,
       search,
       status,
+      serviceStatus,
       registeredFrom,
       registeredTo,
       sortBy = 'createdAt',
@@ -69,6 +94,7 @@ export class TenantManagementService {
       limit,
       search,
       status,
+      serviceStatus,
       registeredFrom,
       registeredTo,
       sortBy,
@@ -167,6 +193,7 @@ export class TenantManagementService {
       name: data.name,
       slug: data.slug,
       status: data.status,
+      ...(data.serviceStatus ? { serviceStatus: data.serviceStatus } : {}),
       adminEmail: data.adminEmail,
       subscription: {
         planCode: data.subscription.planCode,

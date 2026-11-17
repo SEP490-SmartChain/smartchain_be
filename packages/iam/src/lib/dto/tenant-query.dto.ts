@@ -1,5 +1,5 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { TenantStatus } from '@prisma/client';
+import { SellerServiceStatus, TenantStatus } from '@prisma/client';
 import { CursorPaginationQueryDto, i18nMessage } from '@orca/shared';
 import { Transform, Type } from 'class-transformer';
 import {
@@ -63,6 +63,11 @@ export class TenantListQueryDto extends CursorPaginationQueryDto {
   @IsOptional()
   @IsEnum(TenantStatus)
   status?: TenantStatus;
+
+  @ApiPropertyOptional({ enum: SellerServiceStatus })
+  @IsOptional()
+  @IsEnum(SellerServiceStatus)
+  serviceStatus?: SellerServiceStatus;
 
   @ApiPropertyOptional({
     description: 'Filter registered on or after this ISO date',

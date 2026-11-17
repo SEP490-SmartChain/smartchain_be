@@ -233,6 +233,90 @@ export class CustomContractService {
     );
   }
 
+  async pendingInquirySellers(
+    actor: AuthPrincipal,
+    cursor?: string,
+  ): Promise<{
+    sellers: { id: string; name: string; stage: 'REQUESTED' | 'DRAFT' }[];
+    nextCursor: string | null;
+  }> {
+    admin(actor);
+    const take = 20;
+    return this.prisma.withOrcaActor(
+      orcaDatabaseContext(actor, 'contract.read'),
+      async (tx) => {
+        const inquirySettings = await tx.tenantSetting.findMany({
+          where: {
+            key: { startsWith: 'commercial.customInquiry.' },
+            deletedAt: null,
+          },
+          select: { tenantId: true },
+          distinct: ['tenantId'],
+        });
+
+        const draftContracts = await tx.sellerContract.findMany({
+          where: {
+            contractKind: 'CUSTOM',
+            status: 'DRAFT',
+          },
+          select: { tenantId: true },
+          distinct: ['tenantId'],
+        });
+
+        const tenantIds = Array.from(
+          new Set([
+            ...inquirySettings.map((s) => s.tenantId),
+            ...draftContracts.map((c) => c.tenantId),
+          ]),
+        );
+
+        if (tenantIds.length === 0) {
+          return { sellers: [], nextCursor: null };
+        }
+
+        const tenants = await tx.tenant.findMany({
+          where: {
+            id: { in: tenantIds },
+            deletedAt: null,
+            status: 'ACTIVE',
+            serviceStatus: { in: ['PENDING_ACTIVATION', 'ACTIVE'] },
+          },
+          orderBy: { name: 'asc' },
+          take: take + 1,
+          ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+          select: {
+            id: true,
+            name: true,
+            orcaCurrentContract: {
+              select: {
+                id: true,
+                status: true,
+                contractKind: true,
+              },
+            },
+          },
+        });
+
+        const hasMore = tenants.length > take;
+        const page = hasMore ? tenants.slice(0, take) : tenants;
+        const nextCursor = hasMore ? (page[page.length - 1]?.id ?? null) : null;
+
+        const sellers = page.map((tenant) => {
+          const isDraft =
+            tenant.orcaCurrentContract?.contractKind === 'CUSTOM' &&
+            tenant.orcaCurrentContract?.status === 'DRAFT';
+          return {
+            id: tenant.id,
+            name: tenant.name,
+            stage: isDraft ? ('DRAFT' as const) : ('REQUESTED' as const),
+          };
+        });
+
+        return { sellers, nextCursor };
+      },
+    );
+  }
+
   async create(
     actor: AuthPrincipal,
     tenantId: string,
@@ -263,7 +347,17 @@ export class CustomContractService {
           );
         const plan = await tx.servicePlanVersion.findUnique({
           where: { id: input.planVersionId },
+          include: { orcaPlan: { select: { code: true, deletedAt: true } } },
         });
+        if (
+          plan &&
+          (plan.orcaPlan.code !== 'ENTERPRISE' || plan.orcaPlan.deletedAt)
+        )
+          throw commercialError(
+            'CUSTOM_PLAN_VERSION_REQUIRED',
+            'Choose an Enterprise plan version for the negotiated agreement.',
+            'BUSINESS_RULE',
+          );
         const service = await tx.serviceTariffVersion.findFirst({
           where: { id: input.serviceTariffVersionId, status: 'PUBLISHED' },
         });
