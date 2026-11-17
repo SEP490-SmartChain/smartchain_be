@@ -30,7 +30,7 @@ const headers = {
 describe('UC-41 Manager HTTP validation and role contract', () => {
   let app: INestApplication, url: string;
   const iam = { authenticate: jest.fn() };
-  const reviews = { get: jest.fn(), decide: jest.fn() };
+  const reviews = { get: jest.fn(), decide: jest.fn(), finalize: jest.fn() };
   beforeAll(async () => {
     const module = await Test.createTestingModule({
       controllers: [ReceiptReviewController],
@@ -85,12 +85,36 @@ describe('UC-41 Manager HTTP validation and role contract', () => {
       roles: ['WAREHOUSE_MANAGER'],
       warehouseIds: [warehouseId],
     });
-  const post = (body: unknown) =>
-    fetch(`${url}${path}`, {
+  const post = (body: unknown, suffix = '') =>
+    fetch(`${url}${path}${suffix}`, {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
     });
+  it('routes finalization only to Staff currently assigned to the requested warehouse', async () => {
+    const actor = {
+      ...seller,
+      actorScope: 'PLATFORM',
+      tenantId: null,
+      roles: ['WAREHOUSE_STAFF'],
+      warehouseIds: [warehouseId],
+    };
+    iam.authenticate.mockResolvedValue(actor);
+    reviews.finalize.mockResolvedValue({ decision: 'APPROVE' });
+    expect((await post(input, '/finalize')).status).toBe(200);
+    expect(reviews.finalize).toHaveBeenCalledWith(id, input, {
+      actorScope: 'PLATFORM',
+      platformUserId: id,
+      warehouseId,
+      action: 'asn_review.update',
+    });
+    reviews.finalize.mockClear();
+    iam.authenticate.mockResolvedValue({ ...actor, warehouseIds: [] });
+    expect((await post(input, '/finalize')).status).toBe(403);
+    manager();
+    expect((await post(input, '/finalize')).status).toBe(403);
+    expect(reviews.finalize).not.toHaveBeenCalled();
+  });
   it('derives the Manager action and warehouse from authenticated identity', async () => {
     manager();
     const response = await post(input);

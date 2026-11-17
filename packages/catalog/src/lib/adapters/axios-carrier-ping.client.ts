@@ -19,6 +19,7 @@ export class AxiosCarrierPingClient extends CarrierPingHttpClient {
         method: input.method,
         url: input.url,
         headers: input.headers,
+        data: input.data,
         params: input.params,
         timeout: input.timeoutMs,
         maxRedirects: 0,

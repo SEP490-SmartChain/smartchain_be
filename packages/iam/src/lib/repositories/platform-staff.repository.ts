@@ -4,7 +4,7 @@ import { PrismaService } from '@orca/db';
 import { ApplicationError, type CursorPaginatedData } from '@orca/shared';
 
 import type { AuthPrincipal } from '../domain/auth.types';
-import { WAREHOUSE_ASSIGNABLE_ROLES } from '../domain/authz';
+import { isPlatformRole, WAREHOUSE_ASSIGNABLE_ROLES } from '../domain/authz';
 import { orcaDatabaseContext } from '../domain/orca-database-access';
 import { buildOrcaContext } from '../domain/orca-context';
 import type {
@@ -56,6 +56,39 @@ function page<T>(
 @Injectable()
 export class PlatformStaffRepository {
   constructor(private readonly db: PrismaService) {}
+
+  async hasActiveAdminEmail(
+    actor: AuthPrincipal,
+    email: string,
+  ): Promise<boolean> {
+    return this.db.withOrcaContext(
+      buildOrcaContext(actor, 'staff.read'),
+      async (tx) => {
+        const users = await tx.platformUser.findMany({
+          where: {
+            email: { equals: email, mode: 'insensitive' },
+            deletedAt: null,
+          },
+          select: {
+            status: true,
+            roleGrants: {
+              where: { revokedAt: null, role: { deletedAt: null } },
+              select: { role: { select: { code: true } } },
+            },
+          },
+          take: 2,
+        });
+        const user = users[0];
+        const roles = user?.roleGrants.map(({ role }) => role.code) ?? [];
+        return (
+          users.length === 1 &&
+          user?.status === 'ACTIVE' &&
+          roles.includes('ORCA_ADMIN') &&
+          roles.every(isPlatformRole)
+        );
+      },
+    );
+  }
 
   async putawayOptions(actor: AuthPrincipal, warehouseId: string) {
     return this.db.withOrcaContext(

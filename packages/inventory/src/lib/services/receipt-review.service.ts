@@ -174,6 +174,7 @@ export class ReceiptReviewService {
     tx: Prisma.TransactionClient,
     receiptId: string,
     receivingRound: number,
+    videoOnly = false,
   ): Promise<boolean> {
     return (
       (await tx.receiptEvidence.count({
@@ -181,6 +182,9 @@ export class ReceiptReviewService {
           verifiedAt: { not: null },
           deletedAt: null,
           receivingRound,
+          ...(videoOnly
+            ? { contentType: { in: ['video/mp4', 'video/webm'] } }
+            : {}),
           OR: [{ receiptId }, { record: { receiptId } }],
         },
       })) > 0
@@ -197,6 +201,12 @@ export class ReceiptReviewService {
         asnId,
         asnStatus: receipt.asn.status,
         status: receipt.status,
+        hasVerifiedVideo: await this.hasEvidence(
+          tx,
+          receipt.id,
+          receipt.receivingRound,
+          true,
+        ),
         ...readiness(
           receipt,
           await this.hasEvidence(tx, receipt.id, receipt.receivingRound),
@@ -235,6 +245,35 @@ export class ReceiptReviewService {
     input: ReceiptReviewInput,
     context: OrcaRlsContext,
   ) {
+    return this.recordDecision(asnId, input, context, false);
+  }
+
+  async finalize(
+    asnId: string,
+    input: ReceiptReviewInput,
+    context: OrcaRlsContext,
+  ) {
+    this.scope(context, 'asn_review.update');
+    if (input.decision !== 'APPROVE')
+      throw reviewError(
+        'INVALID',
+        'Staff can only finalize the current receipt.',
+      );
+    // Use the existing disposition transaction and its database invariants.
+    return this.recordDecision(
+      asnId,
+      input,
+      { ...context, action: 'asn_review.create' },
+      true,
+    );
+  }
+
+  private async recordDecision(
+    asnId: string,
+    input: ReceiptReviewInput,
+    context: OrcaRlsContext,
+    staffFinalization: boolean,
+  ) {
     this.scope(context, 'asn_review.create');
     const normalized = reviewPayload(asnId, input);
     const actor =
@@ -265,7 +304,12 @@ export class ReceiptReviewService {
         }
         const state = readiness(
           receipt,
-          await this.hasEvidence(tx, receipt.id, receipt.receivingRound),
+          await this.hasEvidence(
+            tx,
+            receipt.id,
+            receipt.receivingRound,
+            staffFinalization,
+          ),
         );
         const inspectionIds = receipt.counts
           .flatMap((c) =>
@@ -364,6 +408,14 @@ export class ReceiptReviewService {
               );
           }
         }
+        const noStock =
+          staffFinalization &&
+          receipt.counts.every((count) =>
+            count.records.every(
+              ({ inspections: [qc] }) =>
+                qc && qc.acceptedQty === 0 && qc.quarantinedQty === 0,
+            ),
+          );
         const id = randomUUID(),
           notificationEventId = randomUUID();
         const review = await tx.receiptReview.create({
@@ -411,7 +463,12 @@ export class ReceiptReviewService {
           where: { id: receipt.id },
           data: {
             version: { increment: 1 },
-            status: input.decision === 'APPROVE' ? 'APPROVED' : 'RECEIVING',
+            status: noStock
+              ? 'COMPLETED'
+              : input.decision === 'APPROVE'
+                ? 'APPROVED'
+                : 'RECEIVING',
+            ...(noStock ? { completedAt: now } : {}),
             ...(input.decision === 'RETURN'
               ? { receivingRound: { increment: 1 } }
               : {}),
@@ -421,8 +478,11 @@ export class ReceiptReviewService {
           where: { id: asnId },
           data: {
             version: { increment: 1 },
-            status:
-              input.decision === 'APPROVE' ? 'READY_FOR_PUTAWAY' : 'RECEIVING',
+            status: noStock
+              ? 'COMPLETED'
+              : input.decision === 'APPROVE'
+                ? 'READY_FOR_PUTAWAY'
+                : 'RECEIVING',
           },
         });
         await tx.outboxEvent.createMany({
@@ -524,7 +584,7 @@ export class ReceiptReviewService {
       )
         throw reviewError(
           'CONFLICT',
-          'Receipt evidence changed. Reload or retry the same Manager decision.',
+          'Receipt evidence changed. Reload or retry the same decision.',
         );
       throw error;
     }
@@ -555,7 +615,7 @@ export class ReceiptReviewService {
   }
   private scope(
     context: OrcaRlsContext,
-    action: 'asn_review.read' | 'asn_review.create',
+    action: 'asn_review.read' | 'asn_review.create' | 'asn_review.update',
   ) {
     if (
       context.actorScope !== 'PLATFORM' ||

@@ -20,7 +20,10 @@ export interface AuditLogEntry {
     | 'IAM_STAFF_WAREHOUSES_ASSIGNED'
     | 'IAM_API_KEY_ISSUED'
     | 'IAM_API_KEY_REVOKED'
-    | 'TARIFF_CHANGED';
+    | 'TARIFF_CHANGED'
+    | 'IAM_GOOGLE_LINKED'
+    | 'IAM_GOOGLE_INVITATION_ACCEPTED'
+    | 'IAM_GOOGLE_BUSINESS_REGISTERED';
   readonly before: Record<string, unknown>;
   readonly after: Record<string, unknown>;
   readonly ip?: string;

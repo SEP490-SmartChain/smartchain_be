@@ -184,6 +184,28 @@ describe('SS-1302 commercial artifact authorization and projection', () => {
       select: { signedPdfKey: true, historyKey: true, originalPdfKey: true },
     });
   });
+  it.each(readers)('scopes custom draft evidence for %s', async (role) => {
+    iam.authenticate.mockResolvedValue(actor(role));
+    const response = await fetch(
+      `${base}/tenants/${id}/contracts/${id}/signed-pdf`,
+      { headers },
+    );
+    expect(response.status).toBe(200);
+    expect(tx.sellerContract.findFirst).toHaveBeenCalledWith({
+      where: {
+        id,
+        tenantId: id,
+        OR:
+          role === 'ORCA_ADMIN'
+            ? [
+                { status: { not: 'DRAFT' } },
+                { status: 'DRAFT', contractKind: 'CUSTOM' },
+              ]
+            : [{ status: { not: 'DRAFT' } }],
+      },
+      select: { signedEvidenceKey: true },
+    });
+  });
   it('never signs missing or scoped-out evidence', async () => {
     tx.contractSigningRequest.findFirst.mockResolvedValue(null);
     const response = await fetch(`${base}/signing-requests/${id}/signed-pdf`, {
@@ -231,7 +253,21 @@ describe('SS-1302 commercial artifact authorization and projection', () => {
         headers,
       });
       expect(response.status).toBe(403);
-      expect(db.withOrcaActor).not.toHaveBeenCalled();
+      if (role === 'ORCA_ADMIN') {
+        expect(db.withOrcaActor).toHaveBeenCalledWith(
+          expect.objectContaining({
+            actorScope: 'PLATFORM',
+            platformUserId: id,
+            action: 'contract.read',
+          }),
+          expect.any(Function),
+        );
+        expect(tx.contractSigningRequest.findFirst).toHaveBeenCalledWith({
+          where: { id, status: 'IN_PROGRESS' },
+        });
+      } else {
+        expect(db.withOrcaActor).not.toHaveBeenCalled();
+      }
     },
   );
   it('rejects anonymous artifact reads before storage', async () => {

@@ -85,6 +85,7 @@ export class CommercialOutboxService
     );
     const event = events[0];
     if (!event) return false;
+    let isIssuingInvoice = false;
     try {
       if (event.type === 'commercial.signing_reconcile' && !event.document_id)
         throw commercialError(
@@ -104,11 +105,17 @@ export class CommercialOutboxService
             : event.type === 'commercial.signing_requested'
               ? await this.signing.process(event.tenant_id, event.aggregate_id)
               : 'COMPLETED';
-      if (result === 'COMPLETED' && event.type !== 'commercial.plan_change_due')
+      if (
+        result === 'COMPLETED' &&
+        event.type !== 'commercial.plan_change_due'
+      ) {
+        isIssuingInvoice = true;
         await this.invoices.issueForVerifiedContract(
           event.tenant_id,
           event.aggregate_id,
         );
+        isIssuingInvoice = false;
+      }
       await this.prisma.withSystemJobContext(
         'commercial_outbox',
         'outbox.update',
@@ -117,10 +124,24 @@ export class CommercialOutboxService
             where: { id: event.id },
             data:
               result === 'WAITING'
-                ? { availableAt: new Date(Date.now() + 30000), lastError: null }
+                ? {
+                    availableAt: new Date(
+                      Date.now() +
+                        (event.type === 'commercial.signing_requested'
+                          ? 120000
+                          : 30000),
+                    ),
+                    lastError: null,
+                  }
                 : {
-                    status: result === 'COMPLETED' ? 'PUBLISHED' : 'FAILED',
-                    publishedAt: result === 'COMPLETED' ? new Date() : null,
+                    status:
+                      result === 'COMPLETED' || result === 'CLOSED'
+                        ? 'PUBLISHED'
+                        : 'FAILED',
+                    publishedAt:
+                      result === 'COMPLETED' || result === 'CLOSED'
+                        ? new Date()
+                        : null,
                     lastError:
                       result === 'STOPPED'
                         ? 'COMMERCIAL.SIGNING_REQUIRES_REVIEW'
@@ -131,6 +152,12 @@ export class CommercialOutboxService
         { tenantId: event.tenant_id, jobId: event.id },
       );
     } catch (error) {
+      const shouldRetryInvoice =
+        isIssuingInvoice &&
+        error instanceof ApplicationError &&
+        (error.retryable ||
+          error.category === 'DEPENDENCY_UNAVAILABLE' ||
+          error.category === 'DEPENDENCY_TIMEOUT');
       await this.prisma.withSystemJobContext(
         'commercial_outbox',
         'outbox.update',
@@ -139,8 +166,13 @@ export class CommercialOutboxService
             where: { id: event.id },
             data: {
               attempts: { increment: 1 },
-              availableAt: new Date(Date.now() + 60000),
-              status: event.attempts >= 4 ? 'FAILED' : 'PENDING',
+              availableAt: new Date(
+                Date.now() + (shouldRetryInvoice ? 300000 : 60000),
+              ),
+              status:
+                event.attempts >= (shouldRetryInvoice ? 9 : 4)
+                  ? 'FAILED'
+                  : 'PENDING',
               lastError:
                 error instanceof ApplicationError
                   ? error.code

@@ -169,6 +169,26 @@ export class CarrierPingService {
 
     const body = response.data as Record<string, unknown> | undefined;
     if (response.status === 200 && body?.['code'] === 200) {
+      // shop/all only needs the token, so a wrong ShopId must be caught against the returned list.
+      const data = body['data'] as { shops?: unknown } | null | undefined;
+      const shops = Array.isArray(data?.shops)
+        ? (data.shops as Record<string, unknown>[])
+        : null;
+      const wantedShopId = headers['ShopId'];
+      if (
+        shops &&
+        wantedShopId &&
+        !shops.some(
+          (shop) => String(shop['_id'] ?? shop['shop_id']) === wantedShopId,
+        )
+      ) {
+        return {
+          status: CarrierCredentialStatus.FAILED,
+          latencyMs,
+          message:
+            'GHN authentication failed: ShopId does not belong to this token',
+        };
+      }
       return {
         status: CarrierCredentialStatus.CONNECTED,
         latencyMs,
@@ -202,9 +222,9 @@ export class CarrierPingService {
       ),
       params: {
         pick_province: 'Hà Nội',
-        pick_district: 'Quận Cầu Giấy',
+        pick_ward: 'Phường Bách Khoa',
         province: 'TP. Hồ Chí Minh',
-        district: 'Quận 1',
+        ward: 'Phường Bến Nghé',
         weight: 1000,
       },
       timeoutMs: CarrierPingService.TIMEOUT_MS,

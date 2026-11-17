@@ -18,6 +18,8 @@ export interface PlanView {
   readonly creditLimitVnd: string | null;
 }
 export interface SigningView {
+  readonly canSignAsOrcaAdmin?: boolean;
+  readonly canRestartSigning?: boolean;
   readonly id: string;
   readonly contractId: string;
   readonly status: string;

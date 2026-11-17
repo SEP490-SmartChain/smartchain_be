@@ -4,7 +4,13 @@ import {
   PutObjectCommand,
   type S3Client,
 } from '@aws-sdk/client-s3';
-import { ApplicationError, ShipmentLabelStorage } from '@orca/shared';
+import {
+  ApplicationError,
+  SHIPMENT_LABEL_MAX_BYTES,
+  ShipmentLabelStorage,
+  shipmentLabelFormat,
+  type ShipmentLabelFormat,
+} from '@orca/shared';
 import {
   S3_UPLOAD_CONFIG,
   type S3UploadConfig,
@@ -18,13 +24,30 @@ function unavailable(): never {
     retryable: true,
   });
 }
-function validateKey(key: string): void {
-  if (!/^shipment-labels\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.pdf$/i.test(key))
+const CONTENT_TYPES: Readonly<Record<ShipmentLabelFormat, string>> = {
+  pdf: 'application/pdf',
+  html: 'text/html; charset=utf-8',
+};
+function validateKey(key: string): ShipmentLabelFormat {
+  const match =
+    /^shipment-labels\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(pdf|html)$/i.exec(key);
+  if (!match)
     throw new ApplicationError({
       category: 'VALIDATION',
       code: 'DISPATCH.INVALID_LABEL_KEY',
       message: 'Invalid shipment label artifact.',
     });
+  return (match[1] ?? '').toLowerCase() as ShipmentLabelFormat;
+}
+function invalidLabel(
+  message: string,
+  category: 'VALIDATION' | 'DEPENDENCY_RESPONSE',
+): never {
+  throw new ApplicationError({
+    category,
+    code: 'DISPATCH.INVALID_LABEL_PDF',
+    message,
+  });
 }
 @Injectable()
 export class S3ShipmentLabelStorage extends ShipmentLabelStorage {
@@ -34,31 +57,30 @@ export class S3ShipmentLabelStorage extends ShipmentLabelStorage {
   ) {
     super();
   }
-  override async put(key: string, pdf: Uint8Array): Promise<void> {
-    validateKey(key);
+  override async put(key: string, label: Uint8Array): Promise<void> {
+    const format = validateKey(key);
     if (
-      pdf.byteLength > 4 * 1024 * 1024 ||
-      Buffer.from(pdf.subarray(0, 5)).toString() !== '%PDF-'
+      label.byteLength > SHIPMENT_LABEL_MAX_BYTES ||
+      shipmentLabelFormat(label) !== format
     )
-      throw new ApplicationError({
-        category: 'VALIDATION',
-        code: 'DISPATCH.INVALID_LABEL_PDF',
-        message: 'A bounded PDF label is required.',
-      });
+      invalidLabel(
+        'A bounded label matching its format is required.',
+        'VALIDATION',
+      );
     await this.client
       .send(
         new PutObjectCommand({
           Bucket: this.config.bucket,
           Key: key,
-          Body: pdf,
-          ContentType: 'application/pdf',
+          Body: label,
+          ContentType: CONTENT_TYPES[format],
         }),
         { abortSignal: AbortSignal.timeout(10000) },
       )
       .catch(unavailable);
   }
   override async get(key: string): Promise<Uint8Array> {
-    validateKey(key);
+    const format = validateKey(key);
     const response = await this.client
       .send(new GetObjectCommand({ Bucket: this.config.bucket, Key: key }), {
         abortSignal: AbortSignal.timeout(10000),
@@ -67,23 +89,15 @@ export class S3ShipmentLabelStorage extends ShipmentLabelStorage {
     if (
       !response.Body ||
       !response.ContentLength ||
-      response.ContentLength > 4 * 1024 * 1024
+      response.ContentLength > SHIPMENT_LABEL_MAX_BYTES
     )
-      throw new ApplicationError({
-        category: 'DEPENDENCY_RESPONSE',
-        code: 'DISPATCH.INVALID_LABEL_PDF',
-        message: 'The label artifact is unavailable.',
-      });
+      invalidLabel('The label artifact is unavailable.', 'DEPENDENCY_RESPONSE');
     const bytes = await response.Body.transformToByteArray().catch(unavailable);
     if (
-      bytes.byteLength > 4 * 1024 * 1024 ||
-      Buffer.from(bytes.subarray(0, 5)).toString() !== '%PDF-'
+      bytes.byteLength > SHIPMENT_LABEL_MAX_BYTES ||
+      shipmentLabelFormat(bytes) !== format
     )
-      throw new ApplicationError({
-        category: 'DEPENDENCY_RESPONSE',
-        code: 'DISPATCH.INVALID_LABEL_PDF',
-        message: 'The label artifact is unavailable.',
-      });
+      invalidLabel('The label artifact is unavailable.', 'DEPENDENCY_RESPONSE');
     return bytes;
   }
 }

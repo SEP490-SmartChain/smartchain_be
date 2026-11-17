@@ -44,6 +44,7 @@ import {
 import {
   PlanCatalogDto,
   PublishedTermsDto,
+  AgreementRatesDto,
   ContractsResponseDto,
   InvoicesResponseDto,
   SellerResourcesDto,
@@ -133,6 +134,16 @@ export class CommercialController {
   @ApiOkEnvelope(PlanCatalogDto)
   plansList(@CurrentUser() actor: AuthPrincipal) {
     return this.plans.list(actor);
+  }
+
+  @Get('agreements/:id/rates')
+  @RequireOrcaAction('tariff.read')
+  @ApiOkEnvelope(AgreementRatesDto)
+  rates(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.plans.agreementRates(actor, id);
   }
 
   @Get('agreements/:id/preview')
@@ -316,7 +327,8 @@ export class CommercialController {
   @RequireOrcaAction('contract.read')
   @ApiOkEnvelope(SigningSessionDto)
   @ApiOperation({
-    summary: 'Current Seller Owner obtains a 15-minute embedded signing link',
+    summary:
+      'Assigned ORCA Admin or current Seller Owner obtains their own 15-minute signing link',
   })
   @Header('Cache-Control', 'no-store')
   session(

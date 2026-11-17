@@ -438,6 +438,7 @@ git diff --check
 | `npm exec nx -- show projects`               | Liệt kê Nx projects                  |
 | `npm exec nx -- graph`                       | Xem dependency graph                 |
 | `npm exec nx -- serve api`                   | Chạy API ở chế độ watch              |
+| `npm run dev`                                | Chạy API và worker song song         |
 | `npm exec nx -- serve worker`                | Chạy worker                          |
 | `npm exec nx -- serve mock3pl`               | Chạy carrier simulator               |
 | `npm exec nx -- affected -t lint test build` | Kiểm tra project bị ảnh hưởng        |

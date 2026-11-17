@@ -652,6 +652,39 @@ const enabled = Boolean(
         (await repo.list({ limit: 100, status: 'DRAFT' }, platform())).items,
       ).toEqual([]);
     });
+    it('only resolves the complete, issued carton label in the assigned warehouse', async () => {
+      const draft = await repo.create(input(), ctx('asn.create'));
+      const submitted = await repo.submit(draft.id, 1, ctx('asn.update'));
+      const label = submitted.cartonLabelRefs[0];
+      if (!label) throw new Error('Expected an issued carton label');
+      const scoped = platform(warehouseStaffId);
+      expect(
+        (await repo.list({ limit: 20, search: label }, scoped)).items.map(
+          (item) => item.id,
+        ),
+      ).toEqual([draft.id]);
+      expect(
+        (
+          await repo.list(
+            { limit: 20, search: `${draft.asnCode}-C9999` },
+            scoped,
+          )
+        ).items,
+      ).toEqual([]);
+      expect(
+        (
+          await repo.list(
+            { limit: 20, search: label },
+            platform(managerId, otherWarehouse),
+          )
+        ).items,
+      ).toEqual([]);
+      expect(
+        (
+          await repo.list({ limit: 20, search: draft.asnCode }, scoped)
+        ).items.map((item) => item.id),
+      ).toContain(draft.id);
+    });
     it('revoking a warehouse assignment blocks reads even with an old actor context', async () => {
       const userId = await principals.platformUser('WAREHOUSE_MANAGER');
       await principals.assignWarehouse(userId, warehouseId);

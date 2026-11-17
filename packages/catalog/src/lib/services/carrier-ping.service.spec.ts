@@ -128,6 +128,27 @@ describe('CarrierPingService', () => {
     );
   });
 
+  it('fails the GHN ping when the ShopId is not among the shops of the token', async () => {
+    httpClient.request.mockResolvedValue({
+      status: 200,
+      data: { code: 200, data: { shops: [{ _id: 220141 }] } },
+    });
+
+    const wrong = await service.ping(
+      'GHN',
+      { apiToken: 'ghn-valid-token', shopId: '2530707' },
+      DeploymentEnvironment.SANDBOX,
+    );
+    const right = await service.ping(
+      'GHN',
+      { apiToken: 'ghn-valid-token', shopId: '220141' },
+      DeploymentEnvironment.SANDBOX,
+    );
+
+    expect(wrong.status).toBe(CarrierCredentialStatus.FAILED);
+    expect(right.status).toBe(CarrierCredentialStatus.CONNECTED);
+  });
+
   it('handles GHN ping failure when API returns code 401 or error message', async () => {
     httpClient.request.mockResolvedValue({
       status: 401,
@@ -166,6 +187,29 @@ describe('CarrierPingService', () => {
         }),
       }),
     );
+  });
+
+  it('pings GHTK with two-level province/ward addresses and no district', async () => {
+    httpClient.request.mockResolvedValue({
+      status: 200,
+      data: { success: true, fee: { fee: 25000 } },
+    });
+
+    await service.ping(
+      'GHTK',
+      { apiToken: 'ghtk-valid-token' },
+      DeploymentEnvironment.SANDBOX,
+    );
+
+    const params = httpClient.request.mock.calls[0]?.[0].params;
+    expect(params).toMatchObject({
+      pick_province: expect.any(String),
+      pick_ward: expect.any(String),
+      province: expect.any(String),
+      ward: expect.any(String),
+    });
+    expect(params).not.toHaveProperty('district');
+    expect(params).not.toHaveProperty('pick_district');
   });
 
   it('uses production URL for GHTK when environment is PRODUCTION', async () => {

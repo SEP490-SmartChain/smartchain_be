@@ -15,10 +15,15 @@ export class PasswordHasher {
     passwordHash: string | undefined,
     password: string,
   ): Promise<boolean> {
-    const matches = await verify(
-      passwordHash ?? (await this.dummyHash),
-      password,
-    );
-    return passwordHash !== undefined && matches;
+    // Google-onboarded users keep `passwordHash: ''` (no password ever set).
+    // argon2.verify('') throws ("pchstr must contain a $"), so verify against
+    // the dummy hash to stay constant-time and fail closed.
+    const hasValidHash =
+      typeof passwordHash === 'string' && passwordHash.startsWith('$argon2');
+    if (!hasValidHash) {
+      await verify(await this.dummyHash, password);
+      return false;
+    }
+    return verify(passwordHash, password);
   }
 }

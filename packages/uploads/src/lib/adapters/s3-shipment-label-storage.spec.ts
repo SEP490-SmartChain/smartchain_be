@@ -30,7 +30,40 @@ describe('Private shipment label storage', () => {
     });
     expect(command.input.ACL).toBeUndefined();
   });
-  it('rejects external URL, HTML and oversized input before S3', async () => {
+  it('stores a GHN HTML label under an .html key with an HTML content type', async () => {
+    const h = harness();
+    const htmlKey = `shipment-labels/${id}/${id}.html`;
+    await h.storage.put(htmlKey, Buffer.from('<!DOCTYPE html><html></html>'));
+    const command = h.send.mock.calls[0]?.[0];
+    expect(command.input).toMatchObject({
+      Key: htmlKey,
+      ContentType: 'text/html; charset=utf-8',
+    });
+  });
+  it('rejects a label whose bytes do not match the key extension', async () => {
+    const h = harness();
+    await expect(
+      h.storage.put(
+        `shipment-labels/${id}/${id}.html`,
+        Buffer.from('%PDF-test'),
+      ),
+    ).rejects.toMatchObject({ code: 'DISPATCH.INVALID_LABEL_PDF' });
+    expect(h.send).not.toHaveBeenCalled();
+  });
+  it('reads only bounded HTML bytes from an .html key', async () => {
+    const h = harness();
+    const body = '<html><body>label</body></html>';
+    h.send.mockResolvedValue({
+      ContentLength: body.length,
+      Body: { transformToByteArray: async () => Buffer.from(body) },
+    });
+    expect(
+      Buffer.from(
+        await h.storage.get(`shipment-labels/${id}/${id}.html`),
+      ).toString(),
+    ).toBe(body);
+  });
+  it('rejects external URL, HTML under a PDF key and oversized input before S3', async () => {
     const h = harness();
     await expect(
       h.storage.put('https://test.invalid', Buffer.from('%PDF-test')),

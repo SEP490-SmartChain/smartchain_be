@@ -61,6 +61,7 @@ export class ReceiptReviewStateDto {
   @ApiProperty() receivingRound!: number;
   @ApiProperty() ready!: boolean;
   @ApiProperty() canApprove!: boolean;
+  @ApiProperty() hasVerifiedVideo!: boolean;
   @ApiProperty() unreportedDiscrepancies!: number;
   @ApiProperty({
     type: () => [ReceiptReviewBlockerDto],

@@ -145,6 +145,12 @@ export class PrismaAsnRepository extends AsnRepository {
     filter: AsnListFilter,
     context: OrcaRlsContext,
   ): Promise<AsnPage> {
+    const cartonLabel =
+      context.actorScope === 'PLATFORM' &&
+      filter.search &&
+      /^ASN-.+-C\d{4}$/i.test(filter.search)
+        ? filter.search.toUpperCase()
+        : null;
     return this.db.withOrcaContext(context, async (tx) => {
       const rows = await tx.inboundShipment.findMany({
         where: {
@@ -156,24 +162,47 @@ export class PrismaAsnRepository extends AsnRepository {
               ? { status: { not: editable } }
               : {}),
           ...(filter.cursor ? { id: { gt: filter.cursor } } : {}),
-          ...(filter.search
-            ? {
-                OR: [
-                  {
-                    asnCode: {
-                      contains: like(filter.search),
-                      mode: 'insensitive',
+          ...(cartonLabel
+            ? { cartonLabelRefs: { array_contains: [cartonLabel] } }
+            : filter.search
+              ? {
+                  OR: [
+                    {
+                      asnCode: {
+                        contains: like(filter.search),
+                        mode: 'insensitive',
+                      },
                     },
-                  },
-                  {
-                    externalReference: {
-                      contains: like(filter.search),
-                      mode: 'insensitive',
+                    {
+                      externalReference: {
+                        contains: like(filter.search),
+                        mode: 'insensitive',
+                      },
                     },
-                  },
-                ],
-              }
-            : {}),
+                    ...(context.actorScope === 'PLATFORM'
+                      ? [
+                          {
+                            orcaInboundLineInboundShipmentId: {
+                              some: {
+                                orcaProduct: {
+                                  OR: [
+                                    {
+                                      sku: {
+                                        equals: filter.search,
+                                        mode: 'insensitive' as const,
+                                      },
+                                    },
+                                    { barcode: { equals: filter.search } },
+                                  ],
+                                },
+                              },
+                            },
+                          },
+                        ]
+                      : []),
+                  ],
+                }
+              : {}),
         },
         include: asnInclude,
         orderBy: { id: 'asc' },

@@ -203,6 +203,17 @@ describe('SS-1078 assigned putaway HTTP validation and roles', () => {
       action: 'inventory.update',
     });
   });
+  it('accepts only the actual destination code and command identity for assigned Staff', async () => {
+    iam.authenticate.mockResolvedValue(principal('WAREHOUSE_STAFF'));
+    const { operationKey, expectedVersion, toBinScan } = confirmation;
+    const input = { operationKey, expectedVersion, toBinScan };
+    expect((await post('confirmation', input)).status).toBe(200);
+    expect(stock.confirm).toHaveBeenCalledWith(
+      id,
+      expect.objectContaining(input),
+      expect.objectContaining({ action: 'inventory.update' }),
+    );
+  });
   it('Manager does not gain Staff confirmation authority', async () => {
     iam.authenticate.mockResolvedValue(principal('WAREHOUSE_MANAGER'));
     expect((await post('confirmation', confirmation)).status).toBe(403);
@@ -250,6 +261,8 @@ describe('SS-1078 assigned putaway HTTP validation and roles', () => {
     { operationKey: 'bad' },
     { expectedVersion: 0 },
     { fromBinScan: '' },
+    { toBinScan: null },
+    { skuScan: null },
     { lotScan: 'x'.repeat(129) },
   ])('refuses forged/invalid physical input %j', async (change) => {
     iam.authenticate.mockResolvedValue(principal('WAREHOUSE_STAFF'));
