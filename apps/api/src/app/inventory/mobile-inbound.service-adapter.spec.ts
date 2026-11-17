@@ -43,6 +43,10 @@ const principal: AuthPrincipal = {
 function adapterWith(
   version: number,
   taskStatus: 'OPEN' | 'COMPLETED',
+  options: {
+    taskBinId?: string;
+    overrideMobileDestination?: PutawayBinOverrideService['overrideMobileDestination'];
+  } = {},
 ): MobileInboundServiceAdapter {
   const asn = {
     id: ASN_ID,
@@ -104,7 +108,7 @@ function adapterWith(
     confirmedQty: taskStatus === 'COMPLETED' ? 800 : 0,
     lotId: '00000550-0000-4000-8000-000000000001',
     fromBinId: '00000420-0000-4000-8000-000000000002',
-    toBinId: BIN_ID,
+    toBinId: options.taskBinId ?? BIN_ID,
     receivingRecordId: RECORD_ID,
     assignedToPlatformUserId: null,
     updatedAt: new Date(),
@@ -150,7 +154,9 @@ function adapterWith(
     {} as unknown as ReceiptStockService,
     {} as unknown as PutawayPlanningService,
     {} as unknown as PutawayConfirmationService,
-    {} as unknown as PutawayBinOverrideService,
+    {
+      overrideMobileDestination: options.overrideMobileDestination,
+    } as unknown as PutawayBinOverrideService,
     {} as unknown as ReceiptEvidenceService,
     db,
   );
@@ -185,5 +191,32 @@ describe('MobileInboundServiceAdapter.confirmPutaway version guard', () => {
       code: 'INBOUND.VERSION_CONFLICT',
       category: 'CONFLICT',
     });
+  });
+
+  it('uses the Staff destination operation when the scanned bin differs', async () => {
+    const denied = new Error('Fixture destination unavailable');
+    const overrideMobileDestination = jest.fn().mockRejectedValue(denied);
+    const adapter = adapterWith(2, 'OPEN', {
+      taskBinId: '00000420-0000-4000-8000-000000000003',
+      overrideMobileDestination,
+    });
+
+    await expect(
+      adapter.confirmPutaway(principal, WAREHOUSE_ID, ASN_ID, {
+        operationKey: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+        expectedReceiptVersion: 2,
+        scannedBinCode: 'QR-BIN-A-01-02',
+      }),
+    ).rejects.toBe(denied);
+    expect(overrideMobileDestination).toHaveBeenCalledWith(
+      TASK_ID,
+      expect.objectContaining({ expectedVersion: 1, toBinId: BIN_ID }),
+      expect.objectContaining({
+        actorScope: 'PLATFORM',
+        platformUserId: STAFF_ID,
+        warehouseId: WAREHOUSE_ID,
+        action: 'putaway.update',
+      }),
+    );
   });
 });

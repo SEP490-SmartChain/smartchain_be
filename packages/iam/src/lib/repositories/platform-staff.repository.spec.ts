@@ -20,6 +20,54 @@ const actor: AuthPrincipal = {
   sessionId: 'fixture-session',
 };
 
+describe('PlatformStaffRepository.hasActiveAdminEmail', () => {
+  it.each([
+    { status: 'ACTIVE', roles: ['ORCA_ADMIN'], count: 1, expected: true },
+    { status: 'LOCKED', roles: ['ORCA_ADMIN'], count: 1, expected: false },
+    { status: 'ACTIVE', roles: ['ORCA_ACCOUNTANT'], count: 1, expected: false },
+    {
+      status: 'ACTIVE',
+      roles: ['ORCA_ADMIN', 'SELLER_OWNER'],
+      count: 1,
+      expected: false,
+    },
+    { status: 'ACTIVE', roles: ['ORCA_ADMIN'], count: 2, expected: false },
+  ])(
+    'accepts only an unambiguous active Admin ($status, $roles, $count)',
+    async ({ status, roles, count, expected }) => {
+      const tx = {
+        platformUser: {
+          findMany: jest.fn().mockResolvedValue(
+            Array.from({ length: count }, () => ({
+              status,
+              roleGrants: roles.map((code) => ({ role: { code } })),
+            })),
+          ),
+        },
+      };
+      const repository = new PlatformStaffRepository({
+        withOrcaContext: (
+          _context: OrcaRlsContext,
+          run: (client: typeof tx) => Promise<unknown>,
+        ) => run(tx),
+      } as unknown as PrismaService);
+
+      await expect(
+        repository.hasActiveAdminEmail(actor, actor.email),
+      ).resolves.toBe(expected);
+      expect(tx.platformUser.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            email: { equals: actor.email, mode: 'insensitive' },
+            deletedAt: null,
+          },
+          take: 2,
+        }),
+      );
+    },
+  );
+});
+
 describe('PlatformStaffRepository.replace', () => {
   const tx = {
     $queryRaw: jest.fn(),

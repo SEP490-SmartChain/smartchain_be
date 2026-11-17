@@ -508,7 +508,14 @@ const enabled = Boolean(
       ).rejects.toMatchObject({ code: 'INBOUND.COUNT_NOT_FOUND' });
     });
     it('denies Manager writes but permits an allowlisted receipt read', async () => {
-      const f = await fixture();
+      const barcode = '0012345678905';
+      const base = await owner.product.findUniqueOrThrow({
+        where: { id: productId },
+      });
+      const scannedProduct = await owner.product.create({
+        data: { ...base, id: randomUUID(), sku: randomUUID(), barcode },
+      });
+      const f = await fixture(scannedProduct.id);
       await expect(
         counts.record(f.asn.id, f.input, context(manager)),
       ).rejects.toMatchObject({ code: 'INBOUND.COUNT_NOT_FOUND' });
@@ -519,7 +526,9 @@ const enabled = Boolean(
       expect(first(state.lines).count).toBeNull();
       expect(state.cartonCount).toBe(20);
       expect(first(state.lines).declaredQty).toBe(10);
+      expect(first(state.lines).barcode).toBe(barcode);
       expect(Object.keys(first(state.lines)).sort()).toEqual([
+        'barcode',
         'count',
         'declaredQty',
         'id',

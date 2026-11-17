@@ -24,7 +24,7 @@ read policies supply this projection; no migration or new write grant is needed.
 - GET, optional UUID cursor: at most 100 minimal operational tasks; Staff sees OPEN plus their own tasks, Manager sees the assigned warehouse. The next cursor is the last visible ID. No Seller/finance/stock balance/ledger projections.
 - GET staff: Manager-only minimal ID/display-name picker through IAM's public service. No email, account administration or warehouse-grant mutation.
 - POST `:taskId/assignment`: operation UUID, expected task version, live Staff ID.
-- POST `:taskId/confirmation`: operation UUID, expected task version, receiving/storage bin scan (code or barcode), exact case-sensitive SKU/lot scans, observed whole quantity.
+- POST `:taskId/confirmation`: `operationKey`, `expectedVersion` and `toBinScan` (the code or barcode of the actual storage bin). The persisted task supplies the full quantity. Legacy clients can also submit all four fields `fromBinScan`, `skuScan`, `lotScan` and `qty`; partial sets are rejected.
 
 The server derives Seller, source stock, lot, bins and actor. RLS remains warehouse/role scoped. `putaway.read/update` are dedicated grants; Manager does not gain the existing inventory.update action. Confirmation locks the original receiving record, then task; P3 owns ordered bin and stock locks. Immutable assignment/scan evidence and optimistic task revision are bound to the transaction. A deferred constraint requires the CONFIRM proof to commit with exactly two actor-bound PUTAWAY ledger deltas and one durable P3 operation. Wrong scans, stale assignments, changed capacity/ownership, blocked or expired lots and unavailable stock roll back the proof, task and both movements.
 
@@ -32,4 +32,10 @@ An exact retry returns the original minimal result even after completion; it sti
 
 Migration `20261012230000_inbound_putaway_confirmation` adds task version and append-only `putaway_actions`. Only the new planning namespace can use scan-evidenced task transitions; existing P3/internal task contracts remain unchanged. Metadata guards still reject stock-driven SKU/lot/source/layout edits. Boolean policy predicates perform private evidence checks only and cannot post stock.
 
-Count, QC, photos and Manager review remain immutable. Quarantine/rejected units do not become SELLABLE through this flow. Receipt/ASN headers keep their independently owned status; this change does not falsely complete receipts with unresolved quarantine. UC-44 relocation, SS-1073 billing/notifications, SS-1304 integration and overall SS-1076 completion are separate remaining work.
+Migration `20261115110000_putaway_destination_confirmation` allows the audit row to record the storage bin and task quantity alone. It leaves the other scan fields null when they were not supplied. Both forms validate against the assigned destination and still require the same inventory movement before commit.
+
+The receipt and ASN finish when the stock ledger accounts for every reviewed unit that
+needed a location and confirms storage for all units received into holding stock. A
+split putaway remains pending until its last portion is confirmed. Quarantined goods
+count as placed once they have been received into quarantine. Their stock stays
+quarantined for the separate disposition workflow.

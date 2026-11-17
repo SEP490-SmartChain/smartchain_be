@@ -321,4 +321,41 @@ describe('UserOutboxConsumerService profile updates', () => {
       }),
     );
   });
+
+  it('audits and publishes Google OAuth user lifecycle events', async () => {
+    for (const [type, expectedAction] of [
+      ['user.google_linked', 'IAM_GOOGLE_LINKED'],
+      ['user.invitation_accepted_via_google', 'IAM_GOOGLE_INVITATION_ACCEPTED'],
+      ['user.google_business_registered', 'IAM_GOOGLE_BUSINESS_REGISTERED'],
+    ] as const) {
+      const h = harness({
+        ...claimedRow,
+        type,
+        payload: {
+          userId: 'user-1',
+          tenantId: 'tenant-1',
+          via: 'google',
+        },
+      });
+      await expect(h.service.processPendingEvents()).resolves.toEqual({
+        processed: 1,
+        succeeded: 1,
+        failed: 0,
+      });
+      expect(h.auditLog.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantId: 'tenant-1',
+          entityType: 'user',
+          entityId: 'user-1',
+          action: expectedAction,
+          outboxEventId: claimedRow.id,
+        }),
+      );
+      expect(h.tx.outboxEvent.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ status: 'PUBLISHED' }),
+        }),
+      );
+    }
+  });
 });

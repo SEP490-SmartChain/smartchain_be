@@ -84,6 +84,8 @@ import { StaffAccountsController } from './iam/staff-accounts.controller';
 import { WorkspaceSettingsController } from './iam/workspace-settings.controller';
 import { InventoryReservationsController } from './inventory/inventory-reservations.controller';
 import { InventoryStocksController } from './inventory/inventory-stocks.controller';
+import { DemandForecastController } from './inventory/demand-forecast.controller';
+import { DemandForecastApiModule } from '@orca/inventory';
 import { InventoryDetailController } from './inventory/inventory-detail.controller';
 import { InventoryExpiryController } from './inventory/inventory-expiry.controller';
 import { InventoryNotificationSettingsController } from './inventory/inventory-notification-settings.controller';
@@ -99,6 +101,8 @@ import { WebhookEndpointController } from './webhooks/webhook-endpoint.controlle
 import { HealthController } from './health.controller';
 import { PlatformCarriersController } from './platform/platform-carriers.controller';
 import { PlatformTariffsController } from './platform/platform-tariffs.controller';
+import { PlatformRateIntelligenceController } from './platform/platform-rate-intelligence.controller';
+import { PlatformRateProposalController } from './platform/platform-rate-proposal.controller';
 import { PlatformDashboardController } from './platform/platform-dashboard.controller';
 import { PlatformTenantsController } from './platform/platform-tenants.controller';
 import { UploadsController } from './uploads/uploads.controller';
@@ -143,6 +147,7 @@ import { createLoggerParams } from './config/logger.config';
       useFactory: createLoggerParams,
     }),
     BullModule.forRootAsync(createBullAsyncOptions()),
+    DemandForecastApiModule,
     I18nModule,
     DbModule,
     IamModule,
@@ -160,7 +165,7 @@ import { createLoggerParams } from './config/logger.config';
     FanoutModule,
     ReconciliationModule.withClaimsStorage(UploadModule),
     UploadModule,
-    PlatformModule,
+    PlatformModule.register({ imports: [RatingModule] }),
   ],
   controllers: [
     OperationsExceptionsController,
@@ -199,6 +204,8 @@ import { createLoggerParams } from './config/logger.config';
     PlatformTenantsController,
     PlatformCarriersController,
     PlatformTariffsController,
+    PlatformRateIntelligenceController,
+    PlatformRateProposalController,
     PlatformCarrierAccountsController,
     PlatformDashboardController,
     AuthController,
@@ -220,6 +227,7 @@ import { createLoggerParams } from './config/logger.config';
     ProductsController,
     InventoryReservationsController,
     InventoryStocksController,
+    DemandForecastController,
     InventoryDetailController,
     InventoryExpiryController,
     InventoryNotificationSettingsController,

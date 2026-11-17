@@ -1151,3 +1151,17 @@ Internal warehouse_return_notices tracks SMTP claim/ACK/UNKNOWN separately from
 seller webhook deliveries; return_event_receipts/failures and warehouse notices
 have forced RLS with function-only access. Request DTOs receive only scoped notice
 status. See [P3 integration](docs/SPRINT6-P3-RETURNS-RECALL.md).
+
+## Rate intelligence snapshots (SS-1268)
+
+`rate_collection_jobs` records each platform collection/import event, including carrier, source, environment, result, trigger, actor, sample marker and content digest. `rate_snapshots` stores append-only purchase-rate observations keyed by carrier/service, route, receiving area, weight range, effective date and version. The pair `(carrier_id, service_id)` is constrained to an actual carrier service. These observations are separate from operational `carrier_rate_cards`; only the existing rating tariff lifecycle makes a purchase rate active for `@orca/rating`.
+
+Both tables are PLATFORM scoped by RLS through the existing `carrier_purchase` resource. Imports are immutable and idempotent per platform actor/key. Sample/public reference tariffs must carry `is_sample=true` and appear as sample data in the UI. Migration: `20261103090000_rate_intelligence_imports`.
+
+### Commercial agreement signing
+
+`commercial_agreements.requires_admin_signature` is an immutable Boolean set when a two-role template is published. Existing agreements default to false. New standard signing requests require a published agreement with this flag and freeze the ORCA signer email in the existing signing snapshot.
+
+`commercial_agreements.admin_signer_email` records the configured representative
+validated by IAM at publication. New requests require that the configured email
+matches the agreement. Existing signing snapshots remain valid after migration.

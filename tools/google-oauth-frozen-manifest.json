@@ -1,0 +1,28 @@
+{
+  "generatedAt": "2026-11-15T14:45:00.000Z",
+  "frozen": {
+    "smartchain_be/packages/iam/src/lib/google-oauth/shared/entities.ts": "8748d6b46c978efe13fbee8405906cd106bad035ae2fab4eaefb371c44a61c91",
+    "smartchain_be/packages/iam/src/lib/google-oauth/shared/in-memory-persistence.ts": "3bac55c7a7609fad6837f737183d8732531cf5860ec324bdcb105a47e642187b",
+    "smartchain_be/packages/iam/src/lib/google-oauth/shared/index.ts": "68ee356d198bf8b5f922ba71642601f1439474df2f68f6069e014617d7ec5ee3",
+    "smartchain_be/packages/iam/src/lib/google-oauth/shared/test-fixtures.ts": "c179db4e8be0238b3dc3ed5ca5339c1c27d7540075dd87f9dd89cd062bc5358c",
+    "smartchain_fe/src/features/google-oauth/shared/contracts.ts": "d3ab7203da10f257538b4f89f373e3e1e71ac88d8338731897591e7f8acf4ee0",
+    "smartchain_fe/src/features/google-oauth/shared/index.ts": "80b83e9ab6dc1f0abbe7a1f5a21ed0e69dc62df740cad9a561fd537167018e1d",
+    "smartchain_fe/src/features/google-oauth/shared/schemas.ts": "087c7dd602dddede26a1c4aea6dd4728b3cb30ef68b4ebcf1faba8c447632dd1",
+    "smartchain_fe/src/features/google-oauth/shared/test-fixtures.ts": "c374dba91a987effa0022b2f39c1ef213b6e575eb71e9f63dbd9ed1167062265",
+    "smartchain_be/packages/db/prisma/migrations/20261115214500_add_user_google_sub/migration.sql": "eced3eddbd442a7ca834a563b1c2762fcb30cfe1a0cc6af7329441aa323844e8"
+  },
+  "protectedRoots": {
+    "smartchain_be/packages/db/prisma/schema.prisma": "cbe830774425968f975488c705e9c24c442c0a6f0d296b0ebeb419a50a55b7b0",
+    "smartchain_be/packages/iam/src/lib/iam.module.ts": "a462718783a1a8a2555d70182d69ca96c9c52bb38507740ae8460711c82c8e30",
+    "smartchain_be/apps/api/src/app/app.module.ts": "5d57b6dc70f1df81dad79555440c65f5b471b0a230538bb53f97026d3cbffc6d",
+    "smartchain_be/package.json": "16dea86bb3716f7b39bd83d0093b57ccf1fd795000e216db822d784b142c9ec8",
+    "smartchain_be/tsconfig.base.json": "52bd22cad9b41b7d52c0915f08f647bcf316a0463971f42608833d2d99026b1c",
+    "smartchain_fe/src/features/auth/components/LoginForm.tsx": "0b166157eb0cc3d4dd5bad444ef13d46f894c10eb8772645f9b844ab4567d9b4",
+    "smartchain_fe/src/features/auth/components/RegisterBusinessForm.tsx": "4d6fef795a8e8daf2f807c81746f3dbb4a2224e6138b4d218d8ee778aef97e64",
+    "smartchain_fe/messages/vi.json": "7cb4aa49f90966ad9e0001f3df8988201fcaea329b195b082343785b1663084f",
+    "smartchain_fe/messages/en.json": "d412629a80ec5a65d2ca0372c066ea94c9a15cbb651fbd30941ffacb72869bfe",
+    "smartchain_fe/package.json": "1045e119665140974ca1dea840006c772122963965880b6bdd948b50ab73fae6",
+    "smartchain_fe/tsconfig.json": "3d5e3299d768308d3a9c4bbdce668af7309e9f623d76d39dfb0628d3f691c8c2"
+  },
+  "mobileInbound": {}
+}

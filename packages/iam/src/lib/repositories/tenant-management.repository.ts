@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import type { Prisma, TenantStatus } from '@prisma/client';
+import type { Prisma, SellerServiceStatus, TenantStatus } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '@orca/db';
 
@@ -43,6 +43,7 @@ export interface TenantSummaryData {
   readonly name: string;
   readonly slug: string;
   readonly status: TenantStatus;
+  readonly serviceStatus?: SellerServiceStatus;
   readonly adminEmail: string | null;
   readonly subscription: {
     readonly planCode: string | null;
@@ -88,6 +89,7 @@ export interface FindPaginatedTenantsParams {
   readonly limit: number;
   readonly search?: string;
   readonly status?: TenantStatus;
+  readonly serviceStatus?: SellerServiceStatus;
   readonly registeredFrom?: string;
   readonly registeredTo?: string;
   readonly sortBy?: 'createdAt' | 'name' | 'status';
@@ -127,6 +129,7 @@ export class TenantManagementRepository {
       limit,
       search,
       status,
+      serviceStatus,
       registeredFrom,
       registeredTo,
       sortBy = 'createdAt',
@@ -171,6 +174,7 @@ export class TenantManagementRepository {
     const where: Prisma.TenantWhereInput = {
       deletedAt: null,
       ...(status ? { status } : {}),
+      ...(serviceStatus ? { serviceStatus } : {}),
       ...(registeredFrom || registeredTo ? { createdAt: createdAtFilter } : {}),
       ...(search
         ? {
@@ -297,6 +301,7 @@ export class TenantManagementRepository {
         name: tenant.name,
         slug: tenant.slug,
         status: tenant.status,
+        serviceStatus: tenant.serviceStatus,
         adminEmail: adminUserMap.get(tenant.id) ?? null,
         subscription: {
           planCode: sub?.plan?.code ?? null,
@@ -485,6 +490,7 @@ export class TenantManagementRepository {
         name: tenant.name,
         slug: tenant.slug,
         status: tenant.status,
+        serviceStatus: tenant.serviceStatus,
         phone: phoneSetting?.value ?? null,
         taxId: taxIdSetting?.value ?? null,
         adminEmail: fallbackAdminEmail,

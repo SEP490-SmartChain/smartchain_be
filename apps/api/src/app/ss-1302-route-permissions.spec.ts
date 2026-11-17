@@ -78,6 +78,7 @@ import {
   WarehouseInventoryNotificationSettingsController,
 } from './inventory/inventory-notification-settings.controller';
 import { InventoryReservationsController } from './inventory/inventory-reservations.controller';
+import { DemandForecastController } from './inventory/demand-forecast.controller';
 import { InventoryStocksController } from './inventory/inventory-stocks.controller';
 import { MobileInboundController } from './inventory/mobile-inbound.controller';
 import { OrderIngestController } from './orders/order-ingest.controller';
@@ -87,6 +88,8 @@ import { PickingController } from './orders/picking.controller';
 import { PlatformCarrierAccountsController } from './platform/platform-carrier-accounts.controller';
 import { PlatformCarriersController } from './platform/platform-carriers.controller';
 import { PlatformTariffsController } from './platform/platform-tariffs.controller';
+import { PlatformRateIntelligenceController } from './platform/platform-rate-intelligence.controller';
+import { PlatformRateProposalController } from './platform/platform-rate-proposal.controller';
 import { CarrierBreakersController } from './shipments/carrier-breakers.controller';
 import { ShipmentsController } from './shipments/shipments.controller';
 import { AdminDivisionsController } from './warehouse/admin-divisions.controller';
@@ -381,6 +384,7 @@ const AUDIT: readonly ControllerAudit[] = [
       mockPayment: OWNER,
       finalizeClosure: CONTRACT_WRITERS,
       plansList: FINANCIAL,
+      rates: FINANCIAL,
       preview: FINANCIAL,
       contractPdf: FINANCIAL,
       originalPdf: FINANCIAL,
@@ -408,6 +412,7 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: CommercialAdminController,
     methods: {
+      pendingInquirySellers: FINANCIAL,
       reconcile: CONTRACT_WRITERS,
       inquire: CONTRACT_WRITERS,
       ownInquiries: FINANCIAL,
@@ -604,7 +609,7 @@ const AUDIT: readonly ControllerAudit[] = [
   },
   {
     controller: ReceiptReviewController,
-    methods: { get: RECEIVERS, decide: MANAGER },
+    methods: { get: RECEIVERS, decide: MANAGER, finalize: STAFF },
   },
   {
     controller: ReceiptCartonController,
@@ -628,7 +633,7 @@ const AUDIT: readonly ControllerAudit[] = [
     },
   },
   {
-    // UC-42/43: assigned Manager plans/assigns; assigned Staff confirms scans.
+    // UC-42/43: assigned Manager plans/assigns; assigned Staff confirms the storage bin.
     controller: PutawayController,
     methods: {
       waiting: RECEIVERS,
@@ -671,6 +676,11 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: InventoryStocksController,
     methods: { list: SELLERS, summary: SELLERS, runningLow: SELLERS },
+  },
+  {
+    // UC-164 optional AI: own Seller Owner only; RLS repeats the owner gate.
+    controller: DemandForecastController,
+    methods: { create: OWNER, list: OWNER, status: OWNER, retry: OWNER },
   },
   {
     controller: InventoryExpiryController,
@@ -755,6 +765,34 @@ const AUDIT: readonly ControllerAudit[] = [
       preview: ADMIN,
       read: TARIFF_STAFF,
       close: TARIFF_STAFF,
+      purchaseSuggestion: TARIFF_STAFF,
+    },
+  },
+  {
+    controller: PlatformRateIntelligenceController,
+    methods: {
+      jobs: TARIFF_STAFF,
+      scenarios: TARIFF_STAFF,
+      createScenario: TARIFF_STAFF,
+      updateScenario: TARIFF_STAFF,
+      updateScenarioStatus: TARIFF_STAFF,
+      collect: TARIFF_STAFF,
+      snapshots: TARIFF_STAFF,
+      previewImport: TARIFF_STAFF,
+      import: TARIFF_STAFF,
+    },
+  },
+  {
+    controller: PlatformRateProposalController,
+    methods: {
+      quotes: INTEGRATION_OPERATORS,
+      alerts: INTEGRATION_OPERATORS,
+      list: INTEGRATION_OPERATORS,
+      get: INTEGRATION_OPERATORS,
+      generate: INTEGRATION_OPERATORS,
+      approve: INTEGRATION_OPERATORS,
+      remove: INTEGRATION_OPERATORS,
+      reject: INTEGRATION_OPERATORS,
     },
   },
   {

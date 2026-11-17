@@ -31,6 +31,11 @@ export class PlatformStaffService {
     this.requireAdmin(actor);
     return this.repository.list(actor, query);
   }
+
+  hasActiveAdminEmail(actor: AuthPrincipal, email: string): Promise<boolean> {
+    this.requireAdmin(actor);
+    return this.repository.hasActiveAdminEmail(actor, email);
+  }
   warehouseOptions(
     actor: AuthPrincipal,
     query: PlatformStaffQueryDto,

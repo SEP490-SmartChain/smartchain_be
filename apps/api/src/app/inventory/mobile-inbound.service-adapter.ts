@@ -786,7 +786,7 @@ export class MobileInboundServiceAdapter {
       let task = initial;
       if (task.status !== 'COMPLETED') {
         if (task.toBinId !== bin.id) {
-          await this.overrides.overrideBin(
+          await this.overrides.overrideMobileDestination(
             task.id,
             {
               operationKey: operationKeyFor(
@@ -917,13 +917,10 @@ export class MobileInboundServiceAdapter {
     );
     await this.db.withOrcaActor(
       this.context(principal, 'asn_discrepancy.create', warehouseId),
-      async (tx) => {
-        const existing = await tx.outboxEvent.findUnique({
-          where: { id },
-          select: { id: true },
-        });
-        if (existing) return;
-        await tx.outboxEvent.create({
+      (tx) =>
+        tx.outboxEvent.createMany({
+          // The reporting actor can insert this event, but cannot read the outbox.
+          skipDuplicates: true,
           data: {
             id,
             tenantId: asn.tenantId,
@@ -950,8 +947,7 @@ export class MobileInboundServiceAdapter {
             },
             schemaVersion: 1,
           },
-        });
-      },
+        }),
     );
   }
 

@@ -353,6 +353,10 @@ const enabled = Boolean(
     it('shows current waiting capacity to Staff and Manager, then removes the receipt after planning', async () => {
       const w = await warehouse([100]);
       const f = await received(w);
+      const [discrepancyRead] = await worker.$queryRaw<
+        { allowed: boolean }[]
+      >`SELECT has_table_privilege(current_user, 'public.inbound_discrepancies', 'SELECT') AS allowed`;
+      expect(discrepancyRead).toEqual({ allowed: false });
       expect(await planner.generate(f.record.id, f.tenantId)).toMatchObject({
         status: 'CAPACITY_REQUIRED',
       });
@@ -673,6 +677,42 @@ const enabled = Boolean(
         await owner.putawayBinOverride.count({ where: { taskId: f.task.id } }),
       ).toBe(0);
     });
+    it('retargets a mobile task only for its assigned Staff member', async () => {
+      const f = await taskFixture([1000, 1000]);
+      await claim(f);
+      const input = overrideInput(f, 2);
+      const coworker = await principals.platformUser('WAREHOUSE_STAFF');
+      await principals.assignWarehouse(coworker, f.w.id);
+
+      await expect(
+        overrides().overrideMobileDestination(
+          f.task.id,
+          input,
+          context(f.w.id, 'putaway.update', coworker),
+        ),
+      ).rejects.toThrow('assigned to another warehouse user');
+      await expect(
+        overrides().overrideMobileDestination(
+          f.task.id,
+          input,
+          context(f.w.id, 'putaway.update', manager),
+        ),
+      ).rejects.toThrow('required role');
+      await expect(
+        overrides().overrideMobileDestination(
+          f.task.id,
+          input,
+          context(f.w.id, 'putaway.update'),
+        ),
+      ).resolves.toMatchObject({
+        actorId: staff,
+        toBinId: input.toBinId,
+        version: 3,
+      });
+      expect(
+        await owner.putawayBinOverride.count({ where: { taskId: f.task.id } }),
+      ).toBe(1);
+    });
     it.each([
       'weight',
       'volume',
@@ -860,6 +900,82 @@ const enabled = Boolean(
       expect(ledger.every((x) => x.actorPlatformUserId === staff)).toBe(true);
       expect(
         await owner.putawayAction.count({ where: { taskId: f.task.id } }),
+      ).toBe(2);
+    });
+    it('accepts the task product barcode and rejects unrelated product codes from a phone scan', async () => {
+      const f = await taskFixture();
+      const barcode = '8930000000123';
+      await owner.product.update({
+        where: { id: f.f.product.id },
+        data: { barcode },
+      });
+      await claim(f);
+      const scope = context(f.w.id, 'inventory.update');
+      await expect(
+        service().confirm(
+          f.task.id,
+          { ...f.input, skuScan: '8930000000000' },
+          scope,
+        ),
+      ).rejects.toMatchObject({ code: 'INBOUND.PUTAWAY_CONFLICT' });
+      await expect(
+        service().confirm(f.task.id, { ...f.input, skuScan: barcode }, scope),
+      ).resolves.toMatchObject({
+        status: 'COMPLETED',
+        confirmedQty: f.input.qty,
+      });
+    });
+    it('confirms the assigned quantity at the actual storage bin without inventing other scans', async () => {
+      const f = await taskFixture();
+      await claim(f);
+      const scope = context(f.w.id, 'inventory.update');
+      const input = {
+        operationKey: f.input.operationKey,
+        expectedVersion: f.input.expectedVersion,
+        toBinScan: f.input.toBinScan,
+      };
+      await expect(
+        service().confirm(
+          f.task.id,
+          { ...input, skuScan: f.input.skuScan },
+          scope,
+        ),
+      ).rejects.toMatchObject({ code: 'INBOUND.PUTAWAY_INVALID' });
+      await expect(
+        service().confirm(
+          f.task.id,
+          { ...input, toBinScan: f.input.fromBinScan },
+          scope,
+        ),
+      ).rejects.toMatchObject({ code: 'INBOUND.PUTAWAY_CONFLICT' });
+      expect(
+        await owner.putawayAction.count({
+          where: { taskId: f.task.id, kind: 'CONFIRM' },
+        }),
+      ).toBe(0);
+      const result = await service().confirm(f.task.id, input, scope);
+      expect(result).toMatchObject({
+        status: 'COMPLETED',
+        confirmedQty: f.input.qty,
+      });
+      await expect(service().confirm(f.task.id, input, scope)).resolves.toEqual(
+        result,
+      );
+      expect(
+        await owner.putawayAction.findFirstOrThrow({
+          where: { taskId: f.task.id, kind: 'CONFIRM' },
+        }),
+      ).toMatchObject({
+        qty: f.input.qty,
+        toBinScan: input.toBinScan,
+        fromBinScan: null,
+        skuScan: null,
+        lotScan: null,
+      });
+      expect(
+        await owner.inventoryTransaction.count({
+          where: { refId: f.task.id, type: 'PUTAWAY' },
+        }),
       ).toBe(2);
     });
     it('returns an exact committed retry; rejects changed scans, operation or revision without another move', async () => {
@@ -1248,6 +1364,10 @@ const enabled = Boolean(
           orderBy: { qty: 'desc' },
         });
       expect(tasks.map((t) => t.qty)).toEqual([4, 3]);
+      const header = await owner.inboundReceipt.findUniqueOrThrow({
+        where: { id: f.f.record.receiptId ?? '' },
+      });
+      let remaining = 7;
       for (const t of tasks) {
         await service().assign(
           t.id,
@@ -1264,7 +1384,24 @@ const enabled = Boolean(
           },
           context(f.w.id, 'inventory.update'),
         );
+        remaining -= t.qty;
+        expect(
+          await owner.inboundShipment.findUniqueOrThrow({
+            where: { id: header.inboundShipmentId },
+          }),
+        ).toMatchObject({
+          status: remaining ? 'READY_FOR_PUTAWAY' : 'COMPLETED',
+        });
       }
+      expect(
+        await owner.inboundReceipt.findUniqueOrThrow({
+          where: { id: header.id },
+        }),
+      ).toMatchObject({
+        status: 'COMPLETED',
+        completedAt: expect.any(Date),
+        version: header.version + 1,
+      });
       const stocks = await owner.inventoryStock.findMany({
         where: { warehouseId: f.w.id },
       });
@@ -1283,6 +1420,28 @@ const enabled = Boolean(
           where: { warehouseId: f.w.id, type: 'PUTAWAY' },
         }),
       ).toBe(4);
+    });
+
+    it('closes receiving when all quarantined goods have been placed safely', async () => {
+      const w = await warehouse();
+      const f = await received(w, 7, true, undefined, 7);
+      const header = await owner.inboundReceipt.findUniqueOrThrow({
+        where: { id: f.record.receiptId ?? '' },
+      });
+      expect(header.status).toBe('COMPLETED');
+      expect(
+        await owner.inboundShipment.findUniqueOrThrow({
+          where: { id: header.inboundShipmentId },
+        }),
+      ).toMatchObject({ status: 'COMPLETED' });
+      expect(
+        await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: f.stockId },
+        }),
+      ).toMatchObject({
+        stockState: 'QUARANTINE',
+        onHandQty: 7,
+      });
     });
 
     const relocation = () =>

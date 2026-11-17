@@ -322,6 +322,10 @@ const DATABASE_ACTION_GRANTS: Readonly<
     roles: ['WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'],
     requiresWarehouse: true,
   },
+  'asn_review.update': {
+    roles: ['WAREHOUSE_STAFF'],
+    requiresWarehouse: true,
+  },
   // UC-41 / SS-1073: the Owner's edge workflow only claims delivery, never receiving effects.
   'asn_notification.read': { roles: ['SELLER_OWNER'] },
   'asn_notification.update': { roles: ['SELLER_OWNER'] },

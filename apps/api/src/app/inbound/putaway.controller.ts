@@ -125,7 +125,7 @@ export class PutawayController {
   @RequireOrcaAction('inventory.update')
   @ApiOperation({
     summary:
-      'UC-43: Assigned Staff scans both bins, SKU, lot and exact quantity; atomic InventoryFacade.move to SELLABLE, durable replay',
+      'UC-43: Assigned Staff confirms the storage bin for the full task; the full scan confirmation is also supported. Stock movement and replay are atomic.',
   })
   @ApiOkEnvelope(PutawayResultDto)
   @ApiErrorEnvelope(

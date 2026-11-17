@@ -33,6 +33,14 @@ export class InquiryViewDto extends InquiryStateDto {
 export class InquiryListDto {
   @ApiProperty({ type: [InquiryViewDto] }) inquiries!: InquiryViewDto[];
 }
+export class InquirySellerDto extends CommercialIdDto {
+  @ApiProperty() name!: string;
+  @ApiProperty({ enum: ['REQUESTED', 'DRAFT'] }) stage!: 'REQUESTED' | 'DRAFT';
+}
+export class InquiryInboxDto {
+  @ApiProperty({ type: [InquirySellerDto] }) sellers!: InquirySellerDto[];
+  @ApiProperty({ nullable: true, format: 'uuid' }) nextCursor!: string | null;
+}
 export class ReconciliationQueuedDto {
   @ApiProperty() queued!: boolean;
 }
@@ -95,6 +103,8 @@ export class SigningStateDto extends CommercialIdDto {
     | string
     | null;
   @ApiProperty() hasEvidence!: boolean;
+  @ApiProperty({ required: false }) canSignAsOrcaAdmin?: boolean;
+  @ApiProperty({ required: false }) canRestartSigning?: boolean;
 }
 export class ContractsResponseDto extends ServiceStateDto {
   @ApiProperty({ nullable: true }) currentContractId!: string | null;
@@ -132,9 +142,55 @@ export class TariffChoiceDto extends CommercialIdDto {
     | null;
 }
 export class PlanChoiceDto extends SellerResourceDto {
+  @ApiProperty({ type: String, nullable: true })
+  publishedAgreementVersionRef!: string | null;
+  @ApiProperty({ type: String, nullable: true })
+  availableAgreementVersionRef!: string | null;
   @ApiProperty() code!: string;
   @ApiProperty() versionNo!: number;
   @ApiProperty() monthlyFeeVnd!: string;
+  @ApiProperty() warehouseAllowance!: number;
+  @ApiProperty() salesOrderAllowance!: number;
+  @ApiProperty() storageAllowanceM3!: string;
+  @ApiProperty({ type: [String] }) includedServices!: string[];
+  @ApiProperty({ format: 'date-time' }) effectiveFrom!: string;
+  @ApiProperty({ format: 'date-time', nullable: true }) effectiveTo!:
+    | string
+    | null;
+}
+class AgreementServiceRateDto {
+  @ApiProperty() feeType!: string;
+  @ApiProperty() unit!: string;
+  @ApiProperty() lowerBound!: string;
+  @ApiProperty({ type: String, nullable: true }) upperBound!: string | null;
+  @ApiProperty() unitPriceVnd!: string;
+}
+class AgreementFreightRateDto {
+  @ApiProperty() direction!: string;
+  @ApiProperty() laneCode!: string;
+  @ApiProperty() minWeightG!: number;
+  @ApiProperty({ type: Number, nullable: true }) maxWeightG!: number | null;
+  @ApiProperty() basePriceVnd!: string;
+  @ApiProperty() stepWeightG!: number;
+  @ApiProperty() stepPriceVnd!: string;
+}
+class AgreementServiceRatesDto {
+  @ApiProperty() code!: string;
+  @ApiProperty() versionNo!: number;
+  @ApiProperty({ type: [AgreementServiceRateDto] })
+  lines!: AgreementServiceRateDto[];
+}
+class AgreementFreightRatesDto {
+  @ApiProperty() code!: string;
+  @ApiProperty() versionNo!: number;
+  @ApiProperty({ type: [AgreementFreightRateDto] })
+  lines!: AgreementFreightRateDto[];
+}
+export class AgreementRatesDto {
+  @ApiProperty({ type: AgreementServiceRatesDto })
+  service!: AgreementServiceRatesDto;
+  @ApiProperty({ type: AgreementFreightRatesDto })
+  freight!: AgreementFreightRatesDto;
 }
 export class PublishedTermsDto {
   @ApiProperty({ type: [PlanChoiceDto] }) plans!: PlanChoiceDto[];

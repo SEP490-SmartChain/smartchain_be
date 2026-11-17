@@ -29,7 +29,8 @@ Các biến BE cần điền/đối chiếu:
 | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `PASSWORD_RESET_SECRET`                                                      | Secret riêng theo hướng dẫn trong `.env.example`                                                            |
 | `SIGNNOW_API_BASE_URL`                                                                                                  | `https://api.signnow.com` cho mẫu demo hiện tại; eval phải dùng endpoint và template thuộc eval             |
 | `SIGNNOW_ACCESS_TOKEN`                                                                                                  | Token được phép truy cập template; điền **chỉ trong `.env` BE**                                             |
-| `SIGNNOW_TEMPLATE_ID`                                                                                                   | Mẫu rev3 demo trong file ví dụ, hoặc ID mẫu đã review mà tài khoản được phép truy cập                       |
+| `SIGNNOW_TEMPLATE_ID`                                                                                                   | ID mẫu SignNow đã review có hai vai trò ký                                                                  |
+| `SIGNNOW_ADMIN_SIGNER_EMAIL`                                                                                            | Email tài khoản ORCA Admin được ủy quyền ký thay mặt ORCA                                                   |
 | `SIGNNOW_TIMEOUT_MS`                                                                                                    | `15000`                                                                                                     |
 | `SIGNNOW_WEBHOOK_SECRET`                                                                                                | Secret của event subscription nếu cấu hình callback; localhost vẫn có worker polling                        |
 | `S3_ENDPOINT`, `S3_PRESIGN_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_FORCE_PATH_STYLE` | Cùng private storage cho API/worker; endpoint presign phải truy cập được từ trình duyệt, CORS cho origin FE |
@@ -52,10 +53,20 @@ Khi chuyển từ nhánh khác sang SS-990, generate lại Prisma Client rồi k
 Để Seller thấy gói chọn được, môi trường phải có:
 
 1. Admin, Seller Owner đã xác minh email, cùng role/grant đúng scope. Seller Owner test cần chưa có hợp đồng hiện hành.
-2. Plan version Basic và Standard, service tariff và freight tariff ở trạng thái PUBLISHED. Basic demo hiện tại 7 triệu/tháng, 1 kho, 500 đơn; Standard 12 triệu/tháng, 3 kho, 1.500 đơn. Hợp đồng cũ giữ phí đã chốt.
-3. Admin công bố agreement cho từng plan qua màn hình Plans hoặc Swagger `/docs`: chọn đúng hai tariff version, template ID, role `Role 1` và mode `BUSINESS_PROFILE_V1` cho mẫu rev3. Deposit, credit limit và claim cap cần theo điều khoản đã chốt; không dùng ID bản ghi từ máy khác.
+2. Plan version Basic và Standard, service tariff và freight tariff ở trạng thái PUBLISHED. Phiên bản Basic mới dùng 4 triệu/tháng, 1 kho, 500 đơn. Standard dùng 12 triệu/tháng, 3 kho, 1.500 đơn. Hợp đồng cũ giữ phí đã chốt.
+3. Admin công bố agreement mới cho từng plan qua màn hình Plans hoặc Swagger `/docs`. Chọn hai tariff version, template ID có hai vai trò, tên vai trò Seller Owner trên SignNow, và mode tương ứng với các trường của mẫu. Deposit, credit limit và claim cap theo điều khoản đã chốt.
 
-Mẫu rev3 demo có 30 trang, 21 trường text và một chữ ký Seller Owner. Mẫu thuộc tài khoản provider; quyền truy cập mẫu phải khớp token. Đổi template ID trong env chỉ đổi giá trị fallback khi **công bố agreement mới**; không ghi đè template của hợp đồng đã chuẩn bị/ký.
+Khi lấy rev3 demo làm cơ sở, tạo bản mẫu mới rồi thêm trường chữ ký bắt buộc cho vai trò chính xác `ORCA Admin`. Giữ chữ ký Seller Owner và các trường text hiện có của vai trò Seller Owner. Quyền truy cập mẫu phải khớp token. Đổi template ID trong env dùng mẫu mới khi công bố agreement mới. Các yêu cầu ký đã tạo dùng mẫu đã lưu trong yêu cầu.
+
+Áp migration `20261115000000_commercial_bilateral_signing` và
+`20261115010000_commercial_signer_preflight` trong môi trường demo trước khi công bố
+agreement mới. Khi công bố, IAM kiểm tra email cấu hình thuộc đúng một tài khoản
+ORCA Admin đang hoạt động. Nếu đổi email cấu hình, cần công bố lại agreement.
+
+Khi một yêu cầu ký bị lỗi, màn Hợp đồng chỉ cho chọn lại gói nếu worker có đủ
+bằng chứng rằng yêu cầu cũ không còn khả năng hoàn tất. Admin có thể nhập ID
+tài liệu từ SignNow để đối soát yêu cầu đã dừng hoặc thử lại phát hành hóa đơn
+của hợp đồng đã ký. Một hợp đồng chỉ có một hóa đơn khởi tạo.
 
 ## 3. Chạy nhẹ RAM
 
@@ -93,6 +104,15 @@ FE mặc định [http://localhost:2324](http://localhost:2324), API mặc đị
 Instance trên máy đang demo dùng FE **2326**, API **3006** và database `ss990_test` trên **5435**. Các port này không bắt buộc cho máy khác. Nếu đổi port, đổi `AUTH_WEB_ORIGIN`, FE API target và storage CORS cùng nhau. Proxy PDF test ở 9002 trên máy demo không phải dịch vụ được pull từ Git; máy khác dùng endpoint storage của mình với CORS phù hợp.
 
 ## 4. Kiểm tra ký
+
+Mẫu TEST ONLY có tiêu đề ORCA Admin in đậm là
+`7ef029ad44744395acecfc40c7b74bb69b1e6c69`. Công bố một phiên bản điều khoản mới
+với mẫu này để áp dụng cho yêu cầu ký tạo sau đó. Trước khi xác nhận, Owner xem
+phí tháng đầu, cọc, các dòng phí dịch vụ và cước Seller từ hai phiên bản bảng giá
+gắn với đúng điều khoản. Yêu cầu ký mới ghi thông tin đã xác nhận thành chữ tĩnh
+và giữ lại các ô chữ ký. Worker đối chiếu chữ tĩnh với snapshot trước khi chấp nhận.
+Khi chuẩn bị hợp đồng, tên doanh nghiệp phải khớp tên cửa hàng đang lưu. Số liên hệ
+và mã số thuế phải khớp giá trị đăng ký nếu hồ sơ đã có các thông tin đó.
 
 Đăng nhập Seller Owner → Cài đặt → Hợp đồng điện tử → chọn gói → điền thông tin bên ký → xem mẫu → xác nhận chuẩn bị → mở signNow và tự hoàn tất chữ ký.
 

@@ -5,7 +5,11 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
-import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
+import {
+  orcaDatabaseContext,
+  PlatformStaffService,
+  type AuthPrincipal,
+} from '@orca/iam';
 import { PrivateArtifactStorage } from '@orca/uploads';
 
 import { commercialError } from '../domain/commercial.errors';
@@ -23,7 +27,6 @@ import type {
 } from '../dto/commercial.dto';
 import { mockPaymentsEnabled } from './mock-onboarding-payment.service';
 import { SignNowPort } from '../ports/signnow.port';
-import { ORCA_REFERENCE_16_SHA256 } from '../adapters/orca-template-layout';
 
 export const COMMERCIAL_TEMPLATE_FIELDS = [
   'seller_name',
@@ -59,6 +62,7 @@ export class PlanCatalogService {
     private readonly signNow: SignNowPort,
     private readonly artifacts: PrivateArtifactStorage,
     private readonly config: ConfigService,
+    private readonly platformStaff: PlatformStaffService,
   ) {}
 
   async preview(
@@ -83,6 +87,119 @@ export class PlanCatalogService {
         'Reload the current standard terms before preview.',
       );
     return this.artifacts.download(agreement.originalPdfKey);
+  }
+
+  async agreementRates(
+    actor: AuthPrincipal,
+    id: string,
+  ): Promise<{
+    service: {
+      code: string;
+      versionNo: number;
+      lines: {
+        feeType: string;
+        unit: string;
+        lowerBound: string;
+        upperBound: string | null;
+        unitPriceVnd: string;
+      }[];
+    };
+    freight: {
+      code: string;
+      versionNo: number;
+      lines: {
+        direction: string;
+        laneCode: string;
+        minWeightG: number;
+        maxWeightG: number | null;
+        basePriceVnd: string;
+        stepWeightG: number;
+        stepPriceVnd: string;
+      }[];
+    };
+  }> {
+    const catalog = await this.list(actor);
+    if (!catalog.plans.some((plan) => plan.agreementId === id))
+      throw commercialError(
+        'AGREEMENT_STALE',
+        'Reload the current standard terms before preview.',
+      );
+    const agreement = await this.prisma.withOrcaActor(
+      orcaDatabaseContext(actor, 'tariff.read'),
+      (tx) =>
+        tx.commercialAgreement.findFirst({
+          where: { id, retiredAt: null },
+          select: {
+            serviceTariff: {
+              select: {
+                code: true,
+                versionNo: true,
+                lines: {
+                  orderBy: [
+                    { feeType: 'asc' },
+                    { unit: 'asc' },
+                    { lowerBound: 'asc' },
+                  ],
+                  select: {
+                    feeType: true,
+                    unit: true,
+                    lowerBound: true,
+                    upperBound: true,
+                    unitPriceVnd: true,
+                  },
+                },
+              },
+            },
+            freightTariff: {
+              select: {
+                code: true,
+                versionNo: true,
+                lines: {
+                  orderBy: [
+                    { direction: 'asc' },
+                    { laneCode: 'asc' },
+                    { minWeightG: 'asc' },
+                  ],
+                  select: {
+                    direction: true,
+                    laneCode: true,
+                    minWeightG: true,
+                    maxWeightG: true,
+                    basePriceVnd: true,
+                    stepWeightG: true,
+                    stepPriceVnd: true,
+                  },
+                },
+              },
+            },
+          },
+        }),
+    );
+    if (!agreement?.serviceTariff || !agreement?.freightTariff)
+      throw commercialError(
+        'AGREEMENT_STALE',
+        'Reload the current standard terms before preview.',
+      );
+    const { serviceTariff, freightTariff } = agreement;
+    return {
+      service: {
+        ...serviceTariff,
+        lines: serviceTariff.lines.map((line) => ({
+          ...line,
+          lowerBound: line.lowerBound.toString(),
+          upperBound: line.upperBound?.toString() ?? null,
+          unitPriceVnd: line.unitPriceVnd.toFixed(0),
+        })),
+      },
+      freight: {
+        ...freightTariff,
+        lines: freightTariff.lines.map((line) => ({
+          ...line,
+          basePriceVnd: line.basePriceVnd.toFixed(0),
+          stepPriceVnd: line.stepPriceVnd.toFixed(0),
+        })),
+      },
+    };
   }
 
   async list(actor: AuthPrincipal): Promise<{
@@ -110,7 +227,11 @@ export class PlanCatalogService {
           include: {
             orcaPlan: true,
             agreements: {
-              where: { retiredAt: null },
+              where: {
+                retiredAt: null,
+                requiresAdminSignature: true,
+                adminSignerEmail: this.signNow.adminSignerEmail() ?? null,
+              },
               orderBy: { publishedAt: 'desc' },
               take: 1,
             },
@@ -146,7 +267,8 @@ export class PlanCatalogService {
     );
     return {
       plans,
-      signingConfigured: this.signNow.isConfigured(),
+      signingConfigured:
+        this.signNow.isConfigured() && Boolean(this.signNow.adminSignerEmail()),
       mockPaymentsEnabled: mockPaymentsEnabled(this.config),
     };
   }
@@ -157,7 +279,7 @@ export class PlanCatalogService {
   ): Promise<{ id: string }> {
     if (
       (input.code === 'BASIC' &&
-        (input.monthlyFeeVnd !== '7000000' ||
+        (input.monthlyFeeVnd !== '4000000' ||
           input.salesOrderAllowance !== 500 ||
           input.warehouseAllowance !== 1)) ||
       (input.code === 'STANDARD' &&
@@ -194,8 +316,9 @@ export class PlanCatalogService {
         });
         if (
           latest &&
-          latest.versionNo === input.expectedVersionNo + 1 &&
-          latest.publishedByPlatformUserId === actor.userId &&
+          (latest.versionNo === input.expectedVersionNo ||
+            (latest.versionNo === input.expectedVersionNo + 1 &&
+              latest.publishedByPlatformUserId === actor.userId)) &&
           latest.monthlyFeeVnd.equals(input.monthlyFeeVnd) &&
           latest.salesOrderAllowance === input.salesOrderAllowance &&
           latest.warehouseAllowance === input.warehouseAllowance &&
@@ -236,6 +359,14 @@ export class PlanCatalogService {
       code: string;
       versionNo: number;
       monthlyFeeVnd: string;
+      warehouseAllowance: number;
+      salesOrderAllowance: number;
+      storageAllowanceM3: string;
+      includedServices: string[];
+      effectiveFrom: string;
+      effectiveTo: string | null;
+      publishedAgreementVersionRef: string | null;
+      availableAgreementVersionRef: string | null;
     }[];
     serviceTariffs: {
       id: string;
@@ -252,13 +383,29 @@ export class PlanCatalogService {
       effectiveTo: Date | null;
     }[];
   }> {
+    const catalog = await this.list(actor);
+    const availableAgreements = new Map(
+      catalog.signingConfigured
+        ? catalog.plans.map(
+            (plan) => [plan.id, plan.agreementVersionRef] as const,
+          )
+        : [],
+    );
     return this.prisma.withOrcaActor(
       orcaDatabaseContext(actor, 'tariff.create'),
       async (tx) => {
         const plans = await tx.servicePlanVersion.findMany({
           orderBy: { createdAt: 'desc' },
           take: 100,
-          include: { orcaPlan: { select: { name: true, code: true } } },
+          include: {
+            orcaPlan: { select: { name: true, code: true } },
+            agreements: {
+              where: { retiredAt: null, requiresAdminSignature: true },
+              orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
+              take: 1,
+              select: { versionRef: true },
+            },
+          },
         });
         const serviceTariffs = await tx.serviceTariffVersion.findMany({
           where: { status: 'PUBLISHED' },
@@ -291,6 +438,20 @@ export class PlanCatalogService {
             code: plan.orcaPlan.code,
             versionNo: plan.versionNo,
             monthlyFeeVnd: plan.monthlyFeeVnd.toFixed(0),
+            warehouseAllowance: plan.warehouseAllowance,
+            salesOrderAllowance: plan.salesOrderAllowance,
+            storageAllowanceM3: plan.storageAllowanceM3.toString(),
+            includedServices: Array.isArray(plan.includedServices)
+              ? plan.includedServices.filter(
+                  (item): item is string => typeof item === 'string',
+                )
+              : [],
+            effectiveFrom: plan.effectiveFrom.toISOString(),
+            effectiveTo: plan.effectiveTo?.toISOString() ?? null,
+            publishedAgreementVersionRef:
+              plan.agreements[0]?.versionRef ?? null,
+            availableAgreementVersionRef:
+              availableAgreements.get(plan.id) ?? null,
           })),
           serviceTariffs,
           freightTariffs,
@@ -337,39 +498,45 @@ export class PlanCatalogService {
         );
       return { plan, service, freight };
     });
+    const mode = input.compositionMode ?? 'EXISTING_FIELDS';
+    if (mode === 'ORCA_REFERENCE_16_V1')
+      throw commercialError(
+        'SIGNNOW_TEMPLATE_INVALID',
+        'Publish a two-role template with existing signature fields.',
+        'BUSINESS_RULE',
+      );
+    const adminSignerEmail = this.signNow.adminSignerEmail();
+    if (
+      !adminSignerEmail ||
+      !(await this.platformStaff.hasActiveAdminEmail(actor, adminSignerEmail))
+    )
+      throw commercialError(
+        'SIGNNOW_ADMIN_SIGNER_UNAVAILABLE',
+        'Configure an active ORCA Admin before publishing these terms.',
+        'BUSINESS_RULE',
+      );
     const template = await this.signNow.getDocument(
       templateId,
       input.signerRole,
+      true,
     );
-    const mode = input.compositionMode ?? 'EXISTING_FIELDS';
     if (
       template.requiredSignatureFieldIds.length === 0 ||
-      (mode === 'ORCA_REFERENCE_16_V1'
-        ? template.pageCount !== 16
-        : ![
-            ...COMMERCIAL_TEMPLATE_FIELDS,
-            ...(mode === 'BUSINESS_PROFILE_V1'
-              ? BUSINESS_PROFILE_TEMPLATE_FIELDS
-              : []),
-          ].every((name) => template.fieldNames.includes(name)))
+      !template.adminRole?.requiredSignatureFieldIds.length ||
+      ![
+        ...COMMERCIAL_TEMPLATE_FIELDS,
+        ...(mode === 'BUSINESS_PROFILE_V1'
+          ? BUSINESS_PROFILE_TEMPLATE_FIELDS
+          : []),
+      ].every((name) => template.fieldNames.includes(name))
     ) {
       throw commercialError(
         'SIGNNOW_TEMPLATE_FIELDS_MISSING',
-        'Add the required Seller Owner signature and commercial snapshot fields before publishing.',
+        'Add both required signatures and commercial snapshot fields before publishing.',
         'BUSINESS_RULE',
       );
     }
     const pdf = await this.signNow.download(templateId, false, true);
-    if (
-      mode === 'ORCA_REFERENCE_16_V1' &&
-      sha256(pdf) !== ORCA_REFERENCE_16_SHA256
-    ) {
-      throw commercialError(
-        'SIGNNOW_TEMPLATE_LAYOUT_MISMATCH',
-        'Review a new layout version before using a different reference PDF.',
-        'BUSINESS_RULE',
-      );
-    }
     const id = randomUUID();
     const key = `commercial/agreements/${id}/original.pdf`;
     await this.artifacts.putImmutable(key, pdf, 'application/pdf');
@@ -383,6 +550,8 @@ export class PlanCatalogService {
           freightTariffVersionId: terms.freight.id,
           templateId,
           signerRole: input.signerRole,
+          requiresAdminSignature: true,
+          adminSignerEmail,
           providerOwnerEmail: template.ownerEmail,
           compositionMode: mode,
           templateHash: sha256(pdf),

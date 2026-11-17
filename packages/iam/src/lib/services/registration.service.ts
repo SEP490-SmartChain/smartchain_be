@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 
 import { PrismaService } from '@orca/db';
@@ -94,14 +95,26 @@ export class RegistrationService {
       }
 
       // 4.1. Create Tenant
-      const tenant = await tx.tenant.create({
-        data: {
-          id: randomUUID(),
-          name: companyName,
-          slug,
-          status: 'ACTIVE',
-        },
-      });
+      const tenant = await tx.tenant
+        .create({
+          data: {
+            id: randomUUID(),
+            name: companyName,
+            slug,
+            status: 'ACTIVE',
+          },
+        })
+        .catch((error: unknown) => {
+          if (
+            error instanceof Prisma.PrismaClientKnownRequestError &&
+            error.code === 'P2002' &&
+            Array.isArray(error.meta?.['target']) &&
+            error.meta['target'].includes('slug')
+          ) {
+            throw companyNameAlreadyTaken();
+          }
+          throw error;
+        });
 
       // Set PostgreSQL RLS context for subsequent table inserts
       await tx.$executeRaw`SELECT set_config('app.current_tenant', ${tenant.id}, true)`;

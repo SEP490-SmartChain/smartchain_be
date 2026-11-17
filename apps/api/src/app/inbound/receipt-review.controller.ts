@@ -77,4 +77,27 @@ export class ReceiptReviewController {
       orcaDatabaseContext(actor, 'asn_review.create', { warehouseId }),
     );
   }
+  @Post('finalize')
+  @HttpCode(200)
+  @RequireOrcaAction('asn_review.update')
+  @ApiOperation({
+    summary:
+      'Assigned Staff closes physical receiving after counting and recording video, QC and discrepancies',
+  })
+  @ApiOkEnvelope(ReceiptReviewResponseDto)
+  @ApiErrorEnvelope(400, 'Only a final receiving disposition is accepted')
+  @ApiErrorEnvelope(409, 'Incomplete or stale physical receiving evidence')
+  finalize(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouseId: string,
+    @Param('asnId', new ParseUUIDPipe({ version: '4' })) asnId: string,
+    @Body() input: ReceiptReviewDto,
+  ) {
+    return this.reviews.finalize(
+      asnId,
+      input,
+      orcaDatabaseContext(actor, 'asn_review.update', { warehouseId }),
+    );
+  }
 }

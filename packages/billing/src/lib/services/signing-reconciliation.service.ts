@@ -33,12 +33,28 @@ export class SigningReconciliationService {
       orcaDatabaseContext(actor, 'contract.update', { tenantId }),
       async (tx) => {
         const request = await tx.contractSigningRequest.findFirst({
-          where: { id, tenantId, status: 'UNKNOWN' },
+          where: {
+            id,
+            tenantId,
+            OR: [
+              { status: 'UNKNOWN' },
+              {
+                status: { in: ['FAILED', 'CANCELLED'] },
+                documentId: { not: null },
+              },
+              {
+                status: 'COMPLETED',
+                documentId: { not: null },
+                signedPdfHash: { not: null },
+                historyHash: { not: null },
+              },
+            ],
+          },
         });
         if (!request)
           throw commercialError(
             'SIGNING_REQUEST_NOT_UNKNOWN',
-            'Only an uncertain signing operation needs reconciliation.',
+            'Choose an uncertain signing request or a request with a known provider document.',
           );
         if (
           request.documentId &&
@@ -56,7 +72,10 @@ export class SigningReconciliationService {
               ownerScope: 'TENANT',
               aggregateType: 'contract',
               aggregateId: request.contractId,
-              type: 'commercial.signing_reconcile',
+              type:
+                request.status === 'COMPLETED'
+                  ? 'commercial.invoice_requested'
+                  : 'commercial.signing_reconcile',
               payload: {
                 version: '1.0',
                 tenantId,

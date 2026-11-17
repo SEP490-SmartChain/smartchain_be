@@ -187,6 +187,7 @@ const RESOURCE: Readonly<
   'asn_discrepancy.create': ['WAREHOUSE_STAFF'],
   'asn_review.read': ['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'],
   'asn_review.create': ['WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF'],
+  'asn_review.update': ['WAREHOUSE_STAFF'],
   'asn_evidence.read': ['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'],
   'asn_evidence.create': ['WAREHOUSE_STAFF'],
   'asn_evidence.update': ['WAREHOUSE_STAFF'],

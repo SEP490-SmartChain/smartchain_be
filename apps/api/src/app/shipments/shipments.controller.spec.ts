@@ -93,6 +93,24 @@ describe('Shipment HTTP authorization and binary contract', () => {
     expect(r.headers.get('cache-control')).toBe('private, no-store');
     expect(await r.text()).toBe('%PDF-test');
   });
+  it('serves a GHN HTML label as a sandboxed download, never inline', async () => {
+    repository.detail.mockResolvedValue({
+      view: { id, tenantId, labelAvailable: true },
+      labelKey: `shipment-labels/${tenantId}/${id}.html`,
+    });
+    labels.get.mockResolvedValue(
+      Buffer.from('<html><body>label</body></html>'),
+    );
+
+    const r = await get(`/v1/shipments/${id}/label`);
+
+    expect(r.status).toBe(200);
+    expect(r.headers.get('content-type')).toMatch('text/html');
+    expect(r.headers.get('content-disposition')).toMatch(/attachment/);
+    expect(r.headers.get('content-security-policy')).toMatch(/^sandbox/);
+    expect(r.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(r.headers.get('cache-control')).toBe('private, no-store');
+  });
   it.each([
     'WAREHOUSE_MANAGER',
     'WAREHOUSE_STAFF',

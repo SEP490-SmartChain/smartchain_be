@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ApplicationError } from '@orca/shared';
 import { fetchPdfLabel, record } from './carrier-http.util';
 import type { CarrierResolution } from '../domain/dispatch-state';
@@ -46,11 +46,63 @@ function amount(value: string, maximum: bigint): number {
     throw bookingError('INVALID_PROVIDER_AMOUNT', 'VALIDATION');
   return Number(value); // Provider integer limits are explicitly within Number's exact range.
 }
+/**
+ * GHTK Express (road/fly) rejects orders whose declared value + COD reaches 20,000,000 VND.
+ * Not in the public API reference; confirmed by GHTK partner support (2026-08-25).
+ */
+const GHTK_EXPRESS_VALUE_LIMIT_VND = 20_000_000;
+const REJECTION_TEXT_MAX = 200;
+/**
+ * Bounded operator hint from a carrier rejection body, for logs only (never returned to clients).
+ * Long digit runs are masked because carriers echo phone numbers back in validation messages.
+ */
+function rejectionSummary(body: unknown): {
+  carrierCode?: string;
+  carrierMessage?: string;
+} {
+  const data = record(body);
+  if (!data) return {};
+  const nested = record(data['error']);
+  const code = data['code'] ?? nested?.['code'];
+  const message = data['message'] ?? nested?.['message'];
+  return {
+    ...(typeof code === 'string' || typeof code === 'number'
+      ? { carrierCode: String(code).slice(0, 50) }
+      : {}),
+    ...(typeof message === 'string'
+      ? {
+          carrierMessage: message
+            .replace(/\s+/g, ' ')
+            .replace(/\d{6,}/g, '***')
+            .trim()
+            .slice(0, REJECTION_TEXT_MAX),
+        }
+      : {}),
+  };
+}
 /** Adapters only: no database mutation, retries, fallback, ledger or synthetic success. */
 @Injectable()
 export class RealCarrierBookingClient extends CarrierBookingClient {
+  private readonly logger = new Logger(RealCarrierBookingClient.name);
   constructor(private readonly http: CarrierBookingHttpClient) {
     super();
+  }
+  /** Normalizes a definitive carrier refusal while keeping the carrier's reason in the worker log. */
+  private rejected(
+    carrier: string,
+    reference: string | undefined,
+    status: number | undefined,
+    body: unknown,
+  ): ApplicationError {
+    this.logger.warn({
+      event: 'carrier_request_rejected',
+      code: 'DISPATCH.CARRIER_REJECTED',
+      carrier,
+      ...(reference ? { bookingRef: reference } : {}),
+      ...(status !== undefined ? { httpStatus: status } : {}),
+      ...rejectionSummary(body),
+    });
+    return bookingError('CARRIER_REJECTED', 'DEPENDENCY_RESPONSE');
   }
   override async resolve(
     account: CarrierBookingAccount,
@@ -127,6 +179,7 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
       headers:
         account.carrier === 'GHTK' ? headers : { Accept: 'application/pdf' },
       maxBytes: 4 * 1024 * 1024,
+      acceptHtml: account.carrier === 'GHN',
     });
   }
 
@@ -279,7 +332,12 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
         'RATE_LIMIT',
       );
     if (response.status < 200 || response.status >= 300)
-      throw bookingError('CARRIER_REJECTED', 'DEPENDENCY_RESPONSE');
+      throw this.rejected(
+        new URL(request.url).host,
+        undefined,
+        response.status,
+        response.data,
+      );
     const body = record(response.data);
     if (!body)
       throw bookingError(
@@ -386,6 +444,9 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
     } else if (account.carrier === 'GHTK') {
       if (!['road', 'fly'].includes(parcel.serviceCode))
         throw bookingError('INVALID_SERVICE_MAPPING', 'VALIDATION');
+      // Refuse before the HTTP call so dispatch fails over to the next candidate carrier.
+      if (cod + declared >= GHTK_EXPRESS_VALUE_LIMIT_VND)
+        throw bookingError('CARRIER_VALUE_LIMIT_EXCEEDED');
       const from = parcel.sender,
         to = parcel.recipient;
       // GHTK documents products.weight in KG; send kilograms explicitly (exact: gram / 1000).
@@ -396,7 +457,6 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
             name: parcel.content,
             weight: weightKg,
             quantity: 1,
-            product_code: parcel.reference,
             length: parcel.lengthCm,
             width: parcel.widthCm,
             height: parcel.heightCm,
@@ -405,20 +465,28 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
         order: {
           id: parcel.reference,
           ...(from.pickupAddressId
-            ? { pick_address_id: from.pickupAddressId }
+            ? {
+                pick_address_id: from.pickupAddressId,
+                ...(from.name ? { pick_name: from.name } : {}),
+                ...(from.phone ? { pick_tel: from.phone } : {}),
+                ...(from.address ? { pick_address: from.address } : {}),
+                ...(from.province ? { pick_province: from.province } : {}),
+                ...(from.ward ? { pick_ward: from.ward } : {}),
+              }
             : {
                 pick_name: from.name,
                 pick_tel: from.phone,
                 pick_address: from.address,
                 pick_province: from.province,
-                pick_district: from.district,
+                ...(from.newAddress ? {} : { pick_district: from.district }),
                 pick_ward: from.ward,
               }),
           name: to.name,
           tel: to.phone,
           address: to.address,
           province: to.province,
-          district: to.district,
+          // Two-level (new) addresses have no district; GHTK's fee/order APIs take province + ward only.
+          ...(to.newAddress ? {} : { district: to.district }),
           ward: to.ward,
           hamlet: 'Khác',
           is_freeship: 1,
@@ -493,7 +561,7 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
     if (account.carrier === 'VIETTEL_POST') {
       if (body['status'] !== 200 || body['error'] !== false) {
         if (body['error'] === true && body['status'] === 200)
-          throw bookingError('CARRIER_REJECTED', 'DEPENDENCY_RESPONSE');
+          throw this.rejected(account.carrier, parcel.reference, 200, body);
         throw bookingError('CARRIER_OUTCOME_UNCERTAIN', 'DEPENDENCY_RESPONSE');
       }
       const result = record(body['data']);
@@ -503,7 +571,7 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
       if (typeof body['code'] !== 'number' || body['code'] >= 500)
         throw bookingError('CARRIER_OUTCOME_UNCERTAIN', 'DEPENDENCY_RESPONSE');
       if (body['code'] !== 200)
-        throw bookingError('CARRIER_REJECTED', 'DEPENDENCY_RESPONSE');
+        throw this.rejected(account.carrier, parcel.reference, 200, body);
       const result = record(body['data']);
       return this.waybill(result?.['order_code'], parcel.reference, true);
     }
@@ -513,7 +581,7 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
     if (body['success'] === false && duplicate?.['code'] === 'ORDER_ID_EXIST')
       throw bookingError('CARRIER_REFERENCE_EXISTS', 'CONFLICT');
     if (body['success'] !== true)
-      throw bookingError('CARRIER_REJECTED', 'DEPENDENCY_RESPONSE');
+      throw this.rejected(account.carrier, parcel.reference, 200, body);
     const result = record(body['order']);
     if (result?.['partner_id'] !== parcel.reference)
       throw bookingError('CARRIER_OUTCOME_UNCERTAIN', 'DEPENDENCY_RESPONSE');
@@ -551,7 +619,11 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
           }
         : {
             method: 'GET',
-            url: base + '/services/shipment/v2/' + encodeURIComponent(ref),
+            // GHTK resolves a partner reference only with the "partner_id:" prefix; a bare value is read as a label.
+            url:
+              base +
+              '/services/shipment/v2/partner_id:' +
+              encodeURIComponent(ref),
             headers,
           },
     );

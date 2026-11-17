@@ -29,7 +29,7 @@ export class CreatePlanVersionDto {
   @IsIn(['BASIC', 'STANDARD', 'ENTERPRISE'])
   code!: 'BASIC' | 'STANDARD' | 'ENTERPRISE';
   @ApiProperty() @IsString() @MaxLength(100) name!: string;
-  @ApiProperty({ example: '7000000' })
+  @ApiProperty({ example: '4000000' })
   @Matches(/^(0|[1-9]\d{0,19})$/)
   monthlyFeeVnd!: string;
   @ApiProperty({ example: 500 })
@@ -230,6 +230,7 @@ export class ContractViewDto {
   @ApiProperty() creditLimitVnd!: string;
   @ApiProperty() effectiveFrom!: string;
   @ApiProperty() version!: number;
+  @ApiProperty() hasSignedEvidence!: boolean;
   @ApiPropertyOptional({ nullable: true }) acceptedAt!: string | null;
   @ApiPropertyOptional({ nullable: true }) confirmedAt!: string | null;
 }

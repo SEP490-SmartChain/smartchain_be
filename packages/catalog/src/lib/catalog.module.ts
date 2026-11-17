@@ -22,6 +22,7 @@ import { CarrierCatalogAdminService } from './services/carrier-catalog-admin.ser
 import { CarrierManagementService } from './services/carrier-management.service';
 import { RatingCatalogueService } from './services/rating-catalogue.service';
 import { CarrierPingService } from './services/carrier-ping.service';
+import { CarrierRateQuoteService } from './services/carrier-rate-quote.service';
 import { CatalogService } from './services/catalog.service';
 import { WarehouseModule } from './warehouse.module';
 import { OrderAddressDirectory } from './services/order-address-directory';
@@ -57,6 +58,7 @@ import { OrderLocationsService } from './services/order-locations.service';
     CredentialCrypto,
     CarrierEndpointResolver,
     CarrierPingService,
+    CarrierRateQuoteService,
     CarrierAccountService,
     PrismaCarrierAccountRepository,
     {
@@ -81,6 +83,7 @@ import { OrderLocationsService } from './services/order-locations.service';
     CarrierCatalogAdminService,
     CarrierAccountService,
     CarrierPingService,
+    CarrierRateQuoteService,
     CarrierEndpointResolver,
     CarrierPingHttpClient,
     CredentialCrypto,

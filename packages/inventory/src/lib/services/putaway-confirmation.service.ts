@@ -153,7 +153,7 @@ export class PutawayConfirmationService {
           )
             throw putawayError(
               'CONFLICT',
-              'Operation was already used with different scans or assignment.',
+              'Operation was already used with different confirmation or assignment details.',
             );
           if (
             kind === 'CONFIRM' &&
@@ -215,8 +215,8 @@ export class PutawayConfirmationService {
           kind === 'CONFIRM' &&
           (t.status !== 'ASSIGNED' ||
             assignee !== t.assignedToPlatformUserId ||
-            !('qty' in input) ||
-            input.qty !== t.qty)
+            !('toBinScan' in input) ||
+            (input.qty !== undefined && input.qty !== t.qty))
         )
           throw putawayError(
             'CONFLICT',
@@ -233,13 +233,13 @@ export class PutawayConfirmationService {
             expectedVersion: input.expectedVersion,
             operationKey: key,
             requestHash: hash,
-            ...('qty' in input
+            ...('toBinScan' in input
               ? {
                   fromBinScan: input.fromBinScan,
                   toBinScan: input.toBinScan,
                   skuScan: input.skuScan,
                   lotScan: input.lotScan,
-                  qty: input.qty,
+                  qty: t.qty,
                 }
               : {}),
           },

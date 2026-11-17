@@ -23,7 +23,11 @@ import {
   type AuthPrincipal,
 } from '@orca/iam';
 import { DispatchRepository, ShipmentQueryDto } from '@orca/dispatch';
-import { ApplicationError, ShipmentLabelStorage } from '@orca/shared';
+import {
+  ApplicationError,
+  ShipmentLabelStorage,
+  shipmentLabelKey,
+} from '@orca/shared';
 import { TrackingQueryDto, TrackingService } from '@orca/tracking';
 import { RawResponse } from '../common/http/raw-response.decorator';
 
@@ -102,10 +106,11 @@ export class ShipmentsController {
   @Get(':id/label')
   @RequireRoles('ORCA_ADMIN', 'OPS_DISPATCHER')
   @RawResponse()
-  @ApiProduces('application/pdf')
+  @ApiProduces('application/pdf', 'text/html')
   @ApiResponse({
     status: 200,
-    description: 'Authorized private PDF artifact',
+    description:
+      'Authorized private label artifact: PDF, or a download-only HTML page for GHN',
     schema: { type: 'string', format: 'binary' },
   })
   async label(
@@ -123,10 +128,12 @@ export class ShipmentsController {
         code: 'DISPATCH.LABEL_PENDING',
         message: 'The carrier label is not ready yet.',
       });
-    if (
-      shipment.labelKey !==
-      `shipment-labels/${shipment.view.tenantId}/${shipment.view.id}.pdf`
-    )
+    const format = (['pdf', 'html'] as const).find(
+      (candidate) =>
+        shipment.labelKey ===
+        shipmentLabelKey(shipment.view.tenantId, shipment.view.id, candidate),
+    );
+    if (!format)
       throw new ApplicationError({
         category: 'CONFLICT',
         code: 'DISPATCH.INVALID_LABEL_KEY',
@@ -134,6 +141,19 @@ export class ShipmentsController {
       });
     const bytes = await this.labels.get(shipment.labelKey);
     response.setHeader('Cache-Control', 'private, no-store');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    if (format === 'html') {
+      // Carrier-supplied HTML is never rendered on the API origin: download-only and fully sandboxed.
+      response.setHeader(
+        'Content-Security-Policy',
+        "sandbox; default-src 'none'",
+      );
+      response
+        .type('text/html; charset=utf-8')
+        .attachment(`shipment-${id}.html`)
+        .send(Buffer.from(bytes));
+      return;
+    }
     response
       .type('application/pdf')
       .attachment(`shipment-${id}.pdf`)

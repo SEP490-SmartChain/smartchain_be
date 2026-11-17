@@ -1,9 +1,22 @@
 import { BullModule, Processor, WorkerHost } from '@nestjs/bullmq';
-import { Logger, Module, type DynamicModule, type Type } from '@nestjs/common';
+import {
+  Logger,
+  Module,
+  Optional,
+  type DynamicModule,
+  type Type,
+} from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { DbModule } from '@orca/db';
 import { UnrecoverableError, type Job } from 'bullmq';
+
+import { DbModule } from '@orca/db';
+
 import { InventoryClock } from './adapters/inventory-clock';
+import {
+  DEMAND_FORECAST_JOB,
+  DEMAND_FORECAST_QUEUE,
+} from './demand-forecast.constants';
+import { DemandForecastRunsService } from './services/demand-forecast-runs.service';
 import { businessDate } from './domain/expiry-level';
 import {
   DemandForecastService,
@@ -11,8 +24,7 @@ import {
   type DemandForecastJobResult,
 } from './services/demand-forecast.service';
 
-export const DEMAND_FORECAST_QUEUE = 'q.ai.demand-forecast';
-export const DEMAND_FORECAST_JOB = 'predict-demand';
+export { DEMAND_FORECAST_JOB, DEMAND_FORECAST_QUEUE };
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 // Keep the 180-day lookback and the 30 forecast dates within four-digit years.
@@ -46,7 +58,15 @@ function parseJobInput(input: unknown): DemandForecastJobInput | null {
     !isForecastDate(forecastStartDate)
   )
     return null;
-  return { tenantId, productId, region, forecastStartDate };
+  return {
+    tenantId,
+    productId,
+    region,
+    forecastStartDate,
+    ...('persisted' in input && input.persisted === true
+      ? { persisted: true }
+      : {}),
+  };
 }
 
 @Processor(DEMAND_FORECAST_QUEUE, { concurrency: 1, maxStalledCount: 0 })
@@ -56,6 +76,7 @@ export class DemandForecastProcessor extends WorkerHost {
   constructor(
     private readonly forecast: DemandForecastService,
     private readonly clock: InventoryClock,
+    @Optional() private readonly runs?: DemandForecastRunsService,
   ) {
     super();
   }
@@ -79,10 +100,19 @@ export class DemandForecastProcessor extends WorkerHost {
       throw new UnrecoverableError('INVENTORY.INVALID_DEMAND_FORECAST_JOB');
     }
     let outcome: DemandForecastJobResult['status'] | 'FAILED' = 'FAILED';
+    // Persisted runs spend a model call only after an atomic QUEUED -> RUNNING claim.
+    const runs = input.persisted ? this.runs : undefined;
+    if (input.persisted && (!runs || !(await runs.claim(job.id, input)))) {
+      throw new UnrecoverableError('INVENTORY.FORECAST_RUN_NOT_CLAIMABLE');
+    }
     try {
       const result = await this.forecast.run(job.id, input);
+      await runs?.finish(job.id, input.tenantId, result);
       outcome = result.status;
       return result;
+    } catch (error: unknown) {
+      await runs?.finish(job.id, input.tenantId, null);
+      throw error;
     } finally {
       this.logger.log({
         jobId: job.id,
@@ -114,6 +144,7 @@ export class DemandForecastWorkerModule {
       providers: [
         DemandForecastProcessor,
         DemandForecastService,
+        DemandForecastRunsService,
         InventoryClock,
       ],
       exports: [BullModule],
