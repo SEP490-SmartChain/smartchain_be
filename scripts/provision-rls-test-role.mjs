@@ -41,6 +41,9 @@ const statements = [
     IF to_regprocedure('public.orca_claim_statement_contracts(uuid,uuid[])') IS NOT NULL THEN
       GRANT EXECUTE ON FUNCTION public.orca_claim_statement_contracts(uuid,uuid[]) TO ${APP_ROLE};
     END IF;
+    IF to_regprocedure('public.orca_mobile_inbound_discrepancy_outbox_allowed(text,text,uuid,uuid,uuid,text)') IS NOT NULL THEN
+      GRANT EXECUTE ON FUNCTION public.orca_mobile_inbound_discrepancy_outbox_allowed(text,text,uuid,uuid,uuid,text) TO ${APP_ROLE};
+    END IF;
     IF to_regprocedure('public.orca_claim_actor(uuid,uuid,text)') IS NOT NULL THEN
       GRANT EXECUTE ON FUNCTION public.orca_claim_actor(uuid,uuid,text),public.orca_claim_visible(uuid),public.orca_claim_json(uuid),public.orca_claim_list(uuid,text),public.orca_claim_options(text,uuid),public.orca_claim_command(text,uuid,uuid,jsonb),public.orca_claim_evidence_operation(text,uuid,uuid,jsonb) TO ${APP_ROLE};
     END IF;
