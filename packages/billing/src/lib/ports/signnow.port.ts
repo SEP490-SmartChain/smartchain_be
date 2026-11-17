@@ -43,6 +43,7 @@ export abstract class SignNowPort {
     documentId: string,
     roleName: string,
     requiresAdmin?: boolean,
+    staticTemplateId?: string,
   ): Promise<SigningDocument>;
   abstract copyTemplate(templateId: string, name: string): Promise<string>;
   abstract prefill(
@@ -51,6 +52,7 @@ export abstract class SignNowPort {
     mode: string,
     roleName: string,
     requiresAdmin?: boolean,
+    useStaticText?: boolean,
   ): Promise<void>;
   abstract createInvite(
     documentId: string,

@@ -69,6 +69,7 @@ export class SignNowAdapter extends SignNowPort {
     documentId: string,
     roleName: string,
     requiresAdmin = false,
+    staticTemplateId?: string,
   ): Promise<SigningDocument> {
     const document = record(
       await this.http.json('GET', `/document/${providerId(documentId)}`),
@@ -162,38 +163,72 @@ export class SignNowAdapter extends SignNowPort {
       };
     });
     const renderedElements = array(document['texts'] ?? []).map(record);
+    let textFields = fields.filter((field) => field['type'] === 'text');
+    if (staticTemplateId) {
+      if (
+        fields.some(
+          (field) => !['signature', 'initials'].includes(string(field['type'])),
+        )
+      )
+        invalid();
+      const template = record(
+        await this.http.json(
+          'GET',
+          '/document/' + providerId(staticTemplateId),
+        ),
+      );
+      if (
+        providerId(template['id']) !== staticTemplateId ||
+        Number(template['page_count']) !== pageCount
+      )
+        invalid();
+      textFields = documentFields(template).filter(
+        (field) => field['type'] === 'text',
+      );
+    }
     if (new Set(invites.map((invite) => invite.id)).size !== invites.length)
       invalid();
     const texts = Object.fromEntries(
-      fields
-        .filter((field) => field['type'] === 'text')
-        .map((field) => {
-          const attributes = fieldAttributes(field);
+      textFields.map((field) => {
+        const attributes = fieldAttributes(field);
+        if (staticTemplateId) {
+          const matches = renderedElements.filter((element) =>
+            ['page_number', 'x', 'y'].every(
+              (key) => Number(element[key]) === Number(attributes[key]),
+            ),
+          );
+          if (matches.length !== 1) invalid();
+          const value = string(matches[0]?.['data']);
           return [
             string(attributes['name']),
-            {
-              value:
-                typeof attributes['prefilled_text'] === 'string'
-                  ? attributes['prefilled_text']
-                  : '',
-              locked: attributes['lock_to_sign_prefill'] === true,
-              ...(() => {
-                const matches = renderedElements.filter(
-                  (element) =>
-                    Number(element['page_number']) ===
-                      attributes['page_number'] &&
-                    Number(element['x']) === attributes['x'] &&
-                    Number(element['y']) === attributes['y'],
-                );
-                if (matches.length === 0) return {};
-                const value = string(matches[0]?.['data']);
-                if (matches.some((element) => element['data'] !== value))
-                  invalid();
-                return { renderedValue: value };
-              })(),
-            },
+            { value, locked: true, renderedValue: value },
           ];
-        }),
+        }
+        return [
+          string(attributes['name']),
+          {
+            value:
+              typeof attributes['prefilled_text'] === 'string'
+                ? attributes['prefilled_text']
+                : '',
+            locked: attributes['lock_to_sign_prefill'] === true,
+            ...(() => {
+              const matches = renderedElements.filter(
+                (element) =>
+                  Number(element['page_number']) ===
+                    attributes['page_number'] &&
+                  Number(element['x']) === attributes['x'] &&
+                  Number(element['y']) === attributes['y'],
+              );
+              if (matches.length === 0) return {};
+              const value = string(matches[0]?.['data']);
+              if (matches.some((element) => element['data'] !== value))
+                invalid();
+              return { renderedValue: value };
+            })(),
+          },
+        ];
+      }),
     );
     return {
       id: documentId,
@@ -239,6 +274,7 @@ export class SignNowAdapter extends SignNowPort {
     mode: string,
     roleName: string,
     requiresAdmin = false,
+    useStaticText = false,
   ): Promise<void> {
     const document = record(
       await this.http.json('GET', `/document/${providerId(documentId)}`),
@@ -259,6 +295,8 @@ export class SignNowAdapter extends SignNowPort {
       return;
     }
     const fields = documentFields(document);
+    if (useStaticText && fields.every((field) => field['type'] !== 'text'))
+      return;
     for (const name of Object.keys(values)) {
       if (
         !fields.some(
@@ -320,6 +358,7 @@ export class SignNowAdapter extends SignNowPort {
       document,
       roleName,
       requiresAdmin,
+      useStaticText,
     );
   }
 
@@ -329,6 +368,7 @@ export class SignNowAdapter extends SignNowPort {
     document: Record<string, unknown>,
     roleName: string,
     requiresAdmin: boolean,
+    useStaticText = false,
   ): Promise<void> {
     const texts = fields
       .filter((field) => field['type'] === 'text')
@@ -382,7 +422,12 @@ export class SignNowAdapter extends SignNowPort {
     }
     // signNow collapsed downloads do not include unfulfilled prefilled fields.
     // Sender text makes the same frozen values visible in the pre-sign PDF.
-    await this.http.json('PUT', `/document/${documentId}`, { fields, texts });
+    await this.http.json('PUT', `/document/${documentId}`, {
+      fields: useStaticText
+        ? fields.filter((field) => field['type'] !== 'text')
+        : fields,
+      texts,
+    });
   }
 
   override async createInvite(

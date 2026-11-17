@@ -37,9 +37,10 @@ const input = {
   compositionMode: 'EXISTING_FIELDS' as const,
 };
 
-describe('PlanCatalogService.publishAgreement', () => {
+describe('PlanCatalogService', () => {
   let code: string;
   let planAvailable: boolean;
+  let findPlanVersions: jest.Mock;
   let hasActiveAdminEmail: jest.Mock;
   let fields: string[];
   let pages: number;
@@ -47,9 +48,42 @@ describe('PlanCatalogService.publishAgreement', () => {
   let provider: { getDocument: jest.Mock; download: jest.Mock };
   let storage: { putImmutable: jest.Mock };
   let service: PlanCatalogService;
+  it('reports the published agreement reference per plan version', async () => {
+    const plan = {
+      id,
+      orcaPlan: { code: 'BASIC', name: 'Basic' },
+      monthlyFeeVnd: new Prisma.Decimal('4000000'),
+      storageAllowanceM3: new Prisma.Decimal('10'),
+      effectiveFrom: new Date('2026-11-01T00:00:00.000Z'),
+      effectiveTo: null,
+    };
+    findPlanVersions.mockResolvedValue([
+      { ...plan, versionNo: 2, agreements: [{ versionRef: 'BASIC-V2' }] },
+      { ...plan, versionNo: 1, agreements: [] },
+    ]);
+
+    jest.spyOn(service, 'list').mockResolvedValue({
+      plans: [],
+      signingConfigured: true,
+      mockPaymentsEnabled: false,
+    });
+
+    const result = await service.publishedTerms(admin);
+
+    expect(result.plans).toMatchObject([
+      {
+        versionNo: 2,
+        publishedAgreementVersionRef: 'BASIC-V2',
+        availableAgreementVersionRef: null,
+      },
+      { versionNo: 1, publishedAgreementVersionRef: null },
+    ]);
+  });
+
   beforeEach(() => {
     code = 'BASIC';
     planAvailable = true;
+    findPlanVersions = jest.fn();
     hasActiveAdminEmail = jest.fn().mockResolvedValue(true);
     fields = [...COMMERCIAL_TEMPLATE_FIELDS];
     pages = 30;
@@ -58,6 +92,7 @@ describe('PlanCatalogService.publishAgreement', () => {
     );
     const tx = {
       servicePlanVersion: {
+        findMany: findPlanVersions,
         findUnique: jest.fn(async () =>
           planAvailable
             ? {
@@ -68,8 +103,14 @@ describe('PlanCatalogService.publishAgreement', () => {
             : null,
         ),
       },
-      serviceTariffVersion: { findFirst: jest.fn(async () => ({ id })) },
-      sellerFreightTariffVersion: { findFirst: jest.fn(async () => ({ id })) },
+      serviceTariffVersion: {
+        findFirst: jest.fn(async () => ({ id })),
+        findMany: jest.fn(async () => []),
+      },
+      sellerFreightTariffVersion: {
+        findFirst: jest.fn(async () => ({ id })),
+        findMany: jest.fn(async () => []),
+      },
       commercialAgreement: { create },
     };
     const prisma = {

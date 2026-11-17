@@ -105,6 +105,15 @@ Instance trên máy đang demo dùng FE **2326**, API **3006** và database `ss9
 
 ## 4. Kiểm tra ký
 
+Mẫu TEST ONLY có tiêu đề ORCA Admin in đậm là
+`7ef029ad44744395acecfc40c7b74bb69b1e6c69`. Công bố một phiên bản điều khoản mới
+với mẫu này để áp dụng cho yêu cầu ký tạo sau đó. Trước khi xác nhận, Owner xem
+phí tháng đầu, cọc, các dòng phí dịch vụ và cước Seller từ hai phiên bản bảng giá
+gắn với đúng điều khoản. Yêu cầu ký mới ghi thông tin đã xác nhận thành chữ tĩnh
+và giữ lại các ô chữ ký. Worker đối chiếu chữ tĩnh với snapshot trước khi chấp nhận.
+Khi chuẩn bị hợp đồng, tên doanh nghiệp phải khớp tên cửa hàng đang lưu. Số liên hệ
+và mã số thuế phải khớp giá trị đăng ký nếu hồ sơ đã có các thông tin đó.
+
 Đăng nhập Seller Owner → Cài đặt → Hợp đồng điện tử → chọn gói → điền thông tin bên ký → xem mẫu → xác nhận chuẩn bị → mở signNow và tự hoàn tất chữ ký.
 
 Giữ API và worker chạy. ORCA xác minh kết quả provider, lưu evidence rồi tạo hóa đơn onboarding một lần. Refresh sau khi worker xử lý; polling dự phòng cho lời mời pending khoảng hai phút. Ký thành công chưa tự kích hoạt dịch vụ: cần ghi nhận đủ phí tháng đầu và cọc qua luồng Accountant với evidence test hợp lệ. Không chỉnh trực tiếp trạng thái SIGNED/PAID/ACTIVE để giả kết quả.

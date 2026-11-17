@@ -44,6 +44,7 @@ import {
 import {
   PlanCatalogDto,
   PublishedTermsDto,
+  AgreementRatesDto,
   ContractsResponseDto,
   InvoicesResponseDto,
   SellerResourcesDto,
@@ -133,6 +134,16 @@ export class CommercialController {
   @ApiOkEnvelope(PlanCatalogDto)
   plansList(@CurrentUser() actor: AuthPrincipal) {
     return this.plans.list(actor);
+  }
+
+  @Get('agreements/:id/rates')
+  @RequireOrcaAction('tariff.read')
+  @ApiOkEnvelope(AgreementRatesDto)
+  rates(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.plans.agreementRates(actor, id);
   }
 
   @Get('agreements/:id/preview')

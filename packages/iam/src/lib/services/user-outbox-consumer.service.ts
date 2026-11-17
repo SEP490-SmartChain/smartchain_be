@@ -121,7 +121,7 @@ export class UserOutboxConsumerService
         WITH pending_candidates AS (
           SELECT id
           FROM outbox_events
-          WHERE ((aggregate_type = 'user' AND type IN ('user.staff_invited', 'user.account_locked', 'user.account_unlocked', 'user.profile_updated')) OR (aggregate_type = 'platform_user' AND type IN ('platform_user.warehouses_assigned', 'platform_user.profile_updated') AND owner_scope = 'PLATFORM' AND tenant_id IS NULL) OR (aggregate_type = 'tariff' AND type = 'tariff.audit' AND owner_scope = 'PLATFORM' AND tenant_id IS NULL))
+          WHERE ((aggregate_type = 'user' AND type IN ('user.staff_invited', 'user.account_locked', 'user.account_unlocked', 'user.profile_updated', 'user.google_linked', 'user.invitation_accepted_via_google', 'user.google_business_registered')) OR (aggregate_type = 'platform_user' AND type IN ('platform_user.warehouses_assigned', 'platform_user.profile_updated') AND owner_scope = 'PLATFORM' AND tenant_id IS NULL) OR (aggregate_type = 'tariff' AND type = 'tariff.audit' AND owner_scope = 'PLATFORM' AND tenant_id IS NULL))
             AND status = 'PENDING'
             AND available_at <= NOW()
           ORDER BY created_at ASC
@@ -346,6 +346,41 @@ export class UserOutboxConsumerService
               targetUserId: profile.targetUserId,
               ...profile.after,
               updatedAt: profile.updatedAt,
+            },
+            outboxEventId: event.id,
+          });
+        } else if (
+          event.type === 'user.google_linked' ||
+          event.type === 'user.invitation_accepted_via_google' ||
+          event.type === 'user.google_business_registered'
+        ) {
+          if (
+            event.tenantId === null ||
+            event.aggregateType !== 'user' ||
+            payload['userId'] !== event.aggregateId ||
+            payload['tenantId'] !== event.tenantId
+          ) {
+            throw new InvalidUserOutboxEventError(
+              'Invalid Google OAuth user outbox payload',
+            );
+          }
+          const googleAction =
+            event.type === 'user.google_linked'
+              ? 'IAM_GOOGLE_LINKED'
+              : event.type === 'user.invitation_accepted_via_google'
+                ? 'IAM_GOOGLE_INVITATION_ACCEPTED'
+                : 'IAM_GOOGLE_BUSINESS_REGISTERED';
+          await this.auditLog.record({
+            tenantId: event.tenantId,
+            userId: event.aggregateId,
+            entityType: 'user',
+            entityId: event.aggregateId,
+            action: googleAction,
+            before: {},
+            after: {
+              userId: event.aggregateId,
+              tenantId: event.tenantId,
+              via: payload['via'] === 'google' ? 'google' : 'unknown',
             },
             outboxEventId: event.id,
           });

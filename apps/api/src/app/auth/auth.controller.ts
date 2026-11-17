@@ -8,7 +8,12 @@ import {
   Res,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ApiBearerAuth, ApiProperty, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiProperty,
+  ApiPropertyOptional,
+  ApiTags,
+} from '@nestjs/swagger';
 import type { CookieOptions, Request, Response } from 'express';
 
 import {
@@ -63,6 +68,14 @@ class AuthUserDto implements AuthProfile {
     description: 'Current warehouse assignments; never used as JWT authority.',
   })
   warehouseIds!: readonly string[];
+  @ApiPropertyOptional({
+    description: 'Whether a Google account is linked to this seller profile.',
+  })
+  googleSubLinked?: boolean;
+  @ApiPropertyOptional({
+    description: 'Optimistic lock version for Google account linking.',
+  })
+  version?: number;
 }
 class AuthDataDto {
   @ApiProperty() accessToken!: string;
@@ -84,6 +97,10 @@ function toAuthUser(user: AuthProfile): AuthUserDto {
     roles: user.roles,
     permissions: user.permissions,
     warehouseIds: user.warehouseIds ?? [],
+    ...(typeof user.googleSubLinked === 'boolean'
+      ? { googleSubLinked: user.googleSubLinked }
+      : {}),
+    ...(typeof user.version === 'number' ? { version: user.version } : {}),
   };
 }
 

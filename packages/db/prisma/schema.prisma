@@ -915,6 +915,8 @@ model User {
   tenantId                String                        @map("tenant_id") @db.Uuid
   email                   String
   passwordHash            String                        @map("password_hash")
+  googleSub               String?                       @map("google_sub")
+  version                 Int                           @default(1)
   fullName                String                        @map("full_name")
   phone                   String?
   avatarUrl               String?                       @map("avatar_url")

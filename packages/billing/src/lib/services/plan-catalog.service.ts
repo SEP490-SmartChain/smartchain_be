@@ -89,6 +89,119 @@ export class PlanCatalogService {
     return this.artifacts.download(agreement.originalPdfKey);
   }
 
+  async agreementRates(
+    actor: AuthPrincipal,
+    id: string,
+  ): Promise<{
+    service: {
+      code: string;
+      versionNo: number;
+      lines: {
+        feeType: string;
+        unit: string;
+        lowerBound: string;
+        upperBound: string | null;
+        unitPriceVnd: string;
+      }[];
+    };
+    freight: {
+      code: string;
+      versionNo: number;
+      lines: {
+        direction: string;
+        laneCode: string;
+        minWeightG: number;
+        maxWeightG: number | null;
+        basePriceVnd: string;
+        stepWeightG: number;
+        stepPriceVnd: string;
+      }[];
+    };
+  }> {
+    const catalog = await this.list(actor);
+    if (!catalog.plans.some((plan) => plan.agreementId === id))
+      throw commercialError(
+        'AGREEMENT_STALE',
+        'Reload the current standard terms before preview.',
+      );
+    const agreement = await this.prisma.withOrcaActor(
+      orcaDatabaseContext(actor, 'tariff.read'),
+      (tx) =>
+        tx.commercialAgreement.findFirst({
+          where: { id, retiredAt: null },
+          select: {
+            serviceTariff: {
+              select: {
+                code: true,
+                versionNo: true,
+                lines: {
+                  orderBy: [
+                    { feeType: 'asc' },
+                    { unit: 'asc' },
+                    { lowerBound: 'asc' },
+                  ],
+                  select: {
+                    feeType: true,
+                    unit: true,
+                    lowerBound: true,
+                    upperBound: true,
+                    unitPriceVnd: true,
+                  },
+                },
+              },
+            },
+            freightTariff: {
+              select: {
+                code: true,
+                versionNo: true,
+                lines: {
+                  orderBy: [
+                    { direction: 'asc' },
+                    { laneCode: 'asc' },
+                    { minWeightG: 'asc' },
+                  ],
+                  select: {
+                    direction: true,
+                    laneCode: true,
+                    minWeightG: true,
+                    maxWeightG: true,
+                    basePriceVnd: true,
+                    stepWeightG: true,
+                    stepPriceVnd: true,
+                  },
+                },
+              },
+            },
+          },
+        }),
+    );
+    if (!agreement?.serviceTariff || !agreement?.freightTariff)
+      throw commercialError(
+        'AGREEMENT_STALE',
+        'Reload the current standard terms before preview.',
+      );
+    const { serviceTariff, freightTariff } = agreement;
+    return {
+      service: {
+        ...serviceTariff,
+        lines: serviceTariff.lines.map((line) => ({
+          ...line,
+          lowerBound: line.lowerBound.toString(),
+          upperBound: line.upperBound?.toString() ?? null,
+          unitPriceVnd: line.unitPriceVnd.toFixed(0),
+        })),
+      },
+      freight: {
+        ...freightTariff,
+        lines: freightTariff.lines.map((line) => ({
+          ...line,
+          basePriceVnd: line.basePriceVnd.toFixed(0),
+          stepPriceVnd: line.stepPriceVnd.toFixed(0),
+        })),
+      },
+    };
+  }
+
   async list(actor: AuthPrincipal): Promise<{
     plans: PlanView[];
     signingConfigured: boolean;
@@ -252,6 +365,8 @@ export class PlanCatalogService {
       includedServices: string[];
       effectiveFrom: string;
       effectiveTo: string | null;
+      publishedAgreementVersionRef: string | null;
+      availableAgreementVersionRef: string | null;
     }[];
     serviceTariffs: {
       id: string;
@@ -268,13 +383,29 @@ export class PlanCatalogService {
       effectiveTo: Date | null;
     }[];
   }> {
+    const catalog = await this.list(actor);
+    const availableAgreements = new Map(
+      catalog.signingConfigured
+        ? catalog.plans.map(
+            (plan) => [plan.id, plan.agreementVersionRef] as const,
+          )
+        : [],
+    );
     return this.prisma.withOrcaActor(
       orcaDatabaseContext(actor, 'tariff.create'),
       async (tx) => {
         const plans = await tx.servicePlanVersion.findMany({
           orderBy: { createdAt: 'desc' },
           take: 100,
-          include: { orcaPlan: { select: { name: true, code: true } } },
+          include: {
+            orcaPlan: { select: { name: true, code: true } },
+            agreements: {
+              where: { retiredAt: null, requiresAdminSignature: true },
+              orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
+              take: 1,
+              select: { versionRef: true },
+            },
+          },
         });
         const serviceTariffs = await tx.serviceTariffVersion.findMany({
           where: { status: 'PUBLISHED' },
@@ -317,6 +448,10 @@ export class PlanCatalogService {
               : [],
             effectiveFrom: plan.effectiveFrom.toISOString(),
             effectiveTo: plan.effectiveTo?.toISOString() ?? null,
+            publishedAgreementVersionRef:
+              plan.agreements[0]?.versionRef ?? null,
+            availableAgreementVersionRef:
+              availableAgreements.get(plan.id) ?? null,
           })),
           serviceTariffs,
           freightTariffs,

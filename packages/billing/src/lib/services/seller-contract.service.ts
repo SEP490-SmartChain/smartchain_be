@@ -5,12 +5,17 @@ import { Injectable } from '@nestjs/common';
 import type { SellerContract } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
-import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
+import {
+  orcaDatabaseContext,
+  TenantManagementService,
+  type AuthPrincipal,
+} from '@orca/iam';
 import { PrivateArtifactStorage } from '@orca/uploads';
 
 import { commercialError } from '../domain/commercial.errors';
 import { canonicalJson, sha256 } from '../domain/commercial.rules';
 import {
+  assertRegisteredBusinessProfile,
   normalizedBusinessProfile,
   wrappedContractText,
 } from '../domain/contract-business-profile';
@@ -270,6 +275,17 @@ export class SellerContractService {
           'Reload the catalog to select an agreement that supports contracting party details.',
           'VALIDATION',
         );
+      await PrismaService.applyOrcaContext(tx, context);
+      if (businessProfile) {
+        const contacts = await TenantManagementService.readRegisteredContacts(
+          tx,
+          tenantId,
+        );
+        assertRegisteredBusinessProfile(businessProfile, {
+          name: tenant.name,
+          ...contacts,
+        });
+      }
       const values = {
         seller_name: businessProfile?.legalName ?? tenant.name,
         agreement_version: agreement.versionRef,
@@ -310,6 +326,7 @@ export class SellerContractService {
         adminSignerEmail,
         compositionMode: agreement.compositionMode,
         pdfTextSnapshot: true,
+        staticPdfText: true,
         ...(businessProfile ? { businessProfile: { ...businessProfile } } : {}),
         values: businessProfile
           ? Object.fromEntries(
@@ -325,7 +342,6 @@ export class SellerContractService {
             )
           : values,
       };
-      await PrismaService.applyOrcaContext(tx, context);
       await tx.sellerContract.create({
         data: {
           id: contractId,

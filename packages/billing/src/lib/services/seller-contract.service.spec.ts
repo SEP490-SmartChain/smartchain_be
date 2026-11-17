@@ -95,13 +95,18 @@ function fixture() {
     $queryRaw: jest.fn(async () => []),
     tenant: {
       findUnique: jest.fn(async () => ({
-        name: 'Account label',
+        name: businessProfile.legalName,
         status: 'ACTIVE',
         serviceStatus: 'PENDING_ACTIVATION',
         currentContractId,
         deletedAt: null,
       })),
       update: jest.fn(async () => ({})),
+    },
+    tenantSetting: {
+      findMany: jest.fn(async () => [
+        { key: 'COMPANY_PHONE', value: businessProfile.phone },
+      ]),
     },
     user: {
       findFirst: jest.fn(async () => ({
@@ -147,6 +152,34 @@ function fixture() {
 }
 
 describe('SellerContractService.startSigning', () => {
+  it.each([
+    [{ legalName: 'Another business' }, 'BUSINESS_NAME_MISMATCH'],
+    [{ phone: '0911111111' }, 'BUSINESS_PHONE_MISMATCH'],
+  ])(
+    'rejects signing details that differ from registration (%s)',
+    async (changes, code) => {
+      const f = fixture();
+      await expect(
+        f.service.startSigning(
+          owner,
+          { ...command, businessProfile: { ...businessProfile, ...changes } },
+          undefined,
+        ),
+      ).rejects.toMatchObject({ code: 'COMMERCIAL.' + code });
+      expect(f.createRequest).not.toHaveBeenCalled();
+    },
+  );
+
+  it('requires the registered tax ID when present', async () => {
+    const f = fixture();
+    f.tx.tenantSetting.findMany.mockResolvedValue([
+      { key: 'COMPANY_TAX_ID', value: '1234567890' },
+    ]);
+    await expect(
+      f.service.startSigning(owner, { ...command, businessProfile }, undefined),
+    ).rejects.toMatchObject({ code: 'COMMERCIAL.BUSINESS_TAX_ID_MISMATCH' });
+    expect(f.createRequest).not.toHaveBeenCalled();
+  });
   it('freezes seller declarations, authenticated email and the published 7M fee only after choosing', async () => {
     const f = fixture();
     await f.service.startSigning(
@@ -276,7 +309,9 @@ describe('SellerContractService.startSigning', () => {
     expect(f.createRequest).toHaveBeenCalledWith({
       data: expect.objectContaining({
         snapshot: expect.objectContaining({
-          values: expect.objectContaining({ seller_name: 'Account label' }),
+          values: expect.objectContaining({
+            seller_name: businessProfile.legalName,
+          }),
         }),
       }),
     });

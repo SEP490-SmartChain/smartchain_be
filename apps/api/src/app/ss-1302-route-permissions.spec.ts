@@ -382,6 +382,7 @@ const AUDIT: readonly ControllerAudit[] = [
       mockPayment: OWNER,
       finalizeClosure: CONTRACT_WRITERS,
       plansList: FINANCIAL,
+      rates: FINANCIAL,
       preview: FINANCIAL,
       contractPdf: FINANCIAL,
       originalPdf: FINANCIAL,

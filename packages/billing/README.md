@@ -106,6 +106,8 @@ Use `.env.example`, never commit real credentials. The additive SS-990 migration
 
 ## Standard contracts with two SignNow signers
 
+The Admin published-terms response includes the latest non-retired bilateral agreement version reference for each plan version. A null reference indicates that this plan version has no published bilateral agreement. The reference records publication history for that plan version; the seller catalog separately determines which terms are available to sign.
+
 For new Basic and Standard contracts (UC-08, BR-59), ORCA Admin and Seller
 Owner sign the same document in the same signing step. The worker checks both
 fulfilled invitations and the signature audit for each role before recording

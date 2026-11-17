@@ -67,6 +67,10 @@ export interface AuthProfile extends AuthOwner {
     | 'SUSPENDED'
     | 'CLOSED'
     | null;
+  /** Whether a seller user has attached a Google identity (`googleSub != null`). */
+  readonly googleSubLinked?: boolean;
+  /** Optimistic concurrency revision of the user row for profile/link edits. */
+  readonly version?: number;
 }
 export interface LoginAccount extends AuthOwner {
   readonly passwordHash: string;

@@ -18,6 +18,7 @@ interface FrozenSnapshot {
   readonly providerOwnerEmail: string;
   readonly compositionMode: string;
   readonly pdfTextSnapshot: boolean;
+  readonly staticPdfText: boolean;
   readonly values: Readonly<Record<string, string>>;
 }
 
@@ -43,6 +44,7 @@ function snapshotOf(request: ContractSigningRequest): FrozenSnapshot {
     providerOwnerEmail: string(snapshot['providerOwnerEmail']),
     compositionMode: string(snapshot['compositionMode']),
     pdfTextSnapshot: snapshot['pdfTextSnapshot'] === true,
+    staticPdfText: snapshot['staticPdfText'] === true,
     values,
   };
 }
@@ -231,6 +233,9 @@ export class SigningVerificationService {
         documentId,
         row.signerRole,
         Boolean(snapshot.adminSignerEmail),
+        snapshot.staticPdfText && row.stage === 'INVITE'
+          ? row.templateId
+          : undefined,
       );
       if (
         candidate.name !== `ORCA-${row.id}` ||
@@ -442,11 +447,13 @@ export class SigningVerificationService {
           snapshot.compositionMode,
           request.signerRole,
           Boolean(snapshot.adminSignerEmail),
+          snapshot.staticPdfText,
         );
         const document = await this.signNow.getDocument(
           documentId,
           request.signerRole,
           Boolean(snapshot.adminSignerEmail),
+          snapshot.staticPdfText ? request.templateId : undefined,
         );
         const expected = expectedSnapshotTexts(
           snapshot.values,
@@ -492,6 +499,7 @@ export class SigningVerificationService {
           documentId,
           request.signerRole,
           Boolean(snapshot.adminSignerEmail),
+          snapshot.staticPdfText ? request.templateId : undefined,
         );
         if (document.invites.length > 0)
           throw commercialError(
@@ -528,6 +536,7 @@ export class SigningVerificationService {
         documentId,
         request.signerRole,
         Boolean(snapshot.adminSignerEmail),
+        snapshot.staticPdfText ? request.templateId : undefined,
       );
       const invites = matchingInvites(
         document,
