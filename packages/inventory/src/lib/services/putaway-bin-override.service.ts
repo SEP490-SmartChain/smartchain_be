@@ -259,11 +259,11 @@ export class PutawayBinOverrideService {
   private async manager(tx: Prisma.TransactionClient): Promise<void> {
     const [role] = await tx.$queryRaw<
       { allowed: boolean }[]
-    >`SELECT public.orca_has_platform_role(ARRAY['WAREHOUSE_MANAGER']) AS allowed`;
+    >`SELECT public.orca_has_platform_role(ARRAY['WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF']) AS allowed`;
     if (!role?.allowed)
       throw putawayError(
         'FORBIDDEN',
-        'Only the live assigned Manager may change a suggested bin.',
+        'Only live assigned warehouse staff may change a suggested bin.',
       );
   }
 

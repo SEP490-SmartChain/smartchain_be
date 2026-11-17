@@ -1,0 +1,189 @@
+import { type AuthPrincipal } from '@orca/iam';
+import {
+  type AsnArrivalService,
+  type AsnService,
+  type AsnSummary,
+  type PutawayBinOverrideService,
+  type PutawayConfirmationService,
+  type PutawayPlanningService,
+  type ReceiptCountService,
+  type ReceiptDiscrepancyService,
+  type ReceiptEvidenceService,
+  type ReceiptInspectionService,
+  type ReceiptReviewService,
+  type ReceiptStockService,
+} from '@orca/inventory';
+import { type PrismaService } from '@orca/db';
+
+import { MobileInboundServiceAdapter } from './mobile-inbound.service-adapter';
+
+const WAREHOUSE_ID = '00000400-0000-4000-8000-000000000001';
+const ASN_ID = '00000500-0000-4000-8000-000000000001';
+const RECEIPT_ID = '00000520-0000-4000-8000-000000000001';
+const STAFF_ID = '00000200-0000-4000-8000-000000000011';
+const LINE_ID = '00000510-0000-4000-8000-000000000001';
+const RECORD_ID = '00000560-0000-4000-8000-000000000001';
+const BIN_ID = '00000420-0000-4000-8000-000000000001';
+const TASK_ID = '00000570-0000-4000-8000-000000000001';
+
+const principal: AuthPrincipal = {
+  userId: STAFF_ID,
+  tenantId: null,
+  actorScope: 'PLATFORM',
+  email: 'staff@orca.local',
+  fullName: 'Warehouse Staff',
+  phone: null,
+  avatarUrl: null,
+  roles: ['WAREHOUSE_STAFF'],
+  permissions: [],
+  warehouseIds: [WAREHOUSE_ID],
+  sessionId: '99999999-9999-4999-8999-999999999999',
+};
+
+function adapterWith(
+  version: number,
+  taskStatus: 'OPEN' | 'COMPLETED',
+): MobileInboundServiceAdapter {
+  const asn = {
+    id: ASN_ID,
+    tenantId: '00000100-0000-4000-8000-000000000001',
+    warehouseId: WAREHOUSE_ID,
+    asnCode: 'ASN-2026-0800',
+    externalReference: null,
+    status: 'READY_FOR_PUTAWAY',
+    expectedArrivalAt: null,
+    arrivedAt: null,
+    submittedAt: null,
+    cartonLabelRefs: [],
+    cartonCount: 1,
+    cancellationReason: null,
+    cancelledAt: null,
+    receiptIds: [RECEIPT_ID],
+    discrepancyIds: [],
+    createdByUserId: STAFF_ID,
+    version: 3,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    lines: [],
+  } as unknown as AsnSummary;
+
+  const workspace = {
+    receiptId: RECEIPT_ID,
+    version,
+    receivingRound: 1,
+    lastReview: null,
+    status: 'APPROVED',
+    asnId: ASN_ID,
+    asnCode: 'ASN-2026-0800',
+    cartonCount: 1,
+    asnStatus: 'READY_FOR_PUTAWAY',
+    lines: [
+      {
+        id: LINE_ID,
+        lineNo: 1,
+        sku: 'SKU-SHIRT-800',
+        productName: 'Áo thun',
+        declaredQty: 800,
+        trackLot: true,
+        manufactureRequired: false,
+        trackExpiry: false,
+        shelfLifeDays: null,
+        minInboundShelfLifePct: 50,
+        count: {
+          lots: [{ recordId: RECORD_ID }],
+        },
+      },
+    ],
+  };
+
+  const task = {
+    id: TASK_ID,
+    version: 1,
+    status: taskStatus,
+    qty: 800,
+    confirmedQty: taskStatus === 'COMPLETED' ? 800 : 0,
+    lotId: '00000550-0000-4000-8000-000000000001',
+    fromBinId: '00000420-0000-4000-8000-000000000002',
+    toBinId: BIN_ID,
+    receivingRecordId: RECORD_ID,
+    assignedToPlatformUserId: null,
+    updatedAt: new Date(),
+    orcaFromBin: { code: 'RCV-01', barcode: 'QR-RCV-01' },
+    orcaToBin: { code: 'BIN-A-01-02', barcode: 'QR-BIN-A-01-02' },
+    orcaLot: {
+      lotCode: 'LOT-SHIRT-202611',
+      orcaProduct: { sku: 'SKU-SHIRT-800' },
+    },
+  };
+
+  const tx = {
+    binLocation: {
+      findFirst: jest.fn().mockResolvedValue({
+        id: BIN_ID,
+        code: 'BIN-A-01-02',
+        barcode: 'QR-BIN-A-01-02',
+      }),
+    },
+    putawayTask: {
+      findMany: jest.fn().mockResolvedValue([task]),
+    },
+  };
+
+  const db = {
+    withOrcaActor: jest.fn(
+      async (
+        _context: unknown,
+        operation: (transaction: unknown) => Promise<unknown>,
+      ): Promise<unknown> => operation(tx),
+    ),
+  } as unknown as PrismaService;
+
+  return new MobileInboundServiceAdapter(
+    { get: jest.fn().mockResolvedValue(asn) } as unknown as AsnService,
+    {} as unknown as AsnArrivalService,
+    {
+      get: jest.fn().mockResolvedValue(workspace),
+    } as unknown as ReceiptCountService,
+    {} as unknown as ReceiptInspectionService,
+    {} as unknown as ReceiptDiscrepancyService,
+    {} as unknown as ReceiptReviewService,
+    {} as unknown as ReceiptStockService,
+    {} as unknown as PutawayPlanningService,
+    {} as unknown as PutawayConfirmationService,
+    {} as unknown as PutawayBinOverrideService,
+    {} as unknown as ReceiptEvidenceService,
+    db,
+  );
+}
+
+describe('MobileInboundServiceAdapter.confirmPutaway version guard', () => {
+  it('rejects a non-positive expectedReceiptVersion before touching services', async () => {
+    const adapter = adapterWith(2, 'OPEN');
+
+    await expect(
+      adapter.confirmPutaway(principal, WAREHOUSE_ID, ASN_ID, {
+        operationKey: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+        expectedReceiptVersion: 0,
+        scannedBinCode: 'QR-BIN-A-01-02',
+      }),
+    ).rejects.toMatchObject({
+      code: 'INBOUND.MOBILE_INVALID_INPUT',
+      category: 'VALIDATION',
+    });
+  });
+
+  it('rejects a stale version while a pending task exists', async () => {
+    const adapter = adapterWith(2, 'OPEN');
+
+    await expect(
+      adapter.confirmPutaway(principal, WAREHOUSE_ID, ASN_ID, {
+        operationKey: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+        expectedReceiptVersion: 1,
+        scannedBinCode: 'QR-BIN-A-01-02',
+      }),
+    ).rejects.toMatchObject({
+      code: 'INBOUND.VERSION_CONFLICT',
+      category: 'CONFLICT',
+    });
+  });
+});

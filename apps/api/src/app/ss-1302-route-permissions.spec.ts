@@ -79,6 +79,7 @@ import {
 } from './inventory/inventory-notification-settings.controller';
 import { InventoryReservationsController } from './inventory/inventory-reservations.controller';
 import { InventoryStocksController } from './inventory/inventory-stocks.controller';
+import { MobileInboundController } from './inventory/mobile-inbound.controller';
 import { OrderIngestController } from './orders/order-ingest.controller';
 import { SellerOrdersController } from './orders/seller-orders.controller';
 import { SellerWithdrawalController } from './orders/seller-withdrawal.controller';
@@ -612,6 +613,19 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: ReceiptStockController,
     methods: { get: RECEIVERS, post: STAFF },
+  },
+  {
+    controller: MobileInboundController,
+    methods: {
+      lookup: STAFF,
+      lookupBin: STAFF,
+      presignEvidence: STAFF,
+      confirmEvidence: STAFF,
+      listEvidence: STAFF,
+      startInspection: STAFF,
+      submitCount: STAFF,
+      confirmPutaway: STAFF,
+    },
   },
   {
     // UC-42/43: assigned Manager plans/assigns; assigned Staff confirms scans.
