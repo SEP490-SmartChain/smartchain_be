@@ -297,6 +297,8 @@ export class PrismaAuthRepository extends AuthRepository {
       avatarUrl: user.avatarUrl,
       roles,
       permissions,
+      googleSubLinked: Boolean(user.googleSub),
+      ...(typeof user.version === 'number' ? { version: user.version } : {}),
     };
   }
 }

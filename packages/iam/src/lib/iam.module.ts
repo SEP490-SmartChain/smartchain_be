@@ -5,7 +5,7 @@ import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 
-import { DbModule } from '@orca/db';
+import { DbModule, PrismaService } from '@orca/db';
 
 import { AuthClock } from './adapters/auth-clock';
 import { AuthTokens } from './adapters/auth-tokens';
@@ -56,6 +56,33 @@ import { RegistrationService } from './services/registration.service';
 import { StaffAccountService } from './services/staff-account.service';
 import { TenantManagementService } from './services/tenant-management.service';
 import { WorkspaceSettingsService } from './services/workspace-settings.service';
+import {
+  C03_CONTROLLERS,
+  C03_PROVIDERS,
+} from './google-oauth/features/google-token-auth';
+import {
+  C04_CONTROLLERS,
+  C04_PROVIDERS,
+} from './google-oauth/features/google-session-login';
+import {
+  C05_CONTROLLERS,
+  C05_PROVIDERS,
+} from './google-oauth/features/google-business-onboarding';
+import {
+  C06_CONTROLLERS,
+  C06_PROVIDERS,
+} from './google-oauth/features/google-account-linking';
+import {
+  GOOGLE_CLOCK_PROVIDER,
+  GOOGLE_IDENTITY_VERIFIER_TOKEN,
+  GOOGLE_ONBOARDING_TOKEN_PORT,
+  GOOGLE_PERSISTENCE_TOKEN,
+  TENANT_SUSPENSION_PROVIDER,
+  GoogleIdTokenVerifierAdapter,
+  JwtGoogleOnboardingTokenAdapter,
+  PrismaGoogleOAuthPersistence,
+  GOOGLE_SESSION_MINTER_PROVIDERS,
+} from './google-oauth/runtime';
 
 @Module({
   imports: [
@@ -66,7 +93,12 @@ import { WorkspaceSettingsService } from './services/workspace-settings.service'
       { name: PASSWORD_RESET_QUEUE },
     ),
   ],
-  controllers: [],
+  controllers: [
+    ...C03_CONTROLLERS,
+    ...C04_CONTROLLERS,
+    ...C05_CONTROLLERS,
+    ...C06_CONTROLLERS,
+  ],
   providers: [
     EmailService,
     SmtpEmailTransport,
@@ -132,6 +164,37 @@ import { WorkspaceSettingsService } from './services/workspace-settings.service'
     },
     TenantManagementRepository,
     TenantManagementService,
+    ...C03_PROVIDERS,
+    ...C04_PROVIDERS,
+    ...C05_PROVIDERS,
+    ...C06_PROVIDERS,
+    {
+      provide: GOOGLE_PERSISTENCE_TOKEN,
+      inject: [PrismaService],
+      useFactory: (db: PrismaService) => new PrismaGoogleOAuthPersistence(db),
+    },
+    GOOGLE_CLOCK_PROVIDER,
+    {
+      provide: GOOGLE_IDENTITY_VERIFIER_TOKEN,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) =>
+        new GoogleIdTokenVerifierAdapter({
+          clientId:
+            config.get<string>('GOOGLE_OAUTH_CLIENT_ID')?.trim() || null,
+        }),
+    },
+    {
+      provide: GOOGLE_ONBOARDING_TOKEN_PORT,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) =>
+        new JwtGoogleOnboardingTokenAdapter({
+          secret: () =>
+            config.get<string>('GOOGLE_ONBOARDING_TOKEN_SECRET')?.trim() ||
+            config.getOrThrow<string>('JWT_ACCESS_SECRET'),
+        }),
+    },
+    TENANT_SUSPENSION_PROVIDER,
+    ...GOOGLE_SESSION_MINTER_PROVIDERS,
   ],
   exports: [
     PlatformStaffService,
