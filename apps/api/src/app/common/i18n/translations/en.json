@@ -71,6 +71,7 @@
     "SIGNING_REQUEST_NOT_FOUND": "Signing request not found in the permitted seller scope.",
     "SIGNING_SESSION_UNAVAILABLE": "This signing session is not ready or belongs to a different current signer.",
     "SIGNING_WAITING_FOR_ADMIN": "SignNow has recorded your signature. The contract is awaiting the ORCA signer.",
+    "SIGNING_WAITING_FOR_OWNER": "SignNow has recorded the ORCA signature. The contract is awaiting the Seller Owner signature.",
     "SIGNING_WAITING_FOR_VERIFICATION": "Both parties have signed. ORCA is verifying the contract.",
     "SIGNING_EVIDENCE_NOT_FOUND": "Verified signing evidence is not available in this scope.",
     "SIGNNOW_DOCUMENT_INVALID": "Choose the provider document created for this signing reference.",
