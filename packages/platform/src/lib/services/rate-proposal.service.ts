@@ -46,6 +46,26 @@ function failure(
   });
 }
 
+function isJsonObject(value: Prisma.JsonValue): value is Prisma.JsonObject {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function proposalServiceIds(value: Prisma.JsonValue | null): string[] {
+  if (!Array.isArray(value)) return [];
+  const ids = new Set<string>();
+  for (const rule of value) {
+    if (!isJsonObject(rule)) continue;
+    const action = rule['action'];
+    if (action === undefined || !isJsonObject(action)) continue;
+    const selectedId = action['carrierServiceId'];
+    if (typeof selectedId === 'string') ids.add(selectedId);
+    const fallbackIds = action['fallbackServiceIds'];
+    if (Array.isArray(fallbackIds))
+      for (const id of fallbackIds) if (typeof id === 'string') ids.add(id);
+  }
+  return [...ids];
+}
+
 @Injectable()
 export class RateProposalService {
   constructor(
@@ -143,8 +163,29 @@ export class RateProposalService {
     );
     if (!row)
       throw failure('NOT_FOUND', 'NOT_FOUND', 'The proposal does not exist.');
+    const serviceIds = proposalServiceIds(row.proposedRules);
+    const services = serviceIds.length
+      ? await this.db.withOrcaContext(
+          { ...context, action: 'carrier.read' },
+          (tx) =>
+            tx.carrierService.findMany({
+              where: { id: { in: serviceIds } },
+              select: {
+                id: true,
+                name: true,
+                carrier: { select: { name: true } },
+              },
+            }),
+        )
+      : [];
     return {
       ...row,
+      serviceIdentities: Object.fromEntries(
+        services.map((service) => [
+          service.id,
+          { carrierName: service.carrier.name, serviceName: service.name },
+        ]),
+      ),
       expectedSavingPct:
         row.expectedSavingPct === null ? null : Number(row.expectedSavingPct),
     };
@@ -908,16 +949,33 @@ export class RateProposalService {
     return this.get(context, id);
   }
 
-  /** Rules published by earlier approvals; a new approval replaces them. */
+  /** Replace approvals for the same seller delivery tier only. */
   async previouslyPublishedRuleIds(
     context: OrcaPlatformRlsContext,
     exceptId: string,
   ): Promise<string[]> {
+    const current = await this.db.withOrcaContext(
+      { ...context, action: 'carrier_purchase.read' },
+      (tx) =>
+        tx.rateRuleProposal.findUnique({
+          where: { id: exceptId },
+          select: { objective: true },
+        }),
+    );
+    if (!current) return [];
+    const objectives =
+      current.objective === 'FASTEST'
+        ? (['FASTEST'] as const)
+        : (['CHEAPEST', 'BALANCED'] as const);
     const rows = await this.db.withOrcaContext(
       { ...context, action: 'carrier_purchase.read' },
       (tx) =>
         tx.rateRuleProposal.findMany({
-          where: { status: RateProposalStatus.APPROVED, id: { not: exceptId } },
+          where: {
+            status: RateProposalStatus.APPROVED,
+            id: { not: exceptId },
+            objective: { in: [...objectives] },
+          },
           select: { publishedRuleIds: true },
           take: MAX_LIST,
         }),

@@ -83,6 +83,10 @@ export class IngestOrderDto implements OrderIntakeInput {
   @ValidateIf((_object, value: unknown) => value !== undefined)
   @Text(0, 500)
   deliveryNote?: string;
+  @ApiPropertyOptional({ enum: ['ECONOMY', 'EXPRESS'], default: 'ECONOMY' })
+  @ValidateIf((_object, value: unknown) => value !== undefined)
+  @IsIn(['ECONOMY', 'EXPRESS'], { message: i18nMessage('validation.enum') })
+  deliveryTier?: 'ECONOMY' | 'EXPRESS';
   @ApiPropertyOptional({
     type: OrderPaymentBreakdownDto,
     description:

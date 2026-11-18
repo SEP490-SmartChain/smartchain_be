@@ -42,6 +42,7 @@ export interface PackedCarrierParcel {
 export interface CarrierWaybill {
   readonly trackingNumber: string;
   readonly reference: string;
+  readonly chargedFeeVnd?: string;
 }
 export interface CarrierTrackingUpdate {
   readonly trackingNumber: string;

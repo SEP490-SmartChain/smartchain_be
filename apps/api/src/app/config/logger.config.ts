@@ -8,6 +8,10 @@ const REDACTED_PATHS = [
   'req.headers.cookie',
   // API key máy-với-máy của ERP/POS (`ApiKeyRoute`); header có dấu gạch nên dùng ngoặc.
   'req.headers["x-api-key"]',
+  'req.headers["x-orca-webhook-token"]',
+  'req.query.hash',
+  'req.body.TOKEN',
+  'req.body.DATA.TOKEN',
   'req.headers["x-signnow-signature"]',
   'req.body.meta.access_token',
   'req.body.signingUrl',
@@ -38,6 +42,26 @@ export function createLoggerParams(config: ConfigService): Params {
       redact: {
         paths: [...REDACTED_PATHS],
         censor: '[REDACTED]',
+      },
+      serializers: {
+        req: (request: {
+          id?: unknown;
+          method?: unknown;
+          url?: string;
+          headers?: unknown;
+          remoteAddress?: unknown;
+          remotePort?: unknown;
+        }) => ({
+          id: request.id,
+          method: request.method,
+          // GHTK carries its credential in the callback query string.
+          url: request.url?.includes('/webhooks/carriers/')
+            ? request.url.split('?')[0]
+            : request.url,
+          headers: request.headers,
+          remoteAddress: request.remoteAddress,
+          remotePort: request.remotePort,
+        }),
       },
       autoLogging: {
         ignore: (request) =>

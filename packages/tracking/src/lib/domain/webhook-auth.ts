@@ -16,6 +16,22 @@ export function verifySharedToken(
   return timingSafeEqual(digest(expected), digest(provided));
 }
 
+/** Compare a persisted SHA-256 token verifier without storing a recoverable secret. */
+export function verifySharedTokenHash(
+  expectedHash: string | null,
+  provided: string | undefined,
+): boolean {
+  if (
+    !expectedHash ||
+    !/^[a-f0-9]{64}$/.test(expectedHash) ||
+    typeof provided !== 'string' ||
+    !provided ||
+    provided.length > 1024
+  )
+    return false;
+  return timingSafeEqual(Buffer.from(expectedHash, 'hex'), digest(provided));
+}
+
 /** Xác thực `X-Signature: sha256=<hex>` trên raw body (Mock 3PL và hãng có hỗ trợ ký). */
 export function verifyHmacSha256(
   secret: string | undefined,

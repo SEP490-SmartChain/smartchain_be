@@ -68,6 +68,7 @@ import { EmailVerificationController } from './auth/email-verification.controlle
 import { PasswordResetController } from './auth/password-reset.controller';
 import { RegistrationController } from './auth/registration.controller';
 import { PlatformCarrierAccountsController } from './platform/platform-carrier-accounts.controller';
+import { PlatformCarrierWebhooksController } from './platform/platform-carrier-webhooks.controller';
 import { ProductSyncController } from './catalog/product-sync.controller';
 import { ProductsController } from './catalog/products.controller';
 import { ApiKeysController } from './iam/api-keys.controller';
@@ -201,6 +202,7 @@ import { createLoggerParams } from './config/logger.config';
     PlatformRateIntelligenceController,
     PlatformRateProposalController,
     PlatformCarrierAccountsController,
+    PlatformCarrierWebhooksController,
     PlatformDashboardController,
     AuthController,
     RegistrationController,

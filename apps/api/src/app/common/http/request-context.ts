@@ -32,5 +32,8 @@ export function getRequestId(request: HttpRequestContext): string {
 }
 
 export function getRequestPath(request: HttpRequestContext): string {
-  return request.originalUrl ?? request.url;
+  const path = request.originalUrl ?? request.url;
+  return path.includes('/webhooks/carriers/')
+    ? (path.split('?')[0] ?? path)
+    : path;
 }

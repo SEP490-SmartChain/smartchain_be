@@ -2032,6 +2032,8 @@ model Order {
   codAmount           Decimal              @map("cod_amount") @db.Decimal(14, 2)
   totalAmount         Decimal              @map("total_amount") @db.Decimal(14, 2)
   shippingFeePayer    ShippingFeePayer     @map("shipping_fee_payer")
+  /// Seller's delivery promise; carrier selection remains an ORCA platform decision.
+  deliveryTier        String               @default("ECONOMY") @map("delivery_tier")
   customerShippingFee Decimal              @map("customer_shipping_fee") @db.Decimal(14, 2)
   deliveryNote        String?              @map("delivery_note")
   internalNote        String?              @map("internal_note")

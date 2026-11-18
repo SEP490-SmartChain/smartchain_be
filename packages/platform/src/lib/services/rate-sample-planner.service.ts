@@ -104,92 +104,119 @@ export class RateSamplePlannerService {
       maxTotalSamples: config.maxTotalSamples,
     };
 
-    const [warehouses, divisions, services, cards, carrierZones] =
-      await Promise.all([
-        this.db.withSystemJobContext(
-          'rate_collection',
-          'warehouse.read',
-          (tx) =>
-            tx.warehouse.findMany({
-              where: {
-                tenantId: null,
-                ownershipScope: 'PLATFORM',
-                status: 'ACTIVE',
-                deletedAt: null,
-              },
-              select: {
-                id: true,
-                provinceCode: true,
-                wardCode: true,
-                region: true,
-              },
-              orderBy: { id: 'asc' },
-              take: 1000,
-            }),
-        ),
-        this.db.withSystemJobContext('rate_collection', 'carrier.read', (tx) =>
-          tx.adminDivision.findMany({
-            where: { type: { in: ['PROVINCE', 'WARD'] } },
-            select: { code: true, parentCode: true, type: true, name: true },
-            orderBy: { code: 'asc' },
-            take: MAX_DIVISIONS,
-          }),
-        ),
-        this.db.withSystemJobContext('rate_collection', 'carrier.read', (tx) =>
-          tx.carrierService.findMany({
+    const [
+      warehouses,
+      divisions,
+      services,
+      cards,
+      carrierZones,
+      connectedAccounts,
+    ] = await Promise.all([
+      this.db.withSystemJobContext('rate_collection', 'warehouse.read', (tx) =>
+        tx.warehouse.findMany({
+          where: {
+            tenantId: null,
+            ownershipScope: 'PLATFORM',
+            status: 'ACTIVE',
+            deletedAt: null,
+          },
+          select: {
+            id: true,
+            provinceCode: true,
+            wardCode: true,
+            region: true,
+          },
+          orderBy: { id: 'asc' },
+          take: 1000,
+        }),
+      ),
+      this.db.withSystemJobContext('rate_collection', 'carrier.read', (tx) =>
+        tx.adminDivision.findMany({
+          where: { type: { in: ['PROVINCE', 'WARD'] } },
+          select: { code: true, parentCode: true, type: true, name: true },
+          orderBy: { code: 'asc' },
+          take: MAX_DIVISIONS,
+        }),
+      ),
+      this.db.withSystemJobContext('rate_collection', 'carrier.read', (tx) =>
+        tx.carrierService.findMany({
+          where: {
+            isActive: true,
+            deletedAt: null,
+            carrier: { isActive: true, deletedAt: null },
+          },
+          select: { id: true, carrierId: true, maxWeightG: true },
+          orderBy: [{ carrierId: 'asc' }, { id: 'asc' }],
+          take: 500,
+        }),
+      ),
+      this.db.withSystemJobContext(
+        'rate_collection',
+        'carrier_purchase.read',
+        (tx) =>
+          tx.carrierRateCard.findMany({
             where: {
-              isActive: true,
+              tenantId: null,
+              status: 'PUBLISHED',
               deletedAt: null,
-              carrier: { isActive: true, deletedAt: null },
+              effectiveAt: { lte: new Date() },
+              OR: [{ effectiveTo: null }, { effectiveTo: { gte: new Date() } }],
             },
-            select: { id: true, carrierId: true, maxWeightG: true },
-            orderBy: [{ carrierId: 'asc' }, { id: 'asc' }],
-            take: 500,
-          }),
-        ),
-        this.db.withSystemJobContext(
-          'rate_collection',
-          'carrier_purchase.read',
-          (tx) =>
-            tx.carrierRateCard.findMany({
-              where: {
-                tenantId: null,
-                status: 'PUBLISHED',
-                deletedAt: null,
-                effectiveAt: { lte: new Date() },
-                OR: [
-                  { effectiveTo: null },
-                  { effectiveTo: { gte: new Date() } },
-                ],
-              },
-              select: {
-                serviceId: true,
-                minWeightG: true,
-                baseWeightG: true,
-                stepWeightG: true,
-                maxWeightG: true,
-              },
-              take: 5000,
-            }),
-        ),
-        this.db.withSystemJobContext('rate_collection', 'carrier.read', (tx) =>
-          tx.carrierZone.findMany({
             select: {
-              carrierId: true,
-              fromProvince: true,
-              toProvince: true,
-              zone: true,
+              serviceId: true,
+              minWeightG: true,
+              baseWeightG: true,
+              stepWeightG: true,
+              maxWeightG: true,
             },
-            take: 10000,
+            take: 5000,
           }),
-        ),
-      ]);
+      ),
+      this.db.withSystemJobContext('rate_collection', 'carrier.read', (tx) =>
+        tx.carrierZone.findMany({
+          select: {
+            carrierId: true,
+            fromProvince: true,
+            toProvince: true,
+            zone: true,
+          },
+          take: 10000,
+        }),
+      ),
+      this.db.withSystemJobContext('rate_collection', 'carrier.read', (tx) =>
+        tx.carrierAccount.findMany({
+          where: {
+            environment: 'SANDBOX',
+            status: 'CONNECTED',
+            orcaCarrier: { isActive: true, deletedAt: null },
+            orcaWarehouse: {
+              tenantId: null,
+              ownershipScope: 'PLATFORM',
+              status: 'ACTIVE',
+              deletedAt: null,
+            },
+          },
+          select: { carrierId: true, warehouseId: true },
+          orderBy: [{ carrierId: 'asc' }, { warehouseId: 'asc' }],
+          take: 2000,
+        }),
+      ),
+    ]);
     const platformWarehouses = warehouses.filter(
       (warehouse) => warehouse.wardCode && warehouse.provinceCode,
     );
     if (!platformWarehouses.length || !services.length) {
       this.logger.warn(
         `Rate sample planner has no input: warehouses=${warehouses.length} usableWarehouses=${platformWarehouses.length} services=${services.length}`,
+      );
+      await this.db.withSystemJobContext(
+        'rate_collection',
+        'carrier_purchase.update',
+        (tx) =>
+          tx.rateCollectionScenario.updateMany({
+            where: { sourceKind: RateScenarioSource.AUTO, isActive: true },
+            data: { isActive: false },
+          }),
       );
       return { generated: 0, historyGroups: 0, configVersion: config.version };
     }
@@ -370,6 +397,11 @@ export class RateSamplePlannerService {
         });
     }
 
+    const connectedWarehouseCarrierPairs = new Set(
+      connectedAccounts.map(
+        (account) => `${account.warehouseId}|${account.carrierId}`,
+      ),
+    );
     const planned = planRateSamples({
       warehouses: platformWarehouses.map((row) => ({
         warehouseId: row.id,
@@ -386,7 +418,11 @@ export class RateSamplePlannerService {
       })),
       thresholds: [...thresholds.values()],
       config: plannerConfig,
-    });
+    }).filter((sample) =>
+      connectedWarehouseCarrierPairs.has(
+        `${sample.warehouseId}|${sample.carrierId}`,
+      ),
+    );
     this.logger.log(
       `Rate sample planner: warehouses=${platformWarehouses.length} services=${services.length} historyGroups=${grouped.size} destinationPoints=${destinationPoints.length} routes=${plannerConfig.defaultRoutes.length} planned=${planned.length}`,
     );
@@ -458,26 +494,42 @@ export class RateSamplePlannerService {
     );
     // AUTO routes the current plan no longer asks for (an unknown ward, a changed zone) stop
     // being quoted; they stay in history and an admin can resume them.
-    const groupsByService = new Map<string, Set<string>>();
-    for (const row of planned) {
-      const groups = groupsByService.get(row.serviceId) ?? new Set<string>();
-      groups.add(row.sampleGroupId);
-      groupsByService.set(row.serviceId, groups);
-    }
-    const retired = groupsByService.size
+    const plannedKeys = new Set(
+      planned.map(
+        (row) => `${row.carrierId}|${row.serviceId}|${row.sampleGroupId}`,
+      ),
+    );
+    const activeAuto = await this.db.withSystemJobContext(
+      'rate_collection',
+      'carrier_purchase.read',
+      (tx) =>
+        tx.rateCollectionScenario.findMany({
+          where: { sourceKind: RateScenarioSource.AUTO, isActive: true },
+          select: {
+            id: true,
+            carrierId: true,
+            serviceId: true,
+            sampleGroupId: true,
+          },
+          take: 50000,
+        }),
+    );
+    const retiredIds = activeAuto
+      .filter(
+        (row) =>
+          !row.sampleGroupId ||
+          !plannedKeys.has(
+            `${row.carrierId}|${row.serviceId}|${row.sampleGroupId}`,
+          ),
+      )
+      .map((row) => row.id);
+    const retired = retiredIds.length
       ? await this.db.withSystemJobContext(
           'rate_collection',
           'carrier_purchase.update',
           (tx) =>
             tx.rateCollectionScenario.updateMany({
-              where: {
-                sourceKind: RateScenarioSource.AUTO,
-                isActive: true,
-                OR: [...groupsByService].map(([serviceId, groups]) => ({
-                  serviceId,
-                  sampleGroupId: { notIn: [...groups] },
-                })),
-              },
+              where: { id: { in: retiredIds }, isActive: true },
               data: { isActive: false },
             }),
         )

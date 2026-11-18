@@ -5,7 +5,7 @@ export const DISPATCH_QUEUE = SHIPMENT_LABEL_QUEUE;
 export const DISPATCH_JOB = 'dispatch_booking';
 export type DispatchStep = 'CREATE' | 'VERIFY' | 'LABEL' | 'DONE' | 'EXHAUSTED';
 export type CarrierResolution =
-  | { kind: 'FOUND'; trackingNumber: string }
+  | { kind: 'FOUND'; trackingNumber: string; chargedFeeVnd?: string }
   | { kind: 'ABSENT'; evidenceCode: string }
   | { kind: 'UNRESOLVED'; reason: string };
 export interface BookingProgress {

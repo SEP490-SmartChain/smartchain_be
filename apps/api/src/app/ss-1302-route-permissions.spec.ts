@@ -85,6 +85,7 @@ import { SellerOrdersController } from './orders/seller-orders.controller';
 import { SellerWithdrawalController } from './orders/seller-withdrawal.controller';
 import { PickingController } from './orders/picking.controller';
 import { PlatformCarrierAccountsController } from './platform/platform-carrier-accounts.controller';
+import { PlatformCarrierWebhooksController } from './platform/platform-carrier-webhooks.controller';
 import { PlatformCarriersController } from './platform/platform-carriers.controller';
 import { PlatformTariffsController } from './platform/platform-tariffs.controller';
 import { PlatformRateIntelligenceController } from './platform/platform-rate-intelligence.controller';
@@ -718,6 +719,10 @@ const AUDIT: readonly ControllerAudit[] = [
       test: ADMIN,
       revoke: ADMIN,
     },
+  },
+  {
+    controller: PlatformCarrierWebhooksController,
+    methods: { list: ADMIN, update: ADMIN },
   },
   {
     controller: PlatformCarriersController,
