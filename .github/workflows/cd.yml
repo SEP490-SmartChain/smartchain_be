@@ -16,7 +16,7 @@ permissions:
 jobs:
   release-guard:
     name: Verify main release branch
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 2
     steps:
       - name: Allow production deploys from main only
@@ -45,6 +45,7 @@ jobs:
       id-token: write
     uses: ./.github/workflows/reusable-docker.yml
     with:
+      persistent-build-cache: ${{ vars.CD_PERSISTENT_BUILDKIT_CACHE == 'true' }}
       build_apps: ${{ needs.quality.outputs.docker_apps }}
       reuse_sha: ${{ needs.quality.outputs.docker_base_sha }}
 

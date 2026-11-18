@@ -6,6 +6,10 @@ name: Reusable Docker build & publish
 on:
   workflow_call:
     inputs:
+      persistent-build-cache:
+        description: Reuse local BuildKit state on a dedicated persistent CD runner
+        type: boolean
+        default: false
       build_apps:
         description: JSON array gồm các artifact cần build; artifact còn lại reuse digest cũ
         type: string
@@ -28,7 +32,7 @@ permissions:
 jobs:
   build:
     name: Build ${{ matrix.app }}
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 60
     permissions:
       actions: read
@@ -51,12 +55,6 @@ jobs:
             port: ''
 
     steps:
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-        with:
-          buildkitd-config-inline: |
-            [worker.oci]
-              max-parallelism = 1
-
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ${{ env.REGISTRY }}
@@ -90,10 +88,10 @@ jobs:
           REUSE_SHA: ${{ inputs.reuse_sha }}
         run: |
           set -euo pipefail
-          jq -e '
-            type == "array"
-            and length == (unique | length)
-            and all(.[]; . == "api" or . == "worker" or . == "migrator")
+          jq -es '
+            length == 1 and (.[0] | type == "array"
+              and length == (unique | length)
+              and all(.[]; . == "api" or . == "worker" or . == "migrator"))
           ' <<<"$BUILD_APPS" >/dev/null
 
           if jq -e --arg app "$APP" 'index($app) != null' <<<"$BUILD_APPS" >/dev/null; then
@@ -103,9 +101,10 @@ jobs:
 
           source="${NAME}:sha-${REUSE_SHA}"
           if [[ "$REUSE_SHA" =~ ^[0-9a-f]{40}$ ]] && \
-             docker buildx imagetools inspect "$source" >/dev/null 2>&1; then
+             digest="$(docker buildx imagetools inspect "$source" | awk '/^Digest:/ {print $2}')" && \
+             [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
             echo 'build=false' >>"$GITHUB_OUTPUT"
-            echo "source=$source" >>"$GITHUB_OUTPUT"
+            echo "source=${NAME}@${digest}" >>"$GITHUB_OUTPUT"
           else
             echo "::warning::Previous image for $APP is unavailable; falling back to build."
             echo 'build=true' >>"$GITHUB_OUTPUT"
@@ -115,6 +114,19 @@ jobs:
         if: steps.mode.outputs.build == 'true'
         with:
           persist-credentials: false
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        if: steps.mode.outputs.build == 'true'
+        with:
+          name: ${{ inputs.persistent-build-cache && format('cd-{0}', github.repository_id) || '' }}
+          keep-state: ${{ inputs.persistent-build-cache }}
+          buildkitd-config-inline: |
+            [worker.oci]
+              max-parallelism = 1
+              gc = true
+              reservedSpace = "1GB"
+              maxUsedSpace = "8GB"
+              minFreeSpace = "5GB"
 
       - name: Build and push
         if: steps.mode.outputs.build == 'true'
@@ -131,8 +143,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.app }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.app }}
+          cache-from: ${{ !inputs.persistent-build-cache && format('type=gha,scope={0}', matrix.app) || '' }}
+          cache-to: ${{ !inputs.persistent-build-cache && format('type=gha,mode=max,scope={0}', matrix.app) || '' }}
           sbom: true
           provenance: mode=max
 
@@ -152,10 +164,10 @@ jobs:
           done <<<"$TAGS"
 
           [ "${#args[@]}" -gt 0 ]
-          source_digest="$(docker buildx imagetools inspect "$SOURCE" | awk '/^Digest:/ {print $2; exit}')"
+          source_digest="${SOURCE##*@}"
           [[ "$source_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
           docker buildx imagetools create "${args[@]}" "$SOURCE"
-          target_digest="$(docker buildx imagetools inspect "${NAME}:sha-${HEAD_SHA}" | awk '/^Digest:/ {print $2; exit}')"
+          target_digest="$(docker buildx imagetools inspect "${NAME}:sha-${HEAD_SHA}" | awk '/^Digest:/ {print $2}')"
           if [ "$target_digest" != "$source_digest" ]; then
             echo '::error::Retag changed the digest; refusing to reuse an unsigned artifact.'
             exit 1
@@ -203,14 +215,14 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           format: sarif
-          output: trivy-${{ matrix.app }}.sarif
+          output: trivy-${{ matrix.app }}-${{ github.run_id }}-${{ github.run_attempt }}.sarif
 
       - name: Save image scan
-        if: always() && hashFiles(format('trivy-{0}.sarif', matrix.app)) != ''
+        if: always() && steps.mode.outputs.build == 'true' && hashFiles(format('trivy-{0}-{1}-{2}.sarif', matrix.app, github.run_id, github.run_attempt)) != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: trivy-image-${{ matrix.app }}-sarif
-          path: trivy-${{ matrix.app }}.sarif
+          path: trivy-${{ matrix.app }}-${{ github.run_id }}-${{ github.run_attempt }}.sarif
           retention-days: 14
 
       - name: Save immutable reference
@@ -224,13 +236,13 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: digest-${{ matrix.app }}
-          path: digests/
+          path: digests/${{ matrix.app }}
           retention-days: 7
 
   collect:
     name: Collect image digests
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 5
     outputs:
       images: ${{ steps.merge.outputs.images }}
@@ -239,14 +251,22 @@ jobs:
         with:
           pattern: digest-*
           merge-multiple: true
-          path: digests
+          path: ${{ runner.temp }}/digests-${{ github.run_id }}-${{ github.run_attempt }}
       - id: merge
+        working-directory: ${{ runner.temp }}/digests-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
           json='{}'
-          for file in digests/*; do
-            app="$(basename "$file")"
-            json="$(jq -c --arg app "$app" --arg image "$(cat "$file")" '. + {($app): $image}' <<<"$json")"
+          repository="$(tr '[:upper:]' '[:lower:]' <<<"$GITHUB_REPOSITORY")"
+          for app in api worker migrator; do
+            image="$(cat "$app")"
+            prefix="${REGISTRY}/${repository}/${app}@"
+            digest="${image#"$prefix"}"
+            if [[ "$image" != "$prefix"* || ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+              echo "::error::Invalid image reference for $app."
+              exit 1
+            fi
+            json="$(jq -c --arg app "$app" --arg image "$image" '. + {($app): $image}' <<<"$json")"
           done
           jq -e 'keys == ["api", "migrator", "worker"]' <<<"$json" >/dev/null
           echo "images=$json" >>"$GITHUB_OUTPUT"
