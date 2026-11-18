@@ -109,6 +109,28 @@ the input/output DTOs and binary endpoint.
 
 ## Shared WF-11 and WF-13 without Seller Owner credentials
 
+### Backend-triggered installation
+
+Import `orca-wf11-webhook-seller-notifications.json` and
+`orca-wf13-webhook-seller-notifications.json`. Bind the same **Header Auth**
+credential (Authorization: Bearer <edge key>) on the Webhook trigger and the
+three API nodes of both workflows. Bind SMTP and a verified sender. The backend
+worker uses `ORCA_SELLER_NOTIFICATION_API_ORIGIN` and
+`ORCA_SELLER_NOTIFICATION_N8N_ORIGIN` with the existing
+`ORCA_SELLER_NOTIFICATION_EDGE_KEY`. Use HTTPS origins for production. For a
+host-based local worker use `http://localhost:3000` and `http://localhost:5678`,
+and point n8n's API nodes to `http://host.docker.internal:3000`.
+
+Publish the webhook workflows before enabling dispatch on the worker. The worker
+checks for persisted pending tickets every 30 seconds and posts only non-empty
+batches to the published webhook paths. The webhook acknowledges receipt, and
+the API claim determines whether a ticket can send mail. A webhook transport
+failure leaves that page for the next attempt, and any ticket still pending
+is rediscovered. Each poll handles reminders due at that time as well as newly
+eligible notices. The existing delivery table prevents both workflows or a
+replayed webhook from sending twice. Disable the scheduled shared workflows
+when switching over to backend-triggered delivery.
+
 Use the shared WF-11/WF-13 exports for system-wide automatic delivery. They
 poll once per minute, so issuance, order-state changes and time-based reminders
 use the same discovery path. Each successful poll advances a cursor over ten

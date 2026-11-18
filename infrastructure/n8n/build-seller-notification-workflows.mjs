@@ -578,4 +578,50 @@ for (const [number, family, label] of [
     ),
     await format(JSON.stringify(wf), { parser: 'json' }),
   );
+
+  const push = {
+    ...wf,
+    id: `orcaWf${number}WebhookSellerNoticesV1`,
+    name: `ORCA WF-${number} webhook — ${label}`,
+    nodes: [
+      node(
+        'push',
+        'Receive seller notices from BE',
+        'webhook',
+        2,
+        0,
+        0,
+        {
+          httpMethod: 'POST',
+          path: `orca-wf${number}-notice-push`,
+          authentication: 'headerAuth',
+          responseMode: 'onReceived',
+          options: {},
+        },
+        {
+          webhookId: `orca-wf${number}-notice-push`,
+          credentials: edgeCredentials,
+        },
+      ),
+      code(
+        'tickets',
+        'Expand signed tickets',
+        660,
+        0,
+        "const items = $input.first().json.body?.items; if (!Array.isArray(items) || items.length > 20 || items.some(item => typeof item?.ticket !== 'string' || item.ticket.length > 1024)) throw new Error('SS1035.INVALID_DISPATCH_BATCH'); return items.map(({ticket}) => ({json:{ticket}}));",
+      ),
+      ...wf.nodes.slice(4),
+    ],
+    connections: {
+      'Receive seller notices from BE': main('Expand signed tickets'),
+      ...Object.fromEntries(Object.entries(wf.connections).slice(3)),
+    },
+  };
+  await writeFile(
+    new URL(
+      `./workflows/orca-wf${number}-webhook-seller-notifications.json`,
+      import.meta.url,
+    ),
+    await format(JSON.stringify(push), { parser: 'json' }),
+  );
 }

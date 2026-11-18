@@ -329,6 +329,8 @@ export class CommercialController {
   @ApiOperation({
     summary:
       'Assigned ORCA Admin or current Seller Owner obtains their own 15-minute signing link',
+    description:
+      'After the Owner signs, 409 SIGNING_WAITING_FOR_ADMIN means the ORCA signer is pending. 409 SIGNING_WAITING_FOR_VERIFICATION means both signatures are awaiting final verification.',
   })
   @Header('Cache-Control', 'no-store')
   session(
