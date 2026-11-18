@@ -31,11 +31,11 @@ SERVER_PID=$!
 
 ready=false
 for _ in $(seq 30); do
-  if curl -fsS http://127.0.0.1:3000/api/health >/dev/null 2>&1; then
-    ready=true
+  if ! kill -0 "$SERVER_PID" >/dev/null 2>&1; then
     break
   fi
-  if ! kill -0 "$SERVER_PID" >/dev/null 2>&1; then
+  if curl -fsS "http://127.0.0.1:${PORT:-3000}/api/health" >/dev/null 2>&1; then
+    ready=true
     break
   fi
   sleep 0.5

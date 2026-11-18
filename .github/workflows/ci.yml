@@ -18,18 +18,6 @@ jobs:
       actions: read
       contents: read
     uses: ./.github/workflows/reusable-node-ci.yml
-    with:
-      affected-only: ${{ !(github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'develop' || startsWith(github.head_ref, 'release/'))) }}
-
-  release-quality-evidence:
-    name: Release quality passed (${{ github.sha }})
-    needs: quality
-    if: github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'develop' || startsWith(github.head_ref, 'release/'))
-    runs-on: self-hosted
-    timeout-minutes: 2
-    permissions: {}
-    steps:
-      - run: 'true'
 
   # Tiêu đề PR sẽ thành commit message khi squash merge.
   pr-title:

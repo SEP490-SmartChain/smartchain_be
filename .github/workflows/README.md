@@ -6,12 +6,27 @@
 feature/* -> pull request -> main -> production
 ```
 
-There is one deployed runtime environment. CI runs the full release gate for internal
-`develop` and `release/*` PRs targeting `main`. After merge, CD reuses the CI result when the
-tested candidate has the same Git tree and parents as the production commit. CD runs the full
-gate if it cannot verify that result. It then prepares immutable `api`, `worker`, and `migrator`
+There is one deployed runtime environment. A release can run its quality gate locally before the
+release PR. CD verifies a signed Git tag for the exact merge tree, then prepares immutable
+`api`, `worker`, and `migrator`
 artifacts, verifies supply-chain evidence, backs up data, applies migrations once, and deploys
 production. A manual run is allowed only from `main` and runs the full gate and image rebuild.
+
+### Release with local CI
+
+1. Create the release head commit with `[skip ci]` in its body so this PR does not start a GitHub
+   CI run. GitHub applies required PR checks if configured. Merge via the regular PR controls.
+2. Compare `git merge-tree --write-tree origin/main HEAD` with `git rev-parse 'HEAD^{tree}'`.
+   Continue only if they match. Generate Prisma Client, run `npm run check:local`, run the CI
+   script regression tests and `packages/db/prisma/tests/run-context-postgres.sh --release`,
+   then run `npm exec nx -- run db:rls` against its disposable database.
+3. Use an approved SSH signing key to create a signed `local-ci/<HEAD SHA>` tag for `HEAD`.
+   Its message is three lines in this order: `orca-local-ci-v1`, `base <origin/main SHA>`,
+   `tree <tested tree SHA>`. Push the tag with the release branch. The public signer list is
+   `.github/workflows/local-release-signers`.
+4. Use a merge commit into `main` and give the merge commit a message without a GitHub skip
+   directive. CD reuses the result only after verifying the tag's signer, release head, previous
+   `main` commit and merged tree. Missing or invalid evidence runs the full CD quality gate.
 
 | Workflow                  | Responsibility                                                     |
 | ------------------------- | ------------------------------------------------------------------ |

@@ -1,50 +1,37 @@
-# Dùng lại kết quả CI trước khi deploy production
+# Chạy CI trên máy local trước khi deploy production
 
 ## Mục tiêu và phạm vi
 
-Chạy bộ kiểm tra release một lần trước merge. Sau khi merge vào `main`, CD xác minh kết quả
-trên nội dung vừa merge rồi chuyển sang bước chuẩn bị Docker image. `npm run check:local`
-chạy trước khi push để phản hồi nhanh. GitHub Actions xác nhận thêm migration, RLS,
-integration và API E2E trên PostgreSQL dùng một lần.
+Phát hành code từ `develop` qua pull request vào `main`. Chạy format, lint, build, unit test,
+migration, RLS, integration và API E2E trên máy local. Dùng chỉ thị `[skip ci]` trên commit
+head của PR phát hành để GitHub không khởi động CI cho PR đó. Merge commit dùng thông điệp
+thông thường để GitHub tự chạy CD.
 
-Áp dụng cho PR nội bộ từ `develop` hoặc `release/*` vào `main`. Các PR còn lại tiếp tục
-chạy Nx theo phần ảnh hưởng. Phát hành `develop` bằng merge commit để giữ lịch sử.
+## Contract Git và Docker
 
-## Workflow và dữ liệu kiểm tra
+- Tag SSH đã ký `local-ci/<release head SHA>` trỏ tới commit release đã kiểm tra.
+- Nội dung tag gồm `orca-local-ci-v1`, `base <SHA main>` và `tree <SHA cây merge>`, mỗi dòng
+  một trường. Public signer được ghi trong repository. Private key chỉ dùng tại máy ký.
+- CD xác minh chữ ký SSH và đối chiếu tag với chính cây Git và hai parent của merge commit.
+  Thiếu bằng chứng hợp lệ hoặc chạy CD thủ công thì chạy full quality gate.
+- Tách bước xác định `docker_apps` và `docker_base_sha` để CD luôn có kế hoạch build. Build
+  chỉ chạy sau khi kế hoạch và cổng kiểm tra hợp lệ thành công. Luồng deploy vẫn xác minh
+  image digest, chữ ký, SBOM, backup, migration và health check.
+- Quyền read của GitHub Actions phục vụ checkout và truy vấn baseline CD. Không đổi API
+  ứng dụng, schema, dữ liệu hoặc credential trên GitHub.
 
-1. `ci.yml` chạy reusable Node CI với `affected-only: false` cho PR release. Sau khi job
-   `quality` thành công, job đọc thông tin Git là `Release quality passed (<candidate SHA>)`.
-   SHA là `github.sha` của candidate merge do GitHub tạo. Job chỉ dùng metadata của GitHub.
-2. Khi có push vào `main`, CD tìm PR nội bộ đã merge bằng API GitHub. PR phải trỏ tới merge
-   commit hiện tại và có hai parent khớp với `main` trước push và head đã được review.
-   CD tra run `ci.yml` theo head của PR, chỉ dùng run mới nhất đã thành công và job xác nhận
-   của chính attempt đó. Git Database API cung cấp SHA cây và hai parent của candidate.
-   CD so khớp cây và parent với commit vừa merge. Mọi trường hợp thiếu dữ liệu, API lỗi,
-   kiểm tra không thành công hoặc chạy thủ công đều chạy full `Quality gate` như hiện tại.
-3. Tách Docker plan thành job nhẹ, nhận Git SHA vừa merge và baseline production thành công
-   gần nhất. Job trả `docker_apps` và `docker_base_sha` theo contract hiện có. Build bắt buộc
-   có Docker plan thành công và một trong hai kết quả kiểm tra hợp lệ. Kiểm tra chữ ký,
-   SBOM, backup, migration và health check production tiếp tục nằm trong workflow deploy.
+## File, kiểm thử và rollback
 
-GitHub Actions dùng quyền đọc `contents`, `actions` và `pull-requests` theo job. Không cần
-API ứng dụng, dữ liệu production, schema, secret hoặc dependency mới.
+- `.github/workflows/cd.yml`, `reusable-node-ci.yml`, `local-release-signers` và
+  `scripts/verify-release-ci.mjs` định nghĩa workflow và xác minh tag.
+- `scripts/verify-release-ci.test.mjs` kiểm tra khớp tree, head, base và lỗi chữ ký.
+- `packages/db/prisma/tests/run-context-postgres.sh` và `scripts/run-api-e2e.sh` chạy các bài
+  kiểm tra dữ liệu trên DB và Redis dùng một lần với địa chỉ loopback.
+- `.github/workflows/README.md` và `docs/DEVELOPMENT-WORKFLOW.md` ghi cách vận hành.
+- Chạy test script, kiểm tra cú pháp workflow và shell, chạy quality gate local và disposable
+  DB checks. Đối chiếu lại base và tree trước khi ký và trước khi merge. Sau merge, kiểm tra
+  CD ghi nhận tag, bỏ job Node và đi tiếp tới deploy.
+- Có thể chạy CD thủ công từ `main` để dùng lại toàn bộ quality gate. Thiếu hoặc sai bằng
+  chứng sẽ dùng luồng đầy đủ. GitHub vẫn áp dụng review và required checks nếu repo cấu hình.
 
-## File và người phụ trách
-
-- `.github/workflows/ci.yml`, `.github/workflows/cd.yml`, `.github/workflows/reusable-node-ci.yml`
-  và `scripts/verify-release-ci.mjs` thuộc phạm vi tích hợp của Codex.
-- `scripts/verify-release-ci.test.mjs` kiểm tra các điều kiện dùng lại CI.
-- `.github/workflows/README.md` và `docs/DEVELOPMENT-WORKFLOW.md` mô tả luồng release và phục hồi.
-
-## Xác minh và rollback
-
-- Chạy Node regression tests cho candidate khớp, sai tree hoặc parent, sai PR hoặc repo,
-  CI chưa xanh, attempt khác và API lỗi. Kiểm tra cả matrix điều kiện build của CD.
-- Chạy kiểm tra workflow, `npm run check:local` và `git diff --check`. Codex reviewer đọc
-  diff trước khi push. CI thật trên PR phải xanh trước khi merge.
-- Trên Actions, xác nhận CD bỏ Node khi CI trước merge hợp lệ, chạy Docker plan rồi deploy.
-  Thiếu bằng chứng chỉ làm release chậm hơn vì chạy lại full gate. Có thể revert thay đổi
-  workflow hoặc chạy thủ công từ `main` để dùng luồng kiểm tra và build đầy đủ.
-
-Tài liệu GitHub về [candidate merge trên pull request](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)
-và [workflow runs](https://docs.github.com/en/rest/actions/workflow-runs).
+[Tài liệu GitHub về skip workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs)
