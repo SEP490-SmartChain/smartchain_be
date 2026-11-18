@@ -168,6 +168,10 @@ describe('CustomContractService negotiated Enterprise boundaries', () => {
   it('defaults a new custom contract to the published CARRIER_API reference', async () => {
     const f = fixture();
     const { freightTariffVersionId: _id, ...withoutTariff } = input;
+    await f.service.inquire(actor('SELLER_OWNER'), {
+      operationKey: userId,
+      message: 'Synthetic negotiation',
+    });
 
     await f.service.create(actor('ORCA_ADMIN'), tenantId, withoutTariff);
 

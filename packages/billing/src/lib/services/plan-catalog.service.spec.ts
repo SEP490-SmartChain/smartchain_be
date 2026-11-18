@@ -175,7 +175,7 @@ describe('PlanCatalogService', () => {
     code = 'BASIC';
     planAvailable = true;
     findPlanVersions = jest.fn();
-    findFreightTariff = jest.fn(async () => ({ id }));
+    findFreightTariff = jest.fn(async () => tariff);
     findNewerVersion = jest.fn().mockResolvedValue(null);
     findServiceTariff = jest.fn().mockResolvedValue(tariff);
     hasActiveAdminEmail = jest.fn().mockResolvedValue(true);
