@@ -29,7 +29,7 @@ import {
   ApiOkEnvelope,
 } from '../common/openapi/api-envelope.decorator';
 
-class ReceiptNotificationResponseDto {
+export class ReceiptNotificationResponseDto {
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty({
     enum: ['PENDING', 'CLAIMED', 'DELIVERED', 'FAILED', 'UNKNOWN'],
@@ -43,7 +43,7 @@ class ReceiptNotificationResponseDto {
   payload!: Record<string, unknown>;
   @ApiProperty({ type: String, format: 'date-time' }) createdAt!: string;
 }
-class ReceiptNotificationClaimResponseDto extends ReceiptNotificationResponseDto {
+export class ReceiptNotificationClaimResponseDto extends ReceiptNotificationResponseDto {
   @ApiProperty({
     description:
       'True only for the first claim response. Never send on replay.',
@@ -53,11 +53,11 @@ class ReceiptNotificationClaimResponseDto extends ReceiptNotificationResponseDto
   @ApiProperty({
     nullable: true,
     description:
-      'Authenticated Seller Owner email; never supplied by the webhook.',
+      'Current active Owner email resolved by BE; never supplied by the webhook or caller.',
   })
   recipient!: string | null;
 }
-class ReceiptNotificationListDto {
+export class ReceiptNotificationListDto {
   @ApiProperty({ type: [ReceiptNotificationResponseDto] })
   items!: ReceiptNotificationResponseDto[];
 }

@@ -90,6 +90,7 @@ describe('PrismaApiKeyRepository with real PostgreSQL RLS', () => {
       keyHash: 'a'.repeat(64),
       scopes: ['catalog:write'],
       isTenantActive: true,
+      isTenantPresent: true,
     });
   });
 
@@ -254,6 +255,40 @@ describe('PrismaApiKeyRepository management with real PostgreSQL RLS', () => {
       issuedAt: now.toISOString(),
     });
     expect(JSON.stringify(event.payload)).not.toContain('f'.repeat(64));
+  });
+  it('stores an immutable Owner delegation for the dedicated notification scope', async () => {
+    const created = await repository.create(
+      command({
+        scopes: ['notifications:deliver'],
+        notificationOwnerUserId: actorUserId,
+      }),
+    );
+    expect(
+      await repository.findActiveByPrefix(created.keyPrefix, now),
+    ).toMatchObject({
+      notificationOwnerUserId: actorUserId,
+      scopes: ['notifications:deliver'],
+      isTenantPresent: true,
+    });
+    await expect(
+      repository.create(command({ scopes: ['notifications:deliver'] })),
+    ).rejects.toThrow();
+    await expect(
+      repository.create(
+        command({
+          scopes: ['notifications:deliver', 'orders:write'],
+          notificationOwnerUserId: actorUserId,
+        }),
+      ),
+    ).rejects.toThrow();
+    await expect(
+      repository.create(
+        command({
+          scopes: ['notifications:deliver'],
+          notificationOwnerUserId: ownerOf(otherTenantId),
+        }),
+      ),
+    ).rejects.toThrow();
   });
 
   it('lists only the caller tenant keys, newest first, page by page', async () => {

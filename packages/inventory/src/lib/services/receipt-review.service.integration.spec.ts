@@ -752,6 +752,195 @@ const enabled = Boolean(
         ).items.some((row) => row.id === notice.id),
       ).toBe(false);
     });
+    async function notificationKey(actor = seller) {
+      return app.withOrcaContext(
+        {
+          actorScope: 'TENANT',
+          tenantId,
+          sellerUserId: actor,
+          action: 'api_key.create',
+        },
+        (tx) =>
+          tx.tenantApiKey.create({
+            data: {
+              tenantId,
+              notificationOwnerUserId: actor,
+              name: 'Receiving notification delivery',
+              keyPrefix: randomUUID().replaceAll('-', '').slice(0, 16),
+              keyHash: 'a'.repeat(64),
+              scopes: ['notifications:deliver'],
+            },
+          }),
+      );
+    }
+    it('claims and records delivery with a dedicated key without a browser session or client recipient', async () => {
+      const f = await ready(),
+        review = await reviews.decide(f.asnId, await command(f), write());
+      const notice = await owner.receiptNotification.findUniqueOrThrow({
+        where: { reviewId: review.id },
+      });
+      const key = await notificationKey(),
+        otherKey = await notificationKey();
+      const delivery = new ReceiptNotificationService(app, clock);
+      const ctx = {
+        actorScope: 'TENANT' as const,
+        sellerUserId: seller,
+        tenantId,
+        notificationApiKeyId: key.id,
+        action: 'asn_notification.update' as const,
+      };
+      const claimRef = randomUUID();
+      expect(
+        await delivery.get(notice.id, {
+          ...ctx,
+          action: 'asn_notification.read',
+        }),
+      ).toMatchObject({ id: notice.id });
+      await expect(
+        delivery.get(notice.id, {
+          ...ctx,
+          tenantId: randomUUID(),
+          action: 'asn_notification.read',
+        }),
+      ).rejects.toMatchObject({ code: 'RECEIPT_NOTIFICATION.NOT_FOUND' });
+      await owner.tenant.update({
+        where: { id: tenantId },
+        data: { status: 'SUSPENDED' },
+      });
+      try {
+        expect(
+          await delivery.get(notice.id, {
+            ...ctx,
+            action: 'asn_notification.read',
+          }),
+        ).toMatchObject({ id: notice.id });
+      } finally {
+        await owner.tenant.update({
+          where: { id: tenantId },
+          data: { status: 'ACTIVE' },
+        });
+      }
+      expect(await delivery.claim(notice.id, { claimRef }, ctx)).toMatchObject({
+        shouldSend: true,
+        recipient: `it-${seller}@example.test`,
+      });
+      expect(
+        await owner.receiptNotification.findUniqueOrThrow({
+          where: { id: notice.id },
+        }),
+      ).toMatchObject({ claimedByApiKeyId: key.id, claimedByUserId: seller });
+      expect(await delivery.claim(notice.id, { claimRef }, ctx)).toMatchObject({
+        shouldSend: false,
+      });
+      await expect(
+        delivery.outcome(
+          notice.id,
+          { claimRef, status: 'DELIVERED' },
+          { ...ctx, notificationApiKeyId: otherKey.id },
+        ),
+      ).rejects.toMatchObject({ code: 'RECEIPT_NOTIFICATION.CLAIM_CONFLICT' });
+      await expect(
+        delivery.outcome(
+          notice.id,
+          { claimRef, status: 'DELIVERED' },
+          { ...ctx, notificationApiKeyId: undefined },
+        ),
+      ).rejects.toMatchObject({ code: 'RECEIPT_NOTIFICATION.CLAIM_CONFLICT' });
+      expect(
+        await delivery.outcome(notice.id, { claimRef, status: 'UNKNOWN' }, ctx),
+      ).toMatchObject({ status: 'UNKNOWN' });
+      expect(await delivery.claim(notice.id, { claimRef }, ctx)).toMatchObject({
+        shouldSend: false,
+      });
+    });
+    it('denies expired, revoked and wrong-Owner notification keys in RLS', async () => {
+      const f = await ready(),
+        review = await reviews.decide(f.asnId, await command(f), write());
+      const notice = await owner.receiptNotification.findUniqueOrThrow({
+        where: { reviewId: review.id },
+      });
+      const delivery = new ReceiptNotificationService(app, clock);
+      const otherOwner = await principals.sellerUser(tenantId, 'SELLER_OWNER');
+      const wrongOwnerKey = await notificationKey(otherOwner);
+      const revokedKey = await notificationKey(),
+        expiredKey = await notificationKey();
+      await owner.tenantApiKey.update({
+        where: { id: revokedKey.id },
+        data: { status: 'REVOKED', revokedAt: new Date() },
+      });
+      await owner.tenantApiKey.update({
+        where: { id: expiredKey.id },
+        data: { expiresAt: new Date('2020-01-01') },
+      });
+      for (const key of [wrongOwnerKey, revokedKey, expiredKey]) {
+        const ctx = {
+          actorScope: 'TENANT' as const,
+          sellerUserId: seller,
+          tenantId,
+          notificationApiKeyId: key.id,
+          action: 'asn_notification.read' as const,
+        };
+        await expect(delivery.get(notice.id, ctx)).rejects.toMatchObject({
+          code: 'RECEIPT_NOTIFICATION.NOT_FOUND',
+        });
+      }
+      expect(
+        (
+          await owner.receiptNotification.findUniqueOrThrow({
+            where: { id: notice.id },
+          })
+        ).status,
+      ).toBe('PENDING');
+    });
+    it('rejects repurposing a key delegation and revokes notification access with its Owner role', async () => {
+      const f = await ready(),
+        review = await reviews.decide(f.asnId, await command(f), write());
+      const notice = await owner.receiptNotification.findUniqueOrThrow({
+        where: { reviewId: review.id },
+      });
+      const delegatedOwner = await principals.sellerUser(
+        tenantId,
+        'SELLER_OWNER',
+      );
+      const key = await notificationKey(delegatedOwner);
+      await expect(
+        owner.tenantApiKey.update({
+          where: { id: key.id },
+          data: { notificationOwnerUserId: seller },
+        }),
+      ).rejects.toThrow('delegation is immutable');
+      const legacyRole = await owner.role.create({
+        data: {
+          code: `LEGACY_NOTICE_${randomUUID()}`,
+          name: 'Unrecognised legacy grant',
+        },
+      });
+      await owner.userRole.create({
+        data: { userId: delegatedOwner, tenantId, roleId: legacyRole.id },
+      });
+      await expect(
+        new ReceiptNotificationService(app, clock).get(notice.id, {
+          actorScope: 'TENANT',
+          sellerUserId: delegatedOwner,
+          tenantId,
+          notificationApiKeyId: key.id,
+          action: 'asn_notification.read',
+        }),
+      ).rejects.toMatchObject({ code: 'RECEIPT_NOTIFICATION.NOT_FOUND' });
+      await owner.userRole.deleteMany({
+        where: { userId: delegatedOwner, roleId: legacyRole.id },
+      });
+      await owner.userRole.deleteMany({ where: { userId: delegatedOwner } });
+      await expect(
+        new ReceiptNotificationService(app, clock).get(notice.id, {
+          actorScope: 'TENANT',
+          sellerUserId: delegatedOwner,
+          tenantId,
+          notificationApiKeyId: key.id,
+          action: 'asn_notification.read',
+        }),
+      ).rejects.toMatchObject({ code: 'RECEIPT_NOTIFICATION.NOT_FOUND' });
+    });
     it('hides notices from Seller Staff, another seller and revoked Owner roles', async () => {
       const f = await ready(),
         review = await reviews.decide(f.asnId, await command(f), write());

@@ -31,6 +31,48 @@ function harness(stored: StoredApiKey | null = storedKey()) {
 }
 
 describe('ApiKeyAuthService.authenticate', () => {
+  it('authenticates the dedicated notification key with its persisted Owner delegation', async () => {
+    const ownerId = '00000000-0000-4000-8000-000000000099';
+    const h = harness(
+      storedKey({
+        scopes: ['notifications:deliver'],
+        notificationOwnerUserId: ownerId,
+      }),
+    );
+    await expect(
+      h.service.authenticate(RAW_KEY, ['notifications:deliver']),
+    ).resolves.toMatchObject({
+      notificationOwnerUserId: ownerId,
+      scopes: ['notifications:deliver'],
+    });
+    await expect(
+      h.service.authenticate(RAW_KEY, ['orders:write']),
+    ).rejects.toMatchObject({ code: 'AUTH.FORBIDDEN' });
+  });
+  it('rejects a notification key without a persisted Owner delegation', async () => {
+    const h = harness(storedKey({ scopes: ['notifications:deliver'] }));
+    await expect(
+      h.service.authenticate(RAW_KEY, ['notifications:deliver']),
+    ).rejects.toMatchObject({ code: 'AUTH.FORBIDDEN' });
+    expect(h.repository.markUsed).not.toHaveBeenCalled();
+  });
+  it('keeps accepted-work notifications available during intake suspension, but denies deleted tenants', async () => {
+    const key = storedKey({
+      scopes: ['notifications:deliver'],
+      notificationOwnerUserId: '00000000-0000-4000-8000-000000000099',
+      isTenantActive: false,
+      isTenantPresent: true,
+    });
+    await expect(
+      harness(key).service.authenticate(RAW_KEY, ['notifications:deliver']),
+    ).resolves.toMatchObject({ scopes: ['notifications:deliver'] });
+    await expect(
+      harness({ ...key, isTenantPresent: false }).service.authenticate(
+        RAW_KEY,
+        ['notifications:deliver'],
+      ),
+    ).rejects.toMatchObject({ code: 'AUTH.ACCOUNT_SUSPENDED' });
+  });
   it('returns the tenant identity bound to the key when the scope is granted', async () => {
     const h = harness();
 

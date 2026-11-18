@@ -26,6 +26,16 @@ BEGIN
 END
 $$;
 GRANT USAGE ON SCHEMA public TO app_user;
+-- WF-05 request roles may be provisioned after migrations in a fresh database.
+DO $$ DECLARE principal text; BEGIN
+ IF to_regprocedure('public.orca_notification_key_allowed(uuid,uuid)') IS NULL THEN RETURN; END IF;
+ FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+   EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_notification_key_allowed(uuid,uuid) TO %I',principal);
+   EXECUTE format('GRANT UPDATE(claimed_by_api_key_id) ON public.receipt_notifications TO %I',principal);
+  END IF;
+ END LOOP;
+END $$;
 -- Sprint5 privileged restoration functions remain unavailable to PUBLIC.
 -- Bootstrap can provision request principals after migrations on a fresh database.
 DO $$ DECLARE principal text; BEGIN

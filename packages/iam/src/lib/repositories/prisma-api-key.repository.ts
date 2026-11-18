@@ -69,6 +69,7 @@ export class PrismaApiKeyRepository extends ApiKeyRepository {
           tenantId: true,
           keyHash: true,
           scopes: true,
+          notificationOwnerUserId: true,
           tenant: { select: { status: true, deletedAt: true } },
         },
       });
@@ -78,8 +79,12 @@ export class PrismaApiKeyRepository extends ApiKeyRepository {
         tenantId: key.tenantId,
         keyHash: key.keyHash,
         scopes: key.scopes,
+        ...(key.notificationOwnerUserId
+          ? { notificationOwnerUserId: key.notificationOwnerUserId }
+          : {}),
         isTenantActive:
           key.tenant.status === 'ACTIVE' && key.tenant.deletedAt === null,
+        isTenantPresent: key.tenant.deletedAt === null,
       };
     });
   }
@@ -100,6 +105,7 @@ export class PrismaApiKeyRepository extends ApiKeyRepository {
             keyPrefix: command.keyPrefix,
             keyHash: command.keyHash,
             scopes: [...command.scopes],
+            notificationOwnerUserId: command.notificationOwnerUserId,
             expiresAt: command.expiresAt,
           },
           select: SUMMARY_SELECT,

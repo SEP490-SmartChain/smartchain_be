@@ -46,6 +46,30 @@ function harness() {
 }
 
 describe('ApiKeyManagementService.issueKey', () => {
+  it('binds a dedicated notification key to the current Owner without storing a login credential', async () => {
+    const h = harness();
+    await h.service.issueKey(actor, {
+      name: 'Receiving email',
+      scopes: ['notifications:deliver'],
+    });
+    expect(h.repository.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: actor.tenantId,
+        notificationOwnerUserId: actor.userId,
+        scopes: ['notifications:deliver'],
+      }),
+    );
+  });
+  it('rejects mixing notification delivery with order intake', async () => {
+    const h = harness();
+    await expect(
+      h.service.issueKey(actor, {
+        name: 'Mixed key',
+        scopes: ['notifications:deliver', 'orders:write'],
+      }),
+    ).rejects.toMatchObject({ code: 'AUTH.FORBIDDEN' });
+    expect(h.repository.create).not.toHaveBeenCalled();
+  });
   it('stores only the prefix and hash of a new key and returns the raw key once', async () => {
     const h = harness();
 

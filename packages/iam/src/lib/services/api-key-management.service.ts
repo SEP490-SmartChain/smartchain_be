@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 
 import { AuthClock } from '../adapters/auth-clock';
 import { issueApiKey } from '../adapters/api-key-codec';
-import { requireTenantId } from '../domain/auth.errors';
+import { forbidden, requireTenantId } from '../domain/auth.errors';
 import type { AuthPrincipal } from '../domain/auth.types';
 import { apiKeyAlreadyRevoked, apiKeyNotFound } from '../domain/api-key.errors';
 import type {
@@ -39,11 +39,20 @@ export class ApiKeyManagementService {
     input: IssueApiKeyInput,
   ): Promise<IssuedApiKeyResult> {
     const tenantId = requireTenantId(actor.tenantId);
+    const isNotificationKey = input.scopes.includes('notifications:deliver');
+    if (
+      isNotificationKey &&
+      (input.scopes.length !== 1 ||
+        actor.actorScope !== 'TENANT' ||
+        !actor.roles.includes('SELLER_OWNER'))
+    )
+      throw forbidden();
     const now = this.clock.now();
     const issued = issueApiKey();
     const apiKey = await this.apiKeys.create({
       tenantId,
       actorUserId: actor.userId,
+      ...(isNotificationKey ? { notificationOwnerUserId: actor.userId } : {}),
       name: input.name,
       keyPrefix: issued.keyPrefix,
       keyHash: issued.keyHash,

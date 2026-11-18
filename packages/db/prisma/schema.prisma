@@ -911,6 +911,7 @@ model User {
   sellerNotificationClaims SellerNotification[] @relation("SellerNotificationClaimant")
   withdrawalAddresses SellerWithdrawalAddress[]
   receiptNotificationClaims ReceiptNotification[] @relation("ReceiptNotificationClaimant")
+  notificationApiKeys TenantApiKey[] @relation("NotificationApiKeyOwner")
   deactivatedProducts     Product[]                     @relation("ProductDeactivatedBy")
   id                      String                        @id @default(uuid()) @db.Uuid
   tenantId                String                        @map("tenant_id") @db.Uuid
@@ -1339,6 +1340,9 @@ model TenantApiKey {
   keyPrefix  String       @unique @map("key_prefix")
   keyHash    String       @map("key_hash")
   scopes     String[]
+  notificationOwnerUserId String? @map("notification_owner_user_id") @db.Uuid
+  notificationOwner User? @relation("NotificationApiKeyOwner", fields:[tenantId,notificationOwnerUserId], references:[tenantId,id], onDelete:Restrict, onUpdate:Restrict, map:"tenant_api_keys_notification_owner_fk")
+  receiptNotificationClaims ReceiptNotification[] @relation("ReceiptNotificationApiKey")
   status     ApiKeyStatus @default(ACTIVE)
   expiresAt  DateTime?    @map("expires_at") @db.Timestamptz(6)
   lastUsedAt DateTime?    @map("last_used_at") @db.Timestamptz(6)
@@ -4751,6 +4755,7 @@ model ReceiptNotification {
   status String @default("PENDING")
   claimRef String? @map("claim_ref") @db.Uuid
   claimedByUserId String? @map("claimed_by_user_id") @db.Uuid
+  claimedByApiKeyId String? @map("claimed_by_api_key_id") @db.Uuid
   recipient String?
   claimedAt DateTime? @map("claimed_at") @db.Timestamptz(6)
   completedAt DateTime? @map("completed_at") @db.Timestamptz(6)
@@ -4759,6 +4764,7 @@ model ReceiptNotification {
   review ReceiptReview @relation(fields:[tenantId,reviewId,warehouseId], references:[tenantId,id,warehouseId], onDelete:Restrict, onUpdate:Restrict)
   event OutboxEvent @relation(fields:[id], references:[id], onDelete:Restrict, onUpdate:Restrict)
   claimant User? @relation("ReceiptNotificationClaimant", fields:[tenantId,claimedByUserId], references:[tenantId,id], onDelete:Restrict, onUpdate:Restrict)
+  integrationKey TenantApiKey? @relation("ReceiptNotificationApiKey", fields:[tenantId,claimedByApiKeyId], references:[tenantId,id], onDelete:Restrict, onUpdate:Restrict, map:"receipt_notifications_api_key_fk")
   @@index([tenantId,status,createdAt,id])
   @@unique([tenantId,reviewId,warehouseId])
   @@map("receipt_notifications")

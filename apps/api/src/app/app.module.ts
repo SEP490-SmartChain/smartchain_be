@@ -92,6 +92,7 @@ import { InventoryNotificationSettingsController } from './inventory/inventory-n
 import { WarehouseInventoryNotificationSettingsController } from './inventory/inventory-notification-settings.controller';
 import { InventoryDigestDeliveryController } from './inventory/inventory-digest-delivery.controller';
 import { ReceiptNotificationController } from './inbound/receipt-notification.controller';
+import { ReceiptNotificationIntegrationController } from './inbound/receipt-notification-integration.controller';
 import { WarehouseController } from './warehouse/warehouse.controller';
 import { AdminDivisionsController } from './warehouse/admin-divisions.controller';
 import { WarehouseVisualLayoutController } from './warehouse/warehouse-visual-layout.controller';
@@ -234,6 +235,7 @@ import { createLoggerParams } from './config/logger.config';
     WarehouseInventoryNotificationSettingsController,
     InventoryDigestDeliveryController,
     ReceiptNotificationController,
+    ReceiptNotificationIntegrationController,
     ProductSyncController,
     UploadsController,
     AsnController,

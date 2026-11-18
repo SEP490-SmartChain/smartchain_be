@@ -12,7 +12,7 @@ import test from 'node:test';
 // Run in the pinned n8n container with --network none. Only triggers, response transport,
 // and API/from addresses change; HMAC, verifier, claim/SMTP/outcome business nodes are unchanged.
 const base = 'http://127.0.0.1:18080',
-  token = 'Bearer synthetic-owner-only',
+  token = 'synthetic-notification-key-only',
   secret = 'synthetic-wf05-hmac-only';
 let state;
 const notice = () => ({
@@ -66,18 +66,18 @@ const api = http.createServer(async (req, res) => {
     );
     return;
   }
-  if (req.headers.authorization !== token || state.options.unauthorized) {
+  if (req.headers['x-api-key'] !== token || state.options.unauthorized) {
     reply(res, 401, {});
     return;
   }
-  if (req.url === '/api/v1/asn-notifications') {
+  if (req.url === '/api/v1/integrations/asn-notifications') {
     reply(res, 200, {
       items: state.rows.filter((n) => n.status === 'PENDING'),
     });
     return;
   }
   const match = req.url.match(
-    /^\/api\/v1\/asn-notifications\/([^/]+)(?:\/(claim|outcome))?$/,
+    /^\/api\/v1\/integrations\/asn-notifications\/([^/]+)(?:\/(claim|outcome))?$/,
   );
   const row = state.rows.find((n) => n.id === match?.[1]);
   if (!row) {
@@ -254,10 +254,10 @@ test('WF-05 business nodes execute on the actual n8n runtime', async (t) => {
     credFile,
     JSON.stringify([
       {
-        id: 'orca-seller-jwt',
-        name: 'ORCA Seller JWT',
+        id: 'orca-asn-notification-api-key',
+        name: 'ORCA ASN Notification API Key',
         type: 'httpHeaderAuth',
-        data: { name: 'Authorization', value: token },
+        data: { name: 'X-Api-Key', value: token },
       },
       {
         id: 'orca-asn-webhook-hmac',

@@ -30,7 +30,7 @@ Migration `20261014180000_asn_received_notifications` adds the evidence table, s
 Import inactive `infrastructure/n8n/workflows/orca-wf05-asn-received.json`. Bind:
 
 1. Crypto credential **ORCA ASN Webhook HMAC**, using the plaintext secret of this seller's subscribed HTTPS endpoint (secret remains in credential storage).
-2. HTTP Header Auth **ORCA Seller JWT**, Authorization `Bearer <Owner access token>` for the same seller. Refresh this through the normal login flow when expired.
+2. HTTP Header Auth **ORCA ASN Notification API Key**, header `X-Api-Key`, with a dedicated `notifications:deliver` key for this seller. See [WF-05 integration key](WF05-INTEGRATION-KEY.md) for the additive backend migration, key issuance and claim-key binding. No Seller password, browser token refresh or n8n extension is used.
 3. SMTP credential **ORCA SMTP**, replace the intentional `notifications@example.invalid` sender with a verified environment sender.
 
 Register the endpoint `/webhook/orca/asn-received` for `asn.received` through the normal seller endpoint UI/API. Ensure backend and edge clocks are synchronized. The export targets the existing ORCA API origin; local fixtures substitute only loopback addresses. Workflow saves no success/error/manual execution payload. No database credential, new dependency, unsigned sender or transport bypass is introduced. Arbitrary endpoint DNS-rebinding risk remains the pre-existing fanout limitation; this change does not claim to resolve it.

@@ -37,14 +37,35 @@ export class ApiKeyAuthService {
     const stored = await this.apiKeys.findActiveByPrefix(keyPrefix, now);
     if (stored === null || !apiKeyMatchesHash(rawKey, stored.keyHash))
       throw unauthenticated();
-    if (!stored.isTenantActive) throw accountSuspended();
+    // Delivery of accepted receiving work is independent of new-intake suspension.
+    // Other scopes keep their existing ACTIVE gate; deleted tenants always deny.
+    const isNotificationDelivery =
+      requiredScopes.length === 1 &&
+      requiredScopes[0] === 'notifications:deliver';
+    if (
+      !stored.isTenantActive &&
+      !(isNotificationDelivery && stored.isTenantPresent)
+    )
+      throw accountSuspended();
 
     const scopes = stored.scopes.filter(isApiKeyScope);
     if (!requiredScopes.every((scope) => scopes.includes(scope)))
       throw forbidden();
+    if (
+      scopes.includes('notifications:deliver') &&
+      (scopes.length !== 1 || !stored.notificationOwnerUserId)
+    )
+      throw forbidden();
 
     // Chỉ lần dùng hợp lệ mới tính là "dùng lần cuối" hiển thị cho SELLER_OWNER.
     await this.apiKeys.markUsed(stored.id, stored.tenantId, now);
-    return { apiKeyId: stored.id, tenantId: stored.tenantId, scopes };
+    return {
+      apiKeyId: stored.id,
+      tenantId: stored.tenantId,
+      scopes,
+      ...(stored.notificationOwnerUserId
+        ? { notificationOwnerUserId: stored.notificationOwnerUserId }
+        : {}),
+    };
   }
 }

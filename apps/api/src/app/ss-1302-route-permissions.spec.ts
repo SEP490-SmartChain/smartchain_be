@@ -71,6 +71,7 @@ import { ReceiptStockController } from './inbound/receipt-stock.controller';
 import { WarehouseAsnsController } from './inbound/warehouse-asns.controller';
 import { InventoryDigestDeliveryController } from './inventory/inventory-digest-delivery.controller';
 import { ReceiptNotificationController } from './inbound/receipt-notification.controller';
+import { ReceiptNotificationIntegrationController } from './inbound/receipt-notification-integration.controller';
 import { InventoryDetailController } from './inventory/inventory-detail.controller';
 import { InventoryExpiryController } from './inventory/inventory-expiry.controller';
 import {
@@ -713,6 +714,15 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: ReceiptNotificationController,
     methods: { pending: OWNER, get: OWNER, claim: OWNER, outcome: OWNER },
+  },
+  {
+    controller: ReceiptNotificationIntegrationController,
+    methods: {
+      pending: 'api-key',
+      get: 'api-key',
+      claim: 'api-key',
+      outcome: 'api-key',
+    },
   },
   {
     controller: InventoryDigestDeliveryController,

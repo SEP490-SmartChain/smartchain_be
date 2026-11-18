@@ -2,7 +2,11 @@
  * Quyền của API key máy-với-máy (`tenant_api_keys.scopes`). Chỉ khai báo scope
  * đã có endpoint dùng; scope lạ lưu trong DB bị bỏ qua khi xác thực.
  */
-export const API_KEY_SCOPES = ['catalog:write', 'orders:write'] as const;
+export const API_KEY_SCOPES = [
+  'catalog:write',
+  'orders:write',
+  'notifications:deliver',
+] as const;
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
 
 export function isApiKeyScope(value: string): value is ApiKeyScope {
@@ -14,6 +18,7 @@ export interface ApiKeyPrincipal {
   readonly apiKeyId: string;
   readonly tenantId: string;
   readonly scopes: readonly ApiKeyScope[];
+  readonly notificationOwnerUserId?: string;
 }
 
 export interface StoredApiKey {
@@ -22,6 +27,8 @@ export interface StoredApiKey {
   readonly keyHash: string;
   readonly scopes: readonly string[];
   readonly isTenantActive: boolean;
+  readonly isTenantPresent?: boolean;
+  readonly notificationOwnerUserId?: string | null;
 }
 
 /** Thời hạn Tenant Admin được chọn khi tạo key; bỏ trống = không hết hạn. */
@@ -72,6 +79,7 @@ export interface IssuedApiKeyResult {
 export interface CreateApiKeyCommand {
   readonly tenantId: string;
   readonly actorUserId: string;
+  readonly notificationOwnerUserId?: string;
   readonly name: string;
   readonly keyPrefix: string;
   readonly keyHash: string;

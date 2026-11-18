@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { ReceiptNotification } from '@prisma/client';
+import type { Prisma, ReceiptNotification } from '@prisma/client';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
 import {
   ApplicationError,
@@ -11,6 +11,10 @@ import type {
   ReceiptNotificationClaimDto,
   ReceiptNotificationOutcomeDto,
 } from '../dto/receipt-notification.dto';
+
+type NotificationContext = OrcaRlsContext & {
+  readonly notificationApiKeyId?: string;
+};
 
 export interface ReceiptNotificationView {
   readonly id: string;
@@ -49,10 +53,10 @@ export class ReceiptNotificationService {
   ) {}
 
   async pending(
-    context: OrcaRlsContext,
+    context: NotificationContext,
   ): Promise<{ items: ReceiptNotificationView[] }> {
     const tenantId = this.owner(context, 'asn_notification.read');
-    return this.db.withOrcaContext(context, async (tx) => ({
+    return this.withContext(context, async (tx) => ({
       items: (
         await tx.receiptNotification.findMany({
           where: { tenantId, status: 'PENDING' },
@@ -64,10 +68,10 @@ export class ReceiptNotificationService {
   }
   async get(
     id: string,
-    context: OrcaRlsContext,
+    context: NotificationContext,
   ): Promise<ReceiptNotificationView> {
     const tenantId = this.owner(context, 'asn_notification.read');
-    return this.db.withOrcaContext(context, async (tx) => {
+    return this.withContext(context, async (tx) => {
       const row = await tx.receiptNotification.findFirst({
         where: { id, tenantId },
       });
@@ -78,11 +82,11 @@ export class ReceiptNotificationService {
   async claim(
     id: string,
     input: ReceiptNotificationClaimDto,
-    context: OrcaRlsContext,
+    context: NotificationContext,
   ): Promise<ReceiptNotificationClaim> {
     const tenantId = this.owner(context, 'asn_notification.update');
     if (context.actorScope !== 'TENANT') throw failure('FORBIDDEN');
-    return this.db.withOrcaContext(context, async (tx) => {
+    return this.withContext(context, async (tx) => {
       await tx.$queryRaw`SELECT id FROM receipt_notifications WHERE id=${id}::uuid AND tenant_id=${tenantId}::uuid FOR UPDATE`;
       const row = await tx.receiptNotification.findFirst({
         where: { id, tenantId },
@@ -91,7 +95,8 @@ export class ReceiptNotificationService {
       if (row.status !== 'PENDING') {
         if (
           row.claimRef !== input.claimRef ||
-          row.claimedByUserId !== context.sellerUserId
+          row.claimedByUserId !== context.sellerUserId ||
+          row.claimedByApiKeyId !== (context.notificationApiKeyId ?? null)
         )
           throw failure('CLAIM_CONFLICT');
         // A lost claim response may have preceded an external send. Replays must not send again.
@@ -123,6 +128,7 @@ export class ReceiptNotificationService {
           status: 'CLAIMED',
           claimRef: input.claimRef,
           claimedByUserId: context.sellerUserId,
+          claimedByApiKeyId: context.notificationApiKeyId ?? null,
           recipient: owner.email,
           claimedAt: this.clock.now(),
         },
@@ -138,11 +144,11 @@ export class ReceiptNotificationService {
   async outcome(
     id: string,
     input: ReceiptNotificationOutcomeDto,
-    context: OrcaRlsContext,
+    context: NotificationContext,
   ): Promise<ReceiptNotificationView> {
     const tenantId = this.owner(context, 'asn_notification.update');
     if (context.actorScope !== 'TENANT') throw failure('FORBIDDEN');
-    return this.db.withOrcaContext(context, async (tx) => {
+    return this.withContext(context, async (tx) => {
       await tx.$queryRaw`SELECT id FROM receipt_notifications WHERE id=${id}::uuid AND tenant_id=${tenantId}::uuid FOR UPDATE`;
       const row = await tx.receiptNotification.findFirst({
         where: { id, tenantId },
@@ -150,7 +156,8 @@ export class ReceiptNotificationService {
       if (!row) throw failure('NOT_FOUND');
       if (
         row.claimRef !== input.claimRef ||
-        row.claimedByUserId !== context.sellerUserId
+        row.claimedByUserId !== context.sellerUserId ||
+        row.claimedByApiKeyId !== (context.notificationApiKeyId ?? null)
       )
         throw failure('CLAIM_CONFLICT');
       if (row.status === input.status && row.completedAt) return this.view(row);
@@ -161,6 +168,17 @@ export class ReceiptNotificationService {
           data: { status: input.status, completedAt: this.clock.now() },
         }),
       );
+    });
+  }
+  private withContext<T>(
+    context: NotificationContext,
+    operation: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    return this.db.withOrcaContext(context, async (tx) => {
+      // Always clear the optional setting for interactive Owner requests too.
+      const apiKeyId = context.notificationApiKeyId ?? '';
+      await tx.$executeRaw`SELECT set_config('app.notification_api_key', ${apiKeyId}, true)`;
+      return operation(tx);
     });
   }
   private owner(context: OrcaRlsContext, action: string): string {

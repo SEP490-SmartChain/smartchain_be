@@ -4,9 +4,12 @@ import {
   validateAsnWebhook,
   matchAsnNotice,
 } from './asn-notification-mapping.mjs';
-const base = 'https://api.orcaaxis.tech/api/v1/asn-notifications';
+const base = 'https://api.orcaaxis.tech/api/v1/integrations/asn-notifications';
 const credentials = {
-  httpHeaderAuth: { id: 'orca-seller-jwt', name: 'ORCA Seller JWT' },
+  httpHeaderAuth: {
+    id: 'orca-asn-notification-api-key',
+    name: 'ORCA ASN Notification API Key',
+  },
 };
 const node = (id, name, type, version, x, y, parameters, extra = {}) => ({
   id,

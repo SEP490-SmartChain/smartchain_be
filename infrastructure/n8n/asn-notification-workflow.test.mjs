@@ -7,6 +7,30 @@ import {
   matchAsnNotice,
 } from './asn-notification-mapping.mjs';
 const secret = 'synthetic-WF05-key-only';
+test('uses a dedicated integration key for every HTTP node without a Seller login', async () => {
+  const wf = JSON.parse(
+    await readFile(
+      new URL('./workflows/orca-wf05-asn-received.json', import.meta.url),
+    ),
+  );
+  const requests = wf.nodes.filter(
+    (node) => node.type === 'n8n-nodes-base.httpRequest',
+  );
+  assert.equal(requests.length, 5);
+  for (const node of requests) {
+    assert.match(
+      node.parameters.url,
+      /^=?https:\/\/api\.orcaaxis\.tech\/api\/v1\/integrations\/asn-notifications/,
+    );
+    assert.equal(node.parameters.genericAuthType, 'httpHeaderAuth');
+    assert.equal(
+      node.credentials.httpHeaderAuth.id,
+      'orca-asn-notification-api-key',
+    );
+  }
+  assert.equal(JSON.stringify(wf).includes('/auth/login'), false);
+  assert.equal(JSON.stringify(wf).includes('httpBearerAuth'), false);
+});
 const now = Date.parse('2026-10-14T14:00:00.000Z');
 const payload = () => ({
   asnId: randomUUID(),

@@ -5,7 +5,11 @@
 `workflows/orca-wf05-asn-received.json` nhận `asn.received` đã ký, đối chiếu notice của đúng seller,
 claim trước SMTP và ghi outcome độc lập. Recovery chỉ đọc PENDING; claim bị mất phản hồi hoặc
 SMTP UNKNOWN không tự gửi lại. Import inactive, bind Crypto v2 **ORCA ASN Webhook HMAC**,
-**ORCA Seller JWT** và **ORCA SMTP**, thay sender placeholder trước khi activate.
+**ORCA ASN Notification API Key** và **ORCA SMTP**, thay sender placeholder trước khi activate.
+WF-05 dùng **HTTP Header Auth** có Name `X-Api-Key`, Value là key riêng chỉ có scope
+`notifications:deliver`. Không dùng Bearer token, mật khẩu Seller Owner hay custom credential
+cài trên server n8n. BE xác định email người nhận và kiểm tra key/Owner còn hiệu lực.
+Xem [cấu hình tích hợp WF-05](../../docs/WF05-INTEGRATION-KEY.md) trước khi import bản mới.
 Xem [contract, deployment và tests SS-1073](../../docs/SS-1073-RECEIVING-NOTIFICATION.md).
 
 ```sh
@@ -26,9 +30,10 @@ with 190 accepted / 10 quarantined. Run API/worker using the restricted local
 connections, never the owner connection. The fixture must have exactly one
 PENDING notice for `SS1099-RICE-200`.
 
-Log in through this local API as `rice-owner@ss1099.example.test`. In a temporary
-mode-0600 env file, put `SS1100_LOCAL_EDGE=1`, `SS1100_FIXTURE_TOKEN` (the short
-lived fixture Owner token) and `SS1100_FIXTURE_EVENT_ID` (that pending notice).
+Log in through this local API as `rice-owner@ss1099.example.test` to issue a dedicated
+`notifications:deliver` key. In a temporary mode-0600 env file, put `SS1100_LOCAL_EDGE=1`,
+`SS1100_FIXTURE_API_KEY`, `SS1100_FIXTURE_TOKEN` (only for the acceptance harness's
+before/after inventory checks, never bound to WF-05) and `SS1100_FIXTURE_EVENT_ID`.
 Do not reuse project `.env`, pass database credentials to n8n, print tokens or
 commit the env file. With the file path in `SS1100_ENV_FILE`:
 

@@ -64,7 +64,14 @@ key. Read the verified identity with `CurrentApiClient()`; the tenant always com
   active, unrevoked, undeleted, unexpired row before the tenant is known.
 - **Errors**: malformed/unknown/revoked/expired key or wrong secret → generic 401
   `AUTH.UNAUTHENTICATED`; suspended or deleted workspace → 403 `AUTH.ACCOUNT_SUSPENDED`; missing
-  scope → 403 `AUTH.FORBIDDEN`. Scopes live in `API_KEY_SCOPES` (currently `catalog:write`).
+  scope → 403 `AUTH.FORBIDDEN`. Scopes live in `API_KEY_SCOPES`: `catalog:write`,
+  `orders:write`, and the dedicated `notifications:deliver` scope.
+- **WF-05 notification keys** must use `notifications:deliver` alone. Issuance binds
+  the key to the current Seller Owner; the delegation is immutable and is checked
+  with the live Owner grant by notification RLS. No Seller password/browser JWT is
+  used by n8n. Accepted-work notification delivery can continue during intake
+  suspension, while deleted tenants still deny; other scopes keep their existing
+  ACTIVE gate. See [integration contract](../../docs/WF05-INTEGRATION-KEY.md).
 - **Managing keys** (ORCA `SELLER_OWNER`, D8 v3 `apikey.manage` for writes and `apikey.read` for masked list; `ApiKeyManagementService`, `apps/api` `ApiKeysController`):
   - `POST /api/v1/iam/api-keys` `{ name (3–100), scopes, expiresInDays? (30|90|365) }` → 201
     `{ apiKey, rawKey }` with `Cache-Control: no-store`; `rawKey` is returned only here.

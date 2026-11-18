@@ -5,6 +5,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 let container;
+const notificationsOnly = process.argv.includes('--notifications');
 const docker = (args, input) =>
   execFileSync('docker', args, {
     input,
@@ -112,49 +113,67 @@ try {
     NODE_OPTIONS: '--max-old-space-size=2048',
     BILLING_TEST_OWNER_URL: ownerUrl,
     INVENTORY_TEST_OWNER_URL: ownerUrl,
+    AUTH_TEST_OWNER_URL: ownerUrl,
+    AUTH_TEST_APP_URL: `postgresql://orca_app:orca_app@127.0.0.1:${port}/orca_test`,
     INVENTORY_TEST_APP_URL: `postgresql://orca_app:orca_app@127.0.0.1:${port}/orca_test`,
     INVENTORY_TEST_WORKER_URL: `postgresql://orca_worker_app:orca_worker_ci_test_only@127.0.0.1:${port}/orca_test`,
     BILLING_TEST_APP_URL: `postgresql://orca_app:orca_app@127.0.0.1:${port}/orca_test`,
     BILLING_TEST_WORKER_URL: `postgresql://orca_worker_app:orca_worker_ci_test_only@127.0.0.1:${port}/orca_test`,
   };
   // Call the repository-local Nx CLI without cmd.exe argument composition.
-  execFileSync(
-    process.execPath,
-    [
-      'node_modules/nx/dist/bin/nx.js',
-      'run',
-      'api:test',
-      '--testPathPatterns=receipt-carton.integration',
-      '--runInBand',
-      '--skipNxCache',
-      '--passWithNoTests=false',
-    ],
-    { env, stdio: 'inherit', windowsHide: true },
-  );
+  if (notificationsOnly)
+    execFileSync(
+      process.execPath,
+      [
+        'node_modules/nx/dist/bin/nx.js',
+        'run',
+        'iam:integration',
+        '--testPathPatterns=prisma-api-key\\.repository\\.integration',
+        '--skipNxCache',
+      ],
+      { env, stdio: 'inherit', windowsHide: true },
+    );
+  if (!notificationsOnly)
+    execFileSync(
+      process.execPath,
+      [
+        'node_modules/nx/dist/bin/nx.js',
+        'run',
+        'api:test',
+        '--testPathPatterns=receipt-carton.integration',
+        '--runInBand',
+        '--skipNxCache',
+        '--passWithNoTests=false',
+      ],
+      { env, stdio: 'inherit', windowsHide: true },
+    );
   execFileSync(
     process.execPath,
     [
       'node_modules/nx/dist/bin/nx.js',
       'run',
       'inventory:integration',
-      '--testPathPatterns=(receipt-(review|stock)\\.service|putaway-confirmation\\.service|prisma-asn\\.repository)\\.integration',
+      notificationsOnly
+        ? '--testPathPatterns=receipt-review\\.service\\.integration'
+        : '--testPathPatterns=(receipt-(review|stock)\\.service|putaway-confirmation\\.service|prisma-asn\\.repository)\\.integration',
       '--skipNxCache',
     ],
     { env, stdio: 'inherit', windowsHide: true },
   );
-  execFileSync(
-    process.execPath,
-    [
-      'node_modules/nx/dist/bin/nx.js',
-      'run',
-      'billing:test',
-      '--testPathPatterns=service-billing.integration',
-      '--runInBand',
-      '--skipNxCache',
-      '--passWithNoTests=false',
-    ],
-    { env, stdio: 'inherit', windowsHide: true },
-  );
+  if (!notificationsOnly)
+    execFileSync(
+      process.execPath,
+      [
+        'node_modules/nx/dist/bin/nx.js',
+        'run',
+        'billing:test',
+        '--testPathPatterns=service-billing.integration',
+        '--runInBand',
+        '--skipNxCache',
+        '--passWithNoTests=false',
+      ],
+      { env, stdio: 'inherit', windowsHide: true },
+    );
 } catch (error) {
   if (error.stderr) console.error(String(error.stderr));
   else console.error(error.message);

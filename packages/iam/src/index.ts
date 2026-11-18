@@ -24,6 +24,7 @@ export {
   API_KEY_HEADER,
 } from './lib/guards/api-key.guard';
 export * from './lib/domain/api-key.types';
+export * from './lib/domain/receipt-notification-api-key-context';
 export * from './lib/domain/api-key.errors';
 export * from './lib/dto/api-key.dto';
 export * from './lib/services/api-key-auth.service';

@@ -110,7 +110,7 @@
       "position": [880, -50],
       "parameters": {
         "method": "GET",
-        "url": "=https://api.orcaaxis.tech/api/v1/asn-notifications/{{ $json.id }}",
+        "url": "=https://api.orcaaxis.tech/api/v1/integrations/asn-notifications/{{ $json.id }}",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "options": {
@@ -119,7 +119,10 @@
         }
       },
       "credentials": {
-        "httpHeaderAuth": { "id": "orca-seller-jwt", "name": "ORCA Seller JWT" }
+        "httpHeaderAuth": {
+          "id": "orca-asn-notification-api-key",
+          "name": "ORCA ASN Notification API Key"
+        }
       },
       "retryOnFail": true,
       "maxTries": 3,
@@ -166,7 +169,7 @@
       "position": [1100, 360],
       "parameters": {
         "method": "GET",
-        "url": "https://api.orcaaxis.tech/api/v1/asn-notifications",
+        "url": "https://api.orcaaxis.tech/api/v1/integrations/asn-notifications",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "options": {
@@ -175,7 +178,10 @@
         }
       },
       "credentials": {
-        "httpHeaderAuth": { "id": "orca-seller-jwt", "name": "ORCA Seller JWT" }
+        "httpHeaderAuth": {
+          "id": "orca-asn-notification-api-key",
+          "name": "ORCA ASN Notification API Key"
+        }
       },
       "retryOnFail": true,
       "maxTries": 3,
@@ -242,7 +248,7 @@
       "position": [2000, 0],
       "parameters": {
         "method": "POST",
-        "url": "=https://api.orcaaxis.tech/api/v1/asn-notifications/{{ $json.id }}/claim",
+        "url": "=https://api.orcaaxis.tech/api/v1/integrations/asn-notifications/{{ $json.id }}/claim",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
@@ -254,7 +260,10 @@
         }
       },
       "credentials": {
-        "httpHeaderAuth": { "id": "orca-seller-jwt", "name": "ORCA Seller JWT" }
+        "httpHeaderAuth": {
+          "id": "orca-asn-notification-api-key",
+          "name": "ORCA ASN Notification API Key"
+        }
       },
       "retryOnFail": true,
       "maxTries": 3,
@@ -317,7 +326,7 @@
       "position": [2700, -70],
       "parameters": {
         "method": "POST",
-        "url": "=https://api.orcaaxis.tech/api/v1/asn-notifications/{{ $('Claim receipt delivery').item.json.data.id }}/outcome",
+        "url": "=https://api.orcaaxis.tech/api/v1/integrations/asn-notifications/{{ $('Claim receipt delivery').item.json.data.id }}/outcome",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
@@ -329,7 +338,10 @@
         }
       },
       "credentials": {
-        "httpHeaderAuth": { "id": "orca-seller-jwt", "name": "ORCA Seller JWT" }
+        "httpHeaderAuth": {
+          "id": "orca-asn-notification-api-key",
+          "name": "ORCA ASN Notification API Key"
+        }
       },
       "retryOnFail": true,
       "maxTries": 3,
@@ -343,7 +355,7 @@
       "position": [2700, 130],
       "parameters": {
         "method": "POST",
-        "url": "=https://api.orcaaxis.tech/api/v1/asn-notifications/{{ $('Claim receipt delivery').item.json.data.id }}/outcome",
+        "url": "=https://api.orcaaxis.tech/api/v1/integrations/asn-notifications/{{ $('Claim receipt delivery').item.json.data.id }}/outcome",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
@@ -355,7 +367,10 @@
         }
       },
       "credentials": {
-        "httpHeaderAuth": { "id": "orca-seller-jwt", "name": "ORCA Seller JWT" }
+        "httpHeaderAuth": {
+          "id": "orca-asn-notification-api-key",
+          "name": "ORCA ASN Notification API Key"
+        }
       },
       "retryOnFail": true,
       "maxTries": 3,

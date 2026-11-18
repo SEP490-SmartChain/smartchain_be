@@ -21,6 +21,11 @@ test(
   async (t) => {
     const token = process.env.SS1100_FIXTURE_TOKEN;
     const eventId = process.env.SS1100_FIXTURE_EVENT_ID;
+    const apiKey = process.env.SS1100_FIXTURE_API_KEY;
+    assert.ok(
+      apiKey && !/\s/.test(apiKey),
+      'dedicated fixture notification API key required',
+    );
     assert.ok(token && !/\s/.test(token), 'fixture token required');
     assert.match(eventId ?? '', /^[0-9a-f-]{36}$/i);
     assert.ok(
@@ -31,14 +36,16 @@ test(
     );
     async function get(route) {
       const res = await fetch(base + route, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: route.startsWith('/integrations/asn-notifications')
+          ? { 'X-Api-Key': apiKey }
+          : { Authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(10000),
       });
       assert.equal(res.status, 200, `fixture read ${route} failed`);
       const body = await res.json();
       return body.data;
     }
-    const before = await get(`/asn-notifications/${eventId}`);
+    const before = await get(`/integrations/asn-notifications/${eventId}`);
     assert.equal(before.status, 'PENDING');
     assert.equal(before.payload.asnId, asnId);
     assert.equal(before.payload.asnCode, 'SS1099-RICE-200');
@@ -46,7 +53,7 @@ test(
     assert.equal(before.payload.acceptedQty, 190);
     assert.equal(before.payload.quarantinedQty, 10);
     assert.equal(before.payload.rejectedQty, 0);
-    const pending = await get('/asn-notifications');
+    const pending = await get('/integrations/asn-notifications');
     assert.deepEqual(
       pending.items.map((item) => item.id),
       [eventId],
@@ -89,10 +96,10 @@ test(
       credFile,
       JSON.stringify([
         {
-          id: 'orca-seller-jwt',
-          name: 'ORCA Seller JWT',
+          id: 'orca-asn-notification-api-key',
+          name: 'ORCA ASN Notification API Key',
           type: 'httpHeaderAuth',
-          data: { name: 'Authorization', value: `Bearer ${token}` },
+          data: { name: 'X-Api-Key', value: apiKey },
         },
         {
           id: 'orca-asn-webhook-hmac',
@@ -206,11 +213,14 @@ test(
     assert.match(text, /200/);
     assert.match(text, /190/);
     assert.match(text, /10/);
-    const delivered = await get(`/asn-notifications/${eventId}`);
+    const delivered = await get(`/integrations/asn-notifications/${eventId}`);
     assert.equal(delivered.status, 'DELIVERED');
     await cli(['execute', `--id=${workflow.id}`]);
     assert.equal(messages.length, 1, 'delivered poll replay must not resend');
-    assert.equal((await get('/asn-notifications')).items.length, 0);
+    assert.equal(
+      (await get('/integrations/asn-notifications')).items.length,
+      0,
+    );
     assert.deepEqual(
       await get('/inventory/stocks'),
       stocks,
