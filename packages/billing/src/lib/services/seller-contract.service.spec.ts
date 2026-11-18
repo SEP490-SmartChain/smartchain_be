@@ -115,7 +115,9 @@ function fixture() {
       })),
     },
     commercialAgreement: { findFirst: jest.fn(async () => agreement) },
-    servicePlanVersion: { findFirst: jest.fn(async () => ({ id })) },
+    servicePlanVersion: {
+      findFirst: jest.fn(async () => ({ agreements: [{ id }] })),
+    },
     sellerContract: { create: createContract },
     contractSigningRequest: {
       findUnique: replay,
@@ -152,6 +154,18 @@ function fixture() {
 }
 
 describe('SellerContractService.startSigning', () => {
+  it('rejects an older agreement when the effective plan has published a replacement', async () => {
+    const test = fixture();
+    test.tx.servicePlanVersion.findFirst.mockResolvedValue({
+      agreements: [{ id: '00000001-0000-4000-8000-000000000099' }],
+    });
+    await expect(
+      test.service.startSigning(owner, command, undefined),
+    ).rejects.toMatchObject({
+      code: 'COMMERCIAL.AGREEMENT_STALE',
+    });
+    expect(test.createContract).not.toHaveBeenCalled();
+  });
   it.each([
     [{ legalName: 'Another business' }, 'BUSINESS_NAME_MISMATCH'],
     [{ phone: '0911111111' }, 'BUSINESS_PHONE_MISMATCH'],
