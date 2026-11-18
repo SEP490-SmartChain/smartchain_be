@@ -298,6 +298,63 @@ const enabled = Boolean(
         );
       return f;
     }
+    it('allows a mobile discrepancy notification only from its reporter in the source warehouse', async () => {
+      const f = await ready();
+      const report = await owner.inboundDiscrepancy.findFirstOrThrow({
+        where: { receiptId: f.receiptId, inboundLineId: f.lineId },
+      });
+      const otherWarehouseStaff =
+        await principals.platformUser('WAREHOUSE_STAFF');
+      await principals.assignWarehouse(otherWarehouseStaff, otherWarehouse);
+
+      const type = 'inbound.discrepancy.seller_notified';
+      const eventId = randomUUID();
+      const wrongActorId = randomUUID();
+      const wrongWarehouseId = randomUUID();
+      const publish = (id: string, actor: string, warehouse: string) =>
+        app.withOrcaActor(
+          {
+            actorScope: 'PLATFORM',
+            platformUserId: actor,
+            warehouseId: warehouse,
+            action: 'asn_discrepancy.create',
+          },
+          (tx) =>
+            tx.outboxEvent.createMany({
+              skipDuplicates: true,
+              data: {
+                id,
+                type,
+                aggregateType: 'inbound_discrepancy',
+                aggregateId: report.id,
+                tenantId,
+                warehouseId: warehouse,
+                ownerScope: 'TENANT',
+                schemaVersion: 1,
+                payload: { eventType: type, discrepancyId: report.id },
+              },
+            }),
+        );
+
+      await expect(
+        publish(wrongActorId, otherStaff, warehouseId),
+      ).rejects.toThrow();
+      await expect(
+        publish(wrongWarehouseId, otherWarehouseStaff, otherWarehouse),
+      ).rejects.toThrow();
+      await expect(publish(eventId, staff, warehouseId)).resolves.toEqual({
+        count: 1,
+      });
+      await expect(publish(eventId, staff, warehouseId)).resolves.toEqual({
+        count: 0,
+      });
+      await expect(
+        owner.outboxEvent.findMany({
+          where: { id: { in: [eventId, wrongActorId, wrongWarehouseId] } },
+          select: { id: true },
+        }),
+      ).resolves.toEqual([{ id: eventId }]);
+    });
     it('blocks approval without verified receipt media, then allows evidence saved after discrepancy reporting', async () => {
       const f = await ready(0, false);
       const before = await reviews.get(f.asnId, read());

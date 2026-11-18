@@ -3274,6 +3274,8 @@ model ReceivingRecord {
   receivedByPlatformUserId         String               @map("received_by_platform_user_id") @db.Uuid
   receivedAt                       DateTime             @map("received_at") @db.Timestamptz(6)
   operationKey                     String               @map("operation_key")
+  /// Original mobile request key; operationKey stays per-line unique.
+  requestOperationKey              String?              @map("request_operation_key") @db.Uuid
   evidenceKey                      String?              @map("evidence_key")
   orcaTenant                       Tenant               @relation("OrcaReceivingRecordTenantId", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   orcaWarehouse                    Warehouse            @relation("OrcaReceivingRecordWarehouseId", fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -3291,6 +3293,7 @@ model ReceivingRecord {
   @@unique([tenantId, id])
   @@unique([tenantId, operationKey])
   @@index([tenantId, createdAt])
+  @@index([tenantId, requestOperationKey])
   @@map("receiving_records")
 }
 
@@ -3345,6 +3348,8 @@ model PutawayTask {
   status                     PutawayTaskStatus
   assignedToPlatformUserId   String?           @map("assigned_to_platform_user_id") @db.Uuid
   operationKey               String            @map("operation_key")
+  /// Original mobile request key; operationKey stays per-line unique.
+  requestOperationKey        String?           @map("request_operation_key") @db.Uuid
   receivingRecordId          String?           @map("receiving_record_id") @db.Uuid
   pickConfirmationId         String?           @map("pick_confirmation_id") @db.Uuid
   returnLineId               String?           @map("return_line_id") @db.Uuid
@@ -3367,6 +3372,7 @@ model PutawayTask {
   @@unique([tenantId, id])
   @@unique([tenantId, operationKey])
   @@index([tenantId, createdAt])
+  @@index([tenantId, requestOperationKey])
   @@map("putaway_tasks")
 }
 
@@ -4573,6 +4579,8 @@ model ReceiptCount {
   countedAt               DateTime          @map("counted_at") @db.Timestamptz(6)
   receiptVersion          Int               @map("receipt_version")
   receivingRound          Int               @default(1) @map("receiving_round")
+  /// Original mobile request key; operationKey stays per-line unique.
+  requestOperationKey     String?           @map("request_operation_key") @db.Uuid
   tenant                  Tenant            @relation("OrcaReceiptCountTenant", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   warehouse               Warehouse         @relation("OrcaReceiptCountWarehouse", fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   receipt                 InboundReceipt    @relation("OrcaReceiptCountReceipt", fields: [tenantId, receiptId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
@@ -4584,6 +4592,7 @@ model ReceiptCount {
   @@unique([tenantId, operationKey])
   @@unique([receiptId, inboundLineId, receivingRound], map: "receipt_count_round_line_key")
   @@index([warehouseId, countedAt])
+  @@index([tenantId, requestOperationKey])
   @@map("receipt_counts")
 }
 

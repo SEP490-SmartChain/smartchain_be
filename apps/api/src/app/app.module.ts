@@ -1,4 +1,6 @@
 import { InventoryWorkflowController } from './inventory/inventory-workflow.controller';
+import { MobileInboundController } from './inventory/mobile-inbound.controller';
+import { MobileInboundServiceAdapter } from './inventory/mobile-inbound.service-adapter';
 import { ReturnWorkflowController } from './inventory/return-workflow.controller';
 import { LotTraceController } from './inventory/lot-trace.controller';
 import { OrderLifecycleController } from './orders/order-lifecycle.controller';
@@ -32,7 +34,11 @@ import { ShipmentsController } from './shipments/shipments.controller';
 import { CarrierBreakersController } from './shipments/carrier-breakers.controller';
 import { FanoutModule, SellerNotificationService } from '@orca/fanout';
 import { AuthGuard, IamModule } from '@orca/iam';
-import { InventoryModule } from '@orca/inventory';
+import {
+  InventoryClock,
+  InventoryModule,
+  PutawayPlanningService,
+} from '@orca/inventory';
 import { OrdersModule, OrderNotificationSource } from '@orca/orders';
 import {
   AiGatewayModule,
@@ -244,6 +250,7 @@ import { createLoggerParams } from './config/logger.config';
     PutawayController,
     PutawayBinOverrideController,
     BinRelocationController,
+    MobileInboundController,
   ],
   providers: [
     OperationsExceptionService,
@@ -269,6 +276,9 @@ import { createLoggerParams } from './config/logger.config';
           config.get<string>('SELLER_PORTAL_URL') ?? '',
         ),
     },
+    InventoryClock,
+    PutawayPlanningService,
+    MobileInboundServiceAdapter,
     { provide: APP_INTERCEPTOR, useClass: TechnicalTelemetryInterceptor },
     { provide: APP_GUARD, useClass: AuthGuard },
     {

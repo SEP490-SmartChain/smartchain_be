@@ -50,6 +50,7 @@
     "SELLER_NOT_FOUND": "Không tìm thấy seller trong phạm vi này.",
     "INQUIRY_RECORD_INVALID": "Yêu cầu tư vấn đã lưu cần được kiểm tra lại.",
     "CUSTOM_CONTRACT_NOT_ELIGIBLE": "Tạo hợp đồng custom cho seller đang chờ kích hoạt và chưa có hợp đồng hiện tại.",
+    "CUSTOM_INQUIRY_REQUIRED": "Chủ cửa hàng phải gửi yêu cầu gói riêng trước khi ORCA có thể tạo hợp đồng.",
     "PUBLISHED_TERMS_REQUIRED": "Chọn phiên bản gói và các bảng giá đã công bố.",
     "CUSTOM_PLAN_VERSION_REQUIRED": "Chọn phiên bản Enterprise có mức phí đã thỏa thuận.",
     "CUSTOM_CONTRACT_STALE": "Hợp đồng custom đã thay đổi. Tải lại trước khi lưu PDF.",

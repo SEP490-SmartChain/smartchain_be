@@ -21,7 +21,29 @@ IGNORED=(
 )
 
 # ── Run audit ────────────────────────────────────────────────────────
-json="$(npm audit --omit=dev --audit-level=high --json 2>/dev/null || true)"
+# npm offline mode skips advisory lookups and can return an empty report.
+audit_options=(--package-lock-only --omit=dev --audit-level=high --offline=false)
+audit_status=0
+json="$(npm audit "${audit_options[@]}" --json)" || audit_status=$?
+if [ "$audit_status" -ne 0 ] && [ "$audit_status" -ne 1 ]; then
+  echo "::error::npm audit exited with status $audit_status." >&2
+  exit 1
+fi
+
+# npm can exit 1 for either advisories or a registry error. Only evaluate an audit report.
+if ! jq -es '
+  def valid_vulnerability:
+    type == "object" and (.via | type == "array" and length > 0 and all(.[];
+      type == "string" or (type == "object" and (.url | type == "string" and length > 0))
+    ));
+
+  length == 1 and (.[0] |
+    type == "object" and .auditReportVersion == 2 and (has("error") | not)
+    and (.vulnerabilities | type == "object" and all(.[]; valid_vulnerability))
+  )' >/dev/null <<< "$json"; then
+  echo '::error::npm audit did not return a valid audit report.' >&2
+  exit 1
+fi
 
 # Build a jq filter that drops ignored advisories.
 jq_ignored=""
@@ -32,17 +54,18 @@ done
 jq_ignored="${jq_ignored# and }"
 
 # Count vulnerabilities whose *direct* advisory URL is NOT in the allowlist.
-count=$(echo "$json" | jq "
+count=$(jq "
   [.vulnerabilities | to_entries[].value.via[]
    | select(type == \"object\")
    | select($jq_ignored)
   ] | length
-")
+" <<< "$json")
 
 if [ "$count" -gt 0 ]; then
   echo "::error::Found $count unignored high/critical production vulnerabilities."
   # Print the full human-readable report so reviewers can see details.
-  npm audit --omit=dev --audit-level=high 2>/dev/null || true
+  # Advisory findings can make this diagnostic command exit nonzero too.
+  npm audit "${audit_options[@]}" || true
   exit 1
 fi
 

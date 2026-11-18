@@ -36,12 +36,30 @@ const input = {
   claimCapVnd: '1000000',
   compositionMode: 'EXISTING_FIELDS' as const,
 };
+const tariff = {
+  id,
+  status: 'PUBLISHED',
+  effectiveFrom: new Date(0),
+  effectiveTo: null,
+};
+const savedAgreement = {
+  ...input,
+  id,
+  adminSignerEmail: 'admin@example.test',
+  serviceTariff: tariff,
+  freightTariff: tariff,
+  depositRequiredVnd: new Prisma.Decimal('1230000'),
+  creditLimitVnd: new Prisma.Decimal('4560000'),
+  claimCapVnd: new Prisma.Decimal('7890000'),
+};
 
 describe('PlanCatalogService', () => {
   let code: string;
   let planAvailable: boolean;
   let findPlanVersions: jest.Mock;
   let findFreightTariff: jest.Mock;
+  let findNewerVersion: jest.Mock;
+  let findServiceTariff: jest.Mock;
   let hasActiveAdminEmail: jest.Mock;
   let fields: string[];
   let pages: number;
@@ -52,6 +70,7 @@ describe('PlanCatalogService', () => {
   it('reports the published agreement reference per plan version', async () => {
     const plan = {
       id,
+      planId: id,
       orcaPlan: { code: 'BASIC', name: 'Basic' },
       monthlyFeeVnd: new Prisma.Decimal('4000000'),
       storageAllowanceM3: new Prisma.Decimal('10'),
@@ -59,7 +78,11 @@ describe('PlanCatalogService', () => {
       effectiveTo: null,
     };
     findPlanVersions.mockResolvedValue([
-      { ...plan, versionNo: 2, agreements: [{ versionRef: 'BASIC-V2' }] },
+      {
+        ...plan,
+        versionNo: 2,
+        agreements: [{ ...savedAgreement, versionRef: 'BASIC-V2' }],
+      },
       { ...plan, versionNo: 1, agreements: [] },
     ]);
 
@@ -76,9 +99,76 @@ describe('PlanCatalogService', () => {
         versionNo: 2,
         publishedAgreementVersionRef: 'BASIC-V2',
         availableAgreementVersionRef: null,
+        publishedAgreement: {
+          templateId: input.templateId,
+          signerRole: input.signerRole,
+          serviceTariffVersionId: id,
+          depositRequiredVnd: '1230000',
+          creditLimitVnd: '4560000',
+          claimCapVnd: '7890000',
+        },
       },
       { versionNo: 1, publishedAgreementVersionRef: null },
     ]);
+  });
+
+  it('lists the last published plan until a newer published plan takes over', async () => {
+    const plan = {
+      id,
+      planId: id,
+      versionNo: 1,
+      orcaPlan: { code: 'BASIC', name: 'Basic' },
+      monthlyFeeVnd: new Prisma.Decimal('4000000'),
+      storageAllowanceM3: new Prisma.Decimal('10'),
+      effectiveFrom: new Date(0),
+      effectiveTo: null,
+      agreements: [savedAgreement],
+    };
+    const newer = {
+      ...plan,
+      id: '00000001-0000-4000-8000-000000000002',
+      versionNo: 2,
+    };
+    findPlanVersions.mockResolvedValueOnce([plan]).mockResolvedValueOnce([]);
+    await expect(service.list(admin)).resolves.toMatchObject({
+      plans: [{ id, versionNo: 1, agreementVersionRef: input.versionRef }],
+    });
+    expect(findPlanVersions).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        distinct: ['planId'],
+        where: expect.objectContaining({
+          agreements: {
+            some: { retiredAt: null, requiresAdminSignature: true },
+          },
+        }),
+      }),
+    );
+    expect(findPlanVersions).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        where: expect.objectContaining({ planId: { notIn: [id] } }),
+      }),
+    );
+
+    findPlanVersions
+      .mockResolvedValueOnce([newer])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([newer, plan]);
+    await expect(service.publishedTerms(admin)).resolves.toMatchObject({
+      plans: [
+        {
+          versionNo: 2,
+          availableAgreementVersionRef: input.versionRef,
+          supersededByPlanVersionNo: null,
+        },
+        {
+          versionNo: 1,
+          availableAgreementVersionRef: null,
+          supersededByPlanVersionNo: 2,
+        },
+      ],
+    });
   });
 
   beforeEach(() => {
@@ -86,6 +176,8 @@ describe('PlanCatalogService', () => {
     planAvailable = true;
     findPlanVersions = jest.fn();
     findFreightTariff = jest.fn(async () => ({ id }));
+    findNewerVersion = jest.fn().mockResolvedValue(null);
+    findServiceTariff = jest.fn().mockResolvedValue(tariff);
     hasActiveAdminEmail = jest.fn().mockResolvedValue(true);
     fields = [...COMMERCIAL_TEMPLATE_FIELDS];
     pages = 30;
@@ -93,12 +185,18 @@ describe('PlanCatalogService', () => {
       async ({ data }: { data: { id: string; versionRef: string } }) => data,
     );
     const tx = {
+      $queryRaw: jest.fn(async () => []),
       servicePlanVersion: {
         findMany: findPlanVersions,
+        findFirst: findNewerVersion,
         findUnique: jest.fn(async () =>
           planAvailable
             ? {
                 id,
+                planId: id,
+                versionNo: 1,
+                effectiveFrom: new Date(0),
+                effectiveTo: null,
                 orcaPlan: { code },
                 monthlyFeeVnd: new Prisma.Decimal('4000000'),
               }
@@ -106,7 +204,7 @@ describe('PlanCatalogService', () => {
         ),
       },
       serviceTariffVersion: {
-        findFirst: jest.fn(async () => ({ id })),
+        findFirst: findServiceTariff,
         findMany: jest.fn(async () => []),
       },
       sellerFreightTariffVersion: {
@@ -142,6 +240,7 @@ describe('PlanCatalogService', () => {
       prisma as unknown as PrismaService,
       {
         ...provider,
+        isConfigured: () => true,
         adminSignerEmail: () => 'admin@example.test',
       } as unknown as SignNowPort,
       storage as unknown as PrivateArtifactStorage,
@@ -220,6 +319,23 @@ describe('PlanCatalogService', () => {
       code: 'COMMERCIAL.PUBLISHED_TERMS_REQUIRED',
     });
     expect(provider.getDocument).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+  it('rejects tariffs that expire before new terms open', async () => {
+    findServiceTariff.mockResolvedValue({
+      ...tariff,
+      effectiveTo: new Date(1),
+    });
+    await expect(service.publishAgreement(admin, input)).rejects.toMatchObject({
+      code: 'COMMERCIAL.PUBLISHED_TERMS_REQUIRED',
+    });
+    expect(provider.getDocument).not.toHaveBeenCalled();
+  });
+  it('rejects replacement on a plan version superseded by a newer published version', async () => {
+    findNewerVersion.mockResolvedValue({ id });
+    await expect(service.publishAgreement(admin, input)).rejects.toMatchObject({
+      code: 'COMMERCIAL.PLAN_VERSION_STALE',
+    });
     expect(create).not.toHaveBeenCalled();
   });
   it.each(COMMERCIAL_TEMPLATE_FIELDS)(

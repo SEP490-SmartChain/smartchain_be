@@ -50,6 +50,7 @@ Prefix `/api/v1/commercial`, standard JSON envelopes; explicit DTOs in Swagger.
 
 - `GET plans`, `GET published-terms`, `POST plan-versions`, `POST agreements`.
 - The admin-only published terms response includes each plan version's quotas, included services and effective dates for the version details view.
+- The response also includes the latest published agreement settings for replacement and the effective plan version that superseded each older row, if any. Publish a replacement with its own agreement reference.
 - `GET agreements/:id/preview`, `GET contracts`, `GET tenants/:tenantId/contracts`.
 - `POST signing-requests`: stable operation UUID, agreement ID/version.
 - `GET signing-requests/:id`, `POST signing-requests/:id/session`.
@@ -57,7 +58,8 @@ Prefix `/api/v1/commercial`, standard JSON envelopes; explicit DTOs in Swagger.
 - `POST tenants/:tenantId/signing-requests/:requestId/reconcile`: Admin verifies an uncertain or stopped signing request, or requeues the initial invoice for a verified request.
 - `POST custom-inquiries`, `GET custom-inquiries` (Owner own seller), `GET tenants/:tenantId/custom-inquiries` (Admin).
 - `GET custom-inquiries/pending-sellers?cursor=…` (ORCA Admin). Returns seller ID, name and stage for pending requests and custom drafts. The Admin directory opens the seller's Contract tab from this list.
-- `POST tenants/:tenantId/custom-contracts`, `POST tenants/:tenantId/contracts/:id/signed-evidence`, `confirm`.
+- `POST tenants/:tenantId/custom-contracts` requires a custom-plan inquiry from that Seller Owner. Without one, the API returns `COMMERCIAL.CUSTOM_INQUIRY_REQUIRED` (409). The seller must still be pending activation and have no current contract.
+- `POST tenants/:tenantId/contracts/:id/signed-evidence`, `confirm`.
 - `GET tenants/:tenantId/contracts/:id/signed-pdf` issues a temporary URL for saved contract evidence. Only an ORCA Admin can preview saved evidence while a custom contract is in draft.
 - `GET invoices`, `GET financial-sellers`, `GET tenants/:tenantId/invoices`.
 - `POST tenants/:tenantId/invoices/:id/bank-evidence`, `bank-receipts`.
@@ -119,6 +121,7 @@ Owner role and the exact `ORCA Admin` role. Keep the frozen text fields under
 the Seller Owner role. Set both environment variables and publish new Basic
 and Standard agreement versions using `BUSINESS_PROFILE_V1` or `EXISTING_FIELDS`.
 Requests already created follow the signing mode captured in their snapshots.
+New requests use the latest agreement for the highest effective plan version with published bilateral terms. Creating the plan version alone leaves the currently published offer open. Once the new version opens, older plan versions and agreement references are closed to new requests. Existing signing requests keep their published snapshot.
 
 Migration `20261115010000_commercial_signer_preflight` binds newly published
 terms to the configured email after IAM verifies an active, unambiguous

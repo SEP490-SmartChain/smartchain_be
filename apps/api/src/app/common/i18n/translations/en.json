@@ -50,6 +50,7 @@
     "SELLER_NOT_FOUND": "Seller not found in this scope.",
     "INQUIRY_RECORD_INVALID": "The stored inquiry needs review.",
     "CUSTOM_CONTRACT_NOT_ELIGIBLE": "Use a pending seller without a current agreement.",
+    "CUSTOM_INQUIRY_REQUIRED": "The Seller Owner must request a custom plan before ORCA can create the contract.",
     "PUBLISHED_TERMS_REQUIRED": "Choose agreed plan and published tariff versions.",
     "CUSTOM_PLAN_VERSION_REQUIRED": "Choose an Enterprise version with the agreed fee.",
     "CUSTOM_CONTRACT_STALE": "Refresh the negotiated contract before uploading evidence.",

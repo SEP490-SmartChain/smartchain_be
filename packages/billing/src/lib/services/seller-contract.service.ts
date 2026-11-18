@@ -13,7 +13,14 @@ import {
 import { PrivateArtifactStorage } from '@orca/uploads';
 
 import { commercialError } from '../domain/commercial.errors';
-import { canonicalJson, sha256 } from '../domain/commercial.rules';
+import {
+  canonicalJson,
+  effectivePlanWindow,
+  isPublishedTariffEffective,
+  latestSigningAgreement,
+  publishedSigningAgreement,
+  sha256,
+} from '../domain/commercial.rules';
 import {
   assertRegisteredBusinessProfile,
   normalizedBusinessProfile,
@@ -210,26 +217,20 @@ export class SellerContractService {
         ? await tx.servicePlanVersion.findFirst({
             where: {
               planId: agreement.plan.planId,
-              effectiveFrom: { lte: now },
-              OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }],
+              ...effectivePlanWindow(now),
+              agreements: { some: publishedSigningAgreement },
             },
             orderBy: { versionNo: 'desc' },
-            select: { id: true },
+            select: {
+              agreements: { ...latestSigningAgreement, select: { id: true } },
+            },
           })
         : null;
       if (
         !agreement ||
-        currentPlan?.id !== agreement.planVersionId ||
-        agreement.plan.effectiveFrom > now ||
-        (agreement.plan.effectiveTo && agreement.plan.effectiveTo <= now) ||
-        agreement.serviceTariff.status !== 'PUBLISHED' ||
-        agreement.freightTariff.status !== 'PUBLISHED' ||
-        agreement.serviceTariff.effectiveFrom > now ||
-        (agreement.serviceTariff.effectiveTo &&
-          agreement.serviceTariff.effectiveTo <= now) ||
-        agreement.freightTariff.effectiveFrom > now ||
-        (agreement.freightTariff.effectiveTo &&
-          agreement.freightTariff.effectiveTo <= now) ||
+        currentPlan?.agreements[0]?.id !== agreement.id ||
+        !isPublishedTariffEffective(agreement.serviceTariff, now) ||
+        !isPublishedTariffEffective(agreement.freightTariff, now) ||
         agreement.plan.orcaPlan.code === 'ENTERPRISE'
       )
         throw commercialError(

@@ -353,6 +353,10 @@ const enabled = Boolean(
     it('shows current waiting capacity to Staff and Manager, then removes the receipt after planning', async () => {
       const w = await warehouse([100]);
       const f = await received(w);
+      const [discrepancyRead] = await worker.$queryRaw<
+        { allowed: boolean }[]
+      >`SELECT has_table_privilege(current_user, 'public.inbound_discrepancies', 'SELECT') AS allowed`;
+      expect(discrepancyRead).toEqual({ allowed: false });
       expect(await planner.generate(f.record.id, f.tenantId)).toMatchObject({
         status: 'CAPACITY_REQUIRED',
       });
@@ -672,6 +676,42 @@ const enabled = Boolean(
       expect(
         await owner.putawayBinOverride.count({ where: { taskId: f.task.id } }),
       ).toBe(0);
+    });
+    it('retargets a mobile task only for its assigned Staff member', async () => {
+      const f = await taskFixture([1000, 1000]);
+      await claim(f);
+      const input = overrideInput(f, 2);
+      const coworker = await principals.platformUser('WAREHOUSE_STAFF');
+      await principals.assignWarehouse(coworker, f.w.id);
+
+      await expect(
+        overrides().overrideMobileDestination(
+          f.task.id,
+          input,
+          context(f.w.id, 'putaway.update', coworker),
+        ),
+      ).rejects.toThrow('assigned to another warehouse user');
+      await expect(
+        overrides().overrideMobileDestination(
+          f.task.id,
+          input,
+          context(f.w.id, 'putaway.update', manager),
+        ),
+      ).rejects.toThrow('required role');
+      await expect(
+        overrides().overrideMobileDestination(
+          f.task.id,
+          input,
+          context(f.w.id, 'putaway.update'),
+        ),
+      ).resolves.toMatchObject({
+        actorId: staff,
+        toBinId: input.toBinId,
+        version: 3,
+      });
+      expect(
+        await owner.putawayBinOverride.count({ where: { taskId: f.task.id } }),
+      ).toBe(1);
     });
     it.each([
       'weight',

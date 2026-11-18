@@ -65,9 +65,16 @@ describe('TrackingIngestService', () => {
     options?: { jobId?: string };
   }
 
-  function setup(handlers: Record<string, unknown[]>) {
+  function setup(
+    handlers: Record<string, unknown[]>,
+    parcelStatus: string | null = 'LABEL_CREATED',
+  ) {
     const calls: Call[] = [];
     const update = jest.fn().mockResolvedValue({});
+    const upsert = jest.fn().mockResolvedValue({});
+    const findFirst = jest
+      .fn()
+      .mockResolvedValue(parcelStatus ? { status: parcelStatus } : null);
     const prisma = {
       withSystemJobContext: jest.fn(
         (
@@ -82,6 +89,8 @@ describe('TrackingIngestService', () => {
               .fn()
               .mockResolvedValue(handlers[action]?.shift() ?? []),
             carrierWebhookReceipt: { update },
+            fulfillmentOrder: { findFirst },
+            operationalException: { upsert },
           };
           return fn(tx);
         },
@@ -91,6 +100,7 @@ describe('TrackingIngestService', () => {
       service: new TrackingIngestService(prisma as never),
       calls,
       update,
+      upsert,
     };
   }
 
@@ -139,6 +149,42 @@ describe('TrackingIngestService', () => {
         .filter((c) => c.action !== 'carrier_webhook.read')
         .every((c) => c.options?.jobId === receipt.id),
     ).toBe(true);
+  });
+
+  it('raises a handover exception when the carrier picks up before the warehouse signs', async () => {
+    const { service, upsert } = setup(
+      {
+        ...claimed({ mapped_status: 'PICKED_UP' }),
+        'shipment.read': [[{ ...row, status: 'LABEL_CREATED' }]],
+        'shipment.update': [[{ result: 'APPLIED' }]],
+      },
+      'LABEL_CREATED',
+    );
+    await expect(service.processOne()).resolves.toBe('APPLIED');
+    expect(upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { sourceKey: `handover-mismatch:${shipment.id}` },
+        create: expect.objectContaining({
+          reasonCode: 'HANDOVER.CARRIER_PICKUP_BEFORE_CONFIRMATION',
+          status: 'OPEN',
+          tenantId: shipment.tenantId,
+          warehouseId: shipment.warehouseId,
+        }),
+      }),
+    );
+  });
+
+  it('does not raise a handover exception after the warehouse has handed over', async () => {
+    const { service, upsert } = setup(
+      {
+        ...claimed({ mapped_status: 'PICKED_UP' }),
+        'shipment.read': [[{ ...row, status: 'LABEL_CREATED' }]],
+        'shipment.update': [[{ result: 'APPLIED' }]],
+      },
+      'HANDED_OVER',
+    );
+    await expect(service.processOne()).resolves.toBe('APPLIED');
+    expect(upsert).not.toHaveBeenCalled();
   });
 
   it('records stale events without regressing state', async () => {

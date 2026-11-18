@@ -20,12 +20,15 @@ as a force-rebuild path.
 | `reusable-vps-deploy.yml` | Verify artifacts, sync files, backup, deploy, and rollback         |
 | `bootstrap-vps.yml`       | One-time `/srv/orca` and Docker-network bootstrap                  |
 
-All jobs use GitHub-hosted `ubuntu-latest` runners. Each job receives a fresh VM; there is no
-persistent runner to register on the VPS. See [GitHub-hosted runners](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners).
+All jobs use runners registered for the project with the `self-hosted` label. See
+[self-hosted runners](https://docs.github.com/en/actions/concepts/runners/self-hosted-runners).
 Nx uses one parallel task, CodeQL uses one thread with a 3 GiB total memory budget, and Docker
 builds one image at a time. The quality gate still generates the native Prisma client and verifies
 engine loading from the built API/worker paths. Deployment and bootstrap connect to the VPS over
 SSH with the configured known-hosts secret.
+
+The PR dependency audit reads production dependency versions from `package-lock.json`.
+The quality gate installs dependencies with `npm ci` and validates the lockfile against the manifest.
 
 The PR filesystem scan extracts Trivy 0.70.0 from the official Docker Hub image,
 pinned to its manifest digest. This avoids release asset downloads that returned
@@ -70,6 +73,28 @@ artifacts:
 `mock3pl` remains a local/dev project and participates in the code quality gate, but CD does not
 publish or deploy it. Traefik routes `production-api` and the long-lived n8n service; it has no
 Docker socket access.
+
+### Build cache on self-hosted runners
+
+The quality job and Docker builds use `npm ci --prefer-offline` with the lockfile.
+npm reads available packages from its cache and fetches missing entries. BuildKit
+keeps the npm cache mount across Dockerfile stages. A reused image needs only the
+Buildx CLI for registry operations. CD resolves its source tag once, retags the
+immutable digest and checks the destination tag. A missing CLI or source digest
+selects the full build path, where the pinned setup action runs.
+
+By default each image uses its existing GitHub Actions build cache. Set the
+repository variable `CD_PERSISTENT_BUILDKIT_CACHE=true` only when the build jobs
+run on a persistent CD machine with a Docker daemon isolated from PR workloads.
+The builder name includes the repository ID. BuildKit keeps local state between
+jobs and uses one worker at a time. Its garbage collector targets 8 GB of cache,
+reserves 1 GB for cache and aims to keep 5 GB of disk free. Active builds may
+temporarily use more disk. Set the variable to `false` or remove it to use the
+GitHub cache on the next run. The local cache volume stays on the host.
+
+Compare Actions timings for PR dependency installation and for CD build and
+reuse jobs separately. Compare the same target and platform on a cold build and
+a subsequent warm build. Queue time and VPS backup duration are separate costs.
 
 ## Cosign download failures
 

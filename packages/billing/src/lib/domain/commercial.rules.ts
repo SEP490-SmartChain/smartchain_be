@@ -21,6 +21,37 @@ export const SIGNING_STATES = [
 ] as const;
 export type SigningState = (typeof SIGNING_STATES)[number];
 
+export const publishedSigningAgreement = {
+  retiredAt: null,
+  requiresAdminSignature: true,
+} satisfies Prisma.CommercialAgreementWhereInput;
+
+export const latestSigningAgreement = {
+  where: publishedSigningAgreement,
+  orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
+  take: 1,
+} satisfies Prisma.ServicePlanVersion$agreementsArgs;
+
+export function effectivePlanWindow(
+  now: Date,
+): Prisma.ServicePlanVersionWhereInput {
+  return {
+    effectiveFrom: { lte: now },
+    OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }],
+  };
+}
+
+export function isPublishedTariffEffective(
+  tariff: { status: string; effectiveFrom: Date; effectiveTo: Date | null },
+  now: Date,
+): boolean {
+  return (
+    tariff.status === 'PUBLISHED' &&
+    tariff.effectiveFrom <= now &&
+    (!tariff.effectiveTo || tariff.effectiveTo > now)
+  );
+}
+
 export function vnd(value: string): Prisma.Decimal {
   if (!/^(0|[1-9]\d{0,19})$/.test(value)) {
     throw commercialError(
