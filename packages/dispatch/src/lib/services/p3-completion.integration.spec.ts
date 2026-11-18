@@ -9,6 +9,7 @@ import {
   CarrierEndpointResolver,
   DispatchCarrierDirectory,
   RatingCatalogueService,
+  type CarrierRateQuoteService,
 } from '@orca/catalog';
 import { RatingService, RatingCache, TariffRepository } from '@orca/rating';
 import { DispatchRuleReader, RuleEngine } from '@orca/rules';
@@ -442,6 +443,8 @@ class PrivateLabels extends ShipmentLabelStorage {
           cache,
         ),
         directory,
+        // These scenarios exercise return/legacy rating dispatch, which never asks carrier APIs for quotes.
+        {} as CarrierRateQuoteService,
         new DispatchRuleReader(db),
         new RuleEngine(),
         breaker,

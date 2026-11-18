@@ -6,5 +6,7 @@ export * from './lib/domain/carrier-events';
 export * from './lib/domain/webhook-auth';
 export * from './lib/tracking-worker.module';
 export * from './lib/services/carrier-webhook.service';
+export * from './lib/services/carrier-webhook-settings.service';
+export * from './lib/dto/carrier-webhook-settings.dto';
 export * from './lib/services/tracking-ingest.service';
 export * from './lib/services/sla-monitor.service';

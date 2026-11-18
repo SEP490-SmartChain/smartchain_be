@@ -171,8 +171,16 @@ export class CarrierRateQuoteService {
     carrierAccountId: string,
     scenario: CarrierQuoteScenario,
   ): Promise<CarrierQuoteResult> {
+    // The packed dispatch job is authorized for carrier accounts only through its shipment
+    // scope (orca_dispatch_scope); carrier.read is the platform/collection read action.
+    const isDispatchJob =
+      context.actorScope === 'SYSTEM' &&
+      context.systemJob === 'dispatch_booking' &&
+      Boolean(context.jobId) &&
+      Boolean(context.tenantId);
+    const readAction = isDispatchJob ? 'shipment.read' : 'carrier.read';
     const account = await this.db.withOrcaContext(
-      { ...context, action: 'carrier.read' },
+      { ...context, action: readAction },
       (tx) =>
         tx.carrierAccount.findFirst({
           where: {
@@ -189,11 +197,14 @@ export class CarrierRateQuoteService {
           },
         }),
     );
-    if (!account || account.environment !== DeploymentEnvironment.SANDBOX)
+    if (
+      !account ||
+      (account.environment !== DeploymentEnvironment.SANDBOX && !isDispatchJob)
+    )
       throw quoteError('SANDBOX_ACCOUNT_REQUIRED');
     const credentials = this.crypto.decrypt(account.encryptedCredentials);
     const [origin, destination, service] = await this.db.withOrcaContext(
-      { ...context, action: 'carrier.read' },
+      { ...context, action: readAction },
       async (tx) =>
         Promise.all([
           tx.adminDivision.findUnique({
@@ -245,7 +256,7 @@ export class CarrierRateQuoteService {
 
     const baseUrl = await this.endpoints.resolveBaseUrl(
       account.orcaCarrier.code,
-      DeploymentEnvironment.SANDBOX,
+      account.environment,
     );
     if (account.orcaCarrier.code === 'GHN')
       return this.quoteGhn(
@@ -301,7 +312,7 @@ export class CarrierRateQuoteService {
     // Preview Order accepts the new two-level address (ward + province, district left empty) and
     // returns both the fee and the expected delivery time; it does not create an order.
     const request = {
-      payment_type_id: 2,
+      payment_type_id: 1,
       required_note: 'KHONGCHOXEMHANG',
       from_name: GHN_QUOTE_CONTACT.name,
       from_phone: GHN_QUOTE_CONTACT.phone,
@@ -325,6 +336,16 @@ export class CarrierRateQuoteService {
       insurance_value: scenario.declaredValueVnd,
       cod_amount: scenario.codValueVnd,
       content: GHN_QUOTE_CONTACT.content,
+      items: [
+        {
+          name: GHN_QUOTE_CONTACT.content,
+          quantity: 1,
+          weight: scenario.weightG,
+          length: scenario.lengthCm,
+          width: scenario.widthCm,
+          height: scenario.heightCm,
+        },
+      ],
     };
     const response = await this.http.request({
       method: 'POST',

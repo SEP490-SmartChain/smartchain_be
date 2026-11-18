@@ -37,6 +37,22 @@ describe('workerEnvironmentSchema', () => {
     ).toBeDefined();
   });
 
+  it('defaults the forecast provider to http and accepts only http or gemini', () => {
+    expect(workerEnvironmentSchema.validate({}).value).toMatchObject({
+      DEMAND_FORECAST_PROVIDER: 'http',
+    });
+    expect(
+      workerEnvironmentSchema.validate({
+        ...forecastConfig,
+        DEMAND_FORECAST_PROVIDER: 'gemini',
+      }).error,
+    ).toBeUndefined();
+    expect(
+      workerEnvironmentSchema.validate({ DEMAND_FORECAST_PROVIDER: 'openai' })
+        .error,
+    ).toBeDefined();
+  });
+
   it('requires credentials when enabled and keeps invalid tokens out of errors', () => {
     expect(
       workerEnvironmentSchema.validate({ DEMAND_FORECAST_ENABLED: true }).error,

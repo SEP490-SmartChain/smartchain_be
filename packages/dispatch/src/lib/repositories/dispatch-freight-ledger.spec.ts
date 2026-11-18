@@ -100,6 +100,50 @@ describe('DispatchRepository freight ledger coupling', () => {
     );
   });
 
+  it('bills the frozen API quote and keeps a different carrier booking fee only as attempt evidence', async () => {
+    const f = fixture();
+    f.lease = {
+      ...f.lease,
+      snapshot: { ...f.lease.snapshot, version: 2 } as DispatchSnapshot,
+    };
+
+    await f.repository.confirm(job, f.lease, 'QA-TRACKING', undefined, '41000');
+
+    // Frozen dispatch evidence is immutable in the database, so only booking state changes.
+    expect(f.tx.shipment.update).toHaveBeenCalledWith({
+      where: { id: packageId },
+      data: {
+        bookingState: 'CONFIRMED',
+        trackingNumber: 'QA-TRACKING',
+        status: 'LABEL_CREATED',
+        failureCode: null,
+      },
+    });
+    expect(f.tx.billableEvent.createMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          amountVnd: '35000',
+          unitPriceVnd: '35000',
+          calculationSnapshot: {},
+        }),
+      }),
+    );
+    expect(f.tx.dispatchAttempt.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          lookupEvidence: expect.objectContaining({
+            bookingFee: {
+              kind: 'BOOKING_FEE',
+              chargedFeeVnd: '41000',
+              frozenFeeVnd: '35000',
+              source: 'CARRIER_CREATE_OR_LOOKUP',
+            },
+          }),
+        }),
+      }),
+    );
+  });
+
   it('propagates a failed posting so the caller cannot commit a partial confirmation', async () => {
     const f = fixture(true);
 

@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { createHash } from 'node:crypto';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { validateOrderMoney } from './order-money';
@@ -94,6 +95,35 @@ describe('Explicit payment snapshot', () => {
           goodsPaidAmount: '100001',
         },
       }),
+    );
+  });
+  it('returns the pre-tier hash for omitted or ECONOMY tiers and a new hash for EXPRESS', () => {
+    const preTierHash = createHash('sha256')
+      .update(
+        JSON.stringify({
+          externalOrderCode: input.externalOrderCode,
+          sourceChannel: input.sourceChannel,
+          recipientName: input.recipientName,
+          recipientPhone: input.recipientPhone,
+          recipientAddress: input.recipientAddress,
+          toProvinceCode: input.toProvinceCode,
+          toWardCode: input.toWardCode,
+          codAmount: input.codAmount,
+          declaredValue: input.declaredValue,
+          customerShippingFee: input.customerShippingFee,
+          shippingFeePayer: input.shippingFeePayer,
+          paymentBreakdown: input.paymentBreakdown,
+          items: input.items,
+        }),
+      )
+      .digest('hex');
+
+    expect(hashOrderPayload(input)).toBe(preTierHash);
+    expect(hashOrderPayload({ ...input, deliveryTier: 'ECONOMY' })).toBe(
+      preTierHash,
+    );
+    expect(hashOrderPayload({ ...input, deliveryTier: 'EXPRESS' })).not.toBe(
+      preTierHash,
     );
   });
   it.each([

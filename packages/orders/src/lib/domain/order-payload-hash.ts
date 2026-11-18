@@ -13,6 +13,11 @@ export function hashOrderPayload(input: OrderIntakeInput): string {
         ...(input.deliveryNote !== undefined
           ? { deliveryNote: input.deliveryNote }
           : {}),
+        // ECONOMY is the effective default, so it hashes like an omitted tier and
+        // keeps idempotent retries of pre-tier requests compatible.
+        ...(input.deliveryTier === 'EXPRESS'
+          ? { deliveryTier: input.deliveryTier }
+          : {}),
         externalOrderCode: input.externalOrderCode,
         sourceChannel: input.sourceChannel,
         recipientName: input.recipientName,

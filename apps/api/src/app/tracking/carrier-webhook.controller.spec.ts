@@ -5,7 +5,10 @@ import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 
 import { PrismaService } from '@orca/db';
-import { CarrierWebhookService } from '@orca/tracking';
+import {
+  CarrierWebhookService,
+  CarrierWebhookSettingsService,
+} from '@orca/tracking';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
@@ -25,8 +28,23 @@ describe('Carrier webhook HTTP admission', () => {
       controllers: [CarrierWebhookController],
       providers: [
         CarrierWebhookService,
-        { provide: PrismaService, useValue: { $transaction: transaction } },
-        { provide: ConfigService, useValue: { get: () => 'test-only-token' } },
+        CarrierWebhookSettingsService,
+        {
+          provide: PrismaService,
+          useValue: {
+            $transaction: transaction,
+            systemSetting: { findUnique: async () => null },
+          },
+        },
+        {
+          provide: ConfigService,
+          useValue: {
+            get: (key: string) =>
+              key.startsWith('CARRIER_WEBHOOK_TOKEN_')
+                ? 'test-only-token'
+                : undefined,
+          },
+        },
         { provide: APP_FILTER, useClass: HttpExceptionFilter },
         { provide: APP_INTERCEPTOR, useClass: TransformInterceptor },
         I18nMessageService,

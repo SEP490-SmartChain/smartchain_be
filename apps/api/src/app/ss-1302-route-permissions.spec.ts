@@ -78,12 +78,15 @@ import {
   WarehouseInventoryNotificationSettingsController,
 } from './inventory/inventory-notification-settings.controller';
 import { InventoryReservationsController } from './inventory/inventory-reservations.controller';
+import { DemandForecastController } from './inventory/demand-forecast.controller';
 import { InventoryStocksController } from './inventory/inventory-stocks.controller';
+import { MobileInboundController } from './inventory/mobile-inbound.controller';
 import { OrderIngestController } from './orders/order-ingest.controller';
 import { SellerOrdersController } from './orders/seller-orders.controller';
 import { SellerWithdrawalController } from './orders/seller-withdrawal.controller';
 import { PickingController } from './orders/picking.controller';
 import { PlatformCarrierAccountsController } from './platform/platform-carrier-accounts.controller';
+import { PlatformCarrierWebhooksController } from './platform/platform-carrier-webhooks.controller';
 import { PlatformCarriersController } from './platform/platform-carriers.controller';
 import { PlatformTariffsController } from './platform/platform-tariffs.controller';
 import { PlatformRateIntelligenceController } from './platform/platform-rate-intelligence.controller';
@@ -618,6 +621,19 @@ const AUDIT: readonly ControllerAudit[] = [
     methods: { get: RECEIVERS, post: STAFF },
   },
   {
+    controller: MobileInboundController,
+    methods: {
+      lookup: STAFF,
+      lookupBin: STAFF,
+      presignEvidence: STAFF,
+      confirmEvidence: STAFF,
+      listEvidence: STAFF,
+      startInspection: STAFF,
+      submitCount: STAFF,
+      confirmPutaway: STAFF,
+    },
+  },
+  {
     // UC-42/43: assigned Manager plans/assigns; assigned Staff confirms the storage bin.
     controller: PutawayController,
     methods: {
@@ -661,6 +677,11 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: InventoryStocksController,
     methods: { list: SELLERS, summary: SELLERS, runningLow: SELLERS },
+  },
+  {
+    // UC-164 optional AI: own Seller Owner only; RLS repeats the owner gate.
+    controller: DemandForecastController,
+    methods: { create: OWNER, list: OWNER, status: OWNER, retry: OWNER },
   },
   {
     controller: InventoryExpiryController,
@@ -712,6 +733,10 @@ const AUDIT: readonly ControllerAudit[] = [
       test: ADMIN,
       revoke: ADMIN,
     },
+  },
+  {
+    controller: PlatformCarrierWebhooksController,
+    methods: { list: ADMIN, update: ADMIN },
   },
   {
     controller: PlatformCarriersController,

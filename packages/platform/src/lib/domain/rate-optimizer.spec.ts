@@ -61,6 +61,12 @@ describe('optimizeRateScenarios', () => {
         conditions: expect.arrayContaining([
           {
             kind: 'PREDICATE',
+            field: 'deliveryTier',
+            operator: 'EQ',
+            value: 'ECONOMY',
+          },
+          {
+            kind: 'PREDICATE',
             field: 'provinceCode',
             operator: 'IN',
             values: ['79'],
@@ -98,6 +104,24 @@ describe('optimizeRateScenarios', () => {
       scenarios: [{ ...base, candidates }],
     });
     expect(capped.decisions[0]?.rankedServiceIds).toEqual([near, fast]);
+  });
+
+  it('scopes fastest proposals to express orders', () => {
+    const result = optimizeRateScenarios({
+      objective: 'FASTEST',
+      scenarios: [scenario()],
+    });
+    expect(result.rules[0]?.condition).toMatchObject({
+      kind: 'ALL',
+      conditions: expect.arrayContaining([
+        {
+          kind: 'PREDICATE',
+          field: 'deliveryTier',
+          operator: 'EQ',
+          value: 'EXPRESS',
+        },
+      ]),
+    });
   });
 
   it('merges provinces with the same winner in one weight band into one rule', () => {

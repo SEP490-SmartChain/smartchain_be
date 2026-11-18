@@ -1,4 +1,6 @@
 import { InventoryWorkflowController } from './inventory/inventory-workflow.controller';
+import { MobileInboundController } from './inventory/mobile-inbound.controller';
+import { MobileInboundServiceAdapter } from './inventory/mobile-inbound.service-adapter';
 import { ReturnWorkflowController } from './inventory/return-workflow.controller';
 import { LotTraceController } from './inventory/lot-trace.controller';
 import { OrderLifecycleController } from './orders/order-lifecycle.controller';
@@ -32,7 +34,11 @@ import { ShipmentsController } from './shipments/shipments.controller';
 import { CarrierBreakersController } from './shipments/carrier-breakers.controller';
 import { FanoutModule, SellerNotificationService } from '@orca/fanout';
 import { AuthGuard, IamModule } from '@orca/iam';
-import { InventoryModule } from '@orca/inventory';
+import {
+  InventoryClock,
+  InventoryModule,
+  PutawayPlanningService,
+} from '@orca/inventory';
 import { OrdersModule, OrderNotificationSource } from '@orca/orders';
 import {
   AiGatewayModule,
@@ -68,6 +74,7 @@ import { EmailVerificationController } from './auth/email-verification.controlle
 import { PasswordResetController } from './auth/password-reset.controller';
 import { RegistrationController } from './auth/registration.controller';
 import { PlatformCarrierAccountsController } from './platform/platform-carrier-accounts.controller';
+import { PlatformCarrierWebhooksController } from './platform/platform-carrier-webhooks.controller';
 import { ProductSyncController } from './catalog/product-sync.controller';
 import { ProductsController } from './catalog/products.controller';
 import { ApiKeysController } from './iam/api-keys.controller';
@@ -78,6 +85,8 @@ import { StaffAccountsController } from './iam/staff-accounts.controller';
 import { WorkspaceSettingsController } from './iam/workspace-settings.controller';
 import { InventoryReservationsController } from './inventory/inventory-reservations.controller';
 import { InventoryStocksController } from './inventory/inventory-stocks.controller';
+import { DemandForecastController } from './inventory/demand-forecast.controller';
+import { DemandForecastApiModule } from '@orca/inventory';
 import { InventoryDetailController } from './inventory/inventory-detail.controller';
 import { InventoryExpiryController } from './inventory/inventory-expiry.controller';
 import { InventoryNotificationSettingsController } from './inventory/inventory-notification-settings.controller';
@@ -139,6 +148,7 @@ import { createLoggerParams } from './config/logger.config';
       useFactory: createLoggerParams,
     }),
     BullModule.forRootAsync(createBullAsyncOptions()),
+    DemandForecastApiModule,
     I18nModule,
     DbModule,
     IamModule,
@@ -198,6 +208,7 @@ import { createLoggerParams } from './config/logger.config';
     PlatformRateIntelligenceController,
     PlatformRateProposalController,
     PlatformCarrierAccountsController,
+    PlatformCarrierWebhooksController,
     PlatformDashboardController,
     AuthController,
     RegistrationController,
@@ -218,6 +229,7 @@ import { createLoggerParams } from './config/logger.config';
     ProductsController,
     InventoryReservationsController,
     InventoryStocksController,
+    DemandForecastController,
     InventoryDetailController,
     InventoryExpiryController,
     InventoryNotificationSettingsController,
@@ -238,6 +250,7 @@ import { createLoggerParams } from './config/logger.config';
     PutawayController,
     PutawayBinOverrideController,
     BinRelocationController,
+    MobileInboundController,
   ],
   providers: [
     OperationsExceptionService,
@@ -263,6 +276,9 @@ import { createLoggerParams } from './config/logger.config';
           config.get<string>('SELLER_PORTAL_URL') ?? '',
         ),
     },
+    InventoryClock,
+    PutawayPlanningService,
+    MobileInboundServiceAdapter,
     { provide: APP_INTERCEPTOR, useClass: TechnicalTelemetryInterceptor },
     { provide: APP_GUARD, useClass: AuthGuard },
     {

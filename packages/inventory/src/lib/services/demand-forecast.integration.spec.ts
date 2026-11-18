@@ -2,8 +2,13 @@ import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, PrismaClient } from '@prisma/client';
-import { PrismaService } from '@orca/db';
+import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import type { Queue } from 'bullmq';
+import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
+import { DemandForecastRunsService } from './demand-forecast-runs.service';
+import type { DemandForecastJobInput } from './demand-forecast.service';
 import type { DemandForecastInput } from '@orca/shared';
+import { weekdayTrendBaseline } from '../domain/demand-baseline';
 import { DemandForecastService } from './demand-forecast.service';
 
 const databaseEnv = [
@@ -147,6 +152,151 @@ function connection(name: string): string {
       });
     }
 
+    it('persists and deduplicates concurrent runs, enforces seller RLS and claims only once', async () => {
+      const own = await seller();
+      const foreign = await seller();
+      const principals = new IntegrationPrincipals(owner);
+      const sellerUserId = await principals.sellerUser(
+        own.tenantId,
+        'SELLER_OWNER',
+      );
+      const staffId = await principals.sellerUser(own.tenantId, 'SELLER_STAFF');
+      const foreignUser = await principals.sellerUser(
+        foreign.tenantId,
+        'SELLER_OWNER',
+      );
+      const context: OrcaRlsContext = {
+        actorScope: 'TENANT',
+        tenantId: own.tenantId,
+        sellerUserId,
+        action: 'inventory.read',
+      };
+      const add = jest.fn().mockResolvedValue({});
+      const getJob = jest.fn().mockResolvedValue(undefined);
+      const queue = { add, getJob } as unknown as Queue<DemandForecastJobInput>;
+      const clock = { now: () => new Date('2026-11-01T03:00:00Z') };
+      const api = new DemandForecastRunsService(app, queue, clock);
+      const processor = new DemandForecastRunsService(worker, queue, clock);
+      const request = { ...own, region: 'NORTH' } as const;
+      const input = { ...request, forecastStartDate: '2026-11-01' } as const;
+      const [first, second] = await Promise.all([
+        api.create(context, request),
+        api.create(context, request),
+      ]);
+      expect(first.jobId).toBe(second.jobId);
+      expect(first).toMatchObject({
+        forecastStartDate: '2026-11-01',
+        attempts: 1,
+      });
+      expect(await api.list(context, own.tenantId)).toHaveLength(1);
+      expect(
+        await api.list({ ...context, sellerUserId: staffId }, own.tenantId),
+      ).toEqual([]);
+      await expect(
+        api.get(
+          { ...context, tenantId: foreign.tenantId, sellerUserId: foreignUser },
+          foreign.tenantId,
+          first.jobId,
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.FORECAST_NOT_FOUND' });
+      await expect(
+        processor.claim(first.jobId, { ...input, tenantId: foreign.tenantId }),
+      ).resolves.toBe(false);
+      await expect(processor.claim(first.jobId, input)).resolves.toBe(true);
+      await expect(processor.claim(first.jobId, input)).resolves.toBe(false);
+      const result = {
+        status: 'INSUFFICIENT_DATA',
+        fallback: 'WEEKDAY_TREND_V1',
+      } as const;
+      await processor.finish(first.jobId, own.tenantId, result);
+      add.mockClear();
+      expect(await api.get(context, own.tenantId, first.jobId)).toMatchObject({
+        status: result.status,
+        result,
+      });
+      expect(await api.create(context, request)).toMatchObject({
+        jobId: first.jobId,
+        result,
+      });
+      expect(add).not.toHaveBeenCalled();
+      await processor.finish(first.jobId, own.tenantId, null);
+      expect(await api.get(context, own.tenantId, first.jobId)).toMatchObject({
+        result,
+      });
+      await expect(
+        api.retry(context, own.tenantId, first.jobId),
+      ).rejects.toMatchObject({ code: 'INVENTORY.FORECAST_NOT_RETRYABLE' });
+      await expect(
+        owner.$executeRaw`UPDATE demand_forecast_runs SET status='RUNNING' WHERE id=${first.jobId}::uuid`,
+      ).rejects.toThrow();
+    });
+
+    it('retries failed or abandoned runs under a new job id up to three attempts', async () => {
+      const own = await seller();
+      const sellerUserId = await new IntegrationPrincipals(owner).sellerUser(
+        own.tenantId,
+        'SELLER_OWNER',
+      );
+      const context: OrcaRlsContext = {
+        actorScope: 'TENANT',
+        tenantId: own.tenantId,
+        sellerUserId,
+        action: 'inventory.read',
+      };
+      const add = jest.fn().mockResolvedValue({});
+      const getJob = jest.fn().mockResolvedValue(undefined);
+      const queue = { add, getJob } as unknown as Queue<DemandForecastJobInput>;
+      const clock = { now: () => new Date('2026-11-01T03:00:00Z') };
+      const api = new DemandForecastRunsService(app, queue, clock);
+      const processor = new DemandForecastRunsService(worker, queue, clock);
+      const input = {
+        ...own,
+        region: 'SOUTH',
+        forecastStartDate: '2026-11-01',
+      } as const;
+      const created = await api.create(context, { ...own, region: 'SOUTH' });
+      await expect(
+        api.retry(context, own.tenantId, created.jobId),
+      ).rejects.toMatchObject({ code: 'INVENTORY.FORECAST_NOT_RETRYABLE' });
+      await expect(processor.claim(created.jobId, input)).resolves.toBe(true);
+      await processor.finish(created.jobId, own.tenantId, null);
+
+      const second = await api.retry(context, own.tenantId, created.jobId);
+      expect(second).toMatchObject({
+        status: 'QUEUED',
+        attempts: 2,
+        result: null,
+      });
+      expect(second.jobId).not.toBe(created.jobId);
+      await expect(processor.claim(created.jobId, input)).resolves.toBe(false);
+      await processor.finish(created.jobId, own.tenantId, {
+        status: 'PROVIDER_UNAVAILABLE',
+        fallback: 'WEEKDAY_TREND_V1',
+      });
+      expect(await api.get(context, own.tenantId, second.jobId)).toMatchObject({
+        status: 'QUEUED',
+      });
+
+      await expect(processor.claim(second.jobId, input)).resolves.toBe(true);
+      // An abandoned worker: the read reports FAILED without writing, and retry re-queues it.
+      await owner.$executeRaw`ALTER TABLE demand_forecast_runs DISABLE TRIGGER demand_forecast_runs_transition`;
+      try {
+        await owner.$executeRaw`UPDATE demand_forecast_runs SET updated_at=now()-interval '11 minutes' WHERE id=${second.jobId}::uuid`;
+      } finally {
+        await owner.$executeRaw`ALTER TABLE demand_forecast_runs ENABLE TRIGGER demand_forecast_runs_transition`;
+      }
+      expect(await api.get(context, own.tenantId, second.jobId)).toMatchObject({
+        status: 'FAILED',
+      });
+      const third = await api.retry(context, own.tenantId, second.jobId);
+      expect(third).toMatchObject({ status: 'QUEUED', attempts: 3 });
+      await processor.claim(third.jobId, input);
+      await processor.finish(third.jobId, own.tenantId, null);
+      await expect(
+        api.retry(context, own.tenantId, third.jobId),
+      ).rejects.toMatchObject({ code: 'INVENTORY.FORECAST_RETRY_LIMIT' });
+    });
+
     it('uses only eligible seller sales and cuts off at Vietnam midnight', async () => {
       const own = await seller();
       const foreign = await seller();
@@ -177,13 +327,24 @@ function connection(name: string): string {
         region: 'NORTH',
         forecastStartDate: '2026-11-01',
       } as const;
-      await expect(service.run('forecast-test', input)).resolves.toEqual({
+      const result = await service.run('forecast-test', input);
+      expect(result).toMatchObject({
         status: 'PREDICTED',
         ...prediction,
       });
+      expect(result.history).toHaveLength(90);
+      expect(result.baseline).toEqual(
+        weekdayTrendBaseline(result.history ?? [], '2026-11-01', 30),
+      );
+      expect(result.baseline?.[29]?.date).toBe('2026-11-30');
       expect(predict).toHaveBeenCalledTimes(1);
       expect(predict).toHaveBeenCalledWith({
         horizonDays: 30,
+        context: {
+          productName: 'Synthetic forecast SKU',
+          region: 'NORTH',
+          baseline: result.baseline,
+        },
         history: [
           { date: '2026-08-03', units: 7 },
           ...Array.from({ length: 88 }, (_, index) => ({

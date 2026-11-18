@@ -11,6 +11,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   CurrentUser,
   RequireOrcaAction,
+  RequireRoles,
   orcaDatabaseContext,
   type AuthPrincipal,
 } from '@orca/iam';
@@ -51,6 +52,7 @@ export class ReceiptReviewController {
   }
   @Post()
   @HttpCode(200)
+  @RequireRoles('WAREHOUSE_MANAGER')
   @RequireOrcaAction('asn_review.create')
   @ApiOperation({
     summary:

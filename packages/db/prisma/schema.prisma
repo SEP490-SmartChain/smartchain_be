@@ -727,6 +727,7 @@ enum AISuggestionStatus {
 }
 
 model Tenant {
+  demandForecastRuns DemandForecastRun[]
   claimEvidence ClaimEvidence[]
   claimCommands ClaimCommand[]
   claimCreditIntents ClaimCreditIntent[]
@@ -1489,6 +1490,7 @@ model WarehouseBlackout {
 }
 
 model Product {
+  demandForecastRuns DemandForecastRun[]
   inventoryAlerts InventoryAlert[]
   barcode               String?
   deactivationReason    String?                @map("deactivation_reason")
@@ -2030,6 +2032,8 @@ model Order {
   codAmount           Decimal              @map("cod_amount") @db.Decimal(14, 2)
   totalAmount         Decimal              @map("total_amount") @db.Decimal(14, 2)
   shippingFeePayer    ShippingFeePayer     @map("shipping_fee_payer")
+  /// Seller's delivery promise; carrier selection remains an ORCA platform decision.
+  deliveryTier        String               @default("ECONOMY") @map("delivery_tier")
   customerShippingFee Decimal              @map("customer_shipping_fee") @db.Decimal(14, 2)
   deliveryNote        String?              @map("delivery_note")
   internalNote        String?              @map("internal_note")
@@ -3267,6 +3271,8 @@ model ReceivingRecord {
   receivedByPlatformUserId         String               @map("received_by_platform_user_id") @db.Uuid
   receivedAt                       DateTime             @map("received_at") @db.Timestamptz(6)
   operationKey                     String               @map("operation_key")
+  /// Original mobile request key; operationKey stays per-line unique.
+  requestOperationKey              String?              @map("request_operation_key") @db.Uuid
   evidenceKey                      String?              @map("evidence_key")
   orcaTenant                       Tenant               @relation("OrcaReceivingRecordTenantId", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   orcaWarehouse                    Warehouse            @relation("OrcaReceivingRecordWarehouseId", fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -3284,6 +3290,7 @@ model ReceivingRecord {
   @@unique([tenantId, id])
   @@unique([tenantId, operationKey])
   @@index([tenantId, createdAt])
+  @@index([tenantId, requestOperationKey])
   @@map("receiving_records")
 }
 
@@ -3338,6 +3345,8 @@ model PutawayTask {
   status                     PutawayTaskStatus
   assignedToPlatformUserId   String?           @map("assigned_to_platform_user_id") @db.Uuid
   operationKey               String            @map("operation_key")
+  /// Original mobile request key; operationKey stays per-line unique.
+  requestOperationKey        String?           @map("request_operation_key") @db.Uuid
   receivingRecordId          String?           @map("receiving_record_id") @db.Uuid
   pickConfirmationId         String?           @map("pick_confirmation_id") @db.Uuid
   returnLineId               String?           @map("return_line_id") @db.Uuid
@@ -3360,6 +3369,7 @@ model PutawayTask {
   @@unique([tenantId, id])
   @@unique([tenantId, operationKey])
   @@index([tenantId, createdAt])
+  @@index([tenantId, requestOperationKey])
   @@map("putaway_tasks")
 }
 
@@ -4476,6 +4486,25 @@ model AISuggestion {
   @@map("ai_suggestions")
 }
 
+/// UC-164 optional AI demand forecast run; state machine trigger and RLS in migration 20261116090000.
+model DemandForecastRun {
+  id String @id @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  productId String @map("product_id") @db.Uuid
+  region String
+  forecastStartDate DateTime @map("forecast_start_date") @db.Date
+  status String @default("QUEUED")
+  attempts Int @default(1) @db.SmallInt
+  result Json? @db.JsonB
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  product Product @relation(fields: [tenantId, productId], references: [tenantId, id])
+  @@unique([tenantId, productId, region, forecastStartDate], map: "demand_forecast_runs_daily_key")
+  @@index([tenantId, createdAt(sort: Desc), id], map: "demand_forecast_runs_tenant_created_idx")
+  @@map("demand_forecast_runs")
+}
+
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model Forecast {
   id              String    @id @default(uuid()) @db.Uuid
@@ -4547,6 +4576,8 @@ model ReceiptCount {
   countedAt               DateTime          @map("counted_at") @db.Timestamptz(6)
   receiptVersion          Int               @map("receipt_version")
   receivingRound          Int               @default(1) @map("receiving_round")
+  /// Original mobile request key; operationKey stays per-line unique.
+  requestOperationKey     String?           @map("request_operation_key") @db.Uuid
   tenant                  Tenant            @relation("OrcaReceiptCountTenant", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   warehouse               Warehouse         @relation("OrcaReceiptCountWarehouse", fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   receipt                 InboundReceipt    @relation("OrcaReceiptCountReceipt", fields: [tenantId, receiptId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
@@ -4558,6 +4589,7 @@ model ReceiptCount {
   @@unique([tenantId, operationKey])
   @@unique([receiptId, inboundLineId, receivingRound], map: "receipt_count_round_line_key")
   @@index([warehouseId, countedAt])
+  @@index([tenantId, requestOperationKey])
   @@map("receipt_counts")
 }
 

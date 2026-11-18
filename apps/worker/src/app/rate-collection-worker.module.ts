@@ -92,6 +92,7 @@ export class RateCollectionProcessor extends WorkerHost {
   }
 
   private async scheduleConnectedAccounts(): Promise<{ queued: number }> {
+    await this.planner.ensureGenerated();
     const accounts = await this.db.withSystemJobContext(
       'rate_collection',
       'carrier.read',
@@ -106,7 +107,7 @@ export class RateCollectionProcessor extends WorkerHost {
               deletedAt: null,
             },
           },
-          select: { id: true, carrierId: true },
+          select: { id: true, carrierId: true, warehouseId: true },
           orderBy: [{ carrierId: 'asc' }, { id: 'asc' }],
           take: 200,
         }),
@@ -124,13 +125,17 @@ export class RateCollectionProcessor extends WorkerHost {
         'carrier_purchase.read',
         (tx) =>
           tx.rateCollectionScenario.findMany({
-            where: { carrierId: account.carrierId, isActive: true },
+            where: {
+              carrierId: account.carrierId,
+              originWarehouseId: account.warehouseId,
+              isActive: true,
+            },
             select: { id: true },
             orderBy: { id: 'asc' },
             take: 501,
           }),
       );
-      if (scenarioIds.length > 500) continue;
+      if (!scenarioIds.length || scenarioIds.length > 500) continue;
       const idempotencyKey = `schedule:${account.id}:${localDate}`;
       const contentHash = collectionContentHash(
         account.id,
@@ -198,6 +203,9 @@ export class RateCollectionProcessor extends WorkerHost {
             id: true,
             carrierId: true,
             carrierAccountId: true,
+            carrierAccount: {
+              select: { warehouseId: true, environment: true, status: true },
+            },
             source: true,
             environment: true,
             status: true,
@@ -208,7 +216,10 @@ export class RateCollectionProcessor extends WorkerHost {
       !job ||
       job.source !== RateCollectionSource.SANDBOX_API ||
       !job.carrierAccountId ||
-      job.environment !== DeploymentEnvironment.SANDBOX
+      !job.carrierAccount ||
+      job.environment !== DeploymentEnvironment.SANDBOX ||
+      job.carrierAccount.environment !== DeploymentEnvironment.SANDBOX ||
+      job.carrierAccount.status !== 'CONNECTED'
     )
       throw new Error('RATE_COLLECTION.JOB_INVALID');
     if (
@@ -231,6 +242,7 @@ export class RateCollectionProcessor extends WorkerHost {
           }),
       );
     }
+    const originWarehouseId = job.carrierAccount.warehouseId;
     try {
       await this.planner.ensureGenerated();
       const scenarios = await this.db.withSystemJobContext(
@@ -238,7 +250,11 @@ export class RateCollectionProcessor extends WorkerHost {
         'carrier_purchase.read',
         (tx) =>
           tx.rateCollectionScenario.findMany({
-            where: { carrierId: job.carrierId, isActive: true },
+            where: {
+              carrierId: job.carrierId,
+              originWarehouseId,
+              isActive: true,
+            },
             select: {
               id: true,
               serviceId: true,

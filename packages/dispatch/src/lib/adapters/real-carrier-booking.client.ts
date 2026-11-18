@@ -110,7 +110,13 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
   ): Promise<CarrierResolution> {
     try {
       const result = await this.lookup(account, reference);
-      return { kind: 'FOUND', trackingNumber: result.trackingNumber };
+      return {
+        kind: 'FOUND',
+        trackingNumber: result.trackingNumber,
+        ...(result.chargedFeeVnd
+          ? { chargedFeeVnd: result.chargedFeeVnd }
+          : {}),
+      };
     } catch (error) {
       // Not-found/error messages do not prove absence for the original account.
       return {
@@ -573,7 +579,10 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
       if (body['code'] !== 200)
         throw this.rejected(account.carrier, parcel.reference, 200, body);
       const result = record(body['data']);
-      return this.waybill(result?.['order_code'], parcel.reference, true);
+      return {
+        ...this.waybill(result?.['order_code'], parcel.reference, true),
+        ...this.bookingFee(result?.['total_fee']),
+      };
     }
     if (typeof body['success'] !== 'boolean')
       throw bookingError('CARRIER_OUTCOME_UNCERTAIN', 'DEPENDENCY_RESPONSE');
@@ -585,7 +594,19 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
     const result = record(body['order']);
     if (result?.['partner_id'] !== parcel.reference)
       throw bookingError('CARRIER_OUTCOME_UNCERTAIN', 'DEPENDENCY_RESPONSE');
-    return this.waybill(result['label'], parcel.reference, true);
+    return {
+      ...this.waybill(result['label'], parcel.reference, true),
+      ...this.bookingFee(result['fee']),
+    };
+  }
+  private bookingFee(value: unknown): { chargedFeeVnd?: string } {
+    const amount =
+      typeof value === 'number' && Number.isSafeInteger(value)
+        ? String(value)
+        : value;
+    return typeof amount === 'string' && /^(0|[1-9]\d{0,17})$/.test(amount)
+      ? { chargedFeeVnd: amount }
+      : {};
   }
   private waybill(
     value: unknown,
@@ -639,10 +660,15 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
       ref
     )
       throw bookingError('LOOKUP_REFERENCE_MISMATCH', 'DEPENDENCY_RESPONSE');
-    return this.waybill(
-      result[account.carrier === 'GHN' ? 'order_code' : 'label_id'],
-      ref,
-    );
+    return {
+      ...this.waybill(
+        result[account.carrier === 'GHN' ? 'order_code' : 'label_id'],
+        ref,
+      ),
+      ...this.bookingFee(
+        result[account.carrier === 'GHN' ? 'total_fee' : 'fee'],
+      ),
+    };
   }
   override async cancel(
     account: CarrierBookingAccount,

@@ -12,6 +12,11 @@ export const workerEnvironmentSchema = Joi.object({
     .truthy('true')
     .falsy('false')
     .default(false),
+  // http = ORCA forecast contract; gemini = generateContent with Google Search grounding;
+  // research = any model (openai-compatible or gemini) + optional web search (demo/evaluation).
+  DEMAND_FORECAST_PROVIDER: Joi.string()
+    .valid('http', 'gemini', 'research')
+    .default('http'),
   DEMAND_FORECAST_ENDPOINT: Joi.when('DEMAND_FORECAST_ENABLED', {
     is: true,
     then: Joi.string()
@@ -42,6 +47,37 @@ export const workerEnvironmentSchema = Joi.object({
     then: Joi.string().trim().min(1).max(128).required(),
     otherwise: Joi.string().allow('').optional(),
   }),
+  DEMAND_FORECAST_LLM_PROTOCOL: Joi.string()
+    .valid('openai', 'gemini')
+    .default('openai'),
+  // none/empty = the model answers from general knowledge, with no cited sources.
+  DEMAND_FORECAST_SEARCH_PROVIDER: Joi.string()
+    .valid('none', 'tavily', 'brave', 'google')
+    .allow('')
+    .default('none'),
+  DEMAND_FORECAST_SEARCH_API_KEY: Joi.when('DEMAND_FORECAST_SEARCH_PROVIDER', {
+    is: Joi.valid('tavily', 'brave', 'google'),
+    then: Joi.string()
+      .pattern(/^[A-Za-z0-9._~+/=-]+$/)
+      .max(4096)
+      .required(),
+    otherwise: Joi.string().allow('').optional(),
+  }),
+  DEMAND_FORECAST_SEARCH_ENGINE_ID: Joi.when(
+    'DEMAND_FORECAST_SEARCH_PROVIDER',
+    {
+      is: 'google',
+      then: Joi.string()
+        .pattern(/^[A-Za-z0-9._~+/=-]+$/)
+        .max(256)
+        .required(),
+      otherwise: Joi.string().allow('').optional(),
+    },
+  ),
+  DEMAND_FORECAST_SEARCH_ENDPOINT: Joi.string()
+    .uri({ scheme: ['https'] })
+    .allow('')
+    .optional(),
   DEMAND_FORECAST_TIMEOUT_MS: Joi.number()
     .integer()
     .min(1000)
