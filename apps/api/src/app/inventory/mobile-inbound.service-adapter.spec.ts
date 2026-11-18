@@ -46,6 +46,7 @@ function adapterWith(
   options: {
     taskBinId?: string;
     overrideMobileDestination?: PutawayBinOverrideService['overrideMobileDestination'];
+    presign?: ReceiptEvidenceService['presign'];
   } = {},
 ): MobileInboundServiceAdapter {
   const asn = {
@@ -131,6 +132,11 @@ function adapterWith(
     putawayTask: {
       findMany: jest.fn().mockResolvedValue([task]),
     },
+    receiptEvidence: {
+      findUnique: jest
+        .fn()
+        .mockResolvedValue({ objectKey: 'evidence/video.mp4' }),
+    },
   };
 
   const db = {
@@ -157,10 +163,43 @@ function adapterWith(
     {
       overrideMobileDestination: options.overrideMobileDestination,
     } as unknown as PutawayBinOverrideService,
-    {} as unknown as ReceiptEvidenceService,
+    { presign: options.presign } as unknown as ReceiptEvidenceService,
     db,
   );
 }
+
+describe('MobileInboundServiceAdapter.presignEvidence', () => {
+  it('returns the exact headers required to upload the video', async () => {
+    const headers = {
+      'Content-Type': 'video/mp4',
+      'x-amz-checksum-sha256': Buffer.alloc(32, 0xab).toString('base64'),
+    };
+    const upload = {
+      method: 'PUT',
+      uploadUrl: 'https://uploads.example.test/evidence/video.mp4',
+      expiresInSeconds: 900,
+      headers,
+    };
+    const presign = jest.fn().mockResolvedValue({
+      evidence: { id: 'evidence-id' },
+      upload,
+    });
+    const adapter = adapterWith(2, 'OPEN', { presign });
+
+    await expect(
+      adapter.presignEvidence(principal, WAREHOUSE_ID, ASN_ID, {
+        operationKey: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        contentType: 'video/mp4',
+        fileSizeBytes: 1024,
+        sha256: 'ab'.repeat(32),
+      }),
+    ).resolves.toEqual({
+      ...upload,
+      evidenceId: 'evidence-id',
+      objectKey: 'evidence/video.mp4',
+    });
+  });
+});
 
 describe('MobileInboundServiceAdapter.confirmPutaway version guard', () => {
   it('rejects a non-positive expectedReceiptVersion before touching services', async () => {

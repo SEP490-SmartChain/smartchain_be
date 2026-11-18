@@ -313,6 +313,7 @@ export class VideoEvidenceService {
       method: 'PUT',
       expiresInSeconds: UPLOAD_URL_EXPIRES_SECONDS,
       objectKey: evidence.objectKey,
+      headers: { 'Content-Type': evidence.contentType },
     };
   }
 
