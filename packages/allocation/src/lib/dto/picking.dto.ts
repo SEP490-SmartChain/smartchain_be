@@ -93,12 +93,16 @@ export class PickScanDto {
     message: i18nMessage('validation.maxLength', { max: 128 }),
   })
   skuScan!: string;
-  @ApiProperty()
+  @ApiPropertyOptional({
+    description:
+      'Omit only when the SKU is not expiry-tracked and the bin holds a single lot of it.',
+  })
+  @IsOptional()
   @IsString({ message: i18nMessage('validation.string') })
   @MaxLength(128, {
     message: i18nMessage('validation.maxLength', { max: 128 }),
   })
-  lotScan!: string;
+  lotScan?: string;
   @ApiProperty()
   @IsInt({ message: i18nMessage('validation.integer') })
   @Min(1, { message: i18nMessage('validation.minimum', { min: 1 }) })

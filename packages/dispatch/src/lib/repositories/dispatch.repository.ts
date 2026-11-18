@@ -1061,20 +1061,30 @@ export class DispatchRepository {
         const row = await this.owned(tx, lease);
         if (row.trackingNumber && row.trackingNumber !== trackingNumber)
           throw dispatchFailure('TRACKING_CONFLICT');
-        // The seller is charged the frozen prebooking quote: shipment evidence is immutable
-        // (orca_dispatch_evidence_guard) and the freight ledger source must match it. A fee the
-        // carrier reports at booking is kept only as attempt evidence for reconciliation.
-        const amount = lease.snapshot.sellerFeeVnd;
-        const bookingFee =
+        // API-priced parcels (snapshot v2) bill the fee the carrier reported for the created
+        // waybill; the prebooking quote stays frozen as evidence. It is written once
+        // (orca_shipment_charged_fee_guard), so a replayed confirmation keeps the first fee.
+        // Without a reported fee, or for legacy tariff snapshots, the frozen quote is billed.
+        const quotedFeeVnd = lease.snapshot.sellerFeeVnd;
+        // An already confirmed row has posted its billable event; never re-price it on replay.
+        const reportedFeeVnd =
+          row.bookingState !== 'CONFIRMED' &&
+          lease.snapshot.version === 2 &&
           chargedFeeVnd !== undefined &&
-          /^(0|[1-9]\d{0,17})$/.test(chargedFeeVnd)
-            ? {
-                kind: 'BOOKING_FEE',
-                chargedFeeVnd,
-                frozenFeeVnd: amount,
-                source: 'CARRIER_CREATE_OR_LOOKUP',
-              }
+          /^[1-9]\d{0,17}$/.test(chargedFeeVnd)
+            ? chargedFeeVnd
             : null;
+        const recordedFeeVnd = row.carrierChargedFeeVnd?.toFixed(0) ?? null;
+        const billedFeeVnd = recordedFeeVnd ?? reportedFeeVnd ?? quotedFeeVnd;
+        const bookingFee = reportedFeeVnd
+          ? {
+              kind: 'BOOKING_FEE',
+              chargedFeeVnd: reportedFeeVnd,
+              quotedFeeVnd,
+              billedFeeVnd,
+              source: 'CARRIER_CREATE_OR_LOOKUP',
+            }
+          : null;
         await tx.shipment.update({
           where: { id: row.id },
           data: {
@@ -1082,6 +1092,9 @@ export class DispatchRepository {
             trackingNumber,
             status: 'LABEL_CREATED',
             failureCode: null,
+            ...(recordedFeeVnd === null && reportedFeeVnd !== null
+              ? { carrierChargedFeeVnd: reportedFeeVnd }
+              : {}),
           },
         });
         if (!job.returnOrderId)
@@ -1129,8 +1142,8 @@ export class DispatchRepository {
             freightTariffVersionId: lease.snapshot.freightTariffId,
             quantity: '1',
             unit: 'PARCEL',
-            unitPriceVnd: amount,
-            amountVnd: amount,
+            unitPriceVnd: billedFeeVnd,
+            amountVnd: billedFeeVnd,
             calculationSnapshot: row.ratingSnapshot ?? {},
           },
           skipDuplicates: true,

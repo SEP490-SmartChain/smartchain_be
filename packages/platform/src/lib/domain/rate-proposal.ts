@@ -158,22 +158,14 @@ export function planEtaHandling(
   const names = missing.join(', ');
   const hasEta = withEta.size > 0;
   const limit = objective === 'CHEAPEST' ? maxDeliveryDays : null;
-  if (limit !== null && !hasEta) return { kind: 'REJECT' };
+  if (!hasEta && (limit !== null || objective !== 'CHEAPEST'))
+    return { kind: 'REJECT' };
 
   const notes: string[] = [];
   if (!hasEta) {
-    if (objective === 'BALANCED')
-      notes.push(
-        'Không hãng nào trả thời gian giao dự kiến, nên mục tiêu cân bằng chỉ xét chi phí.',
-      );
-    else if (objective === 'FASTEST')
-      notes.push(
-        'Không hãng nào trả thời gian giao dự kiến nên không có tuyến nào xếp hạng được.',
-      );
-    else
-      notes.push(
-        'Không hãng nào trả thời gian giao dự kiến nên đề xuất chỉ so sánh theo giá.',
-      );
+    notes.push(
+      'Không hãng nào trả thời gian giao dự kiến nên đề xuất chỉ so sánh theo giá.',
+    );
   } else if (missing.length) {
     if (limit !== null)
       notes.push(
@@ -191,7 +183,7 @@ export function planEtaHandling(
   return {
     kind: 'RUN',
     applyMaxDeliveryDays: limit !== null,
-    costOnly: objective === 'BALANCED' && !hasEta,
+    costOnly: false,
     notes,
   };
 }

@@ -165,6 +165,19 @@ const input = {
 };
 const command = { expectedVersion: 1, reason: 'Synthetic agreed terms' };
 describe('CustomContractService negotiated Enterprise boundaries', () => {
+  it('defaults a new custom contract to the published CARRIER_API reference', async () => {
+    const f = fixture();
+    const { freightTariffVersionId: _id, ...withoutTariff } = input;
+
+    await f.service.create(actor('ORCA_ADMIN'), tenantId, withoutTariff);
+
+    expect(f.tx.sellerFreightTariffVersion.findFirst).toHaveBeenCalledWith({
+      where: { code: 'CARRIER_API', status: 'PUBLISHED' },
+    });
+    expect(f.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ freightTariffVersionId: userId }),
+    });
+  });
   it.each(['BASIC', 'STANDARD'])(
     'rejects a %s version for a new custom contract',
     async (code) => {

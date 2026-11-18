@@ -1,5 +1,5 @@
 import { PrismaService } from '@orca/db';
-import type { Shipment } from '@prisma/client';
+import { Prisma, type Shipment } from '@prisma/client';
 
 import {
   DispatchRepository,
@@ -11,7 +11,10 @@ import type { DispatchSnapshot } from '../domain/dispatch-snapshot';
 const tenantId = '10127000-0000-4000-8000-000000000001';
 const packageId = '10127000-0000-4000-8000-000000000002';
 const job: DispatchJobData = { tenantId, packageId };
-function fixture(rejectPosting = false) {
+function fixture(
+  rejectPosting = false,
+  shipmentRow: Readonly<Record<string, unknown>> = {},
+) {
   const calls: string[] = [];
   const tx = {
     $queryRaw: jest.fn(async (parts: TemplateStringsArray) => {
@@ -37,6 +40,7 @@ function fixture(rejectPosting = false) {
         fulfillmentOrderId: packageId,
         trackingNumber: null,
         ratingSnapshot: {},
+        ...shipmentRow,
       })),
       update: jest.fn(async () => {
         calls.push('confirm-booking');
@@ -100,16 +104,36 @@ describe('DispatchRepository freight ledger coupling', () => {
     );
   });
 
-  it('bills the frozen API quote and keeps a different carrier booking fee only as attempt evidence', async () => {
-    const f = fixture();
-    f.lease = {
-      ...f.lease,
-      snapshot: { ...f.lease.snapshot, version: 2 } as DispatchSnapshot,
+  function apiPriced(lease: DispatchLease): DispatchLease {
+    return {
+      ...lease,
+      snapshot: { ...lease.snapshot, version: 2 } as DispatchSnapshot,
     };
+  }
+  function billed(f: ReturnType<typeof fixture>, amountVnd: string) {
+    expect(f.tx.billableEvent.createMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          amountVnd,
+          unitPriceVnd: amountVnd,
+          calculationSnapshot: {},
+        }),
+      }),
+    );
+  }
 
-    await f.repository.confirm(job, f.lease, 'QA-TRACKING', undefined, '41000');
+  it('bills the carrier booking fee and records it once when an API-priced waybill reports one', async () => {
+    const f = fixture();
 
-    // Frozen dispatch evidence is immutable in the database, so only booking state changes.
+    await f.repository.confirm(
+      job,
+      apiPriced(f.lease),
+      'QA-TRACKING',
+      undefined,
+      '41000',
+    );
+
+    // The prebooking quote stays frozen; only the write-once charged fee is added.
     expect(f.tx.shipment.update).toHaveBeenCalledWith({
       where: { id: packageId },
       data: {
@@ -117,17 +141,10 @@ describe('DispatchRepository freight ledger coupling', () => {
         trackingNumber: 'QA-TRACKING',
         status: 'LABEL_CREATED',
         failureCode: null,
+        carrierChargedFeeVnd: '41000',
       },
     });
-    expect(f.tx.billableEvent.createMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          amountVnd: '35000',
-          unitPriceVnd: '35000',
-          calculationSnapshot: {},
-        }),
-      }),
-    );
+    billed(f, '41000');
     expect(f.tx.dispatchAttempt.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -135,13 +152,89 @@ describe('DispatchRepository freight ledger coupling', () => {
             bookingFee: {
               kind: 'BOOKING_FEE',
               chargedFeeVnd: '41000',
-              frozenFeeVnd: '35000',
+              quotedFeeVnd: '35000',
+              billedFeeVnd: '41000',
               source: 'CARRIER_CREATE_OR_LOOKUP',
             },
           }),
         }),
       }),
     );
+  });
+
+  it('bills the frozen quote when the carrier reports no usable booking fee', async () => {
+    for (const fee of [undefined, '0', 'abc']) {
+      const f = fixture();
+
+      await f.repository.confirm(
+        job,
+        apiPriced(f.lease),
+        'QA-TRACKING',
+        undefined,
+        fee,
+      );
+
+      expect(f.tx.shipment.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.not.objectContaining({
+            carrierChargedFeeVnd: expect.anything(),
+          }),
+        }),
+      );
+      billed(f, '35000');
+    }
+  });
+
+  it('keeps the frozen tariff price for a legacy tariff snapshot even if the carrier reports a fee', async () => {
+    const f = fixture();
+
+    await f.repository.confirm(job, f.lease, 'QA-TRACKING', undefined, '41000');
+
+    billed(f, '35000');
+    expect(f.tx.shipment.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.not.objectContaining({
+          carrierChargedFeeVnd: expect.anything(),
+        }),
+      }),
+    );
+  });
+
+  it('never re-prices a replayed confirmation: the first recorded carrier fee stays billed', async () => {
+    const f = fixture(false, {
+      carrierChargedFeeVnd: new Prisma.Decimal('41000'),
+    });
+
+    await f.repository.confirm(
+      job,
+      apiPriced(f.lease),
+      'QA-TRACKING',
+      undefined,
+      '52000',
+    );
+
+    billed(f, '41000');
+    expect(f.tx.shipment.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.not.objectContaining({
+          carrierChargedFeeVnd: expect.anything(),
+        }),
+      }),
+    );
+  });
+
+  it('does not re-price a row that is already confirmed', async () => {
+    const f = fixture(false, { bookingState: 'CONFIRMED' });
+
+    await f.repository.confirm(
+      job,
+      apiPriced(f.lease),
+      'QA-TRACKING',
+      undefined,
+      '41000',
+    );
+
+    billed(f, '35000');
   });
 
   it('propagates a failed posting so the caller cannot commit a partial confirmation', async () => {

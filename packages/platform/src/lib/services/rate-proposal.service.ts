@@ -8,14 +8,13 @@ import {
   RateChangeAlertStatus,
 } from '@prisma/client';
 import { PrismaService, type OrcaPlatformRlsContext } from '@orca/db';
-import { ApplicationError, PurchaseCostPort } from '@orca/shared';
+import { ApplicationError } from '@orca/shared';
 
 import {
   optimizeRateScenarios,
   type ProposedCarrierRule,
 } from '../domain/rate-optimizer';
 import { buildQuoteRows } from '../domain/rate-quote-view';
-import { suggestPurchaseBands } from '../domain/purchase-card-suggestion';
 import {
   buildOptimizationScenarios,
   deterministicRuleId,
@@ -68,10 +67,7 @@ function proposalServiceIds(value: Prisma.JsonValue | null): string[] {
 
 @Injectable()
 export class RateProposalService {
-  constructor(
-    private readonly db: PrismaService,
-    private readonly purchaseCost: PurchaseCostPort,
-  ) {}
+  constructor(private readonly db: PrismaService) {}
 
   alerts(context: OrcaPlatformRlsContext, limit = 50) {
     return this.db.withOrcaContext(
@@ -249,6 +245,7 @@ export class RateProposalService {
             serviceId: true,
             quotedPriceVnd: true,
             deliveryDays: true,
+            feeBreakdown: true,
             isDeliverable: true,
           },
         });
@@ -261,6 +258,13 @@ export class RateProposalService {
             scenarioId: row.scenarioId,
             serviceId: row.serviceId,
             priceVnd: price(row.quotedPriceVnd),
+            expectedDeliveryAt:
+              row.feeBreakdown &&
+              typeof row.feeBreakdown === 'object' &&
+              !Array.isArray(row.feeBreakdown) &&
+              typeof row.feeBreakdown['expectedDeliveryAt'] === 'string'
+                ? row.feeBreakdown['expectedDeliveryAt']
+                : null,
             deliveryDays:
               row.deliveryDays === null ? null : Number(row.deliveryDays),
             deliverable: row.isDeliverable,
@@ -299,12 +303,6 @@ export class RateProposalService {
             parent: { select: { name: true } },
           },
         });
-        const cardPrice = await this.cardPriceByScenario(
-          tx,
-          context,
-          scenarios,
-          wards,
-        );
         const provinceNameByWard = new Map(
           wards.flatMap((row) =>
             row.parent ? [[row.code, row.parent.name] as const] : [],
@@ -373,8 +371,6 @@ export class RateProposalService {
           rows: buildQuoteRows(
             latest.map((row) => ({
               ...row,
-              cardPriceVnd:
-                cardPrice.get(`${row.scenarioId}|${row.serviceId}`) ?? null,
               zone: zoneFor(row.scenarioId, row.serviceId),
             })),
             previous,
@@ -382,172 +378,6 @@ export class RateProposalService {
             provinceNameByWard,
           ),
           generatedAt: new Date().toISOString(),
-        };
-      },
-    );
-  }
-
-  /**
-   * Purchase card bands for one service and zone, built from the newest API prices the carrier
-   * returned for ORCA's account on sample routes of that zone. Only a suggestion: the caller saves
-   * it as a draft card that an admin reviews and publishes.
-   */
-  purchaseCardSuggestion(
-    context: OrcaPlatformRlsContext,
-    serviceId: string,
-    zone: string,
-  ) {
-    return this.db.withOrcaContext(
-      { ...context, action: 'carrier_purchase.read' },
-      async (tx) => {
-        const job = await tx.rateCollectionJob.findFirst({
-          where: {
-            source: RateCollectionSource.SANDBOX_API,
-            carrierAccountId: { not: null },
-            status: {
-              in: [
-                RateCollectionStatus.SUCCEEDED,
-                RateCollectionStatus.PARTIAL,
-              ],
-            },
-            quoteObservations: {
-              some: { serviceId, quotedPriceVnd: { not: null } },
-            },
-          },
-          orderBy: { startedAt: 'desc' },
-          select: { id: true, startedAt: true, isSample: true },
-        });
-        if (!job)
-          throw failure(
-            'NOT_FOUND',
-            'NO_API_QUOTES',
-            'Hãng chưa trả giá API cho dịch vụ này. Hãy cập nhật giá từ hãng trước.',
-          );
-        const observations = await tx.rateQuoteObservation.findMany({
-          where: {
-            collectionJobId: job.id,
-            serviceId,
-            errorCode: null,
-            isDeliverable: true,
-            quotedPriceVnd: { not: null },
-          },
-          take: MAX_OBSERVATIONS,
-          select: { scenarioId: true, quotedPriceVnd: true },
-        });
-        const scenarios = await tx.rateCollectionScenario.findMany({
-          where: {
-            id: { in: [...new Set(observations.map((row) => row.scenarioId))] },
-            // Rules and the comparison work per province; commune (xã) samples price a surcharge.
-            receiverArea: 'WARD',
-          },
-          select: {
-            id: true,
-            originWarehouseId: true,
-            destinationDivisionCode: true,
-            weightG: true,
-            isCod: true,
-            receiverArea: true,
-          },
-        });
-        const wards = await tx.adminDivision.findMany({
-          where: {
-            code: {
-              in: [
-                ...new Set(scenarios.map((row) => row.destinationDivisionCode)),
-              ],
-            },
-          },
-          select: { code: true, parentCode: true },
-        });
-        await PrismaService.applyOrcaContext(tx, {
-          ...context,
-          action: 'carrier.read',
-        });
-        const service = await tx.carrierService.findFirst({
-          where: { id: serviceId, deletedAt: null },
-          select: { carrierId: true },
-        });
-        if (!service)
-          throw failure('NOT_FOUND', 'SERVICE_NOT_FOUND', 'Unknown service.');
-        const zones = await tx.carrierZone.findMany({
-          where: { carrierId: service.carrierId, zone },
-          select: { fromProvince: true, toProvince: true },
-          take: 10_000,
-        });
-        await PrismaService.applyOrcaContext(tx, {
-          ...context,
-          action: 'warehouse.read',
-        });
-        const warehouses = await tx.warehouse.findMany({
-          where: {
-            id: {
-              in: [
-                ...new Set(
-                  scenarios.flatMap((row) =>
-                    row.originWarehouseId ? [row.originWarehouseId] : [],
-                  ),
-                ),
-              ],
-            },
-          },
-          select: { id: true, provinceCode: true },
-        });
-        await PrismaService.applyOrcaContext(tx, {
-          ...context,
-          action: 'carrier_purchase.read',
-        });
-        const lanes = new Set(
-          zones.map((row) => `${row.fromProvince}|${row.toProvince}`),
-        );
-        const originProvince = new Map(
-          warehouses.map((row) => [row.id, row.provinceCode]),
-        );
-        const destinationProvince = new Map(
-          wards.map((row) => [row.code, row.parentCode]),
-        );
-        // Communes (xã) carry a carrier surcharge; the zone card prices urban wards.
-        const inZone = scenarios.filter(
-          (row) =>
-            row.receiverArea === 'WARD' &&
-            lanes.has(
-              `${row.originWarehouseId ? originProvince.get(row.originWarehouseId) : ''}|${destinationProvince.get(row.destinationDivisionCode)}`,
-            ),
-        );
-        // COD quotes may include the collection fee; use them only when no plain quote exists.
-        const plain = inZone.filter((row) => !row.isCod);
-        const used = new Map(
-          (plain.length ? plain : inZone).map((row) => [row.id, row]),
-        );
-        const points = observations.flatMap((row) => {
-          const scenario = used.get(row.scenarioId);
-          return scenario && row.quotedPriceVnd !== null
-            ? [
-                {
-                  weightG: scenario.weightG,
-                  priceVnd: Number(row.quotedPriceVnd),
-                },
-              ]
-            : [];
-        });
-        const bands = suggestPurchaseBands(points);
-        if (!bands.length)
-          throw failure(
-            'NOT_FOUND',
-            'NO_API_QUOTES_FOR_ZONE',
-            'Chưa có giá API của hãng cho tuyến mẫu nào thuộc vùng này.',
-          );
-        return {
-          serviceId,
-          zone,
-          bands,
-          routeCount: new Set(
-            [...used.values()].map(
-              (row) =>
-                `${row.originWarehouseId}|${destinationProvince.get(row.destinationDivisionCode)}`,
-            ),
-          ).size,
-          observedAt: job.startedAt.toISOString(),
-          isSample: job.isSample,
         };
       },
     );
@@ -716,23 +546,15 @@ export class RateProposalService {
       throw failure(
         'VALIDATION',
         'ETA_UNAVAILABLE',
-        'No carrier returned an estimated delivery time, so a day limit cannot be applied.',
+        'No carrier returned an estimated delivery time for the selected objective or day limit.',
       );
     const notes = [
       'Chi phí lấy từ giá API hãng trả cho tài khoản ORCA (giá ORCA thực trả).',
       ...eta.notes,
     ];
-    if (pricing.servicesFromCard.length)
-      notes.push(
-        `${pricing.servicesFromCard.join(', ')} không có giá API nên dùng bảng cước giá mua đang hiệu lực.`,
-      );
-    if (pricing.servicesWithZoneEta.length)
-      notes.push(
-        `${pricing.servicesWithZoneEta.join(', ')} không trả thời gian giao từ API nên dùng thời gian giao cấu hình theo vùng.`,
-      );
     if (pricing.servicesWithoutPrice.length)
       notes.push(
-        `${pricing.servicesWithoutPrice.join(', ')} không có giá API và chưa có bảng cước giá mua cho một số tuyến nên không được xét ở các tuyến đó.`,
+        `${pricing.servicesWithoutPrice.join(', ')} không có giá API hợp lệ cho một số tuyến nên không được xét ở các tuyến đó.`,
       );
     const weights = eta.costOnly
       ? { cost: 1, time: 0, capacity: 0 }
@@ -795,7 +617,6 @@ export class RateProposalService {
               })),
               openAlertIds: input.openAlertIds,
               priceSource: 'CARRIER_API',
-              purchaseCards: pricing.cardsUsed.map((card) => ({ ...card })),
               weights: weights ?? null,
             },
             proposedRules: rules as unknown as Prisma.InputJsonValue,
@@ -963,10 +784,6 @@ export class RateProposalService {
         }),
     );
     if (!current) return [];
-    const objectives =
-      current.objective === 'FASTEST'
-        ? (['FASTEST'] as const)
-        : (['CHEAPEST', 'BALANCED'] as const);
     const rows = await this.db.withOrcaContext(
       { ...context, action: 'carrier_purchase.read' },
       (tx) =>
@@ -974,7 +791,7 @@ export class RateProposalService {
           where: {
             status: RateProposalStatus.APPROVED,
             id: { not: exceptId },
-            objective: { in: [...objectives] },
+            objective: current.objective,
           },
           select: { publishedRuleIds: true },
           take: MAX_LIST,
@@ -988,7 +805,11 @@ export class RateProposalService {
   }
 
   /** Rule definitions ready for `RulesService.create`, with IDs that are stable across retries. */
-  ruleDefinitions(proposalId: string, rules: readonly ProposedCarrierRule[]) {
+  ruleDefinitions(
+    proposalId: string,
+    rules: readonly ProposedCarrierRule[],
+    objective: RateProposalObjective,
+  ) {
     return rules.map((rule, index) => {
       const {
         scenarioIds: _scenarioIds,
@@ -1000,7 +821,28 @@ export class RateProposalService {
       const hash = createHash('sha256')
         .update(`${proposalId}|${index}`)
         .digest('hex');
-      return { operationKey: deterministicRuleId(hash), definition };
+      const tier =
+        objective === 'FASTEST'
+          ? 'EXPRESS'
+          : objective === 'BALANCED'
+            ? 'BALANCED'
+            : 'ECONOMY';
+      // Pending proposals created before BALANCED became independent still carry ECONOMY.
+      const scopeTier = (
+        condition: ProposedCarrierRule['condition'],
+      ): ProposedCarrierRule['condition'] =>
+        condition.kind === 'ALL'
+          ? { ...condition, conditions: condition.conditions.map(scopeTier) }
+          : condition.field === 'deliveryTier'
+            ? { ...condition, value: tier }
+            : condition;
+      return {
+        operationKey: deterministicRuleId(hash),
+        definition: {
+          ...definition,
+          condition: scopeTier(definition.condition),
+        },
+      };
     });
   }
   /**
@@ -1065,61 +907,7 @@ export class RateProposalService {
     };
   }
 
-  /** Purchase card price per scenario and service, keyed `scenarioId|serviceId`. */
-  private async cardPriceByScenario(
-    tx: Prisma.TransactionClient,
-    context: OrcaPlatformRlsContext,
-    scenarios: Parameters<RateProposalService['priceSampleRoutes']>[2],
-    wards: Parameters<RateProposalService['priceSampleRoutes']>[4],
-  ): Promise<Map<string, number>> {
-    const { pricing } = await this.priceSampleRoutes(
-      tx,
-      context,
-      scenarios,
-      [],
-      wards,
-    );
-    const province = new Map(
-      wards.flatMap((row) =>
-        row.parentCode ? [[row.code, row.parentCode] as const] : [],
-      ),
-    );
-    const routeKey = (row: {
-      originWarehouseId: string | null;
-      destinationDivisionCode: string;
-      weightG: number;
-      isCod: boolean;
-    }) =>
-      [
-        row.originWarehouseId,
-        province.get(row.destinationDivisionCode),
-        row.weightG,
-        row.isCod,
-      ].join('|');
-    const priceByRoute = new Map(
-      pricing.rows.flatMap((row) =>
-        row.priceVnd === null
-          ? []
-          : [[`${routeKey(row)}|${row.serviceId}`, row.priceVnd] as const],
-      ),
-    );
-    const result = new Map<string, number>();
-    for (const scenario of scenarios)
-      for (const [key, value] of priceByRoute)
-        if (key.startsWith(`${routeKey(scenario)}|`))
-          result.set(
-            `${scenario.id}|${key.slice(routeKey(scenario).length + 1)}`,
-            value,
-          );
-    return result;
-  }
-
-  /**
-   * Prices sample routes from the carrier API quotes, falling back to the effective purchase cards
-   * for services without an API price, inside the caller's
-   * read transaction. Services, zones and warehouses are carrier/warehouse resources, so RLS is
-   * switched per read and restored to carrier_purchase.read before returning.
-   */
+  /** Prices proposals only from observed API quotes; missing prices and ETA stay unavailable. */
   private async priceSampleRoutes(
     tx: Prisma.TransactionClient,
     context: OrcaPlatformRlsContext,
@@ -1142,18 +930,6 @@ export class RateProposalService {
     pricing: RoutePricingResult;
     services: { id: string; name: string }[];
   }> {
-    const now = new Date();
-    const cards = await tx.carrierRateCard.findMany({
-      where: {
-        tenantId: null,
-        status: 'PUBLISHED',
-        deletedAt: null,
-        effectiveAt: { lte: now },
-        OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }],
-      },
-      orderBy: { minWeightG: 'asc' },
-      take: 5000,
-    });
     await PrismaService.applyOrcaContext(tx, {
       ...context,
       action: 'carrier.read',
@@ -1168,20 +944,9 @@ export class RateProposalService {
         id: true,
         name: true,
         carrierId: true,
-        carrier: { select: { monthlyPurchaseVolumeCount: true } },
       },
       orderBy: { id: 'asc' },
       take: 500,
-    });
-    const zones = await tx.carrierZone.findMany({
-      select: {
-        carrierId: true,
-        fromProvince: true,
-        toProvince: true,
-        zone: true,
-        etaDays: true,
-      },
-      take: 10_000,
     });
     await PrismaService.applyOrcaContext(tx, {
       ...context,
@@ -1223,23 +988,6 @@ export class RateProposalService {
         id: row.id,
         name: row.name,
         carrierId: row.carrierId,
-        monthlyPurchaseVolumeCount: row.carrier.monthlyPurchaseVolumeCount,
-      })),
-      zones,
-      cards: cards.map((row) => ({
-        groupId: row.groupId,
-        version: row.version,
-        serviceId: row.serviceId,
-        zone: row.zone,
-        volumeTierMin: row.volumeTierMin,
-        volumeTierMax: row.volumeTierMax,
-        policy: row.roundingPolicy,
-        minWeightG: row.minWeightG,
-        maxWeightG: row.maxWeightG,
-        includedWeightG: row.baseWeightG,
-        stepWeightG: row.stepWeightG,
-        basePriceVnd: row.basePrice.toFixed(0),
-        stepPriceVnd: row.stepPrice.toFixed(0),
       })),
       warehouseProvince: new Map(
         warehouses.flatMap((row) =>
@@ -1251,7 +999,6 @@ export class RateProposalService {
           row.parentCode ? [[row.code, row.parentCode] as const] : [],
         ),
       ),
-      priceAt: (card, weightG) => this.purchaseCost.priceAt(card, weightG),
     });
     return {
       pricing,

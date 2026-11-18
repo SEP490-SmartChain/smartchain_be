@@ -1,8 +1,5 @@
 /** UC-77/98 projections accept synthetic inputs only; they have no persistence authority. */
-export type SimulationStrategy =
-  | 'NEAREST_WAREHOUSE'
-  | 'EXPIRY_FIRST'
-  | 'TOTAL_COST';
+export type SimulationStrategy = 'NEAREST_WAREHOUSE' | 'EXPIRY_FIRST';
 export interface AllocationSimulationProjection {
   readonly basis: 'SIMULATED_INPUT';
   readonly strategy: SimulationStrategy;

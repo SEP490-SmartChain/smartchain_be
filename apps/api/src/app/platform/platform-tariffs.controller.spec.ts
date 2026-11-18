@@ -6,8 +6,7 @@ import { Test } from '@nestjs/testing';
 
 import { RatingCatalogueService } from '@orca/catalog';
 import { AuthGuard, IamService, type AuthPrincipal } from '@orca/iam';
-import { RateProposalService } from '@orca/platform';
-import { RatingService, TariffRepository } from '@orca/rating';
+import { TariffRepository } from '@orca/rating';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
@@ -32,49 +31,17 @@ describe('Platform tariff HTTP contract', () => {
   const tariffs = {
     listPurchase: jest.fn(),
     listSeller: jest.fn(),
-    writePurchase: jest.fn(),
-    writeSeller: jest.fn(),
-    publishPurchase: jest.fn(),
-    publishSeller: jest.fn(),
     close: jest.fn(),
     read: jest.fn(),
   };
-  const rating = { preview: jest.fn() };
   const catalogue = { services: jest.fn(), zoneCodes: jest.fn() };
-  const proposals = { purchaseCardSuggestion: jest.fn() };
-  const policy = {
-    version: 1,
-    divisor: 5000,
-    roundingGram: 500,
-    returnFeeVnd: '10000',
-    declaredValuePpm: 0,
-  };
-  const input = {
-    carrierId: randomUUID(),
-    serviceId: randomUUID(),
-    zone: 'Z1',
-    effectiveFrom: '2026-10-12T00:00:00.000Z',
-    effectiveTo: null,
-    policy,
-    bands: [
-      {
-        minWeightG: 0,
-        maxWeightG: null,
-        includedWeightG: 1000,
-        stepWeightG: 500,
-        basePriceVnd: '19000',
-        stepPriceVnd: '5000',
-      },
-    ],
-  };
+  const carrierId = randomUUID();
   beforeAll(async () => {
     const module = await Test.createTestingModule({
       controllers: [PlatformTariffsController],
       providers: [
         { provide: TariffRepository, useValue: tariffs },
-        { provide: RatingService, useValue: rating },
         { provide: RatingCatalogueService, useValue: catalogue },
-        { provide: RateProposalService, useValue: proposals },
         { provide: IamService, useValue: iam },
         { provide: APP_GUARD, useClass: AuthGuard },
         { provide: APP_FILTER, useClass: HttpExceptionFilter },
@@ -120,28 +87,28 @@ describe('Platform tariff HTTP contract', () => {
       actorScope: role.startsWith('SELLER') ? 'TENANT' : 'PLATFORM',
       tenantId: randomUUID(),
     });
-    expect((await request('purchase', input)).status).toBe(403);
-    expect(tariffs.writePurchase).not.toHaveBeenCalled();
+    expect((await request('purchase')).status).toBe(403);
+    expect(tariffs.listPurchase).not.toHaveBeenCalled();
   });
-  it('suggests purchase card bands from API prices for a valid service and zone', async () => {
-    const serviceId = randomUUID();
-    proposals.purchaseCardSuggestion.mockResolvedValue({ bands: [] });
-    const response = await request(
-      `purchase/api-suggestion?serviceId=${serviceId}&zone=NOI_TINH`,
-    );
-    expect(response.status).toBe(200);
-    expect(proposals.purchaseCardSuggestion).toHaveBeenCalledWith(
-      expect.objectContaining({ action: 'carrier_purchase.read' }),
-      serviceId,
-      'NOI_TINH',
-    );
-  });
-  it('rejects a purchase card suggestion with an invalid zone', async () => {
-    const response = await request(
-      `purchase/api-suggestion?serviceId=${randomUUID()}&zone=bad zone`,
-    );
-    expect(response.status).toBe(400);
-    expect(proposals.purchaseCardSuggestion).not.toHaveBeenCalled();
+  it.each([
+    ['purchase', {}],
+    ['sell', {}],
+    [`purchase/${randomUUID()}/publish`, { expectedVersion: 1 }],
+    [`sell/${randomUUID()}/publish`, { expectedVersion: 1 }],
+    ['preview', {}],
+  ])(
+    'returns 404 for the retired manual tariff route POST %s',
+    async (path, body) => {
+      expect((await request(path, body)).status).toBe(404);
+      expect(tariffs.close).not.toHaveBeenCalled();
+    },
+  );
+  it('rejects the retired API purchase card suggestion without running it', async () => {
+    // The path now falls through to the generic read route, where the non-UUID id is refused.
+    expect(
+      (await request(`purchase/api-suggestion?serviceId=${randomUUID()}`))
+        .status,
+    ).toBe(400);
   });
   it('permits Accountant tariff reads with the standard pagination envelope', async () => {
     iam.authenticate.mockResolvedValue({
@@ -175,7 +142,7 @@ describe('Platform tariff HTTP contract', () => {
     async (role) => {
       iam.authenticate.mockResolvedValue({ ...actor, roles: [role] });
       catalogue.zoneCodes.mockResolvedValue(['INTRA_PROVINCE']);
-      const response = await request(`carriers/${input.carrierId}/zone-codes`);
+      const response = await request(`carriers/${carrierId}/zone-codes`);
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({ data: ['INTRA_PROVINCE'] });
       expect(catalogue.zoneCodes).toHaveBeenCalledWith(
@@ -183,9 +150,8 @@ describe('Platform tariff HTTP contract', () => {
           action: 'carrier.read',
           actorScope: 'PLATFORM',
         }),
-        input.carrierId,
+        carrierId,
       );
-      expect(tariffs.writePurchase).not.toHaveBeenCalled();
     },
   );
   it.each([
@@ -196,65 +162,13 @@ describe('Platform tariff HTTP contract', () => {
     'OPS_DISPATCHER',
   ])('denies tariff zone metadata to %s', async (role) => {
     iam.authenticate.mockResolvedValue({ ...actor, roles: [role] });
-    expect(
-      (await request(`carriers/${input.carrierId}/zone-codes`)).status,
-    ).toBe(403);
+    expect((await request(`carriers/${carrierId}/zone-codes`)).status).toBe(
+      403,
+    );
     expect(catalogue.zoneCodes).not.toHaveBeenCalled();
   });
   it('rejects malformed carrier identity before reading zones', async () => {
     expect((await request('carriers/invalid/zone-codes')).status).toBe(400);
     expect(catalogue.zoneCodes).not.toHaveBeenCalled();
-  });
-  it('rejects client tenant impersonation and invalid nested policy before writing', async () => {
-    expect(
-      (await request('purchase', { ...input, tenantId: randomUUID() })).status,
-    ).toBe(400);
-    expect(
-      (
-        await request('purchase', {
-          ...input,
-          policy: { ...policy, divisor: 0 },
-        })
-      ).status,
-    ).toBe(400);
-    expect(tariffs.writePurchase).not.toHaveBeenCalled();
-  });
-  it('uses server-owned context and never posts charges in preview', async () => {
-    rating.preview.mockResolvedValue({
-      version: 1,
-      preview: true,
-      complete: false,
-      parcels: [],
-      sellerTotalVnd: null,
-    });
-    const response = await request('preview', {
-      sellerTariffId: randomUUID(),
-      parcels: [
-        {
-          packageId: randomUUID(),
-          warehouseId: randomUUID(),
-          destinationProvince: '79',
-          weightGram: 1000,
-          lengthCm: '10',
-          widthCm: '10',
-          heightCm: '10',
-        },
-      ],
-    });
-    expect(response.status).toBe(200);
-    expect(rating.preview.mock.calls[0]?.[0]).toMatchObject({
-      platformUserId: actor.userId,
-      actorScope: 'PLATFORM',
-    });
-    expect(tariffs.writePurchase).not.toHaveBeenCalled();
-    expect(tariffs.writeSeller).not.toHaveBeenCalled();
-  });
-  it('does not widen warehouse grants for Accountant preview', async () => {
-    iam.authenticate.mockResolvedValue({
-      ...actor,
-      roles: ['ORCA_ACCOUNTANT'],
-    });
-    expect((await request('preview', {})).status).toBe(403);
-    expect(rating.preview).not.toHaveBeenCalled();
   });
 });

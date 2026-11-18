@@ -7,11 +7,7 @@ import {
   AllocationStockReader,
   PickShortageInventoryService,
 } from '@orca/inventory';
-import {
-  AllocationCostPort,
-  AllocationPolicyPort,
-  ApplicationError,
-} from '@orca/shared';
+import { AllocationPolicyPort, ApplicationError } from '@orca/shared';
 import { newPickEvidence } from '../domain/pick-evidence';
 import { AllocationService } from './allocation.service';
 import { PickingService } from './picking.service';
@@ -138,6 +134,9 @@ function fixture() {
       update: jest.fn(),
     },
     pickConfirmation: { create: jest.fn().mockResolvedValue({ id: 'proof' }) },
+    inventoryStock: {
+      groupBy: jest.fn().mockResolvedValue([{ lotId: 'lot' }]),
+    },
   };
   const raw = jest.fn().mockResolvedValue([
     {
@@ -242,7 +241,6 @@ function fixture() {
     inventory as unknown as InventoryFacade,
     stock as unknown as AllocationStockReader,
     policy as AllocationPolicyPort,
-    costs as AllocationCostPort,
     config,
   );
   const requests = new PickWaveRequestService(
@@ -327,7 +325,7 @@ describe('allocation use-case branching and recovery', () => {
     });
     expect(f.stock.readCostInputs).not.toHaveBeenCalled();
   });
-  it('rescues the expiring DN lot and records the 13000 extra freight and 90000 saved goods', async () => {
+  it('uses the nearest stocked warehouse for legacy TOTAL_COST without estimating freight', async () => {
     const f = fixture();
     f.order.findFirst.mockResolvedValue({
       ...f.orderData,
@@ -382,21 +380,18 @@ describe('allocation use-case branching and recovery', () => {
     await f.allocation.allocate(tenantId, 'order');
 
     expect(f.fulfillmentOrder.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ warehouseId: 'DN' }),
+      data: expect.objectContaining({ warehouseId }),
     });
     expect(f.dispatchDecision.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         snapshot: expect.objectContaining({
-          costSearch: expect.objectContaining({
-            extraShippingFeeVnd: '13000',
-            savedGoodsValueVnd: '90000',
-          }),
+          version: 1,
         }),
       }),
     });
   });
 
-  it('requires manual review when expiring stock has no declared cost basis', async () => {
+  it('allocates expiring stock without requiring a declared cost basis', async () => {
     const f = fixture();
     f.policy.evaluate.mockResolvedValue({ strategy: 'TOTAL_COST' });
     f.stock.readCostInputs.mockResolvedValue([
@@ -415,14 +410,9 @@ describe('allocation use-case branching and recovery', () => {
 
     await f.allocation.allocate(tenantId, 'order');
 
-    expect(f.inventory.reserveFefo).not.toHaveBeenCalled();
-    expect(f.order.update).toHaveBeenCalledWith({
-      where: { id: 'order' },
-      data: expect.objectContaining({
-        status: 'MANUAL_REVIEW',
-        holdReason: 'ALLOCATION_COST_INPUT_REQUIRED',
-      }),
-    });
+    expect(f.inventory.reserveFefo).toHaveBeenCalled();
+    expect(f.stock.readCostInputs).not.toHaveBeenCalled();
+    expect(f.costs.estimate).not.toHaveBeenCalled();
   });
   it.each([
     null,
@@ -562,25 +552,20 @@ describe('allocation use-case branching and recovery', () => {
       await f.allocation.allocate(tenantId, 'order');
       expect(f.dispatchDecision.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
-          decisionReason: strategy,
+          decisionReason:
+            strategy === 'TOTAL_COST' ? 'NEAREST_WAREHOUSE' : strategy,
           ruleVersion: 2,
         }),
       });
     },
   );
-  it('routes missing total-cost prices to review with no stock effects', async () => {
+  it('allocates without a tariff or carrier price before packing', async () => {
     const f = fixture();
     f.policy.evaluate.mockResolvedValue({ strategy: 'TOTAL_COST' });
     f.costs.estimate.mockResolvedValue(null);
     await f.allocation.allocate(tenantId, 'order');
-    expect(f.inventory.reserveFefo).not.toHaveBeenCalled();
-    expect(f.order.update).toHaveBeenCalledWith({
-      where: { id: 'order' },
-      data: expect.objectContaining({
-        status: 'MANUAL_REVIEW',
-        holdReason: 'ALLOCATION_COST_INPUT_REQUIRED',
-      }),
-    });
+    expect(f.inventory.reserveFefo).toHaveBeenCalled();
+    expect(f.costs.estimate).not.toHaveBeenCalled();
   });
   it('rejects malformed province-region configuration before reserving', async () => {
     const f = fixture();
@@ -993,6 +978,78 @@ describe('picking use-case authorization, evidence and idempotency', () => {
     expect(f.pickConfirmation.create).not.toHaveBeenCalled();
     expect(f.inventory.consume).not.toHaveBeenCalled();
   });
+  describe('PickingService.confirm without a lot scan', () => {
+    const noLot = { ...scan, lotScan: undefined };
+
+    it('confirms when the SKU is not expiry-tracked and the bin holds one lot', async () => {
+      const f = fixture();
+
+      await f.picking.confirm('line', noLot, context('inventory.update'));
+
+      expect(f.inventoryStock.groupBy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            productId: 'product',
+            onHandQty: { gt: 0 },
+          }),
+        }),
+      );
+      expect(f.inventory.consume).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects with PICK.LOT_SCAN_REQUIRED when the bin holds several lots', async () => {
+      const f = fixture();
+      f.inventoryStock.groupBy.mockResolvedValue([
+        { lotId: 'lot-1' },
+        { lotId: 'lot-2' },
+      ]);
+
+      await expect(
+        f.picking.confirm('line', noLot, context('inventory.update')),
+      ).rejects.toMatchObject({ code: 'PICK.LOT_SCAN_REQUIRED' });
+      expect(f.inventory.consume).not.toHaveBeenCalled();
+    });
+
+    it('rejects with PICK.LOT_SCAN_REQUIRED for an expiry-tracked SKU without querying stock', async () => {
+      const f = fixture();
+      f.fulfillmentItemLot.findFirst.mockResolvedValue({
+        ...line,
+        orcaProduct: { ...line.orcaProduct, trackExpiry: true },
+      });
+
+      await expect(
+        f.picking.confirm('line', noLot, context('inventory.update')),
+      ).rejects.toMatchObject({ code: 'PICK.LOT_SCAN_REQUIRED' });
+      expect(f.inventoryStock.groupBy).not.toHaveBeenCalled();
+      expect(f.pickConfirmation.create).not.toHaveBeenCalled();
+    });
+  });
+  it.each([1, 0])(
+    'returns whole-parcel status with %i assigned holds left after a scan',
+    async (remaining) => {
+      const f = fixture();
+      f.inventoryReservation.count.mockResolvedValue(remaining);
+
+      const result = await f.picking.confirm(
+        'line',
+        { ...scan, qty: 2 },
+        context('inventory.update'),
+      );
+
+      expect(result).toMatchObject({
+        fulfillmentOrderId: 'parcel',
+        fulfillmentStatus: remaining ? 'PICKING' : 'PICKED',
+        remainingQty: 0,
+      });
+      expect(f.inventoryReservation.count).toHaveBeenCalledWith({
+        where: {
+          tenantId,
+          fulfillmentOrderId: 'parcel',
+          status: 'PICK_ASSIGNED',
+        },
+      });
+    },
+  );
   it('replays an identical committed scan without consuming again', async () => {
     const f = fixture();
     await f.picking.confirm('line', scan, context('inventory.update'));
@@ -1007,6 +1064,8 @@ describe('picking use-case authorization, evidence and idempotency', () => {
       pickedQty: 1,
       remainingQty: 1,
       confirmationId: 'proof',
+      fulfillmentOrderId: 'parcel',
+      fulfillmentStatus: 'PICKED',
     });
     expect(f.inventory.consume).toHaveBeenCalledTimes(1);
   });
@@ -1201,7 +1260,35 @@ describe('picking use-case authorization, evidence and idempotency', () => {
     expect(f.operationalException.update).toHaveBeenCalledWith({
       where: { id: 'short' },
       data: expect.objectContaining({
-        evidenceRefs: expect.objectContaining({ approvedBy: actor }),
+        evidenceRefs: expect.objectContaining({
+          approvedBy: actor,
+          isSelfApproved: false,
+        }),
+      }),
+    });
+  });
+  it('lets one operator approve their own shortage and records the self-approval', async () => {
+    const f = fixture();
+    f.operationalException.findFirst.mockResolvedValue({
+      id: 'short',
+      aggregateId: 'line',
+      evidenceRefs: { observedQty: 0, actorId: actor },
+    });
+
+    await f.picking.replace(
+      'short',
+      { clientScanId: tenantId, reason: 'own shortage, alternate lot' },
+      context('execution.update'),
+    );
+
+    expect(f.operationalException.update).toHaveBeenCalledWith({
+      where: { id: 'short' },
+      data: expect.objectContaining({
+        status: 'RESOLVED',
+        evidenceRefs: expect.objectContaining({
+          approvedBy: actor,
+          isSelfApproved: true,
+        }),
       }),
     });
   });

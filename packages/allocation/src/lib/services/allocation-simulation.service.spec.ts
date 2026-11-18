@@ -229,7 +229,7 @@ describe('AllocationSimulationService.preview', () => {
       ).status,
     ).toBe('BACKORDER');
   });
-  it('selects the cheaper supplied estimate with bounded TOTAL_COST and reports missing cost inputs', () => {
+  it('plans the nearest stocked warehouse without requiring freight estimates', () => {
     const value = scenario({
       warehouses: [
         warehouse(),
@@ -243,23 +243,23 @@ describe('AllocationSimulationService.preview', () => {
         position({ id: 'dn', warehouseId: 'WH-DN', lotId: 'DN' }),
       ],
     });
-    expect(service.preview(value, 'TOTAL_COST')).toMatchObject({
+    expect(service.preview(value, 'NEAREST_WAREHOUSE')).toMatchObject({
       status: 'PLANNED',
-      estimatedTotalVnd: '15000',
+      estimatedTotalVnd: null,
       globalOptimum: false,
-      parcels: [{ warehouseId: 'WH-DN' }],
+      parcels: [{ warehouseId: 'WH-HN' }],
     });
     expect(
       service.preview(
         scenario({
           warehouses: [{ ...warehouse(), estimatedFreightVnd: null }],
         }),
-        'TOTAL_COST',
+        'NEAREST_WAREHOUSE',
       ),
     ).toMatchObject({
-      status: 'MANUAL_REVIEW',
-      reason: 'ALLOCATION_COST_INPUT_REQUIRED',
-      parcels: [],
+      status: 'PLANNED',
+      reason: 'NEAREST_WAREHOUSE',
+      parcels: [{ warehouseId: 'WH-HN' }],
       estimatedTotalVnd: null,
     });
   });

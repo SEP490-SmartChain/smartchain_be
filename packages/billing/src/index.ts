@@ -1,5 +1,6 @@
 export * from './lib/domain/commercial.errors';
 export * from './lib/domain/commercial.rules';
+export * from './lib/domain/freight-pricing';
 export type * from './lib/domain/commercial.types';
 export * from './lib/dto/commercial.dto';
 export { BillingModule } from './lib/billing.module';

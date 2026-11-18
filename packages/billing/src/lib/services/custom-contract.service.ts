@@ -24,6 +24,7 @@ import type {
   CustomInquiryDto,
 } from '../dto/commercial.dto';
 import { contractView } from './seller-contract.service';
+import { freightTariffSelector } from '../domain/freight-pricing';
 
 function admin(actor: AuthPrincipal): void {
   if (actor.actorScope !== 'PLATFORM' || !actor.roles.includes('ORCA_ADMIN'))
@@ -362,7 +363,7 @@ export class CustomContractService {
           where: { id: input.serviceTariffVersionId, status: 'PUBLISHED' },
         });
         const freight = await tx.sellerFreightTariffVersion.findFirst({
-          where: { id: input.freightTariffVersionId, status: 'PUBLISHED' },
+          where: freightTariffSelector(input.freightTariffVersionId),
         });
         if (!plan || !service || !freight)
           throw commercialError(

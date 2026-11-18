@@ -41,6 +41,7 @@ describe('PlanCatalogService', () => {
   let code: string;
   let planAvailable: boolean;
   let findPlanVersions: jest.Mock;
+  let findFreightTariff: jest.Mock;
   let hasActiveAdminEmail: jest.Mock;
   let fields: string[];
   let pages: number;
@@ -84,6 +85,7 @@ describe('PlanCatalogService', () => {
     code = 'BASIC';
     planAvailable = true;
     findPlanVersions = jest.fn();
+    findFreightTariff = jest.fn(async () => ({ id }));
     hasActiveAdminEmail = jest.fn().mockResolvedValue(true);
     fields = [...COMMERCIAL_TEMPLATE_FIELDS];
     pages = 30;
@@ -108,7 +110,7 @@ describe('PlanCatalogService', () => {
         findMany: jest.fn(async () => []),
       },
       sellerFreightTariffVersion: {
-        findFirst: jest.fn(async () => ({ id })),
+        findFirst: findFreightTariff,
         findMany: jest.fn(async () => []),
       },
       commercialAgreement: { create },
@@ -147,6 +149,19 @@ describe('PlanCatalogService', () => {
       {
         hasActiveAdminEmail,
       } as unknown as import('@orca/iam').PlatformStaffService,
+    );
+  });
+  it('defaults a new standard agreement to the published CARRIER_API reference', async () => {
+    const { freightTariffVersionId: _id, ...withoutTariff } = input;
+    await service.publishAgreement(admin, withoutTariff);
+
+    expect(findFreightTariff).toHaveBeenCalledWith({
+      where: { code: 'CARRIER_API', status: 'PUBLISHED' },
+    });
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ freightTariffVersionId: id }),
+      }),
     );
   });
   it('rejects an inactive or unauthorized representative before preparing a template', async () => {

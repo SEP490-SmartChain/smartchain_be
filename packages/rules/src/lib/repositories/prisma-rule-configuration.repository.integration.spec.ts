@@ -174,7 +174,7 @@ describe('PrismaRuleConfigurationRepository with restricted PostgreSQL RLS', () 
       2,
       {
         operation: 'EDIT',
-        definition: { ...initial, action: { strategy: 'TOTAL_COST' } },
+        definition: { ...initial, action: { strategy: 'EXPIRY_FIRST' } },
       },
       'Prepare next policy',
     );
@@ -186,7 +186,7 @@ describe('PrismaRuleConfigurationRepository with restricted PostgreSQL RLS', () 
     expect(edited).toMatchObject({
       version: 3,
       publishedVersion: 2,
-      action: { strategy: 'TOTAL_COST' },
+      action: { strategy: 'EXPIRY_FIRST' },
     });
     const effective = await repository.effective(admin, 'ALLOCATION');
     expect(effective).toContainEqual({ id: created.id, version: 2 });

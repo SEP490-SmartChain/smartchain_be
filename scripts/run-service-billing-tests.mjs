@@ -9,6 +9,7 @@ import {
   closeSync,
 } from 'node:fs';
 import path from 'node:path';
+import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -196,7 +197,7 @@ try {
       { env, stdio: 'inherit' },
     );
     simulatorLog = openSync(
-      '/private/tmp/orca-p3-completion-simulator.log',
+      path.join(tmpdir(), `orca-p3-completion-simulator-${process.pid}.log`),
       'w',
     );
     simulator = spawn(process.execPath, ['dist/apps/mock3pl/main.cjs'], {

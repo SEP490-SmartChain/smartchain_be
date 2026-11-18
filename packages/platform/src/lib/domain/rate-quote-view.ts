@@ -9,6 +9,7 @@ export interface QuoteScenarioInfo {
 }
 
 export interface LatestQuote {
+  expectedDeliveryAt?: string | null;
   scenarioId: string;
   serviceId: string;
   priceVnd: number | null;
@@ -21,6 +22,7 @@ export interface LatestQuote {
 }
 
 export interface QuoteCellView {
+  expectedDeliveryAt: string | null;
   serviceId: string;
   priceVnd: number | null;
   previousPriceVnd: number | null;
@@ -83,6 +85,11 @@ export function buildQuoteRows(
       (cell) => cell.serviceId !== quote.serviceId,
     );
     row.quotes.push({
+      expectedDeliveryAt:
+        quote.expectedDeliveryAt &&
+        Number.isFinite(Date.parse(quote.expectedDeliveryAt))
+          ? quote.expectedDeliveryAt
+          : null,
       serviceId: quote.serviceId,
       priceVnd: quote.priceVnd,
       previousPriceVnd: previous,

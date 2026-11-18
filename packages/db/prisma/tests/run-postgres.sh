@@ -70,6 +70,8 @@ if [ -f "$repo/packages/db/prisma/tests/orca-invariants.sql" ]; then
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-sprint4.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/sprint5-dispatch.sql" >/tmp/orca-sprint5.log 2>&1 || { cat /tmp/orca-sprint5.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-sprint5.log
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/carrier-charged-freight.sql" >/tmp/orca-charged-freight.log 2>&1 || { cat /tmp/orca-charged-freight.log; exit 1; }
+  sed -n '/NOTICE:  PASS:/p' /tmp/orca-charged-freight.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/ss-1266-carrier-tracking.sql" >/tmp/orca-ss-1266-tracking.log 2>&1 || { cat /tmp/orca-ss-1266-tracking.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-ss-1266-tracking.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/ss-1318-sepay-webhook.sql" >/tmp/orca-ss-1318-sepay.log 2>&1 || { cat /tmp/orca-ss-1318-sepay.log; exit 1; }

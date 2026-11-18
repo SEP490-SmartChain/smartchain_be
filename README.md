@@ -333,15 +333,16 @@ docker compose -f infrastructure/docker/docker-compose.yml exec -T postgres psql
 
 Bảng tài khoản mẫu phục vụ dev & test local:
 
-| Email                  | Password      | Scope    | Role                | Ghi chú                                                |
-| :--------------------- | :------------ | :------- | :------------------ | :----------------------------------------------------- |
-| `owner@orca.test`      | `Demo@123456` | TENANT   | `SELLER_OWNER`      | Chủ workspace `orca-demo`, toàn quyền seller           |
-| `staff@orca.test`      | `Demo@123456` | TENANT   | `SELLER_STAFF`      | Nhân viên workspace `orca-demo` (đọc tồn kho/đơn, ASN) |
-| `admin@orca.test`      | `Demo@123456` | PLATFORM | `ORCA_ADMIN`        | Quản trị viên nền tảng ORCA                            |
-| `ops@orca.test`        | `Demo@123456` | PLATFORM | `OPS_DISPATCHER`    | Điều phối vận hành (gán kho DEMO-RSV-HN)               |
-| `manager@orca.test`    | `Demo@123456` | PLATFORM | `WAREHOUSE_MANAGER` | Quản lý kho (gán kho DEMO-RSV-HN)                      |
-| `whstaff@orca.test`    | `Demo@123456` | PLATFORM | `WAREHOUSE_STAFF`   | Nhân viên kho (gán kho DEMO-RSV-HN)                    |
-| `accountant@orca.test` | `Demo@123456` | PLATFORM | `ORCA_ACCOUNTANT`   | Kế toán nền tảng ORCA                                  |
+| Email                  | Password      | Scope    | Role                                    | Ghi chú                                                                                   |
+| :--------------------- | :------------ | :------- | :-------------------------------------- | :---------------------------------------------------------------------------------------- |
+| `owner@orca.test`      | `Demo@123456` | TENANT   | `SELLER_OWNER`                          | Chủ workspace `orca-demo`, toàn quyền seller                                              |
+| `staff@orca.test`      | `Demo@123456` | TENANT   | `SELLER_STAFF`                          | Nhân viên workspace `orca-demo` (đọc tồn kho/đơn, ASN)                                    |
+| `admin@orca.test`      | `Demo@123456` | PLATFORM | `ORCA_ADMIN`                            | Quản trị viên nền tảng ORCA                                                               |
+| `ops@orca.test`        | `Demo@123456` | PLATFORM | `OPS_DISPATCHER`                        | Điều phối vận hành (gán kho DEMO-RSV-HN)                                                  |
+| `manager@orca.test`    | `Demo@123456` | PLATFORM | `WAREHOUSE_MANAGER`                     | Quản lý kho (gán kho DEMO-RSV-HN)                                                         |
+| `whstaff@orca.test`    | `Demo@123456` | PLATFORM | `WAREHOUSE_STAFF`                       | Nhân viên kho (gán kho DEMO-RSV-HN)                                                       |
+| `kho@orca.test`        | `Demo@123456` | PLATFORM | `WAREHOUSE_MANAGER` + `WAREHOUSE_STAFF` | Một người làm trọn xuất kho: tự giao đợt soạn, lấy hàng, đóng gói, bàn giao (DEMO-RSV-HN) |
+| `accountant@orca.test` | `Demo@123456` | PLATFORM | `ORCA_ACCOUNTANT`                       | Kế toán nền tảng ORCA                                                                     |
 
 Chạy API ở chế độ watch:
 

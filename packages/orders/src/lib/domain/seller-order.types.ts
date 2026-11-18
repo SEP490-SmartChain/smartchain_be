@@ -17,7 +17,7 @@ export interface SellerOrderSummary {
   declaredValue?: string;
   customerShippingFee?: string;
   shippingFeePayer?: string;
-  deliveryTier?: 'ECONOMY' | 'EXPRESS';
+  deliveryTier?: 'ECONOMY' | 'BALANCED' | 'EXPRESS';
 }
 
 export interface SellerOrderPage {

@@ -10,6 +10,7 @@
 --   ops@orca.test         OPS_DISPATCHER      (warehouse DEMO-RSV-HN assigned)
 --   manager@orca.test     WAREHOUSE_MANAGER   (warehouse DEMO-RSV-HN assigned)
 --   whstaff@orca.test     WAREHOUSE_STAFF     (warehouse DEMO-RSV-HN assigned)
+--   kho@orca.test         WAREHOUSE_MANAGER + WAREHOUSE_STAFF (DEMO-RSV-HN; one operator runs the whole outbound flow)
 --   accountant@orca.test  ORCA_ACCOUNTANT
 --
 -- Run with:
@@ -98,6 +99,7 @@ BEGIN
       ('ops@orca.test', 'ORCA Operations Dispatcher'),
       ('manager@orca.test', 'ORCA Warehouse Manager'),
       ('whstaff@orca.test', 'ORCA Warehouse Staff'),
+      ('kho@orca.test', 'ORCA Warehouse Operator'),
       ('accountant@orca.test', 'ORCA Platform Accountant')
   ) AS seed(email, full_name)
   WHERE NOT EXISTS (
@@ -114,6 +116,8 @@ BEGIN
       ('ops@orca.test', 'OPS_DISPATCHER'),
       ('manager@orca.test', 'WAREHOUSE_MANAGER'),
       ('whstaff@orca.test', 'WAREHOUSE_STAFF'),
+      ('kho@orca.test', 'WAREHOUSE_MANAGER'),
+      ('kho@orca.test', 'WAREHOUSE_STAFF'),
       ('accountant@orca.test', 'ORCA_ACCOUNTANT')
   ) AS seed(email, role_code)
   JOIN public.platform_users pu
@@ -155,7 +159,7 @@ BEGIN
     )
     SELECT gen_random_uuid(), pu.id, demo_warehouse_id, now(), now(), now()
     FROM public.platform_users pu
-    WHERE pu.email IN ('ops@orca.test', 'manager@orca.test', 'whstaff@orca.test')
+    WHERE pu.email IN ('ops@orca.test', 'manager@orca.test', 'whstaff@orca.test', 'kho@orca.test')
       AND pu.deleted_at IS NULL
       AND NOT EXISTS (
         SELECT 1 FROM public.platform_user_warehouses puw
@@ -194,6 +198,7 @@ WHERE pu.email IN (
   'ops@orca.test',
   'manager@orca.test',
   'whstaff@orca.test',
+  'kho@orca.test',
   'accountant@orca.test'
 )
 ORDER BY scope, role;

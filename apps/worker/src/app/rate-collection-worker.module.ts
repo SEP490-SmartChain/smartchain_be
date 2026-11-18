@@ -203,23 +203,31 @@ export class RateCollectionProcessor extends WorkerHost {
             id: true,
             carrierId: true,
             carrierAccountId: true,
-            carrierAccount: {
-              select: { warehouseId: true, environment: true, status: true },
-            },
             source: true,
             environment: true,
             status: true,
           },
         }),
     );
+    // RLS shows carrier_accounts only to `carrier.read`; a nested select under
+    // `carrier_purchase.read` silently returns null, so the account is read on its own.
+    const carrierAccountId = job?.carrierAccountId;
+    const carrierAccount = carrierAccountId
+      ? await this.db.withSystemJobContext(scope, 'carrier.read', (tx) =>
+          tx.carrierAccount.findFirst({
+            where: { id: carrierAccountId, carrierId: job.carrierId },
+            select: { warehouseId: true, environment: true, status: true },
+          }),
+        )
+      : null;
     if (
       !job ||
       job.source !== RateCollectionSource.SANDBOX_API ||
-      !job.carrierAccountId ||
-      !job.carrierAccount ||
+      !carrierAccountId ||
+      !carrierAccount ||
       job.environment !== DeploymentEnvironment.SANDBOX ||
-      job.carrierAccount.environment !== DeploymentEnvironment.SANDBOX ||
-      job.carrierAccount.status !== 'CONNECTED'
+      carrierAccount.environment !== DeploymentEnvironment.SANDBOX ||
+      carrierAccount.status !== 'CONNECTED'
     )
       throw new Error('RATE_COLLECTION.JOB_INVALID');
     if (
@@ -242,7 +250,7 @@ export class RateCollectionProcessor extends WorkerHost {
           }),
       );
     }
-    const originWarehouseId = job.carrierAccount.warehouseId;
+    const originWarehouseId = carrierAccount.warehouseId;
     try {
       await this.planner.ensureGenerated();
       const scenarios = await this.db.withSystemJobContext(
@@ -290,7 +298,7 @@ export class RateCollectionProcessor extends WorkerHost {
               jobId: collectionJobId,
               action: 'carrier.read',
             },
-            job.carrierAccountId,
+            carrierAccountId,
             {
               serviceId: scenario.serviceId,
               originDivisionCode: scenario.originDivisionCode,

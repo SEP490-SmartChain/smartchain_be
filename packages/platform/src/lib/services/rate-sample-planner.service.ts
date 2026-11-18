@@ -104,104 +104,79 @@ export class RateSamplePlannerService {
       maxTotalSamples: config.maxTotalSamples,
     };
 
-    const [
-      warehouses,
-      divisions,
-      services,
-      cards,
-      carrierZones,
-      connectedAccounts,
-    ] = await Promise.all([
-      this.db.withSystemJobContext('rate_collection', 'warehouse.read', (tx) =>
-        tx.warehouse.findMany({
-          where: {
-            tenantId: null,
-            ownershipScope: 'PLATFORM',
-            status: 'ACTIVE',
-            deletedAt: null,
-          },
-          select: {
-            id: true,
-            provinceCode: true,
-            wardCode: true,
-            region: true,
-          },
-          orderBy: { id: 'asc' },
-          take: 1000,
-        }),
-      ),
-      this.db.withSystemJobContext('rate_collection', 'carrier.read', (tx) =>
-        tx.adminDivision.findMany({
-          where: { type: { in: ['PROVINCE', 'WARD'] } },
-          select: { code: true, parentCode: true, type: true, name: true },
-          orderBy: { code: 'asc' },
-          take: MAX_DIVISIONS,
-        }),
-      ),
-      this.db.withSystemJobContext('rate_collection', 'carrier.read', (tx) =>
-        tx.carrierService.findMany({
-          where: {
-            isActive: true,
-            deletedAt: null,
-            carrier: { isActive: true, deletedAt: null },
-          },
-          select: { id: true, carrierId: true, maxWeightG: true },
-          orderBy: [{ carrierId: 'asc' }, { id: 'asc' }],
-          take: 500,
-        }),
-      ),
-      this.db.withSystemJobContext(
-        'rate_collection',
-        'carrier_purchase.read',
-        (tx) =>
-          tx.carrierRateCard.findMany({
-            where: {
-              tenantId: null,
-              status: 'PUBLISHED',
-              deletedAt: null,
-              effectiveAt: { lte: new Date() },
-              OR: [{ effectiveTo: null }, { effectiveTo: { gte: new Date() } }],
-            },
-            select: {
-              serviceId: true,
-              minWeightG: true,
-              baseWeightG: true,
-              stepWeightG: true,
-              maxWeightG: true,
-            },
-            take: 5000,
+    const [warehouses, divisions, services, carrierZones, connectedAccounts] =
+      await Promise.all([
+        this.db.withSystemJobContext(
+          'rate_collection',
+          'warehouse.read',
+          (tx) =>
+            tx.warehouse.findMany({
+              where: {
+                tenantId: null,
+                ownershipScope: 'PLATFORM',
+                status: 'ACTIVE',
+                deletedAt: null,
+              },
+              select: {
+                id: true,
+                provinceCode: true,
+                wardCode: true,
+                region: true,
+              },
+              orderBy: { id: 'asc' },
+              take: 1000,
+            }),
+        ),
+        this.db.withSystemJobContext('rate_collection', 'carrier.read', (tx) =>
+          tx.adminDivision.findMany({
+            where: { type: { in: ['PROVINCE', 'WARD'] } },
+            select: { code: true, parentCode: true, type: true, name: true },
+            orderBy: { code: 'asc' },
+            take: MAX_DIVISIONS,
           }),
-      ),
-      this.db.withSystemJobContext('rate_collection', 'carrier.read', (tx) =>
-        tx.carrierZone.findMany({
-          select: {
-            carrierId: true,
-            fromProvince: true,
-            toProvince: true,
-            zone: true,
-          },
-          take: 10000,
-        }),
-      ),
-      this.db.withSystemJobContext('rate_collection', 'carrier.read', (tx) =>
-        tx.carrierAccount.findMany({
-          where: {
-            environment: 'SANDBOX',
-            status: 'CONNECTED',
-            orcaCarrier: { isActive: true, deletedAt: null },
-            orcaWarehouse: {
-              tenantId: null,
-              ownershipScope: 'PLATFORM',
-              status: 'ACTIVE',
+        ),
+        this.db.withSystemJobContext('rate_collection', 'carrier.read', (tx) =>
+          tx.carrierService.findMany({
+            where: {
+              isActive: true,
               deletedAt: null,
+              carrier: { isActive: true, deletedAt: null },
             },
-          },
-          select: { carrierId: true, warehouseId: true },
-          orderBy: [{ carrierId: 'asc' }, { warehouseId: 'asc' }],
-          take: 2000,
-        }),
-      ),
-    ]);
+            select: { id: true, carrierId: true, maxWeightG: true },
+            orderBy: [{ carrierId: 'asc' }, { id: 'asc' }],
+            take: 500,
+          }),
+        ),
+        this.db.withSystemJobContext('rate_collection', 'carrier.read', (tx) =>
+          tx.carrierZone.findMany({
+            select: {
+              carrierId: true,
+              fromProvince: true,
+              toProvince: true,
+              zone: true,
+            },
+            take: 10000,
+          }),
+        ),
+        this.db.withSystemJobContext('rate_collection', 'carrier.read', (tx) =>
+          tx.carrierAccount.findMany({
+            where: {
+              environment: 'SANDBOX',
+              status: 'CONNECTED',
+              orcaCarrier: { isActive: true, deletedAt: null },
+              orcaWarehouse: {
+                tenantId: null,
+                ownershipScope: 'PLATFORM',
+                status: 'ACTIVE',
+                deletedAt: null,
+              },
+            },
+            select: { carrierId: true, warehouseId: true },
+            orderBy: [{ carrierId: 'asc' }, { warehouseId: 'asc' }],
+            take: 2000,
+          }),
+        ),
+      ]);
     const platformWarehouses = warehouses.filter(
       (warehouse) => warehouse.wardCode && warehouse.provinceCode,
     );
@@ -384,18 +359,8 @@ export class RateSamplePlannerService {
           serviceId: service.id,
           weightG: service.maxWeightG,
         });
-    for (const card of cards) {
-      for (const weightG of [
-        card.minWeightG,
-        card.baseWeightG,
-        card.baseWeightG + card.stepWeightG,
-        card.maxWeightG,
-      ].filter((value): value is number => value !== null && value > 0))
-        thresholds.set(`${card.serviceId}|${weightG}`, {
-          serviceId: card.serviceId,
-          weightG,
-        });
-    }
+    // Weight points come from the planner configuration and each service's maximum weight only:
+    // prices are collected from carrier APIs, not derived from manual rate cards.
 
     const connectedWarehouseCarrierPairs = new Set(
       connectedAccounts.map(
