@@ -41,7 +41,7 @@ export type RuleCondition =
     };
 
 export type RoutingRuleAction =
-  | { readonly strategy: 'NEAREST_WAREHOUSE' | 'EXPIRY_FIRST' | 'TOTAL_COST' }
+  | { readonly strategy: 'NEAREST_WAREHOUSE' | 'EXPIRY_FIRST' }
   | {
       readonly carrierServiceId: string;
       readonly fallbackServiceIds: readonly string[];

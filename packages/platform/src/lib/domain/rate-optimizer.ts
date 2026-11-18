@@ -9,7 +9,7 @@ type RuleCondition =
       readonly kind: 'PREDICATE';
       readonly field: 'deliveryTier';
       readonly operator: 'EQ';
-      readonly value: 'ECONOMY' | 'EXPRESS';
+      readonly value: 'ECONOMY' | 'BALANCED' | 'EXPRESS';
     }
   | {
       readonly kind: 'PREDICATE';
@@ -249,7 +249,12 @@ function conditionFor(
         kind: 'PREDICATE',
         field: 'deliveryTier',
         operator: 'EQ',
-        value: objective === 'FASTEST' ? 'EXPRESS' : 'ECONOMY',
+        value:
+          objective === 'FASTEST'
+            ? 'EXPRESS'
+            : objective === 'BALANCED'
+              ? 'BALANCED'
+              : 'ECONOMY',
       },
       {
         kind: 'PREDICATE',

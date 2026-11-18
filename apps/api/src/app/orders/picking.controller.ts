@@ -60,6 +60,10 @@ class PickResultDto {
   @ApiPropertyOptional({ nullable: true }) errorCode?: string | null;
   @ApiPropertyOptional() waveId?: string;
   @ApiPropertyOptional() lineId?: string;
+  @ApiPropertyOptional({ format: 'uuid' }) fulfillmentOrderId?: string;
+  @ApiPropertyOptional({ enum: ['PICKING', 'PICKED'] }) fulfillmentStatus?:
+    | 'PICKING'
+    | 'PICKED';
   @ApiPropertyOptional() status?: string;
   @ApiPropertyOptional() version?: number;
   @ApiPropertyOptional() pickedQty?: number;

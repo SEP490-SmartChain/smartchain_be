@@ -4,6 +4,8 @@ export * from './lib/dto/shipment-query.dto';
 export * from './lib/repositories/dispatch.repository';
 export * from './lib/adapters/redis-carrier-breaker';
 export * from './lib/services/dispatch.service';
+export * from './lib/services/carrier-pricing.service';
+export * from './lib/domain/carrier-quote-ranking';
 export * from './lib/ports/carrier-booking.client';
 export * from './lib/adapters/real-carrier-booking.client';
 export * from './lib/adapters/axios-carrier-booking.client';

@@ -79,7 +79,10 @@ function summary(
           declaredValue: record.declaredValue.toString(),
           customerShippingFee: record.customerShippingFee.toString(),
           shippingFeePayer: record.shippingFeePayer,
-          deliveryTier: record.deliveryTier as 'ECONOMY' | 'EXPRESS',
+          deliveryTier: record.deliveryTier as
+            | 'ECONOMY'
+            | 'BALANCED'
+            | 'EXPRESS',
           paymentBreakdown,
         }
       : {}),

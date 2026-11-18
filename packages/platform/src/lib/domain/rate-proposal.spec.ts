@@ -131,12 +131,14 @@ describe('planEtaHandling', () => {
     );
   });
 
-  it('falls back to cost only for a balanced run without any estimate', () => {
-    expect(planEtaHandling('BALANCED', null, [ghtk])).toMatchObject({
-      kind: 'RUN',
-      costOnly: true,
-    });
-  });
+  it.each(['BALANCED', 'FASTEST'] as const)(
+    'rejects %s without carrier delivery estimates',
+    (objective) => {
+      expect(planEtaHandling(objective, null, [ghtk])).toEqual({
+        kind: 'REJECT',
+      });
+    },
+  );
 
   it('keeps the selection rule: a known estimate wins a price tie, a limit excludes an unknown one', () => {
     const scenarios = buildOptimizationScenarios(

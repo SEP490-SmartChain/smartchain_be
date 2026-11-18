@@ -7,164 +7,130 @@ import type {
 import type { CarrierEndpointResolver } from '../adapters/carrier-endpoint.resolver';
 import type { CredentialCrypto } from '../adapters/credential-crypto';
 import type {
-  CarrierPingHttpClient,
   CarrierPingHttpRequest,
   CarrierPingHttpResponse,
 } from '../ports/carrier-ping-http.client';
 
-import {
-  CarrierRateQuoteService,
-  ghtkEtaByTransport,
-} from './carrier-rate-quote.service';
+import { CarrierRateQuoteService } from './carrier-rate-quote.service';
 
-const slot = (date: string, shift: number, to: string) => ({
-  date,
-  work_shift: shift,
-  time_to: to,
-});
-
-describe('ghtkEtaByTransport', () => {
-  it('takes the earliest delivery slot end per transport, read as Vietnam time', () => {
-    const eta = ghtkEtaByTransport({
-      success: true,
-      data: {
-        road: {
-          deliver: [
-            slot('2026-11-16', 2, '2026-11-16 18:00:00'),
-            slot('2026-11-14', 1, '2026-11-14 12:00:00'),
-          ],
-        },
-        fly: { deliver: [slot('2026-11-13', 1, '2026-11-13 12:00:00')] },
-      },
-    });
-    expect(eta.get('road')).toBe(Date.parse('2026-11-14T12:00:00+07:00'));
-    expect(eta.get('fly')).toBe(Date.parse('2026-11-13T12:00:00+07:00'));
-  });
-
-  it('falls back to the end of the slot date and ignores unreadable slots', () => {
-    const eta = ghtkEtaByTransport({
-      success: true,
-      data: {
-        road: {
-          deliver: [{ date: '2026-11-14', work_shift: 1 }, { date: 'soon' }],
-        },
-      },
-    });
-    expect(eta.get('road')).toBe(Date.parse('2026-11-14T23:59:59+07:00'));
-  });
-
-  it('returns nothing for a failed response or a transport GHTK does not run', () => {
-    expect(ghtkEtaByTransport({ success: false, data: null }).size).toBe(0);
-    expect(
-      ghtkEtaByTransport({
-        success: true,
-        data: { road: { deliver: [] } },
-      }).has('fly'),
-    ).toBe(false);
-  });
-});
-
-describe('CarrierRateQuoteService GHTK delivery estimate', () => {
-  type EtaLookup = (
-    accountId: string,
-    baseUrl: string,
-    headers: Readonly<Record<string, string>>,
-    route: Readonly<Record<string, string>>,
-  ) => Promise<ReadonlyMap<string, number>>;
-
-  const route = {
-    pick_province: 'Thành phố Hà Nội',
-    pick_ward: 'Phường Ba Đình',
-    customer_province: 'Thành phố Hồ Chí Minh',
-    customer_ward: 'Phường Thủ Dầu Một',
-  };
-
-  function setup(
-    respond: (input: CarrierPingHttpRequest) => CarrierPingHttpResponse,
-  ) {
-    const calls: CarrierPingHttpRequest[] = [];
-    const http: CarrierPingHttpClient = {
-      request: async (input) => {
-        calls.push(input);
-        return respond(input);
-      },
-    };
-    const service = new CarrierRateQuoteService(
-      {} as PrismaService,
-      {} as CredentialCrypto,
-      {} as CarrierEndpointResolver,
-      http,
-    );
-    const lookup = (service as unknown as { ghtkEta: EtaLookup }).ghtkEta.bind(
-      service,
-    );
-    return { calls, lookup };
-  }
-
-  const ok = (input: CarrierPingHttpRequest): CarrierPingHttpResponse =>
-    input.url.endsWith('/pick-time')
-      ? {
-          status: 200,
-          data: {
-            success: true,
-            data: {
-              express: {
-                pick_up: [slot('2026-11-12', 1, '2026-11-12 12:00:00')],
-              },
+describe('CarrierRateQuoteService return pickup', () => {
+  it.each([false, true])(
+    'uses the requested pickup when useAccountPickup is %s',
+    async (useAccountPickup) => {
+      const calls: CarrierPingHttpRequest[] = [];
+      const origin = {
+        type: 'WARD',
+        name: 'Phường Khách',
+        parent: { type: 'PROVINCE', code: '01', name: 'Tỉnh Khách' },
+      };
+      const destination = {
+        type: 'WARD',
+        name: 'Phường Kho',
+        parent: { type: 'PROVINCE', code: '48', name: 'Tỉnh Kho' },
+      };
+      const tx = {
+        carrierAccount: {
+          findFirst: async () => ({
+            id: 'account',
+            carrierId: 'ghtk',
+            environment: 'SANDBOX',
+            encryptedCredentials: 'sealed',
+            pickupMapping: {
+              pick_address_id: '123',
+              pick_province: 'Tỉnh Đăng Ký',
+              pick_ward: 'Phường Đăng Ký',
             },
+            orcaCarrier: { code: 'GHTK' },
+          }),
+        },
+        adminDivision: {
+          findUnique: async ({ where }: { where: { code: string } }) =>
+            where.code === 'customer' ? origin : destination,
+        },
+        carrierService: { findFirst: async () => ({ code: 'ROAD' }) },
+        carrierZone: {
+          findUnique: async () => ({ etaDays: 4 }),
+        },
+      };
+      const db = {
+        withOrcaContext: async (
+          _context: unknown,
+          work: (transaction: typeof tx) => Promise<unknown>,
+        ) => work(tx),
+      };
+      const service = new CarrierRateQuoteService(
+        db as unknown as PrismaService,
+        {
+          decrypt: () => ({ apiToken: 'test-only' }),
+        } as unknown as CredentialCrypto,
+        {
+          resolveBaseUrl: async () => 'https://services-staging.ghtklab.com',
+        } as unknown as CarrierEndpointResolver,
+        {
+          request: async (input) => {
+            calls.push(input);
+            return {
+              status: 200,
+              data: input.url.endsWith('/fee')
+                ? {
+                    success: true,
+                    fee: {
+                      fee: 32000,
+                      insurance_fee: 15000,
+                      extFees: [{ amount: 1000 }],
+                    },
+                  }
+                : { success: false },
+            };
           },
-        }
-      : {
-          status: 200,
-          data: {
-            success: true,
-            data: {
-              road: { deliver: [slot('2026-11-14', 1, '2026-11-14 12:00:00')] },
-            },
-          },
-        };
+        },
+      );
 
-  it('uses the earliest pickup shift for the delivery lookup and sends no district', async () => {
-    const { calls, lookup } = setup(ok);
-    const eta = await lookup('acc', 'https://ghtk.test', { Token: 't' }, route);
-    expect(eta.get('road')).toBe(Date.parse('2026-11-14T12:00:00+07:00'));
-    expect(calls.map((call) => call.url)).toEqual([
-      'https://ghtk.test/services/shipment/pick-time',
-      'https://ghtk.test/services/shipment/deliver-time',
-    ]);
-    expect(calls[1]?.params).toEqual({
-      ...route,
-      pick_date: '2026-11-12',
-      pick_work_shift: 1,
-    });
-    expect(
-      Object.keys(calls[1]?.params ?? {}).some((name) =>
-        name.includes('district'),
-      ),
-    ).toBe(false);
-  });
+      const quoted = await service.quote(
+        {
+          actorScope: 'SYSTEM',
+          systemJob: 'dispatch_booking',
+          jobId: 'return',
+          tenantId: 'seller',
+          action: 'shipment.read',
+        },
+        'account',
+        {
+          serviceId: 'road',
+          originDivisionCode: 'customer',
+          destinationDivisionCode: 'warehouse',
+          weightG: 1000,
+          lengthCm: 10,
+          widthCm: 10,
+          heightCm: 10,
+          declaredValueVnd: 0,
+          codValueVnd: 0,
+          useAccountPickup,
+        },
+      );
 
-  it('reuses one lookup for every weight on the same route', async () => {
-    const { calls, lookup } = setup(ok);
-    await Promise.all(
-      [1, 2, 3].map(() =>
-        lookup('acc', 'https://ghtk.test', { Token: 't' }, route),
-      ),
-    );
-    expect(calls).toHaveLength(2);
-  });
-
-  it('leaves the estimate empty and retries later when GHTK rejects the lookup', async () => {
-    const { calls, lookup } = setup(() => ({
-      status: 422,
-      data: { success: false },
-    }));
-    expect(
-      (await lookup('acc', 'https://ghtk.test', { Token: 't' }, route)).size,
-    ).toBe(0);
-    await lookup('acc', 'https://ghtk.test', { Token: 't' }, route);
-    expect(calls).toHaveLength(2);
-  });
+      expect(quoted.quotedPriceVnd).toBe(32000);
+      expect(quoted.feeBreakdown['insurance']).toBe(15000);
+      expect(quoted.deliveryDays).toBe(4);
+      expect(calls.map((call) => call.url)).toEqual([
+        'https://services-staging.ghtklab.com/services/shipment/fee',
+      ]);
+      expect(calls[0]?.url).toBe(
+        'https://services-staging.ghtklab.com/services/shipment/fee',
+      );
+      expect(calls[0]?.params).toMatchObject(
+        useAccountPickup
+          ? {
+              pick_province: 'Tỉnh Đăng Ký',
+              pick_ward: 'Phường Đăng Ký',
+              pick_address_id: '123',
+            }
+          : { pick_province: 'Tỉnh Khách', pick_ward: 'Phường Khách' },
+      );
+      if (!useAccountPickup)
+        expect(calls[0]?.params).not.toHaveProperty('pick_address_id');
+    },
+  );
 });
 
 describe('CarrierRateQuoteService GHN preview', () => {
@@ -255,6 +221,24 @@ describe('CarrierRateQuoteService GHN preview', () => {
       },
     });
     await expect(run()).rejects.toThrow('RATE_QUOTE.GHN_WARD_NOT_FOUND');
+  });
+
+  it.each([500, 503, 429])(
+    'rejects with retryable CARRIER.TEMPORARILY_UNAVAILABLE when GHN answers HTTP %i',
+    async (status) => {
+      const { run } = setup({ status, data: null });
+
+      await expect(run()).rejects.toMatchObject({
+        code: 'CARRIER.TEMPORARILY_UNAVAILABLE',
+        retryable: true,
+      });
+    },
+  );
+
+  it('keeps a GHN 4xx refusal non-retryable', async () => {
+    const { run } = setup({ status: 400, data: { code: 400 } });
+
+    await expect(run()).rejects.toThrow('RATE_QUOTE.GHN_QUOTE_REJECTED');
   });
 });
 

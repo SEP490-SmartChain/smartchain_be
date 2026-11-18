@@ -412,6 +412,8 @@ export class PackingService {
           bookingState: 'CONFIRMED',
           direction: 'OUTBOUND',
           fulfillmentOrder: { status: 'LABEL_CREATED' },
+          // Carrier already picked up: not handover-able; tracking raises an exception instead.
+          status: 'LABEL_CREATED',
           orcaManifestShipmentShipmentId: { none: {} },
           ...(shipmentCursor ? { id: { gt: shipmentCursor } } : {}),
         },
@@ -494,6 +496,7 @@ export class PackingService {
             where: {
               id: { in: input.shipmentIds },
               warehouseId: context.warehouseId,
+              status: 'LABEL_CREATED',
             },
             select: {
               id: true,

@@ -15,11 +15,7 @@ import {
   type SimulationStrategy,
 } from '@orca/shared';
 
-import {
-  allocationOptions,
-  planWarehouses,
-  splitCod,
-} from '../domain/allocation-plan';
+import { planWarehouses, splitCod } from '../domain/allocation-plan';
 
 function parseInput(input: unknown) {
   const value = simulationObject(input, [
@@ -224,53 +220,14 @@ export class AllocationSimulationService extends AllocationSimulationPort {
     const supplies = candidates
       .filter((row) => row.eligible)
       .map((row, rank) => ({ ...row, rank }));
-    let plan = planWarehouses(value.items, supplies);
-    let estimatedTotalVnd: string | null = null;
-    let reason =
+    const plan = planWarehouses(value.items, supplies);
+    const estimatedTotalVnd: string | null = null;
+    const reason =
       plan.status === 'ALLOCATED'
         ? strategy
         : plan.status === 'BACKORDER'
           ? 'INSUFFICIENT_ELIGIBLE_STOCK'
           : 'PARCEL_LIMIT';
-    if (plan.status === 'ALLOCATED' && strategy === 'TOTAL_COST') {
-      let winner: { parcels: typeof plan.parcels; total: bigint } | undefined;
-      for (const parcels of allocationOptions(value.items, supplies)) {
-        let total = BigInt(value.splitPenaltyVnd) * BigInt(parcels.length - 1);
-        let complete = true;
-        for (const parcel of parcels) {
-          const candidate = candidates.find(
-            (row) => row.id === parcel.warehouseId,
-          );
-          if (!candidate || candidate.estimatedFreightVnd === null) {
-            complete = false;
-            break;
-          }
-          const days = Number.isFinite(candidate.expiry)
-            ? Math.max(
-                0,
-                Math.ceil(
-                  (candidate.expiry - Date.parse(value.asOf)) / 86_400_000,
-                ),
-              )
-            : 30;
-          const qty = parcel.lines.reduce((sum, row) => sum + row.qty, 0);
-          total +=
-            BigInt(candidate.estimatedFreightVnd) +
-            BigInt(Math.max(0, 30 - days)) *
-              BigInt(qty) *
-              BigInt(value.expiryRiskVndPerUnitDay);
-        }
-        if (complete && (!winner || total < winner.total))
-          winner = { parcels, total };
-      }
-      if (winner) {
-        plan = { status: 'ALLOCATED', parcels: winner.parcels };
-        estimatedTotalVnd = winner.total.toString();
-      } else {
-        plan = { status: 'MANUAL_REVIEW', parcels: [] };
-        reason = 'ALLOCATION_COST_INPUT_REQUIRED';
-      }
-    }
     const values = plan.parcels.map((parcel) =>
       parcel.lines
         .reduce(

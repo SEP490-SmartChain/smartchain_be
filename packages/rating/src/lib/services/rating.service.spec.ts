@@ -67,7 +67,7 @@ describe('RatingService.preview', () => {
   beforeEach(() => {
     const db = new PrismaService();
     catalogue = jest.mocked(new RatingCatalogueService(db));
-    tariffs = jest.mocked(new TariffRepository(db, catalogue));
+    tariffs = jest.mocked(new TariffRepository(db));
     const config = new ConfigService({
       RATING_PROVINCE_REGIONS_JSON: '{"79":"SOUTH","01":"NORTH"}',
     });

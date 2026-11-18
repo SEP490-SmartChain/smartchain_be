@@ -1,8 +1,4 @@
-import {
-  Module,
-  type DynamicModule,
-  type ModuleMetadata,
-} from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
 import { DbModule } from '@orca/db';
 import { ConfigModule } from '@nestjs/config';
@@ -59,11 +55,4 @@ import {
     RateProposalService,
   ],
 })
-export class PlatformModule {
-  /** The imports must provide PurchaseCostPort (RatingModule) so proposals price routes from purchase cards. */
-  static register(options: {
-    imports: NonNullable<ModuleMetadata['imports']>;
-  }): DynamicModule {
-    return { module: PlatformModule, imports: options.imports };
-  }
-}
+export class PlatformModule {}

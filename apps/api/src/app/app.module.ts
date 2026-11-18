@@ -176,7 +176,7 @@ import { createLoggerParams } from './config/logger.config';
     FanoutModule,
     ReconciliationModule.withClaimsStorage(UploadModule),
     UploadModule,
-    PlatformModule.register({ imports: [RatingModule] }),
+    PlatformModule,
   ],
   controllers: [
     OperationsExceptionsController,

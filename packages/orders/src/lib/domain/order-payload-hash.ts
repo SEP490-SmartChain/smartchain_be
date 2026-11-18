@@ -15,7 +15,7 @@ export function hashOrderPayload(input: OrderIntakeInput): string {
           : {}),
         // ECONOMY is the effective default, so it hashes like an omitted tier and
         // keeps idempotent retries of pre-tier requests compatible.
-        ...(input.deliveryTier === 'EXPRESS'
+        ...(input.deliveryTier !== undefined && input.deliveryTier !== 'ECONOMY'
           ? { deliveryTier: input.deliveryTier }
           : {}),
         externalOrderCode: input.externalOrderCode,

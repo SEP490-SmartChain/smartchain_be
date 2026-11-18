@@ -188,3 +188,22 @@ describe('optimizeRateScenarios', () => {
     ).toThrow('RATE_OPTIMIZER.INVALID_WEIGHTS');
   });
 });
+
+it.each([
+  ['CHEAPEST', 'ECONOMY'],
+  ['BALANCED', 'BALANCED'],
+  ['FASTEST', 'EXPRESS'],
+] as const)('scopes %s proposals to %s orders', (objective, deliveryTier) => {
+  const result = optimizeRateScenarios({ objective, scenarios: [scenario()] });
+  expect(result.rules[0]?.condition).toMatchObject({
+    kind: 'ALL',
+    conditions: expect.arrayContaining([
+      {
+        kind: 'PREDICATE',
+        field: 'deliveryTier',
+        operator: 'EQ',
+        value: deliveryTier,
+      },
+    ]),
+  });
+});

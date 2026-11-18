@@ -122,6 +122,12 @@ describe('Explicit payment snapshot', () => {
     expect(hashOrderPayload({ ...input, deliveryTier: 'ECONOMY' })).toBe(
       preTierHash,
     );
+    expect(hashOrderPayload({ ...input, deliveryTier: 'BALANCED' })).not.toBe(
+      hashOrderPayload(input),
+    );
+    expect(hashOrderPayload({ ...input, deliveryTier: 'BALANCED' })).not.toBe(
+      hashOrderPayload({ ...input, deliveryTier: 'EXPRESS' }),
+    );
     expect(hashOrderPayload({ ...input, deliveryTier: 'EXPRESS' })).not.toBe(
       preTierHash,
     );

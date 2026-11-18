@@ -31,6 +31,7 @@ import type {
 } from '../dto/commercial.dto';
 import { mockPaymentsEnabled } from './mock-onboarding-payment.service';
 import { SignNowPort } from '../ports/signnow.port';
+import { freightTariffSelector } from '../domain/freight-pricing';
 
 export const COMMERCIAL_TEMPLATE_FIELDS = [
   'seller_name',
@@ -540,7 +541,7 @@ export class PlanCatalogService {
         where: { id: input.serviceTariffVersionId, status: 'PUBLISHED' },
       });
       const freight = await tx.sellerFreightTariffVersion.findFirst({
-        where: { id: input.freightTariffVersionId, status: 'PUBLISHED' },
+        where: freightTariffSelector(input.freightTariffVersionId),
       });
       if (!plan || !service || !freight)
         throw commercialError(
