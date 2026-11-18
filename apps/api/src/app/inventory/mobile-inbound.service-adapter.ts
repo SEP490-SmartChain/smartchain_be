@@ -398,6 +398,8 @@ export class MobileInboundServiceAdapter {
       method: result.upload?.method ?? 'PUT',
       expiresInSeconds: result.upload?.expiresInSeconds ?? 0,
       objectKey,
+      // R2/S3 signs x-amz-checksum-sha256; dropping it makes the PUT fail.
+      headers: result.upload?.headers ?? {},
     };
   }
 
