@@ -6,15 +6,17 @@
 feature/* -> pull request -> main -> production
 ```
 
-There is one deployed runtime environment. A push to `main` runs the full quality gate, prepares
-immutable `api`, `worker`, and `migrator` artifacts, verifies supply-chain evidence, backs up data,
-applies migrations once, and deploys production. A manual run is allowed only from `main` and acts
-as a force-rebuild path.
+There is one deployed runtime environment. CI runs the full release gate for internal
+`develop` and `release/*` PRs targeting `main`. After merge, CD reuses the CI result when the
+tested candidate has the same Git tree and parents as the production commit. CD runs the full
+gate if it cannot verify that result. It then prepares immutable `api`, `worker`, and `migrator`
+artifacts, verifies supply-chain evidence, backs up data, applies migrations once, and deploys
+production. A manual run is allowed only from `main` and runs the full gate and image rebuild.
 
 | Workflow                  | Responsibility                                                     |
 | ------------------------- | ------------------------------------------------------------------ |
 | `ci.yml`                  | Nx quality gate, dependency/security/workflow/Compose checks       |
-| `reusable-node-ci.yml`    | Quality/E2E gate, migration check, Nx cache, affected Docker plan  |
+| `reusable-node-ci.yml`    | Quality/E2E gate, migration check and Nx cache                     |
 | `reusable-docker.yml`     | Build affected images, reuse unchanged digests, scan/sign new ones |
 | `cd.yml`                  | Validate `main`, prepare artifacts, and deploy production          |
 | `reusable-vps-deploy.yml` | Verify artifacts, sync files, backup, deploy, and rollback         |
@@ -58,7 +60,7 @@ runner with an appropriate evaluator budget.
 
 ## Affected Docker builds
 
-For a `main` push, `reusable-node-ci.yml` compares the current commit with the most recent
+For a `main` push, the Docker plan in `cd.yml` compares the current commit with the most recent
 successful `cd.yml` push on `main`. Nx maps that complete change range to the production
 artifacts:
 
