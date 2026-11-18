@@ -14,6 +14,7 @@ import {
 
 import {
   MAX_PRIORITY,
+  assertWritableStrategy,
   parseReason,
   parseRuleDefinition,
   parseVersion,
@@ -99,6 +100,7 @@ export class RulesService {
     operationKey?: string,
   ): Promise<RuleRecord> {
     const context = this.context(actor);
+    assertWritableStrategy(input);
     const definition = parseRuleDefinition(input);
     this.context(actor, definition.warehouseId);
     if (operationKey !== undefined) this.id(operationKey);
@@ -118,6 +120,7 @@ export class RulesService {
     reason: unknown,
   ): Promise<RuleRecord> {
     const context = this.context(actor);
+    assertWritableStrategy(input);
     const definition = parseRuleDefinition(input);
     this.context(actor, definition.warehouseId);
     return this.repository.change(

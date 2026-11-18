@@ -13,6 +13,7 @@ import { DbModule } from '@orca/db';
 import { DispatchModule } from '@orca/dispatch';
 
 import { CarrierWebhookService } from './services/carrier-webhook.service';
+import { CarrierWebhookSettingsService } from './services/carrier-webhook-settings.service';
 import { ReturnTrackingService } from './services/return-tracking.service';
 import { SlaMonitorService } from './services/sla-monitor.service';
 import { TrackingService } from './services/tracking.service';
@@ -65,8 +66,18 @@ class ReturnTrackingPoller implements OnModuleInit, OnModuleDestroy {
 @Module({
   imports: [ConfigModule, DbModule],
   controllers: [],
-  providers: [TrackingService, CarrierWebhookService, SlaMonitorService],
-  exports: [TrackingService, CarrierWebhookService, SlaMonitorService],
+  providers: [
+    TrackingService,
+    CarrierWebhookService,
+    CarrierWebhookSettingsService,
+    SlaMonitorService,
+  ],
+  exports: [
+    TrackingService,
+    CarrierWebhookService,
+    CarrierWebhookSettingsService,
+    SlaMonitorService,
+  ],
 })
 export class TrackingModule {
   static register(options: {

@@ -7,6 +7,12 @@ type RuleCondition =
   | { readonly kind: 'ALL'; readonly conditions: readonly RuleCondition[] }
   | {
       readonly kind: 'PREDICATE';
+      readonly field: 'deliveryTier';
+      readonly operator: 'EQ';
+      readonly value: 'ECONOMY' | 'BALANCED' | 'EXPRESS';
+    }
+  | {
+      readonly kind: 'PREDICATE';
       readonly field: 'provinceCode';
       readonly operator: 'IN';
       readonly values: readonly string[];
@@ -234,10 +240,22 @@ function rank(
 function conditionFor(
   provinceCodes: readonly string[],
   sample: RateOptimizationScenario,
+  objective: RateOptimizationObjective,
 ): RuleCondition {
   return {
     kind: 'ALL',
     conditions: [
+      {
+        kind: 'PREDICATE',
+        field: 'deliveryTier',
+        operator: 'EQ',
+        value:
+          objective === 'FASTEST'
+            ? 'EXPRESS'
+            : objective === 'BALANCED'
+              ? 'BALANCED'
+              : 'ECONOMY',
+      },
       {
         kind: 'PREDICATE',
         field: 'provinceCode',
@@ -371,7 +389,7 @@ export function optimizeRateScenarios(input: RateOptimizationInput): {
         warehouseId: sample.warehouseId,
         exceptionTenantId: null,
         priority,
-        condition: conditionFor(provinceCodes, sample),
+        condition: conditionFor(provinceCodes, sample, input.objective),
         action: {
           carrierServiceId: group.serviceId,
           fallbackServiceIds: group.fallbacks,

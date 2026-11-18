@@ -3,12 +3,12 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '@orca/db';
 import { AllocationStockReader, InventoryFacade } from '@orca/inventory';
-import { AllocationCostPort, AllocationPolicyPort } from '@orca/shared';
+import { AllocationPolicyPort } from '@orca/shared';
 import { AllocationService } from './allocation.service';
 
 // Public ports and persistence are boundary fakes; selection runs the real service.
 it.each(['NEAREST_WAREHOUSE', 'TOTAL_COST'] as const)(
-  'retains all activating policy versions when a %s warehouse wins',
+  'retains the selected policy version and ignores retired %s cost estimates',
   async (winnerStrategy) => {
     const decision = jest.fn();
     const tenantId = '00000000-0000-4000-8000-000000000001';
@@ -128,38 +128,20 @@ it.each(['NEAREST_WAREHOUSE', 'TOTAL_COST'] as const)(
       inventory as unknown as InventoryFacade,
       stock as unknown as AllocationStockReader,
       policy as unknown as AllocationPolicyPort,
-      costs as unknown as AllocationCostPort,
       new ConfigService(),
     );
 
     await allocation.allocate(tenantId, 'order');
 
+    expect(costs.estimate).not.toHaveBeenCalled();
+    expect(stock.readCostInputs).not.toHaveBeenCalled();
     expect(decision).toHaveBeenCalledWith({
       data: expect.objectContaining({
-        warehouseId: 'B',
-        decisionReason: 'TOTAL_COST',
-        matchedRuleId: 'selected-local-rule',
-        ruleVersion: 3,
-        snapshot: expect.objectContaining({
-          costSearch: expect.objectContaining({
-            activatingPolicies: expect.arrayContaining([
-              {
-                warehouseId: 'A',
-                ruleId: 'effective-total-cost-rule',
-                ruleVersion: 7,
-              },
-              ...(winnerStrategy === 'TOTAL_COST'
-                ? [
-                    {
-                      warehouseId: 'B',
-                      ruleId: 'selected-local-rule',
-                      ruleVersion: 3,
-                    },
-                  ]
-                : []),
-            ]),
-          }),
-        }),
+        warehouseId: 'A',
+        decisionReason: 'NEAREST_WAREHOUSE',
+        matchedRuleId: 'effective-total-cost-rule',
+        ruleVersion: 7,
+        snapshot: expect.objectContaining({ version: 1, rank: 0 }),
       }),
     });
   },

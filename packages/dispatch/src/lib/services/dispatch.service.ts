@@ -1,13 +1,11 @@
 import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Prisma, DeploymentEnvironment } from '@prisma/client';
+import type { DeploymentEnvironment } from '@prisma/client';
 import {
   DispatchCarrierDirectory,
   configuredCarrierEnvironment,
 } from '@orca/catalog';
-import { RatingService } from '@orca/rating';
-import { DispatchRuleReader, RuleEngine } from '@orca/rules';
 import type { OrcaSystemRlsContext } from '@orca/db';
 import {
   ApplicationError,
@@ -27,20 +25,16 @@ import {
   type DispatchLease,
 } from '../repositories/dispatch.repository';
 import { dispatchFailure, retryDelayMs } from '../domain/dispatch-state';
-import {
-  parseDispatchSnapshot,
-  type DispatchCandidate,
-} from '../domain/dispatch-snapshot';
+import { parseDispatchSnapshot } from '../domain/dispatch-snapshot';
+import { CarrierPricingService } from './carrier-pricing.service';
 
 @Injectable()
 export class DispatchService {
   constructor(
     private readonly repository: DispatchRepository,
     private readonly config: ConfigService,
-    private readonly rating: RatingService,
     private readonly directory: DispatchCarrierDirectory,
-    private readonly rules: DispatchRuleReader,
-    private readonly engine: RuleEngine,
+    private readonly pricing: CarrierPricingService,
     private readonly breaker: RedisCarrierBreaker,
     private readonly client: CarrierBookingClient,
     private readonly labels: ShipmentLabelStorage,
@@ -54,181 +48,72 @@ export class DispatchService {
       throw dispatchFailure('INVALID_ENVIRONMENT');
     }
   }
-  private providerService(id: string, code: string, carrier: string): string {
-    const vtp = (v: unknown): v is string =>
-      carrier === 'VIETTEL_POST' &&
-      typeof v === 'string' &&
-      /^[A-Za-z0-9_-]{1,20}$/.test(v);
-    // Catalogue stores service codes uppercase (upperTrim DTO); GHTK `transport` is lowercase.
-    const known = (v: string) =>
-      ['2', '5', 'road', 'fly'].includes(v.toLowerCase());
-    if (known(code)) return code.toLowerCase();
-    if (vtp(code)) return code;
-    let mappings: unknown;
-    try {
-      mappings = JSON.parse(
-        this.config.get<string>('DISPATCH_SERVICE_MAPPING_JSON') ?? '{}',
-      );
-    } catch {
-      throw dispatchFailure('SERVICE_MAPPING_REQUIRED');
-    }
-    const value =
-      mappings && typeof mappings === 'object' && !Array.isArray(mappings)
-        ? (mappings as Record<string, unknown>)[id]
-        : undefined;
-    if (typeof value === 'string' && known(value)) return value.toLowerCase();
-    if (!vtp(value)) throw dispatchFailure('SERVICE_MAPPING_REQUIRED');
-    return value;
-  }
+  /**
+   * Freezes the price of a packed parcel or an authorized return from the carriers' API quotes; the
+   * booking step then works through the ranked candidates, so a failing carrier is replaced.
+   */
   async prepare(job: DispatchJobData) {
     const existing = await this.repository.existing(job);
     if (existing) return existing;
     const { packing, contract, declaredValueVnd, codVnd, returnCase } =
       await this.repository.loadPacked(job);
-    const fulfillment = packing.orcaFulfillmentOrder,
-      order = fulfillment.parentOrder;
-    const context = this.repository.context(job),
-      environment = this.environment();
-    const quoted = await this.rating.finalQuote(context, {
-      sellerTariffId: contract.freightTariffVersionId,
-      // System quotes use each carrier's ORCA-level monthly agreement setting.
-      volumeCount: 0,
-      parcels: [
-        {
-          packageId: job.packageId,
-          warehouseId: packing.warehouseId,
-          destinationProvince: returnCase
-            ? String(
-                (returnCase.pickupAddress as Record<string, unknown>)[
-                  'provinceCode'
-                ],
-              )
-            : order.toProvinceCode,
-          weightGram: packing.actualWeightG,
-          lengthCm: packing.actualLengthCm.toFixed(2),
-          widthCm: packing.actualWidthCm.toFixed(2),
-          heightCm: packing.actualHeightCm.toFixed(2),
-          direction: returnCase ? 'RETURN' : 'OUTBOUND',
-          declaredValueVnd,
-        },
-      ],
-    });
-    const quote = quoted.parcels[0];
-    if (!quote || !('seller' in quote) || !quote.complete)
-      throw dispatchFailure('NO_EFFECTIVE_FREIGHT');
-    const accounts = await this.directory.accounts(
-      context,
-      packing.warehouseId,
-      environment,
-    );
-    const ruleSnapshots = await this.rules.effective(
-      context,
-      packing.warehouseId,
-    );
-    const result = this.engine.evaluate('CARRIER', {
-      rules: ruleSnapshots,
-      tenantId: job.tenantId,
-      provinceCode: returnCase
-        ? String(
-            (returnCase.pickupAddress as Record<string, unknown>)[
-              'provinceCode'
-            ],
-          )
-        : order.toProvinceCode,
-      wardCode: order.toWardCode,
-      warehouseId: packing.warehouseId,
-      weightG: packing.actualWeightG,
-      itemCount: fulfillment.items.reduce((sum, item) => sum + item.qty, 0),
-      codAmountVnd: codVnd,
-      isCod: codVnd !== '0',
-    });
-    const first =
-      result?.action['carrierServiceId'] ??
-      this.config.get<string>('DISPATCH_DEFAULT_SERVICE_ID');
-    const fallback =
-      result?.action['fallbackServiceIds'] ??
-      this.config.get<string>('DISPATCH_FALLBACK_SERVICE_IDS_JSON', '[]');
-    let rest: unknown = fallback;
-    if (typeof rest === 'string') {
-      try {
-        rest = JSON.parse(rest);
-      } catch {
-        throw dispatchFailure('INVALID_FALLBACK_CONFIGURATION');
-      }
-    }
+    const context = this.repository.context(job);
+    const environment = this.environment();
+    const fulfillment = packing.orcaFulfillmentOrder;
+    const order = fulfillment.parentOrder;
+    const warehouseWard = packing.orcaWarehouse.wardCode;
+    const pickup = returnCase
+      ? (returnCase.pickupAddress as Record<string, unknown>)
+      : null;
     if (
-      typeof first !== 'string' ||
-      !Array.isArray(rest) ||
-      rest.some((v) => typeof v !== 'string') ||
-      rest.length > 19
+      !warehouseWard ||
+      (pickup &&
+        (typeof pickup['wardCode'] !== 'string' ||
+          typeof pickup['provinceCode'] !== 'string'))
     )
-      throw dispatchFailure('DEFAULT_CARRIER_REQUIRED');
-    const services = await this.directory.services(context);
-    const selected: DispatchCandidate[] = [];
-    const seenCarriers = new Set<string>();
-    for (const serviceId of [first, ...rest] as string[]) {
-      const candidate = quote.candidates.find(
-        (c) => c.serviceId === serviceId && c.eligible && c.purchase,
-      );
-      const service = services.find((s) => s.id === serviceId);
-      const account = accounts.find(
-        (a) => a.carrierId === candidate?.carrierId,
-      );
-      if (
-        !candidate?.purchase ||
-        !candidate.rateCardId ||
-        !candidate.version ||
-        !service ||
-        !account ||
-        seenCarriers.has(account.carrierId)
-      )
-        continue;
-      if (!['GHN', 'GHTK', 'VIETTEL_POST'].includes(account.orcaCarrier.code))
-        continue;
-      selected.push({
-        accountId: account.id,
-        carrierId: account.carrierId,
-        carrierCode: account.orcaCarrier.code,
-        serviceId: service.id,
-        serviceCode: this.providerService(
-          service.id,
-          service.code,
-          account.orcaCarrier.code,
-        ),
-        purchaseVnd: candidate.purchase.totalVnd,
-        rateCardId: candidate.rateCardId,
-        rateCardVersion: candidate.version,
-        chargeableWeightG: candidate.purchase.roundedWeightGram,
-      });
-      seenCarriers.add(account.carrierId);
-    }
-    if (!selected.length) throw dispatchFailure('NO_ELIGIBLE_CARRIER');
+      throw dispatchFailure('ADDRESS_MAPPING_REQUIRED');
+    const priced = await this.pricing.price({
+      context,
+      tenantId: job.tenantId,
+      warehouseId: packing.warehouseId,
+      environment,
+      direction: returnCase ? 'RETURN' : 'OUTBOUND',
+      // Returns are always priced by cost; the seller's tier applies to outbound delivery only.
+      tier: returnCase
+        ? 'ECONOMY'
+        : order.deliveryTier === 'EXPRESS' || order.deliveryTier === 'BALANCED'
+          ? order.deliveryTier
+          : 'ECONOMY',
+      originWardCode: pickup ? String(pickup['wardCode']) : warehouseWard,
+      destinationWardCode: pickup ? warehouseWard : order.toWardCode,
+      destinationProvinceCode: pickup
+        ? String(pickup['provinceCode'])
+        : order.toProvinceCode,
+      weightG: packing.actualWeightG,
+      lengthCm: Number(packing.actualLengthCm.toFixed(2)),
+      widthCm: Number(packing.actualWidthCm.toFixed(2)),
+      heightCm: Number(packing.actualHeightCm.toFixed(2)),
+      itemCount: fulfillment.items.reduce((sum, item) => sum + item.qty, 0),
+      declaredValueVnd,
+      codVnd,
+    });
+    const first = priced.candidates[0];
+    if (!first) throw dispatchFailure('NO_API_QUOTE');
     const snapshot = parseDispatchSnapshot({
-      version: 1,
+      version: 2,
       packingVersion: packing.version,
       contractId: contract.id,
-      freightTariffId: quote.sellerTariffId,
-      freightLineId: quote.sellerLineId,
-      sellerFeeVnd: quote.seller.totalVnd,
+      freightTariffId: contract.freightTariffVersionId,
+      freightLineId: null,
+      sellerFeeVnd: first.purchaseVnd,
       codVnd,
       declaredValueVnd,
       environment,
-      candidates: selected,
-      ruleId: result?.ruleId ?? null,
-      ruleVersion: result?.ruleVersion ?? null,
+      candidates: priced.candidates,
+      ruleId: priced.ruleId,
+      ruleVersion: priced.ruleVersion,
     });
-    return this.repository.createIntent(job, snapshot, {
-      ...quoted,
-      volumeEvidence: {
-        source: 'PLATFORM_CARRIER_CONFIGURATION',
-        carriers: quote.candidates.map((candidate) => ({
-          carrierId: candidate.carrierId,
-          serviceId: candidate.serviceId,
-          monthlyVolumeCount: candidate.purchaseVolumeCount,
-        })),
-      },
-      tariffRevision: quote.sellerTariffRevision ?? null,
-    } as unknown as Prisma.InputJsonValue);
+    return this.repository.createIntent(job, snapshot, priced.evidence);
   }
   /** The object extension follows the carrier's actual label format (PDF, or GHN's HTML page). */
   private labelKey(
@@ -341,6 +226,7 @@ export class DispatchService {
     if (!candidate || !row.warehouseId || !row.bookingRef)
       throw dispatchFailure('INVALID_DISPATCH_SNAPSHOT');
     let attemptId: string | undefined;
+    let confirmedFeeVnd: string | undefined;
     let requested = false;
     let confirmed = row.bookingState === 'CONFIRMED';
     try {
@@ -360,7 +246,13 @@ export class DispatchService {
           await this.repository.absent(job, lease, result.evidenceCode);
           return;
         }
-        await this.repository.confirm(job, lease, result.trackingNumber);
+        await this.repository.confirm(
+          job,
+          lease,
+          result.trackingNumber,
+          undefined,
+          result.chargedFeeVnd,
+        );
         confirmed = true;
         await this.saveConfirmedLabel(
           job,
@@ -501,7 +393,9 @@ export class DispatchService {
         );
         requested = true;
         try {
-          tracking = (await this.client.create(account, parcel)).trackingNumber;
+          const waybill = await this.client.create(account, parcel);
+          tracking = waybill.trackingNumber;
+          confirmedFeeVnd = waybill.chargedFeeVnd;
         } catch (error) {
           if (
             error instanceof ApplicationError &&
@@ -559,7 +453,13 @@ export class DispatchService {
           }
           throw error;
         }
-        await this.repository.confirm(job, lease, tracking, attemptId);
+        await this.repository.confirm(
+          job,
+          lease,
+          tracking,
+          attemptId,
+          confirmedFeeVnd,
+        );
         confirmed = true;
         requested = false;
         try {

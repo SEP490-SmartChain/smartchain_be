@@ -6,14 +6,14 @@ ARG NODE_VERSION=22
 FROM node:${NODE_VERSION}-alpine AS deps
 WORKDIR /workspace
 COPY package.json package-lock.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci --ignore-scripts --no-audit --no-fund
+RUN --mount=type=cache,target=/root/.npm npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
 
 # Migrator chỉ cần dependency production và Prisma CLI; không mang toàn bộ
 # toolchain lint/test/build vào image triển khai.
 FROM node:${NODE_VERSION}-alpine AS migrator-deps
 WORKDIR /workspace
 COPY package.json package-lock.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+RUN --mount=type=cache,target=/root/.npm npm ci --prefer-offline --omit=dev --ignore-scripts --no-audit --no-fund
 
 FROM node:${NODE_VERSION}-alpine AS builder
 ARG APP
@@ -56,7 +56,7 @@ WORKDIR /app
 COPY --from=builder /workspace/dist/apps/${APP}/package.json ./package.json
 COPY --from=builder /workspace/dist/apps/${APP}/package-lock.json ./package-lock.json
 RUN --mount=type=cache,target=/root/.npm \
-    npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
+    npm ci --prefer-offline --omit=dev --ignore-scripts --no-audit --no-fund
 # Prisma client được generate ở builder (lifecycle scripts đã bị chặn), nên copy
 # engine đúng platform sang runtime sau khi cài dependency đã prune.
 COPY --chown=node:node --from=builder /workspace/node_modules/.prisma ./node_modules/.prisma

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma, type PayoutStatement } from '@prisma/client';
 
-import { PrismaService } from '@orca/db';
+import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
 import type { CursorPaginatedData } from '@orca/shared';
 
@@ -47,72 +47,80 @@ export class PayoutQueryService {
     target?: string,
   ): Promise<Buffer> {
     const tenantId = ledgerSeller(actor, target);
-    const content = await this.db.withOrcaActor(
-      orcaDatabaseContext(actor, 'finance.read', { tenantId }),
-      async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${'seller-finance:' + tenantId},0))`;
-        const row = await tx.payoutStatement.findFirst({
-          where: { id, tenantId },
-          include: { orcaTenant: { select: { name: true } } },
-        });
-        if (!row)
-          throw commercialError(
-            'PAYOUT_NOT_FOUND',
-            'The statement is unavailable in this seller scope.',
-            'NOT_FOUND',
-          );
-        if (!row.cutoffAt || row.status === 'DRAFT')
-          throw commercialError(
-            'PAYOUT_PDF_NOT_SENT',
-            'Only a sent current-baseline statement can be exported.',
-            'BUSINESS_RULE',
-          );
-        const lines = await tx.payoutLine.findMany({
-          where: { tenantId, statementId: id },
-          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-          take: 10001,
-          select: {
-            id: true,
-            ledgerEntryId: true,
-            includedAmountVnd: true,
-            lineStatus: true,
-            carryForwardFromLineId: true,
-            orcaLedgerEntry: { select: { entryType: true } },
-          },
-        });
-        if (lines.length > 10000)
-          throw commercialError(
-            'PAYOUT_EXPORT_LIMIT',
-            'This statement exceeds the reviewed export limit.',
-            'BUSINESS_RULE',
-          );
-        return {
-          statement: {
-            id: row.id,
-            tenantId: row.tenantId,
-            sellerName: row.orcaTenant.name,
-            revision: row.revision,
-            version: row.version,
-            status: row.status,
-            periodStart: row.periodStart,
-            periodEnd: row.periodEnd,
-            reviewDeadlineAt: row.reviewDeadlineAt,
-            openingBalanceVnd: row.openingBalanceVnd.toFixed(0),
-            closingBalanceVnd: row.closingBalanceVnd.toFixed(0),
-            eligibleAmountVnd: row.eligibleAmountVnd.toFixed(0),
-            approvedAmountVnd: row.approvedAmountVnd?.toFixed(0) ?? null,
-          },
-          lines: lines.map((line) => ({
-            id: line.id,
-            ledgerEntryId: line.ledgerEntryId,
-            entryType: line.orcaLedgerEntry.entryType,
-            amountVnd: line.includedAmountVnd.toFixed(0),
-            lineStatus: line.lineStatus,
-            carryForwardFromLineId: line.carryForwardFromLineId,
-          })),
-        };
-      },
+    return this.pdfForNotification(
+      { ...orcaDatabaseContext(actor, 'finance.read', { tenantId }), tenantId },
+      id,
     );
+  }
+
+  async pdfForNotification(
+    context: OrcaDatabaseContext & { tenantId: string },
+    id: string,
+  ): Promise<Buffer> {
+    const { tenantId } = context;
+    const content = await this.db.withOrcaActor(context, async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${'seller-finance:' + tenantId},0))`;
+      const row = await tx.payoutStatement.findFirst({
+        where: { id, tenantId },
+        include: { orcaTenant: { select: { name: true } } },
+      });
+      if (!row)
+        throw commercialError(
+          'PAYOUT_NOT_FOUND',
+          'The statement is unavailable in this seller scope.',
+          'NOT_FOUND',
+        );
+      if (!row.cutoffAt || row.status === 'DRAFT')
+        throw commercialError(
+          'PAYOUT_PDF_NOT_SENT',
+          'Only a sent current-baseline statement can be exported.',
+          'BUSINESS_RULE',
+        );
+      const lines = await tx.payoutLine.findMany({
+        where: { tenantId, statementId: id },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        take: 10001,
+        select: {
+          id: true,
+          ledgerEntryId: true,
+          includedAmountVnd: true,
+          lineStatus: true,
+          carryForwardFromLineId: true,
+          orcaLedgerEntry: { select: { entryType: true } },
+        },
+      });
+      if (lines.length > 10000)
+        throw commercialError(
+          'PAYOUT_EXPORT_LIMIT',
+          'This statement exceeds the reviewed export limit.',
+          'BUSINESS_RULE',
+        );
+      return {
+        statement: {
+          id: row.id,
+          tenantId: row.tenantId,
+          sellerName: row.orcaTenant.name,
+          revision: row.revision,
+          version: row.version,
+          status: row.status,
+          periodStart: row.periodStart,
+          periodEnd: row.periodEnd,
+          reviewDeadlineAt: row.reviewDeadlineAt,
+          openingBalanceVnd: row.openingBalanceVnd.toFixed(0),
+          closingBalanceVnd: row.closingBalanceVnd.toFixed(0),
+          eligibleAmountVnd: row.eligibleAmountVnd.toFixed(0),
+          approvedAmountVnd: row.approvedAmountVnd?.toFixed(0) ?? null,
+        },
+        lines: lines.map((line) => ({
+          id: line.id,
+          ledgerEntryId: line.ledgerEntryId,
+          entryType: line.orcaLedgerEntry.entryType,
+          amountVnd: line.includedAmountVnd.toFixed(0),
+          lineStatus: line.lineStatus,
+          carryForwardFromLineId: line.carryForwardFromLineId,
+        })),
+      };
+    });
     const bytes = await payoutStatementPdf(content.statement, content.lines);
     if (bytes.length > 4 * 1024 * 1024)
       throw commercialError(

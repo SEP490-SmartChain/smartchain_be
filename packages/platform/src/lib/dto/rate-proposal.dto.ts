@@ -5,9 +5,7 @@ import {
   IsInt,
   IsOptional,
   IsString,
-  IsUUID,
   Length,
-  Matches,
   Max,
   Min,
 } from 'class-validator';
@@ -54,11 +52,4 @@ export class RateProposalListQueryDto {
   @Min(1)
   @Max(100)
   limit?: number;
-}
-
-export class PurchaseCardSuggestionQueryDto {
-  @ApiProperty() @IsUUID('4') serviceId!: string;
-  @ApiProperty({ description: 'Carrier zone code, e.g. NOI_TINH' })
-  @Matches(/^[A-Z0-9_-]{1,40}$/)
-  zone!: string;
 }

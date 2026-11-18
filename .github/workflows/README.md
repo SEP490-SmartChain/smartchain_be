@@ -6,26 +6,46 @@
 feature/* -> pull request -> main -> production
 ```
 
-There is one deployed runtime environment. A push to `main` runs the full quality gate, prepares
-immutable `api`, `worker`, and `migrator` artifacts, verifies supply-chain evidence, backs up data,
-applies migrations once, and deploys production. A manual run is allowed only from `main` and acts
-as a force-rebuild path.
+There is one deployed runtime environment. A release can run its quality gate locally before the
+release PR. CD verifies a signed Git tag for the exact merge tree, then prepares immutable
+`api`, `worker`, and `migrator`
+artifacts, verifies supply-chain evidence, backs up data, applies migrations once, and deploys
+production. A manual run is allowed only from `main` and runs the full gate and image rebuild.
+
+### Release with local CI
+
+1. Create the release head commit with `[skip ci]` in its body so this PR does not start a GitHub
+   CI run. GitHub applies required PR checks if configured. Merge via the regular PR controls.
+2. Compare `git merge-tree --write-tree origin/main HEAD` with `git rev-parse 'HEAD^{tree}'`.
+   Continue only if they match. Generate Prisma Client, run `npm run check:local`, run the CI
+   script regression tests and `packages/db/prisma/tests/run-context-postgres.sh --release`,
+   then run `npm exec nx -- run db:rls` against its disposable database.
+3. Use an approved SSH signing key to create a signed `local-ci/<HEAD SHA>` tag for `HEAD`.
+   Its message is three lines in this order: `orca-local-ci-v1`, `base <origin/main SHA>`,
+   `tree <tested tree SHA>`. Push the tag with the release branch. The public signer list is
+   `.github/workflows/local-release-signers`.
+4. Use a merge commit into `main` and give the merge commit a message without a GitHub skip
+   directive. CD reuses the result only after verifying the tag's signer, release head, previous
+   `main` commit and merged tree. Missing or invalid evidence runs the full CD quality gate.
 
 | Workflow                  | Responsibility                                                     |
 | ------------------------- | ------------------------------------------------------------------ |
 | `ci.yml`                  | Nx quality gate, dependency/security/workflow/Compose checks       |
-| `reusable-node-ci.yml`    | Quality/E2E gate, migration check, Nx cache, affected Docker plan  |
+| `reusable-node-ci.yml`    | Quality/E2E gate, migration check and Nx cache                     |
 | `reusable-docker.yml`     | Build affected images, reuse unchanged digests, scan/sign new ones |
 | `cd.yml`                  | Validate `main`, prepare artifacts, and deploy production          |
 | `reusable-vps-deploy.yml` | Verify artifacts, sync files, backup, deploy, and rollback         |
 | `bootstrap-vps.yml`       | One-time `/srv/orca` and Docker-network bootstrap                  |
 
-All jobs use GitHub-hosted `ubuntu-latest` runners. Each job receives a fresh VM; there is no
-persistent runner to register on the VPS. See [GitHub-hosted runners](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners).
+All jobs use runners registered for the project with the `self-hosted` label. See
+[self-hosted runners](https://docs.github.com/en/actions/concepts/runners/self-hosted-runners).
 Nx uses one parallel task, CodeQL uses one thread with a 3 GiB total memory budget, and Docker
 builds one image at a time. The quality gate still generates the native Prisma client and verifies
 engine loading from the built API/worker paths. Deployment and bootstrap connect to the VPS over
 SSH with the configured known-hosts secret.
+
+The PR dependency audit reads production dependency versions from `package-lock.json`.
+The quality gate installs dependencies with `npm ci` and validates the lockfile against the manifest.
 
 The PR filesystem scan extracts Trivy 0.70.0 from the official Docker Hub image,
 pinned to its manifest digest. This avoids release asset downloads that returned
@@ -55,7 +75,7 @@ runner with an appropriate evaluator budget.
 
 ## Affected Docker builds
 
-For a `main` push, `reusable-node-ci.yml` compares the current commit with the most recent
+For a `main` push, the Docker plan in `cd.yml` compares the current commit with the most recent
 successful `cd.yml` push on `main`. Nx maps that complete change range to the production
 artifacts:
 
@@ -70,6 +90,28 @@ artifacts:
 `mock3pl` remains a local/dev project and participates in the code quality gate, but CD does not
 publish or deploy it. Traefik routes `production-api` and the long-lived n8n service; it has no
 Docker socket access.
+
+### Build cache on self-hosted runners
+
+The quality job and Docker builds use `npm ci --prefer-offline` with the lockfile.
+npm reads available packages from its cache and fetches missing entries. BuildKit
+keeps the npm cache mount across Dockerfile stages. A reused image needs only the
+Buildx CLI for registry operations. CD resolves its source tag once, retags the
+immutable digest and checks the destination tag. A missing CLI or source digest
+selects the full build path, where the pinned setup action runs.
+
+By default each image uses its existing GitHub Actions build cache. Set the
+repository variable `CD_PERSISTENT_BUILDKIT_CACHE=true` only when the build jobs
+run on a persistent CD machine with a Docker daemon isolated from PR workloads.
+The builder name includes the repository ID. BuildKit keeps local state between
+jobs and uses one worker at a time. Its garbage collector targets 8 GB of cache,
+reserves 1 GB for cache and aims to keep 5 GB of disk free. Active builds may
+temporarily use more disk. Set the variable to `false` or remove it to use the
+GitHub cache on the next run. The local cache volume stays on the host.
+
+Compare Actions timings for PR dependency installation and for CD build and
+reuse jobs separately. Compare the same target and platform on a cold build and
+a subsequent warm build. Queue time and VPS backup duration are separate costs.
 
 ## Cosign download failures
 
@@ -120,3 +162,18 @@ The quality job provisions restricted application and worker logins only in its 
 loopback `orca_test` database. Worker grants and RLS remain migration-owned. Inventory TTL
 tests receive `INVENTORY_TEST_WORKER_URL` and use the disposable Redis service through port
 `16379`; the other suites retain port `6379`. These test passwords are fixture values, not VPS secrets.
+
+### Integration tests on pull requests
+
+The quality job uses the PR diff and Nx affected projects to select catalog,
+inventory, rules and the existing IAM integration groups. It logs its decision
+in **Select PR integration groups**. Ordinary TypeScript changes under a
+recognized business package and application unit-test changes can run a subset. Changes to application wiring,
+IAM, DB, shared code, authorization rules, workflow or test configuration,
+deletions, and unclassified paths run all four groups. A missing comparison
+or unusable Nx result selects the full schedule. Docs-only changes can have
+an empty domain list. Every PR still runs the separate disposable PostgreSQL
+RLS acceptance test. Full CD runs execute all four groups.
+
+Catalog unit tests exclude `*.integration.spec.ts`. The catalog integration
+target owns those files and runs them serially against the CI database.

@@ -233,6 +233,12 @@ Generator đồng thời tạo `packages/orders/src/lib/adapters/seller-sheet-fe
 
 ## SS-1035 — WF-11 and WF-13
 
+For system-wide delivery, import `orca-wf11-shared-seller-notifications.json`
+and `orca-wf13-shared-seller-notifications.json` from `workflows/`. Bind the same
+**ORCA Seller Notification Edge** credential to both and configure SMTP once.
+The shared schedules discover eligible seller notifications each minute.
+See the [shared workflow release and canary steps](../../docs/SS-1035-SELLER-NOTIFICATIONS.md#shared-wf-11-and-wf-13-without-seller-owner-credentials).
+
 Exports: `workflows/orca-wf11-seller-notifications.json` and
 `workflows/orca-wf13-seller-notifications.json`. Regenerate with
 `node infrastructure/n8n/build-seller-notification-workflows.mjs`.

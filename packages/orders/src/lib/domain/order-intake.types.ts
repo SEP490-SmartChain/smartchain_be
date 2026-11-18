@@ -29,6 +29,7 @@ export interface OrderIntakeInput {
   /** Explicit total recipient collection, including any buyer freight. Never added to legacy COD. */
   readonly collectionAmount?: string;
   readonly deliveryNote?: string;
+  readonly deliveryTier?: 'ECONOMY' | 'BALANCED' | 'EXPRESS';
   readonly paymentBreakdown?: OrderPaymentBreakdown;
   readonly externalOrderCode: string;
   readonly sourceChannel: string;

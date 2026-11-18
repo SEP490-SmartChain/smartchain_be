@@ -21,6 +21,16 @@ const quote = (scenarioId: string, serviceId: string, priceVnd: number) => ({
 });
 
 describe('buildQuoteRows', () => {
+  it('preserves the carrier arrival timestamp without reconstructing it from a rounded duration', () => {
+    const expectedDeliveryAt = '2026-11-24T05:00:00.000Z';
+    const [row] = buildQuoteRows(
+      [{ ...quote('a', 'ghtk', 20000), expectedDeliveryAt }],
+      new Map(),
+      [scenario('a')],
+      names,
+    );
+    expect(row?.quotes[0]?.expectedDeliveryAt).toBe(expectedDeliveryAt);
+  });
   it('puts the carriers of one province and weight in the same row', () => {
     const rows = buildQuoteRows(
       [quote('a', 'ghtk', 32500), quote('b', 'ghn', 30000)],

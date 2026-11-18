@@ -75,11 +75,7 @@ export class AllocationPolicyService extends AllocationPolicyPort {
     }
     const result = this.engine.evaluate('ALLOCATION', { ...facts, rules });
     const strategy = result?.action['strategy'] ?? 'NEAREST_WAREHOUSE';
-    if (
-      strategy !== 'NEAREST_WAREHOUSE' &&
-      strategy !== 'EXPIRY_FIRST' &&
-      strategy !== 'TOTAL_COST'
-    )
+    if (strategy !== 'NEAREST_WAREHOUSE' && strategy !== 'EXPIRY_FIRST')
       throw new ApplicationError({
         category: 'BUSINESS_RULE',
         code: 'RULE.INVALID_CONFIGURATION',

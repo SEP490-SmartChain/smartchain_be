@@ -36,7 +36,7 @@ describe('RuleEngine.evaluate', () => {
     },
   );
 
-  it.each(['NEAREST_WAREHOUSE', 'EXPIRY_FIRST', 'TOTAL_COST'] as const)(
+  it.each(['NEAREST_WAREHOUSE', 'EXPIRY_FIRST'] as const)(
     'returns %s and the effective rule version when its condition matches',
     (strategy) => {
       const input = rule({ action: { strategy }, version: 7 });
@@ -66,7 +66,7 @@ describe('RuleEngine.evaluate', () => {
       id: 'foreign',
       priority: 0,
       exceptionTenantId: 'seller-b',
-      action: { strategy: 'TOTAL_COST' },
+      action: { strategy: 'NEAREST_WAREHOUSE' },
     });
 
     const result = new RuleEngine().evaluate('ALLOCATION', {
@@ -383,7 +383,7 @@ describe('RuleEngine.evaluate', () => {
       },
     },
     { condition: { kind: 'ANY', conditions: [] } },
-    { action: { strategy: 'TOTAL_COST', script: 'secret' } },
+    { action: { strategy: 'NEAREST_WAREHOUSE', script: 'secret' } },
   ])(
     'rejects with RULES.INVALID_SNAPSHOT for malformed configuration %j',
     (overrides) => {

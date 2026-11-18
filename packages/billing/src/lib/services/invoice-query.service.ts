@@ -2,7 +2,7 @@ import { Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 
-import { PrismaService } from '@orca/db';
+import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
 import type { CursorPaginatedData } from '@orca/shared';
 
@@ -254,8 +254,19 @@ export class InvoiceQueryService {
     target?: string,
   ): Promise<Buffer> {
     const tenantId = this.seller(actor, target);
+    return this.pdfForNotification(
+      { ...orcaDatabaseContext(actor, 'finance.read', { tenantId }), tenantId },
+      id,
+    );
+  }
+
+  async pdfForNotification(
+    context: OrcaDatabaseContext & { tenantId: string },
+    id: string,
+  ): Promise<Buffer> {
+    const tenantId = context.tenantId;
     const { invoice, rows } = await this.db.withOrcaActor(
-      orcaDatabaseContext(actor, 'finance.read', { tenantId }),
+      context,
       async (tx) => {
         const row = await tx.invoice.findFirst({
           where: { id, tenantId },

@@ -2032,6 +2032,8 @@ model Order {
   codAmount           Decimal              @map("cod_amount") @db.Decimal(14, 2)
   totalAmount         Decimal              @map("total_amount") @db.Decimal(14, 2)
   shippingFeePayer    ShippingFeePayer     @map("shipping_fee_payer")
+  /// Seller's delivery promise; carrier selection remains an ORCA platform decision.
+  deliveryTier        String               @default("ECONOMY") @map("delivery_tier")
   customerShippingFee Decimal              @map("customer_shipping_fee") @db.Decimal(14, 2)
   deliveryNote        String?              @map("delivery_note")
   internalNote        String?              @map("internal_note")
@@ -2597,7 +2599,10 @@ model Shipment {
   bookingRef                          String?                 @map("booking_ref")
   purchaseExpectedFeeVnd              Decimal?                @map("purchase_expected_fee_vnd") @db.Decimal(20, 0)
   sellerFreightSnapshotVnd            Decimal?                @map("seller_freight_snapshot_vnd") @db.Decimal(20, 0)
-  reconciledCostVnd                   Decimal?                @map("reconciled_cost_vnd") @db.Decimal(20, 0)
+  /// Fee the carrier reported when the waybill was created (API-priced dispatch). Set once at
+  /// confirmation; when present it is the seller freight charge instead of the prebooking quote.
+  carrierChargedFeeVnd                Decimal?                @map("carrier_charged_fee_vnd") @db.Decimal(20, 0)
+  reconciledCostVnd                  Decimal?                @map("reconciled_cost_vnd") @db.Decimal(20, 0)
   packingRecordId                    String?                 @map("packing_record_id") @db.Uuid
   codAmountVnd                       Decimal?                @map("cod_amount_vnd") @db.Decimal(20, 0)
   ratingSnapshot                     Json?                   @map("rating_snapshot") @db.JsonB

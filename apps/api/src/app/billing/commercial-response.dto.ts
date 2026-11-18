@@ -141,11 +141,26 @@ export class TariffChoiceDto extends CommercialIdDto {
     | string
     | null;
 }
+class PublishedAgreementDetailsDto {
+  @ApiProperty() versionRef!: string;
+  @ApiProperty() serviceTariffVersionId!: string;
+  @ApiProperty() freightTariffVersionId!: string;
+  @ApiProperty() depositRequiredVnd!: string;
+  @ApiProperty() creditLimitVnd!: string;
+  @ApiProperty() claimCapVnd!: string;
+  @ApiProperty() signerRole!: string;
+  @ApiProperty() templateId!: string;
+  @ApiProperty() compositionMode!: string;
+}
 export class PlanChoiceDto extends SellerResourceDto {
   @ApiProperty({ type: String, nullable: true })
   publishedAgreementVersionRef!: string | null;
   @ApiProperty({ type: String, nullable: true })
   availableAgreementVersionRef!: string | null;
+  @ApiProperty({ type: Number, nullable: true })
+  supersededByPlanVersionNo!: number | null;
+  @ApiProperty({ type: PublishedAgreementDetailsDto, nullable: true })
+  publishedAgreement!: PublishedAgreementDetailsDto | null;
   @ApiProperty() code!: string;
   @ApiProperty() versionNo!: number;
   @ApiProperty() monthlyFeeVnd!: string;

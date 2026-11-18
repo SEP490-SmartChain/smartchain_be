@@ -84,6 +84,15 @@ export class IngestOrderDto implements OrderIntakeInput {
   @Text(0, 500)
   deliveryNote?: string;
   @ApiPropertyOptional({
+    enum: ['ECONOMY', 'BALANCED', 'EXPRESS'],
+    default: 'ECONOMY',
+  })
+  @ValidateIf((_object, value: unknown) => value !== undefined)
+  @IsIn(['ECONOMY', 'BALANCED', 'EXPRESS'], {
+    message: i18nMessage('validation.enum'),
+  })
+  deliveryTier?: 'ECONOMY' | 'BALANCED' | 'EXPRESS';
+  @ApiPropertyOptional({
     type: OrderPaymentBreakdownDto,
     description:
       'Optional detailed seller payment declaration. Legacy COD and customerShippingFee must match its outstanding amounts. Omit when using collectionAmount.',

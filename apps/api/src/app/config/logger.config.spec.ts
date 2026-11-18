@@ -2,8 +2,40 @@ import type { ConfigService } from '@nestjs/config';
 import pino from 'pino';
 
 import { createLoggerParams } from './logger.config';
+import { getRequestPath } from '../common/http/request-context';
 
 describe('createLoggerParams', () => {
+  it('removes carrier query credentials from logs and response metadata and redacts carrier headers', () => {
+    const options = createLoggerParams({
+      get: () => 'test',
+    } as unknown as ConfigService).pinoHttp as pino.LoggerOptions;
+    let output = '';
+    const logger = pino(
+      {
+        level: 'info',
+        redact: options.redact,
+        serializers: options.serializers,
+      },
+      {
+        write: (value: string) => {
+          output += value;
+        },
+      },
+    );
+    const url = '/api/v1/webhooks/carriers/GHTK?hash=synthetic-query-secret';
+    logger.info({
+      req: {
+        url,
+        headers: { 'x-orca-webhook-token': 'synthetic-header-secret' },
+      },
+    });
+    expect(output).not.toContain('synthetic-query-secret');
+    expect(output).not.toContain('synthetic-header-secret');
+    expect(output).toContain('/api/v1/webhooks/carriers/GHTK');
+    expect(getRequestPath({ method: 'POST', url, headers: {} })).toBe(
+      '/api/v1/webhooks/carriers/GHTK',
+    );
+  });
   const mockConfig = {
     get: jest.fn((key: string, defaultVal?: unknown) => {
       if (key === 'NODE_ENV') return 'test';

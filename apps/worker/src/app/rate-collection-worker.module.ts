@@ -92,6 +92,7 @@ export class RateCollectionProcessor extends WorkerHost {
   }
 
   private async scheduleConnectedAccounts(): Promise<{ queued: number }> {
+    await this.planner.ensureGenerated();
     const accounts = await this.db.withSystemJobContext(
       'rate_collection',
       'carrier.read',
@@ -106,7 +107,7 @@ export class RateCollectionProcessor extends WorkerHost {
               deletedAt: null,
             },
           },
-          select: { id: true, carrierId: true },
+          select: { id: true, carrierId: true, warehouseId: true },
           orderBy: [{ carrierId: 'asc' }, { id: 'asc' }],
           take: 200,
         }),
@@ -124,13 +125,17 @@ export class RateCollectionProcessor extends WorkerHost {
         'carrier_purchase.read',
         (tx) =>
           tx.rateCollectionScenario.findMany({
-            where: { carrierId: account.carrierId, isActive: true },
+            where: {
+              carrierId: account.carrierId,
+              originWarehouseId: account.warehouseId,
+              isActive: true,
+            },
             select: { id: true },
             orderBy: { id: 'asc' },
             take: 501,
           }),
       );
-      if (scenarioIds.length > 500) continue;
+      if (!scenarioIds.length || scenarioIds.length > 500) continue;
       const idempotencyKey = `schedule:${account.id}:${localDate}`;
       const contentHash = collectionContentHash(
         account.id,
@@ -204,11 +209,25 @@ export class RateCollectionProcessor extends WorkerHost {
           },
         }),
     );
+    // RLS shows carrier_accounts only to `carrier.read`; a nested select under
+    // `carrier_purchase.read` silently returns null, so the account is read on its own.
+    const carrierAccountId = job?.carrierAccountId;
+    const carrierAccount = carrierAccountId
+      ? await this.db.withSystemJobContext(scope, 'carrier.read', (tx) =>
+          tx.carrierAccount.findFirst({
+            where: { id: carrierAccountId, carrierId: job.carrierId },
+            select: { warehouseId: true, environment: true, status: true },
+          }),
+        )
+      : null;
     if (
       !job ||
       job.source !== RateCollectionSource.SANDBOX_API ||
-      !job.carrierAccountId ||
-      job.environment !== DeploymentEnvironment.SANDBOX
+      !carrierAccountId ||
+      !carrierAccount ||
+      job.environment !== DeploymentEnvironment.SANDBOX ||
+      carrierAccount.environment !== DeploymentEnvironment.SANDBOX ||
+      carrierAccount.status !== 'CONNECTED'
     )
       throw new Error('RATE_COLLECTION.JOB_INVALID');
     if (
@@ -231,6 +250,7 @@ export class RateCollectionProcessor extends WorkerHost {
           }),
       );
     }
+    const originWarehouseId = carrierAccount.warehouseId;
     try {
       await this.planner.ensureGenerated();
       const scenarios = await this.db.withSystemJobContext(
@@ -238,7 +258,11 @@ export class RateCollectionProcessor extends WorkerHost {
         'carrier_purchase.read',
         (tx) =>
           tx.rateCollectionScenario.findMany({
-            where: { carrierId: job.carrierId, isActive: true },
+            where: {
+              carrierId: job.carrierId,
+              originWarehouseId,
+              isActive: true,
+            },
             select: {
               id: true,
               serviceId: true,
@@ -274,7 +298,7 @@ export class RateCollectionProcessor extends WorkerHost {
               jobId: collectionJobId,
               action: 'carrier.read',
             },
-            job.carrierAccountId,
+            carrierAccountId,
             {
               serviceId: scenario.serviceId,
               originDivisionCode: scenario.originDivisionCode,

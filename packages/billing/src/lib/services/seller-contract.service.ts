@@ -13,7 +13,14 @@ import {
 import { PrivateArtifactStorage } from '@orca/uploads';
 
 import { commercialError } from '../domain/commercial.errors';
-import { canonicalJson, sha256 } from '../domain/commercial.rules';
+import {
+  canonicalJson,
+  effectivePlanWindow,
+  isPublishedTariffEffective,
+  latestSigningAgreement,
+  publishedSigningAgreement,
+  sha256,
+} from '../domain/commercial.rules';
 import {
   assertRegisteredBusinessProfile,
   normalizedBusinessProfile,
@@ -210,26 +217,20 @@ export class SellerContractService {
         ? await tx.servicePlanVersion.findFirst({
             where: {
               planId: agreement.plan.planId,
-              effectiveFrom: { lte: now },
-              OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }],
+              ...effectivePlanWindow(now),
+              agreements: { some: publishedSigningAgreement },
             },
             orderBy: { versionNo: 'desc' },
-            select: { id: true },
+            select: {
+              agreements: { ...latestSigningAgreement, select: { id: true } },
+            },
           })
         : null;
       if (
         !agreement ||
-        currentPlan?.id !== agreement.planVersionId ||
-        agreement.plan.effectiveFrom > now ||
-        (agreement.plan.effectiveTo && agreement.plan.effectiveTo <= now) ||
-        agreement.serviceTariff.status !== 'PUBLISHED' ||
-        agreement.freightTariff.status !== 'PUBLISHED' ||
-        agreement.serviceTariff.effectiveFrom > now ||
-        (agreement.serviceTariff.effectiveTo &&
-          agreement.serviceTariff.effectiveTo <= now) ||
-        agreement.freightTariff.effectiveFrom > now ||
-        (agreement.freightTariff.effectiveTo &&
-          agreement.freightTariff.effectiveTo <= now) ||
+        currentPlan?.agreements[0]?.id !== agreement.id ||
+        !isPublishedTariffEffective(agreement.serviceTariff, now) ||
+        !isPublishedTariffEffective(agreement.freightTariff, now) ||
         agreement.plan.orcaPlan.code === 'ENTERPRISE'
       )
         throw commercialError(
@@ -469,27 +470,41 @@ export class SellerContractService {
         row.signerRole,
         true,
       );
+      const ownerInvite = document.invites.find(
+        (invite) =>
+          invite.id === row.inviteId &&
+          invite.roleId === document.roleId &&
+          invite.email.toLowerCase() === row.signerEmail.toLowerCase(),
+      );
+      const adminInvite = document.invites.find(
+        (invite) =>
+          invite.roleId === document.adminRole?.id &&
+          invite.email.toLowerCase() === snapshot['adminSignerEmail'],
+      );
       if (
         document.name !== `ORCA-${row.id}` ||
         document.invites.length !== 2 ||
-        !document.invites.some(
-          (invite) =>
-            invite.id === row.inviteId &&
-            invite.roleId === document.roleId &&
-            invite.email.toLowerCase() === row.signerEmail.toLowerCase() &&
-            invite.status === 'pending',
-        ) ||
-        !document.invites.some(
-          (invite) =>
-            invite.roleId === document.adminRole?.id &&
-            invite.email.toLowerCase() === snapshot['adminSignerEmail'] &&
-            ['pending', 'fulfilled'].includes(invite.status),
-        )
+        !ownerInvite ||
+        !adminInvite ||
+        ownerInvite === adminInvite ||
+        !['pending', 'fulfilled'].includes(ownerInvite.status) ||
+        !['pending', 'fulfilled'].includes(adminInvite.status)
       )
         throw commercialError(
           'SIGNING_SESSION_UNAVAILABLE',
           'This signing session is not ready or belongs to a different current signer.',
         );
+      if (ownerInvite.status === 'fulfilled') {
+        throw adminInvite.status === 'pending'
+          ? commercialError(
+              'SIGNING_WAITING_FOR_ADMIN',
+              'Your signature is recorded. The contract is now awaiting the ORCA signer.',
+            )
+          : commercialError(
+              'SIGNING_WAITING_FOR_VERIFICATION',
+              'Both parties signed. ORCA is verifying the contract.',
+            );
+      }
     }
     const signingUrl = await this.signNow.signingLink(
       row.documentId,

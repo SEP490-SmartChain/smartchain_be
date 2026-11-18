@@ -1,16 +1,20 @@
 import 'reflect-metadata';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
 import {
   BillingNotificationSource,
+  InvoiceQueryService,
   MonthlyInvoiceService,
   PayoutCommandService,
   PayoutQueryService,
   WeeklyPayoutService,
 } from '@orca/billing';
-import { SellerNotificationService } from '@orca/fanout';
+import {
+  SellerNotificationEdgeService,
+  SellerNotificationService,
+} from '@orca/fanout';
 import { OrderNotificationSource } from '@orca/orders';
 import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
 import { PrivateArtifactStorage } from '@orca/uploads';
@@ -361,6 +365,110 @@ const monday = new Date('2026-11-02T00:00:00Z'),
       if (!invoiceId) throw new Error('Expected a recurring invoice');
       return { tenantId, userId, actor, invoiceId };
     }
+
+    it('delivers shared invoice and held-order tickets for different sellers without Owner credentials', async () => {
+      const billed = await commercial();
+      const order = await held();
+      const key = 'synthetic-key-for-notification-integration';
+      const ticketKey = 'synthetic-backend-signing-key';
+      const invoices = new InvoiceQueryService(app, clock);
+      const payouts = new PayoutQueryService(app);
+      let now = time.valueOf();
+      const edge = new SellerNotificationEdgeService(
+        app,
+        service,
+        (scope, kind, id) =>
+          (kind === 'invoice' ? invoices : payouts).pdfForNotification(
+            scope,
+            id,
+          ),
+        key,
+        ticketKey,
+        null,
+        () => now,
+      );
+      const canary = new SellerNotificationEdgeService(
+        app,
+        service,
+        () =>
+          Promise.reject(
+            new Error('Claim outside test tenant must not read documents'),
+          ),
+        key,
+        ticketKey,
+        billed.tenantId,
+        () => now,
+      );
+      await expect(edge.poll('other-key', 'BILLING')).rejects.toMatchObject({
+        code: 'SELLER_NOTIFICATION.EDGE_UNAUTHENTICATED',
+      });
+      for (const [family, expectedTopic, userId] of [
+        ['BILLING', 'invoice.issued', billed.actor.userId],
+        ['ORDERS', 'order.on_hold', order.actor.userId],
+      ] as const) {
+        const { items } = await edge.poll(key, family);
+        expect(items).toHaveLength(1);
+        const ticket = items[0]?.ticket ?? '';
+        const claimRef = randomUUID();
+        if (family === 'ORDERS') {
+          expect((await canary.poll(key, 'ORDERS')).items).toEqual([]);
+          await expect(
+            canary.claim(key, ticket, claimRef),
+          ).rejects.toMatchObject({
+            code: 'SELLER_NOTIFICATION.EDGE_UNAUTHENTICATED',
+          });
+        }
+        await expect(
+          edge.claim(key, `${ticket}x`, claimRef),
+        ).rejects.toMatchObject({
+          code: 'SELLER_NOTIFICATION.EDGE_UNAUTHENTICATED',
+        });
+        const [payload] = ticket.split('.');
+        const forged = createHmac('sha256', key)
+          .update(`orca:seller-notice:v1:${payload}`)
+          .digest('base64url');
+        await expect(
+          edge.claim(key, `${payload}.${forged}`, claimRef),
+        ).rejects.toMatchObject({
+          code: 'SELLER_NOTIFICATION.EDGE_UNAUTHENTICATED',
+        });
+        const result = await edge.claim(key, ticket, claimRef);
+        expect(result).toMatchObject({
+          shouldSend: true,
+          notice: {
+            payload: { topic: expectedTopic },
+            recipient: `${userId}@example.test`,
+          },
+        });
+        if (!result.shouldSend)
+          throw new Error('Expected a successful integration claim');
+        if (family === 'BILLING') {
+          expect(
+            Buffer.from(result.documentBase64 ?? '', 'base64')
+              .subarray(0, 5)
+              .toString(),
+          ).toBe('%PDF-');
+        } else {
+          expect(result.documentBase64).toBeNull();
+        }
+        await expect(edge.claim(key, ticket, randomUUID())).resolves.toEqual({
+          shouldSend: false,
+        });
+        await expect(
+          edge.outcome(key, ticket, randomUUID(), 'DELIVERED'),
+        ).rejects.toMatchObject({
+          code: 'SELLER_NOTIFICATION.CLAIM_CONFLICT',
+        });
+        await expect(
+          edge.outcome(key, ticket, claimRef, 'DELIVERED'),
+        ).resolves.toEqual({ status: 'DELIVERED' });
+        expect((await edge.poll(key, family)).items).toHaveLength(0);
+        now += 15 * 60_000;
+        await expect(edge.claim(key, ticket, claimRef)).rejects.toMatchObject({
+          code: 'SELLER_NOTIFICATION.EDGE_UNAUTHENTICATED',
+        });
+      }
+    });
 
     it('captures invoice intents exactly once under concurrent refresh and pairs each with an outbound event', async () => {
       const f = await commercial();

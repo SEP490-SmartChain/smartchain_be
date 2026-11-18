@@ -21,6 +21,16 @@ import {
 export const TRACKING_INGEST_JOB = 'tracking_ingest';
 const MAX_ATTEMPTS = 8;
 const LEASE_SECONDS = 120;
+/** Carrier progress that proves the parcel left the warehouse. */
+const CARRIER_PICKUP_STATUSES: ReadonlySet<string> = new Set([
+  'PICKED_UP',
+  'IN_TRANSIT',
+  'DELIVERED',
+]);
+/** Parcel status before the warehouse signs the carrier handover. */
+const PRE_HANDOVER_PARCEL_STATUS = 'LABEL_CREATED';
+export const HANDOVER_MISMATCH_REASON =
+  'HANDOVER.CARRIER_PICKUP_BEFORE_CONFIRMATION';
 
 interface ReceiptRow {
   readonly id: string;
@@ -237,6 +247,8 @@ export class TrackingIngestService {
     if (result === 'RECEIPT_CLOSED') return 'DUPLICATE';
     if (!result || !['APPLIED', 'RECORDED', 'DUPLICATE'].includes(result))
       throw new Error('TRACKING.APPLY_RESULT_INVALID');
+    if (result === 'APPLIED' && to && CARRIER_PICKUP_STATUSES.has(to))
+      await this.recordHandoverMismatch(shipment, receipt.id, to);
     // The apply transaction also creates the operational exception for unmapped/invalid transitions.
     await this.close(
       receipt,
@@ -245,6 +257,54 @@ export class TrackingIngestService {
         : (ignoreReason ?? result),
     );
     return result as IngestOutcome;
+  }
+
+  /**
+   * The carrier reports the parcel moving while the warehouse has not signed the handover.
+   * The shipment still advances (carrier truth); the warehouse record is not forced to
+   * HANDED_OVER. An Ops exception keeps the mismatch visible. sourceKey makes retries idempotent.
+   */
+  private recordHandoverMismatch(
+    shipment: ShipmentRow,
+    receiptId: string,
+    carrierStatus: string,
+  ): Promise<void> {
+    return this.prisma.withSystemJobContext(
+      TRACKING_INGEST_JOB,
+      'operational_exception.create',
+      async (tx) => {
+        const parcel = await tx.fulfillmentOrder.findFirst({
+          where: {
+            id: shipment.fulfillment_order_id,
+            tenantId: shipment.tenant_id,
+          },
+          select: { status: true },
+        });
+        if (parcel?.status !== PRE_HANDOVER_PARCEL_STATUS) return;
+        await tx.operationalException.upsert({
+          where: { sourceKey: `handover-mismatch:${shipment.shipment_id}` },
+          create: {
+            tenantId: shipment.tenant_id,
+            warehouseId: shipment.warehouse_id,
+            orderId: shipment.order_id,
+            aggregateType: 'shipment',
+            aggregateId: shipment.shipment_id,
+            reasonCode: HANDOVER_MISMATCH_REASON,
+            status: 'OPEN',
+            sourceKey: `handover-mismatch:${shipment.shipment_id}`,
+            correlationId: shipment.shipment_id,
+            evidenceRefs: {
+              shipmentId: shipment.shipment_id,
+              fulfillmentOrderId: shipment.fulfillment_order_id,
+              carrierStatus,
+              receiptId,
+            },
+          },
+          update: {},
+        });
+      },
+      { jobId: receiptId },
+    );
   }
 
   private close(receipt: ReceiptRow, result: string): Promise<void> {

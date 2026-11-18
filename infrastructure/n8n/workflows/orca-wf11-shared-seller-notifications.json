@@ -1,0 +1,285 @@
+{
+  "id": "orcaWf11SharedSellerNoticesV1",
+  "name": "ORCA WF-11 shared — invoices and payout review",
+  "active": false,
+  "nodes": [
+    {
+      "id": "schedule",
+      "name": "Check for seller notices",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0],
+      "parameters": {
+        "rule": { "interval": [{ "field": "minutes", "minutesInterval": 1 }] }
+      }
+    },
+    {
+      "id": "cursor",
+      "name": "Read next seller cursor",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 0],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const state = $getWorkflowStaticData('global'); return [{json:{cursor:state.cursor ?? undefined}}];"
+      }
+    },
+    {
+      "id": "poll",
+      "name": "Poll scoped notices",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 0],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.orcaaxis.tech/api/v1/seller-notification-edge/poll",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({family: 'BILLING', cursor: $json.cursor}) }}",
+        "options": {
+          "timeout": 30000,
+          "redirect": { "redirect": { "followRedirects": false } },
+          "response": { "response": { "neverError": true } }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "orca-seller-notification-edge-placeholder",
+          "name": "ORCA Seller Notification Edge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "tickets",
+      "name": "Expand signed tickets",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, 0],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const reply = $input.first().json; if (reply.success !== true || !Array.isArray(reply.data?.items)) throw new Error('SS1035.EDGE_POLL_FAILED'); const state = $getWorkflowStaticData('global'); state.cursor = reply.data.nextCursor ?? null; return reply.data.items.map(({ticket}) => ({json:{ticket}}));"
+      }
+    },
+    {
+      "id": "ref",
+      "name": "Generate delivery claim",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [880, 0],
+      "parameters": {
+        "action": "generate",
+        "encodingType": "uuid",
+        "dataPropertyName": "claimRef"
+      }
+    },
+    {
+      "id": "claim",
+      "name": "Claim scoped notice",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1100, 0],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.orcaaxis.tech/api/v1/seller-notification-edge/claim",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ticket:$json.ticket, claimRef:$json.claimRef}) }}",
+        "options": {
+          "timeout": 30000,
+          "redirect": { "redirect": { "followRedirects": false } },
+          "response": { "response": { "neverError": true } }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "orca-seller-notification-edge-placeholder",
+          "name": "ORCA Seller Notification Edge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "message",
+      "name": "Prepare scoped message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1320, 0],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function sellerNotificationMessage(claim, family) {\n  const titles = {\n    'invoice.issued': 'Hóa đơn ORCA đã phát hành',\n    'invoice.due_soon': 'Hóa đơn ORCA đến hạn sau 2 ngày',\n    'payout.sent': 'Bảng kê ORCA đang chờ bạn xác nhận',\n    'payout.approved': 'Bảng kê ORCA đã được duyệt',\n    'payout.review_reminder': 'Nhắc xác nhận bảng kê trước hạn tối nay',\n    'order.on_hold': 'Đơn hàng ORCA đang được giữ để kiểm tra',\n    'order.backorder': 'Đơn hàng ORCA đang chờ đủ hàng',\n    'order.hold_reminder': 'Nhắc kiểm tra đơn hàng đang giữ sau 24 giờ',\n    'order.backorder_followup': 'Đơn hàng vẫn đang chờ hàng sau 24 giờ',\n  };\n  const row = claim?.data;\n  if (\n    claim?.success !== true ||\n    row?.shouldSend !== true ||\n    row.family !== family ||\n    !titles[row.payload?.topic] ||\n    typeof row.recipient !== 'string' ||\n    !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(row.recipient) ||\n    typeof row.link !== 'string'\n  )\n    throw new Error('SS1035.INVALID_CLAIM');\n  const id = row.payload.resourceId;\n  if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id))\n    throw new Error('SS1035.INVALID_LINK');\n  const path = row.payload.topic.startsWith('invoice.')\n    ? `/billing?invoiceId=${id}`\n    : row.payload.topic.startsWith('payout.')\n      ? `/statements?statementId=${id}`\n      : `/orders?orderId=${id}`;\n  const origin = row.link.endsWith(path) ? row.link.slice(0, -path.length) : '';\n  if (\n    !/^https:\\/\\/[a-z0-9.-]+(?::[0-9]{1,5})?$/i.test(origin) &&\n    !/^http:\\/\\/(localhost|127\\.0\\.0\\.1)(?::[0-9]{1,5})?$/.test(origin)\n  )\n    throw new Error('SS1035.INVALID_LINK');\n  const text = `${titles[row.payload.topic]}\\nMã chứng từ/đơn: ${row.payload.resourceId}\\n${row.payload.topic.startsWith('payout.') ? 'Duyệt bảng kê chưa phải bằng chứng chuyển tiền. Xác nhận hoặc khiếu nại từng dòng trong tài khoản ORCA.\\n' : row.payload.topic.startsWith('order.') ? 'Kiểm tra lý do và thao tác được phép trong ORCA. Thông báo không tự hủy đơn, giữ hàng hay bỏ qua kiểm tra COD/công nợ.\\n' : 'Thông tin thanh toán hiện hành nằm trong tài khoản ORCA. Email không xác nhận đã thanh toán.\\n'}Đăng nhập ORCA: ${row.link}`;\n  return { recipient: row.recipient, subject: titles[row.payload.topic], text };\n}\nconst output=[];for(const [index,item] of $input.all().entries()){const reply=item.json;if(reply.success!==true||typeof reply.data?.shouldSend!=='boolean'){console.warn('SS1035.EDGE_CLAIM_FAILED');continue;}if(!reply.data.shouldSend)continue;const claim=reply.data.notice;const original=$('Generate delivery claim').itemMatching(index).json;const message={json:{...sellerNotificationMessage({success:true,data:claim},'BILLING'),ticket:original.ticket,claimRef:claim.claimRef},pairedItem:{item:index}};const bytes=Buffer.from(reply.data.documentBase64,'base64');if(bytes.length>4194304||bytes.subarray(0,5).toString()!=='%PDF-')throw new Error('SS1035.INVALID_PDF');message.binary={document:await this.helpers.prepareBinaryData(bytes,'orca-'+claim.payload.resourceId+'.pdf','application/pdf')};output.push(message);}return output;"
+      }
+    },
+    {
+      "id": "send",
+      "name": "Send seller email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1540, 0],
+      "parameters": {
+        "fromEmail": "notifications@example.invalid",
+        "toEmail": "={{ $json.recipient }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": { "attachments": "document" }
+      },
+      "credentials": {
+        "smtp": { "id": "orca-smtp-placeholder", "name": "ORCA SMTP" }
+      },
+      "retryOnFail": false,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "delivered",
+      "name": "Record provider acknowledgement",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1760, -100],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.orcaaxis.tech/api/v1/seller-notification-edge/outcome",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ticket: $('Prepare scoped message').item.json.ticket, claimRef: $('Prepare scoped message').item.json.claimRef, status: 'DELIVERED'}) }}",
+        "options": {
+          "timeout": 30000,
+          "redirect": { "redirect": { "followRedirects": false } },
+          "response": { "response": { "neverError": false } }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "orca-seller-notification-edge-placeholder",
+          "name": "ORCA Seller Notification Edge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "unknown",
+      "name": "Record uncertain provider outcome",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1760, 100],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.orcaaxis.tech/api/v1/seller-notification-edge/outcome",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ticket: $('Prepare scoped message').item.json.ticket, claimRef: $('Prepare scoped message').item.json.claimRef, status: 'UNKNOWN'}) }}",
+        "options": {
+          "timeout": 30000,
+          "redirect": { "redirect": { "followRedirects": false } },
+          "response": { "response": { "neverError": false } }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "orca-seller-notification-edge-placeholder",
+          "name": "ORCA Seller Notification Edge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "check",
+      "name": "Check outcome persistence",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1980, 0],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "for (const {json} of $input.all()) if (json.success !== true || !['DELIVERED','UNKNOWN'].includes(json.data?.status)) throw new Error('SS1035.OUTCOME_UNAVAILABLE'); return $input.all();"
+      }
+    }
+  ],
+  "connections": {
+    "Check for seller notices": {
+      "main": [
+        [{ "node": "Read next seller cursor", "type": "main", "index": 0 }]
+      ]
+    },
+    "Read next seller cursor": {
+      "main": [[{ "node": "Poll scoped notices", "type": "main", "index": 0 }]]
+    },
+    "Poll scoped notices": {
+      "main": [
+        [{ "node": "Expand signed tickets", "type": "main", "index": 0 }]
+      ]
+    },
+    "Expand signed tickets": {
+      "main": [
+        [{ "node": "Generate delivery claim", "type": "main", "index": 0 }]
+      ]
+    },
+    "Generate delivery claim": {
+      "main": [[{ "node": "Claim scoped notice", "type": "main", "index": 0 }]]
+    },
+    "Claim scoped notice": {
+      "main": [
+        [{ "node": "Prepare scoped message", "type": "main", "index": 0 }]
+      ]
+    },
+    "Prepare scoped message": {
+      "main": [[{ "node": "Send seller email", "type": "main", "index": 0 }]]
+    },
+    "Send seller email": {
+      "main": [
+        [
+          {
+            "node": "Record provider acknowledgement",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record uncertain provider outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record provider acknowledgement": {
+      "main": [
+        [{ "node": "Check outcome persistence", "type": "main", "index": 0 }]
+      ]
+    },
+    "Record uncertain provider outcome": {
+      "main": [
+        [{ "node": "Check outcome persistence", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Ho_Chi_Minh",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "executionTimeout": 120
+  },
+  "pinData": {}
+}

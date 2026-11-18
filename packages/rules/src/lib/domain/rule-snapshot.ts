@@ -171,6 +171,9 @@ function parseCondition(
   });
 }
 
+/** Retired allocation strategy ("Tổng chi phí"): read as NEAREST_WAREHOUSE, never written again. */
+export const RETIRED_STRATEGY = 'TOTAL_COST';
+
 function parseAction(kind: RuleType, value: unknown): RoutingRuleAction {
   if (!isDataObject(value)) throw invalidRuleSnapshot();
   if (kind === 'ALLOCATION') {
@@ -178,11 +181,17 @@ function parseAction(kind: RuleType, value: unknown): RoutingRuleAction {
       !hasOnlyKeys(value, ['strategy']) ||
       (value.strategy !== 'NEAREST_WAREHOUSE' &&
         value.strategy !== 'EXPIRY_FIRST' &&
-        value.strategy !== 'TOTAL_COST')
+        value.strategy !== RETIRED_STRATEGY)
     ) {
       throw invalidRuleSnapshot();
     }
-    return Object.freeze({ strategy: value.strategy });
+    // Rules saved before the retirement stay valid and behave as nearest-warehouse.
+    return Object.freeze({
+      strategy:
+        value.strategy === RETIRED_STRATEGY
+          ? 'NEAREST_WAREHOUSE'
+          : value.strategy,
+    });
   }
   if (
     !hasOnlyKeys(value, ['carrierServiceId', 'fallbackServiceIds']) ||

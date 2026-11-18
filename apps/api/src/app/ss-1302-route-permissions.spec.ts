@@ -86,6 +86,7 @@ import { SellerOrdersController } from './orders/seller-orders.controller';
 import { SellerWithdrawalController } from './orders/seller-withdrawal.controller';
 import { PickingController } from './orders/picking.controller';
 import { PlatformCarrierAccountsController } from './platform/platform-carrier-accounts.controller';
+import { PlatformCarrierWebhooksController } from './platform/platform-carrier-webhooks.controller';
 import { PlatformCarriersController } from './platform/platform-carriers.controller';
 import { PlatformTariffsController } from './platform/platform-tariffs.controller';
 import { PlatformRateIntelligenceController } from './platform/platform-rate-intelligence.controller';
@@ -103,6 +104,7 @@ import { WarehouseController } from './warehouse/warehouse.controller';
 import { WarehouseVisualLayoutController } from './warehouse/warehouse-visual-layout.controller';
 import { WarehouseLayoutController } from './warehouse/warehouse-layout.controller';
 import { SellerNotificationsController } from './webhooks/seller-notifications.controller';
+import { SellerNotificationEdgeController } from './webhooks/seller-notification-edge.controller';
 import { WebhookEndpointController } from './webhooks/webhook-endpoint.controller';
 
 const ROLES: readonly OrcaRole[] = [
@@ -734,6 +736,10 @@ const AUDIT: readonly ControllerAudit[] = [
     },
   },
   {
+    controller: PlatformCarrierWebhooksController,
+    methods: { list: ADMIN, update: ADMIN },
+  },
+  {
     controller: PlatformCarriersController,
     methods: {
       listCarriers: ADMIN,
@@ -755,17 +761,9 @@ const AUDIT: readonly ControllerAudit[] = [
       zoneCodes: TARIFF_STAFF,
       services: TARIFF_STAFF,
       listPurchase: TARIFF_STAFF,
-      createPurchase: TARIFF_STAFF,
-      updatePurchase: TARIFF_STAFF,
-      publishPurchase: TARIFF_STAFF,
       listSeller: TARIFF_STAFF,
-      createSeller: TARIFF_STAFF,
-      updateSeller: TARIFF_STAFF,
-      publishSeller: TARIFF_STAFF,
-      preview: ADMIN,
       read: TARIFF_STAFF,
       close: TARIFF_STAFF,
-      purchaseSuggestion: TARIFF_STAFF,
     },
   },
   {
@@ -890,6 +888,11 @@ const AUDIT: readonly ControllerAudit[] = [
       claim: OWNER,
       outcome: OWNER,
     },
+  },
+  {
+    // The edge authenticates a dedicated integration key and a scoped delivery ticket.
+    controller: SellerNotificationEdgeController,
+    methods: { poll: 'public', claim: 'public', outcome: 'public' },
   },
   {
     controller: WebhookEndpointController,

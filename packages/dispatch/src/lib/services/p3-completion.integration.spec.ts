@@ -8,9 +8,9 @@ import {
   CredentialCrypto,
   CarrierEndpointResolver,
   DispatchCarrierDirectory,
-  RatingCatalogueService,
+  type CarrierRateQuoteService,
 } from '@orca/catalog';
-import { RatingService, RatingCache, TariffRepository } from '@orca/rating';
+import { RatingCache } from '@orca/rating';
 import { DispatchRuleReader, RuleEngine } from '@orca/rules';
 import { ReturnWorkflowService, LotTraceService } from '@orca/inventory';
 import { ShipmentLabelStorage } from '@orca/shared';
@@ -19,6 +19,7 @@ import {
   type DispatchJobData,
 } from '../repositories/dispatch.repository';
 import { DispatchService } from './dispatch.service';
+import { CarrierPricingService } from './carrier-pricing.service';
 import { Mock3plCarrierBookingClient } from '../adapters/mock3pl-carrier-booking.client';
 import { AxiosCarrierBookingHttpClient } from '../adapters/axios-carrier-booking.client';
 import { RedisCarrierBreaker } from '../adapters/redis-carrier-breaker';
@@ -422,12 +423,11 @@ class PrivateLabels extends ShipmentLabelStorage {
         JSON.stringify({ [contract.id]: 0 }),
       );
       const directory = new DispatchCarrierDirectory(
-          db,
-          crypto,
-          new CarrierEndpointResolver(db),
-          config,
-        ),
-        catalogue = new RatingCatalogueService(db);
+        db,
+        crypto,
+        new CarrierEndpointResolver(db),
+        config,
+      );
       cache = new RatingCache(new ConfigService());
       breaker = new RedisCarrierBreaker(config);
       repository = new DispatchRepository(db);
@@ -435,15 +435,22 @@ class PrivateLabels extends ShipmentLabelStorage {
       service = new DispatchService(
         repository,
         config,
-        new RatingService(
-          new TariffRepository(db, catalogue),
-          catalogue,
-          config,
-          cache,
-        ),
         directory,
-        new DispatchRuleReader(db),
-        new RuleEngine(),
+        new CarrierPricingService(
+          config,
+          directory,
+          // No carrier network here: every connected account quotes one fixed API price.
+          {
+            quote: async () => ({
+              quotedPriceVnd: 35000,
+              deliveryDays: 2,
+              isDeliverable: true,
+              feeBreakdown: {},
+            }),
+          } as unknown as CarrierRateQuoteService,
+          new DispatchRuleReader(db),
+          new RuleEngine(),
+        ),
         breaker,
         new Mock3plCarrierBookingClient(
           new AxiosCarrierBookingHttpClient(),
@@ -504,6 +511,12 @@ class PrivateLabels extends ShipmentLabelStorage {
       ).toBe(1);
       const freight = await owner.billableEvent.findFirstOrThrow({
         where: { refId: job.packageId, componentKey: 'return-freight' },
+      });
+      expect(freight.amountVnd.toFixed(0)).toBe('35000');
+      expect(shipment?.sellerFreightSnapshotVnd?.toFixed(0)).toBe('35000');
+      expect(shipment?.dispatchSnapshot).toMatchObject({
+        version: 2,
+        sellerFeeVnd: '35000',
       });
       const debits = await owner.sellerLedgerEntry.findMany({
         where: { tenantId, sourceType: 'BILLABLE_EVENT', sourceId: freight.id },

@@ -75,7 +75,13 @@ export class PublishAgreementDto {
   @IsUUID()
   planVersionId!: string;
   @ApiProperty() @IsUUID() serviceTariffVersionId!: string;
-  @ApiProperty() @IsUUID() freightTariffVersionId!: string;
+  @ApiPropertyOptional({
+    description:
+      'Seller freight tariff version; omit to use CARRIER_API (carrier API price per parcel).',
+  })
+  @IsOptional()
+  @IsUUID()
+  freightTariffVersionId?: string;
   @ApiProperty() @IsString() @MaxLength(100) versionRef!: string;
   @ApiPropertyOptional({
     description: 'Uses configured SIGNNOW_TEMPLATE_ID when omitted.',
@@ -178,7 +184,13 @@ export class ReconcileSigningDto {
 export class CreateCustomContractDto {
   @ApiProperty() @IsUUID() planVersionId!: string;
   @ApiProperty() @IsUUID() serviceTariffVersionId!: string;
-  @ApiProperty() @IsUUID() freightTariffVersionId!: string;
+  @ApiPropertyOptional({
+    description:
+      'Seller freight tariff version; omit to use CARRIER_API (carrier API price per parcel).',
+  })
+  @IsOptional()
+  @IsUUID()
+  freightTariffVersionId?: string;
   @ApiProperty()
   @IsString()
   @MinLength(1)

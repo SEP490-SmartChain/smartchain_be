@@ -276,6 +276,41 @@ describe('Real carrier booking contract', () => {
   );
   describe('GHTK Express value limit', () => {
     const ghtkParcel = { ...parcel, serviceCode: 'road' };
+    it('accepts GHTK declared values above the GHN five-million cap', async () => {
+      const { http, client } = harness();
+      http.request.mockResolvedValue({
+        status: 200,
+        data: {
+          success: true,
+          order: { partner_id: parcel.reference, label: 'TEST123' },
+        },
+      });
+
+      await client.create(account('GHTK'), {
+        ...ghtkParcel,
+        declaredValueVnd: '6000000',
+        codVnd: '0',
+      });
+
+      expect(http.request).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            order: expect.objectContaining({ value: 6000000 }),
+          }),
+        }),
+      );
+    });
+    it('retains GHN declared-value validation before HTTP', async () => {
+      const { http, client } = harness();
+
+      await expect(
+        client.create(account('GHN'), {
+          ...parcel,
+          declaredValueVnd: '5000001',
+        }),
+      ).rejects.toMatchObject({ code: 'DISPATCH.INVALID_PROVIDER_AMOUNT' });
+      expect(http.request).not.toHaveBeenCalled();
+    });
     it('rejects with DISPATCH.CARRIER_VALUE_LIMIT_EXCEEDED before calling GHTK when declared value + COD reaches 20,000,000', async () => {
       const { http, client } = harness();
 
@@ -447,6 +482,86 @@ describe('Real carrier booking contract', () => {
       ).rejects.toMatchObject({ code: 'DISPATCH.LOOKUP_REFERENCE_MISMATCH' });
     },
   );
+  describe('reported booking fee', () => {
+    it('returns GHN total_fee from Create Order', async () => {
+      const { http, client } = harness();
+      http.request.mockResolvedValue({
+        status: 200,
+        data: { code: 200, data: { order_code: 'TEST123', total_fee: 33000 } },
+      });
+
+      await expect(client.create(account('GHN'), parcel)).resolves.toEqual({
+        trackingNumber: 'TEST123',
+        reference: parcel.reference,
+        chargedFeeVnd: '33000',
+      });
+    });
+
+    it('adds GHTK insurance_fee to the shipping fee returned by Create Order', async () => {
+      const { http, client } = harness();
+      http.request.mockResolvedValue({
+        status: 200,
+        data: {
+          success: true,
+          order: {
+            partner_id: parcel.reference,
+            label: 'TEST123',
+            fee: '30400',
+            insurance_fee: '15000',
+          },
+        },
+      });
+
+      await expect(
+        client.create(account('GHTK'), { ...parcel, serviceCode: 'road' }),
+      ).resolves.toMatchObject({ chargedFeeVnd: '45400' });
+    });
+
+    it('sums GHTK ship_money, insurance and ext_fees from the order status lookup', async () => {
+      const { http, client } = harness();
+      http.request.mockResolvedValue({
+        status: 200,
+        data: {
+          success: true,
+          order: {
+            partner_id: parcel.reference,
+            label_id: 'TEST123',
+            ship_money: '16500',
+            insurance: '16500',
+            ext_fees: [{ type: 'fragile_fee', amount: 5000 }],
+          },
+        },
+      });
+
+      await expect(
+        client.lookup(account('GHTK'), parcel.reference),
+      ).resolves.toMatchObject({ chargedFeeVnd: '38000' });
+    });
+
+    it.each([
+      ['a malformed component', { fee: '30400', insurance_fee: 'n/a' }],
+      ['a zero total', { fee: '0', insurance_fee: '0' }],
+    ])(
+      'omits the fee when GHTK reports %s so the frozen quote is billed',
+      async (_case, fees) => {
+        const { http, client } = harness();
+        http.request.mockResolvedValue({
+          status: 200,
+          data: {
+            success: true,
+            order: { partner_id: parcel.reference, label: 'TEST123', ...fees },
+          },
+        });
+
+        const waybill = await client.create(account('GHTK'), {
+          ...parcel,
+          serviceCode: 'road',
+        });
+
+        expect(waybill.chargedFeeVnd).toBeUndefined();
+      },
+    );
+  });
   it('never assumes absence from GHTK HTTP 200/success:false', async () => {
     const { http, client } = harness();
     http.request.mockResolvedValue({ status: 200, data: { success: false } });
@@ -471,6 +586,15 @@ describe('Real carrier booking contract', () => {
     await expect(
       client.cancel(account('GHN'), 'TEST123'),
     ).resolves.toBeUndefined();
+    expect(http.request).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: {
+          order_codes: ['TEST123'],
+          reason_code: 'GHN-CANCEL-OTHER',
+          reason: 'ORCA cancellation request',
+        },
+      }),
+    );
   });
   it('requires GHTK success:true for confirmed cancellation', async () => {
     const { http, client } = harness();

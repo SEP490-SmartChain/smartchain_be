@@ -12,6 +12,7 @@ export const RULE_FIELDS = {
   itemCount: 'INTEGER',
   codAmountVnd: 'VND',
   isCod: 'BOOLEAN',
+  deliveryTier: 'TEXT',
 } as const;
 export type RuleField = keyof typeof RULE_FIELDS;
 export type RuleValue = string | number | boolean;
@@ -40,7 +41,7 @@ export type RuleCondition =
     };
 
 export type RoutingRuleAction =
-  | { readonly strategy: 'NEAREST_WAREHOUSE' | 'EXPIRY_FIRST' | 'TOTAL_COST' }
+  | { readonly strategy: 'NEAREST_WAREHOUSE' | 'EXPIRY_FIRST' }
   | {
       readonly carrierServiceId: string;
       readonly fallbackServiceIds: readonly string[];

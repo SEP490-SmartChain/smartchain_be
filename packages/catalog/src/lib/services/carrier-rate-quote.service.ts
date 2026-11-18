@@ -6,6 +6,7 @@ import {
   type OrcaPlatformRlsContext,
   type OrcaSystemRlsContext,
 } from '@orca/db';
+import { ApplicationError } from '@orca/shared';
 
 import { CarrierEndpointResolver } from '../adapters/carrier-endpoint.resolver';
 import { CredentialCrypto } from '../adapters/credential-crypto';
@@ -21,6 +22,11 @@ export interface CarrierQuoteScenario {
   readonly heightCm: number;
   readonly declaredValueVnd: number;
   readonly codValueVnd: number;
+  /**
+   * GHTK only: price from the account's registered pickup point (default). Reverse parcels picked up
+   * at the customer's address pass false so the origin ward is used instead.
+   */
+  readonly useAccountPickup?: boolean;
 }
 
 export interface CarrierQuoteResult {
@@ -71,62 +77,23 @@ interface GhtkFeeResponse {
   } | null;
 }
 
-interface GhtkSlot {
-  date?: unknown;
-  work_shift?: unknown;
-  time_to?: unknown;
-}
-
-interface GhtkPickTimeResponse {
-  success?: unknown;
-  data?: { express?: { pick_up?: GhtkSlot[] | null } | null } | null;
-}
-
-interface GhtkDeliverTimeResponse {
-  success?: unknown;
-  data?: Record<string, { deliver?: GhtkSlot[] | null } | null> | null;
-}
-
-/** GHTK's delivery estimate depends on the route and pickup shift, not the parcel, so one lookup serves every weight. */
-const GHTK_ETA_TTL_MS = 30 * 60 * 1000;
-const GHTK_ETA_CACHE_LIMIT = 2000;
-/** GHTK reports slot times as Vietnam local time without an offset. */
-const GHTK_TIME = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}(?::\d{2})?))?$/;
-
-function ghtkSlotEnd(slot: GhtkSlot): number | null {
-  const raw =
-    typeof slot.time_to === 'string'
-      ? slot.time_to
-      : typeof slot.date === 'string'
-        ? `${slot.date} 23:59:59`
-        : null;
-  const match = raw ? GHTK_TIME.exec(raw.trim()) : null;
-  if (!match) return null;
-  const at = Date.parse(`${match[1]}T${match[2] ?? '23:59:59'}+07:00`);
-  return Number.isFinite(at) ? at : null;
-}
-
-/** Earliest promised delivery per GHTK transport ("road", "fly"); a transport GHTK does not run on the route is absent. */
-export function ghtkEtaByTransport(
-  body: GhtkDeliverTimeResponse | null,
-): Map<string, number> {
-  const result = new Map<string, number>();
-  if (body?.success !== true || !body.data || typeof body.data !== 'object')
-    return result;
-  for (const [transport, value] of Object.entries(body.data)) {
-    const ends = (Array.isArray(value?.deliver) ? value.deliver : [])
-      .map(ghtkSlotEnd)
-      .filter((at): at is number => at !== null);
-    if (ends.length) result.set(transport.toLowerCase(), Math.min(...ends));
-  }
-  return result;
-}
-
 /** GHN's answer when it does not know the receiver ward of a new two-level address. */
 const GHN_UNKNOWN_WARD = /phường\/xã người nhận không tồn tại/iu;
 
 function quoteError(code: string): Error {
   return new Error(`RATE_QUOTE.${code}`);
+}
+
+/** A carrier 5xx/429 is a temporary outage, not a refusal: the caller may retry the quote. */
+function assertQuoteAvailable(status: number): void {
+  if (status >= 500 || status === 429)
+    throw new ApplicationError({
+      category: 'DEPENDENCY_UNAVAILABLE',
+      code: 'CARRIER.TEMPORARILY_UNAVAILABLE',
+      message: `Carrier fee quote is temporarily unavailable (HTTP ${status}).`,
+      messageKey: 'common.dependencyUnavailable',
+      retryable: true,
+    });
 }
 
 function amount(value: unknown): number | null {
@@ -151,13 +118,6 @@ function ghnProvinceName(name: string): string {
 @Injectable()
 export class CarrierRateQuoteService {
   private readonly logger = new Logger(CarrierRateQuoteService.name);
-  private readonly ghtkEtaCache = new Map<
-    string,
-    {
-      readonly expiresAt: number;
-      readonly eta: Promise<ReadonlyMap<string, number>>;
-    }
-  >();
 
   constructor(
     private readonly db: PrismaService,
@@ -171,8 +131,16 @@ export class CarrierRateQuoteService {
     carrierAccountId: string,
     scenario: CarrierQuoteScenario,
   ): Promise<CarrierQuoteResult> {
+    // The packed dispatch job is authorized for carrier accounts only through its shipment
+    // scope (orca_dispatch_scope); carrier.read is the platform/collection read action.
+    const isDispatchJob =
+      context.actorScope === 'SYSTEM' &&
+      context.systemJob === 'dispatch_booking' &&
+      Boolean(context.jobId) &&
+      Boolean(context.tenantId);
+    const readAction = isDispatchJob ? 'shipment.read' : 'carrier.read';
     const account = await this.db.withOrcaContext(
-      { ...context, action: 'carrier.read' },
+      { ...context, action: readAction },
       (tx) =>
         tx.carrierAccount.findFirst({
           where: {
@@ -189,11 +157,14 @@ export class CarrierRateQuoteService {
           },
         }),
     );
-    if (!account || account.environment !== DeploymentEnvironment.SANDBOX)
+    if (
+      !account ||
+      (account.environment !== DeploymentEnvironment.SANDBOX && !isDispatchJob)
+    )
       throw quoteError('SANDBOX_ACCOUNT_REQUIRED');
     const credentials = this.crypto.decrypt(account.encryptedCredentials);
     const [origin, destination, service] = await this.db.withOrcaContext(
-      { ...context, action: 'carrier.read' },
+      { ...context, action: readAction },
       async (tx) =>
         Promise.all([
           tx.adminDivision.findUnique({
@@ -245,7 +216,7 @@ export class CarrierRateQuoteService {
 
     const baseUrl = await this.endpoints.resolveBaseUrl(
       account.orcaCarrier.code,
-      DeploymentEnvironment.SANDBOX,
+      account.environment,
     );
     if (account.orcaCarrier.code === 'GHN')
       return this.quoteGhn(
@@ -256,17 +227,25 @@ export class CarrierRateQuoteService {
         originGeo,
         destinationGeo,
       );
-    if (account.orcaCarrier.code === 'GHTK')
+    if (account.orcaCarrier.code === 'GHTK') {
+      const zoneEtaDays = await this.carrierZoneEtaDays(
+        context,
+        readAction,
+        account.carrierId,
+        provinceOf(originGeo)?.code ?? null,
+        provinceOf(destinationGeo)?.code ?? null,
+      );
       return this.quoteGhtk(
-        account.id,
         baseUrl,
         credentials,
         service.code,
         scenario,
-        account.pickupMapping,
+        scenario.useAccountPickup === false ? null : account.pickupMapping,
         originGeo,
         destinationGeo,
+        zoneEtaDays,
       );
+    }
     throw quoteError('CARRIER_NOT_SUPPORTED');
   }
 
@@ -301,7 +280,7 @@ export class CarrierRateQuoteService {
     // Preview Order accepts the new two-level address (ward + province, district left empty) and
     // returns both the fee and the expected delivery time; it does not create an order.
     const request = {
-      payment_type_id: 2,
+      payment_type_id: 1,
       required_note: 'KHONGCHOXEMHANG',
       from_name: GHN_QUOTE_CONTACT.name,
       from_phone: GHN_QUOTE_CONTACT.phone,
@@ -325,6 +304,16 @@ export class CarrierRateQuoteService {
       insurance_value: scenario.declaredValueVnd,
       cod_amount: scenario.codValueVnd,
       content: GHN_QUOTE_CONTACT.content,
+      items: [
+        {
+          name: GHN_QUOTE_CONTACT.content,
+          quantity: 1,
+          weight: scenario.weightG,
+          length: scenario.lengthCm,
+          width: scenario.widthCm,
+          height: scenario.heightCm,
+        },
+      ],
     };
     const response = await this.http.request({
       method: 'POST',
@@ -333,6 +322,7 @@ export class CarrierRateQuoteService {
       data: request,
       timeoutMs: 8000,
     });
+    assertQuoteAvailable(response.status);
     const body = response.data as GhnPreviewResponse | null;
     if (response.status !== 200 || body?.code !== 200 || !body.data) {
       // GHN's two-level address list still misses some 2025 wards; the planner then samples
@@ -360,6 +350,9 @@ export class CarrierRateQuoteService {
       isDeliverable: true,
       feeBreakdown: {
         total,
+        ...(Number.isFinite(etaMs)
+          ? { expectedDeliveryAt: new Date(etaMs).toISOString() }
+          : {}),
         service: amount(fee?.main_service) ?? 0,
         insurance: amount(fee?.insurance) ?? 0,
         cod: amount(fee?.cod_fee) ?? 0,
@@ -370,8 +363,11 @@ export class CarrierRateQuoteService {
     };
   }
 
+  /**
+   * GHTK's fee API returns only the price, and its delivery lookups are not public. The estimate is
+   * therefore the route's `carrier_zones.eta_days` (GHTK's published schedule), passed in by the caller.
+   */
   private async quoteGhtk(
-    accountId: string,
     baseUrl: string,
     credentials: Readonly<Record<string, unknown>>,
     serviceCode: string,
@@ -379,6 +375,7 @@ export class CarrierRateQuoteService {
     pickupValue: unknown,
     origin: GeoNode,
     destination: GeoNode,
+    zoneEtaDays: number | null,
   ): Promise<CarrierQuoteResult> {
     const pickup =
       pickupValue &&
@@ -428,6 +425,7 @@ export class CarrierRateQuoteService {
       params,
       timeoutMs: 8000,
     });
+    assertQuoteAvailable(response.status);
     const body = response.data as GhtkFeeResponse | null;
     if (response.status !== 200 || body?.success !== true || !body.fee) {
       this.logger.warn(
@@ -435,6 +433,8 @@ export class CarrierRateQuoteService {
       );
       throw quoteError('GHTK_QUOTE_REJECTED');
     }
+    // GHTK /services/shipment/fee defines fee.fee as the total, including insurance/ext fees.
+    // https://pro-docs.ghtk.vn/3-shipping_api/#32-calculate-shipping-fee-api
     const fee = amount(body.fee.fee);
     // GHTK retired fee.delivery: the fee API now only returns an estimate, and whether the address is
     // serviceable is decided when the order is created (the booking step must handle that rejection).
@@ -447,28 +447,9 @@ export class CarrierRateQuoteService {
     const extraFees = Array.isArray(body.fee.extFees)
       ? body.fee.extFees.length
       : 0;
-    const etaByTransport = await this.ghtkEta(
-      accountId,
-      baseUrl,
-      {
-        Token: token,
-        ...(partner ? { 'X-Client-Source': partner } : {}),
-      },
-      {
-        pick_province: pickProvince,
-        pick_ward: pickWard,
-        ...(pickDistrict ? { pick_district: pickDistrict } : {}),
-        customer_province: province,
-        customer_ward: destination.name,
-      },
-    );
-    const etaAt = etaByTransport.get(serviceCode.toLowerCase());
     return {
       quotedPriceVnd: fee,
-      deliveryDays:
-        etaAt === undefined
-          ? null
-          : Math.max(0, (etaAt - Date.now()) / 86_400_000),
+      deliveryDays: zoneEtaDays,
       isDeliverable: true,
       feeBreakdown: {
         fee,
@@ -478,87 +459,27 @@ export class CarrierRateQuoteService {
     };
   }
 
-  /**
-   * The fee API has no delivery estimate, so the earliest pickup shift is looked up and the delivery
-   * shifts for that pickup are read. Both calls accept two-level addresses (no district). A failed
-   * lookup leaves the estimate empty instead of failing the price.
-   */
-  private ghtkEta(
-    accountId: string,
-    baseUrl: string,
-    headers: Readonly<Record<string, string>>,
-    route: Readonly<Record<string, string>>,
-  ): Promise<ReadonlyMap<string, number>> {
-    const now = Date.now();
-    const key = [
-      accountId,
-      ...Object.entries(route)
-        .sort()
-        .map(([k, v]) => `${k}=${v}`),
-    ].join('|');
-    const cached = this.ghtkEtaCache.get(key);
-    if (cached && cached.expiresAt > now) return cached.eta;
-    if (this.ghtkEtaCache.size >= GHTK_ETA_CACHE_LIMIT) {
-      for (const [entryKey, entry] of this.ghtkEtaCache)
-        if (entry.expiresAt <= now) this.ghtkEtaCache.delete(entryKey);
-      if (this.ghtkEtaCache.size >= GHTK_ETA_CACHE_LIMIT)
-        this.ghtkEtaCache.clear();
-    }
-    const eta = this.fetchGhtkEta(baseUrl, headers, route).catch(
-      (error: unknown) => {
-        this.ghtkEtaCache.delete(key);
-        this.logger.warn(
-          `GHTK delivery estimate unavailable: ${error instanceof Error ? error.message : String(error)}`,
-        );
-        return new Map<string, number>();
-      },
+  /** Route estimate from the platform's carrier_zones table; null when the route has no row. */
+  private async carrierZoneEtaDays(
+    context: OrcaPlatformRlsContext | OrcaSystemRlsContext,
+    action: 'shipment.read' | 'carrier.read',
+    carrierId: string,
+    fromProvince: string | null,
+    toProvince: string | null,
+  ): Promise<number | null> {
+    if (!fromProvince || !toProvince) return null;
+    const row = await this.db.withOrcaContext({ ...context, action }, (tx) =>
+      tx.carrierZone.findUnique({
+        where: {
+          carrierId_fromProvince_toProvince: {
+            carrierId,
+            fromProvince,
+            toProvince,
+          },
+        },
+        select: { etaDays: true },
+      }),
     );
-    this.ghtkEtaCache.set(key, { expiresAt: now + GHTK_ETA_TTL_MS, eta });
-    return eta;
-  }
-
-  private async fetchGhtkEta(
-    baseUrl: string,
-    headers: Readonly<Record<string, string>>,
-    route: Readonly<Record<string, string>>,
-  ): Promise<ReadonlyMap<string, number>> {
-    const pickTime = await this.http.request({
-      method: 'GET',
-      url: `${baseUrl}/services/shipment/pick-time`,
-      headers,
-      params: route,
-      timeoutMs: 8000,
-    });
-    const pickBody = pickTime.data as GhtkPickTimeResponse | null;
-    const slot = (
-      pickTime.status === 200 && pickBody?.success === true
-        ? (pickBody.data?.express?.pick_up ?? [])
-        : []
-    ).find(
-      (row) =>
-        typeof row.date === 'string' && typeof row.work_shift === 'number',
-    );
-    if (!slot)
-      throw new Error(
-        `pick-time http=${pickTime.status} body=${JSON.stringify(pickTime.data).slice(0, 300)}`,
-      );
-    const deliverTime = await this.http.request({
-      method: 'GET',
-      url: `${baseUrl}/services/shipment/deliver-time`,
-      headers,
-      params: {
-        ...route,
-        pick_date: String(slot.date).slice(0, 10),
-        pick_work_shift: Number(slot.work_shift),
-      },
-      timeoutMs: 8000,
-    });
-    if (deliverTime.status !== 200)
-      throw new Error(
-        `deliver-time http=${deliverTime.status} body=${JSON.stringify(deliverTime.data).slice(0, 300)}`,
-      );
-    return ghtkEtaByTransport(
-      deliverTime.data as GhtkDeliverTimeResponse | null,
-    );
+    return row?.etaDays ?? null;
   }
 }

@@ -16,7 +16,7 @@ permissions:
 jobs:
   release-guard:
     name: Verify main release branch
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 2
     steps:
       - name: Allow production deploys from main only
@@ -28,16 +28,118 @@ jobs:
             exit 1
           fi
 
+  plan:
+    name: Verify CI and plan Docker images
+    needs: release-guard
+    runs-on: self-hosted
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      reuse_quality: ${{ steps.release-ci.outputs.reuse }}
+      docker_apps: ${{ steps.docker-plan.outputs.apps }}
+      docker_base_sha: ${{ steps.docker-plan.outputs.base_sha }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Verify CI for this release
+        id: release-ci
+        env:
+          PREVIOUS_SHA: ${{ github.event.before }}
+        run: node scripts/verify-release-ci.mjs
+      - if: github.event_name == 'push'
+        run: npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
+
+      # So với lần production xanh gần nhất thay vì commit liền trước. Nếu một lần CD
+      # thất bại, thay đổi của lần đó vẫn được tính ở lần chạy kế tiếp.
+      - name: Plan Docker images affected since last successful production deploy
+        id: docker-plan
+        env:
+          BRANCH: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          all_apps='["api","worker","migrator"]'
+
+          # workflow_dispatch cũng là đường force-rebuild khi cache/tag registry có sự cố.
+          if [ "$EVENT_NAME" != push ]; then
+            echo "apps=$all_apps" >>"$GITHUB_OUTPUT"
+            echo 'base_sha=' >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          base_sha="$(gh api --method GET \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/cd.yml/runs" \
+            -f branch="$BRANCH" -f event=push -f status=success -f per_page=1 \
+            --jq '.workflow_runs[0].head_sha // empty' 2>/dev/null || true)"
+
+          if [[ ! "$base_sha" =~ ^[0-9a-f]{40}$ ]] || \
+             ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+            echo '::notice::No successful production baseline; building every image.'
+            echo "apps=$all_apps" >>"$GITHUB_OUTPUT"
+            echo 'base_sha=' >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          force_all=false
+          migrator=false
+          while IFS= read -r file; do
+            case "$file" in
+              package.json|package-lock.json|nx.json|tsconfig.base.json|.dockerignore|\
+              infrastructure/docker/Dockerfile|.github/workflows/reusable-docker.yml)
+                force_all=true
+                ;;
+            esac
+            case "$file" in
+              package.json|package-lock.json|infrastructure/docker/Dockerfile|\
+              packages/db/prisma/*)
+                migrator=true
+                ;;
+            esac
+          done < <(git diff --name-only "$base_sha" "$HEAD_SHA")
+
+          if [ "$force_all" = true ]; then
+            apps="$all_apps"
+          else
+            affected="$(npm exec nx -- show projects --affected \
+              --base="$base_sha" --head="$HEAD_SHA" --json)"
+            apps="$(jq -cn --argjson affected "$affected" '
+              ["api","worker"]
+              | map(select(. as $app | $affected | index($app)))
+            ')"
+            if [ "$migrator" = true ]; then
+              apps="$(jq -c '. + ["migrator"] | unique' <<<"$apps")"
+            fi
+          fi
+
+          echo "apps=$apps" >>"$GITHUB_OUTPUT"
+          echo "base_sha=$base_sha" >>"$GITHUB_OUTPUT"
+          echo "Docker images to build: $apps"
+
   quality:
     name: Quality gate
-    needs: release-guard
+    needs: plan
+    if: needs.plan.outputs.reuse_quality != 'true'
     uses: ./.github/workflows/reusable-node-ci.yml
     with:
       affected-only: false
 
   build:
     name: Build affected and reuse unchanged
-    needs: quality
+    needs: [plan, quality]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' &&
+      (needs.quality.result == 'success' ||
+        (needs.quality.result == 'skipped' && needs.plan.outputs.reuse_quality == 'true')) }}
     permissions:
       actions: read
       contents: read
@@ -45,12 +147,14 @@ jobs:
       id-token: write
     uses: ./.github/workflows/reusable-docker.yml
     with:
-      build_apps: ${{ needs.quality.outputs.docker_apps }}
-      reuse_sha: ${{ needs.quality.outputs.docker_base_sha }}
+      persistent-build-cache: ${{ vars.CD_PERSISTENT_BUILDKIT_CACHE == 'true' }}
+      build_apps: ${{ needs.plan.outputs.docker_apps }}
+      reuse_sha: ${{ needs.plan.outputs.docker_base_sha }}
 
   deploy-production:
     name: Deploy production
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     permissions:
       contents: read
       packages: read

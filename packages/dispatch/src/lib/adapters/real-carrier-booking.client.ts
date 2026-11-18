@@ -110,7 +110,13 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
   ): Promise<CarrierResolution> {
     try {
       const result = await this.lookup(account, reference);
-      return { kind: 'FOUND', trackingNumber: result.trackingNumber };
+      return {
+        kind: 'FOUND',
+        trackingNumber: result.trackingNumber,
+        ...(result.chargedFeeVnd
+          ? { chargedFeeVnd: result.chargedFeeVnd }
+          : {}),
+      };
     } catch (error) {
       // Not-found/error messages do not prove absence for the original account.
       return {
@@ -385,7 +391,10 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
     )
       throw bookingError('INVALID_PACKED_MEASUREMENTS', 'VALIDATION');
     const cod = amount(parcel.codVnd, 50000000n);
-    const declared = amount(parcel.declaredValueVnd, 5000000n);
+    const declared = amount(
+      parcel.declaredValueVnd,
+      account.carrier === 'GHTK' ? 19999999n : 5000000n,
+    );
     if (
       parcel.deliveryNote !== undefined &&
       !boundedText(parcel.deliveryNote, 500)
@@ -573,7 +582,10 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
       if (body['code'] !== 200)
         throw this.rejected(account.carrier, parcel.reference, 200, body);
       const result = record(body['data']);
-      return this.waybill(result?.['order_code'], parcel.reference, true);
+      return {
+        ...this.waybill(result?.['order_code'], parcel.reference, true),
+        ...this.bookingFee([result?.['total_fee']]),
+      };
     }
     if (typeof body['success'] !== 'boolean')
       throw bookingError('CARRIER_OUTCOME_UNCERTAIN', 'DEPENDENCY_RESPONSE');
@@ -585,7 +597,40 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
     const result = record(body['order']);
     if (result?.['partner_id'] !== parcel.reference)
       throw bookingError('CARRIER_OUTCOME_UNCERTAIN', 'DEPENDENCY_RESPONSE');
-    return this.waybill(result['label'], parcel.reference, true);
+    // GHTK Create Order returns shipping (`fee`) and declared-value (`insurance_fee`) separately.
+    return {
+      ...this.waybill(result['label'], parcel.reference, true),
+      ...this.bookingFee([result['fee'], result['insurance_fee'] ?? 0]),
+    };
+  }
+  /**
+   * Sums the fee components a carrier reported. Any malformed component drops the whole fee, so a
+   * partial amount is never billed; dispatch then bills the frozen prebooking quote.
+   */
+  private bookingFee(components: readonly unknown[]): {
+    chargedFeeVnd?: string;
+  } {
+    let total = 0n;
+    for (const value of components) {
+      const amount =
+        typeof value === 'number' && Number.isSafeInteger(value)
+          ? String(value)
+          : value;
+      if (typeof amount !== 'string' || !/^(0|[1-9]\d{0,17})$/.test(amount))
+        return {};
+      total += BigInt(amount);
+    }
+    return total > 0n ? { chargedFeeVnd: total.toString() } : {};
+  }
+  /** GHTK order status: `ship_money` + `insurance` + every `ext_fees[].amount` surcharge. */
+  private ghtkLookupFee(result: Record<string, unknown>): unknown[] {
+    const extFees = result['ext_fees'] ?? [];
+    if (!Array.isArray(extFees)) return [undefined];
+    return [
+      result['ship_money'],
+      result['insurance'] ?? 0,
+      ...extFees.map((fee) => record(fee)?.['amount']),
+    ];
   }
   private waybill(
     value: unknown,
@@ -639,10 +684,17 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
       ref
     )
       throw bookingError('LOOKUP_REFERENCE_MISMATCH', 'DEPENDENCY_RESPONSE');
-    return this.waybill(
-      result[account.carrier === 'GHN' ? 'order_code' : 'label_id'],
-      ref,
-    );
+    return {
+      ...this.waybill(
+        result[account.carrier === 'GHN' ? 'order_code' : 'label_id'],
+        ref,
+      ),
+      ...this.bookingFee(
+        account.carrier === 'GHN'
+          ? [result['total_fee']]
+          : this.ghtkLookupFee(result),
+      ),
+    };
   }
   override async cancel(
     account: CarrierBookingAccount,
@@ -667,7 +719,11 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
             method: 'POST',
             url: base + '/v2/switch-status/cancel',
             headers,
-            data: { order_codes: [tracking] },
+            data: {
+              order_codes: [tracking],
+              reason_code: 'GHN-CANCEL-OTHER',
+              reason: 'ORCA cancellation request',
+            },
           }
         : {
             method: 'POST',

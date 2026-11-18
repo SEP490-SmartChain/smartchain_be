@@ -32,8 +32,9 @@ const LINE_SELECT = {
   pickWaveId: true,
   productId: true,
   stockId: true,
+  binId: true,
   orcaBin: { select: { code: true } },
-  orcaProduct: { select: { sku: true, name: true } },
+  orcaProduct: { select: { sku: true, name: true, trackExpiry: true } },
   orcaLot: { select: { lotCode: true } },
   orcaPickWave: { select: { assignedToPlatformUserId: true, status: true } },
   orcaInventoryReservationFulfillmentItemLotId: {
@@ -52,6 +53,12 @@ const LINE_SELECT = {
     },
   },
 } satisfies Prisma.FulfillmentItemLotSelect;
+
+function isJsonObject(
+  value: Prisma.JsonValue | null,
+): value is Prisma.JsonObject {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
 
 @Injectable()
 export class PickingService {
@@ -834,6 +841,24 @@ export class PickingService {
             line.orcaInventoryReservationFulfillmentItemLotId.find(
               (r) => r.status === 'PICK_ASSIGNED',
             );
+          // The lot may be omitted only when the bin cannot hold a different lot of this SKU.
+          const isLotImplied =
+            !input.lotScan?.trim() &&
+            !line.orcaProduct.trackExpiry &&
+            (
+              await tx.inventoryStock.groupBy({
+                by: ['lotId'],
+                where: {
+                  tenantId: line.tenantId,
+                  warehouseId: line.warehouseId,
+                  binId: line.binId,
+                  productId: line.productId,
+                  onHandQty: { gt: 0 },
+                },
+                take: 2,
+                orderBy: { lotId: 'asc' },
+              })
+            ).length === 1;
           validatePickScan(
             {
               bin: line.orcaBin.code,
@@ -842,6 +867,7 @@ export class PickingService {
               remaining: reservation
                 ? reservation.qty - reservation.consumedQty
                 : 0,
+              isLotImplied,
             },
             input,
           );
@@ -884,7 +910,7 @@ export class PickingService {
             context,
             tx,
           );
-          await this.complete(
+          const fulfillmentStatus = await this.complete(
             tx,
             line.orcaFulfillmentItem.fulfillmentOrderId,
             line.tenantId,
@@ -892,6 +918,8 @@ export class PickingService {
           );
           return {
             lineId: line.id,
+            fulfillmentOrderId: line.orcaFulfillmentItem.fulfillmentOrderId,
+            fulfillmentStatus,
             confirmationId: proof.id,
             pickedQty: line.pickedQty + input.qty,
             remainingQty: reservation.qty - reservation.consumedQty - input.qty,
@@ -1104,6 +1132,11 @@ export class PickingService {
               evidenceRefs: {
                 reported: shortage.evidenceRefs,
                 approvedBy: context.platformUserId,
+                // Product decision 2026-11-18: one operator may hold Manager and Staff roles and
+                // approve their own shortage (UC-84); the self-approval is kept for audit.
+                isSelfApproved:
+                  isJsonObject(shortage.evidenceRefs) &&
+                  shortage.evidenceRefs['actorId'] === context.platformUserId,
                 approvedAt: new Date().toISOString(),
                 reason: input.reason,
                 replacements: holds.map((h) => ({
@@ -1192,7 +1225,7 @@ export class PickingService {
     parcelId: string,
     tenantId: string,
     waveId: string | null,
-  ): Promise<void> {
+  ): Promise<'PICKING' | 'PICKED'> {
     const remaining = await tx.inventoryReservation.count({
       where: {
         tenantId,
@@ -1200,10 +1233,11 @@ export class PickingService {
         status: 'PICK_ASSIGNED',
       },
     });
+    const status = remaining ? 'PICKING' : 'PICKED';
     await tx.fulfillmentOrder.update({
       where: { id: parcelId },
       data: {
-        status: remaining ? 'PICKING' : 'PICKED',
+        status,
         ...(!remaining ? { pickedAt: new Date() } : {}),
         version: { increment: 1 },
       },
@@ -1232,6 +1266,7 @@ export class PickingService {
         },
       });
     }
+    return status;
   }
   private async operation(
     tx: Prisma.TransactionClient,

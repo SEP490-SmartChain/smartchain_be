@@ -437,7 +437,7 @@ export class DispatchRepository {
     id: string,
     data: Pick<
       Prisma.DispatchAttemptUpdateManyMutationInput,
-      'outcome' | 'bookingState'
+      'outcome' | 'bookingState' | 'lookupEvidence'
     >,
   ): Promise<void> {
     const where = { id, tenantId: job.tenantId, fencingToken: lease.token };
@@ -581,10 +581,19 @@ export class DispatchRepository {
             chargeableWeightG: candidate.chargeableWeightG,
             shippingFee: candidate.purchaseVnd,
             purchaseExpectedFeeVnd: candidate.purchaseVnd,
-            sellerFreightSnapshotVnd: row.sellerFreightSnapshotVnd,
+            sellerFreightSnapshotVnd:
+              lease.snapshot.version === 2
+                ? candidate.purchaseVnd
+                : row.sellerFreightSnapshotVnd,
             codAmountVnd: row.codAmountVnd,
             ratingSnapshot: row.ratingSnapshot ?? Prisma.JsonNull,
-            dispatchSnapshot: row.dispatchSnapshot ?? Prisma.JsonNull,
+            dispatchSnapshot:
+              lease.snapshot.version === 2
+                ? ({
+                    ...lease.snapshot,
+                    sellerFeeVnd: candidate.purchaseVnd,
+                  } as unknown as Prisma.InputJsonValue)
+                : (row.dispatchSnapshot ?? Prisma.JsonNull),
             candidateIndex: nextIndex,
           },
         });
@@ -1044,6 +1053,7 @@ export class DispatchRepository {
     lease: DispatchLease,
     trackingNumber: string,
     attemptId?: string,
+    chargedFeeVnd?: string,
   ) {
     return this.db.withOrcaContext(
       { ...this.context(job), action: 'shipment.update' },
@@ -1051,6 +1061,30 @@ export class DispatchRepository {
         const row = await this.owned(tx, lease);
         if (row.trackingNumber && row.trackingNumber !== trackingNumber)
           throw dispatchFailure('TRACKING_CONFLICT');
+        // API-priced parcels (snapshot v2) bill the fee the carrier reported for the created
+        // waybill; the prebooking quote stays frozen as evidence. It is written once
+        // (orca_shipment_charged_fee_guard), so a replayed confirmation keeps the first fee.
+        // Without a reported fee, or for legacy tariff snapshots, the frozen quote is billed.
+        const quotedFeeVnd = lease.snapshot.sellerFeeVnd;
+        // An already confirmed row has posted its billable event; never re-price it on replay.
+        const reportedFeeVnd =
+          row.bookingState !== 'CONFIRMED' &&
+          lease.snapshot.version === 2 &&
+          chargedFeeVnd !== undefined &&
+          /^[1-9]\d{0,17}$/.test(chargedFeeVnd)
+            ? chargedFeeVnd
+            : null;
+        const recordedFeeVnd = row.carrierChargedFeeVnd?.toFixed(0) ?? null;
+        const billedFeeVnd = recordedFeeVnd ?? reportedFeeVnd ?? quotedFeeVnd;
+        const bookingFee = reportedFeeVnd
+          ? {
+              kind: 'BOOKING_FEE',
+              chargedFeeVnd: reportedFeeVnd,
+              quotedFeeVnd,
+              billedFeeVnd,
+              source: 'CARRIER_CREATE_OR_LOOKUP',
+            }
+          : null;
         await tx.shipment.update({
           where: { id: row.id },
           data: {
@@ -1058,6 +1092,9 @@ export class DispatchRepository {
             trackingNumber,
             status: 'LABEL_CREATED',
             failureCode: null,
+            ...(recordedFeeVnd === null && reportedFeeVnd !== null
+              ? { carrierChargedFeeVnd: reportedFeeVnd }
+              : {}),
           },
         });
         if (!job.returnOrderId)
@@ -1069,6 +1106,7 @@ export class DispatchRepository {
           await this.finishAttempt(tx, job, lease, attemptId, {
             outcome: 'SUCCESS',
             bookingState: 'CONFIRMED',
+            ...(bookingFee ? { lookupEvidence: bookingFee } : {}),
           });
         else
           await tx.dispatchAttempt.updateMany({
@@ -1086,10 +1124,10 @@ export class DispatchRepository {
                 kind: 'FOUND',
                 trackingNumber,
                 verifiedAt: new Date().toISOString(),
+                ...(bookingFee ? { bookingFee } : {}),
               },
             },
           });
-        const amount = lease.snapshot.sellerFeeVnd;
         await tx.billableEvent.createMany({
           data: {
             tenantId: row.tenantId,
@@ -1104,8 +1142,8 @@ export class DispatchRepository {
             freightTariffVersionId: lease.snapshot.freightTariffId,
             quantity: '1',
             unit: 'PARCEL',
-            unitPriceVnd: amount,
-            amountVnd: amount,
+            unitPriceVnd: billedFeeVnd,
+            amountVnd: billedFeeVnd,
             calculationSnapshot: row.ratingSnapshot ?? {},
           },
           skipDuplicates: true,

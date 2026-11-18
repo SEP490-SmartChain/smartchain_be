@@ -5,6 +5,7 @@ import 'reflect-metadata';
 import { ApplicationError } from '@orca/shared';
 
 import { CarrierWebhookService } from './carrier-webhook.service';
+import { CarrierWebhookSettingsService } from './carrier-webhook-settings.service';
 
 function setup(
   tokens: Record<string, string> = {
@@ -17,9 +18,18 @@ function setup(
   const tx = { $queryRaw: queryRaw, carrierWebhookReceipt: { createMany } };
   const prisma = {
     $transaction: jest.fn((fn: (t: typeof tx) => Promise<unknown>) => fn(tx)),
+    systemSetting: { findUnique: jest.fn().mockResolvedValue(null) },
   };
   const config = { get: (key: string) => tokens[key] };
-  const service = new CarrierWebhookService(prisma as never, config as never);
+  const settings = new CarrierWebhookSettingsService(
+    prisma as never,
+    config as never,
+  );
+  const service = new CarrierWebhookService(
+    prisma as never,
+    config as never,
+    settings,
+  );
   return { service, prisma, createMany, queryRaw };
 }
 

@@ -132,6 +132,7 @@ export class PlatformRateProposalController {
     const definitions = this.proposals.ruleDefinitions(
       id,
       proposal.proposedRules as unknown as ProposedCarrierRule[],
+      proposal.objective,
     );
     if (!definitions.length)
       throw new BadRequestException('The proposal has no rules to publish.');

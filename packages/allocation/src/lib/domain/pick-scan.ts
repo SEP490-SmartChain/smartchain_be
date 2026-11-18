@@ -17,13 +17,30 @@ export function pickError(
   });
 }
 export function validatePickScan(
-  expected: { bin: string; sku: string; lot: string; remaining: number },
-  scan: { binScan: string; skuScan: string; lotScan: string; qty: number },
+  expected: {
+    bin: string;
+    sku: string;
+    lot: string;
+    remaining: number;
+    /**
+     * The lot is implied by the bin: the SKU is not expiry-tracked and the bin holds exactly one
+     * of its lots. ORCA receipt lots (`RCV-…`) are system codes that are not printed on goods.
+     */
+    isLotImplied: boolean;
+  },
+  scan: { binScan: string; skuScan: string; lotScan?: string; qty: number },
 ): void {
+  const lotScan = scan.lotScan?.trim() ?? '';
+  if (!lotScan && !expected.isLotImplied)
+    throw pickError(
+      'LOT_SCAN_REQUIRED',
+      'Scan the lot: this SKU is expiry-tracked or the bin holds several lots.',
+      'VALIDATION',
+    );
   for (const [code, actual, wanted] of [
     ['WRONG_BIN', scan.binScan, expected.bin],
     ['WRONG_SKU', scan.skuScan, expected.sku],
-    ['WRONG_LOT', scan.lotScan, expected.lot],
+    ['WRONG_LOT', lotScan || expected.lot, expected.lot],
   ]) {
     if (actual !== wanted)
       throw pickError(

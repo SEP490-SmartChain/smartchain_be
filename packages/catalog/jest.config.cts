@@ -1,5 +1,6 @@
 module.exports = {
   displayName: 'catalog',
+  testPathIgnorePatterns: ['\\.integration\\.spec\\.ts$'],
   preset: '../../jest.preset.js',
   testEnvironment: 'node',
   transform: {

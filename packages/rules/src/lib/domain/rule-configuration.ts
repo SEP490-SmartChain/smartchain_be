@@ -1,5 +1,9 @@
 import { ApplicationError } from '@orca/shared';
-import { isDataObject, parseRuleSnapshots } from './rule-snapshot';
+import {
+  RETIRED_STRATEGY,
+  isDataObject,
+  parseRuleSnapshots,
+} from './rule-snapshot';
 import type { RoutingRuleSnapshot, RuleType } from './rule-engine.types';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -64,6 +68,21 @@ export function ruleError(
     messageKey: `rules.${code.toLowerCase()}`,
     retryable: false,
   });
+}
+
+/** Rejects the retired strategy on create/update; stored legacy rules are still read. */
+export function assertWritableStrategy(value: unknown): void {
+  if (
+    isDataObject(value) &&
+    isDataObject(value.action) &&
+    value.action['strategy'] === RETIRED_STRATEGY
+  )
+    throw new ApplicationError({
+      category: 'VALIDATION',
+      code: 'RULE.STRATEGY_RETIRED',
+      message:
+        'Chiến lược "Tổng chi phí" đã bỏ. Chọn "Kho gần nhất" hoặc "Hết hạn trước".',
+    });
 }
 
 export function parseRuleDefinition(value: unknown): RuleDefinition {

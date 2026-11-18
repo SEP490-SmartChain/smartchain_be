@@ -2,10 +2,9 @@ import 'reflect-metadata';
 import { ConfigService } from '@nestjs/config';
 import type { Shipment } from '@prisma/client';
 import type { DispatchCarrierDirectory } from '@orca/catalog';
-import type { RatingService } from '@orca/rating';
-import type { DispatchRuleReader, RuleEngine } from '@orca/rules';
 import { ApplicationError, ShipmentLabelStorage } from '@orca/shared';
 import { DispatchService } from './dispatch.service';
+import type { CarrierPricingService } from './carrier-pricing.service';
 import type {
   DispatchRepository,
   DispatchLease,
@@ -76,10 +75,8 @@ function harness(state: 'UNKNOWN' | 'CONFIRMED' | 'INTENT' = 'UNKNOWN') {
   const service = new DispatchService(
     repository as unknown as DispatchRepository,
     new ConfigService(),
-    {} as RatingService,
     directory as unknown as DispatchCarrierDirectory,
-    {} as DispatchRuleReader,
-    {} as RuleEngine,
+    {} as CarrierPricingService,
     breaker as unknown as RedisCarrierBreaker,
     client as unknown as CarrierBookingClient,
     labels as ShipmentLabelStorage,
@@ -116,6 +113,8 @@ describe('Dispatch crash recovery orchestration', () => {
       h.job,
       h.lease,
       'TEST123',
+      undefined,
+      undefined,
     );
     expect(h.labels.put).toHaveBeenCalledWith(
       `shipment-labels/${id}/${id}.pdf`,

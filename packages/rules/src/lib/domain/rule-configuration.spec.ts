@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import {
+  assertWritableStrategy,
   parseReason,
   parseRuleDefinition,
   toRoutingRuleSnapshot,
@@ -44,7 +45,7 @@ describe('parseRuleDefinition', () => {
       expect(() => parseRuleDefinition({ ...valid(), ...override })).toThrow();
     },
   );
-  it.each(['NEAREST_WAREHOUSE', 'EXPIRY_FIRST', 'TOTAL_COST'])(
+  it.each(['NEAREST_WAREHOUSE', 'EXPIRY_FIRST'])(
     'accepts allocation strategy %s',
     (strategy) => {
       expect(
@@ -121,9 +122,9 @@ describe('toRoutingRuleSnapshot', () => {
   it('projects a published rule definition into the strict evaluator contract', () => {
     const definition = parseRuleDefinition({
       ...valid(),
-      name: 'Total cost policy',
+      name: 'Nearest policy',
       warehouseId: '00000000-0000-4000-8000-000000000001',
-      action: { strategy: 'TOTAL_COST' },
+      action: { strategy: 'NEAREST_WAREHOUSE' },
     });
 
     expect(
@@ -140,7 +141,7 @@ describe('toRoutingRuleSnapshot', () => {
       isEnabled: true,
       exceptionTenantId: null,
       condition: { kind: 'ALL', conditions: [] },
-      action: { strategy: 'TOTAL_COST' },
+      action: { strategy: 'NEAREST_WAREHOUSE' },
     });
   });
 });
@@ -160,5 +161,32 @@ describe('rule mutation metadata', () => {
     expect(parseReason('x'.repeat(500))).toHaveLength(500);
     for (const reason of ['', '  ', 'ok', 'x'.repeat(501), null])
       expect(() => parseReason(reason)).toThrow();
+  });
+});
+
+describe('retired TOTAL_COST allocation strategy', () => {
+  const allocation = (strategy: string) => ({
+    name: 'North allocation',
+    kind: 'ALLOCATION' as const,
+    warehouseId: null,
+    exceptionTenantId: null,
+    priority: 4,
+    condition: { kind: 'ALL' as const, conditions: [] },
+    action: { strategy },
+  });
+
+  it('reads a stored TOTAL_COST rule as the nearest-warehouse strategy', () => {
+    expect(parseRuleDefinition(allocation('TOTAL_COST')).action).toEqual({
+      strategy: 'NEAREST_WAREHOUSE',
+    });
+  });
+
+  it('rejects TOTAL_COST on create or edit with RULE.STRATEGY_RETIRED', () => {
+    expect(() => assertWritableStrategy(allocation('TOTAL_COST'))).toThrow(
+      expect.objectContaining({ code: 'RULE.STRATEGY_RETIRED' }),
+    );
+    expect(() =>
+      assertWritableStrategy(allocation('NEAREST_WAREHOUSE')),
+    ).not.toThrow();
   });
 });

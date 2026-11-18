@@ -358,6 +358,8 @@ export interface PresignMobileVideoResponseDto {
   readonly method: 'PUT';
   readonly expiresInSeconds: number;
   readonly objectKey: string;
+  /** Headers signed into uploadUrl; the client must send them verbatim. */
+  readonly headers: Readonly<Record<string, string>>;
 }
 
 export interface ConfirmMobileVideoResponseDto {

@@ -11,7 +11,8 @@ import { PrismaClient } from '@prisma/client';
  *   - GHTK from other provinces, GHN and Viettel Post: NOI_TINH, CUNG_MIEN, KHAC_MIEN.
  * Assumptions to revisit when a carrier contract says otherwise: Bắc Trung Bộ (Thanh Hoá → Hà Tĩnh)
  * counts as miền Trung; Lâm Đồng counts as miền Trung; "miền Nam trước TP.HCM" is Đồng Nai and
- * "miền Bắc trước Hà Nội" is Ninh Bình. ETA days are zone defaults; carrier APIs override them.
+ * "miền Bắc trước Hà Nội" is Ninh Bình. GHTK ETA days come from its published schedule (not the API,
+ * whose delivery lookups are not public); GHN and Viettel ETA days are zone defaults that carrier APIs override.
  *
  * Default is a dry run; pass --apply to replace the zones of the listed carriers in one transaction.
  * Uses DIRECT_DATABASE_URL because this is an operator script, never a request path.
@@ -79,16 +80,44 @@ function genericZone(from: string, to: string): Zone {
   return { zone: 'KHAC_MIEN', etaDays: far ? 4 : 3 };
 }
 
-/** GHTK Express zones from its two hubs; other origins use the generic three zones. */
+/**
+ * GHTK days follow the published Chuẩn (road) schedule, counted from pickup. Ranges use the upper
+ * bound because eta_days is an integer: Đặc biệt 3–4 → 4, Liên miền 3–5 → 5, Nội miền 24h → 1,
+ * Nội tỉnh 6h → 1.
+ */
+const GHTK_ETA_DAYS = {
+  NOI_TINH: 1,
+  CUNG_MIEN: 1,
+  DAC_BIET: 4,
+  LIEN_MIEN_GAN: 5,
+  LIEN_MIEN_XA: 5,
+} as const;
+
+/** GHTK Express zones from its two hubs; other origins use the GHTK generic zones below. */
 function ghtkZone(from: string, to: string): Zone {
-  if (from !== HANOI && from !== HCMC) return genericZone(from, to);
+  if (from !== HANOI && from !== HCMC) return ghtkGenericZone(from, to);
   const other = from === HANOI ? HCMC : HANOI;
-  if (from === to) return { zone: 'NOI_TINH', etaDays: 1 };
-  if (to === other || to === DANANG) return { zone: 'DAC_BIET', etaDays: 3 };
-  if (REGION[from] === REGION[to]) return { zone: 'CUNG_MIEN', etaDays: 2 };
+  if (from === to) return zone('NOI_TINH', GHTK_ETA_DAYS.NOI_TINH);
+  if (to === other || to === DANANG)
+    return zone('DAC_BIET', GHTK_ETA_DAYS.DAC_BIET);
+  if (REGION[from] === REGION[to])
+    return zone('CUNG_MIEN', GHTK_ETA_DAYS.CUNG_MIEN);
   if (REGION[to] === 'CENTRAL' || NEAR_OTHER_REGION[from]!.includes(to))
-    return { zone: 'LIEN_MIEN_GAN', etaDays: 3 };
-  return { zone: 'LIEN_MIEN_XA', etaDays: 4 };
+    return zone('LIEN_MIEN_GAN', GHTK_ETA_DAYS.LIEN_MIEN_GAN);
+  return zone('LIEN_MIEN_XA', GHTK_ETA_DAYS.LIEN_MIEN_XA);
+}
+
+/** GHTK from other provinces: nội miền 24–48h → 2, liên miền 3–5 → 5 (published schedule). */
+function ghtkGenericZone(from: string, to: string): Zone {
+  if (from === to) return zone('NOI_TINH', GHTK_ETA_DAYS.NOI_TINH);
+  const a = REGION[from]!;
+  const b = REGION[to]!;
+  if (a === b) return zone('CUNG_MIEN', 2);
+  return zone('KHAC_MIEN', GHTK_ETA_DAYS.LIEN_MIEN_XA);
+}
+
+function zone(name: string, etaDays: number): Zone {
+  return { zone: name, etaDays };
 }
 
 async function main(): Promise<void> {

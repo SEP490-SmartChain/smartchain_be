@@ -25,7 +25,11 @@ import {
   type OrcaRlsContext,
   type OrcaDatabaseContext,
 } from '@orca/db';
-import { CarrierWebhookService, TrackingIngestService } from '@orca/tracking';
+import {
+  CarrierWebhookService,
+  CarrierWebhookSettingsService,
+  TrackingIngestService,
+} from '@orca/tracking';
 import { RulesModule } from '@orca/rules';
 import { RatingModule } from '@orca/rating';
 import { BillingFacade } from '@orca/billing';
@@ -46,14 +50,15 @@ import {
   type CarrierBookingAccount,
   type PackedCarrierParcel,
   type CarrierBookingHttpClient,
+  CarrierPricingService,
 } from '@orca/dispatch';
 import {
   DispatchCarrierDirectory,
   CredentialCrypto,
   CarrierEndpointResolver,
-  RatingCatalogueService,
+  type CarrierRateQuoteService,
 } from '@orca/catalog';
-import { RatingService, RatingCache, TariffRepository } from '@orca/rating';
+import { RatingCache } from '@orca/rating';
 import { DispatchRuleReader, RuleEngine } from '@orca/rules';
 import {
   AllocationCostPort,
@@ -91,7 +96,7 @@ import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
 import { I18nMessageService } from '../common/i18n/i18n-message.service';
 import type { AddressInfo } from 'node:net';
-import { access, mkdir, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { resolve } from 'node:path';
 
@@ -321,6 +326,34 @@ const admin = '00000300-0000-0000-0000-000000000001',
         where: { id: tenantId },
         data: { currentContractId: contract.id, serviceStatus: 'ACTIVE' },
       });
+    });
+    beforeEach(async () => {
+      const balance = await owner.sellerLedgerEntry.aggregate({
+        where: {
+          tenantId,
+          accountKind: 'OPERATING',
+          effectiveAt: { lte: await databaseNow() },
+        },
+        _sum: { signedAmountVnd: true },
+      });
+      const amount = balance._sum.signedAmountVnd;
+      if (amount?.isNegative()) {
+        await owner.sellerLedgerEntry.create({
+          data: {
+            id: randomUUID(),
+            tenantId,
+            accountKind: 'OPERATING',
+            entryType: 'ADJUST',
+            signedAmountVnd: amount.negated(),
+            sourceType: 'SYNTHETIC_TEST',
+            sourceId: randomUUID(),
+            componentKey: 'settle-prior-test-freight',
+            effectiveAt: await databaseNow(),
+            postedAt: new Date(),
+            evidenceRef: 'synthetic-only',
+          },
+        });
+      }
     });
     afterAll(async () => {
       if (owner && tenantId) {
@@ -895,7 +928,6 @@ const admin = '00000300-0000-0000-0000-000000000001',
           where: { id: rate.id },
           data: { status: 'PUBLISHED' },
         });
-        const catalogue = new RatingCatalogueService(worker);
         breaker = new RedisCarrierBreaker(config);
         const trackingNumber = `QA-${randomUUID().replaceAll('-', '').slice(0, 20)}`;
         const create = jest.fn(
@@ -909,23 +941,31 @@ const admin = '00000300-0000-0000-0000-000000000001',
         );
         const labelBytes = Buffer.from('%PDF-1.4 synthetic test label');
         const storedLabels = new Map<string, Uint8Array>();
+        const dispatchDirectory = new DispatchCarrierDirectory(
+          worker,
+          crypto,
+          new CarrierEndpointResolver(worker),
+          config,
+        );
         const dispatch = new DispatchService(
           repository,
           config,
-          new RatingService(
-            new TariffRepository(worker, catalogue),
-            catalogue,
+          dispatchDirectory,
+          new CarrierPricingService(
             config,
-            cache,
+            dispatchDirectory,
+            // No carrier network here: every connected account quotes one fixed API price.
+            {
+              quote: async () => ({
+                quotedPriceVnd: 35000,
+                deliveryDays: 2,
+                isDeliverable: true,
+                feeBreakdown: {},
+              }),
+            } as unknown as CarrierRateQuoteService,
+            new DispatchRuleReader(worker),
+            new RuleEngine(),
           ),
-          new DispatchCarrierDirectory(
-            worker,
-            crypto,
-            new CarrierEndpointResolver(worker),
-            config,
-          ),
-          new DispatchRuleReader(worker),
-          new RuleEngine(),
           breaker,
           {
             create,
@@ -942,10 +982,11 @@ const admin = '00000300-0000-0000-0000-000000000001',
             },
           },
           {
-            put: async (key, value) => {
+            put: async (key: string, value: Uint8Array) => {
               storedLabels.set(key, value);
             },
-            get: async (key) => storedLabels.get(key) ?? new Uint8Array(),
+            get: async (key: string) =>
+              storedLabels.get(key) ?? new Uint8Array(),
           },
         );
 
@@ -3101,6 +3142,12 @@ const admin = '00000300-0000-0000-0000-000000000001',
         new ConfigService({
           CARRIER_WEBHOOK_TOKEN_GHN: 'synthetic-ss1208-token',
         }),
+        new CarrierWebhookSettingsService(
+          app,
+          new ConfigService({
+            CARRIER_WEBHOOK_TOKEN_GHN: 'synthetic-ss1208-token',
+          }),
+        ),
       );
       const receive = (status: string, time: string) =>
         admission.receive({
@@ -3355,9 +3402,8 @@ const admin = '00000300-0000-0000-0000-000000000001',
         const repository = new DispatchRepository(worker);
         // Observe the real DB confirmation; no mocked implementation or swallowed failure.
         const confirm = jest.spyOn(repository, 'confirm');
-        const catalogue = new RatingCatalogueService(worker);
-        const cache = new RatingCache(config);
         const breaker = new RedisCarrierBreaker(config);
+        const cache = new RatingCache(config);
         const create = jest.fn(async () => {
           throw new Error('Unexpected create during recovery');
         });
@@ -3384,23 +3430,31 @@ const admin = '00000300-0000-0000-0000-000000000001',
           packageId: f.shipment.packingRecordId,
           eventId: packedEvent.id,
         };
+        const dispatchDirectory = new DispatchCarrierDirectory(
+          worker,
+          crypto,
+          new CarrierEndpointResolver(worker),
+          config,
+        );
         const dispatch = new DispatchService(
           repository,
           config,
-          new RatingService(
-            new TariffRepository(worker, catalogue),
-            catalogue,
+          dispatchDirectory,
+          new CarrierPricingService(
             config,
-            cache,
+            dispatchDirectory,
+            // No carrier network here: every connected account quotes one fixed API price.
+            {
+              quote: async () => ({
+                quotedPriceVnd: 35000,
+                deliveryDays: 2,
+                isDeliverable: true,
+                feeBreakdown: {},
+              }),
+            } as unknown as CarrierRateQuoteService,
+            new DispatchRuleReader(worker),
+            new RuleEngine(),
           ),
-          new DispatchCarrierDirectory(
-            worker,
-            crypto,
-            new CarrierEndpointResolver(worker),
-            config,
-          ),
-          new DispatchRuleReader(worker),
-          new RuleEngine(),
           breaker,
           {
             create,
@@ -3417,10 +3471,11 @@ const admin = '00000300-0000-0000-0000-000000000001',
             },
           },
           {
-            put: async (key, value) => {
+            put: async (key: string, value: Uint8Array) => {
               savedLabels.set(key, value);
             },
-            get: async (key) => savedLabels.get(key) ?? new Uint8Array(),
+            get: async (key: string) =>
+              savedLabels.get(key) ?? new Uint8Array(),
           },
         );
         try {
@@ -4758,7 +4813,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
         ).reduce((sum, row) => sum + Number(row.quantity), 0),
       ).toBe(usedBefore + 1);
     });
-    it('uses priced feasible TOTAL_COST candidates and retains the bounded search evidence', async () => {
+    it('allocates by proximity without carrier prices after TOTAL_COST retirement', async () => {
       const a = await fixture(),
         b = await fixture(),
         order = await a.order();
@@ -4783,7 +4838,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
       const override = jest
         .spyOn(workerModule.get(AllocationPolicyPort), 'evaluate')
         .mockResolvedValue({
-          strategy: 'TOTAL_COST',
+          strategy: 'NEAREST_WAREHOUSE',
           ruleId: null,
           ruleVersion: null,
         });
@@ -4795,17 +4850,13 @@ const admin = '00000300-0000-0000-0000-000000000001',
       const parcel = await owner.fulfillmentOrder.findFirstOrThrow({
         where: { parentOrderId: order.id },
       });
-      expect(parcel.warehouseId).toBe(b.warehouse.id);
+      expect(parcel.warehouseId).toBe(a.warehouse.id);
       const decision = await owner.dispatchDecision.findFirstOrThrow({
         where: { fulfillmentOrderId: parcel.id, kind: 'ALLOCATION' },
       });
-      expect(decision.snapshot).toMatchObject({
-        costSearch: {
-          globalOptimum: false,
-          method: 'BOUNDED_SUBSETS_RANKED_QUANTITIES',
-          candidates: expect.any(Array),
-        },
-      });
+      expect(decision.decisionReason).toBe('NEAREST_WAREHOUSE');
+      expect(decision.snapshot).toMatchObject({ version: 1, rank: 0 });
+      expect(decision.snapshot).not.toHaveProperty('costSearch');
       const projection = (sellerUserId: string, seller = tenantId) =>
         app.withOrcaContext(
           {
@@ -4823,13 +4874,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
               }[]
             >`SELECT * FROM public.orca_order_total_cost(${order.id}::uuid)`,
         );
-      expect(await projection(sellerOwner)).toEqual([
-        {
-          parcel_id: parcel.id,
-          extra_shipping_fee_vnd: '0',
-          saved_goods_value_vnd: '0',
-        },
-      ]);
+      expect(await projection(sellerOwner)).toEqual([]);
       expect(await projection(sellerOwner, randomUUID())).toEqual([]);
       const sellerStaff = await owner.user.create({
         data: {
@@ -7314,7 +7359,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
       const replacement = all.find((l) => l.lotCode === lots[499]?.lotCode);
       if (!replacement)
         throw new Error('Missing replacement on paginated list');
-      await picking.confirm(
+      const confirmedReplacement = await picking.confirm(
         replacement.id,
         {
           clientScanId: randomUUID(),
@@ -7326,6 +7371,11 @@ const admin = '00000300-0000-0000-0000-000000000001',
         },
         f.context(staff, 'inventory.update'),
       );
+      expect(confirmedReplacement).toMatchObject({
+        fulfillmentOrderId: parcel.id,
+        fulfillmentStatus: 'PICKING',
+        remainingQty: 0,
+      });
       const replacementPosition = positions[499];
       if (!replacementPosition) throw new Error('Missing replacement position');
       expect(
@@ -7424,7 +7474,136 @@ const admin = '00000300-0000-0000-0000-000000000001',
         untracked.find((r) => r.lotId === lot.id)?.remainingDays,
       ).toBeNull();
     });
-    it('QA mixed warehouse policies retain total-cost explanation for the chosen nearest warehouse', async () => {
+    it('migrates approved balanced rules once while preserving immutable history and other objectives', async () => {
+      const migration = await readFile(
+        resolve(
+          __dirname,
+          '../../../../../packages/db/prisma/migrations/20261118030000_balanced_delivery_tier/migration.sql',
+        ),
+        'utf8',
+      );
+      const body = migration
+        .slice(migration.indexOf('DO $$'), migration.lastIndexOf('COMMIT;'))
+        .trim();
+      await owner.$transaction(
+        async (tx) => {
+          const records: {
+            id: string;
+            objective: 'BALANCED' | 'CHEAPEST';
+            condition: Prisma.InputJsonObject;
+          }[] = [];
+          for (const objective of ['BALANCED', 'CHEAPEST'] as const) {
+            const id = randomUUID();
+            const condition = {
+              kind: 'ALL',
+              conditions: [
+                {
+                  kind: 'PREDICATE',
+                  field: 'deliveryTier',
+                  operator: 'EQ',
+                  value: 'ECONOMY',
+                },
+              ],
+            };
+            await tx.routingRule.create({
+              data: {
+                id,
+                name: 'Synthetic migration policy',
+                kind: 'CARRIER',
+                condition,
+                action: {
+                  carrierServiceId: randomUUID(),
+                  fallbackServiceIds: [],
+                },
+                priority: 9999,
+                ownershipScope: 'PLATFORM',
+                currentVersion: 1,
+              },
+            });
+            await tx.routingRuleVersion.create({
+              data: {
+                ruleId: id,
+                version: 1,
+                ownershipScope: 'PLATFORM',
+                createdByPlatformUserId: admin,
+                snapshot: {
+                  definition: { condition },
+                  operation: 'PUBLISH',
+                  publishedVersion: 1,
+                  isEnabled: true,
+                },
+              },
+            });
+            await tx.routingRule.update({
+              where: { id },
+              data: { publishedVersion: 1 },
+            });
+            await PrismaService.applyOrcaContext(tx, {
+              actorScope: 'PLATFORM',
+              platformUserId: admin,
+              action: 'carrier_purchase.create',
+            });
+            const proposal = await tx.rateRuleProposal.create({
+              data: {
+                objective,
+                basis: {},
+                proposedRules: [],
+                decisions: [],
+                summary: {},
+                scenarioCount: 1,
+                createdByPlatformUserId: admin,
+              },
+            });
+            await PrismaService.applyOrcaContext(tx, {
+              actorScope: 'PLATFORM',
+              platformUserId: admin,
+              action: 'carrier_purchase.update',
+            });
+            await tx.rateRuleProposal.update({
+              where: { id: proposal.id },
+              data: {
+                status: 'APPROVED',
+                publishedRuleIds: [id],
+                decidedByPlatformUserId: admin,
+                decidedAt: new Date(),
+                decisionNote: 'Synthetic approval',
+              },
+            });
+            records.push({ id, objective, condition });
+          }
+          await tx.$executeRawUnsafe(body);
+          await tx.$executeRawUnsafe(body);
+          for (const record of records) {
+            const rule = await tx.routingRule.findUniqueOrThrow({
+              where: { id: record.id },
+            });
+            const versions = await tx.routingRuleVersion.findMany({
+              where: { ruleId: record.id },
+              orderBy: { version: 'asc' },
+            });
+            expect(versions[0]?.snapshot).toMatchObject({
+              definition: { condition: record.condition },
+            });
+            expect(rule.publishedVersion).toBe(
+              record.objective === 'BALANCED' ? 2 : 1,
+            );
+            expect(versions).toHaveLength(
+              record.objective === 'BALANCED' ? 2 : 1,
+            );
+            if (record.objective === 'BALANCED')
+              expect(rule.condition).toMatchObject({
+                conditions: [{ value: 'BALANCED' }],
+              });
+            await tx.routingRule.update({
+              where: { id: record.id },
+              data: { isActive: false },
+            });
+          }
+        },
+        { timeout: 30000 },
+      );
+    });
+    it('keeps historical total-cost explanations while new mixed policies use proximity', async () => {
       const a = await fixture(),
         b = await fixture(),
         order = await a.order();
@@ -7448,11 +7627,8 @@ const admin = '00000300-0000-0000-0000-000000000001',
       });
       const rule = jest
         .spyOn(workerModule.get(AllocationPolicyPort), 'evaluate')
-        .mockImplementation(async (_tx, input) => ({
-          strategy:
-            input.warehouseId === b.warehouse.id
-              ? 'TOTAL_COST'
-              : 'NEAREST_WAREHOUSE',
+        .mockImplementation(async () => ({
+          strategy: 'NEAREST_WAREHOUSE',
           ruleId: null,
           ruleVersion: null,
         }));
@@ -7485,20 +7661,10 @@ const admin = '00000300-0000-0000-0000-000000000001',
         (tx) =>
           tx.$queryRaw`SELECT * FROM public.orca_order_total_cost(${order.id}::uuid)`,
       );
-      expect(decision.snapshot).toMatchObject({
-        costSearch: {
-          globalOptimum: false,
-          activatingPolicies: [
-            {
-              warehouseId: b.warehouse.id,
-              ruleId: null,
-              ruleVersion: null,
-            },
-          ],
-        },
-      });
-      expect(projection).toHaveLength(1);
-      expect(decision.decisionReason).toBe('TOTAL_COST');
+      expect(prices).not.toHaveBeenCalled();
+      expect(decision.snapshot).not.toHaveProperty('costSearch');
+      expect(projection).toEqual([]);
+      expect(decision.decisionReason).toBe('NEAREST_WAREHOUSE');
       await owner.dispatchDecision.create({
         data: {
           ...decision,
@@ -7513,7 +7679,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
           },
           id: randomUUID(),
           decisionVersion: decision.decisionVersion + 1,
-          decisionReason: 'NEAREST_WAREHOUSE',
+          decisionReason: 'TOTAL_COST',
         },
       });
       const historical = await app.withOrcaContext(

@@ -6,13 +6,13 @@ import {
 import { ConfigModule } from '@nestjs/config';
 import { DbModule } from '@orca/db';
 import { CatalogModule } from '@orca/catalog';
-import { RatingModule } from '@orca/rating';
 import { InventoryModule } from '@orca/inventory';
 import { RulesModule } from '@orca/rules';
 import { DispatchRepository } from './repositories/dispatch.repository';
 import { RedisCarrierBreaker } from './adapters/redis-carrier-breaker';
 
 import { DispatchService } from './services/dispatch.service';
+import { CarrierPricingService } from './services/carrier-pricing.service';
 import { OrderCancellationService } from './services/order-cancellation.service';
 import { RealCarrierBookingClient } from './adapters/real-carrier-booking.client';
 import { AxiosCarrierBookingHttpClient } from './adapters/axios-carrier-booking.client';
@@ -36,7 +36,6 @@ import {
     ConfigModule,
     DbModule,
     CatalogModule,
-    RatingModule,
     RulesModule,
     InventoryModule,
   ],
@@ -44,6 +43,7 @@ import {
   providers: [
     OrderCancellationService,
     DispatchService,
+    CarrierPricingService,
     DispatchRepository,
     RedisCarrierBreaker,
     RealCarrierBookingClient,
