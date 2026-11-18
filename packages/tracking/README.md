@@ -2,6 +2,11 @@
 
 Nx tags: `type:feature`, `scope:tracking`
 
+Inbound GHN/GHTK/Viettel Post setup is available to Admin through
+`/api/v1/platform/carrier-webhooks`; see
+[configuration and secret rotation](../../docs/CARRIER-WEBHOOK-CONFIGURATION.md).
+Saved per-environment token verifiers override legacy environment secrets immediately.
+
 ## SS-1266 / UC-102–103
 
 `POST /api/v1/webhooks/carriers/GHN` accepts GHN `switch_status` JSON after checking

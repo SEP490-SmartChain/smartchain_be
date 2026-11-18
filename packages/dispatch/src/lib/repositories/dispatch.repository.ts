@@ -437,7 +437,7 @@ export class DispatchRepository {
     id: string,
     data: Pick<
       Prisma.DispatchAttemptUpdateManyMutationInput,
-      'outcome' | 'bookingState'
+      'outcome' | 'bookingState' | 'lookupEvidence'
     >,
   ): Promise<void> {
     const where = { id, tenantId: job.tenantId, fencingToken: lease.token };
@@ -581,10 +581,19 @@ export class DispatchRepository {
             chargeableWeightG: candidate.chargeableWeightG,
             shippingFee: candidate.purchaseVnd,
             purchaseExpectedFeeVnd: candidate.purchaseVnd,
-            sellerFreightSnapshotVnd: row.sellerFreightSnapshotVnd,
+            sellerFreightSnapshotVnd:
+              lease.snapshot.version === 2
+                ? candidate.purchaseVnd
+                : row.sellerFreightSnapshotVnd,
             codAmountVnd: row.codAmountVnd,
             ratingSnapshot: row.ratingSnapshot ?? Prisma.JsonNull,
-            dispatchSnapshot: row.dispatchSnapshot ?? Prisma.JsonNull,
+            dispatchSnapshot:
+              lease.snapshot.version === 2
+                ? ({
+                    ...lease.snapshot,
+                    sellerFeeVnd: candidate.purchaseVnd,
+                  } as unknown as Prisma.InputJsonValue)
+                : (row.dispatchSnapshot ?? Prisma.JsonNull),
             candidateIndex: nextIndex,
           },
         });
@@ -1044,6 +1053,7 @@ export class DispatchRepository {
     lease: DispatchLease,
     trackingNumber: string,
     attemptId?: string,
+    chargedFeeVnd?: string,
   ) {
     return this.db.withOrcaContext(
       { ...this.context(job), action: 'shipment.update' },
@@ -1051,6 +1061,20 @@ export class DispatchRepository {
         const row = await this.owned(tx, lease);
         if (row.trackingNumber && row.trackingNumber !== trackingNumber)
           throw dispatchFailure('TRACKING_CONFLICT');
+        // The seller is charged the frozen prebooking quote: shipment evidence is immutable
+        // (orca_dispatch_evidence_guard) and the freight ledger source must match it. A fee the
+        // carrier reports at booking is kept only as attempt evidence for reconciliation.
+        const amount = lease.snapshot.sellerFeeVnd;
+        const bookingFee =
+          chargedFeeVnd !== undefined &&
+          /^(0|[1-9]\d{0,17})$/.test(chargedFeeVnd)
+            ? {
+                kind: 'BOOKING_FEE',
+                chargedFeeVnd,
+                frozenFeeVnd: amount,
+                source: 'CARRIER_CREATE_OR_LOOKUP',
+              }
+            : null;
         await tx.shipment.update({
           where: { id: row.id },
           data: {
@@ -1069,6 +1093,7 @@ export class DispatchRepository {
           await this.finishAttempt(tx, job, lease, attemptId, {
             outcome: 'SUCCESS',
             bookingState: 'CONFIRMED',
+            ...(bookingFee ? { lookupEvidence: bookingFee } : {}),
           });
         else
           await tx.dispatchAttempt.updateMany({
@@ -1086,10 +1111,10 @@ export class DispatchRepository {
                 kind: 'FOUND',
                 trackingNumber,
                 verifiedAt: new Date().toISOString(),
+                ...(bookingFee ? { bookingFee } : {}),
               },
             },
           });
-        const amount = lease.snapshot.sellerFeeVnd;
         await tx.billableEvent.createMany({
           data: {
             tenantId: row.tenantId,

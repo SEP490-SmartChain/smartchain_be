@@ -1,4 +1,8 @@
-import type { PrismaService } from '@orca/db';
+import type {
+  OrcaPlatformRlsContext,
+  OrcaSystemRlsContext,
+  PrismaService,
+} from '@orca/db';
 
 import type { CarrierEndpointResolver } from '../adapters/carrier-endpoint.resolver';
 import type { CredentialCrypto } from '../adapters/credential-crypto';
@@ -236,6 +240,7 @@ describe('CarrierRateQuoteService GHN preview', () => {
     });
     await expect(run()).resolves.toMatchObject({ quotedPriceVnd: 38500 });
     expect(calls[0]?.data).toMatchObject({
+      payment_type_id: 1,
       from_province_name: 'Hà Nội',
       to_province_name: 'Ninh Bình',
     });
@@ -250,5 +255,79 @@ describe('CarrierRateQuoteService GHN preview', () => {
       },
     });
     await expect(run()).rejects.toThrow('RATE_QUOTE.GHN_WARD_NOT_FOUND');
+  });
+});
+
+describe('CarrierRateQuoteService account access', () => {
+  const scenario = {
+    serviceId: '00000000-0000-4000-8000-000000000003',
+    originDivisionCode: 'a',
+    destinationDivisionCode: 'b',
+    weightG: 1000,
+    lengthCm: 10,
+    widthCm: 10,
+    heightCm: 10,
+    declaredValueVnd: 0,
+    codValueVnd: 0,
+  };
+  const dispatchContext: OrcaSystemRlsContext = {
+    actorScope: 'SYSTEM',
+    systemJob: 'dispatch_booking',
+    jobId: '00000000-0000-4000-8000-000000000001',
+    tenantId: '00000000-0000-4000-8000-000000000002',
+    action: 'shipment.read',
+  };
+  const platformContext: OrcaPlatformRlsContext = {
+    actorScope: 'PLATFORM',
+    platformUserId: '00000000-0000-4000-8000-000000000004',
+    action: 'carrier.read',
+  };
+
+  function setup(environment: 'SANDBOX' | 'PRODUCTION') {
+    const actions: string[] = [];
+    let call = 0;
+    const db = {
+      withOrcaContext: async (context: { action: string }) => {
+        actions.push(context.action);
+        // First read is the account; the second (references) returns nothing to stop early.
+        return call++ === 0
+          ? {
+              id: 'account',
+              carrierId: 'carrier',
+              environment,
+              encryptedCredentials: 'sealed',
+              pickupMapping: null,
+              orcaCarrier: { code: 'GHN' },
+            }
+          : [null, null, null];
+      },
+    };
+    const service = new CarrierRateQuoteService(
+      db as unknown as PrismaService,
+      { decrypt: () => ({}) } as unknown as CredentialCrypto,
+      {} as CarrierEndpointResolver,
+      { request: async () => ({ status: 500, data: null }) },
+    );
+    return { service, actions };
+  }
+
+  it('reads accounts through the shipment scope when called by the packed dispatch job', async () => {
+    const { service, actions } = setup('PRODUCTION');
+
+    await expect(
+      service.quote(dispatchContext, 'account', scenario),
+    ).rejects.toThrow('RATE_QUOTE.SCENARIO_REFERENCE_INVALID');
+
+    expect(actions).toEqual(['shipment.read', 'shipment.read']);
+  });
+
+  it('rejects with SANDBOX_ACCOUNT_REQUIRED when a platform preview targets a production account', async () => {
+    const { service, actions } = setup('PRODUCTION');
+
+    await expect(
+      service.quote(platformContext, 'account', scenario),
+    ).rejects.toThrow('RATE_QUOTE.SANDBOX_ACCOUNT_REQUIRED');
+
+    expect(actions).toEqual(['carrier.read']);
   });
 });

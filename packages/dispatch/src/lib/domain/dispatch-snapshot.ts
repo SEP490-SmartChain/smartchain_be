@@ -7,16 +7,16 @@ export interface DispatchCandidate {
   readonly serviceId: string;
   readonly serviceCode: string;
   readonly purchaseVnd: string;
-  readonly rateCardId: string;
-  readonly rateCardVersion: number;
+  readonly rateCardId: string | null;
+  readonly rateCardVersion: number | null;
   readonly chargeableWeightG: number;
 }
 export interface DispatchSnapshot {
-  readonly version: 1;
+  readonly version: 1 | 2;
   readonly packingVersion: number;
   readonly contractId: string;
   readonly freightTariffId: string;
-  readonly freightLineId: string;
+  readonly freightLineId: string | null;
   readonly sellerFeeVnd: string;
   readonly codVnd: string;
   readonly declaredValueVnd: string;
@@ -35,11 +35,15 @@ function money(v: unknown): boolean {
 export function parseDispatchSnapshot(v: unknown): DispatchSnapshot {
   if (
     !isObject(v) ||
-    v['version'] !== 1 ||
+    ![1, 2].includes(Number(v['version'])) ||
     !Number.isSafeInteger(v['packingVersion']) ||
     Number(v['packingVersion']) < 1 ||
-    !['contractId', 'freightTariffId', 'freightLineId'].every(
+    !['contractId', 'freightTariffId'].every(
       (k) => typeof v[k] === 'string' && UUID.test(v[k]),
+    ) ||
+    !(
+      (v['freightLineId'] === null && v['version'] === 2) ||
+      (typeof v['freightLineId'] === 'string' && UUID.test(v['freightLineId']))
     ) ||
     !money(v['sellerFeeVnd']) ||
     !money(v['codVnd']) ||
@@ -61,8 +65,13 @@ export function parseDispatchSnapshot(v: unknown): DispatchSnapshot {
   for (const candidate of v['candidates']) {
     if (
       !isObject(candidate) ||
-      !['accountId', 'carrierId', 'serviceId', 'rateCardId'].every(
+      !['accountId', 'carrierId', 'serviceId'].every(
         (k) => typeof candidate[k] === 'string' && UUID.test(candidate[k]),
+      ) ||
+      !(
+        (candidate['rateCardId'] === null && v['version'] === 2) ||
+        (typeof candidate['rateCardId'] === 'string' &&
+          UUID.test(candidate['rateCardId']))
       ) ||
       typeof candidate['carrierCode'] !== 'string' ||
       !/^[A-Z_]{1,30}$/.test(candidate['carrierCode']) ||
@@ -70,8 +79,11 @@ export function parseDispatchSnapshot(v: unknown): DispatchSnapshot {
       !candidate['serviceCode'] ||
       candidate['serviceCode'].length > 50 ||
       !money(candidate['purchaseVnd']) ||
-      !Number.isSafeInteger(candidate['rateCardVersion']) ||
-      Number(candidate['rateCardVersion']) < 1 ||
+      !(
+        (candidate['rateCardVersion'] === null && v['version'] === 2) ||
+        (Number.isSafeInteger(candidate['rateCardVersion']) &&
+          Number(candidate['rateCardVersion']) >= 1)
+      ) ||
       !Number.isSafeInteger(candidate['chargeableWeightG']) ||
       Number(candidate['chargeableWeightG']) < 1
     )

@@ -25,7 +25,11 @@ import {
   type OrcaRlsContext,
   type OrcaDatabaseContext,
 } from '@orca/db';
-import { CarrierWebhookService, TrackingIngestService } from '@orca/tracking';
+import {
+  CarrierWebhookService,
+  CarrierWebhookSettingsService,
+  TrackingIngestService,
+} from '@orca/tracking';
 import { RulesModule } from '@orca/rules';
 import { RatingModule } from '@orca/rating';
 import { BillingFacade } from '@orca/billing';
@@ -52,6 +56,7 @@ import {
   CredentialCrypto,
   CarrierEndpointResolver,
   RatingCatalogueService,
+  type CarrierRateQuoteService,
 } from '@orca/catalog';
 import { RatingService, RatingCache, TariffRepository } from '@orca/rating';
 import { DispatchRuleReader, RuleEngine } from '@orca/rules';
@@ -924,6 +929,15 @@ const admin = '00000300-0000-0000-0000-000000000001',
             new CarrierEndpointResolver(worker),
             config,
           ),
+          // Outbound parcels are priced by carrier API quotes; these scenarios have no carrier network.
+          {
+            quote: async () => ({
+              quotedPriceVnd: 35000,
+              deliveryDays: 2,
+              isDeliverable: true,
+              feeBreakdown: {},
+            }),
+          } as unknown as CarrierRateQuoteService,
           new DispatchRuleReader(worker),
           new RuleEngine(),
           breaker,
@@ -942,10 +956,11 @@ const admin = '00000300-0000-0000-0000-000000000001',
             },
           },
           {
-            put: async (key, value) => {
+            put: async (key: string, value: Uint8Array) => {
               storedLabels.set(key, value);
             },
-            get: async (key) => storedLabels.get(key) ?? new Uint8Array(),
+            get: async (key: string) =>
+              storedLabels.get(key) ?? new Uint8Array(),
           },
         );
 
@@ -3101,6 +3116,12 @@ const admin = '00000300-0000-0000-0000-000000000001',
         new ConfigService({
           CARRIER_WEBHOOK_TOKEN_GHN: 'synthetic-ss1208-token',
         }),
+        new CarrierWebhookSettingsService(
+          app,
+          new ConfigService({
+            CARRIER_WEBHOOK_TOKEN_GHN: 'synthetic-ss1208-token',
+          }),
+        ),
       );
       const receive = (status: string, time: string) =>
         admission.receive({
@@ -3399,6 +3420,15 @@ const admin = '00000300-0000-0000-0000-000000000001',
             new CarrierEndpointResolver(worker),
             config,
           ),
+          // Outbound parcels are priced by carrier API quotes; these scenarios have no carrier network.
+          {
+            quote: async () => ({
+              quotedPriceVnd: 35000,
+              deliveryDays: 2,
+              isDeliverable: true,
+              feeBreakdown: {},
+            }),
+          } as unknown as CarrierRateQuoteService,
           new DispatchRuleReader(worker),
           new RuleEngine(),
           breaker,
@@ -3417,10 +3447,11 @@ const admin = '00000300-0000-0000-0000-000000000001',
             },
           },
           {
-            put: async (key, value) => {
+            put: async (key: string, value: Uint8Array) => {
               savedLabels.set(key, value);
             },
-            get: async (key) => savedLabels.get(key) ?? new Uint8Array(),
+            get: async (key: string) =>
+              savedLabels.get(key) ?? new Uint8Array(),
           },
         );
         try {

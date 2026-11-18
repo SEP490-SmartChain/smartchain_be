@@ -65,7 +65,7 @@ export class RateCollectionQueueService {
             environment: DeploymentEnvironment.SANDBOX,
             status: 'CONNECTED',
           },
-          select: { id: true, carrierId: true },
+          select: { id: true, carrierId: true, warehouseId: true },
         }),
     );
     if (!account)
@@ -78,7 +78,11 @@ export class RateCollectionQueueService {
       { ...context, action: 'carrier_purchase.read' },
       (tx) =>
         tx.rateCollectionScenario.findMany({
-          where: { carrierId: account.carrierId, isActive: true },
+          where: {
+            carrierId: account.carrierId,
+            originWarehouseId: account.warehouseId,
+            isActive: true,
+          },
           select: { id: true },
           orderBy: { id: 'asc' },
           take: 501,

@@ -4,10 +4,15 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma, DeploymentEnvironment } from '@prisma/client';
 import {
   DispatchCarrierDirectory,
+  CarrierRateQuoteService,
   configuredCarrierEnvironment,
 } from '@orca/catalog';
 import { RatingService } from '@orca/rating';
-import { DispatchRuleReader, RuleEngine } from '@orca/rules';
+import {
+  DispatchRuleReader,
+  RuleEngine,
+  type RuleCondition,
+} from '@orca/rules';
 import type { OrcaSystemRlsContext } from '@orca/db';
 import {
   ApplicationError,
@@ -32,6 +37,12 @@ import {
   type DispatchCandidate,
 } from '../domain/dispatch-snapshot';
 
+function hasDeliveryTier(condition: RuleCondition): boolean {
+  return condition.kind === 'PREDICATE'
+    ? condition.field === 'deliveryTier'
+    : condition.conditions.some(hasDeliveryTier);
+}
+
 @Injectable()
 export class DispatchService {
   constructor(
@@ -39,6 +50,7 @@ export class DispatchService {
     private readonly config: ConfigService,
     private readonly rating: RatingService,
     private readonly directory: DispatchCarrierDirectory,
+    private readonly carrierQuotes: CarrierRateQuoteService,
     private readonly rules: DispatchRuleReader,
     private readonly engine: RuleEngine,
     private readonly breaker: RedisCarrierBreaker,
@@ -85,6 +97,14 @@ export class DispatchService {
     if (existing) return existing;
     const { packing, contract, declaredValueVnd, codVnd, returnCase } =
       await this.repository.loadPacked(job);
+    if (!returnCase)
+      return this.prepareApiQuote(
+        job,
+        packing,
+        contract,
+        declaredValueVnd,
+        codVnd,
+      );
     const fulfillment = packing.orcaFulfillmentOrder,
       order = fulfillment.parentOrder;
     const context = this.repository.context(job),
@@ -141,6 +161,7 @@ export class DispatchService {
       itemCount: fulfillment.items.reduce((sum, item) => sum + item.qty, 0),
       codAmountVnd: codVnd,
       isCod: codVnd !== '0',
+      deliveryTier: order.deliveryTier,
     });
     const first =
       result?.action['carrierServiceId'] ??
@@ -229,6 +250,166 @@ export class DispatchService {
       },
       tariffRevision: quote.sellerTariffRevision ?? null,
     } as unknown as Prisma.InputJsonValue);
+  }
+  private async prepareApiQuote(
+    job: DispatchJobData,
+    packing: Awaited<ReturnType<DispatchRepository['loadPacked']>>['packing'],
+    contract: Awaited<ReturnType<DispatchRepository['loadPacked']>>['contract'],
+    declaredValueVnd: string,
+    codVnd: string,
+  ) {
+    const context = this.repository.context(job);
+    const environment = this.environment();
+    const warehouse = packing.orcaWarehouse;
+    const fulfillment = packing.orcaFulfillmentOrder;
+    const order = fulfillment.parentOrder;
+    const [accounts, services, snapshots] = await Promise.all([
+      this.directory.accounts(context, packing.warehouseId, environment),
+      this.directory.services(context),
+      this.rules.effective(context, packing.warehouseId),
+    ]);
+    const tierRules = snapshots.filter((snapshot) =>
+      hasDeliveryTier(snapshot.condition),
+    );
+    const rule = this.engine.evaluate('CARRIER', {
+      rules: tierRules,
+      tenantId: job.tenantId,
+      provinceCode: order.toProvinceCode,
+      wardCode: order.toWardCode,
+      warehouseId: packing.warehouseId,
+      weightG: packing.actualWeightG,
+      itemCount: fulfillment.items.reduce((sum, item) => sum + item.qty, 0),
+      codAmountVnd: codVnd,
+      isCod: codVnd !== '0',
+      deliveryTier: order.deliveryTier,
+    });
+    const chosen = rule?.action['carrierServiceId'];
+    const fallbacks = rule?.action['fallbackServiceIds'];
+    const serviceIds =
+      typeof chosen === 'string' && Array.isArray(fallbacks)
+        ? [
+            chosen,
+            ...fallbacks.filter((v): v is string => typeof v === 'string'),
+          ]
+        : services.map((service) => service.id);
+    const targets = [...new Set(serviceIds)].flatMap((serviceId) => {
+      const service = services.find((item) => item.id === serviceId);
+      const account = accounts.find(
+        (item) => item.carrierId === service?.carrierId,
+      );
+      if (
+        !service ||
+        !account ||
+        !['GHN', 'GHTK'].includes(account.orcaCarrier.code)
+      )
+        return [];
+      try {
+        return [
+          {
+            service,
+            account,
+            serviceCode: this.providerService(
+              service.id,
+              service.code,
+              account.orcaCarrier.code,
+            ),
+          },
+        ];
+      } catch {
+        return [];
+      }
+    });
+    const results = await Promise.allSettled(
+      targets.map(async (target) => {
+        const quote = await this.carrierQuotes.quote(
+          context,
+          target.account.id,
+          {
+            serviceId: target.service.id,
+            originDivisionCode: warehouse.wardCode,
+            destinationDivisionCode: order.toWardCode,
+            weightG: packing.actualWeightG,
+            lengthCm: Number(packing.actualLengthCm.toFixed(2)),
+            widthCm: Number(packing.actualWidthCm.toFixed(2)),
+            heightCm: Number(packing.actualHeightCm.toFixed(2)),
+            declaredValueVnd: Number(declaredValueVnd),
+            codValueVnd: Number(codVnd),
+          },
+        );
+        return { ...target, quote };
+      }),
+    );
+    const priced = results.flatMap((result) => {
+      if (result.status !== 'fulfilled') return [];
+      const { quote } = result.value;
+      if (
+        !quote.isDeliverable ||
+        !Number.isSafeInteger(quote.quotedPriceVnd) ||
+        quote.quotedPriceVnd === null ||
+        quote.quotedPriceVnd < 0 ||
+        (order.deliveryTier === 'EXPRESS' && quote.deliveryDays === null)
+      )
+        return [];
+      return [result.value];
+    });
+    priced.sort((a, b) => {
+      if (order.deliveryTier === 'EXPRESS')
+        return (
+          (a.quote.deliveryDays ?? Infinity) -
+            (b.quote.deliveryDays ?? Infinity) ||
+          a.quote.quotedPriceVnd! - b.quote.quotedPriceVnd!
+        );
+      return (
+        a.quote.quotedPriceVnd! - b.quote.quotedPriceVnd! ||
+        (a.quote.deliveryDays ?? Infinity) - (b.quote.deliveryDays ?? Infinity)
+      );
+    });
+    const seen = new Set<string>();
+    const ranked = priced.filter(({ account }) => {
+      if (seen.has(account.carrierId)) return false;
+      seen.add(account.carrierId);
+      return true;
+    });
+    if (!ranked.length) throw dispatchFailure('NO_API_QUOTE');
+    const candidates: DispatchCandidate[] = ranked.map(
+      ({ account, service, serviceCode, quote }) => ({
+        accountId: account.id,
+        carrierId: account.carrierId,
+        carrierCode: account.orcaCarrier.code,
+        serviceId: service.id,
+        serviceCode,
+        purchaseVnd: String(quote.quotedPriceVnd),
+        rateCardId: null,
+        rateCardVersion: null,
+        chargeableWeightG: packing.actualWeightG,
+      }),
+    );
+    const snapshot = parseDispatchSnapshot({
+      version: 2,
+      packingVersion: packing.version,
+      contractId: contract.id,
+      freightTariffId: contract.freightTariffVersionId,
+      freightLineId: null,
+      sellerFeeVnd: candidates[0]!.purchaseVnd,
+      codVnd,
+      declaredValueVnd,
+      environment,
+      candidates,
+      ruleId: rule?.ruleId ?? null,
+      ruleVersion: rule?.ruleVersion ?? null,
+    });
+    return this.repository.createIntent(job, snapshot, {
+      priceSource: 'CARRIER_API_PREBOOK',
+      quotedAt: new Date().toISOString(),
+      deliveryTier: order.deliveryTier,
+      quotedCandidates: ranked.map(({ account, service, quote }) => ({
+        carrierAccountId: account.id,
+        serviceId: service.id,
+        priceVnd: quote.quotedPriceVnd,
+        deliveryDays: quote.deliveryDays,
+        feeBreakdown: quote.feeBreakdown,
+      })),
+    } as Prisma.InputJsonValue);
   }
   /** The object extension follows the carrier's actual label format (PDF, or GHN's HTML page). */
   private labelKey(
@@ -341,6 +522,7 @@ export class DispatchService {
     if (!candidate || !row.warehouseId || !row.bookingRef)
       throw dispatchFailure('INVALID_DISPATCH_SNAPSHOT');
     let attemptId: string | undefined;
+    let confirmedFeeVnd: string | undefined;
     let requested = false;
     let confirmed = row.bookingState === 'CONFIRMED';
     try {
@@ -360,7 +542,13 @@ export class DispatchService {
           await this.repository.absent(job, lease, result.evidenceCode);
           return;
         }
-        await this.repository.confirm(job, lease, result.trackingNumber);
+        await this.repository.confirm(
+          job,
+          lease,
+          result.trackingNumber,
+          undefined,
+          result.chargedFeeVnd,
+        );
         confirmed = true;
         await this.saveConfirmedLabel(
           job,
@@ -501,7 +689,9 @@ export class DispatchService {
         );
         requested = true;
         try {
-          tracking = (await this.client.create(account, parcel)).trackingNumber;
+          const waybill = await this.client.create(account, parcel);
+          tracking = waybill.trackingNumber;
+          confirmedFeeVnd = waybill.chargedFeeVnd;
         } catch (error) {
           if (
             error instanceof ApplicationError &&
@@ -559,7 +749,13 @@ export class DispatchService {
           }
           throw error;
         }
-        await this.repository.confirm(job, lease, tracking, attemptId);
+        await this.repository.confirm(
+          job,
+          lease,
+          tracking,
+          attemptId,
+          confirmedFeeVnd,
+        );
         confirmed = true;
         requested = false;
         try {

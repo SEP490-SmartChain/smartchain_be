@@ -35,6 +35,7 @@ const MONEY_SELECT = {
   declaredValue: true,
   customerShippingFee: true,
   shippingFeePayer: true,
+  deliveryTier: true,
 } as const satisfies Prisma.OrderSelect;
 
 function summary(
@@ -78,6 +79,7 @@ function summary(
           declaredValue: record.declaredValue.toString(),
           customerShippingFee: record.customerShippingFee.toString(),
           shippingFeePayer: record.shippingFeePayer,
+          deliveryTier: record.deliveryTier as 'ECONOMY' | 'EXPRESS',
           paymentBreakdown,
         }
       : {}),

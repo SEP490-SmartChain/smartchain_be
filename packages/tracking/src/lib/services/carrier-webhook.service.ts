@@ -15,8 +15,9 @@ import {
 } from '../domain/carrier-events';
 import {
   verifyMockCallbackSignature,
-  verifySharedToken,
+  verifySharedTokenHash,
 } from '../domain/webhook-auth';
+import { CarrierWebhookSettingsService } from './carrier-webhook-settings.service';
 
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -71,6 +72,7 @@ export class CarrierWebhookService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    private readonly settings: CarrierWebhookSettingsService,
   ) {}
 
   async receive(request: CarrierWebhookRequest): Promise<{ accepted: true }> {
@@ -82,8 +84,8 @@ export class CarrierWebhookService {
         'Unknown carrier callback.',
       );
     // Secret lives in platform configuration per carrier; never in the repository or logs.
-    const secret = this.config.get<string>(`CARRIER_WEBHOOK_TOKEN_${carrier}`);
-    if (!secret?.trim())
+    const authentication = await this.settings.authentication(carrier);
+    if (!authentication.enabled || !authentication.tokenHash)
       throw failure(
         'DEPENDENCY_UNAVAILABLE',
         'TRACKING.WEBHOOK_NOT_CONFIGURED',
@@ -120,14 +122,16 @@ export class CarrierWebhookService {
           : undefined);
       if (
         typeof callbackToken !== 'string' ||
-        !verifySharedToken(secret, callbackToken)
+        !verifySharedTokenHash(authentication.tokenHash, callbackToken)
       )
         throw failure(
           'AUTHENTICATION',
           'TRACKING.WEBHOOK_UNAUTHENTICATED',
           'Invalid carrier callback credentials.',
         );
-    } else if (!verifySharedToken(secret, request.token)) {
+    } else if (
+      !verifySharedTokenHash(authentication.tokenHash, request.token)
+    ) {
       throw failure(
         'AUTHENTICATION',
         'TRACKING.WEBHOOK_UNAUTHENTICATED',
