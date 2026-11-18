@@ -104,10 +104,10 @@ jobs:
 
       # CI không cần lifecycle hooks như Husky. Chặn pre/install/postinstall/prepare
       # từ dependency hoặc package.json của PR; các bước cần thiết được gọi tường minh bên dưới.
-      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
 
-      - name: Smoke script regression tests
-        run: node --test scripts/smoke-image.test.mjs
+      - name: Image reuse and smoke regression tests
+        run: node --test scripts/resolve-build-mode.test.mjs scripts/smoke-image.test.mjs
 
       - name: Cosign installer regression tests
         run: node --test scripts/install-cosign.test.mjs

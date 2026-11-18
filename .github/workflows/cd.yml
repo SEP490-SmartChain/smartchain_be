@@ -45,6 +45,7 @@ jobs:
       id-token: write
     uses: ./.github/workflows/reusable-docker.yml
     with:
+      persistent-build-cache: ${{ vars.CD_PERSISTENT_BUILDKIT_CACHE == 'true' }}
       build_apps: ${{ needs.quality.outputs.docker_apps }}
       reuse_sha: ${{ needs.quality.outputs.docker_base_sha }}
 
