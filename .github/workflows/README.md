@@ -145,3 +145,18 @@ The quality job provisions restricted application and worker logins only in its 
 loopback `orca_test` database. Worker grants and RLS remain migration-owned. Inventory TTL
 tests receive `INVENTORY_TEST_WORKER_URL` and use the disposable Redis service through port
 `16379`; the other suites retain port `6379`. These test passwords are fixture values, not VPS secrets.
+
+### Integration tests on pull requests
+
+The quality job uses the PR diff and Nx affected projects to select catalog,
+inventory, rules and the existing IAM integration groups. It logs its decision
+in **Select PR integration groups**. Ordinary TypeScript changes under a
+recognized business package and application unit-test changes can run a subset. Changes to application wiring,
+IAM, DB, shared code, authorization rules, workflow or test configuration,
+deletions, and unclassified paths run all four groups. A missing comparison
+or unusable Nx result selects the full schedule. Docs-only changes can have
+an empty domain list. Every PR still runs the separate disposable PostgreSQL
+RLS acceptance test. Full CD runs execute all four groups.
+
+Catalog unit tests exclude `*.integration.spec.ts`. The catalog integration
+target owns those files and runs them serially against the CI database.
