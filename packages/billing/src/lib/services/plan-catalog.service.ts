@@ -17,6 +17,10 @@ import {
   DEFAULT_CREDIT_LIMIT_VND,
   DEFAULT_DEPOSIT_VND,
   canonicalJson,
+  effectivePlanWindow,
+  isPublishedTariffEffective,
+  latestSigningAgreement,
+  publishedSigningAgreement,
   sha256,
   vnd,
 } from '../domain/commercial.rules';
@@ -211,58 +215,69 @@ export class PlanCatalogService {
     const plans = await this.prisma.withOrcaActor(
       orcaDatabaseContext(actor, 'tariff.read'),
       async (tx) => {
-        const rows = await tx.servicePlanVersion.findMany({
-          where: {
-            effectiveFrom: { lte: now },
-            OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }],
-            orcaPlan: {
-              deletedAt: null,
-              ...(actor.actorScope === 'TENANT'
-                ? { code: { not: 'ENTERPRISE' } }
-                : {}),
-            },
+        const scope = {
+          ...effectivePlanWindow(now),
+          orcaPlan: {
+            deletedAt: null,
+            ...(actor.actorScope === 'TENANT'
+              ? { code: { not: 'ENTERPRISE' } }
+              : {}),
           },
+        } satisfies Prisma.ServicePlanVersionWhereInput;
+        const latestPerPlan = {
+          distinct: ['planId'],
           orderBy: [{ orcaPlan: { code: 'asc' } }, { versionNo: 'desc' }],
-          take: 100,
           include: {
             orcaPlan: true,
             agreements: {
-              where: {
-                retiredAt: null,
-                requiresAdminSignature: true,
-                adminSignerEmail: this.signNow.adminSignerEmail() ?? null,
-              },
-              orderBy: { publishedAt: 'desc' },
-              take: 1,
+              ...latestSigningAgreement,
+              include: { serviceTariff: true, freightTariff: true },
             },
           },
+        } satisfies Prisma.ServicePlanVersionFindManyArgs;
+        const published = await tx.servicePlanVersion.findMany({
+          ...latestPerPlan,
+          where: { ...scope, agreements: { some: publishedSigningAgreement } },
         });
-        const seen = new Set<string>();
-        return rows
-          .filter((row) => {
-            if (seen.has(row.planId)) return false;
-            seen.add(row.planId);
-            return true;
-          })
-          .map((row) => ({
-            id: row.id,
-            planId: row.planId,
-            code: row.orcaPlan.code,
-            name: row.orcaPlan.name,
-            versionNo: row.versionNo,
-            monthlyFeeVnd: row.monthlyFeeVnd.toFixed(0),
-            salesOrderAllowance: row.salesOrderAllowance,
-            warehouseAllowance: row.warehouseAllowance,
-            storageAllowanceM3: row.storageAllowanceM3.toString(),
-            agreementId: row.agreements[0]?.id ?? null,
-            agreementVersionRef: row.agreements[0]?.versionRef ?? null,
-            requiresBusinessProfile:
-              row.agreements[0]?.compositionMode === 'BUSINESS_PROFILE_V1',
-            depositRequiredVnd:
-              row.agreements[0]?.depositRequiredVnd.toFixed(0) ?? null,
-            creditLimitVnd:
-              row.agreements[0]?.creditLimitVnd.toFixed(0) ?? null,
-          }));
+        const withoutTerms = await tx.servicePlanVersion.findMany({
+          ...latestPerPlan,
+          where: {
+            ...scope,
+            planId: { notIn: published.map((row) => row.planId) },
+          },
+        });
+        const adminEmail = this.signNow.adminSignerEmail();
+        return [...published, ...withoutTerms]
+          .sort((a, b) => a.orcaPlan.code.localeCompare(b.orcaPlan.code))
+          .map((row) => {
+            const current = row.agreements[0];
+            const agreement =
+              current &&
+              adminEmail &&
+              current.adminSignerEmail === adminEmail &&
+              isPublishedTariffEffective(current.serviceTariff, now) &&
+              isPublishedTariffEffective(current.freightTariff, now)
+                ? current
+                : null;
+            return {
+              id: row.id,
+              planId: row.planId,
+              code: row.orcaPlan.code,
+              name: row.orcaPlan.name,
+              versionNo: row.versionNo,
+              monthlyFeeVnd: row.monthlyFeeVnd.toFixed(0),
+              salesOrderAllowance: row.salesOrderAllowance,
+              warehouseAllowance: row.warehouseAllowance,
+              storageAllowanceM3: row.storageAllowanceM3.toString(),
+              agreementId: agreement?.id ?? null,
+              agreementVersionRef: agreement?.versionRef ?? null,
+              requiresBusinessProfile:
+                agreement?.compositionMode === 'BUSINESS_PROFILE_V1',
+              depositRequiredVnd:
+                agreement?.depositRequiredVnd.toFixed(0) ?? null,
+              creditLimitVnd: agreement?.creditLimitVnd.toFixed(0) ?? null,
+            };
+          });
       },
     );
     return {
@@ -367,6 +382,18 @@ export class PlanCatalogService {
       effectiveTo: string | null;
       publishedAgreementVersionRef: string | null;
       availableAgreementVersionRef: string | null;
+      supersededByPlanVersionNo: number | null;
+      publishedAgreement: {
+        versionRef: string;
+        serviceTariffVersionId: string;
+        freightTariffVersionId: string;
+        depositRequiredVnd: string;
+        creditLimitVnd: string;
+        claimCapVnd: string;
+        signerRole: string;
+        templateId: string;
+        compositionMode: string;
+      } | null;
     }[];
     serviceTariffs: {
       id: string;
@@ -384,6 +411,9 @@ export class PlanCatalogService {
     }[];
   }> {
     const catalog = await this.list(actor);
+    const currentPlans = new Map(
+      catalog.plans.map((plan) => [plan.planId, plan]),
+    );
     const availableAgreements = new Map(
       catalog.signingConfigured
         ? catalog.plans.map(
@@ -400,10 +430,18 @@ export class PlanCatalogService {
           include: {
             orcaPlan: { select: { name: true, code: true } },
             agreements: {
-              where: { retiredAt: null, requiresAdminSignature: true },
-              orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
-              take: 1,
-              select: { versionRef: true },
+              ...latestSigningAgreement,
+              select: {
+                versionRef: true,
+                serviceTariffVersionId: true,
+                freightTariffVersionId: true,
+                depositRequiredVnd: true,
+                creditLimitVnd: true,
+                claimCapVnd: true,
+                signerRole: true,
+                templateId: true,
+                compositionMode: true,
+              },
             },
           },
         });
@@ -431,28 +469,48 @@ export class PlanCatalogService {
             effectiveTo: true,
           },
         });
+        const publishedPlanIds = new Set(
+          plans.filter((plan) => plan.agreements.length).map((plan) => plan.id),
+        );
         return {
-          plans: plans.map((plan) => ({
-            id: plan.id,
-            name: plan.orcaPlan.name,
-            code: plan.orcaPlan.code,
-            versionNo: plan.versionNo,
-            monthlyFeeVnd: plan.monthlyFeeVnd.toFixed(0),
-            warehouseAllowance: plan.warehouseAllowance,
-            salesOrderAllowance: plan.salesOrderAllowance,
-            storageAllowanceM3: plan.storageAllowanceM3.toString(),
-            includedServices: Array.isArray(plan.includedServices)
-              ? plan.includedServices.filter(
-                  (item): item is string => typeof item === 'string',
-                )
-              : [],
-            effectiveFrom: plan.effectiveFrom.toISOString(),
-            effectiveTo: plan.effectiveTo?.toISOString() ?? null,
-            publishedAgreementVersionRef:
-              plan.agreements[0]?.versionRef ?? null,
-            availableAgreementVersionRef:
-              availableAgreements.get(plan.id) ?? null,
-          })),
+          plans: plans.map((plan) => {
+            const agreement = plan.agreements[0];
+            const current = currentPlans.get(plan.planId);
+            return {
+              id: plan.id,
+              name: plan.orcaPlan.name,
+              code: plan.orcaPlan.code,
+              versionNo: plan.versionNo,
+              monthlyFeeVnd: plan.monthlyFeeVnd.toFixed(0),
+              warehouseAllowance: plan.warehouseAllowance,
+              salesOrderAllowance: plan.salesOrderAllowance,
+              storageAllowanceM3: plan.storageAllowanceM3.toString(),
+              includedServices: Array.isArray(plan.includedServices)
+                ? plan.includedServices.filter(
+                    (item): item is string => typeof item === 'string',
+                  )
+                : [],
+              effectiveFrom: plan.effectiveFrom.toISOString(),
+              effectiveTo: plan.effectiveTo?.toISOString() ?? null,
+              publishedAgreementVersionRef: agreement?.versionRef ?? null,
+              availableAgreementVersionRef:
+                availableAgreements.get(plan.id) ?? null,
+              supersededByPlanVersionNo:
+                current &&
+                publishedPlanIds.has(current.id) &&
+                current.versionNo > plan.versionNo
+                  ? current.versionNo
+                  : null,
+              publishedAgreement: agreement
+                ? {
+                    ...agreement,
+                    depositRequiredVnd: agreement.depositRequiredVnd.toFixed(0),
+                    creditLimitVnd: agreement.creditLimitVnd.toFixed(0),
+                    claimCapVnd: agreement.claimCapVnd.toFixed(0),
+                  }
+                : null,
+            };
+          }),
           serviceTariffs,
           freightTariffs,
         };
@@ -494,6 +552,18 @@ export class PlanCatalogService {
         throw commercialError(
           'STANDARD_PLAN_REQUIRED',
           'Publish standard agreements only for Basic or Standard; use negotiated contracts for Enterprise.',
+          'BUSINESS_RULE',
+        );
+      const opensAt = new Date(
+        Math.max(Date.now(), plan.effectiveFrom.getTime()),
+      );
+      if (
+        !isPublishedTariffEffective(service, opensAt) ||
+        !isPublishedTariffEffective(freight, opensAt)
+      )
+        throw commercialError(
+          'PUBLISHED_TERMS_REQUIRED',
+          'Choose published tariff versions effective when the agreement opens for signing.',
           'BUSINESS_RULE',
         );
       return { plan, service, freight };
@@ -541,6 +611,25 @@ export class PlanCatalogService {
     const key = `commercial/agreements/${id}/original.pdf`;
     await this.artifacts.putImmutable(key, pdf, 'application/pdf');
     return this.prisma.withOrcaActor(context, async (tx) => {
+      await tx.$queryRaw`SELECT id FROM subscription_plans WHERE id=${terms.plan.planId}::uuid FOR UPDATE`;
+      const now = new Date();
+      const newerVersion = await tx.servicePlanVersion.findFirst({
+        where: {
+          planId: terms.plan.planId,
+          versionNo: { gt: terms.plan.versionNo },
+          ...effectivePlanWindow(now),
+          agreements: { some: publishedSigningAgreement },
+        },
+        select: { id: true },
+      });
+      if (
+        newerVersion ||
+        (terms.plan.effectiveTo && terms.plan.effectiveTo <= now)
+      )
+        throw commercialError(
+          'PLAN_VERSION_STALE',
+          'Choose a current or upcoming plan version before publishing terms.',
+        );
       const row = await tx.commercialAgreement.create({
         data: {
           id,
@@ -561,7 +650,7 @@ export class PlanCatalogService {
           ),
           creditLimitVnd: vnd(input.creditLimitVnd ?? DEFAULT_CREDIT_LIMIT_VND),
           claimCapVnd: vnd(input.claimCapVnd),
-          publishedAt: new Date(),
+          publishedAt: now,
           publishedByPlatformUserId: actor.userId,
         },
       });
