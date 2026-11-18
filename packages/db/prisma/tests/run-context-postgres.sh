@@ -91,6 +91,6 @@ if [ "$release" = true ]; then
   e2e_port=$(node -e 'const server = require("node:net").createServer(); server.listen(0, "127.0.0.1", () => { console.log(server.address().port); server.close(); });')
   env NODE_ENV=development CI=true HOST=127.0.0.1 PORT="$e2e_port" \
     DATABASE_URL="$owner_url" DIRECT_DATABASE_URL="$owner_url" WORKER_DATABASE_URL="$worker_url" \
-    REDIS_URL=redis://127.0.0.1:16379 DOTENV_CONFIG_PATH=/dev/null \
+    REDIS_URL=redis://127.0.0.1:16379 DOTENV_CONFIG_PATH=/dev/null ORCA_E2E_ISOLATED=1 \
     npm exec nx -- run api-e2e:e2e --parallel=1
 fi
