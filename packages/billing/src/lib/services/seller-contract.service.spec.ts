@@ -426,11 +426,33 @@ describe('SellerContractService.signingSession for ORCA', () => {
   const adminInvite = 'c'.repeat(40);
 
   it.each([
-    { email: admin.email, canSign: true },
-    { email: 'another-admin@example.test', canSign: false },
+    {
+      actor: admin,
+      ownerStatus: 'pending',
+      adminStatus: 'pending',
+      expectedCode: null,
+    },
+    {
+      actor: { ...admin, email: 'another-admin@example.test' },
+      ownerStatus: 'pending',
+      adminStatus: 'pending',
+      expectedCode: 'COMMERCIAL.SIGNING_SESSION_UNAVAILABLE',
+    },
+    {
+      actor: owner,
+      ownerStatus: 'fulfilled',
+      adminStatus: 'pending',
+      expectedCode: 'COMMERCIAL.SIGNING_WAITING_FOR_ADMIN',
+    },
+    {
+      actor: owner,
+      ownerStatus: 'fulfilled',
+      adminStatus: 'fulfilled',
+      expectedCode: 'COMMERCIAL.SIGNING_WAITING_FOR_VERIFICATION',
+    },
   ])(
-    'scopes the ORCA signing link to the assigned email ($canSign)',
-    async ({ email, canSign }) => {
+    'reopens signing or reports progress for $actor.actorScope ($expectedCode)',
+    async ({ actor, ownerStatus, adminStatus, expectedCode }) => {
       const snapshot = { adminSignerEmail: admin.email };
       const row = {
         id,
@@ -454,13 +476,13 @@ describe('SellerContractService.signingSession for ORCA', () => {
             id: ownerInvite,
             email: owner.email,
             roleId: 'owner-role',
-            status: 'pending',
+            status: ownerStatus,
           },
           {
             id: adminInvite,
             email: admin.email,
             roleId: 'admin-role',
-            status: 'pending',
+            status: adminStatus,
           },
         ],
       });
@@ -481,9 +503,9 @@ describe('SellerContractService.signingSession for ORCA', () => {
         {} as PrivateArtifactStorage,
       );
 
-      const session = service.signingSession({ ...admin, email }, id);
+      const session = service.signingSession(actor, id);
 
-      if (canSign) {
+      if (expectedCode === null) {
         await expect(session).resolves.toEqual({
           signingUrl,
           expiresInSeconds: 900,
@@ -491,9 +513,10 @@ describe('SellerContractService.signingSession for ORCA', () => {
         expect(signingLink).toHaveBeenCalledWith(documentId, adminInvite);
       } else {
         await expect(session).rejects.toMatchObject({
-          code: 'COMMERCIAL.SIGNING_SESSION_UNAVAILABLE',
+          code: expectedCode,
         });
-        expect(getDocument).not.toHaveBeenCalled();
+        if (actor.actorScope === 'PLATFORM')
+          expect(getDocument).not.toHaveBeenCalled();
         expect(signingLink).not.toHaveBeenCalled();
       }
     },

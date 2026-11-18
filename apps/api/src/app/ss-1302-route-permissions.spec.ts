@@ -104,6 +104,7 @@ import { WarehouseController } from './warehouse/warehouse.controller';
 import { WarehouseVisualLayoutController } from './warehouse/warehouse-visual-layout.controller';
 import { WarehouseLayoutController } from './warehouse/warehouse-layout.controller';
 import { SellerNotificationsController } from './webhooks/seller-notifications.controller';
+import { SellerNotificationEdgeController } from './webhooks/seller-notification-edge.controller';
 import { WebhookEndpointController } from './webhooks/webhook-endpoint.controller';
 
 const ROLES: readonly OrcaRole[] = [
@@ -895,6 +896,11 @@ const AUDIT: readonly ControllerAudit[] = [
       claim: OWNER,
       outcome: OWNER,
     },
+  },
+  {
+    // The edge authenticates a dedicated integration key and a scoped delivery ticket.
+    controller: SellerNotificationEdgeController,
+    methods: { poll: 'public', claim: 'public', outcome: 'public' },
   },
   {
     controller: WebhookEndpointController,

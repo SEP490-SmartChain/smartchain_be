@@ -107,7 +107,70 @@ New errors: `SELLER_NOTIFICATION.FORBIDDEN` (403), `NOT_FOUND` (404),
 None authorizes a business retry with another operation key. Swagger documents
 the input/output DTOs and binary endpoint.
 
-## Installation and release order
+## Shared WF-11 and WF-13 without Seller Owner credentials
+
+### Backend-triggered installation
+
+Import `orca-wf11-webhook-seller-notifications.json` and
+`orca-wf13-webhook-seller-notifications.json`. Bind the same **Header Auth**
+credential (Authorization: Bearer <edge key>) on the Webhook trigger and the
+three API nodes of both workflows. Bind SMTP and a verified sender. The backend
+worker uses `ORCA_SELLER_NOTIFICATION_API_ORIGIN` and
+`ORCA_SELLER_NOTIFICATION_N8N_ORIGIN` with the existing
+`ORCA_SELLER_NOTIFICATION_EDGE_KEY`. Use HTTPS origins for production. For a
+host-based local worker use `http://localhost:3000` and `http://localhost:5678`,
+and point n8n's API nodes to `http://host.docker.internal:3000`.
+
+Publish the webhook workflows before enabling dispatch on the worker. The worker
+checks for persisted pending tickets every 30 seconds and posts only non-empty
+batches to the published webhook paths. The webhook acknowledges receipt, and
+the API claim determines whether a ticket can send mail. A webhook transport
+failure leaves that page for the next attempt, and any ticket still pending
+is rediscovered. Each poll handles reminders due at that time as well as newly
+eligible notices. The existing delivery table prevents both workflows or a
+replayed webhook from sending twice. Disable the scheduled shared workflows
+when switching over to backend-triggered delivery.
+
+Use the shared WF-11/WF-13 exports for system-wide automatic delivery. They
+poll once per minute, so issuance, order-state changes and time-based reminders
+use the same discovery path. Each successful poll advances a cursor over ten
+sellers and returns at most two pending delivery tickets per seller. The BE
+reuses the existing eligibility and durable claim/outcome rules. Each workflow
+only requests its own family (`BILLING` or `ORDERS`). This mode does not depend
+on configuring a webhook or login credential for every workspace.
+
+1. Apply `20261118120000_seller_notification_edge_directory` before deploying the
+   new API. Configure `SELLER_PORTAL_URL` with the portal origin and set
+   `ORCA_SELLER_NOTIFICATION_EDGE_KEY` to a random secret of 32–256 characters.
+   Set `ORCA_SELLER_NOTIFICATION_EDGE_TENANT_ID` to an approved test seller UUID
+   for a canary. Without that optional setting, discovery includes all eligible
+   sellers and can deliver previously unprocessed invoices and other notices.
+2. Import `orca-wf11-shared-seller-notifications.json` and
+   `orca-wf13-shared-seller-notifications.json` as inactive workflows. Set the API
+   origin on their HTTP nodes. Bind one n8n **HTTP Header Auth** credential
+   **ORCA Seller Notification Edge**, name `Authorization`, value `Bearer <key>`,
+   to both workflows. Bind SMTP and a verified From address. For local testing
+   use a local SMTP sink. Set the n8n credential's allowed domain to the trusted
+   API host. Never send the integration key to a seller's browser.
+3. With the canary restriction set, manually run **Check for seller notices**.
+   Use a newly issued invoice and a newly held/backordered order. Verify the
+   correct Owner inbox, PDF/link, `DELIVERED` and no duplicate on repeat. Publish
+   the shared schedules to enable automatic delivery. Remove the canary setting
+   only after reviewing existing eligible notices and disabling the redundant
+   per-seller workflow copies. Existing delivery records remain authoritative.
+
+`POST /api/v1/seller-notification-edge/poll` returns a bounded page of HMAC-signed
+tickets. The API selects one active Owner per seller from a column-limited RLS
+directory, choosing the lowest Owner UUID deterministically if multiple Owners
+are present. `claim` accepts only a valid returned ticket and a claim reference,
+rechecks live scope, and returns the email and optional scoped PDF only for the
+first successful claim. `outcome` only updates the matching claimed delivery.
+The endpoints never issue an Owner JWT and accept no seller, invoice, email, or
+order override. Reports remain in the existing notification rows. A lost SMTP
+acknowledgement remains `UNKNOWN` and is handled by operator reconciliation.
+Leave execution payload persistence disabled on n8n.
+
+## Per-seller workflow installation and release order
 
 1. Apply additive migration `20261026140000_seller_notification_delivery` before
    rolling out this backend. Never run these commands against a project/production

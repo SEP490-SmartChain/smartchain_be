@@ -12,6 +12,7 @@ import test from 'node:test';
 // Actual pinned n8n nodes, loopback API and SMTP sink. Container has no network.
 const base = 'http://127.0.0.1:18080',
   token = 'Bearer synthetic-owner-only',
+  edgeToken = 'Bearer synthetic-machine-only',
   secret = 'synthetic-SS1035-key-only';
 let state;
 function notice(family = 'BILLING') {
@@ -54,6 +55,51 @@ function reply(res, status, data) {
   res.end(JSON.stringify({ success: status < 400, data }));
 }
 const api = http.createServer(async (req, res) => {
+  if (req.url.startsWith('/api/v1/seller-notification-edge/')) {
+    if (req.headers.authorization !== edgeToken) {
+      reply(res, 401, {});
+      return;
+    }
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const input = JSON.parse(raw);
+    if (req.url.endsWith('/poll')) {
+      reply(res, 200, {
+        items: state.rows
+          .filter(
+            (row) => row.family === input.family && row.status === 'PENDING',
+          )
+          .map((row) => ({ ticket: row.id })),
+        nextCursor: null,
+      });
+      return;
+    }
+    const row = state.rows.find((item) => item.id === input.ticket);
+    if (!row) return reply(res, 404, {});
+    if (req.url.endsWith('/claim')) {
+      if (row.status !== 'PENDING')
+        return reply(res, 200, { shouldSend: false });
+      row.status = 'CLAIMED';
+      row.claimRef = input.claimRef;
+      return reply(res, 200, {
+        shouldSend: true,
+        notice: {
+          ...row,
+          shouldSend: true,
+          recipient: `${row.id}@example.test`,
+        },
+        documentBase64:
+          row.family === 'BILLING'
+            ? Buffer.from('%PDF-1.4\nsynthetic fixture only\n%%EOF').toString(
+                'base64',
+              )
+            : null,
+      });
+    }
+    if (input.claimRef !== row.claimRef) return reply(res, 409, {});
+    row.status = input.status;
+    return reply(res, 200, { status: row.status });
+  }
   if (req.url === '/fixture') {
     const n = state.rows[0],
       event = {
@@ -311,6 +357,30 @@ test('WF-11 and WF-13 execute with actual n8n, fake API and SMTP only', async (t
       }
       workflows.push(wf);
     }
+    const shared = JSON.parse(
+      await readFile(
+        new URL(
+          `../workflows/orca-wf${number}-shared-seller-notifications.json`,
+          import.meta.url,
+        ),
+      ),
+    );
+    shared.id = `ss1035${number}Shared`;
+    for (const n of shared.nodes) {
+      if (n.parameters.url)
+        n.parameters.url = n.parameters.url.replace(
+          'https://api.orcaaxis.tech',
+          base,
+        );
+      if (n.type.endsWith('.scheduleTrigger')) {
+        n.type = 'n8n-nodes-base.manualTrigger';
+        n.typeVersion = 1;
+        n.parameters = {};
+      }
+      if (n.type.endsWith('.emailSend'))
+        n.parameters.fromEmail = 'fixture@example.test';
+    }
+    workflows.push(shared);
   }
   const wfFile = path.join(temp, 'workflows.json'),
     credFile = path.join(temp, 'credentials.json');
@@ -318,6 +388,12 @@ test('WF-11 and WF-13 execute with actual n8n, fake API and SMTP only', async (t
   await writeFile(
     credFile,
     JSON.stringify([
+      {
+        id: 'orca-seller-notification-edge-placeholder',
+        name: 'ORCA Seller Notification Edge',
+        type: 'httpHeaderAuth',
+        data: { name: 'Authorization', value: edgeToken },
+      },
       {
         id: 'orca-seller-owner-jwt',
         name: 'ORCA Seller Owner JWT',
@@ -374,6 +450,26 @@ test('WF-11 and WF-13 execute with actual n8n, fake API and SMTP only', async (t
     ['11', 'BILLING'],
     ['13', 'ORDERS'],
   ]) {
+    await t.test(
+      `shared WF-${number} sends to both scoped owners using one key and skips replay`,
+      async () => {
+        reset([notice(family), notice(family)]);
+        await run(`ss1035${number}Shared`);
+        assert.equal(state.emails.length, 2);
+        assert.ok(state.rows.every((row) => row.status === 'DELIVERED'));
+        for (const row of state.rows) {
+          const mail = state.emails.find((item) =>
+            item.recipient.includes(row.id),
+          );
+          assert.ok(mail);
+          if (family === 'BILLING')
+            assert.match(mail.message, /application\/pdf/);
+          else assert.doesNotMatch(mail.message, /application\/pdf/);
+        }
+        await run(`ss1035${number}Shared`);
+        assert.equal(state.emails.length, 2);
+      },
+    );
     await t.test(
       `WF-${number} recovers two notices, attaches only own PDFs, and skips delivered replay`,
       async () => {

@@ -15,6 +15,7 @@ import { PrismaWebhookDeliveryRepository } from './repositories/prisma-webhook-d
 import { WebhookDeliveryRepository } from './repositories/webhook-delivery.repository';
 import { ChannelStockPublisher } from './services/channel-stock-publisher';
 import { FanoutService } from './services/fanout.service';
+import { SellerNotificationDispatcherService } from './services/seller-notification-dispatcher.service';
 import { WebhookDeliveryProcessor } from './services/webhook-delivery.processor';
 
 /** Worker-only wiring; API endpoint configuration never starts consumers. */
@@ -30,6 +31,7 @@ import { WebhookDeliveryProcessor } from './services/webhook-delivery.processor'
     WebhookDeliveryConfig,
     WebhookDeliveryTransport,
     FanoutService,
+    SellerNotificationDispatcherService,
     WebhookDeliveryProcessor,
     ChannelStockPublisher,
     {

@@ -28,6 +28,15 @@ export const environmentSchema = Joi.object({
   LOG_LEVEL: Joi.string()
     .valid('fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent')
     .default('info'),
+  ORCA_SELLER_NOTIFICATION_EDGE_KEY: Joi.string()
+    .min(32)
+    .max(256)
+    .allow('')
+    .optional(),
+  ORCA_SELLER_NOTIFICATION_EDGE_TENANT_ID: Joi.string()
+    .guid()
+    .allow('')
+    .optional(),
   SELLER_PORTAL_URL: Joi.string()
     .uri({ scheme: ['https', 'http'] })
     .optional(),

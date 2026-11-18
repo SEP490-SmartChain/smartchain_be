@@ -9,6 +9,7 @@ import { PackingController } from './orders/packing.controller';
 import { OrderCancellationController } from './orders/order-cancellation.controller';
 import { CancellationPutbackController } from './orders/cancellation-putback.controller';
 import { SellerNotificationsController } from './webhooks/seller-notifications.controller';
+import { SellerNotificationEdgeController } from './webhooks/seller-notification-edge.controller';
 import { PlatformStaffController } from './iam/platform-staff.controller';
 import { PickingController } from './orders/picking.controller';
 import { Module } from '@nestjs/common';
@@ -23,7 +24,12 @@ import { BullModule } from '@nestjs/bullmq';
 import { AllocationModule } from '@orca/allocation';
 import { ClaimsController } from './claims/claims.controller';
 import { ClaimEvidenceTasksController } from './claims/claim-evidence-tasks.controller';
-import { BillingModule, BillingNotificationSource } from '@orca/billing';
+import {
+  BillingModule,
+  BillingNotificationSource,
+  InvoiceQueryService,
+  PayoutQueryService,
+} from '@orca/billing';
 import { ServiceTariffsController } from './billing/service-tariffs.controller';
 import { InvoicesController } from './billing/invoices.controller';
 import { LedgerPayoutController } from './billing/ledger-payout.controller';
@@ -32,7 +38,11 @@ import { DbModule, PrismaService } from '@orca/db';
 import { DispatchModule } from '@orca/dispatch';
 import { ShipmentsController } from './shipments/shipments.controller';
 import { CarrierBreakersController } from './shipments/carrier-breakers.controller';
-import { FanoutModule, SellerNotificationService } from '@orca/fanout';
+import {
+  FanoutModule,
+  SellerNotificationEdgeService,
+  SellerNotificationService,
+} from '@orca/fanout';
 import { AuthGuard, IamModule } from '@orca/iam';
 import {
   InventoryClock,
@@ -181,6 +191,7 @@ import { createLoggerParams } from './config/logger.config';
     OrderCancellationController,
     CancellationPutbackController,
     SellerNotificationsController,
+    SellerNotificationEdgeController,
     PickingController,
     ReportsController,
     WebhookReportsController,
@@ -253,6 +264,37 @@ import { createLoggerParams } from './config/logger.config';
     MobileInboundController,
   ],
   providers: [
+    {
+      provide: SellerNotificationEdgeService,
+      inject: [
+        PrismaService,
+        SellerNotificationService,
+        InvoiceQueryService,
+        PayoutQueryService,
+        ConfigService,
+      ],
+      useFactory: (
+        db: PrismaService,
+        notices: SellerNotificationService,
+        invoices: InvoiceQueryService,
+        payouts: PayoutQueryService,
+        config: ConfigService,
+      ) =>
+        new SellerNotificationEdgeService(
+          db,
+          notices,
+          (context, kind, id) =>
+            (kind === 'invoice' ? invoices : payouts).pdfForNotification(
+              context,
+              id,
+            ),
+          config.get<string>('ORCA_SELLER_NOTIFICATION_EDGE_KEY') ?? '',
+          config.get<string>('JWT_ACCESS_SECRET') ?? '',
+          config
+            .get<string>('ORCA_SELLER_NOTIFICATION_EDGE_TENANT_ID')
+            ?.toLowerCase() || null,
+        ),
+    },
     OperationsExceptionService,
     { provide: OperationsRecoveryPort, useClass: OperationsRecoveryAdapter },
     { provide: OperationsCorrectionPort, useExisting: OperationsRecoveryPort },

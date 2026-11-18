@@ -417,3 +417,211 @@ for (const [number, family, label] of [
     await format(JSON.stringify(wf), { parser: 'json' }),
   );
 }
+
+const edgeBase = `${origin}/api/v1/seller-notification-edge`;
+const edgeCredentials = {
+  httpHeaderAuth: {
+    id: 'orca-seller-notification-edge-placeholder',
+    name: 'ORCA Seller Notification Edge',
+  },
+};
+const edgeHttp = (id, name, x, y, route, body) => ({
+  ...http(id, name, x, y, `${edgeBase}/${route}`, 'POST', body, {
+    timeout: 30000,
+    ...(route === 'outcome'
+      ? { response: { response: { neverError: false } } }
+      : {}),
+  }),
+  credentials: edgeCredentials,
+});
+
+for (const [number, family, label] of [
+  ['11', 'BILLING', 'invoices and payout review'],
+  ['13', 'ORDERS', 'held and backordered orders'],
+]) {
+  const outcomeBody = (status) =>
+    `={{ JSON.stringify({ticket: $('Prepare scoped message').item.json.ticket, claimRef: $('Prepare scoped message').item.json.claimRef, status: '${status}'}) }}`;
+  const wf = {
+    id: `orcaWf${number}SharedSellerNoticesV1`,
+    name: `ORCA WF-${number} shared — ${label}`,
+    active: false,
+    nodes: [
+      node(
+        'schedule',
+        'Check for seller notices',
+        'scheduleTrigger',
+        1.2,
+        0,
+        0,
+        {
+          rule: { interval: [{ field: 'minutes', minutesInterval: 1 }] },
+        },
+      ),
+      code(
+        'cursor',
+        'Read next seller cursor',
+        220,
+        0,
+        "const state = $getWorkflowStaticData('global'); return [{json:{cursor:state.cursor ?? undefined}}];",
+      ),
+      edgeHttp(
+        'poll',
+        'Poll scoped notices',
+        440,
+        0,
+        'poll',
+        `={{ JSON.stringify({family: '${family}', cursor: $json.cursor}) }}`,
+      ),
+      code(
+        'tickets',
+        'Expand signed tickets',
+        660,
+        0,
+        "const reply = $input.first().json; if (reply.success !== true || !Array.isArray(reply.data?.items)) throw new Error('SS1035.EDGE_POLL_FAILED'); const state = $getWorkflowStaticData('global'); state.cursor = reply.data.nextCursor ?? null; return reply.data.items.map(({ticket}) => ({json:{ticket}}));",
+      ),
+      node('ref', 'Generate delivery claim', 'crypto', 2, 880, 0, {
+        action: 'generate',
+        encodingType: 'uuid',
+        dataPropertyName: 'claimRef',
+      }),
+      edgeHttp(
+        'claim',
+        'Claim scoped notice',
+        1100,
+        0,
+        'claim',
+        '={{ JSON.stringify({ticket:$json.ticket, claimRef:$json.claimRef}) }}',
+      ),
+      code(
+        'message',
+        'Prepare scoped message',
+        1320,
+        0,
+        `${sellerNotificationMessage.toString()}\nconst output=[];for(const [index,item] of $input.all().entries()){const reply=item.json;if(reply.success!==true||typeof reply.data?.shouldSend!=='boolean'){console.warn('SS1035.EDGE_CLAIM_FAILED');continue;}if(!reply.data.shouldSend)continue;const claim=reply.data.notice;const original=$('Generate delivery claim').itemMatching(index).json;const message={json:{...sellerNotificationMessage({success:true,data:claim},'${family}'),ticket:original.ticket,claimRef:claim.claimRef},pairedItem:{item:index}};${family === 'BILLING' ? "const bytes=Buffer.from(reply.data.documentBase64,'base64');if(bytes.length>4194304||bytes.subarray(0,5).toString()!=='%PDF-')throw new Error('SS1035.INVALID_PDF');message.binary={document:await this.helpers.prepareBinaryData(bytes,'orca-'+claim.payload.resourceId+'.pdf','application/pdf')};" : ''}output.push(message);}return output;`,
+      ),
+      node(
+        'send',
+        'Send seller email',
+        'emailSend',
+        2.1,
+        1540,
+        0,
+        {
+          fromEmail: 'notifications@example.invalid',
+          toEmail: '={{ $json.recipient }}',
+          subject: '={{ $json.subject }}',
+          emailFormat: 'text',
+          text: '={{ $json.text }}',
+          options: family === 'BILLING' ? { attachments: 'document' } : {},
+        },
+        {
+          credentials: {
+            smtp: { id: 'orca-smtp-placeholder', name: 'ORCA SMTP' },
+          },
+          retryOnFail: false,
+          onError: 'continueErrorOutput',
+        },
+      ),
+      edgeHttp(
+        'delivered',
+        'Record provider acknowledgement',
+        1760,
+        -100,
+        'outcome',
+        outcomeBody('DELIVERED'),
+      ),
+      edgeHttp(
+        'unknown',
+        'Record uncertain provider outcome',
+        1760,
+        100,
+        'outcome',
+        outcomeBody('UNKNOWN'),
+      ),
+      code(
+        'check',
+        'Check outcome persistence',
+        1980,
+        0,
+        "for (const {json} of $input.all()) if (json.success !== true || !['DELIVERED','UNKNOWN'].includes(json.data?.status)) throw new Error('SS1035.OUTCOME_UNAVAILABLE'); return $input.all();",
+      ),
+    ],
+    connections: {
+      'Check for seller notices': main('Read next seller cursor'),
+      'Read next seller cursor': main('Poll scoped notices'),
+      'Poll scoped notices': main('Expand signed tickets'),
+      'Expand signed tickets': main('Generate delivery claim'),
+      'Generate delivery claim': main('Claim scoped notice'),
+      'Claim scoped notice': main('Prepare scoped message'),
+      'Prepare scoped message': main('Send seller email'),
+      'Send seller email': main(
+        'Record provider acknowledgement',
+        'Record uncertain provider outcome',
+      ),
+      'Record provider acknowledgement': main('Check outcome persistence'),
+      'Record uncertain provider outcome': main('Check outcome persistence'),
+    },
+    settings: {
+      executionOrder: 'v1',
+      timezone: 'Asia/Ho_Chi_Minh',
+      saveDataErrorExecution: 'none',
+      saveDataSuccessExecution: 'none',
+      saveManualExecutions: false,
+      executionTimeout: 120,
+    },
+    pinData: {},
+  };
+  await writeFile(
+    new URL(
+      `./workflows/orca-wf${number}-shared-seller-notifications.json`,
+      import.meta.url,
+    ),
+    await format(JSON.stringify(wf), { parser: 'json' }),
+  );
+
+  const push = {
+    ...wf,
+    id: `orcaWf${number}WebhookSellerNoticesV1`,
+    name: `ORCA WF-${number} webhook — ${label}`,
+    nodes: [
+      node(
+        'push',
+        'Receive seller notices from BE',
+        'webhook',
+        2,
+        0,
+        0,
+        {
+          httpMethod: 'POST',
+          path: `orca-wf${number}-notice-push`,
+          authentication: 'headerAuth',
+          responseMode: 'onReceived',
+          options: {},
+        },
+        {
+          webhookId: `orca-wf${number}-notice-push`,
+          credentials: edgeCredentials,
+        },
+      ),
+      code(
+        'tickets',
+        'Expand signed tickets',
+        660,
+        0,
+        "const items = $input.first().json.body?.items; if (!Array.isArray(items) || items.length > 20 || items.some(item => typeof item?.ticket !== 'string' || item.ticket.length > 1024)) throw new Error('SS1035.INVALID_DISPATCH_BATCH'); return items.map(({ticket}) => ({json:{ticket}}));",
+      ),
+      ...wf.nodes.slice(4),
+    ],
+    connections: {
+      'Receive seller notices from BE': main('Expand signed tickets'),
+      ...Object.fromEntries(Object.entries(wf.connections).slice(3)),
+    },
+  };
+  await writeFile(
+    new URL(
+      `./workflows/orca-wf${number}-webhook-seller-notifications.json`,
+      import.meta.url,
+    ),
+    await format(JSON.stringify(push), { parser: 'json' }),
+  );
+}
