@@ -19,3 +19,4 @@ export * from './lib/webhooks/webhook-url-guard';
 export * from './lib/services/seller-notification.service';
 export * from './lib/dto/seller-notification.dto';
 export * from './lib/services/channel-stock-publisher';
+export { SellerNotificationEdgeService } from './lib/services/seller-notification-edge.service';
