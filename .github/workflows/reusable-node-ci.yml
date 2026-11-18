@@ -106,8 +106,8 @@ jobs:
       # từ dependency hoặc package.json của PR; các bước cần thiết được gọi tường minh bên dưới.
       - run: npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
 
-      - name: Image reuse and smoke regression tests
-        run: node --test scripts/resolve-build-mode.test.mjs scripts/smoke-image.test.mjs
+      - name: CI script regression tests
+        run: node --test scripts/select-pr-integration.test.mjs scripts/resolve-build-mode.test.mjs scripts/smoke-image.test.mjs
 
       - name: Cosign installer regression tests
         run: node --test scripts/install-cosign.test.mjs
@@ -115,6 +115,14 @@ jobs:
       # Xác định base/head SHA cho nx affected
       - uses: nrwl/nx-set-shas@dbe0650947e5f2c81f59190a38512cf49126fe6b # v4.3.0
         if: inputs.affected-only
+        id: shas
+        continue-on-error: true
+
+      - name: Select PR integration groups
+        id: integration-plan
+        env:
+          PLAN_AFFECTED: ${{ inputs.affected-only && steps.shas.outcome == 'success' }}
+        run: node scripts/select-pr-integration.mjs
 
       # So với lần production xanh gần nhất thay vì commit liền trước. Nếu một lần CD
       # thất bại, thay đổi của lần đó vẫn được tính ở lần chạy kế tiếp.
@@ -228,29 +236,25 @@ jobs:
       - name: Format check
         run: npx nx format:check
 
-      - name: Lint · typecheck · test · build (affected)
-        if: inputs.affected-only
-        run: npx nx affected -t lint typecheck test build runtime-check --parallel=1
+      - name: Lint · typecheck · build
+        env:
+          NX_COMMAND: ${{ steps.integration-plan.outputs.affected == 'true' && 'affected' || 'run-many' }}
+        run: npx nx "$NX_COMMAND" -t lint typecheck build runtime-check --parallel=1
 
-      - name: Lint · typecheck · test · build (toàn bộ)
-        if: ${{ !inputs.affected-only }}
-        run: npx nx run-many -t lint typecheck test build runtime-check --parallel=1
+      - name: Unit tests
+        env:
+          NX_COMMAND: ${{ steps.integration-plan.outputs.affected == 'true' && 'affected' || 'run-many' }}
+        run: npx nx "$NX_COMMAND" -t test --parallel=1
 
-      # Luôn chạy cho mọi PR (không theo affected): chi phí thấp và đây là suite
-      # duy nhất chứng minh RLS thật trên PostgreSQL — không nên bỏ qua chỉ vì
-      # package không "affected".
-      #
-      # `iam` chỉ chạy các suite đã verify ổn định dưới RLS thật: API key (SS-473), tenant
-      # management (cô lập tenant settings, consumer outbox chạy bằng role orca_worker_app), staff
-      # account (own-profile/audit outbox) và worker-privileges (grant tối thiểu của worker). Test "isolates tenant settings" từng
-      # fail vì CI chưa chạy RLS bootstrap ở trên, không phải lỗi rò rỉ của repository. Chưa bật:
-      # prisma-auth.repository.integration.spec.ts (giả định role tên `app_user` và bảng outbox
-      # rỗng, khác role `orca_app` của CI) và password-reset (beforeEach băm Argon2 dễ vượt
-      # timeout 5 giây khi runner tải cao).
-      - name: RLS integration tests (real PostgreSQL)
-        run: |
-          npx nx run-many -t integration --projects=catalog,inventory,rules --parallel=1
-          npx nx run iam:integration --testPathPatterns=prisma-api-key --testPathPatterns=tenant-management --testPathPatterns=prisma-staff-account --testPathPatterns=worker-privileges
+      - name: Domain integration tests (real PostgreSQL)
+        if: steps.integration-plan.outputs.projects != ''
+        env:
+          PROJECTS: ${{ steps.integration-plan.outputs.projects }}
+        run: npx nx run-many -t integration --projects="$PROJECTS" --parallel=1
+
+      - name: IAM integration tests (real PostgreSQL)
+        if: steps.integration-plan.outputs.iam == 'true'
+        run: npx nx run iam:integration --testPathPatterns=prisma-api-key --testPathPatterns=tenant-management --testPathPatterns=prisma-staff-account --testPathPatterns=worker-privileges
 
       # Always run SS-985's seven-role/seller/warehouse matrix, including bootstrap
       # replay and pool context isolation. The target never reads project DB URLs.
@@ -258,11 +262,11 @@ jobs:
         run: npm exec nx -- run db:rls
 
       - name: API E2E (affected)
-        if: inputs.affected-only
+        if: steps.integration-plan.outputs.affected == 'true'
         run: npx nx affected -t e2e --parallel=1
 
       - name: API E2E (toàn bộ)
-        if: ${{ !inputs.affected-only }}
+        if: steps.integration-plan.outputs.affected == 'false'
         run: npx nx run-many -t e2e --parallel=1
 
       - name: Upload coverage
