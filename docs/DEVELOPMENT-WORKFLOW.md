@@ -168,9 +168,7 @@ production.
 
 Sau khi PR merge vào `main`:
 
-1. `cd.yml` chạy full quality gate theo mặc định. Với đợt phát hành đã chạy bộ kiểm tra trên
-   máy local, CD có thể dùng tag đã ký và đối chiếu cây Git cùng hai parent của merge commit.
-   Xem [quy trình CI local trước release](../.github/workflows/README.md#release-with-local-ci).
+1. `cd.yml` chạy full quality gate, migration check và API E2E.
 2. Nx xác định artifact bị ảnh hưởng kể từ lần production xanh gần nhất. Artifact thay đổi được
    build, kiểm tra, quét và ký; artifact không đổi reuse đúng digest đã ký. Thiếu baseline/tag thì
    build lại.
