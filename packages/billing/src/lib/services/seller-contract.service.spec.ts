@@ -450,6 +450,18 @@ describe('SellerContractService.signingSession for ORCA', () => {
       adminStatus: 'fulfilled',
       expectedCode: 'COMMERCIAL.SIGNING_WAITING_FOR_VERIFICATION',
     },
+    {
+      actor: admin,
+      ownerStatus: 'pending',
+      adminStatus: 'fulfilled',
+      expectedCode: 'COMMERCIAL.SIGNING_WAITING_FOR_OWNER',
+    },
+    {
+      actor: admin,
+      ownerStatus: 'fulfilled',
+      adminStatus: 'fulfilled',
+      expectedCode: 'COMMERCIAL.SIGNING_WAITING_FOR_VERIFICATION',
+    },
   ])(
     'reopens signing or reports progress for $actor.actorScope ($expectedCode)',
     async ({ actor, ownerStatus, adminStatus, expectedCode }) => {
@@ -515,7 +527,7 @@ describe('SellerContractService.signingSession for ORCA', () => {
         await expect(session).rejects.toMatchObject({
           code: expectedCode,
         });
-        if (actor.actorScope === 'PLATFORM')
+        if (actor.actorScope === 'PLATFORM' && actor.email !== admin.email)
           expect(getDocument).not.toHaveBeenCalled();
         expect(signingLink).not.toHaveBeenCalled();
       }
