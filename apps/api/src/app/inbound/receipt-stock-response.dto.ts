@@ -61,3 +61,22 @@ export class ReceiptStockStateDto extends ReceiptStockResponseDto {
   @ApiProperty({ type: [ReceiptStockBinDto] }) bins!: ReceiptStockBinDto[];
   @ApiProperty() moreBins!: boolean;
 }
+class AutoReceiptStockReceivedDto {
+  @ApiProperty({ format: 'uuid' }) receivingRecordId!: string;
+  @ApiProperty({ minimum: 1 }) recognizedQty!: number;
+}
+class AutoReceiptStockPendingDto {
+  @ApiProperty({ format: 'uuid' }) receivingRecordId!: string;
+  @ApiProperty({
+    enum: ['NO_RECEIVING_BIN', 'NO_QUARANTINE_BIN', 'STOCK_REJECTED'],
+    description:
+      'No eligible staging bin, or the chosen bin changed before posting; choose one by hand',
+  })
+  reason!: string;
+}
+export class AutoReceiptStockResponseDto {
+  @ApiProperty({ type: [AutoReceiptStockReceivedDto] })
+  received!: AutoReceiptStockReceivedDto[];
+  @ApiProperty({ type: [AutoReceiptStockPendingDto] })
+  pending!: AutoReceiptStockPendingDto[];
+}

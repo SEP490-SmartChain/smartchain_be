@@ -4,14 +4,18 @@ import { PrismaService, type OrcaRlsContext } from '@orca/db';
 import { ApplicationError } from '@orca/shared';
 import { InventoryFacade } from '../domain/inventory-facade.types';
 import {
+  autoReceiptOperationKey,
   receiptStockError,
   receiptStockKey,
+  type AutoReceiptStockResult,
   type ReceiptStockInput,
 } from '../domain/receipt-stock';
 import { meetsInboundShelfLife } from '../domain/fefo-plan';
 import {
+  chooseReceivingBins,
   readReceivingBins,
   receivingBinBlocker,
+  type ReceivingBinChoice,
 } from './receiving-bin-capacity';
 
 /** SS-1072 owns receiving authorization; P3 owns every physical stock effect. */
@@ -189,6 +193,107 @@ export class ReceiptStockService {
         );
       throw error;
     }
+  }
+  /**
+   * Recognizes every finalized record of the ASN into automatically chosen staging bins.
+   * Records without an eligible bin stay pending; Staff can still post them by hand.
+   */
+  async receiveFinalized(
+    asnId: string,
+    context: OrcaRlsContext,
+  ): Promise<AutoReceiptStockResult> {
+    this.scope(context, 'inventory.update');
+    const plans = await this.db.withOrcaContext(context, async (tx) => {
+      await this.role(tx, true);
+      const rows = await tx.receivingRecord.findMany({
+        where: {
+          warehouseId: context.warehouseId,
+          countId: { not: null },
+          orcaReceipt: { inboundShipmentId: asnId },
+        },
+        select: {
+          id: true,
+          orcaCount: { select: { receivingRound: true } },
+          orcaReceipt: { select: { receivingRound: true } },
+        },
+        orderBy: { id: 'asc' },
+      });
+      const result: {
+        recordId: string;
+        receiptVersion: number;
+        choice: ReceivingBinChoice;
+      }[] = [];
+      for (const row of rows) {
+        if (row.orcaCount?.receivingRound !== row.orcaReceipt?.receivingRound)
+          continue;
+        const record = await this.record(tx, asnId, row.id, context);
+        if (!this.ready(record)) continue;
+        if ((await this.effects(tx, record.tenantId, record.id)).length)
+          continue;
+        const load = await this.load(tx, record);
+        const bins = await readReceivingBins(
+          tx,
+          record.warehouseId,
+          record.tenantId,
+          Prisma.empty,
+        );
+        result.push({
+          recordId: record.id,
+          receiptVersion: record.orcaReceipt.version,
+          choice: chooseReceivingBins(bins, {
+            unitWeightG: load.unitWeightG,
+            unitVolumeM3: new Prisma.Decimal(load.unitVolumeM3),
+            primaryQty: load.primaryQty,
+            quarantineQty: load.quarantineQty,
+            primaryRequiresQuarantine: load.primaryRequiresQuarantine,
+          }),
+        });
+      }
+      return result;
+    });
+    const received: AutoReceiptStockResult['received'][number][] = [];
+    const pending: AutoReceiptStockResult['pending'][number][] = [];
+    for (const plan of plans) {
+      if ('blocker' in plan.choice) {
+        pending.push({
+          receivingRecordId: plan.recordId,
+          reason: plan.choice.blocker,
+        });
+        continue;
+      }
+      try {
+        const posted = await this.post(
+          asnId,
+          plan.recordId,
+          {
+            operationKey: autoReceiptOperationKey(plan.recordId),
+            expectedVersion: plan.receiptVersion,
+            binId: plan.choice.binId,
+            ...(plan.choice.quarantineBinId
+              ? { quarantineBinId: plan.choice.quarantineBinId }
+              : {}),
+          },
+          context,
+        );
+        received.push({
+          receivingRecordId: posted.receivingRecordId,
+          recognizedQty: posted.recognizedQty,
+        });
+      } catch (error) {
+        // Capacity or ownership can change between planning and posting; keep the record visible.
+        if (
+          !(error instanceof ApplicationError) ||
+          !error.code.startsWith('INBOUND.STOCK_') ||
+          error.code === 'INBOUND.STOCK_FORBIDDEN'
+        )
+          throw error;
+        pending.push({
+          receivingRecordId: plan.recordId,
+          reason: 'STOCK_REJECTED',
+        });
+      }
+    }
+    return { received, pending };
   }
   private async load(
     tx: Prisma.TransactionClient,

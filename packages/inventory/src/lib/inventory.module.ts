@@ -33,6 +33,7 @@ import { BinRelocationService } from './services/bin-relocation.service';
 import { PutawayConfirmationService } from './services/putaway-confirmation.service';
 import { PutawayBinOverrideService } from './services/putaway-bin-override.service';
 import { ReceiptStockService } from './services/receipt-stock.service';
+import { ReceiptFinalizationService } from './services/receipt-finalization.service';
 import { ReceiptInspectionService } from './services/receipt-inspection.service';
 import { ReceiptCountService } from './services/receipt-count.service';
 import { ReceiptEvidenceService } from './services/receipt-evidence.service';
@@ -84,6 +85,7 @@ import { ReceiptPackagingAiService } from './services/receipt-packaging-ai.servi
     ReceiptDiscrepancyService,
     ReceiptReviewService,
     ReceiptStockService,
+    ReceiptFinalizationService,
     PutawayConfirmationService,
     PutawayBinOverrideService,
     BinRelocationService,
@@ -132,6 +134,7 @@ import { ReceiptPackagingAiService } from './services/receipt-packaging-ai.servi
     ReceiptDiscrepancyService,
     ReceiptReviewService,
     ReceiptStockService,
+    ReceiptFinalizationService,
     PutawayConfirmationService,
     PutawayBinOverrideService,
     BinRelocationService,

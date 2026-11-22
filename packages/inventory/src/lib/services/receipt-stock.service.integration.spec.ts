@@ -855,5 +855,49 @@ const enabled = Boolean(
         ),
       ).rejects.toMatchObject({ code: 'INBOUND.STOCK_NOT_FOUND' });
     });
+    it('records every finalized lot into an eligible staging bin automatically and skips it on retry', async () => {
+      const f = await approved();
+      const staffWrite = context(staff, warehouseId, 'inventory.update');
+
+      const first = await stock.receiveFinalized(f.asnId, staffWrite);
+
+      expect(first.pending).toEqual([]);
+      expect(first.received).toEqual([
+        { receivingRecordId: f.recordId, recognizedQty: 7 },
+      ]);
+      const effects = await owner.inventoryTransaction.findMany({
+        where: { refType: 'receiving_record', refId: f.recordId },
+      });
+      expect(effects).toHaveLength(1);
+      expect(
+        await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: effects[0]?.stockId ?? '' },
+        }),
+      ).toMatchObject({ stockState: 'RECEIVING', onHandQty: 7 });
+      expect(await stock.receiveFinalized(f.asnId, staffWrite)).toEqual({
+        received: [],
+        pending: [],
+      });
+      expect(
+        await owner.inventoryTransaction.count({
+          where: { refType: 'receiving_record', refId: f.recordId },
+        }),
+      ).toBe(1);
+    });
+    it('rejects automatic recognition by a Manager without any stock effect', async () => {
+      const f = await approved();
+
+      await expect(
+        stock.receiveFinalized(
+          f.asnId,
+          context(manager, warehouseId, 'inventory.update'),
+        ),
+      ).rejects.toMatchObject({ code: 'INBOUND.STOCK_FORBIDDEN' });
+      expect(
+        await owner.inventoryTransaction.count({
+          where: { refType: 'receiving_record', refId: f.recordId },
+        }),
+      ).toBe(0);
+    });
   },
 );

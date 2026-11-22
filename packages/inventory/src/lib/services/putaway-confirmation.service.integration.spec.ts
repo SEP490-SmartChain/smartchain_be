@@ -349,6 +349,7 @@ const enabled = Boolean(
       new PutawayConfirmationService(
         app,
         new PrismaInventoryFacade(app, clock),
+        new PutawayBinOverrideService(app),
       );
     it('shows current waiting capacity to Staff and Manager, then removes the receipt after planning', async () => {
       const w = await warehouse([100]);
@@ -1181,10 +1182,10 @@ const enabled = Boolean(
         }),
       ).toBe(0);
     });
-    it('partial/different task quantities are refused without completing the assignment', async () => {
+    it('quantities above the task are refused without completing the assignment', async () => {
       const f = await taskFixture();
       await claim(f);
-      for (const qty of [1, 6, 8])
+      for (const qty of [8, 9])
         await expect(
           service().confirm(
             f.task.id,
@@ -1924,6 +1925,200 @@ const enabled = Boolean(
         'QUARANTINE',
       ]);
       expect(rows.reduce((a, b) => a + b.onHandQty, 0)).toBe(7);
+    });
+    describe('2026-11-22 Staff putaway autonomy', () => {
+      const placement = (
+        toBinScan: string,
+        extra: Record<string, unknown> = {},
+      ) => ({
+        operationKey: randomUUID(),
+        expectedVersion: 1,
+        toBinScan,
+        ...extra,
+      });
+      const binCode = async (id: string) =>
+        (await owner.binLocation.findUniqueOrThrow({ where: { id } })).code;
+
+      it('confirms an OPEN task without prior assignment and records the Staff self-claim', async () => {
+        const f = await taskFixture();
+        const input = placement(await binCode(f.task.toBinId));
+
+        const result = await service().confirm(
+          f.task.id,
+          input,
+          context(f.w.id, 'inventory.update'),
+        );
+
+        expect(result).toMatchObject({
+          status: 'COMPLETED',
+          version: 3,
+          confirmedQty: 7,
+          assigneeId: staff,
+        });
+        expect(
+          (
+            await owner.putawayAction.findMany({
+              where: { taskId: f.task.id },
+              orderBy: { expectedVersion: 'asc' },
+            })
+          ).map((a) => [a.kind, a.actorId, a.assigneeId]),
+        ).toEqual([
+          ['ASSIGN', staff, staff],
+          ['CONFIRM', staff, staff],
+        ]);
+        expect(
+          await service().confirm(
+            f.task.id,
+            input,
+            context(f.w.id, 'inventory.update'),
+          ),
+        ).toEqual(result);
+        expect(
+          await owner.putawayAction.count({ where: { taskId: f.task.id } }),
+        ).toBe(2);
+      });
+
+      it('rejects with INBOUND.PUTAWAY_CONFLICT when another Staff holds the task', async () => {
+        const f = await taskFixture(),
+          other = await principals.platformUser('WAREHOUSE_STAFF');
+        await principals.assignWarehouse(other, f.w.id);
+        await claim(f, other);
+
+        await expect(
+          service().confirm(
+            f.task.id,
+            placement(await binCode(f.task.toBinId), { expectedVersion: 2 }),
+            context(f.w.id, 'inventory.update'),
+          ),
+        ).rejects.toMatchObject({ code: 'INBOUND.PUTAWAY_CONFLICT' });
+        expect(
+          await owner.putawayTask.findUniqueOrThrow({
+            where: { id: f.task.id },
+          }),
+        ).toMatchObject({
+          status: 'ASSIGNED',
+          assignedToPlatformUserId: other,
+        });
+      });
+
+      it('puts away into a different scanned bin with an immutable reasoned bin decision', async () => {
+        const f = await taskFixture([1000, 1000]);
+        const target = f.w.bins.find((b) => b.id !== f.task.toBinId);
+        if (!target) throw new Error('Second storage bin required');
+        const input = placement(target.code, { overrideReason: 'BIN_FULL' });
+
+        const result = await service().confirm(
+          f.task.id,
+          input,
+          context(f.w.id, 'inventory.update'),
+        );
+
+        expect(result).toMatchObject({ status: 'COMPLETED', version: 4 });
+        expect(
+          await owner.putawayBinOverride.findMany({
+            where: { taskId: f.task.id },
+          }),
+        ).toEqual([
+          expect.objectContaining({
+            actorId: staff,
+            fromBinId: f.task.toBinId,
+            toBinId: target.id,
+            reason: 'BIN_FULL',
+          }),
+        ]);
+        expect(
+          await owner.inventoryStock.findFirstOrThrow({
+            where: { binId: target.id, lotId: f.task.lotId },
+          }),
+        ).toMatchObject({ onHandQty: 7, stockState: 'SELLABLE' });
+        expect(
+          await service().confirm(
+            f.task.id,
+            input,
+            context(f.w.id, 'inventory.update'),
+          ),
+        ).toEqual(result);
+        expect(
+          await owner.putawayBinOverride.count({
+            where: { taskId: f.task.id },
+          }),
+        ).toBe(1);
+      });
+
+      it('rejects with INBOUND.PUTAWAY_CONFLICT when a different bin is scanned without a reason', async () => {
+        const f = await taskFixture([1000, 1000]);
+        const target = f.w.bins.find((b) => b.id !== f.task.toBinId);
+        if (!target) throw new Error('Second storage bin required');
+
+        await expect(
+          service().confirm(
+            f.task.id,
+            placement(target.code),
+            context(f.w.id, 'inventory.update'),
+          ),
+        ).rejects.toMatchObject({ code: 'INBOUND.PUTAWAY_CONFLICT' });
+        expect(
+          await owner.putawayAction.count({
+            where: { taskId: f.task.id, kind: 'CONFIRM' },
+          }),
+        ).toBe(0);
+      });
+
+      it('closes a task with the placed quantity and plans the remainder as a new task', async () => {
+        const f = await taskFixture([1000, 1000]);
+
+        const result = await service().confirm(
+          f.task.id,
+          placement(await binCode(f.task.toBinId), { qty: 4 }),
+          context(f.w.id, 'inventory.update'),
+        );
+
+        expect(result).toMatchObject({ status: 'COMPLETED', confirmedQty: 4 });
+        expect(
+          await owner.putawayTask.findUniqueOrThrow({
+            where: { id: f.task.id },
+          }),
+        ).toMatchObject({ status: 'COMPLETED', qty: 4, confirmedQty: 4 });
+        expect(
+          await owner.inventoryStock.findFirstOrThrow({
+            where: { binId: f.task.toBinId, lotId: f.task.lotId },
+          }),
+        ).toMatchObject({ onHandQty: 4, stockState: 'SELLABLE' });
+        expect(
+          await owner.inventoryStock.findFirstOrThrow({
+            where: { binId: f.task.fromBinId ?? '', lotId: f.task.lotId },
+          }),
+        ).toMatchObject({ onHandQty: 3, stockState: 'RECEIVING' });
+
+        const replanned = await planner.generate(f.f.record.id, f.f.tenantId);
+
+        expect(replanned.status).toBe('PLANNED');
+        expect(
+          await owner.putawayTask.findUniqueOrThrow({
+            where: { id: replanned.taskIds[0] },
+          }),
+        ).toMatchObject({ status: 'OPEN', qty: 3, confirmedQty: 0 });
+      });
+
+      it('rejects a quantity above the task without any stock effect', async () => {
+        const f = await taskFixture();
+        const before = await owner.inventoryTransaction.count({
+          where: { warehouseId: f.w.id },
+        });
+
+        await expect(
+          service().confirm(
+            f.task.id,
+            placement(await binCode(f.task.toBinId), { qty: 8 }),
+            context(f.w.id, 'inventory.update'),
+          ),
+        ).rejects.toMatchObject({ code: 'INBOUND.PUTAWAY_CONFLICT' });
+        expect(
+          await owner.inventoryTransaction.count({
+            where: { warehouseId: f.w.id },
+          }),
+        ).toBe(before);
+      });
     });
   },
 );

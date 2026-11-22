@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { AutoReceiptStockResponseDto } from './receipt-stock-response.dto';
 export class ReceiptReviewResponseDto {
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty({ format: 'uuid' }) receiptId!: string;
@@ -74,4 +75,12 @@ export class ReceiptReviewStateDto {
   @ApiProperty({ type: [ReviewRecordDto] }) records!: ReviewRecordDto[];
   @ApiProperty({ type: [ReceiptReviewResponseDto] })
   items!: ReceiptReviewResponseDto[];
+}
+export class ReceiptFinalizationResponseDto extends ReceiptReviewResponseDto {
+  @ApiProperty({
+    type: AutoReceiptStockResponseDto,
+    description:
+      'Automatic recognition into staging bins after finalization; pending records need a manual location',
+  })
+  stock!: AutoReceiptStockResponseDto;
 }

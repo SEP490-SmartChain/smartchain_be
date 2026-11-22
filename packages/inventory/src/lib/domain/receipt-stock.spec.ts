@@ -1,5 +1,9 @@
 import 'reflect-metadata';
-import { receiptStockKey, type ReceiptStockInput } from './receipt-stock';
+import {
+  autoReceiptOperationKey,
+  receiptStockKey,
+  type ReceiptStockInput,
+} from './receipt-stock';
 const id = '00000000-0000-4000-8000-000000000001',
   actor = '00000000-0000-4000-8000-000000000002';
 const input: ReceiptStockInput = {
@@ -27,5 +31,25 @@ describe('receipt stock operation identity', () => {
     expect(() => receiptStockKey(id, actor, { ...input, ...changes })).toThrow(
       expect.objectContaining({ code: 'INBOUND.STOCK_INVALID' }),
     );
+  });
+});
+describe('autoReceiptOperationKey', () => {
+  it('returns the same UUIDv4-shaped key for the same physical record', () => {
+    const key = autoReceiptOperationKey(id);
+
+    expect(key).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    expect(autoReceiptOperationKey(id.toUpperCase())).toBe(key);
+    expect(autoReceiptOperationKey(actor)).not.toBe(key);
+  });
+
+  it('returns a key accepted by the stock command validator', () => {
+    expect(() =>
+      receiptStockKey(id, actor, {
+        ...input,
+        operationKey: autoReceiptOperationKey(id),
+      }),
+    ).not.toThrow();
   });
 });

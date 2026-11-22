@@ -125,7 +125,10 @@ import { ReceiptPackagingAiController } from './inbound/receipt-packaging-ai.con
 import { BinRelocationController } from './inbound/bin-relocation.controller';
 import { PutawayController } from './inbound/putaway.controller';
 import { PutawayBinOverrideController } from './inbound/putaway-bin-override.controller';
-import { ReceiptStockController } from './inbound/receipt-stock.controller';
+import {
+  ReceiptAutoStockController,
+  ReceiptStockController,
+} from './inbound/receipt-stock.controller';
 import { ReceiptInspectionController } from './inbound/receipt-inspection.controller';
 import { ReceiptSessionEvidenceController } from './inbound/receipt-session-evidence.controller';
 import { ReceiptEvidenceController } from './inbound/receipt-evidence.controller';
@@ -258,6 +261,7 @@ import { createLoggerParams } from './config/logger.config';
     ReceiptReviewController,
     ReceiptCartonController,
     ReceiptStockController,
+    ReceiptAutoStockController,
     PutawayController,
     PutawayBinOverrideController,
     BinRelocationController,

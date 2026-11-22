@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -11,9 +12,11 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { i18nMessage } from '@orca/shared';
-import type {
-  PutawayAssignmentInput,
-  PutawayConfirmationInput,
+import {
+  PUTAWAY_OVERRIDE_REASONS,
+  type PutawayAssignmentInput,
+  type PutawayConfirmationInput,
+  type PutawayOverrideReason,
 } from '../domain/putaway-confirmation';
 class PutawayCommandDto {
   @ApiProperty({ format: 'uuid' })
@@ -91,7 +94,7 @@ export class PutawayConfirmationDto
     minimum: 1,
     maximum: 2147483646,
     description:
-      'Part of the full scan confirmation. Otherwise the assigned quantity is used.',
+      'Units actually placed, at most the task quantity; omitted means the whole task. Fewer units close the task and the remainder is planned as a new task.',
   })
   @ValidateIf((_, value: unknown) => value !== undefined)
   @IsInt({ message: i18nMessage('validation.integer') })
@@ -100,6 +103,26 @@ export class PutawayConfirmationDto
     message: i18nMessage('validation.maximum', { max: 2147483646 }),
   })
   qty?: number;
+  @ApiPropertyOptional({
+    enum: PUTAWAY_OVERRIDE_REASONS,
+    description:
+      'Required when the scanned storage bin differs from the suggested destination; records an immutable bin decision.',
+  })
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsIn(PUTAWAY_OVERRIDE_REASONS, { message: i18nMessage('validation.enum') })
+  overrideReason?: PutawayOverrideReason;
+  @ApiPropertyOptional({
+    minLength: 3,
+    maxLength: 300,
+    description: 'Required for reason OTHER; trimmed note.',
+  })
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsString({ message: i18nMessage('validation.string') })
+  @MinLength(3, { message: i18nMessage('validation.minLength', { min: 3 }) })
+  @MaxLength(300, {
+    message: i18nMessage('validation.maxLength', { max: 300 }),
+  })
+  overrideNote?: string;
 }
 export class PutawayQueryDto {
   @ApiPropertyOptional({ format: 'uuid' })

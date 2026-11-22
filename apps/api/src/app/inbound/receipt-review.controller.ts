@@ -15,12 +15,17 @@ import {
   orcaDatabaseContext,
   type AuthPrincipal,
 } from '@orca/iam';
-import { ReceiptReviewDto, ReceiptReviewService } from '@orca/inventory';
+import {
+  ReceiptFinalizationService,
+  ReceiptReviewDto,
+  ReceiptReviewService,
+} from '@orca/inventory';
 import {
   ApiErrorEnvelope,
   ApiOkEnvelope,
 } from '../common/openapi/api-envelope.decorator';
 import {
+  ReceiptFinalizationResponseDto,
   ReceiptReviewResponseDto,
   ReceiptReviewStateDto,
 } from './receipt-review-response.dto';
@@ -31,7 +36,10 @@ import {
 @ApiErrorEnvelope(404, 'Receipt is outside this assigned warehouse')
 @Controller('v1/warehouses/:warehouseId/asns/:asnId/receiving/reviews')
 export class ReceiptReviewController {
-  constructor(private readonly reviews: ReceiptReviewService) {}
+  constructor(
+    private readonly reviews: ReceiptReviewService,
+    private readonly finalization: ReceiptFinalizationService,
+  ) {}
   @Get()
   @RequireOrcaAction('asn_review.read')
   @ApiOperation({
@@ -82,9 +90,9 @@ export class ReceiptReviewController {
   @RequireOrcaAction('asn_review.update')
   @ApiOperation({
     summary:
-      'Assigned Staff closes physical receiving after counting and recording video, QC and discrepancies',
+      'Assigned Staff closes physical receiving after counting and recording video, QC and discrepancies, then the system records the goods into eligible staging bins',
   })
-  @ApiOkEnvelope(ReceiptReviewResponseDto)
+  @ApiOkEnvelope(ReceiptFinalizationResponseDto)
   @ApiErrorEnvelope(400, 'Only a final receiving disposition is accepted')
   @ApiErrorEnvelope(409, 'Incomplete or stale physical receiving evidence')
   finalize(
@@ -94,7 +102,7 @@ export class ReceiptReviewController {
     @Param('asnId', new ParseUUIDPipe({ version: '4' })) asnId: string,
     @Body() input: ReceiptReviewDto,
   ) {
-    return this.reviews.finalize(
+    return this.finalization.finalize(
       asnId,
       input,
       orcaDatabaseContext(actor, 'asn_review.update', { warehouseId }),

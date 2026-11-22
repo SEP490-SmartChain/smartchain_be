@@ -4,7 +4,10 @@ import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { AuthGuard, IamService, type AuthPrincipal } from '@orca/iam';
-import { ReceiptReviewService } from '@orca/inventory';
+import {
+  ReceiptFinalizationService,
+  ReceiptReviewService,
+} from '@orca/inventory';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
 import { I18nMessageService } from '../common/i18n/i18n-message.service';
@@ -30,13 +33,15 @@ const headers = {
 describe('UC-41 Manager HTTP validation and role contract', () => {
   let app: INestApplication, url: string;
   const iam = { authenticate: jest.fn() };
-  const reviews = { get: jest.fn(), decide: jest.fn(), finalize: jest.fn() };
+  const reviews = { get: jest.fn(), decide: jest.fn() };
+  const finalization = { finalize: jest.fn() };
   beforeAll(async () => {
     const module = await Test.createTestingModule({
       controllers: [ReceiptReviewController],
       providers: [
         { provide: IamService, useValue: iam },
         { provide: ReceiptReviewService, useValue: reviews },
+        { provide: ReceiptFinalizationService, useValue: finalization },
         I18nMessageService,
         { provide: APP_GUARD, useClass: AuthGuard },
         { provide: APP_FILTER, useClass: HttpExceptionFilter },
@@ -100,20 +105,20 @@ describe('UC-41 Manager HTTP validation and role contract', () => {
       warehouseIds: [warehouseId],
     };
     iam.authenticate.mockResolvedValue(actor);
-    reviews.finalize.mockResolvedValue({ decision: 'APPROVE' });
+    finalization.finalize.mockResolvedValue({ decision: 'APPROVE' });
     expect((await post(input, '/finalize')).status).toBe(200);
-    expect(reviews.finalize).toHaveBeenCalledWith(id, input, {
+    expect(finalization.finalize).toHaveBeenCalledWith(id, input, {
       actorScope: 'PLATFORM',
       platformUserId: id,
       warehouseId,
       action: 'asn_review.update',
     });
-    reviews.finalize.mockClear();
+    finalization.finalize.mockClear();
     iam.authenticate.mockResolvedValue({ ...actor, warehouseIds: [] });
     expect((await post(input, '/finalize')).status).toBe(403);
     manager();
     expect((await post(input, '/finalize')).status).toBe(403);
-    expect(reviews.finalize).not.toHaveBeenCalled();
+    expect(finalization.finalize).not.toHaveBeenCalled();
   });
   it('derives the Manager action and warehouse from authenticated identity', async () => {
     manager();

@@ -41,6 +41,57 @@ export async function readReceivingBins(
   `);
 }
 
+export interface ReceivingLoad {
+  readonly unitWeightG: number;
+  readonly unitVolumeM3: Prisma.Decimal;
+  readonly primaryQty: number;
+  readonly quarantineQty: number;
+  readonly primaryRequiresQuarantine: boolean;
+}
+
+export type ReceivingBinChoice =
+  | { readonly binId: string; readonly quarantineBinId?: string }
+  | { readonly blocker: 'NO_RECEIVING_BIN' | 'NO_QUARANTINE_BIN' };
+
+/**
+ * Picks the first eligible staging bin in code order so Staff no longer selects one by hand.
+ * Good stock stays in a RECEIVING zone; quarantined units need a distinct QUARANTINE bin.
+ */
+export function chooseReceivingBins(
+  bins: readonly ReceivingBinCapacity[],
+  load: ReceivingLoad,
+): ReceivingBinChoice {
+  const fits = (
+    bin: ReceivingBinCapacity,
+    quantity: number,
+    quarantine: boolean,
+  ) =>
+    bin.zoneType === (quarantine ? 'QUARANTINE' : 'RECEIVING') &&
+    receivingBinBlocker(
+      bin,
+      load.unitWeightG,
+      load.unitVolumeM3,
+      quantity,
+      quarantine,
+    ) === null;
+  const primary = bins.find((bin) =>
+    fits(bin, load.primaryQty, load.primaryRequiresQuarantine),
+  );
+  if (!primary)
+    return {
+      blocker: load.primaryRequiresQuarantine
+        ? 'NO_QUARANTINE_BIN'
+        : 'NO_RECEIVING_BIN',
+    };
+  if (load.quarantineQty <= 0) return { binId: primary.id };
+  const quarantine = bins.find(
+    (bin) => bin.id !== primary.id && fits(bin, load.quarantineQty, true),
+  );
+  return quarantine
+    ? { binId: primary.id, quarantineBinId: quarantine.id }
+    : { blocker: 'NO_QUARANTINE_BIN' };
+}
+
 export function receivingBinBlocker(
   bin: ReceivingBinCapacity,
   unitWeightG: number,

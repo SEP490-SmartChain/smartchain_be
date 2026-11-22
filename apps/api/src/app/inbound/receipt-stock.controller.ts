@@ -26,6 +26,7 @@ import {
   ApiOkEnvelope,
 } from '../common/openapi/api-envelope.decorator';
 import {
+  AutoReceiptStockResponseDto,
   ReceiptStockResponseDto,
   ReceiptStockStateDto,
 } from './receipt-stock-response.dto';
@@ -86,6 +87,35 @@ export class ReceiptStockController {
       asn,
       record,
       input,
+      orcaDatabaseContext(actor, 'inventory.update', {
+        warehouseId: warehouse,
+      }),
+    );
+  }
+}
+
+@ApiTags('inbound')
+@ApiBearerAuth()
+@ApiErrorEnvelope(403, 'Current assigned warehouse role is required')
+@Controller('v1/warehouses/:warehouseId/asns/:asnId/receiving/stock')
+export class ReceiptAutoStockController {
+  constructor(private readonly stock: ReceiptStockService) {}
+  @Post('auto')
+  @HttpCode(200)
+  @RequireOrcaAction('inventory.update')
+  @ApiOperation({
+    summary:
+      'Staff retries automatic recognition of finalized goods into eligible staging bins; already recognized records are skipped',
+  })
+  @ApiOkEnvelope(AutoReceiptStockResponseDto)
+  autoReceive(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouse: string,
+    @Param('asnId', new ParseUUIDPipe({ version: '4' })) asn: string,
+  ) {
+    return this.stock.receiveFinalized(
+      asn,
       orcaDatabaseContext(actor, 'inventory.update', {
         warehouseId: warehouse,
       }),

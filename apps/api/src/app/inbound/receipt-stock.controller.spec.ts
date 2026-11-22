@@ -8,7 +8,10 @@ import { ReceiptStockService } from '@orca/inventory';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
 import { I18nMessageService } from '../common/i18n/i18n-message.service';
-import { ReceiptStockController } from './receipt-stock.controller';
+import {
+  ReceiptAutoStockController,
+  ReceiptStockController,
+} from './receipt-stock.controller';
 const id = '00000000-0000-4000-8000-000000000001';
 const warehouseId = '00000000-0000-4000-8000-000000000002';
 const seller: AuthPrincipal = {
@@ -30,10 +33,14 @@ const headers = {
 describe('SS-1072 stock HTTP validation and role contract', () => {
   let app: INestApplication, url: string;
   const iam = { authenticate: jest.fn() };
-  const stock = { get: jest.fn(), post: jest.fn() };
+  const stock = {
+    get: jest.fn(),
+    post: jest.fn(),
+    receiveFinalized: jest.fn(),
+  };
   beforeAll(async () => {
     const module = await Test.createTestingModule({
-      controllers: [ReceiptStockController],
+      controllers: [ReceiptStockController, ReceiptAutoStockController],
       providers: [
         { provide: IamService, useValue: iam },
         { provide: ReceiptStockService, useValue: stock },
@@ -189,5 +196,36 @@ describe('SS-1072 stock HTTP validation and role contract', () => {
       expect((await fetch(`${url}${path}`, { headers })).status).toBe(403);
     }
     expect((await fetch(`${url}${path}`)).status).toBe(401);
+  });
+  it('routes automatic recognition retries only for assigned Staff with derived context', async () => {
+    const autoPath = `${url}/warehouses/${warehouseId}/asns/${id}/receiving/stock/auto`;
+    stock.receiveFinalized.mockResolvedValue({ received: [], pending: [] });
+    staff();
+
+    const response = await fetch(autoPath, { method: 'POST', headers });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      success: true,
+      data: { received: [], pending: [] },
+    });
+    expect(stock.receiveFinalized).toHaveBeenCalledWith(id, {
+      actorScope: 'PLATFORM',
+      platformUserId: id,
+      warehouseId,
+      action: 'inventory.update',
+    });
+    stock.receiveFinalized.mockClear();
+    iam.authenticate.mockResolvedValue({
+      ...seller,
+      actorScope: 'PLATFORM',
+      tenantId: null,
+      roles: ['WAREHOUSE_MANAGER'],
+      warehouseIds: [warehouseId],
+    });
+    expect((await fetch(autoPath, { method: 'POST', headers })).status).toBe(
+      403,
+    );
+    expect(stock.receiveFinalized).not.toHaveBeenCalled();
   });
 });

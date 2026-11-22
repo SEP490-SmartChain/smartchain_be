@@ -53,6 +53,7 @@ export {
   ReceiptStockQueryDto,
 } from './lib/dto/receipt-stock.dto';
 export { ReceiptStockService } from './lib/services/receipt-stock.service';
+export { ReceiptFinalizationService } from './lib/services/receipt-finalization.service';
 export * from './lib/expiry-worker.module';
 export {
   DEMAND_FORECAST_JOB,

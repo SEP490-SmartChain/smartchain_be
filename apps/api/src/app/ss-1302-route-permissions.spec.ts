@@ -67,7 +67,10 @@ import { ReceiptInspectionController } from './inbound/receipt-inspection.contro
 import { ReceiptReviewController } from './inbound/receipt-review.controller';
 import { ReceiptPackagingAiController } from './inbound/receipt-packaging-ai.controller';
 import { ReceiptCartonController } from './inbound/receipt-carton.controller';
-import { ReceiptStockController } from './inbound/receipt-stock.controller';
+import {
+  ReceiptAutoStockController,
+  ReceiptStockController,
+} from './inbound/receipt-stock.controller';
 import { WarehouseAsnsController } from './inbound/warehouse-asns.controller';
 import { InventoryDigestDeliveryController } from './inventory/inventory-digest-delivery.controller';
 import { ReceiptNotificationController } from './inbound/receipt-notification.controller';
@@ -432,6 +435,10 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: CarrierSettlementController,
     methods: {
+      codAging: ['ORCA_ACCOUNTANT'],
+      linkRemittance: ['ORCA_ACCOUNTANT'],
+      linkSepay: ['ORCA_ACCOUNTANT'],
+      remittances: ['ORCA_ACCOUNTANT'],
       upload: ['ORCA_ACCOUNTANT'],
       list: ['ORCA_ACCOUNTANT'],
       records: ['ORCA_ACCOUNTANT'],
@@ -620,6 +627,10 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: ReceiptStockController,
     methods: { get: RECEIVERS, post: STAFF },
+  },
+  {
+    controller: ReceiptAutoStockController,
+    methods: { autoReceive: STAFF },
   },
   {
     controller: MobileInboundController,

@@ -1,9 +1,25 @@
 import { ApplicationError } from '@orca/shared';
+
+import { stableOperationKey } from './stable-operation-key';
 export interface ReceiptStockInput {
   readonly operationKey: string;
   readonly expectedVersion: number;
   readonly binId: string;
   readonly quarantineBinId?: string;
+}
+export type AutoReceiptStockPendingReason =
+  | 'NO_RECEIVING_BIN'
+  | 'NO_QUARANTINE_BIN'
+  | 'STOCK_REJECTED';
+export interface AutoReceiptStockResult {
+  readonly received: readonly {
+    readonly receivingRecordId: string;
+    readonly recognizedQty: number;
+  }[];
+  readonly pending: readonly {
+    readonly receivingRecordId: string;
+    readonly reason: AutoReceiptStockPendingReason;
+  }[];
 }
 export function receiptStockError(
   kind:
@@ -38,6 +54,13 @@ export function receiptStockError(
               ? 'common.forbidden'
               : 'common.notFound',
   });
+}
+/**
+ * Stable UUIDv4-shaped operation key for automatic recognition, so a retried finalization
+ * replays the same durable stock operation instead of creating a second one.
+ */
+export function autoReceiptOperationKey(recordId: string): string {
+  return stableOperationKey('auto-receipt-stock', recordId);
 }
 export function receiptStockKey(
   record: string,

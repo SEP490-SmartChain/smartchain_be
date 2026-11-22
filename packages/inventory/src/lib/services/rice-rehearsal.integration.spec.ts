@@ -19,6 +19,7 @@ import { ReceiptStockService } from './receipt-stock.service';
 import { ReceiptNotificationService } from './receipt-notification.service';
 import { PrismaInventoryFacade } from './prisma-inventory-facade';
 import { PutawayPlanningService } from './putaway-planning.service';
+import { PutawayBinOverrideService } from './putaway-bin-override.service';
 import { PutawayConfirmationService } from './putaway-confirmation.service';
 import type { ReceiptReviewInput } from '../domain/receipt-review';
 
@@ -408,6 +409,7 @@ function target(name: string): string {
     const confirmation = new PutawayConfirmationService(
       app,
       new PrismaInventoryFacade(app, clock),
+      new PutawayBinOverrideService(app),
     );
     const assigned = await confirmation.assign(
       task.id,

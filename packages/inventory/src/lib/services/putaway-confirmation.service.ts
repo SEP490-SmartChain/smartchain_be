@@ -7,9 +7,14 @@ import { readWaitingPutaway } from './putaway-waiting';
 import {
   putawayCommand,
   putawayError,
+  putawayOverrideReasonText,
   type PutawayAssignmentInput,
   type PutawayConfirmationInput,
+  type PutawayOverrideReason,
 } from '../domain/putaway-confirmation';
+import { putawayBinOverrideCommand } from '../domain/putaway-bin-override';
+import { stableOperationKey } from '../domain/stable-operation-key';
+import { PutawayBinOverrideService } from './putaway-bin-override.service';
 const TASK_SELECT = {
   id: true,
   tenantId: true,
@@ -32,6 +37,7 @@ export class PutawayConfirmationService {
   constructor(
     private readonly db: PrismaService,
     private readonly inventory: InventoryFacade,
+    private readonly overrides: PutawayBinOverrideService,
   ) {}
   async waiting(context: OrcaRlsContext, cursor?: string) {
     this.scope(context, 'asn.read');
@@ -116,7 +122,153 @@ export class PutawayConfirmationService {
     context: OrcaRlsContext,
   ) {
     this.scope(context, 'inventory.update');
-    return this.change(taskId, input, context, 'CONFIRM');
+    const claimedVersion = await this.claimForConfirmation(
+      taskId,
+      input,
+      context,
+    );
+    const expectedVersion =
+      input.overrideReason === undefined
+        ? claimedVersion
+        : await this.overrideForConfirmation(
+            taskId,
+            { ...input, overrideReason: input.overrideReason },
+            claimedVersion,
+            context,
+          );
+    return this.change(
+      taskId,
+      { ...input, expectedVersion },
+      context,
+      'CONFIRM',
+    );
+  }
+  /**
+   * Staff may confirm an OPEN task without a prior assignment: the confirming Staff first
+   * self-claims it under the existing ASSIGN evidence (`putaway.update`), then confirms. The
+   * claim key derives from the confirmation key, so a retried confirmation reuses that claim.
+   * Returns the task version the confirmation must expect.
+   */
+  private async claimForConfirmation(
+    taskId: string,
+    input: PutawayConfirmationInput,
+    context: OrcaRlsContext & { warehouseId: string },
+  ): Promise<number> {
+    const actor =
+      context.actorScope === 'PLATFORM' ? (context.platformUserId ?? '') : '';
+    const claim = {
+      operationKey: stableOperationKey('putaway-claim', input.operationKey),
+      expectedVersion: input.expectedVersion,
+      assigneeId: actor,
+    };
+    const { key } = putawayCommand(taskId, actor, claim, 'ASSIGN');
+    const claimContext = { ...context, action: 'putaway.update' as const };
+    const state = await this.db.withOrcaContext(claimContext, async (tx) => {
+      await this.role(tx, true);
+      // Status only: confirmation itself reports missing, foreign or stale tasks.
+      const task = await tx.putawayTask.findFirst({
+        where: {
+          id: taskId,
+          warehouseId: context.warehouseId,
+          operationKey: { startsWith: 'putaway-plan:' },
+          taskKind: 'INBOUND',
+        },
+        select: { tenantId: true, status: true },
+      });
+      if (!task) return null;
+      const prior = await tx.putawayAction.findUnique({
+        where: {
+          tenantId_operationKey: { tenantId: task.tenantId, operationKey: key },
+        },
+        select: { expectedVersion: true },
+      });
+      return { status: task.status, priorVersion: prior?.expectedVersion };
+    });
+    if (state?.priorVersion !== undefined) return state.priorVersion + 1;
+    if (state?.status !== 'OPEN') return input.expectedVersion;
+    const claimed = await this.change(taskId, claim, claimContext, 'ASSIGN');
+    return claimed.version;
+  }
+  /**
+   * Staff placed the goods in a bin other than the suggested one: record the immutable bin
+   * decision with its reason (`putaway.update`), then confirm into the scanned bin. The decision
+   * key derives from the confirmation key, so a retried confirmation reuses that decision.
+   * Returns the task version the confirmation must expect.
+   */
+  private async overrideForConfirmation(
+    taskId: string,
+    input: PutawayConfirmationInput & {
+      readonly overrideReason: PutawayOverrideReason;
+    },
+    expectedVersion: number,
+    context: OrcaRlsContext & { warehouseId: string },
+  ): Promise<number> {
+    const actor =
+      context.actorScope === 'PLATFORM' ? (context.platformUserId ?? '') : '';
+    const reason = putawayOverrideReasonText(
+      input.overrideReason,
+      input.overrideNote,
+    );
+    const operationKey = stableOperationKey(
+      'putaway-override',
+      input.operationKey,
+    );
+    const overrideContext = { ...context, action: 'putaway.update' as const };
+    const state = await this.db.withOrcaContext(overrideContext, async (tx) => {
+      await this.role(tx, true);
+      const task = await tx.putawayTask.findFirst({
+        where: {
+          id: taskId,
+          warehouseId: context.warehouseId,
+          operationKey: { startsWith: 'putaway-plan:' },
+          taskKind: 'INBOUND',
+        },
+        select: { tenantId: true, toBinId: true },
+      });
+      if (!task) return null;
+      const bin = await tx.binLocation.findFirst({
+        where: {
+          warehouseId: context.warehouseId,
+          isActive: true,
+          OR: [{ code: input.toBinScan }, { barcode: input.toBinScan }],
+          orcaZone: { isActive: true, zoneType: 'STORAGE' },
+        },
+        select: { id: true },
+      });
+      if (!bin)
+        throw putawayError(
+          'CONFLICT',
+          'Scan an active storage bin in this assigned warehouse.',
+        );
+      const command = putawayBinOverrideCommand(taskId, actor, {
+        operationKey,
+        expectedVersion,
+        toBinId: bin.id,
+        reason,
+      });
+      const prior = await tx.putawayBinOverride.findUnique({
+        where: {
+          tenantId_operationKey: {
+            tenantId: task.tenantId,
+            operationKey: command.key,
+          },
+        },
+        select: { expectedVersion: true },
+      });
+      return {
+        binId: bin.id,
+        isCurrentDestination: task.toBinId === bin.id,
+        priorVersion: prior?.expectedVersion,
+      };
+    });
+    if (state?.priorVersion !== undefined) return state.priorVersion + 1;
+    if (!state || state.isCurrentDestination) return expectedVersion;
+    const decision = await this.overrides.overrideMobileDestination(
+      taskId,
+      { operationKey, expectedVersion, toBinId: state.binId, reason },
+      overrideContext,
+    );
+    return decision.version;
   }
   private async change(
     taskId: string,
@@ -216,12 +368,15 @@ export class PutawayConfirmationService {
           (t.status !== 'ASSIGNED' ||
             assignee !== t.assignedToPlatformUserId ||
             !('toBinScan' in input) ||
-            (input.qty !== undefined && input.qty !== t.qty))
+            (input.qty !== undefined && input.qty > t.qty))
         )
           throw putawayError(
             'CONFLICT',
-            'Assigned Staff must confirm the complete task quantity.',
+            'Assigned Staff must confirm a quantity within the task.',
           );
+        // A smaller placed quantity closes this task; the planner re-plans the remainder.
+        const placedQty =
+          kind === 'CONFIRM' && 'toBinScan' in input ? (input.qty ?? t.qty) : 0;
         await tx.putawayAction.create({
           data: {
             tenantId: t.tenantId,
@@ -239,7 +394,7 @@ export class PutawayConfirmationService {
                   toBinScan: input.toBinScan,
                   skuScan: input.skuScan,
                   lotScan: input.lotScan,
-                  qty: t.qty,
+                  qty: placedQty,
                 }
               : {}),
           },
@@ -248,7 +403,8 @@ export class PutawayConfirmationService {
           where: { id: t.id },
           data: {
             status: kind === 'ASSIGN' ? 'ASSIGNED' : 'COMPLETED',
-            confirmedQty: kind === 'CONFIRM' ? t.qty : 0,
+            confirmedQty: placedQty,
+            ...(kind === 'CONFIRM' ? { qty: placedQty } : {}),
             assignedToPlatformUserId: assignee,
             version: { increment: 1 },
           },
@@ -277,7 +433,7 @@ export class PutawayConfirmationService {
               warehouseId: t.warehouseId,
               stockId: source.stockId,
               toBinId: t.toBinId,
-              qty: t.qty,
+              qty: placedQty,
               putawayTaskId: t.id,
               operationKey: key,
             },
@@ -290,7 +446,7 @@ export class PutawayConfirmationService {
           version: t.version + 1,
           status:
             kind === 'ASSIGN' ? ('ASSIGNED' as const) : ('COMPLETED' as const),
-          confirmedQty: kind === 'CONFIRM' ? t.qty : 0,
+          confirmedQty: placedQty,
           assigneeId: assignee,
         };
       };
