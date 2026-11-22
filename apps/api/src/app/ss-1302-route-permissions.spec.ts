@@ -642,6 +642,8 @@ const AUDIT: readonly ControllerAudit[] = [
       list: RECEIVERS,
       staffOptions: MANAGER,
       assign: RECEIVERS,
+      placementOptions: STAFF,
+      placementHistory: MANAGER,
       confirm: STAFF,
     },
   },

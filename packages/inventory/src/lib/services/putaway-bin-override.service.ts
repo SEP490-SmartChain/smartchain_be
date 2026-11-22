@@ -50,11 +50,11 @@ export class PutawayBinOverrideService {
       if (
         !ready?.ready ||
         !['OPEN', 'ASSIGNED'].includes(task.status) ||
-        task.confirmedQty !== 0
+        task.confirmedQty >= task.qty
       )
         throw putawayError(
           'CONFLICT',
-          'Only current eligible unconfirmed tasks can change destination.',
+          'Only current eligible tasks with units remaining can change destination.',
         );
       const pattern = `%${search.trim().replace(/[\\%_]/g, '\\$&')}%`;
       // The existing authorized operational read model sees occupancy/holds in this warehouse,
@@ -69,8 +69,8 @@ export class PutawayBinOverrideService {
          WHERE t.to_bin_id=b.id AND t.task_kind='INBOUND' AND t.status IN ('OPEN','ASSIGNED') AND t.id<>${task.id}::uuid) held ON true
         WHERE b.warehouse_id=${task.warehouseId}::uuid AND b.id<>${task.toBinId}::uuid AND b.is_active AND z.is_active AND z.zone_type='STORAGE'
         AND (o.tenant_id IS NULL OR o.tenant_id=${task.tenantId}::uuid) AND (b.code ILIKE ${pattern} OR b.barcode=${search.trim()})
-        AND used.weight+held.weight+${task.qty}::numeric*source.unit_weight_g<=b.max_weight_g
-        AND used.volume+held.volume+${task.qty}::numeric*source.unit_volume_m3<=b.max_volume_m3
+        AND used.weight+held.weight+${task.qty - task.confirmedQty}::numeric*source.unit_weight_g<=b.max_weight_g
+        AND used.volume+held.volume+${task.qty - task.confirmedQty}::numeric*source.unit_volume_m3<=b.max_volume_m3
         ORDER BY b.code,b.id LIMIT 101`;
       return {
         taskId: task.id,
@@ -168,12 +168,12 @@ export class PutawayBinOverrideService {
         if (
           task.version !== input.expectedVersion ||
           !['OPEN', 'ASSIGNED'].includes(task.status) ||
-          task.confirmedQty !== 0 ||
+          task.confirmedQty >= task.qty ||
           task.toBinId === input.toBinId.toLowerCase()
         )
           throw putawayError(
             'CONFLICT',
-            'Reload the current unconfirmed task and choose a different destination.',
+            'Reload the task with units remaining and choose a different destination.',
           );
         await tx.$queryRaw`SELECT id FROM bin_locations WHERE warehouse_id=${task.warehouseId}::uuid AND id IN(${task.fromBinId}::uuid,${task.toBinId}::uuid,${input.toBinId}::uuid) ORDER BY id FOR UPDATE`;
         const target = await tx.binLocation.findFirst({

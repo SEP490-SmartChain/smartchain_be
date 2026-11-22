@@ -3108,6 +3108,7 @@ model WarehouseZone {
 model BinLocation {
   putawayOverrideFrom PutawayBinOverride[] @relation("PutawayOverrideFrom")
   putawayOverrideTo PutawayBinOverride[] @relation("PutawayOverrideTo")
+  putawayPlacements PutawayAction[] @relation("PutawayActionDestination")
   relocations RelocationProof[] @relation("RelocationDestination")
   id                            String                 @id @default(uuid()) @db.Uuid
   warehouseId                   String                 @map("warehouse_id") @db.Uuid
@@ -4850,6 +4851,10 @@ model PutawayAction {
   skuScan          String?  @map("sku_scan")
   lotScan          String?  @map("lot_scan")
   qty              Int?
+  destinationBinId String? @map("destination_bin_id") @db.Uuid
+  resultConfirmedQty Int? @map("result_confirmed_qty")
+  reason           String?
+  destinationBin   BinLocation? @relation("PutawayActionDestination", fields: [destinationBinId, warehouseId], references: [id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   actor            PlatformUser @relation("PutawayActionActor",fields:[actorId],references:[id],onDelete:NoAction,onUpdate:NoAction)
   assignee         PlatformUser @relation("PutawayActionAssignee",fields:[assigneeId],references:[id],onDelete:NoAction,onUpdate:NoAction)

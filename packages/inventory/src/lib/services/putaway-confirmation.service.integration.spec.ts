@@ -1181,20 +1181,93 @@ const enabled = Boolean(
         }),
       ).toBe(0);
     });
-    it('partial/different task quantities are refused without completing the assignment', async () => {
-      const f = await taskFixture();
+    it('keeps the unplaced balance and records each actual bin once', async () => {
+      const f = await taskFixture([1000, 400, 300]);
       await claim(f);
-      for (const qty of [1, 6, 8])
-        await expect(
-          service().confirm(
-            f.task.id,
-            { ...f.input, qty },
-            context(f.w.id, 'inventory.update'),
-          ),
-        ).rejects.toMatchObject({ code: 'INBOUND.PUTAWAY_CONFLICT' });
+      const subject = service();
+      const scope = context(f.w.id, 'inventory.update');
+      const first = {
+        ...f.input,
+        qty: 4,
+        toBinScan: 'ST-1',
+        reason: 'Suggested shelf temporarily obstructed',
+      };
+      const bins = await subject.placementOptions(f.task.id, scope);
+      expect(bins.suggestedBinBarcode).toBe(f.w.bins[0]!.barcode);
+      expect(bins.items).toEqual([
+        { code: 'ST-0', barcode: f.w.bins[0]!.barcode, maxQty: 7 },
+        { code: 'ST-1', barcode: f.w.bins[1]!.barcode, maxQty: 4 },
+        { code: 'ST-2', barcode: f.w.bins[2]!.barcode, maxQty: 3 },
+      ]);
+      await expect(
+        subject.confirm(f.task.id, { ...first, qty: 5 }, scope),
+      ).rejects.toMatchObject({ code: 'INBOUND.PUTAWAY_CONFLICT' });
+      await expect(
+        subject.confirm(f.task.id, { ...first, qty: 8 }, scope),
+      ).rejects.toMatchObject({ code: 'INBOUND.PUTAWAY_CONFLICT' });
+      const progress = await subject.confirm(f.task.id, first, scope);
+      expect(progress).toMatchObject({
+        status: 'ASSIGNED',
+        confirmedQty: 4,
+        version: 3,
+      });
+      expect(
+        await owner.inventoryStock.findMany({
+          where: { warehouseId: f.w.id, stockState: 'RECEIVING' },
+          select: { onHandQty: true },
+        }),
+      ).toEqual([{ onHandQty: 3 }]);
+      const header = await owner.inboundReceipt.findUniqueOrThrow({
+        where: { id: f.f.record.receiptId ?? '' },
+      });
+      expect(header.status).toBe('APPROVED');
+      const managerScope = context(f.w.id, 'putaway.update', manager);
+      const remainderBin = f.w.bins[2]!;
+      const choices = await overrides().options(f.task.id, managerScope);
+      expect(choices.items).toEqual([{ id: remainderBin.id, code: 'ST-2' }]);
+      await expect(
+        overrides().overrideBin(
+          f.task.id,
+          { ...overrideInput(f, 3), toBinId: remainderBin.id },
+          managerScope,
+        ),
+      ).resolves.toMatchObject({ toBinId: remainderBin.id, version: 4 });
       expect(
         await owner.putawayTask.findUniqueOrThrow({ where: { id: f.task.id } }),
-      ).toMatchObject({ status: 'ASSIGNED', confirmedQty: 0 });
+      ).toMatchObject({ status: 'ASSIGNED', confirmedQty: 4 });
+      expect(
+        await subject.confirm(
+          f.task.id,
+          {
+            ...f.input,
+            operationKey: randomUUID(),
+            expectedVersion: 4,
+            toBinScan: 'ST-2',
+            qty: 3,
+          },
+          scope,
+        ),
+      ).toMatchObject({ status: 'COMPLETED', confirmedQty: 7, version: 5 });
+      expect(await subject.confirm(f.task.id, first, scope)).toEqual(progress);
+      expect(
+        await owner.inboundReceipt.findUniqueOrThrow({
+          where: { id: header.id },
+        }),
+      ).toMatchObject({ status: 'COMPLETED' });
+      expect(
+        await owner.inventoryTransaction.count({
+          where: { warehouseId: f.w.id, type: 'PUTAWAY', refId: f.task.id },
+        }),
+      ).toBe(4);
+      expect(
+        await subject.placementHistory(
+          f.task.id,
+          context(f.w.id, 'putaway.read', manager),
+        ),
+      ).toMatchObject([
+        { binCode: 'ST-2', qty: 3, actorId: staff, reason: null },
+        { binCode: 'ST-1', qty: 4, actorId: staff, reason: first.reason },
+      ]);
     });
     it('raw task completion cannot manufacture physical scan evidence', async () => {
       const f = await taskFixture();

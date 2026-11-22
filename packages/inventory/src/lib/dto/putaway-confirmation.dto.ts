@@ -91,7 +91,7 @@ export class PutawayConfirmationDto
     minimum: 1,
     maximum: 2147483646,
     description:
-      'Part of the full scan confirmation. Otherwise the assigned quantity is used.',
+      'Quantity physically stored in this scan. Omit to confirm the remaining quantity.',
   })
   @ValidateIf((_, value: unknown) => value !== undefined)
   @IsInt({ message: i18nMessage('validation.integer') })
@@ -100,6 +100,19 @@ export class PutawayConfirmationDto
     message: i18nMessage('validation.maximum', { max: 2147483646 }),
   })
   qty?: number;
+
+  @ApiPropertyOptional({
+    minLength: 3,
+    maxLength: 500,
+    description: 'Required when scanning a different storage bin.',
+  })
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsString({ message: i18nMessage('validation.string') })
+  @MinLength(3, { message: i18nMessage('validation.minLength', { min: 3 }) })
+  @MaxLength(500, {
+    message: i18nMessage('validation.maxLength', { max: 500 }),
+  })
+  reason?: string;
 }
 export class PutawayQueryDto {
   @ApiPropertyOptional({ format: 'uuid' })
