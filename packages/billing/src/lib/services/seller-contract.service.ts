@@ -573,20 +573,33 @@ export class SellerContractService {
         item.roleId === document.adminRole?.id &&
         item.email.toLowerCase() === actor.email.toLowerCase(),
     );
+    const ownerInvite = document.invites.find(
+      (item) =>
+        item.id === row.inviteId &&
+        item.roleId === document.roleId &&
+        item.email.toLowerCase() === row.signerEmail.toLowerCase(),
+    );
     if (
       !invite ||
-      invite.status !== 'pending' ||
+      !ownerInvite ||
+      invite === ownerInvite ||
+      !['pending', 'fulfilled'].includes(invite.status) ||
+      !['pending', 'fulfilled'].includes(ownerInvite.status) ||
       document.name !== `ORCA-${row.id}` ||
-      document.invites.length !== 2 ||
-      !document.invites.some(
-        (item) =>
-          item.id === row.inviteId &&
-          item.roleId === document.roleId &&
-          item.email.toLowerCase() === row.signerEmail.toLowerCase() &&
-          ['pending', 'fulfilled'].includes(item.status),
-      )
+      document.invites.length !== 2
     )
       throw unavailable();
+    if (invite.status === 'fulfilled') {
+      throw ownerInvite.status === 'pending'
+        ? commercialError(
+            'SIGNING_WAITING_FOR_OWNER',
+            'Your ORCA signature is recorded. The contract is awaiting the Seller Owner signature.',
+          )
+        : commercialError(
+            'SIGNING_WAITING_FOR_VERIFICATION',
+            'Both parties signed. ORCA is verifying the contract.',
+          );
+    }
     const signingUrl = await this.signNow.signingLink(
       row.documentId,
       invite.id,

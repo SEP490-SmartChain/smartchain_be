@@ -71,6 +71,7 @@
     "SIGNING_REQUEST_NOT_FOUND": "Không tìm thấy yêu cầu ký trong phạm vi seller này.",
     "SIGNING_SESSION_UNAVAILABLE": "Phiên ký chưa sẵn sàng hoặc người ký hiện tại đã đổi. Tải lại hợp đồng.",
     "SIGNING_WAITING_FOR_ADMIN": "SignNow đã ghi nhận chữ ký của bạn. Hợp đồng đang chờ phía ORCA ký.",
+    "SIGNING_WAITING_FOR_OWNER": "SignNow đã ghi nhận chữ ký của phía ORCA. Hợp đồng đang chờ Chủ cửa hàng ký.",
     "SIGNING_WAITING_FOR_VERIFICATION": "Hai bên đã ký. ORCA đang xác minh hợp đồng.",
     "SIGNING_EVIDENCE_NOT_FOUND": "Chưa có bằng chứng ký hợp lệ trong phạm vi này.",
     "SIGNNOW_DOCUMENT_INVALID": "Chọn đúng tài liệu signNow đã được tạo cho mã yêu cầu ký này.",
