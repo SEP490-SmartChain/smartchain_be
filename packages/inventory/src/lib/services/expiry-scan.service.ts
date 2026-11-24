@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '@orca/db';
+import { RealtimeEventBusPort } from '@orca/shared';
 
 import { InventoryClock } from '../adapters/inventory-clock';
 import { businessDate, expiryLevel } from '../domain/expiry-level';
@@ -13,6 +14,9 @@ export class ExpiryScanService {
   constructor(
     private readonly db: PrismaService,
     private readonly clock: InventoryClock,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
   async sweep(): Promise<{ scanned: number; alerts: number }> {
     let cursor: string | undefined;
@@ -40,7 +44,7 @@ export class ExpiryScanService {
     return { scanned, alerts };
   }
   async scanLot(lotId: string, tenantId: string): Promise<number> {
-    return this.db.withSystemJobContext(
+    const count = await this.db.withSystemJobContext(
       'expiry_scan',
       'lot.update',
       async (tx) => {
@@ -202,5 +206,11 @@ export class ExpiryScanService {
       },
       { jobId: lotId, tenantId },
     );
+    if (count > 0) {
+      void this.realtime
+        ?.publishWakeup('outbox_realtime')
+        .catch(() => undefined);
+    }
+    return count;
   }
 }

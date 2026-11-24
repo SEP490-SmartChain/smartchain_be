@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma, type StockDispositionRequest } from '@prisma/client';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
-import { EvidenceStorage } from '@orca/shared';
+import { EvidenceStorage, RealtimeEventBusPort } from '@orca/shared';
 import { InventoryFacade } from '../domain/inventory-facade.types';
 import { inventoryError } from '../domain/inventory-operation.errors';
 import {
@@ -62,6 +62,9 @@ export class InventoryWorkflowService {
     private readonly inventory: InventoryFacade,
     private readonly restoration: InventoryRestorationService,
     @Optional() private readonly storage?: EvidenceStorage,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
   private run<T>(
     context: OrcaRlsContext,
@@ -204,7 +207,7 @@ export class InventoryWorkflowService {
       input.countWindowEnd,
     );
     const planId = randomUUID();
-    return this.run(context, ['WAREHOUSE_MANAGER'], async (tx) => {
+    const res = await this.run(context, ['WAREHOUSE_MANAGER'], async (tx) => {
       await this.assertCountAssignee(tx, input.assigneeId, context);
       return this.countJournal(
         tx,
@@ -265,6 +268,21 @@ export class InventoryWorkflowService {
     }).catch((error: unknown) => {
       throw this.countConflict(error);
     });
+    void this.realtime
+      ?.emitDomainSignal({
+        dedupKey: `count-assigned:${planId}:1:${input.assigneeId}`,
+        topic: 'count.assigned',
+        warehouseId: context.warehouseId ?? undefined,
+        recipientUserId: input.assigneeId,
+        payload: {
+          countId: planId,
+          round: 1,
+          assigneeId: input.assigneeId,
+          status: res.status,
+        },
+      })
+      .catch(() => undefined);
+    return res;
   }
   /** UC-57: reassignment stays with the Manager and never rewrites captured observations. */
   async assignCount(
@@ -273,7 +291,7 @@ export class InventoryWorkflowService {
     context: OrcaRlsContext,
   ) {
     workflowReason(input.reason);
-    return this.run(context, ['WAREHOUSE_MANAGER'], async (tx) => {
+    const res = await this.run(context, ['WAREHOUSE_MANAGER'], async (tx) => {
       const c = await this.count(tx, id, context);
       await this.assertCountAssignee(tx, input.assigneeId, context);
       return this.countJournal(tx, context, 'ASSIGN', id, input, async () => {
@@ -301,6 +319,20 @@ export class InventoryWorkflowService {
         return { id, version: c.version + 1, status: c.status };
       });
     });
+    void this.realtime
+      ?.emitDomainSignal({
+        dedupKey: `count-assigned:${id}:v${res.version}:${input.assigneeId}`,
+        topic: 'count.assigned',
+        warehouseId: context.warehouseId ?? undefined,
+        recipientUserId: input.assigneeId,
+        payload: {
+          countId: id,
+          assigneeId: input.assigneeId,
+          status: res.status,
+        },
+      })
+      .catch(() => undefined);
+    return res;
   }
   async countEvidence(
     id: string,
@@ -352,7 +384,7 @@ export class InventoryWorkflowService {
       input.evidence,
     );
     await workflowStorage(this.storage).verify(evidence);
-    return this.run(context, ['WAREHOUSE_STAFF'], async (tx) => {
+    const res = await this.run(context, ['WAREHOUSE_STAFF'], async (tx) => {
       const c = await this.count(tx, id, context);
       const line = c.orcaCycleCountLineCycleCountId.find(
         (l) => l.id === input.lineId,
@@ -396,6 +428,19 @@ export class InventoryWorkflowService {
         };
       });
     });
+    void this.realtime
+      ?.emitDomainSignal({
+        dedupKey: `count-observed:${id}:${input.lineId}:v${res.version}`,
+        topic: 'count.observed',
+        warehouseId: context.warehouseId ?? undefined,
+        payload: {
+          countId: id,
+          lineId: input.lineId,
+          status: res.status,
+        },
+      })
+      .catch(() => undefined);
+    return res;
   }
   async reviewCount(
     id: string,
@@ -403,8 +448,10 @@ export class InventoryWorkflowService {
     context: OrcaRlsContext,
   ) {
     workflowReason(input.reason);
-    return this.run(context, ['WAREHOUSE_MANAGER'], async (tx) => {
+    let assigneeId: string | null = null;
+    const res = await this.run(context, ['WAREHOUSE_MANAGER'], async (tx) => {
       const c = await this.count(tx, id, context);
+      assigneeId = c.assignedToPlatformUserId;
       if (!c.orcaCycleCountLineCycleCountId.length)
         throw inventoryError('INVALID_SOURCE', 'Count lines required.');
       return this.countJournal(tx, context, 'REVIEW', id, input, async () => {
@@ -440,6 +487,21 @@ export class InventoryWorkflowService {
         };
       });
     });
+    if (input.decision !== 'APPROVE') {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `count-recount-review:${id}:v${res.version}`,
+          topic: 'count.recount_requested',
+          warehouseId: context.warehouseId ?? undefined,
+          recipientUserId: assigneeId,
+          payload: {
+            countId: id,
+            status: res.status,
+          },
+        })
+        .catch(() => undefined);
+    }
+    return res;
   }
   async resnapshot(
     id: string,
@@ -447,8 +509,10 @@ export class InventoryWorkflowService {
     context: OrcaRlsContext,
   ) {
     workflowReason(input.reason);
-    return this.run(context, ['WAREHOUSE_MANAGER'], async (tx) => {
+    let assigneeId: string | null = null;
+    const res = await this.run(context, ['WAREHOUSE_MANAGER'], async (tx) => {
       const c = await this.count(tx, id, context);
+      assigneeId = c.assignedToPlatformUserId;
       if (!c.orcaCycleCountLineCycleCountId.length)
         throw inventoryError('INVALID_SOURCE', 'Count lines required.');
       return this.countJournal(
@@ -510,6 +574,20 @@ export class InventoryWorkflowService {
         },
       );
     });
+    void this.realtime
+      ?.emitDomainSignal({
+        dedupKey: `count-recount:${id}:r${res.round}`,
+        topic: 'count.recount_requested',
+        warehouseId: context.warehouseId ?? undefined,
+        recipientUserId: assigneeId,
+        payload: {
+          countId: id,
+          round: res.round,
+          status: res.status,
+        },
+      })
+      .catch(() => undefined);
+    return res;
   }
   /** UC-59: the Manager posts the reviewed plan; Staff never post a count adjustment. */
   async postCount(
@@ -800,7 +878,8 @@ export class InventoryWorkflowService {
   async requestDisposal(input: DispositionRequestDto, context: OrcaRlsContext) {
     workflowQuantity(input.qty);
     workflowReason(input.reason);
-    return this.run(context, ['SELLER_OWNER'], async (tx) => {
+    let meta: { tenantId: string; warehouseId: string } | null = null;
+    const res = await this.run(context, ['SELLER_OWNER'], async (tx) => {
       const stock = await tx.inventoryStock.findFirst({
         where: {
           id: input.stockId,
@@ -817,6 +896,7 @@ export class InventoryWorkflowService {
         stock.availableQty < input.qty
       )
         throw inventoryError('INVALID_SOURCE', 'Available lot stock required.');
+      meta = { tenantId: stock.tenantId, warehouseId: stock.warehouseId };
       return workflowJournal(
         tx,
         context,
@@ -860,6 +940,22 @@ export class InventoryWorkflowService {
         },
       );
     });
+    const scopeMeta = meta as { tenantId: string; warehouseId: string } | null;
+    if (scopeMeta) {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `disposal-requested:${res.id}`,
+          topic: 'disposal.requested',
+          tenantId: scopeMeta.tenantId,
+          warehouseId: scopeMeta.warehouseId,
+          payload: {
+            disposalId: res.id,
+            status: res.status,
+          },
+        })
+        .catch(() => undefined);
+    }
+    return res;
   }
   async reviewDisposal(
     id: string,
@@ -867,8 +963,10 @@ export class InventoryWorkflowService {
     context: OrcaRlsContext,
   ) {
     workflowReason(input.reason);
-    return this.run(context, ['WAREHOUSE_MANAGER'], async (tx) => {
+    let meta: { tenantId: string; warehouseId: string } | null = null;
+    const res = await this.run(context, ['WAREHOUSE_MANAGER'], async (tx) => {
       const d = await this.disposition(tx, id, context);
+      meta = { tenantId: d.tenantId, warehouseId: d.warehouseId };
       return workflowJournal(
         tx,
         context,
@@ -896,14 +994,32 @@ export class InventoryWorkflowService {
         },
       );
     });
+    const scopeMeta = meta as { tenantId: string; warehouseId: string } | null;
+    if (scopeMeta) {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `disposal-reviewed:${id}:v${res.version}`,
+          topic: 'disposal.reviewed',
+          tenantId: scopeMeta.tenantId,
+          warehouseId: scopeMeta.warehouseId,
+          payload: {
+            disposalId: id,
+            status: res.status,
+          },
+        })
+        .catch(() => undefined);
+    }
+    return res;
   }
   async revokeDisposal(
     id: string,
     input: WorkflowCommandDto,
     context: OrcaRlsContext,
   ) {
-    return this.run(context, ['SELLER_OWNER'], async (tx) => {
+    let meta: { tenantId: string; warehouseId: string } | null = null;
+    const res = await this.run(context, ['SELLER_OWNER'], async (tx) => {
       const d = await this.disposition(tx, id, context);
+      meta = { tenantId: d.tenantId, warehouseId: d.warehouseId };
       return workflowJournal(
         tx,
         context,
@@ -926,6 +1042,22 @@ export class InventoryWorkflowService {
         },
       );
     });
+    const scopeMeta = meta as { tenantId: string; warehouseId: string } | null;
+    if (scopeMeta) {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `disposal-revoked:${id}:v${res.version}`,
+          topic: 'disposal.revoked',
+          tenantId: scopeMeta.tenantId,
+          warehouseId: scopeMeta.warehouseId,
+          payload: {
+            disposalId: id,
+            status: res.status,
+          },
+        })
+        .catch(() => undefined);
+    }
+    return res;
   }
   async disposalEvidence(
     id: string,
@@ -961,8 +1093,10 @@ export class InventoryWorkflowService {
       input.evidence,
     );
     await workflowStorage(this.storage).verify(evidence);
-    return this.run(context, ['WAREHOUSE_STAFF'], async (tx) => {
+    let meta: { tenantId: string; warehouseId: string } | null = null;
+    const res = await this.run(context, ['WAREHOUSE_STAFF'], async (tx) => {
       const d = await this.disposition(tx, id, context);
+      meta = { tenantId: d.tenantId, warehouseId: d.warehouseId };
       return workflowJournal(
         tx,
         context,
@@ -1025,6 +1159,22 @@ export class InventoryWorkflowService {
         },
       );
     });
+    const scopeMeta = meta as { tenantId: string; warehouseId: string } | null;
+    if (scopeMeta) {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `disposal-executed:${id}:v${res.version}`,
+          topic: 'disposal.executed',
+          tenantId: scopeMeta.tenantId,
+          warehouseId: scopeMeta.warehouseId,
+          payload: {
+            disposalId: id,
+            status: res.status,
+          },
+        })
+        .catch(() => undefined);
+    }
+    return res;
   }
   async putbacks(context: OrcaRlsContext, cursor?: string) {
     return this.run(
@@ -1229,12 +1379,14 @@ export class InventoryWorkflowService {
     context: OrcaRlsContext,
   ) {
     workflowReason(input.reason);
-    return this.run(context, ['WAREHOUSE_MANAGER'], async (tx) => {
+    let meta: { tenantId: string; warehouseId: string } | null = null;
+    const res = await this.run(context, ['WAREHOUSE_MANAGER'], async (tx) => {
       const task = await tx.putawayTask.findFirst({
         where: { id, taskKind: 'PUTBACK', warehouseId: context.warehouseId },
       });
       if (!task?.pickConfirmationId)
         throw inventoryError('NOT_FOUND', 'Putback unavailable.');
+      meta = { tenantId: task.tenantId, warehouseId: task.warehouseId };
       const [source] = await tx.$queryRaw<
         PutbackSource[]
       >`SELECT * FROM public.orca_putback_source(${task.pickConfirmationId}::uuid,${context.warehouseId}::uuid)`;
@@ -1286,6 +1438,24 @@ export class InventoryWorkflowService {
         },
       );
     });
+    const scopeMeta = meta as { tenantId: string; warehouseId: string } | null;
+    if (scopeMeta) {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `putback-retargeted:${id}:v${res.version}`,
+          topic: 'putback.retargeted',
+          tenantId: scopeMeta.tenantId,
+          warehouseId: scopeMeta.warehouseId,
+          recipientUserId: input.assigneeId,
+          payload: {
+            putbackId: id,
+            toBinId: input.toBinId,
+            assigneeId: input.assigneeId,
+          },
+        })
+        .catch(() => undefined);
+    }
+    return res;
   }
 
   async evidenceDownload(

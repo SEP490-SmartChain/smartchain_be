@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 
 import { DispatchCarrierDirectory } from '@orca/catalog';
@@ -10,7 +10,7 @@ import {
   type OrcaSystemRlsContext,
 } from '@orca/db';
 import { InventoryFacade } from '@orca/inventory';
-import { ApplicationError } from '@orca/shared';
+import { ApplicationError, RealtimeEventBusPort } from '@orca/shared';
 
 import { parseDispatchSnapshot } from '../domain/dispatch-snapshot';
 import type {
@@ -46,6 +46,9 @@ export class OrderCancellationService {
     private readonly inventory: InventoryFacade,
     private readonly directory: DispatchCarrierDirectory,
     private readonly client: CarrierBookingClient,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   async request(
@@ -53,13 +56,36 @@ export class OrderCancellationService {
     id: string,
     input: CancelOrderDto,
   ): Promise<CancellationView> {
-    return this.db.withOrcaActor(context, async (tx) => {
+    const view = await this.db.withOrcaActor(context, async (tx) => {
       const [r] = await tx.$queryRaw<
         { result: CancellationView & { error?: string } }[]
       >`SELECT public.orca_request_order_cancel(${id}::uuid,${input.operationId}::uuid,${input.expectedVersion}::integer,${input.reason.trim()}) AS result`;
       if (!r || r.result.error) throw failure(r?.result.error ?? 'NOT_FOUND');
       return r.result;
     });
+    const warehouseId = (
+      view as CancellationView & { readonly warehouseId?: string | null }
+    ).warehouseId;
+    const tenantId =
+      context.actorScope === 'TENANT'
+        ? context.tenantId
+        : (view as CancellationView & { readonly tenantId?: string | null })
+            .tenantId;
+    void this.realtime
+      ?.emitDomainSignal({
+        dedupKey: `order-cancel-req:${id}:${input.operationId}`,
+        topic: 'order.cancellation_requested',
+        tenantId: tenantId ?? null,
+        warehouseId: warehouseId ?? context.warehouseId ?? null,
+        payload: {
+          orderId: id,
+          reason: input.reason.trim(),
+          status: view.status,
+        },
+      })
+      .catch(() => undefined);
+    void this.realtime?.publishWakeup('outbox_realtime').catch(() => undefined);
+    return view;
   }
   async candidates(
     context: OrcaDatabaseContext,

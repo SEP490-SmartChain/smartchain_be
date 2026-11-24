@@ -5033,3 +5033,42 @@ model ChannelStockPublication {
   @@id([tenantId, productId])
   @@map("channel_stock_publications")
 }
+
+/// Persistent in-app notifications for realtime bell + read tracking across all 7 ORCA roles.
+model InAppNotification {
+  id              String                  @id @db.Uuid
+  dedupKey        String                  @unique @map("dedup_key")
+  topic           String
+  category        String
+  severity        String
+  actorScope      String                  @map("actor_scope")
+  tenantId        String?                 @map("tenant_id") @db.Uuid
+  warehouseId     String?                 @map("warehouse_id") @db.Uuid
+  targetRole      String?                 @map("target_role")
+  recipientUserId String?                 @map("recipient_user_id") @db.Uuid
+  titleKey        String                  @map("title_key")
+  bodyKey         String                  @map("body_key")
+  params          Json                    @default("{}") @db.JsonB
+  targetPath      String                  @map("target_path")
+  resourceType    String                  @map("resource_type")
+  resourceId      String?                 @map("resource_id")
+  createdAt       DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  reads           InAppNotificationRead[]
+
+  @@index([actorScope, tenantId, createdAt, id], map: "in_app_notifications_tenant_idx")
+  @@index([actorScope, warehouseId, targetRole, createdAt, id], map: "in_app_notifications_warehouse_role_idx")
+  @@index([recipientUserId, createdAt, id], map: "in_app_notifications_recipient_idx")
+  @@map("in_app_notifications")
+}
+
+/// Per-user read receipts for shared role/warehouse/tenant and user-targeted notifications.
+model InAppNotificationRead {
+  notificationId String            @map("notification_id") @db.Uuid
+  userId         String            @map("user_id") @db.Uuid
+  readAt         DateTime          @default(now()) @map("read_at") @db.Timestamptz(6)
+  notification   InAppNotification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+
+  @@id([notificationId, userId])
+  @@index([userId, readAt], map: "in_app_notification_reads_user_idx")
+  @@map("in_app_notification_reads")
+}

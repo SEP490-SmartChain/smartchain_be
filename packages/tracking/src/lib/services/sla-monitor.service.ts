@@ -1,8 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
-import { ApplicationError } from '@orca/shared';
+import { ApplicationError, RealtimeEventBusPort } from '@orca/shared';
 
 export const SLA_SYSTEM_JOB = 'sla_monitor';
 const DEFAULT_STALL_HOURS = 48;
@@ -85,6 +85,9 @@ export class SlaMonitorService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   stallHours(): number {
@@ -117,6 +120,25 @@ export class SlaMonitorService {
       resolved: 0,
     };
     this.logger.log({ event: 'sla_scan_completed', ...outcome });
+    const stamp = now.toISOString();
+    if (outcome.openedHandoverOverdue > 0) {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `sla-handover-overdue:${stamp}`,
+          topic: 'sla.handover_overdue',
+          payload: { count: outcome.openedHandoverOverdue, scannedAt: stamp },
+        })
+        .catch(() => undefined);
+    }
+    if (outcome.openedTrackingStalled > 0) {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `sla-tracking-stalled:${stamp}`,
+          topic: 'sla.tracking_stalled',
+          payload: { count: outcome.openedTrackingStalled, scannedAt: stamp },
+        })
+        .catch(() => undefined);
+    }
     return outcome;
   }
 

@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { OrderAddressDirectory } from '@orca/catalog';
 import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import {
   ApplicationError,
+  RealtimeEventBusPort,
   operationsRecoveryResult,
   type OperationsAddressCorrection,
   type OperationsCorrectionSource,
@@ -94,6 +95,9 @@ export class OrderLifecycleService {
   constructor(
     private readonly db: PrismaService,
     private readonly directory: OrderAddressDirectory,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
   async transition(
     context: OrcaDatabaseContext,
@@ -133,7 +137,7 @@ export class OrderLifecycleService {
           'Select a province and its ward.',
         );
     }
-    return this.db.withOrcaActor(context, async (tx) => {
+    const result = await this.db.withOrcaActor(context, async (tx) => {
       await tx.$queryRaw`SELECT id FROM orders WHERE id=${id}::uuid AND tenant_id=${context.tenantId}::uuid FOR UPDATE`;
       const order = await tx.order.findFirst({
         where: { id, tenantId: context.tenantId },
@@ -210,6 +214,24 @@ export class OrderLifecycleService {
         await this.event(tx, context.tenantId, id, 'order.received');
       return { id, status, version: order.version + 1 };
     });
+    if (action === 'CORRECTION') {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `order-exception-corrected:${id}:${result.version}`,
+          topic: 'order.exception_corrected',
+          tenantId: context.tenantId,
+          payload: {
+            orderId: id,
+            status: result.status,
+          },
+        })
+        .catch(() => undefined);
+    } else {
+      void this.realtime
+        ?.publishWakeup('outbox_realtime')
+        .catch(() => undefined);
+    }
+    return result;
   }
 
   private async event(

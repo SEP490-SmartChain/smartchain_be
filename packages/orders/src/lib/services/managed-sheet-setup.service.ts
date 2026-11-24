@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CredentialCrypto } from '@orca/catalog';
 import { PrismaService } from '@orca/db';
+import { RealtimeEventBusPort } from '@orca/shared';
 
 import type { OrderSellerPrincipal } from '../domain/order-intake.types';
 import { orderIntakeError } from '../domain/order-intake.errors';
@@ -52,6 +53,9 @@ export class ManagedSheetSetupService {
     private readonly importer: OrderImportService,
     private readonly provisioner: ManagedSheetProvisioner,
     private readonly config: ConfigService,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   available(): boolean {
@@ -227,6 +231,17 @@ export class ManagedSheetSetupService {
           data: { status: 'FAILED', lastError: 'SETUP_NOT_CONFIRMED' },
         }),
       );
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `sheet-sync-failed:${lease.record.id}:${Date.now()}`,
+          topic: 'orders.sheet_sync_failed',
+          tenantId: context.tenantId,
+          payload: {
+            connectionId: lease.record.id,
+            reasonCode: 'SETUP_NOT_CONFIRMED',
+          },
+        })
+        .catch(() => undefined);
       throw orderIntakeError(
         'ORDERS.SHEET_SETUP_NOT_CONFIRMED',
         'DEPENDENCY_UNAVAILABLE',

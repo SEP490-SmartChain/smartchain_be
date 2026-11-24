@@ -126,6 +126,10 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
       - name: Select CodeQL bundle
         id: codeql-tools
         shell: bash
@@ -179,6 +183,10 @@ jobs:
         run: shellcheck --severity=error scripts/*.sh infrastructure/vps/*.sh
       - name: Verify pinned Cosign installer
         run: bash scripts/install-cosign.sh "$RUNNER_TEMP/cosign-bin"
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
       - name: Test production route configuration
         run: node --test scripts/switch-domain.test.mjs
       - name: Kiểm tra Docker Compose

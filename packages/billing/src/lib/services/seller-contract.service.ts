@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { SellerContract } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
@@ -10,6 +10,7 @@ import {
   TenantManagementService,
   type AuthPrincipal,
 } from '@orca/iam';
+import { RealtimeEventBusPort } from '@orca/shared';
 import { PrivateArtifactStorage } from '@orca/uploads';
 
 import { commercialError } from '../domain/commercial.errors';
@@ -93,6 +94,9 @@ export class SellerContractService {
     private readonly prisma: PrismaService,
     private readonly signNow: SignNowPort,
     private readonly artifacts: PrivateArtifactStorage,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   async startSigning(
@@ -111,7 +115,7 @@ export class SellerContractService {
         'signNow API access is required for this agreement.',
         'DEPENDENCY_UNAVAILABLE',
       );
-    return this.prisma.withOrcaActor(context, async (tx) => {
+    const result = await this.prisma.withOrcaActor(context, async (tx) => {
       await tx.$queryRaw`SELECT id FROM tenants WHERE id=${tenantId}::uuid FOR UPDATE`;
       const replay = await tx.contractSigningRequest.findUnique({
         where: {
@@ -402,6 +406,11 @@ export class SellerContractService {
       });
       return this.signingView(request);
     });
+    void this.realtime?.publishWakeup('outbox_realtime').catch(() => undefined);
+    void this.realtime
+      ?.publishWakeup('commercial_signnow')
+      .catch(() => undefined);
+    return result;
   }
 
   async signingStatus(actor: AuthPrincipal, id: string): Promise<SigningView> {

@@ -359,6 +359,28 @@ const DATABASE_ACTION_GRANTS: Readonly<
     roles: ['WAREHOUSE_STAFF'],
     requiresWarehouse: true,
   },
+  'in_app_notification.read': {
+    roles: [
+      'ORCA_ADMIN',
+      'OPS_DISPATCHER',
+      'WAREHOUSE_MANAGER',
+      'WAREHOUSE_STAFF',
+      'ORCA_ACCOUNTANT',
+      'SELLER_OWNER',
+      'SELLER_STAFF',
+    ],
+  },
+  'in_app_notification.update': {
+    roles: [
+      'ORCA_ADMIN',
+      'OPS_DISPATCHER',
+      'WAREHOUSE_MANAGER',
+      'WAREHOUSE_STAFF',
+      'ORCA_ACCOUNTANT',
+      'SELLER_OWNER',
+      'SELLER_STAFF',
+    ],
+  },
 };
 
 export function decideOrcaDatabaseAction(

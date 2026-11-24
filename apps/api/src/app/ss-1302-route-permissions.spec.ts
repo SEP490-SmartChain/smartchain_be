@@ -105,6 +105,10 @@ import { WarehouseVisualLayoutController } from './warehouse/warehouse-visual-la
 import { WarehouseLayoutController } from './warehouse/warehouse-layout.controller';
 import { SellerNotificationsController } from './webhooks/seller-notifications.controller';
 import { SellerNotificationEdgeController } from './webhooks/seller-notification-edge.controller';
+import {
+  NotificationCenterController,
+  RealtimeStreamController,
+} from '@orca/fanout';
 import { WebhookEndpointController } from './webhooks/webhook-endpoint.controller';
 
 const ROLES: readonly OrcaRole[] = [
@@ -165,6 +169,21 @@ interface ControllerAudit {
 // Handler/service restrictions (UC-46/47, self-profile, upload purpose) are
 // additionally exercised by their HTTP suites; this suite never invokes handlers.
 const AUDIT: readonly ControllerAudit[] = [
+  {
+    controller: RealtimeStreamController,
+    methods: {
+      stream: 'authenticated',
+    },
+  },
+  {
+    controller: NotificationCenterController,
+    methods: {
+      getUnreadCount: 'authenticated',
+      markAllRead: 'authenticated',
+      list: 'authenticated',
+      markRead: 'authenticated',
+    },
+  },
   {
     controller: OperationsExceptionsController,
     methods: {

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 
 import { PrismaService } from '@orca/db';
 import {
@@ -8,6 +8,7 @@ import {
   orcaDatabaseContext,
   type AuthPrincipal,
 } from '@orca/iam';
+import { RealtimeEventBusPort } from '@orca/shared';
 import { PrivateArtifactStorage } from '@orca/uploads';
 
 import { commercialError } from '../domain/commercial.errors';
@@ -40,6 +41,9 @@ export class CustomContractService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly artifacts: PrivateArtifactStorage,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   async inquire(
@@ -57,113 +61,123 @@ export class CustomContractService {
         'AUTHORIZATION',
       );
     const tenantId = actor.tenantId;
-    return this.prisma.withOrcaContext(
-      buildOrcaContext(actor, 'workspace.update'),
-      async (tx) => {
-        await tx.$queryRaw`SELECT id FROM tenants WHERE id=${tenantId}::uuid FOR UPDATE`;
-        const key = `commercial.customInquiry.${input.operationKey}`;
-        const existing = await tx.tenantSetting.findUnique({
-          where: { tenantId_key: { tenantId, key } },
-        });
-        const hash = sha256(
-          canonicalJson({ userId: actor.userId, message: input.message }),
-        );
-        if (existing) {
-          let parsed: unknown;
-          try {
-            parsed = JSON.parse(existing.value) as unknown;
-          } catch {
-            throw commercialError(
-              'INQUIRY_RECORD_INVALID',
-              'The stored inquiry needs review.',
-            );
+    return this.prisma
+      .withOrcaContext(
+        buildOrcaContext(actor, 'workspace.update'),
+        async (tx) => {
+          await tx.$queryRaw`SELECT id FROM tenants WHERE id=${tenantId}::uuid FOR UPDATE`;
+          const key = `commercial.customInquiry.${input.operationKey}`;
+          const existing = await tx.tenantSetting.findUnique({
+            where: { tenantId_key: { tenantId, key } },
+          });
+          const hash = sha256(
+            canonicalJson({ userId: actor.userId, message: input.message }),
+          );
+          if (existing) {
+            let parsed: unknown;
+            try {
+              parsed = JSON.parse(existing.value) as unknown;
+            } catch {
+              throw commercialError(
+                'INQUIRY_RECORD_INVALID',
+                'The stored inquiry needs review.',
+              );
+            }
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+              throw commercialError(
+                'INQUIRY_RECORD_INVALID',
+                'The stored inquiry needs review.',
+              );
+            const saved = parsed as Record<string, unknown>;
+            if (
+              saved['hash'] !== hash ||
+              typeof saved['submittedAt'] !== 'string'
+            )
+              throw commercialError(
+                'IDEMPOTENCY_CONFLICT',
+                'This inquiry reference has different content.',
+              );
+            return {
+              operationKey: input.operationKey,
+              submittedAt: saved['submittedAt'],
+            };
           }
-          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+          const pending = await tx.tenantSetting.findFirst({
+            where: {
+              tenantId,
+              key: { startsWith: 'commercial.customInquiry.' },
+            },
+            select: { key: true },
+          });
+          if (pending)
             throw commercialError(
-              'INQUIRY_RECORD_INVALID',
-              'The stored inquiry needs review.',
+              'CUSTOM_INQUIRY_PENDING',
+              'A custom-plan inquiry is already awaiting ORCA review. Check your submitted requests.',
             );
-          const saved = parsed as Record<string, unknown>;
+          const tenant = await tx.tenant.findUnique({
+            where: { id: tenantId },
+            select: {
+              currentContractId: true,
+              serviceStatus: true,
+              deletedAt: true,
+            },
+          });
           if (
-            saved['hash'] !== hash ||
-            typeof saved['submittedAt'] !== 'string'
+            !tenant ||
+            tenant.deletedAt ||
+            tenant.currentContractId ||
+            tenant.serviceStatus !== 'PENDING_ACTIVATION'
           )
             throw commercialError(
-              'IDEMPOTENCY_CONFLICT',
-              'This inquiry reference has different content.',
+              'CUSTOM_CONTRACT_NOT_ELIGIBLE',
+              'Use a pending seller without a current agreement.',
             );
-          return {
-            operationKey: input.operationKey,
-            submittedAt: saved['submittedAt'],
-          };
-        }
-        const pending = await tx.tenantSetting.findFirst({
-          where: { tenantId, key: { startsWith: 'commercial.customInquiry.' } },
-          select: { key: true },
-        });
-        if (pending)
-          throw commercialError(
-            'CUSTOM_INQUIRY_PENDING',
-            'A custom-plan inquiry is already awaiting ORCA review. Check your submitted requests.',
-          );
-        const tenant = await tx.tenant.findUnique({
-          where: { id: tenantId },
-          select: {
-            currentContractId: true,
-            serviceStatus: true,
-            deletedAt: true,
-          },
-        });
-        if (
-          !tenant ||
-          tenant.deletedAt ||
-          tenant.currentContractId ||
-          tenant.serviceStatus !== 'PENDING_ACTIVATION'
-        )
-          throw commercialError(
-            'CUSTOM_CONTRACT_NOT_ELIGIBLE',
-            'Use a pending seller without a current agreement.',
-          );
-        const submittedAt = new Date().toISOString();
-        await tx.tenantSetting.create({
-          data: {
-            tenantId,
-            key,
-            value: JSON.stringify({
-              version: '1.0',
-              operationKey: input.operationKey,
-              message: input.message,
-              userId: actor.userId,
-              hash,
-              submittedAt,
-            }),
-          },
-        });
-        await PrismaService.applyOrcaContext(
-          tx,
-          orcaDatabaseContext(actor, 'contract.create'),
-        );
-        await tx.outboxEvent.createMany({
-          data: [
-            {
-              id: randomUUID(),
+          const submittedAt = new Date().toISOString();
+          await tx.tenantSetting.create({
+            data: {
               tenantId,
-              ownerScope: 'TENANT',
-              aggregateType: 'contract',
-              aggregateId: input.operationKey,
-              type: 'commercial.custom_inquiry_submitted',
-              payload: {
+              key,
+              value: JSON.stringify({
                 version: '1.0',
-                tenantId,
                 operationKey: input.operationKey,
+                message: input.message,
+                userId: actor.userId,
+                hash,
                 submittedAt,
-              },
+              }),
             },
-          ],
-        });
-        return { operationKey: input.operationKey, submittedAt };
-      },
-    );
+          });
+          await PrismaService.applyOrcaContext(
+            tx,
+            orcaDatabaseContext(actor, 'contract.create'),
+          );
+          await tx.outboxEvent.createMany({
+            data: [
+              {
+                id: randomUUID(),
+                tenantId,
+                ownerScope: 'TENANT',
+                aggregateType: 'contract',
+                aggregateId: input.operationKey,
+                type: 'commercial.custom_inquiry_submitted',
+                payload: {
+                  version: '1.0',
+                  tenantId,
+                  operationKey: input.operationKey,
+                  submittedAt,
+                },
+              },
+            ],
+          });
+          return { operationKey: input.operationKey, submittedAt };
+        },
+      )
+      .then((res) => {
+        void this.realtime
+          ?.publishWakeup('outbox_realtime')
+          .catch(() => undefined);
+        return res;
+      });
   }
 
   async inquiries(
@@ -324,103 +338,119 @@ export class CustomContractService {
     input: CreateCustomContractDto,
   ): Promise<ReturnType<typeof contractView>> {
     admin(actor);
-    return this.prisma.withOrcaActor(
-      orcaDatabaseContext(actor, 'contract.create', { tenantId }),
-      async (tx) => {
-        await tx.$queryRaw`SELECT id FROM tenants WHERE id=${tenantId}::uuid FOR UPDATE`;
-        const tenant = await tx.tenant.findUnique({
-          where: { id: tenantId },
-          select: {
-            currentContractId: true,
-            serviceStatus: true,
-            deletedAt: true,
-          },
-        });
-        if (
-          !tenant ||
-          tenant.deletedAt ||
-          tenant.currentContractId ||
-          tenant.serviceStatus !== 'PENDING_ACTIVATION'
-        )
-          throw commercialError(
-            'CUSTOM_CONTRACT_NOT_ELIGIBLE',
-            'Use a pending seller without a current agreement.',
+    return this.prisma
+      .withOrcaActor(
+        orcaDatabaseContext(actor, 'contract.create', { tenantId }),
+        async (tx) => {
+          await tx.$queryRaw`SELECT id FROM tenants WHERE id=${tenantId}::uuid FOR UPDATE`;
+          const tenant = await tx.tenant.findUnique({
+            where: { id: tenantId },
+            select: {
+              currentContractId: true,
+              serviceStatus: true,
+              deletedAt: true,
+            },
+          });
+          if (
+            !tenant ||
+            tenant.deletedAt ||
+            tenant.currentContractId ||
+            tenant.serviceStatus !== 'PENDING_ACTIVATION'
+          )
+            throw commercialError(
+              'CUSTOM_CONTRACT_NOT_ELIGIBLE',
+              'Use a pending seller without a current agreement.',
+            );
+          await PrismaService.applyOrcaContext(
+            tx,
+            orcaDatabaseContext(actor, 'contract.read', { tenantId }),
           );
-        await PrismaService.applyOrcaContext(
-          tx,
-          orcaDatabaseContext(actor, 'contract.read', { tenantId }),
-        );
-        const inquiry = await tx.tenantSetting.findFirst({
-          where: {
+          const inquiry = await tx.tenantSetting.findFirst({
+            where: {
+              tenantId,
+              key: { startsWith: 'commercial.customInquiry.' },
+              deletedAt: null,
+            },
+            select: { id: true },
+          });
+          if (!inquiry)
+            throw commercialError(
+              'CUSTOM_INQUIRY_REQUIRED',
+              'The Seller Owner must request a custom plan before ORCA can create the contract.',
+            );
+          await PrismaService.applyOrcaContext(
+            tx,
+            orcaDatabaseContext(actor, 'contract.create', { tenantId }),
+          );
+          const plan = await tx.servicePlanVersion.findUnique({
+            where: { id: input.planVersionId },
+            include: { orcaPlan: { select: { code: true, deletedAt: true } } },
+          });
+          if (
+            plan &&
+            (plan.orcaPlan.code !== 'ENTERPRISE' || plan.orcaPlan.deletedAt)
+          )
+            throw commercialError(
+              'CUSTOM_PLAN_VERSION_REQUIRED',
+              'Choose an Enterprise plan version for the negotiated agreement.',
+              'BUSINESS_RULE',
+            );
+          const service = await tx.serviceTariffVersion.findFirst({
+            where: { id: input.serviceTariffVersionId, status: 'PUBLISHED' },
+          });
+          const freight = await tx.sellerFreightTariffVersion.findFirst({
+            where: freightTariffSelector(input.freightTariffVersionId),
+          });
+          if (!plan || !service || !freight)
+            throw commercialError(
+              'PUBLISHED_TERMS_REQUIRED',
+              'Choose agreed plan and published tariff versions.',
+              'BUSINESS_RULE',
+            );
+          const contract = await tx.sellerContract.create({
+            data: {
+              tenantId,
+              contractKind: 'CUSTOM',
+              agreementVersionRef: input.agreementVersionRef,
+              planVersionId: plan.id,
+              serviceTariffVersionId: service.id,
+              freightTariffVersionId: freight.id,
+              effectiveFrom: new Date(input.effectiveFrom),
+              depositRequiredVnd: vnd(
+                input.depositRequiredVnd ?? DEFAULT_DEPOSIT_VND,
+              ),
+              creditLimitVnd: vnd(
+                input.creditLimitVnd ?? DEFAULT_CREDIT_LIMIT_VND,
+              ),
+              claimCapVnd: vnd(input.claimCapVnd),
+              status: 'DRAFT',
+            },
+          });
+          await tx.tenant.update({
+            where: { id: tenantId },
+            data: {
+              currentContractId: contract.id,
+              serviceVersion: { increment: 1 },
+            },
+          });
+          return contractView(contract);
+        },
+      )
+      .then((view) => {
+        void this.realtime
+          ?.emitDomainSignal({
+            dedupKey: `custom-offer:${view.id}`,
+            topic: 'commercial.custom_contract_offered',
             tenantId,
-            key: { startsWith: 'commercial.customInquiry.' },
-            deletedAt: null,
-          },
-          select: { id: true },
-        });
-        if (!inquiry)
-          throw commercialError(
-            'CUSTOM_INQUIRY_REQUIRED',
-            'The Seller Owner must request a custom plan before ORCA can create the contract.',
-          );
-        await PrismaService.applyOrcaContext(
-          tx,
-          orcaDatabaseContext(actor, 'contract.create', { tenantId }),
-        );
-        const plan = await tx.servicePlanVersion.findUnique({
-          where: { id: input.planVersionId },
-          include: { orcaPlan: { select: { code: true, deletedAt: true } } },
-        });
-        if (
-          plan &&
-          (plan.orcaPlan.code !== 'ENTERPRISE' || plan.orcaPlan.deletedAt)
-        )
-          throw commercialError(
-            'CUSTOM_PLAN_VERSION_REQUIRED',
-            'Choose an Enterprise plan version for the negotiated agreement.',
-            'BUSINESS_RULE',
-          );
-        const service = await tx.serviceTariffVersion.findFirst({
-          where: { id: input.serviceTariffVersionId, status: 'PUBLISHED' },
-        });
-        const freight = await tx.sellerFreightTariffVersion.findFirst({
-          where: freightTariffSelector(input.freightTariffVersionId),
-        });
-        if (!plan || !service || !freight)
-          throw commercialError(
-            'PUBLISHED_TERMS_REQUIRED',
-            'Choose agreed plan and published tariff versions.',
-            'BUSINESS_RULE',
-          );
-        const contract = await tx.sellerContract.create({
-          data: {
-            tenantId,
-            contractKind: 'CUSTOM',
-            agreementVersionRef: input.agreementVersionRef,
-            planVersionId: plan.id,
-            serviceTariffVersionId: service.id,
-            freightTariffVersionId: freight.id,
-            effectiveFrom: new Date(input.effectiveFrom),
-            depositRequiredVnd: vnd(
-              input.depositRequiredVnd ?? DEFAULT_DEPOSIT_VND,
-            ),
-            creditLimitVnd: vnd(
-              input.creditLimitVnd ?? DEFAULT_CREDIT_LIMIT_VND,
-            ),
-            claimCapVnd: vnd(input.claimCapVnd),
-            status: 'DRAFT',
-          },
-        });
-        await tx.tenant.update({
-          where: { id: tenantId },
-          data: {
-            currentContractId: contract.id,
-            serviceVersion: { increment: 1 },
-          },
-        });
-        return contractView(contract);
-      },
-    );
+            payload: {
+              tenantId,
+              contractId: view.id,
+              agreementVersionRef: view.agreementVersionRef,
+            },
+          })
+          .catch(() => undefined);
+        return view;
+      });
   }
 
   async uploadSignedEvidence(

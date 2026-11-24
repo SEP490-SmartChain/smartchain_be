@@ -1,8 +1,10 @@
+import { Inject, Optional } from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job, UnrecoverableError } from 'bullmq';
 
 import {
   ApplicationError,
+  RealtimeEventBusPort,
   isEventUuid,
   isOutboundEventV1,
   outboundWebhookTopic,
@@ -40,6 +42,9 @@ export class WebhookDeliveryProcessor extends WorkerHost {
     private readonly repository: WebhookDeliveryRepository,
     private readonly transport: WebhookDeliveryTransport,
     private readonly config: WebhookDeliveryConfig,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {
     super();
   }
@@ -146,6 +151,21 @@ export class WebhookDeliveryProcessor extends WorkerHost {
       nextAttemptAt:
         status === 'PENDING' ? new Date(Date.now() + backoff) : null,
     });
+    if (status === 'EXHAUSTED') {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `webhook-exhausted:${job.data.deliveryId}`,
+          topic: 'webhook.endpoint_exhausted',
+          tenantId: job.data.tenantId,
+          payload: {
+            deliveryId: job.data.deliveryId,
+            endpointId: endpoint.id,
+            topic,
+            lastError: failure ?? 'FANOUT.EXHAUSTED',
+          },
+        })
+        .catch(() => undefined);
+    }
     if (failure !== null) {
       if (!shouldRetry) throw new UnrecoverableError(failure);
       throw new Error(failure);

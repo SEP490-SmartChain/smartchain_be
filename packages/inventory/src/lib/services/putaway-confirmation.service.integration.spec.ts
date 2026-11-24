@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import type { RealtimeEventBusPort } from '@orca/shared';
 import { InventoryClock } from '../adapters/inventory-clock';
 import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
 import { AsnArrivalService } from './asn-arrival.service';
@@ -345,10 +346,11 @@ const enabled = Boolean(
       await owner?.$disconnect();
     });
 
-    const service = () =>
+    const service = (realtime?: RealtimeEventBusPort) =>
       new PutawayConfirmationService(
         app,
         new PrismaInventoryFacade(app, clock),
+        realtime,
       );
     it('shows current waiting capacity to Staff and Manager, then removes the receipt after planning', async () => {
       const w = await warehouse([100]);
@@ -1184,7 +1186,14 @@ const enabled = Boolean(
     it('keeps the unplaced balance and records each actual bin once', async () => {
       const f = await taskFixture([1000, 400, 300]);
       await claim(f);
-      const subject = service();
+      const emitDomainSignal = jest.fn().mockResolvedValue(undefined);
+      const subject = service({
+        emitDomainSignal,
+        publishMessage: jest.fn(),
+        publishWakeup: jest.fn(),
+        subscribeChannels: jest.fn(),
+        subscribeWakeup: jest.fn(),
+      });
       const scope = context(f.w.id, 'inventory.update');
       const first = {
         ...f.input,
@@ -1211,6 +1220,7 @@ const enabled = Boolean(
         confirmedQty: 4,
         version: 3,
       });
+      expect(emitDomainSignal).not.toHaveBeenCalled();
       expect(
         await owner.inventoryStock.findMany({
           where: { warehouseId: f.w.id, stockState: 'RECEIVING' },
@@ -1249,6 +1259,16 @@ const enabled = Boolean(
         ),
       ).toMatchObject({ status: 'COMPLETED', confirmedQty: 7, version: 5 });
       expect(await subject.confirm(f.task.id, first, scope)).toEqual(progress);
+      expect(emitDomainSignal).toHaveBeenCalledTimes(1);
+      expect(emitDomainSignal).toHaveBeenCalledWith(
+        expect.objectContaining({
+          topic: 'putaway.completed',
+          payload: expect.objectContaining({
+            taskId: f.task.id,
+            confirmedQty: 7,
+          }),
+        }),
+      );
       expect(
         await owner.inboundReceipt.findUniqueOrThrow({
           where: { id: header.id },
