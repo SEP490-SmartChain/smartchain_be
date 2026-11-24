@@ -206,8 +206,10 @@ function safeUrl(key: string): string {
       ).rejects.toMatchObject({ category: 'AUTHORIZATION' });
     });
     it('pairs reconciled seller freight and actual cost on the same bookings with partial and missing prices', async () => {
+      // Reserve this report date for the immutable packing fixture. The
+      // disposable database runner removes the rows with the database.
       const at = new Date('2026-09-01T00:00:00Z');
-      const fixture = await owner.$transaction(async (tx) => {
+      await owner.$transaction(async (tx) => {
         const carrier = await tx.carrier.create({
           data: {
             code: 'SS1029-FREIGHT-PAIR',
@@ -254,7 +256,6 @@ function safeUrl(key: string): string {
             createdAt: at,
           },
         });
-        const parcels: string[] = [];
         for (const [index, prices] of [
           { sell: '9007199254740993', cost: '9007199254740000' },
           { sell: '100000', cost: null },
@@ -272,7 +273,6 @@ function safeUrl(key: string): string {
               createdAt: at,
             },
           });
-          parcels.push(parcel.id);
           const packing = await tx.packingRecord.create({
             data: {
               tenantId: sellerA,
@@ -314,55 +314,32 @@ function safeUrl(key: string): string {
             },
           });
         }
-        return {
-          carrier: carrier.id,
-          service: service.id,
-          account: account.id,
-          order: order.id,
-          parcels,
-        };
       });
-      try {
-        const result = await reports.view(
-          'finance',
-          platform('report_finance.read', 'accountant', warehouseA),
-          { from: '2026-09-01', to: '2026-09-01', warehouseId: warehouseA },
-        );
-        expect(metric(result, 'sellerFreight')).toBe('9007199254840993');
-        expect(metric(result, 'reconciledSellerFreight')).toBe(
-          '9007199254740993',
-        );
-        expect(metric(result, 'actualCost')).toBe('9007199254740000');
-        expect(metric(result, 'actualMargin')).toBe('993');
-        expect(metric(result, 'reconciledCoverage')).toBe('1');
-        expect(
-          result.sections.find((row) => row.id === 'freight')?.status,
-        ).toBe('PARTIAL');
-        const empty = await reports.view(
-          'finance',
-          platform('report_finance.read', 'accountant', warehouseB),
-          { from: '2026-09-01', to: '2026-09-01', warehouseId: warehouseB },
-        );
-        expect(metric(empty, 'reconciledSellerFreight')).toBeNull();
-        expect(metric(empty, 'actualCost')).toBeNull();
-        expect(metric(empty, 'actualMargin')).toBeNull();
-      } finally {
-        await owner.$transaction(async (tx) => {
-          await tx.shipment.deleteMany({
-            where: { fulfillmentOrderId: { in: fixture.parcels } },
-          });
-          await tx.packingRecord.deleteMany({
-            where: { fulfillmentOrderId: { in: fixture.parcels } },
-          });
-          await tx.fulfillmentOrder.deleteMany({
-            where: { id: { in: fixture.parcels } },
-          });
-          await tx.order.delete({ where: { id: fixture.order } });
-          await tx.carrierAccount.delete({ where: { id: fixture.account } });
-          await tx.carrierService.delete({ where: { id: fixture.service } });
-          await tx.carrier.delete({ where: { id: fixture.carrier } });
-        });
-      }
+
+      const result = await reports.view(
+        'finance',
+        platform('report_finance.read', 'accountant', warehouseA),
+        { from: '2026-09-01', to: '2026-09-01', warehouseId: warehouseA },
+      );
+      expect(metric(result, 'sellerFreight')).toBe('9007199254840993');
+      expect(metric(result, 'reconciledSellerFreight')).toBe(
+        '9007199254740993',
+      );
+      expect(metric(result, 'actualCost')).toBe('9007199254740000');
+      expect(metric(result, 'actualMargin')).toBe('993');
+      expect(metric(result, 'reconciledCoverage')).toBe('1');
+      expect(result.sections.find((row) => row.id === 'freight')?.status).toBe(
+        'PARTIAL',
+      );
+
+      const empty = await reports.view(
+        'finance',
+        platform('report_finance.read', 'accountant', warehouseB),
+        { from: '2026-09-01', to: '2026-09-01', warehouseId: warehouseB },
+      );
+      expect(metric(empty, 'reconciledSellerFreight')).toBeNull();
+      expect(metric(empty, 'actualCost')).toBeNull();
+      expect(metric(empty, 'actualMargin')).toBeNull();
     });
     it('keeps missing SLA evidence unknown while reporting real completed-work counts', async () => {
       const result = await reports.view(

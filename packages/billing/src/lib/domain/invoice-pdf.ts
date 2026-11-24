@@ -18,10 +18,17 @@ function moneyFormat(value: unknown): string {
   return str.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
+export interface InvoicePdfBankDetails {
+  readonly bankCode?: string;
+  readonly accountNumber?: string;
+  readonly accountName?: string;
+}
+
 /** A deterministic invoice copy. Payment information remains a separate live projection. */
 export function invoicePdf(
   invoice: InvoiceSummaryDto,
   lines: readonly InvoiceLineViewDto[],
+  bank?: InvoicePdfBankDetails,
 ): Buffer {
   const pageWidth = 595;
   const pageHeight = 842;
@@ -94,7 +101,7 @@ export function invoicePdf(
       stream.push(
         `0.059 0.463 0.431 rg ${left} 752 ${contentWidth} 54 re f`,
         `0.063 0.725 0.506 rg ${left} 748 ${contentWidth} 4 re f`,
-        `1 1 1 rg BT /F1 18 Tf ${left + 16} 780 Td (ORCA SMARTCHAIN) Tj ET`,
+        `1 1 1 rg BT /F1 18 Tf ${left + 16} 780 Td (ORCA) Tj ET`,
         `0.85 0.95 0.92 rg BT /F2 8 Tf ${left + 16} 767 Td (B2B E-COMMERCE FULFILLMENT & WAREHOUSE PLATFORM) Tj ET`,
         `1 1 1 rg BT /F1 14 Tf 375 782 Td (HOA DON DICH VU) Tj ET`,
         `0.85 0.95 0.92 rg BT /F2 8 Tf 375 769 Td (SERVICE INVOICE / ${printable(invoice.invoiceKind)}) Tj ET`,
@@ -137,7 +144,7 @@ export function invoicePdf(
       // Subsequent page compact header
       stream.push(
         `0.059 0.463 0.431 rg ${left} 788 ${contentWidth} 20 re f`,
-        `1 1 1 rg BT /F1 8 Tf ${left + 10} 794 Td (ORCA SMARTCHAIN - HOA DON DICH VU: ${printable(invoice.invoiceNo)}) Tj ET`,
+        `1 1 1 rg BT /F1 8 Tf ${left + 10} 794 Td (ORCA - HOA DON DICH VU: ${printable(invoice.invoiceNo)}) Tj ET`,
         `BT /F2 7.5 Tf 480 794 Td (Trang ${page.pageIndex} / ${totalPages}) Tj ET`,
       );
       currentY = 776;
@@ -194,12 +201,21 @@ export function invoicePdf(
       const summaryTop = Math.min(currentY - 15, 230);
       const payWidth = 270;
       const payHeight = 115;
+      const accountName =
+        bank?.accountName?.trim() || 'CONG TY CO PHAN CONG NGHE ORCA';
+      const rawBankCode = bank?.bankCode?.trim().toUpperCase();
+      const bankLabel =
+        !rawBankCode || rawBankCode === 'MB' || rawBankCode === 'MBBANK'
+          ? 'TMCP Quan Doi - MB Bank'
+          : rawBankCode;
+      const accountNumber = bank?.accountNumber?.trim() || '2580199929999';
+      const transferContent = `ORCA${invoice.invoiceNo.replace(/[^a-zA-Z0-9]/g, '').toUpperCase()}`;
 
       stream.push(
         `0.965 0.975 0.975 rg 0.059 0.463 0.431 RG 0.8 w ${left} ${summaryTop - payHeight} ${payWidth} ${payHeight} re B`,
         `0.059 0.463 0.431 rg BT /F1 8 Tf ${left + 10} ${summaryTop - 16} Td (HUONG DAN THANH TOAN / BANK TRANSFER) Tj ET`,
-        `0.30 0.33 0.36 rg BT /F2 7 Tf ${left + 10} ${summaryTop - 32} Td (Don vi thu huong: CONG TY CO PHAN CONG NGHE ORCA) Tj 0 -12 Td (Ngan hang: TMCP Quan Doi (MB Bank) - CN Ha Noi) Tj 0 -12 Td (So tai khoan: 0386888666888) Tj ET`,
-        `0.80 0.15 0.15 rg BT /F1 7.5 Tf ${left + 10} ${summaryTop - 70} Td (Cu phap CK: ORCA ${printable(invoice.invoiceNo.replace(/[^a-zA-Z0-9]/g, '').slice(0, 20))}) Tj ET`,
+        `0.30 0.33 0.36 rg BT /F2 7 Tf ${left + 10} ${summaryTop - 32} Td (Don vi thu huong: ${printable(accountName)}) Tj 0 -12 Td (Ngan hang: ${printable(bankLabel)}) Tj 0 -12 Td (So tai khoan: ${printable(accountNumber)}) Tj ET`,
+        `0.80 0.15 0.15 rg BT /F1 7 Tf ${left + 10} ${summaryTop - 70} Td (Cu phap CK: ${printable(transferContent)}) Tj ET`,
         `0.45 0.48 0.52 rg BT /F3 6.5 Tf ${left + 10} ${summaryTop - 85} Td (* He thong tu dong xac nhan gach no trong 1-3 phut qua SePay.) Tj 0 -10 Td (* Hoac su dung nut Thanh toan truc tiep tren Seller Portal.) Tj ET`,
       );
 
@@ -209,7 +225,7 @@ export function invoicePdf(
       stream.push(
         `0.965 0.975 0.985 rg 0.82 0.86 0.90 RG 0.8 w ${totalX} ${summaryTop - totalHeight} ${totalWidth} ${totalHeight} re B`,
         `0.45 0.48 0.52 rg BT /F2 7.5 Tf ${totalX + 10} ${summaryTop - 20} Td (Tam tinh / Subtotal:) Tj ET 0.15 0.20 0.25 rg BT /F2 7.5 Tf ${totalX + 130} ${summaryTop - 20} Td (${moneyFormat(invoice.totalVnd)} VND) Tj ET`,
-        `0.45 0.48 0.52 rg BT /F2 7.5 Tf ${totalX + 10} ${summaryTop - 34} Td (Thue GTGT / VAT (0%):) Tj ET 0.15 0.20 0.25 rg BT /F2 7.5 Tf ${totalX + 175} ${summaryTop - 34} Td (0 VND) Tj ET`,
+        `0.45 0.48 0.52 rg BT /F2 7.5 Tf ${totalX + 10} ${summaryTop - 34} Td (Thue GTGT / VAT \\(0%\\):) Tj ET 0.15 0.20 0.25 rg BT /F2 7.5 Tf ${totalX + 175} ${summaryTop - 34} Td (0 VND) Tj ET`,
         `0.82 0.86 0.90 RG 0.5 w ${totalX + 8} ${summaryTop - 42} m ${right - 8} ${summaryTop - 42} l S`,
         `0.059 0.463 0.431 rg ${totalX + 6} ${summaryTop - 105} ${totalWidth - 12} 55 re f`,
         `1 1 1 rg BT /F1 8 Tf ${totalX + 12} ${summaryTop - 56} Td (TONG CONG CAN THANH TOAN:) Tj ET`,
@@ -222,9 +238,9 @@ export function invoicePdf(
     // 6. FOOTER
     stream.push(
       `0.85 0.88 0.90 RG 0.5 w ${left} 42 m ${right} 42 l S`,
-      `0.50 0.54 0.58 rg BT /F2 7 Tf ${left} 30 Td (Chung tu dien tu tao tu dong tu he thong ORCA SmartChain Platform. Ban sao hoa don hop le.) Tj ET`,
+      `0.50 0.54 0.58 rg BT /F2 7 Tf ${left} 30 Td (Chung tu dien tu tao tu dong tu he thong ORCA Platform. Ban sao hoa don hop le.) Tj ET`,
       `BT /F1 7.2 Tf 490 30 Td (Trang ${page.pageIndex} / ${totalPages}) Tj ET`,
-      `BT /F3 6.3 Tf ${left} 18 Td (Tra cuu hoa don & thanh toan truc tuyen tai: https://smartchain.vn/billing | Hotline: 1900-ORCA) Tj ET`,
+      `BT /F3 6.3 Tf ${left} 18 Td (Tra cuu hoa don & thanh toan truc tuyen tai: https://console.orcaaxis.tech/billing | Hotline: 1900-ORCA) Tj ET`,
     );
 
     const streamText = stream.join('\n');
