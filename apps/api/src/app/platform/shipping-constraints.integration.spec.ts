@@ -143,6 +143,7 @@ integration('Shipping constraints / PACKED fixture', () => {
       },
       new CarrierEndpointResolver(app),
       new CatalogClock(),
+      new ConfigService({}),
     );
     const accounts = new CarrierAccountService(
       new PrismaCarrierAccountRepository(app),

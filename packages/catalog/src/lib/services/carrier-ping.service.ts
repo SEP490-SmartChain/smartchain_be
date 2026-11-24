@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { CarrierCredentialStatus, DeploymentEnvironment } from '@prisma/client';
 
 import { CatalogClock } from '../adapters/catalog-clock';
@@ -24,11 +25,13 @@ export class CarrierPingService {
     private readonly httpClient: CarrierPingHttpClient,
     private readonly endpointResolver: CarrierEndpointResolver,
     private readonly clock: CatalogClock,
+    private readonly config: ConfigService,
   ) {}
 
   /**
-   * Performs live ping test against the carrier external API.
-   * Zero backdoor policy: absolutely no mock bypass in production code.
+   * Performs a live ping against the transport selected by DISPATCH_CARRIER_TRANSPORT:
+   * the carrier API (CARRIER) or the Mock 3PL simulator (MOCK3PL, SANDBOX only).
+   * Zero backdoor policy: both are real network checks; nothing reports success offline.
    */
   async ping(
     carrierCode: string,
@@ -39,6 +42,15 @@ export class CarrierPingService {
     const normalizedCode = carrierCode.toUpperCase().trim();
 
     try {
+      if (this.transport() === 'MOCK3PL') {
+        await this.pingSimulator(normalizedCode, environment);
+        const latencyMs = Math.max(1, this.clock.now().getTime() - startedAt);
+        return {
+          status: CarrierCredentialStatus.CONNECTED,
+          latencyMs,
+          message: `Connected to Mock 3PL ${normalizedCode} simulator (${environment}, ${latencyMs}ms)`,
+        };
+      }
       const baseUrl = await this.endpointResolver.resolveBaseUrl(
         normalizedCode,
         environment,
@@ -109,6 +121,9 @@ export class CarrierPingService {
     environment: DeploymentEnvironment,
     pickupId: string,
   ): Promise<void> {
+    // The simulator keeps no pickup registry; it serves any pickup of a reachable carrier.
+    if (this.transport() === 'MOCK3PL')
+      return this.pingSimulator('GHTK', environment);
     const base = await this.endpointResolver.resolveBaseUrl(
       'GHTK',
       environment,
@@ -137,6 +152,47 @@ export class CarrierPingService {
     ) {
       throw new Error('Carrier pickup verification failed');
     }
+  }
+
+  private transport(): 'CARRIER' | 'MOCK3PL' {
+    const value =
+      this.config.get<string>('DISPATCH_CARRIER_TRANSPORT') ?? 'CARRIER';
+    if (value !== 'CARRIER' && value !== 'MOCK3PL')
+      throw new Error('Invalid DISPATCH_CARRIER_TRANSPORT');
+    return value;
+  }
+
+  /** Same simulator settings and guards as the Mock 3PL quote and booking clients. */
+  private async pingSimulator(
+    carrierCode: string,
+    environment: DeploymentEnvironment,
+  ): Promise<void> {
+    if (environment !== DeploymentEnvironment.SANDBOX)
+      throw new Error('Simulator is forbidden for PRODUCTION accounts');
+    const url = new URL(this.config.get<string>('DISPATCH_MOCK3PL_URL') ?? '');
+    const token = this.config.get<string>('DISPATCH_MOCK3PL_TOKEN') ?? '';
+    const scenarioId =
+      this.config.get<string>('DISPATCH_MOCK3PL_SCENARIO') ?? '';
+    if (
+      !['http:', 'https:'].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      !token ||
+      /[\r\n]/.test(token) ||
+      !/^[a-zA-Z0-9_-]{1,64}$/.test(scenarioId) ||
+      !['GHN', 'GHTK', 'VIETTEL_POST'].includes(carrierCode)
+    )
+      throw new Error('Mock 3PL simulator is not configured');
+    const response = await this.httpClient.request({
+      method: 'GET',
+      url: `${url.href.replace(/\/+$/, '')}/v1/carriers/${carrierCode}/profile?scenarioId=${scenarioId}`,
+      headers: { 'x-mock-token': token },
+      timeoutMs: CarrierPingService.TIMEOUT_MS,
+    });
+    if (response.status !== 200)
+      throw new Error('Mock 3PL simulator is unavailable');
   }
 
   private async pingGhn(

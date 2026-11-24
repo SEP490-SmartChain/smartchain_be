@@ -1,4 +1,6 @@
 import 'reflect-metadata';
+import { Script } from 'node:vm';
+import { MOCK_CONSOLE_SCRIPT } from './mock-console.script';
 import { ValidationPipe } from '@nestjs/common';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -59,6 +61,29 @@ describe('Mock3pl HTTP contract', () => {
       body: JSON.stringify(body),
     });
   }
+  it('serves authenticated quotes and rejects invalid dimensions and payload fields', async () => {
+    const { accountRef: _account, packageRef: _ref, ...quote } = input;
+    const send = (body: unknown, token = 'test-control-token') =>
+      fetch(`${url}/mock3pl/v1/carriers/GHN/quote`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-mock-token': token },
+        body: JSON.stringify(body),
+      });
+    const response = await send({
+      ...quote,
+      originProvince: 'Hà Nội',
+      destinationProvince: 'Hồ Chí Minh',
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      chargedFeeVnd: '35000',
+      route: 'INTER_REGION',
+    });
+    expect((await send(quote, 'wrong')).status).toBe(401);
+    expect((await send({ ...quote, weightGram: 0 })).status).toBe(400);
+    expect((await send({ ...quote, lengthCm: '0' })).status).toBe(400);
+    expect((await send({ ...quote, apiToken: 'forbidden' })).status).toBe(400);
+  });
   it('requires a constant-time validated dev control token', async () => {
     expect((await post(input, 'wrong-token')).status).toBe(401);
   });
@@ -85,6 +110,23 @@ describe('Mock3pl HTTP contract', () => {
     });
     expect(label.status).toBe(200);
     expect(await label.text()).toContain(data.waybill);
+  });
+  it('serves only allowlisted bundled font assets', async () => {
+    const font = await fetch(
+      url + '/mock3pl/assets/archivo-vietnamese-400-normal.woff2',
+    );
+    expect(font.status).toBe(200);
+    expect(font.headers.get('content-type')).toContain('font/woff2');
+    expect(
+      Buffer.from(await font.arrayBuffer())
+        .subarray(0, 4)
+        .toString(),
+    ).toBe('wOF2');
+    expect((await fetch(url + '/mock3pl/assets/.env')).status).toBe(404);
+    expect((await fetch(url + '/mock3pl/assets/main.cjs')).status).toBe(404);
+  });
+  it('ships browser script with valid JavaScript syntax', () => {
+    expect(() => new Script(MOCK_CONSOLE_SCRIPT)).not.toThrow();
   });
   it('serves a console without embedding the control token', async () => {
     const response = await fetch(`${url}/mock3pl/console`);

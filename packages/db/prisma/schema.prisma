@@ -98,24 +98,26 @@ model SignNowEventReceipt {
 }
 
 model CarrierWebhookReceipt {
-  id String @id @default(uuid()) @db.Uuid
-  carrierCode String @map("carrier_code")
-  dedupeKey String @map("dedupe_key")
-  trackingNumber String @map("tracking_number")
-  clientReference String? @map("client_reference")
-  rawCode String @map("raw_code")
-  eventTime DateTime @map("event_time") @db.Timestamptz(6)
-  mappingKind String @map("mapping_kind")
-  mappedStatus String? @map("mapped_status")
-  reason String?
-  payloadHash String @map("payload_hash")
-  status String @default("RECEIVED")
-  attempts Int @default(0)
-  availableAt DateTime @default(now()) @map("available_at") @db.Timestamptz(6)
-  result String?
-  lastError String? @map("last_error")
-  receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz(6)
-  processedAt DateTime? @map("processed_at") @db.Timestamptz(6)
+  id                String    @id @default(uuid()) @db.Uuid
+  carrierCode       String    @map("carrier_code")
+  dedupeKey         String    @map("dedupe_key")
+  trackingNumber    String    @map("tracking_number")
+  clientReference   String?   @map("client_reference")
+  rawCode           String    @map("raw_code")
+  eventTime         DateTime  @map("event_time") @db.Timestamptz(6)
+  mappingKind       String    @map("mapping_kind")
+  mappedStatus      String?   @map("mapped_status")
+  reason            String?
+  normalizedDetails Json      @default("{}") @map("normalized_details") @db.JsonB
+  payloadHash       String    @map("payload_hash")
+  status            String    @default("RECEIVED")
+  attempts          Int       @default(0)
+  availableAt       DateTime  @default(now()) @map("available_at") @db.Timestamptz(6)
+  result            String?
+  lastError         String?   @map("last_error")
+  receivedAt        DateTime  @default(now()) @map("received_at") @db.Timestamptz(6)
+  processedAt       DateTime? @map("processed_at") @db.Timestamptz(6)
+
   @@unique([carrierCode, dedupeKey], map: "carrier_webhook_receipt_unique")
   @@index([status, availableAt])
   @@map("carrier_webhook_receipts")
@@ -1563,35 +1565,36 @@ model AdminDivision {
 }
 
 model Carrier {
-  id                    String                    @id @default(uuid()) @db.Uuid
-  code                  String                    @unique
-  name                  String
-  logoUrl               String?                   @map("logo_url")
-  isActive              Boolean                   @default(true) @map("is_active")
-  monthlyPurchaseVolumeCount Int                  @default(0) @map("monthly_purchase_volume_count")
-  createdAt             DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt             DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
-  deletedAt             DateTime?                 @map("deleted_at") @db.Timestamptz(6)
-  endpoints             CarrierEndpoint[]
-  services              CarrierService[]
-  statusMappings        CarrierStatusMapping[]
-  locationMappings      CarrierLocationMapping[]
-  blackoutZones         CarrierBlackoutZone[]
-  credentials           TenantCarrierCredential[]
-  fallbackItems         FallbackChainItem[]
-  zones                 CarrierZone[]
-  rateCards             CarrierRateCard[]
-  rateQuotes            RateQuote[]
-  dispatchDecisions     DispatchDecision[]
-  dispatchAttempts      DispatchAttempt[]
-  shipments             Shipment[]
-  reconciliationBatches ReconciliationBatch[]
-  disputeTickets        DisputeTicket[]
-  integrationFailures   IntegrationFailure[]
-  rateCollectionJobs   RateCollectionJob[]
-  rateCollectionScenarios RateCollectionScenario[]
-  rateSnapshots        RateSnapshot[]
-  rateQuoteObservations RateQuoteObservation[]
+  couriers                   CarrierCourier[]
+  id                         String                    @id @default(uuid()) @db.Uuid
+  code                       String                    @unique
+  name                       String
+  logoUrl                    String?                   @map("logo_url")
+  isActive                   Boolean                   @default(true) @map("is_active")
+  monthlyPurchaseVolumeCount Int                       @default(0) @map("monthly_purchase_volume_count")
+  createdAt                  DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt                  DateTime?                 @map("deleted_at") @db.Timestamptz(6)
+  endpoints                  CarrierEndpoint[]
+  services                   CarrierService[]
+  statusMappings             CarrierStatusMapping[]
+  locationMappings           CarrierLocationMapping[]
+  blackoutZones              CarrierBlackoutZone[]
+  credentials                TenantCarrierCredential[]
+  fallbackItems              FallbackChainItem[]
+  zones                      CarrierZone[]
+  rateCards                  CarrierRateCard[]
+  rateQuotes                 RateQuote[]
+  dispatchDecisions          DispatchDecision[]
+  dispatchAttempts           DispatchAttempt[]
+  shipments                  Shipment[]
+  reconciliationBatches      ReconciliationBatch[]
+  disputeTickets             DisputeTicket[]
+  integrationFailures        IntegrationFailure[]
+  rateCollectionJobs         RateCollectionJob[]
+  rateCollectionScenarios    RateCollectionScenario[]
+  rateSnapshots              RateSnapshot[]
+  rateQuoteObservations      RateQuoteObservation[]
 
   orcaCarrierAccountCarrierId CarrierAccount[] @relation("OrcaCarrierAccountCarrierId")
 
@@ -2636,6 +2639,14 @@ model Shipment {
 }
 
 model TrackingEvent {
+  reasonCode      String?                @map("reason_code")
+  hubCode         String?                @map("hub_code")
+  hubName         String?                @map("hub_name")
+  attemptNo       Int?                   @map("attempt_no")
+  weightGram      Int?                   @map("weight_gram")
+  proofPhotoUrl   String?                @map("proof_photo_url")
+  courierRef      String?                @map("courier_ref") @db.Uuid
+  courier         CarrierCourier?        @relation(fields: [courierRef], references: [id], onDelete: Restrict)
   id              String                 @id @default(uuid()) @db.Uuid
   tenantId        String                 @map("tenant_id") @db.Uuid
   shipmentId      String                 @map("shipment_id") @db.Uuid
@@ -5066,4 +5077,18 @@ model InAppNotificationRead {
   @@id([notificationId, userId])
   @@index([userId, readAt], map: "in_app_notification_reads_user_idx")
   @@map("in_app_notification_reads")
+}
+
+model CarrierCourier {
+  id           String          @id @default(uuid()) @db.Uuid
+  carrierId    String          @map("carrier_id") @db.Uuid
+  externalCode String          @map("external_code")
+  displayName  String          @map("display_name")
+  phoneMasked  String          @map("phone_masked")
+  vehiclePlate String          @map("vehicle_plate")
+  carrier      Carrier         @relation(fields: [carrierId], references: [id], onDelete: Restrict)
+  events       TrackingEvent[]
+
+  @@unique([carrierId, externalCode])
+  @@map("carrier_couriers")
 }

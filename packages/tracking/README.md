@@ -72,7 +72,7 @@ SQL tests: `packages/db/prisma/tests/ss-1319-sla-exceptions.sql`.
 
 `POST /api/v1/webhooks/mock3pl` accepts `apps/mock3pl` callbacks (`x-mock-timestamp` +
 `x-mock-signature` = HMAC-SHA256 of `<timestamp>.<raw body>` with `MOCK_CALLBACK_SECRET`, five-minute
-window, closed v1 payload) and stores them as ordinary carrier receipts, so the same worker, state
+window, closed v1/v2 payload) and stores them as ordinary carrier receipts, so the same worker, state
 machine, dedup and parent roll-up apply. Disabled when `CARRIER_ENVIRONMENT=PRODUCTION` or the secret is
 empty. The simulator's return branch is `IN_TRANSIT → DELIVERY_FAILED → RETURNING → RETURNED`.
 
@@ -85,3 +85,19 @@ reverse shipment; verified source observations append the timeline and signed
 return.tracking_changed event. No physical arrival or stock effect follows a
 carrier observation. Unknown/backwards/stale responses do not overwrite state;
 three poll failures create an operational exception. See [P3 contract](../../docs/SPRINT6-P3-RETURNS-RECALL.md).
+
+## Delivery event details (A5)
+
+Migration `20261121100000_delivery_event_details` adds bounded normalized receipt details,
+event hub/reason/attempt/weight/proof evidence and a masked carrier-courier registry.
+The existing worker transaction stores these details with the timeline event and opens a
+warehouse-scoped operational exception for delivery/pickup failure, loss, damage, reweigh,
+COD shortfall, address change or an explicit delay. Stale events do not open new cases.
+The eight standard shipment states and stock/financial side effects remain unchanged.
+
+Timeline projection adds nullable `reasonCode`, `hubCode`, `hubName`, `attemptNo`,
+`weightGram` and `courier {externalCode,displayName,phoneMasked,vehiclePlate}`. It excludes POD
+URLs and raw callback evidence. Courier SELECT requires `shipment.read` plus a visible
+referencing timeline event; other sellers cannot enumerate the directory. Callback v1 and its
+payload hash remain compatible. GHN/GHTK raw reasons retain their existing behavior; numeric
+carrier reason-code mapping is separate work, not guessed from simulator reason labels.

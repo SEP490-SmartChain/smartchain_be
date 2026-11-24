@@ -43,6 +43,8 @@ const parcel = {
   declaredValueVnd: '0',
   content: 'ORCA parcel',
   serviceCode: 'VCN',
+  sender: { province: 'Hà Nội' },
+  recipient: { province: 'Hồ Chí Minh' },
 } as unknown as PackedCarrierParcel;
 const WAYBILL = 'VIETTEL_POST-0123456789abcdef0123';
 function harness(extra?: Record<string, string>) {
@@ -53,6 +55,63 @@ function harness(extra?: Record<string, string>) {
 }
 
 describe('Mock3PL booking adapter', () => {
+  it('preserves the charged fee on create and lookup after an uncertain outcome', async () => {
+    const { http, client } = harness();
+    http.request.mockResolvedValueOnce({
+      status: 201,
+      data: { packageRef: 'pkg-1', waybill: WAYBILL, chargedFeeVnd: '35500' },
+    });
+    expect(await client.create(account(), parcel)).toMatchObject({
+      chargedFeeVnd: '35500',
+      trackingNumber: WAYBILL,
+    });
+    expect(http.request.mock.calls[0]?.[0].data).toMatchObject({
+      originProvince: 'Hà Nội',
+      destinationProvince: 'Hồ Chí Minh',
+    });
+    http.request.mockResolvedValue({
+      status: 200,
+      data: {
+        found: true,
+        shipment: {
+          packageRef: 'pkg-1',
+          waybill: WAYBILL,
+          chargedFeeVnd: '35500',
+        },
+      },
+    });
+    expect(await client.resolve(account(), 'pkg-1')).toEqual({
+      kind: 'FOUND',
+      trackingNumber: WAYBILL,
+      chargedFeeVnd: '35500',
+    });
+    expect(await client.lookup(account(), 'pkg-1')).toMatchObject({
+      chargedFeeVnd: '35500',
+    });
+  });
+  it.each(['0', '-1', '1.5', 'secret', 20000])(
+    'rejects an invalid charged fee %s',
+    async (chargedFeeVnd) => {
+      const { http, client } = harness();
+      http.request.mockResolvedValue({
+        status: 201,
+        data: { packageRef: 'pkg-1', waybill: WAYBILL, chargedFeeVnd },
+      });
+      await expect(client.create(account(), parcel)).rejects.toMatchObject({
+        code: 'DISPATCH.CARRIER_OUTCOME_UNCERTAIN',
+      });
+      http.request.mockResolvedValue({
+        status: 200,
+        data: {
+          found: true,
+          shipment: { packageRef: 'pkg-1', waybill: WAYBILL, chargedFeeVnd },
+        },
+      });
+      expect(await client.resolve(account(), 'pkg-1')).toMatchObject({
+        kind: 'UNRESOLVED',
+      });
+    },
+  );
   it('cancels by stable reference and verifies the returned waybill and terminal status', async () => {
     const { http, client } = harness();
     http.request.mockResolvedValue({
