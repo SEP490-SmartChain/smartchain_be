@@ -13,6 +13,7 @@ export interface PutawayConfirmationInput {
   readonly skuScan?: string;
   readonly lotScan?: string;
   readonly qty?: number;
+  readonly reason?: string;
 }
 export function putawayError(
   kind: 'INVALID' | 'FORBIDDEN' | 'NOT_FOUND' | 'CONFLICT',
@@ -71,23 +72,27 @@ export function putawayCommand(
           skuScan: input.skuScan,
           lotScan: input.lotScan,
           qty: input.qty,
+          reason: input.reason,
         };
   if (!('assigneeId' in input)) {
     const scans = [input.fromBinScan, input.skuScan, input.lotScan];
-    const hasLegacyEvidence =
-      scans.some((scan) => scan !== undefined) || input.qty !== undefined;
     if (
       !validBinOrItemCode(input.toBinScan) ||
-      (hasLegacyEvidence &&
-        (!scans.every(validBinOrItemCode) ||
-          input.qty === undefined ||
-          !Number.isInteger(input.qty) ||
+      (scans.some((scan) => scan !== undefined) &&
+        !scans.every(validBinOrItemCode)) ||
+      (input.qty !== undefined &&
+        (!Number.isInteger(input.qty) ||
           input.qty < 1 ||
-          input.qty >= 2147483647))
+          input.qty >= 2147483647)) ||
+      (input.reason !== undefined &&
+        (typeof input.reason !== 'string' ||
+          input.reason.trim() !== input.reason ||
+          input.reason.length < 3 ||
+          input.reason.length > 500))
     )
       throw putawayError(
         'INVALID',
-        'Confirm the storage bin, or provide the complete set of scans and task quantity.',
+        'Provide a storage bin scan, a valid quantity and any complete set of source, SKU and lot scans.',
       );
   }
   if ((kind === 'ASSIGN') !== 'assigneeId' in input)

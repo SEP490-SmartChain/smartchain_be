@@ -60,3 +60,26 @@ export class PutawayStaffDto {
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty() fullName!: string;
 }
+
+export class PutawayPlacementOptionDto {
+  @ApiProperty() code!: string;
+  @ApiProperty({ type: String, nullable: true }) barcode!: string | null;
+  @ApiProperty() maxQty!: number;
+}
+export class PutawayPlacementOptionsDto {
+  @ApiProperty({ format: 'uuid' }) taskId!: string;
+  @ApiProperty() version!: number;
+  @ApiProperty({ type: String, nullable: true }) suggestedBinBarcode!:
+    | string
+    | null;
+  @ApiProperty({ type: [PutawayPlacementOptionDto] })
+  items!: PutawayPlacementOptionDto[];
+}
+export class PutawayPlacementHistoryDto {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty() binCode!: string;
+  @ApiProperty() qty!: number;
+  @ApiProperty({ format: 'uuid' }) actorId!: string;
+  @ApiProperty({ type: String, nullable: true }) reason!: string | null;
+  @ApiProperty({ format: 'date-time' }) createdAt!: string;
+}
