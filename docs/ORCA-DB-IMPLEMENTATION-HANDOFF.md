@@ -131,3 +131,12 @@ Kết quả chi tiết và giới hạn ở [ORCA-SRS-VERIFICATION.md](ORCA-SRS-
 ## SS-1268 Rate Intelligence additions
 
 Migration `20261103090000_rate_intelligence_imports` adds PLATFORM-only, append-only `rate_collection_jobs` and `rate_snapshots`. RLS authorizes reads/inserts with the existing `carrier_purchase` resource; there are no update/delete policies. DB triggers bind manual contract import evidence to the authenticated platform actor and require every snapshot to match its completed job. Compound uniqueness versions a route/area/weight/effective-date observation; an advisory lock serializes version assignment per carrier. These snapshots are evidence for the intelligence workflow and do not alter/publish `carrier_rate_cards` or affect historical quotes. Apply and test only in a disposable database according to this handoff; never apply to a live database from an agent task.
+
+## Shipping callback details — 21/11/2026
+
+`20261121100000_delivery_event_details` adds normalized carrier receipt JSON, masked
+`carrier_couriers` and event metadata, with shipment-scoped SELECT RLS and no direct API writes
+to couriers. It replaces the tracking apply gateway without changing its worker identity,
+receipt-bound job context, parent locking, state transition, dedupe or stock/ledger boundaries.
+Only disposable PostgreSQL 16 testing has been performed. Apply this migration before running
+updated API/worker against a target environment; source generation does not migrate its database.

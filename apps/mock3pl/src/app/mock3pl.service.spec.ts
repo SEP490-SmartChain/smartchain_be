@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { createHash } from 'node:crypto';
 import {
   Mock3plService,
   callbackSignature,
@@ -25,6 +26,8 @@ describe('Mock3plService', () => {
     service = new Mock3plService(store);
     store.profile.mockResolvedValue(null);
     store.sequence.mockResolvedValue(1);
+    store.scenarios.mockResolvedValue(['test']);
+    store.claim.mockResolvedValue([]);
     store.shipmentKey.mockImplementation((c, a, p) => `${c}:${a}:${p}`);
     store.create.mockImplementation(async (record) => ({
       record,
@@ -37,6 +40,48 @@ describe('Mock3plService', () => {
     jest.useRealTimers();
     jest.clearAllMocks();
   });
+  it('retains the v1 payload fingerprint when optional province fields are absent', async () => {
+    const fingerprint = createHash('sha256')
+      .update(JSON.stringify([1000, '10', '10', '10', '100000']))
+      .digest('hex');
+    store.create.mockImplementation(async (record) => ({
+      record: { ...record, fingerprint },
+      created: false,
+    }));
+    expect(await service.create('GHN', input)).toMatchObject({
+      packageRef: 'parcel',
+      chargedFeeVnd: '19000',
+    });
+  });
+  it('quotes and commits the same fee, then preserves it after the tariff changes', async () => {
+    const route = {
+      ...input,
+      originProvince: 'Hà Nội',
+      destinationProvince: 'Hồ Chí Minh',
+      weightGram: 1501,
+    };
+    const quote = await service.quote('GHN', route);
+    const booked = await service.create('GHN', route);
+    expect(quote.chargedFeeVnd).toBe('40000');
+    expect(booked.chargedFeeVnd).toBe(quote.chargedFeeVnd);
+    const committed = store.create.mock.calls[0]?.[0];
+    if (!committed) throw new Error('Expected shipment');
+    store.profile.mockResolvedValue(
+      JSON.stringify({ ...new MockProfileDto(), interRegionFeeVnd: '90000' }),
+    );
+    store.create.mockResolvedValue({ record: committed, created: false });
+    expect((await service.create('GHN', route)).chargedFeeVnd).toBe('40000');
+    store.all.mockResolvedValue([{ ...committed, status: 'DELIVERED' }]);
+    expect(await service.settlement('test', 'GHN', 'batch')).toContain(
+      'DELIVERED,100000,40000,0,60000',
+    );
+  });
+  it('quotes without creating a shipment', async () => {
+    expect(await service.quote('GHN', input)).toMatchObject({
+      chargedFeeVnd: '19000',
+    });
+    expect(store.create).not.toHaveBeenCalled();
+  });
   it('keeps manual QA labels pending and cancellable without queued delivery events', async () => {
     jest.replaceProperty(process, 'env', {
       ...process.env,
@@ -46,7 +91,8 @@ describe('Mock3plService', () => {
     service.onModuleInit();
     const created = await service.create('GHN', input);
     await jest.advanceTimersByTimeAsync(60_000);
-    expect(store.claim).not.toHaveBeenCalled();
+    expect(store.claim).toHaveBeenCalledWith('test', expect.any(Number), true);
+    expect(store.advance).not.toHaveBeenCalled();
     expect(store.create.mock.calls[0]?.[1]).toEqual([]);
     const record = store.create.mock.calls[0]?.[0];
     if (!record) throw new Error('Expected committed manual label');
@@ -70,6 +116,10 @@ describe('Mock3plService', () => {
       });
       expect(result.labelPath).toContain(result.waybill);
       expect(store.create.mock.calls[0]?.[1].map((e) => e.status)).toEqual([
+        'PICKED_UP',
+        'IN_TRANSIT',
+        'IN_TRANSIT',
+        'IN_TRANSIT',
         'IN_TRANSIT',
         'DELIVERED',
       ]);
@@ -123,6 +173,14 @@ describe('Mock3plService', () => {
     );
     await service.create('GHTK', input);
     expect(store.create.mock.calls[0]?.[1].map((e) => e.status)).toEqual([
+      'PICKED_UP',
+      'IN_TRANSIT',
+      'IN_TRANSIT',
+      'IN_TRANSIT',
+      'IN_TRANSIT',
+      'DELIVERY_FAILED',
+      'IN_TRANSIT',
+      'DELIVERY_FAILED',
       'IN_TRANSIT',
       'DELIVERY_FAILED',
       'RETURNING',

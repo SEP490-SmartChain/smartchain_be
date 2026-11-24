@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { CarrierAccountStatus, DeploymentEnvironment } from '@prisma/client';
 
 import {
@@ -120,6 +121,7 @@ export class CarrierRateQuoteService {
   private readonly logger = new Logger(CarrierRateQuoteService.name);
 
   constructor(
+    private readonly config: ConfigService,
     private readonly db: PrismaService,
     private readonly crypto: CredentialCrypto,
     private readonly endpoints: CarrierEndpointResolver,
@@ -162,7 +164,6 @@ export class CarrierRateQuoteService {
       (account.environment !== DeploymentEnvironment.SANDBOX && !isDispatchJob)
     )
       throw quoteError('SANDBOX_ACCOUNT_REQUIRED');
-    const credentials = this.crypto.decrypt(account.encryptedCredentials);
     const [origin, destination, service] = await this.db.withOrcaContext(
       { ...context, action: readAction },
       async (tx) =>
@@ -214,6 +215,20 @@ export class CarrierRateQuoteService {
     )
       throw quoteError('WARD_DIVISION_REQUIRED');
 
+    const transport =
+      this.config.get<string>('DISPATCH_CARRIER_TRANSPORT') ?? 'CARRIER';
+    if (transport === 'MOCK3PL') {
+      if (account.environment !== DeploymentEnvironment.SANDBOX)
+        throw quoteError('SIMULATOR_FORBIDDEN_IN_PRODUCTION');
+      return this.quoteSimulator(
+        account.orcaCarrier.code,
+        scenario,
+        originGeo,
+        destinationGeo,
+      );
+    }
+    if (transport !== 'CARRIER') throw quoteError('INVALID_TRANSPORT');
+    const credentials = this.crypto.decrypt(account.encryptedCredentials);
     const baseUrl = await this.endpoints.resolveBaseUrl(
       account.orcaCarrier.code,
       account.environment,
@@ -247,6 +262,81 @@ export class CarrierRateQuoteService {
       );
     }
     throw quoteError('CARRIER_NOT_SUPPORTED');
+  }
+
+  /** Remote simulator integration; production accounts never enter this path. */
+  private async quoteSimulator(
+    carrier: string,
+    scenario: CarrierQuoteScenario,
+    origin: GeoNode,
+    destination: GeoNode,
+  ): Promise<CarrierQuoteResult> {
+    const raw = this.config.get<string>('DISPATCH_MOCK3PL_URL') ?? '';
+    const token = this.config.get<string>('DISPATCH_MOCK3PL_TOKEN') ?? '';
+    const scenarioId =
+      this.config.get<string>('DISPATCH_MOCK3PL_SCENARIO') ?? '';
+    let url: URL;
+    try {
+      url = new URL(raw);
+    } catch {
+      throw quoteError('SIMULATOR_NOT_CONFIGURED');
+    }
+    if (
+      !['http:', 'https:'].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      !token ||
+      /[\r\n]/.test(token) ||
+      !/^[a-zA-Z0-9_-]{1,64}$/.test(scenarioId) ||
+      !['GHN', 'GHTK', 'VIETTEL_POST'].includes(carrier)
+    )
+      throw quoteError('SIMULATOR_NOT_CONFIGURED');
+    const response = await this.http.request({
+      method: 'POST',
+      url: `${url.href.replace(/\/+$/, '')}/v1/carriers/${carrier}/quote`,
+      headers: { 'x-mock-token': token, 'Content-Type': 'application/json' },
+      timeoutMs: 8000,
+      data: {
+        scenarioId,
+        weightGram: scenario.weightG,
+        lengthCm: scenario.lengthCm.toFixed(2),
+        widthCm: scenario.widthCm.toFixed(2),
+        heightCm: scenario.heightCm.toFixed(2),
+        codVnd: String(scenario.codValueVnd),
+        originProvince: provinceOf(origin)?.name,
+        destinationProvince: provinceOf(destination)?.name,
+      },
+    });
+    assertQuoteAvailable(response.status);
+    const body: unknown = response.data;
+    if (
+      response.status !== 200 ||
+      !body ||
+      typeof body !== 'object' ||
+      Array.isArray(body)
+    )
+      throw quoteError('SIMULATOR_QUOTE_INVALID_RESPONSE');
+    const data = body as Record<string, unknown>;
+    const fee = data['chargedFeeVnd'];
+    const days = data['deliveryDays'];
+    if (
+      typeof fee !== 'string' ||
+      !/^[1-9]\d{0,14}$/.test(fee) ||
+      !Number.isSafeInteger(Number(fee)) ||
+      typeof days !== 'number' ||
+      !Number.isSafeInteger(days) ||
+      days < 0 ||
+      days > 365
+    )
+      throw quoteError('SIMULATOR_QUOTE_INVALID_RESPONSE');
+    return {
+      quotedPriceVnd: Number(fee),
+      deliveryDays: days,
+      isDeliverable: true,
+      feeBreakdown: { total: fee, source: 'SIMULATOR' },
+    };
   }
 
   private async quoteGhn(

@@ -12,6 +12,17 @@ export interface TrackingTimeline {
     readonly eventTime: Date;
     readonly isApplied: boolean;
     readonly ignoreReason: string | null;
+    readonly reasonCode?: string | null;
+    readonly hubCode?: string | null;
+    readonly hubName?: string | null;
+    readonly attemptNo?: number | null;
+    readonly weightGram?: number | null;
+    readonly courier?: {
+      readonly externalCode: string;
+      readonly displayName: string;
+      readonly phoneMasked: string;
+      readonly vehiclePlate: string;
+    } | null;
   }[];
   readonly pagination: {
     readonly limit: number;
@@ -74,6 +85,19 @@ export class TrackingService {
             eventTime: true,
             isApplied: true,
             ignoreReason: true,
+            reasonCode: true,
+            hubCode: true,
+            hubName: true,
+            attemptNo: true,
+            weightGram: true,
+            courier: {
+              select: {
+                externalCode: true,
+                displayName: true,
+                phoneMasked: true,
+                vehiclePlate: true,
+              },
+            },
           },
         });
         return {

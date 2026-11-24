@@ -11,6 +11,13 @@ export default defineConfig({
   target: 'node22',
   outDir: join(here, '../../dist/apps/mock3pl'),
   tsconfig: join(here, 'tsconfig.app.json'),
+  copy: [
+    {
+      from: join(here, 'src/assets/fonts'),
+      to: join(here, '../../dist/apps/mock3pl/assets'),
+      flatten: true,
+    },
+  ],
   sourcemap: true,
   clean: true,
   deps: {

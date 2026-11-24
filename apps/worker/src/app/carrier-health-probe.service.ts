@@ -11,6 +11,9 @@ import { PrismaService } from '@orca/db';
 import { getCarrierHealthKey, RealtimeEventBusPort } from '@orca/shared';
 import Redis from 'ioredis';
 
+/** Carriers apps/mock3pl emulates; others have no simulator and report UNKNOWN. */
+const SIMULATED_CARRIERS: readonly string[] = ['GHN', 'GHTK', 'VIETTEL_POST'];
+
 export interface CarrierHealthPayload {
   status: 'HEALTHY' | 'DEGRADED' | 'DOWN' | 'UNKNOWN';
   latencyMs: number;
@@ -116,16 +119,40 @@ export class CarrierHealthProbeService
         },
       });
 
+      const simulatorUrl = this.simulatorUrl();
       for (const carrier of carriers) {
         await this.probeSingleCarrier(
           carrier.id,
           carrier.code,
-          carrier.endpoints,
+          simulatorUrl === undefined
+            ? carrier.endpoints
+            : SIMULATED_CARRIERS.includes(carrier.code) && simulatorUrl
+              ? [
+                  {
+                    id: 'mock3pl',
+                    baseUrl: simulatorUrl,
+                    environment: 'SANDBOX',
+                  },
+                ]
+              : [],
         );
       }
     } catch (error) {
       this.logger.error(`Error during carrier health probing cycle: ${error}`);
     }
+  }
+
+  /**
+   * undefined: probe real carrier endpoints. A string ('' when unset) under
+   * DISPATCH_CARRIER_TRANSPORT=MOCK3PL: report the simulator ORCA actually calls.
+   */
+  private simulatorUrl(): string | undefined {
+    if (
+      (this.configService.get<string>('DISPATCH_CARRIER_TRANSPORT') ??
+        'CARRIER') !== 'MOCK3PL'
+    )
+      return undefined;
+    return this.configService.get<string>('DISPATCH_MOCK3PL_URL') ?? '';
   }
 
   private async probeSingleCarrier(
