@@ -44,7 +44,38 @@ SQL function re-checks `ORCA_ACCOUNTANT` and the action; none is callable by the
   rows and correspondence, `PATCH` to add a note or move
   `OPEN → SUBMITTED → ACKNOWLEDGED → RESOLVED | REJECTED` with `expectedVersion`. A manual
   submission needs the carrier ticket reference or a note; resolving needs the integer VND agreed.
-  Resolution records the outcome only — no money is posted; corrections remain separate evidence.
+  Freight-only resolution records internal recovery; COD resolution posts funded COD with explicit adjustment evidence.
   Correspondence is append-only.
 
 SQL tests: `packages/db/prisma/tests/ss-1288-settlement-review.sql`.
+
+## Reconciled cost baseline (UC-139/141, BR-39)
+
+Migration `20261121090000_reconciliation_booked_cost` uses the confirmed
+`carrier_charged_fee_vnd`, falling back to `purchase_expected_fee_vnd` for older bookings,
+in both automatic lookup and manual candidates. Same-carrier return bookings are eligible too.
+New matches capture `expected_fee_source` (`CARRIER_CHARGED` / `PREBOOKING_QUOTE`);
+historical records stay NULL rather than being reinterpreted. Batch completion freezes
+`shipments.reconciled_cost_vnd` from the actual fee independently of whether a positive
+COD credit exists. A later batch cannot overwrite that first cost. COD posting requires
+a positive matching parcel expectation and excludes returned evidence, including manual matches. No seller adjustment
+or bank-verification behavior is introduced by this migration; verified remittance remains
+a separate BWF-08 requirement. SQL regressions: `reconciliation-booked-cost.sql` and
+`ss-1288-settlement-streaming.sql` (fallback and cross-batch preservation).
+
+## Verified weekly COD (22 November 2026)
+
+Deploy migrations `20261122090000` through `20261122094000` before API/worker.
+No project DB is migrated by this task; verification uses disposable PostgreSQL.
+
+- `POST settlement-batches/:id/remittances`: Accountant attestation `{bankReference, amountVnd, receivedAt, evidenceRef}`. Keep the bank receipt at `evidenceRef`. N immutable receipts may fund one batch; a reference cannot fund two batches.
+- `POST settlement-batches/:id/sepay-remittances`: `{notificationId}` links persisted authenticated, unmatched **PRODUCTION** SePay evidence. Amount comes from the notification; invoice matching cannot reuse it. Sandbox receipts never fund COD.
+- `GET settlement-batches/:id/remittances`: linked evidence, up to 200 rows.
+- Completion requires verified **net** cash before gross COD credit. Withheld purchase freight is added back once; seller freight is billed separately. Failed completion rolls back cost, verification, posting and ledger writes. Zero-COD returns need no funding.
+- COD resolution requires `codResolutions: [{rowNumber, amountVnd}]` for every matched COD discrepancy. Values are agreed **gross** COD; `resolvedAmountVnd` covers their sum. Expected COD plus a sourced `CARRIER_DISPUTE` adjustment equals agreed COD. No allocation across sellers is inferred; previously credited shipments receive no second effect.
+- Batch lists expose `dueForWeek`, `reconDeadlineAt` (Sunday end of day), `isLate`. Late posting enters a later immutable Monday snapshot.
+- `GET settlement-batches/cod-aging`: paginated overdue COD grouped by carrier/seller. `COD_AGING_DAYS` defaults to 7, accepts 1–365.
+- Sunday 18:00 Vietnam time emits durable `reconciliation.batch_due` platform notification intents, deduplicated per batch/week. The Accountant screen shows pending-batch warnings; email delivery still needs a downstream consumer. The scheduler itself sends no email.
+- Freight-only agreed recoveries persist in `carrier_freight_recoveries` without seller ledger effects. Mixed freight/COD recovery needs a separate business allocation.
+
+Native GHN/GHTK settlement adapters await real sample files. CSV v1 remains supported; native headers are never guessed.

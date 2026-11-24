@@ -62,5 +62,5 @@ Code adapter GHN/GHTK giữ nguyên; contract test của adapter chạy trong m�
 4. Đóng gói một đơn: ORCA lấy giá từ API hãng, book và nhận mã vận đơn sandbox thật; có thể in nhãn,
    tra cứu và hủy.
 
-Các bước sau bàn giao dùng các sự kiện và CSV v1 của simulator. Chạy đối soát và chi trả
-qua các API ORCA tương ứng; tự động hóa toàn bộ chu kỳ được bàn giao riêng.
+Các bước sau bàn giao (hành trình, giao/hoàn, đối soát COD, chi trả) chứng minh trên Mock 3PL bằng
+`scripts/run-mock3pl-cash-cycle.mjs` (xem `scripts/README-mock3pl-cash-cycle.md`).

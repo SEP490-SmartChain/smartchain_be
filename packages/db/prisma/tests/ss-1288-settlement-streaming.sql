@@ -68,6 +68,7 @@ RESET SESSION AUTHORIZATION;
 SELECT orca_test_assert((SELECT count(*)=4 FROM reconciliation_records WHERE batch_id=(SELECT id FROM tmp_recon WHERE name='first')),'SS-1288 recon resume never duplicates a row');
 SELECT orca_test_assert((SELECT match_status::text='INVALID' AND discrepancy_types=ARRAY['INVALID_ROW:STATUS'] FROM reconciliation_records WHERE batch_id=(SELECT id FROM tmp_recon WHERE name='first') AND row_number=3),'SS-1288 recon a malformed row is kept as INVALID evidence');
 SELECT orca_test_assert((SELECT match_status::text='INVALID' AND discrepancy_types=ARRAY['DUPLICATE_WAYBILL'] AND shipment_id IS NULL FROM reconciliation_records WHERE batch_id=(SELECT id FROM tmp_recon WHERE name='first') AND row_number=4),'SS-1288 recon a repeated waybill in one file is INVALID and detached from the shipment');
+SELECT orca_test_assert((SELECT expected_fee_source='PREBOOKING_QUOTE' FROM reconciliation_records WHERE batch_id=(SELECT id FROM tmp_recon WHERE name='first') AND row_number=1),'B1 legacy records retain prebooking fee source');
 SELECT orca_test_error($q$SELECT orca_recon_store_chunk((SELECT id FROM tmp_recon WHERE name='first'),5,400,400,'[{}]'::jsonb)$q$,'42501','SS-1288 recon chunk storage is worker-only');
 
 SET SESSION AUTHORIZATION app_user;
@@ -76,6 +77,7 @@ SELECT set_config('app.actor_scope','PLATFORM',true),set_config('app.platform_us
 SELECT orca_test_assert((SELECT matched=1 AND exceptions=3 AND processed_rows=4 FROM orca_recon_batches(20,NULL) WHERE id=(SELECT id FROM tmp_recon WHERE name='first')),'SS-1288 recon batch totals show matched rows and exceptions');
 SELECT orca_test_assert((SELECT count(*)=3 FROM orca_recon_batch_records((SELECT id FROM tmp_recon WHERE name='first'),true,0,50)),'SS-1288 recon exception view lists unmatched, invalid and duplicate rows');
 SELECT set_config('app.orca_action','reconciliation.update',true);
+SELECT orca_recon_link_remittance((SELECT id FROM tmp_recon WHERE name='first'),'synthetic-bank-ss-1288-settlement-streaming.sql',1000000,now()-interval '1 hour','synthetic bank receipt');
 SELECT orca_test_assert((orca_recon_complete_batch((SELECT id FROM tmp_recon WHERE name='first'))->>'creditedVnd')='230000','SS-1288 recon completing the batch credits the matched parcel COD once despite the repeated row');
 SELECT orca_test_error($q$SELECT orca_recon_complete_batch((SELECT id FROM tmp_recon WHERE name='first'))$q$,'23505','SS-1288 recon a locked batch cannot be completed again');
 SELECT set_config('app.orca_action','reconciliation.create',true);
@@ -86,7 +88,7 @@ RESET SESSION AUTHORIZATION;
 SET SESSION AUTHORIZATION orca_worker_app;
 SELECT set_config('app.actor_scope','SYSTEM',true),set_config('app.system_job','reconciliation_ingest',true),set_config('app.job_id','settlement-ingest',true),
  set_config('app.orca_action','reconciliation.update',true),set_config('app.seller_user','',true),set_config('app.platform_user','',true),set_config('app.current_tenant','',true);
-SELECT orca_test_assert(orca_recon_store_chunk((SELECT id FROM tmp_recon WHERE name='second'),1,50,200,(SELECT jsonb_build_array(matched,returned||'{"rowNumber":2}'::jsonb) FROM tmp_chunk))=2,'SS-1288 recon a later batch may report the same parcel again and a return row is stored');
+SELECT orca_test_assert(orca_recon_store_chunk((SELECT id FROM tmp_recon WHERE name='second'),1,50,200,(SELECT jsonb_build_array(matched||'{"actualFeeVnd":"21000","feeDifferenceVnd":"2000","withheldFreightVnd":"21000","remittedCodVnd":"209000","discrepancies":["OVERCHARGED"]}'::jsonb,returned||'{"rowNumber":2}'::jsonb) FROM tmp_chunk))=2,'SS-1288 recon a later batch may report the same parcel again and a return row is stored');
 RESET SESSION AUTHORIZATION;
 SELECT orca_test_assert((SELECT match_status::text='RETURN' FROM reconciliation_records WHERE batch_id=(SELECT id FROM tmp_recon WHERE name='second') AND row_number=2),'SS-1288 recon returned parcels are recorded as RETURN');
 SET SESSION AUTHORIZATION app_user;
@@ -94,6 +96,7 @@ SELECT set_config('app.actor_scope','PLATFORM',true),set_config('app.platform_us
  set_config('app.seller_user','',true),set_config('app.current_tenant','',true),set_config('app.orca_action','reconciliation.update',true);
 SELECT orca_test_assert((SELECT (r->>'postedCount')='0' AND (r->>'skippedAlreadyCredited')='1' FROM (SELECT orca_recon_complete_batch((SELECT id FROM tmp_recon WHERE name='second')) AS r) x),'SS-1288 recon a parcel already credited by another batch is not credited again');
 RESET SESSION AUTHORIZATION;
+SELECT orca_test_assert((SELECT reconciled_cost_vnd=19000 FROM shipments WHERE id='00006410-0000-4000-8000-000000000001'),'B1 second batch cannot overwrite reconciled cost');
 SELECT orca_test_assert((SELECT count(*)=1 AND sum(signed_amount_vnd)=230000 FROM seller_ledger_entries WHERE entry_type='COD_CREDIT' AND source_type='RECONCILIATION_POSTING'),'SS-1288 recon exactly one COD_CREDIT ledger entry per parcel');
 SELECT orca_test_assert((SELECT count(*)=1 FROM reconciliation_postings WHERE shipment_id='00006410-0000-4000-8000-000000000001' AND effect_kind='COD_CREDIT'),'SS-1288 recon exactly one posting per parcel');
 SELECT orca_test_assert((SELECT status::text='COMPLETED' AND completed_by_platform_user_id='00000300-0000-0000-0000-000000000005' FROM reconciliation_batches WHERE id=(SELECT id FROM tmp_recon WHERE name='first')),'SS-1288 recon completion records the Accountant who locked the batch');

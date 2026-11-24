@@ -86,6 +86,10 @@ if [ -f "$repo/packages/db/prisma/tests/orca-invariants.sql" ]; then
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-ss-1288-streaming.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/ss-1288-settlement-review.sql" >/tmp/orca-ss-1288-review.log 2>&1 || { cat /tmp/orca-ss-1288-review.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-ss-1288-review.log
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/reconciliation-booked-cost.sql" >/tmp/orca-recon-booked-cost.log 2>&1 || { cat /tmp/orca-recon-booked-cost.log; exit 1; }
+  sed -n '/NOTICE:  PASS:/p' /tmp/orca-recon-booked-cost.log
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/recon-remittance-verification.sql" >/tmp/orca-recon-funding.log 2>&1 || { cat /tmp/orca-recon-funding.log; exit 1; }
+  sed -n '/NOTICE:  PASS:/p' /tmp/orca-recon-funding.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/ss-1319-sla-exceptions.sql" >/tmp/orca-ss-1319-sla.log 2>&1 || { cat /tmp/orca-ss-1319-sla.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-ss-1319-sla.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/ss-1317-channel-available-stock.sql" >/tmp/orca-ss-1317-stock.log 2>&1 || { cat /tmp/orca-ss-1317-stock.log; exit 1; }

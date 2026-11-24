@@ -105,6 +105,7 @@ SELECT orca_test_assert((SELECT status='RESOLVED' AND claimed_amount_vnd='21000'
 SELECT orca_test_assert((SELECT jsonb_array_length(d->'events')=4 AND d->'items'->0->>'trackingNumber'='GHOST-1' AND d->>'carrierCode'='GHN'
   FROM (SELECT orca_recon_dispute_detail((SELECT id FROM tmp_review WHERE name='dispute')) d) x),'SS-1288 review detail shows disputed rows and the full correspondence');
 SELECT set_config('app.orca_action','reconciliation.update',true);
+SELECT orca_recon_link_remittance((SELECT id FROM tmp_review WHERE name='batch'),'synthetic-bank-ss-1288-settlement-review.sql',1000000,now()-interval '1 hour','synthetic bank receipt');
 SELECT orca_test_assert((orca_recon_complete_batch((SELECT id FROM tmp_review WHERE name='batch'))->>'creditedVnd')='230000','SS-1288 review completion credits the manually matched parcel COD');
 RESET SESSION AUTHORIZATION;
 SELECT orca_test_assert((SELECT count(*)=1 FROM seller_ledger_entries WHERE entry_type='COD_CREDIT' AND source_type='RECONCILIATION_POSTING'),'SS-1288 review one COD_CREDIT for the manually matched parcel');

@@ -34,6 +34,8 @@ function view(row: PayoutStatement): PayoutStatementViewDto {
     approvedAt: row.approvedAt?.toISOString() ?? null,
     closedAt: row.closedAt?.toISOString() ?? null,
     isLegacy: row.cutoffAt === null,
+    pendingReconBatchCount: row.pendingReconBatchCount,
+    cycleKind: row.cycleKind,
   };
 }
 
@@ -207,6 +209,7 @@ export class PayoutQueryService {
             bankReference: true,
             amountVnd: true,
             confirmedAt: true,
+            isLate: true,
           },
         });
         return {
@@ -222,6 +225,7 @@ export class PayoutQueryService {
                 bankReference: transfer.bankReference,
                 amountVnd: transfer.amountVnd.toFixed(0),
                 confirmedAt: transfer.confirmedAt.toISOString(),
+                isLate: transfer.isLate,
               }
             : null,
         };

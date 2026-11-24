@@ -230,3 +230,18 @@ client input. SERVICE/PLAN invoices do not acquire SePay auto-matching from
 this display change. Reading/scanning a QR does not mark an invoice PAID;
 verified SePay callbacks and the existing activation worker remain authoritative.
 No schema/migration or financial-write permission is added.
+
+## Weekly payout corrections (22 November 2026)
+
+Generation freezes DRAFT lines then sends atomically with `sentAt` and
+`payout.generated` / `payout.sent` outbox events. Replay sends no second event.
+Manual SEND remains for open drafts. Frozen `pendingReconBatchCount` warns about
+unfinished carrier batches without blocking already verified seller proceeds.
+Financial-source outbox work still blocks incomplete snapshots.
+
+Vietnam calendar: reconciliation due Sunday 23:59:59.999; cutoff Monday 06:00;
+review ends Wednesday 00:00. Accountant approval is permitted from that deadline
+until the following Monday 06:00. Actual transfer must follow approval, be no later
+than now and precede that cutoff. An in-window transfer can be recorded later.
+`transfer.isLate` marks transfers after Wednesday. Approval and remittance remain
+separate evidence. `CARRIER_DISPUTE` corrections count toward payable COD.

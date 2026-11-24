@@ -142,10 +142,9 @@ const accountant: AuthPrincipal = {
       const generated = await weekly.generate(f.tenantId);
       if (!generated) throw new Error('Expected Monday statement');
       const id = generated.statementId;
-      await commands.send(accountant, id, f.tenantId, {
-        operationKey: randomUUID(),
-        version: 1,
-      });
+      expect(
+        await ownerDb.payoutStatement.findUniqueOrThrow({ where: { id } }),
+      ).toMatchObject({ status: 'SENT', version: 2, sentAt: monday });
       return { ...f, id };
     }
     it('commits one reviewed payout under restricted actors and replays without another money effect', async () => {
@@ -403,10 +402,7 @@ const accountant: AuthPrincipal = {
       }
       const generated = await weekly.generate(f.tenantId);
       const id = generated?.statementId ?? '';
-      await commands.send(accountant, id, f.tenantId, {
-        operationKey: randomUUID(),
-        version: 1,
-      });
+
       const disputedLine = await ownerDb.payoutLine.findFirstOrThrow({
         where: { statementId: id, includedAmountVnd: '100' },
       });
@@ -559,10 +555,7 @@ const accountant: AuthPrincipal = {
       clock.now.mockReturnValue(new Date('2026-11-08T23:00:00Z'));
       const next = await weekly.generate(f.tenantId);
       const id = next?.statementId ?? '';
-      await commands.send(accountant, id, f.tenantId, {
-        operationKey: randomUUID(),
-        version: 1,
-      });
+
       await commands.confirm(f.actor, id, undefined, {
         operationKey: randomUUID(),
         version: 2,
@@ -596,10 +589,7 @@ const accountant: AuthPrincipal = {
       clock.now.mockReturnValue(new Date('2026-11-15T23:00:00Z'));
       const released = await weekly.generate(f.tenantId);
       const releasedId = released?.statementId ?? '';
-      await commands.send(accountant, releasedId, f.tenantId, {
-        operationKey: randomUUID(),
-        version: 1,
-      });
+
       await commands.confirm(f.actor, releasedId, undefined, {
         operationKey: randomUUID(),
         version: 2,
@@ -698,7 +688,21 @@ const accountant: AuthPrincipal = {
     it('auto-confirms only sent statements after the deadline and closes unsent drafts without money', async () => {
       const sentStatement = await sent(),
         draft = await fixture();
-      const generated = await weekly.generate(draft.tenantId);
+      // Legacy/revision draft: generation now always sends, but old unsent drafts still expire safely.
+      const generated = await ownerDb.payoutStatement.create({
+        data: {
+          tenantId: draft.tenantId,
+          periodStart: new Date('2026-10-26'),
+          periodEnd: new Date('2026-11-02'),
+          revision: 1,
+          status: 'DRAFT',
+          cutoffAt: monday,
+          reviewDeadlineAt: new Date('2026-11-03T17:00:00Z'),
+          eligibleAmountVnd: '900',
+          openingBalanceVnd: '0',
+          closingBalanceVnd: '900',
+        },
+      });
       clock.now.mockReturnValue(wednesday);
       expect(await weekly.review(sentStatement.tenantId)).toEqual({
         reviewed: 1,
@@ -715,7 +719,7 @@ const accountant: AuthPrincipal = {
       expect(
         (
           await ownerDb.payoutStatement.findUniqueOrThrow({
-            where: { id: generated?.statementId },
+            where: { id: generated.id },
           })
         ).status,
       ).toBe('CLOSED');
