@@ -40,6 +40,8 @@ import { ShipmentsController } from './shipments/shipments.controller';
 import { CarrierBreakersController } from './shipments/carrier-breakers.controller';
 import {
   FanoutModule,
+  NotificationCenterController,
+  RealtimeStreamController,
   SellerNotificationEdgeService,
   SellerNotificationService,
 } from '@orca/fanout';
@@ -262,6 +264,8 @@ import { createLoggerParams } from './config/logger.config';
     PutawayBinOverrideController,
     BinRelocationController,
     MobileInboundController,
+    RealtimeStreamController,
+    NotificationCenterController,
   ],
   providers: [
     {

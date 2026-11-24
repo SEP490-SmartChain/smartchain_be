@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 
 import { PrismaService } from '@orca/db';
 import {
@@ -8,6 +8,7 @@ import {
   orcaDatabaseContext,
   type AuthPrincipal,
 } from '@orca/iam';
+import { RealtimeEventBusPort } from '@orca/shared';
 
 import { commercialError } from '../domain/commercial.errors';
 import {
@@ -31,6 +32,9 @@ export class CommercialLifecycleService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly clock: BillingClock,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   async finalizeClosure(
@@ -44,77 +48,84 @@ export class CommercialLifecycleService {
         'Only Admin may finalize contract closure.',
         'AUTHORIZATION',
       );
-    return this.prisma.withOrcaActor(
-      orcaDatabaseContext(actor, 'contract.update', { tenantId }),
-      async (tx) => {
-        await tx.$queryRaw`SELECT id FROM tenants WHERE id=${tenantId}::uuid FOR UPDATE`;
-        const tenant = await tx.tenant.findUnique({
-          where: { id: tenantId },
-          select: { currentContractId: true, serviceStatus: true },
-        });
-        const contract = tenant?.currentContractId
-          ? await tx.sellerContract.findUnique({
-              where: { id: tenant.currentContractId },
-            })
-          : null;
-        if (
-          contract?.status === 'TERMINATED' &&
-          tenant?.serviceStatus === 'CLOSED' &&
-          contract.version === command.expectedVersion + 1
-        )
-          return { contractId: contract.id, status: 'TERMINATED' };
-        if (
-          !contract ||
-          contract.version !== command.expectedVersion ||
-          contract.status !== 'TERMINATING' ||
-          tenant?.serviceStatus !== 'SUSPENDED'
-        )
-          throw commercialError(
-            'CLOSURE_STALE',
-            'Refresh the current terminating contract before finalization.',
-          );
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'seller-finance:' + tenantId},0))`;
-        const readiness = await closeoutReadiness(tx, tenantId);
-        assertFinalObligations(readiness);
-        if (
-          !readiness.operating_vnd.isZero() ||
-          !readiness.deposit_vnd.isZero()
-        )
-          throw commercialError(
-            'CLOSURE_SETTLEMENT_REMAINS',
-            'Complete the evidenced final settlement before closure.',
-            'BUSINESS_RULE',
-          );
-        await tx.sellerContract.update({
-          where: { id: contract.id },
-          data: { status: 'TERMINATED', version: { increment: 1 } },
-        });
-        await tx.tenant.update({
-          where: { id: tenantId },
-          data: { serviceStatus: 'CLOSED', serviceVersion: { increment: 1 } },
-        });
-        await tx.outboxEvent.createMany({
-          data: [
-            {
-              id: randomUUID(),
-              tenantId,
-              ownerScope: 'TENANT',
-              aggregateType: 'contract',
-              aggregateId: contract.id,
-              type: 'commercial.contract_closed',
-              payload: {
-                version: '1.0',
+    return this.prisma
+      .withOrcaActor(
+        orcaDatabaseContext(actor, 'contract.update', { tenantId }),
+        async (tx) => {
+          await tx.$queryRaw`SELECT id FROM tenants WHERE id=${tenantId}::uuid FOR UPDATE`;
+          const tenant = await tx.tenant.findUnique({
+            where: { id: tenantId },
+            select: { currentContractId: true, serviceStatus: true },
+          });
+          const contract = tenant?.currentContractId
+            ? await tx.sellerContract.findUnique({
+                where: { id: tenant.currentContractId },
+              })
+            : null;
+          if (
+            contract?.status === 'TERMINATED' &&
+            tenant?.serviceStatus === 'CLOSED' &&
+            contract.version === command.expectedVersion + 1
+          )
+            return { contractId: contract.id, status: 'TERMINATED' };
+          if (
+            !contract ||
+            contract.version !== command.expectedVersion ||
+            contract.status !== 'TERMINATING' ||
+            tenant?.serviceStatus !== 'SUSPENDED'
+          )
+            throw commercialError(
+              'CLOSURE_STALE',
+              'Refresh the current terminating contract before finalization.',
+            );
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'seller-finance:' + tenantId},0))`;
+          const readiness = await closeoutReadiness(tx, tenantId);
+          assertFinalObligations(readiness);
+          if (
+            !readiness.operating_vnd.isZero() ||
+            !readiness.deposit_vnd.isZero()
+          )
+            throw commercialError(
+              'CLOSURE_SETTLEMENT_REMAINS',
+              'Complete the evidenced final settlement before closure.',
+              'BUSINESS_RULE',
+            );
+          await tx.sellerContract.update({
+            where: { id: contract.id },
+            data: { status: 'TERMINATED', version: { increment: 1 } },
+          });
+          await tx.tenant.update({
+            where: { id: tenantId },
+            data: { serviceStatus: 'CLOSED', serviceVersion: { increment: 1 } },
+          });
+          await tx.outboxEvent.createMany({
+            data: [
+              {
+                id: randomUUID(),
                 tenantId,
-                contractId: contract.id,
-                actorPlatformUserId: actor.userId,
-                reason: command.reason,
+                ownerScope: 'TENANT',
+                aggregateType: 'contract',
+                aggregateId: contract.id,
+                type: 'commercial.contract_closed',
+                payload: {
+                  version: '1.0',
+                  tenantId,
+                  contractId: contract.id,
+                  actorPlatformUserId: actor.userId,
+                  reason: command.reason,
+                },
               },
-            },
-          ],
-        });
-        return { contractId: contract.id, status: 'TERMINATED' };
-      },
-    );
+            ],
+          });
+          return { contractId: contract.id, status: 'TERMINATED' };
+        },
+      )
+      .then((res) => {
+        void this.realtime
+          ?.publishWakeup('outbox_realtime')
+          .catch(() => undefined);
+        return res;
+      });
   }
 
   async setService(
@@ -128,90 +139,97 @@ export class CommercialLifecycleService {
         'Only Admin may suspend or reactivate service.',
         'AUTHORIZATION',
       );
-    return this.prisma.withOrcaActor(
-      orcaDatabaseContext(actor, 'contract.update', { tenantId }),
-      async (tx) => {
-        await tx.$queryRaw`SELECT id FROM tenants WHERE id=${tenantId}::uuid FOR UPDATE`;
-        const tenant = await tx.tenant.findUnique({
-          where: { id: tenantId },
-          select: { serviceStatus: true, serviceVersion: true },
-        });
-        if (!tenant || tenant.serviceVersion !== command.expectedVersion)
-          throw commercialError(
-            'SERVICE_STALE',
-            'Reload the current service version before changing its state.',
-          );
-        if (tenant.serviceStatus === command.status)
-          return {
-            serviceStatus: tenant.serviceStatus,
-            serviceVersion: tenant.serviceVersion,
-          };
-        if (
-          !['ACTIVE', 'SUSPENDED'].includes(tenant.serviceStatus) &&
-          !(
-            tenant.serviceStatus === 'PENDING_ACTIVATION' &&
-            command.status === 'ACTIVE'
-          )
-        )
-          throw commercialError(
-            'SERVICE_TRANSITION_INVALID',
-            'This seller is not eligible for suspension or reactivation.',
-          );
-        if (command.status === 'ACTIVE') {
-          await PrismaService.applyOrcaContext(
-            tx,
-            orcaDatabaseContext(actor, 'finance.read', { tenantId }),
-          );
-          // Payment posting never reactivates an Admin suspension.
-          const ready = await currentContractFunded(
-            tx,
-            tenantId,
-            this.clock.now(),
-          );
-          if (!ready)
+    return this.prisma
+      .withOrcaActor(
+        orcaDatabaseContext(actor, 'contract.update', { tenantId }),
+        async (tx) => {
+          await tx.$queryRaw`SELECT id FROM tenants WHERE id=${tenantId}::uuid FOR UPDATE`;
+          const tenant = await tx.tenant.findUnique({
+            where: { id: tenantId },
+            select: { serviceStatus: true, serviceVersion: true },
+          });
+          if (!tenant || tenant.serviceVersion !== command.expectedVersion)
             throw commercialError(
-              'ACTIVATION_REQUIREMENTS_UNMET',
-              'Verify the current owner, contract and both initial payment components before reactivation.',
-              'BUSINESS_RULE',
+              'SERVICE_STALE',
+              'Reload the current service version before changing its state.',
             );
-          await PrismaService.applyOrcaContext(
-            tx,
-            orcaDatabaseContext(actor, 'contract.update', { tenantId }),
-          );
-        }
-        await tx.tenant.update({
-          where: { id: tenantId },
-          data: {
-            serviceStatus: command.status,
-            serviceVersion: { increment: 1 },
-          },
-        });
-        await tx.outboxEvent.createMany({
-          data: [
-            {
-              id: randomUUID(),
+          if (tenant.serviceStatus === command.status)
+            return {
+              serviceStatus: tenant.serviceStatus,
+              serviceVersion: tenant.serviceVersion,
+            };
+          if (
+            !['ACTIVE', 'SUSPENDED'].includes(tenant.serviceStatus) &&
+            !(
+              tenant.serviceStatus === 'PENDING_ACTIVATION' &&
+              command.status === 'ACTIVE'
+            )
+          )
+            throw commercialError(
+              'SERVICE_TRANSITION_INVALID',
+              'This seller is not eligible for suspension or reactivation.',
+            );
+          if (command.status === 'ACTIVE') {
+            await PrismaService.applyOrcaContext(
+              tx,
+              orcaDatabaseContext(actor, 'finance.read', { tenantId }),
+            );
+            // Payment posting never reactivates an Admin suspension.
+            const ready = await currentContractFunded(
+              tx,
               tenantId,
-              ownerScope: 'TENANT',
-              aggregateType: 'contract',
-              aggregateId: tenantId,
-              type: 'commercial.service_status_changed',
-              payload: {
-                version: '1.0',
-                tenantId,
-                status: command.status,
-                actorPlatformUserId: actor.userId,
-                reason: command.reason,
-                previousServiceVersion: tenant.serviceVersion,
-              },
+              this.clock.now(),
+            );
+            if (!ready)
+              throw commercialError(
+                'ACTIVATION_REQUIREMENTS_UNMET',
+                'Verify the current owner, contract and both initial payment components before reactivation.',
+                'BUSINESS_RULE',
+              );
+            await PrismaService.applyOrcaContext(
+              tx,
+              orcaDatabaseContext(actor, 'contract.update', { tenantId }),
+            );
+          }
+          await tx.tenant.update({
+            where: { id: tenantId },
+            data: {
+              serviceStatus: command.status,
+              serviceVersion: { increment: 1 },
             },
-          ],
-        });
-        return {
-          serviceStatus: command.status,
-          serviceVersion: tenant.serviceVersion + 1,
-        };
-      },
-    );
+          });
+          await tx.outboxEvent.createMany({
+            data: [
+              {
+                id: randomUUID(),
+                tenantId,
+                ownerScope: 'TENANT',
+                aggregateType: 'contract',
+                aggregateId: tenantId,
+                type: 'commercial.service_status_changed',
+                payload: {
+                  version: '1.0',
+                  tenantId,
+                  status: command.status,
+                  actorPlatformUserId: actor.userId,
+                  reason: command.reason,
+                  previousServiceVersion: tenant.serviceVersion,
+                },
+              },
+            ],
+          });
+          return {
+            serviceStatus: command.status,
+            serviceVersion: tenant.serviceVersion + 1,
+          };
+        },
+      )
+      .then((res) => {
+        void this.realtime
+          ?.publishWakeup('outbox_realtime')
+          .catch(() => undefined);
+        return res;
+      });
   }
 
   async requestPlanChange(
@@ -384,72 +402,91 @@ export class CommercialLifecycleService {
         'Only Admin may schedule a plan change.',
         'AUTHORIZATION',
       );
-    return this.prisma.withOrcaActor(
-      orcaDatabaseContext(actor, 'contract.update', { tenantId }),
-      async (tx) => {
-        await tx.$queryRaw`SELECT id FROM tenants WHERE id=${tenantId}::uuid FOR UPDATE`;
-        const change = await tx.sellerPlanChange.findFirst({
-          where: { id, tenantId },
-        });
-        const tenant = await tx.tenant.findUnique({
-          where: { id: tenantId },
-          select: { currentContractId: true, serviceStatus: true },
-        });
-        if (!change || change.contractId !== tenant?.currentContractId)
-          throw commercialError(
-            'PLAN_CHANGE_NOT_CURRENT',
-            'This request is not for the current contract.',
-          );
-        if (change.status === 'SCHEDULED' || change.status === 'APPLIED')
+    return this.prisma
+      .withOrcaActor(
+        orcaDatabaseContext(actor, 'contract.update', { tenantId }),
+        async (tx) => {
+          await tx.$queryRaw`SELECT id FROM tenants WHERE id=${tenantId}::uuid FOR UPDATE`;
+          const change = await tx.sellerPlanChange.findFirst({
+            where: { id, tenantId },
+          });
+          const tenant = await tx.tenant.findUnique({
+            where: { id: tenantId },
+            select: { currentContractId: true, serviceStatus: true },
+          });
+          if (!change || change.contractId !== tenant?.currentContractId)
+            throw commercialError(
+              'PLAN_CHANGE_NOT_CURRENT',
+              'This request is not for the current contract.',
+            );
+          if (change.status === 'SCHEDULED' || change.status === 'APPLIED')
+            return {
+              id,
+              status: change.status,
+              effectiveOn: change.effectiveOn.toISOString().slice(0, 10),
+            };
+          const contract = await tx.sellerContract.findUnique({
+            where: { id: change.contractId },
+          });
+          if (
+            change.status !== 'REQUESTED' ||
+            planChangeEffectiveAt(change.effectiveOn) <= this.clock.now() ||
+            tenant?.serviceStatus !== 'ACTIVE' ||
+            !contract ||
+            !['ACCEPTED', 'CONFIRMED'].includes(contract.status)
+          )
+            throw commercialError(
+              'PLAN_CHANGE_STALE',
+              'Submit a new request for the next billing period.',
+            );
+          await tx.sellerPlanChange.update({
+            where: { id },
+            data: { status: 'SCHEDULED' },
+          });
+          await tx.outboxEvent.createMany({
+            data: [
+              {
+                id: randomUUID(),
+                tenantId,
+                ownerScope: 'TENANT',
+                aggregateType: 'contract',
+                aggregateId: change.contractId,
+                type: 'commercial.plan_change_due',
+                availableAt: planChangeEffectiveAt(change.effectiveOn),
+                payload: {
+                  version: '1.0',
+                  tenantId,
+                  contractId: change.contractId,
+                  changeId: id,
+                },
+              },
+            ],
+          });
           return {
             id,
-            status: change.status,
+            status: 'SCHEDULED',
             effectiveOn: change.effectiveOn.toISOString().slice(0, 10),
           };
-        const contract = await tx.sellerContract.findUnique({
-          where: { id: change.contractId },
-        });
-        if (
-          change.status !== 'REQUESTED' ||
-          planChangeEffectiveAt(change.effectiveOn) <= this.clock.now() ||
-          tenant?.serviceStatus !== 'ACTIVE' ||
-          !contract ||
-          !['ACCEPTED', 'CONFIRMED'].includes(contract.status)
-        )
-          throw commercialError(
-            'PLAN_CHANGE_STALE',
-            'Submit a new request for the next billing period.',
-          );
-        await tx.sellerPlanChange.update({
-          where: { id },
-          data: { status: 'SCHEDULED' },
-        });
-        await tx.outboxEvent.createMany({
-          data: [
-            {
-              id: randomUUID(),
+        },
+      )
+      .then((res) => {
+        void this.realtime
+          ?.emitDomainSignal({
+            dedupKey: `plan-change-scheduled:${res.id}`,
+            topic: 'commercial.plan_change_scheduled',
+            tenantId,
+            payload: {
               tenantId,
-              ownerScope: 'TENANT',
-              aggregateType: 'contract',
-              aggregateId: change.contractId,
-              type: 'commercial.plan_change_due',
-              availableAt: planChangeEffectiveAt(change.effectiveOn),
-              payload: {
-                version: '1.0',
-                tenantId,
-                contractId: change.contractId,
-                changeId: id,
-              },
+              changeId: res.id,
+              effectiveOn: res.effectiveOn,
             },
-          ],
-        });
-        return {
-          id,
-          status: 'SCHEDULED',
-          effectiveOn: change.effectiveOn.toISOString().slice(0, 10),
-        };
-      },
-    );
+          })
+          .catch(() => undefined);
+        void this.realtime
+          ?.publishWakeup('outbox_realtime')
+          .catch(() => undefined);
+        return res;
+      });
   }
 
   async rejectPlanChange(
@@ -541,70 +578,77 @@ export class CommercialLifecycleService {
         'AUTHORIZATION',
       );
     const tenantId = actor.tenantId;
-    return this.prisma.withOrcaActor(
-      orcaDatabaseContext(actor, 'contract.update'),
-      async (tx) => {
-        await tx.$queryRaw`SELECT id FROM tenants WHERE id=${tenantId}::uuid FOR UPDATE`;
-        const tenant = await tx.tenant.findUnique({
-          where: { id: tenantId },
-          select: { currentContractId: true },
-        });
-        const contract = tenant?.currentContractId
-          ? await tx.sellerContract.findUnique({
-              where: { id: tenant.currentContractId },
-            })
-          : null;
-        if (!contract)
-          throw commercialError(
-            'CONTRACT_NOT_FOUND',
-            'No current contract was found.',
-            'NOT_FOUND',
-          );
-        if (contract.status === 'TERMINATING')
-          return { contractId: contract.id, status: contract.status };
-        if (
-          !['ACCEPTED', 'CONFIRMED'].includes(contract.status) ||
-          contract.version !== command.expectedVersion
-        )
-          throw commercialError(
-            'CONTRACT_STALE',
-            'Refresh the current contract before requesting final settlement.',
-          );
-        await tx.sellerContract.update({
-          where: { id: contract.id },
-          data: {
-            status: 'TERMINATING',
-            closureRequestedAt: this.clock.now(),
-            version: { increment: 1 },
-          },
-        });
-        await tx.tenant.update({
-          where: { id: tenantId },
-          data: {
-            serviceStatus: 'SUSPENDED',
-            serviceVersion: { increment: 1 },
-          },
-        });
-        await tx.outboxEvent.createMany({
-          data: [
-            {
-              id: randomUUID(),
-              tenantId,
-              ownerScope: 'TENANT',
-              aggregateType: 'contract',
-              aggregateId: contract.id,
-              type: 'commercial.closure_requested',
-              payload: {
-                version: '1.0',
-                tenantId,
-                contractId: contract.id,
-                reason: command.reason,
-              },
+    return this.prisma
+      .withOrcaActor(
+        orcaDatabaseContext(actor, 'contract.update'),
+        async (tx) => {
+          await tx.$queryRaw`SELECT id FROM tenants WHERE id=${tenantId}::uuid FOR UPDATE`;
+          const tenant = await tx.tenant.findUnique({
+            where: { id: tenantId },
+            select: { currentContractId: true },
+          });
+          const contract = tenant?.currentContractId
+            ? await tx.sellerContract.findUnique({
+                where: { id: tenant.currentContractId },
+              })
+            : null;
+          if (!contract)
+            throw commercialError(
+              'CONTRACT_NOT_FOUND',
+              'No current contract was found.',
+              'NOT_FOUND',
+            );
+          if (contract.status === 'TERMINATING')
+            return { contractId: contract.id, status: contract.status };
+          if (
+            !['ACCEPTED', 'CONFIRMED'].includes(contract.status) ||
+            contract.version !== command.expectedVersion
+          )
+            throw commercialError(
+              'CONTRACT_STALE',
+              'Refresh the current contract before requesting final settlement.',
+            );
+          await tx.sellerContract.update({
+            where: { id: contract.id },
+            data: {
+              status: 'TERMINATING',
+              closureRequestedAt: this.clock.now(),
+              version: { increment: 1 },
             },
-          ],
-        });
-        return { contractId: contract.id, status: 'TERMINATING' };
-      },
-    );
+          });
+          await tx.tenant.update({
+            where: { id: tenantId },
+            data: {
+              serviceStatus: 'SUSPENDED',
+              serviceVersion: { increment: 1 },
+            },
+          });
+          await tx.outboxEvent.createMany({
+            data: [
+              {
+                id: randomUUID(),
+                tenantId,
+                ownerScope: 'TENANT',
+                aggregateType: 'contract',
+                aggregateId: contract.id,
+                type: 'commercial.closure_requested',
+                payload: {
+                  version: '1.0',
+                  tenantId,
+                  contractId: contract.id,
+                  reason: command.reason,
+                },
+              },
+            ],
+          });
+          return { contractId: contract.id, status: 'TERMINATING' };
+        },
+      )
+      .then((res) => {
+        void this.realtime
+          ?.publishWakeup('outbox_realtime')
+          .catch(() => undefined);
+        return res;
+      });
   }
 }

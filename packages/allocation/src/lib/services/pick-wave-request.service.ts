@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
-import { ApplicationError, operationsRecoveryResult } from '@orca/shared';
+import {
+  ApplicationError,
+  RealtimeEventBusPort,
+  operationsRecoveryResult,
+} from '@orca/shared';
 import { Prisma } from '@prisma/client';
 import type { PickWaveDto } from '../dto/picking.dto';
 import { pickError } from '../domain/pick-scan';
@@ -24,6 +28,9 @@ export class PickWaveRequestService {
   constructor(
     private readonly db: PrismaService,
     private readonly picking: PickingService,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
   async request(
     input: PickWaveDto,
@@ -125,6 +132,11 @@ export class PickWaveRequestService {
   }
   async process(id: string): Promise<void> {
     try {
+      let emittedWave: {
+        readonly waveId: string;
+        readonly warehouseId: string;
+        readonly assigneeId: string;
+      } | null = null;
       await this.db.withSystemJobContext(
         'pick_wave',
         'execution.create',
@@ -163,9 +175,34 @@ export class PickWaveRequestService {
               'Wave result has no committed reference.',
             );
           await tx.$executeRaw`SELECT public.orca_pick_wave_finish(${id}::uuid,${waveId}::uuid,NULL::text)`;
+          emittedWave = {
+            waveId,
+            warehouseId: request.warehouseId,
+            assigneeId: request.assigneeId,
+          };
         },
         { jobId: id },
       );
+      if (emittedWave) {
+        const wave = emittedWave as {
+          readonly waveId: string;
+          readonly warehouseId: string;
+          readonly assigneeId: string;
+        };
+        void this.realtime
+          ?.emitDomainSignal({
+            dedupKey: `pick-wave-ready:${wave.waveId}`,
+            topic: 'pick.wave_ready',
+            warehouseId: wave.warehouseId,
+            recipientUserId: wave.assigneeId,
+            payload: {
+              waveId: wave.waveId,
+              waveCode: wave.waveId.slice(0, 8),
+              warehouseId: wave.warehouseId,
+            },
+          })
+          .catch(() => undefined);
+      }
     } catch (error) {
       if (error instanceof ApplicationError && !error.retryable)
         await this.db.withSystemJobContext(

@@ -1,7 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma, type PutawayBinOverride } from '@prisma/client';
 
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import { RealtimeEventBusPort } from '@orca/shared';
 
 import {
   putawayBinOverrideCommand,
@@ -26,7 +27,12 @@ export interface PutawayBinOverrideResult {
 
 @Injectable()
 export class PutawayBinOverrideService {
-  constructor(private readonly db: PrismaService) {}
+  constructor(
+    private readonly db: PrismaService,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
+  ) {}
 
   async options(
     taskId: string,
@@ -127,106 +133,123 @@ export class PutawayBinOverrideService {
       input,
     );
     try {
-      return await this.db.withOrcaContext(context, async (tx) => {
-        await this.requireLiveRole(tx, role);
-        const initial = await this.task(tx, taskId, context);
-        await tx.$executeRaw`SET LOCAL lock_timeout='3s'`;
-        await tx.$queryRaw`SELECT id FROM receiving_records WHERE id=${initial.receivingRecordId}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
-        await tx.$queryRaw`SELECT id FROM putaway_tasks WHERE id=${initial.id}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
-        await this.requireLiveRole(tx, role);
-        const task = await this.task(tx, taskId, context);
-        if (
-          role === 'WAREHOUSE_STAFF' &&
-          task.assignedToPlatformUserId !== null &&
-          task.assignedToPlatformUserId !== context.platformUserId
-        ) {
-          throw putawayError(
-            'FORBIDDEN',
-            'This task is assigned to another warehouse user.',
-          );
-        }
-        const prior = await tx.putawayBinOverride.findUnique({
-          where: {
-            tenantId_operationKey: {
-              tenantId: task.tenantId,
-              operationKey: command.key,
-            },
-          },
-        });
-        if (prior) {
+      return await this.db
+        .withOrcaContext(context, async (tx) => {
+          await this.requireLiveRole(tx, role);
+          const initial = await this.task(tx, taskId, context);
+          await tx.$executeRaw`SET LOCAL lock_timeout='3s'`;
+          await tx.$queryRaw`SELECT id FROM receiving_records WHERE id=${initial.receivingRecordId}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
+          await tx.$queryRaw`SELECT id FROM putaway_tasks WHERE id=${initial.id}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
+          await this.requireLiveRole(tx, role);
+          const task = await this.task(tx, taskId, context);
           if (
-            prior.requestHash !== command.hash ||
-            prior.taskId !== task.id ||
-            prior.actorId !== context.platformUserId
+            role === 'WAREHOUSE_STAFF' &&
+            task.assignedToPlatformUserId !== null &&
+            task.assignedToPlatformUserId !== context.platformUserId
+          ) {
+            throw putawayError(
+              'FORBIDDEN',
+              'This task is assigned to another warehouse user.',
+            );
+          }
+          const prior = await tx.putawayBinOverride.findUnique({
+            where: {
+              tenantId_operationKey: {
+                tenantId: task.tenantId,
+                operationKey: command.key,
+              },
+            },
+          });
+          if (prior) {
+            if (
+              prior.requestHash !== command.hash ||
+              prior.taskId !== task.id ||
+              prior.actorId !== context.platformUserId
+            )
+              throw putawayError(
+                'CONFLICT',
+                'This operation was used for a different bin decision.',
+              );
+            return this.result(prior);
+          }
+          if (
+            task.version !== input.expectedVersion ||
+            !['OPEN', 'ASSIGNED'].includes(task.status) ||
+            task.confirmedQty !== 0 ||
+            task.toBinId === input.toBinId.toLowerCase()
           )
             throw putawayError(
               'CONFLICT',
-              'This operation was used for a different bin decision.',
+              'Reload the current unconfirmed task and choose a different destination.',
             );
-          return this.result(prior);
-        }
-        if (
-          task.version !== input.expectedVersion ||
-          !['OPEN', 'ASSIGNED'].includes(task.status) ||
-          task.confirmedQty !== 0 ||
-          task.toBinId === input.toBinId.toLowerCase()
-        )
-          throw putawayError(
-            'CONFLICT',
-            'Reload the current unconfirmed task and choose a different destination.',
-          );
-        await tx.$queryRaw`SELECT id FROM bin_locations WHERE warehouse_id=${task.warehouseId}::uuid AND id IN(${task.fromBinId}::uuid,${task.toBinId}::uuid,${input.toBinId}::uuid) ORDER BY id FOR UPDATE`;
-        const target = await tx.binLocation.findFirst({
-          where: {
-            id: input.toBinId.toLowerCase(),
-            warehouseId: task.warehouseId,
-            isActive: true,
-            orcaZone: { isActive: true, zoneType: 'STORAGE' },
-          },
-          select: { id: true, code: true },
-        });
-        if (!target)
-          throw putawayError(
-            'CONFLICT',
-            'Choose active storage in this assigned warehouse.',
-          );
-        const proof = await tx.putawayBinOverride.create({
-          data: {
-            tenantId: task.tenantId,
-            warehouseId: task.warehouseId,
-            taskId: task.id,
-            actorId: context.platformUserId ?? '',
-            fromBinId: task.toBinId,
-            toBinId: target.id,
-            fromBinCode: task.orcaToBin.code,
-            toBinCode: target.code,
-            reason: input.reason,
-            expectedVersion: task.version,
-            operationKey: command.key,
-            requestHash: command.hash,
-          },
-        });
-        // SQL rechecks the existing source/lot/QC/capacity invariants under ordered bin locks.
-        await tx.putawayTask.update({
-          where: { id: task.id },
-          data: { toBinId: target.id, version: { increment: 1 } },
-        });
-        await tx.binOccupancy.createMany({
-          data: [
-            {
-              binId: target.id,
+          await tx.$queryRaw`SELECT id FROM bin_locations WHERE warehouse_id=${task.warehouseId}::uuid AND id IN(${task.fromBinId}::uuid,${task.toBinId}::uuid,${input.toBinId}::uuid) ORDER BY id FOR UPDATE`;
+          const target = await tx.binLocation.findFirst({
+            where: {
+              id: input.toBinId.toLowerCase(),
+              warehouseId: task.warehouseId,
+              isActive: true,
+              orcaZone: { isActive: true, zoneType: 'STORAGE' },
+            },
+            select: { id: true, code: true },
+          });
+          if (!target)
+            throw putawayError(
+              'CONFLICT',
+              'Choose active storage in this assigned warehouse.',
+            );
+          const proof = await tx.putawayBinOverride.create({
+            data: {
               tenantId: task.tenantId,
               warehouseId: task.warehouseId,
-              claimedAt: proof.createdAt,
+              taskId: task.id,
+              actorId: context.platformUserId ?? '',
+              fromBinId: task.toBinId,
+              toBinId: target.id,
+              fromBinCode: task.orcaToBin.code,
+              toBinCode: target.code,
+              reason: input.reason,
+              expectedVersion: task.version,
+              operationKey: command.key,
+              requestHash: command.hash,
             },
-          ],
-          skipDuplicates: true,
-        });
-        await tx.$executeRaw`DELETE FROM bin_occupancies o WHERE o.bin_id=${task.toBinId}::uuid AND o.tenant_id=${task.tenantId}::uuid AND o.warehouse_id=${task.warehouseId}::uuid
+          });
+          // SQL rechecks the existing source/lot/QC/capacity invariants under ordered bin locks.
+          await tx.putawayTask.update({
+            where: { id: task.id },
+            data: { toBinId: target.id, version: { increment: 1 } },
+          });
+          await tx.binOccupancy.createMany({
+            data: [
+              {
+                binId: target.id,
+                tenantId: task.tenantId,
+                warehouseId: task.warehouseId,
+                claimedAt: proof.createdAt,
+              },
+            ],
+            skipDuplicates: true,
+          });
+          await tx.$executeRaw`DELETE FROM bin_occupancies o WHERE o.bin_id=${task.toBinId}::uuid AND o.tenant_id=${task.tenantId}::uuid AND o.warehouse_id=${task.warehouseId}::uuid
           AND NOT EXISTS(SELECT 1 FROM inventory_stocks i WHERE i.bin_id=o.bin_id AND (i.on_hand_qty>0 OR i.reserved_qty>0))
           AND NOT EXISTS(SELECT 1 FROM putaway_tasks t WHERE t.to_bin_id=o.bin_id AND t.status IN ('OPEN','ASSIGNED') AND t.confirmed_qty<t.qty)`;
-        return this.result(proof);
-      });
+          return this.result(proof);
+        })
+        .then((res) => {
+          void this.realtime
+            ?.emitDomainSignal({
+              dedupKey: `putaway-bin-override:${res.id}`,
+              topic: 'putaway.bin_overridden',
+              warehouseId: context.warehouseId,
+              payload: {
+                taskId: res.taskId,
+                fromBinCode: res.fromBinCode,
+                toBinCode: res.toBinCode,
+                reason: res.reason,
+              },
+            })
+            .catch(() => undefined);
+          return res;
+        });
     } catch (error) {
       if (
         (error instanceof Prisma.PrismaClientKnownRequestError &&

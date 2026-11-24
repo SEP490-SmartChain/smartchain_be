@@ -1,6 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { Injectable, Optional } from '@nestjs/common';
-import { EvidenceStorage, UploadRateLimiter } from '@orca/shared';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import {
+  EvidenceStorage,
+  RealtimeEventBusPort,
+  UploadRateLimiter,
+} from '@orca/shared';
 import { Prisma } from '@prisma/client';
 import {
   PrismaService,
@@ -68,6 +72,9 @@ export class PickingService {
     private readonly shortInventory: PickShortageInventoryService,
     @Optional() private readonly evidenceStorage?: EvidenceStorage,
     @Optional() private readonly evidenceLimiter?: UploadRateLimiter,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   private async evidenceScope(
@@ -807,127 +814,152 @@ export class PickingService {
   }
   async confirm(lineId: string, input: PickScanDto, context: OrcaRlsContext) {
     this.scope(context, 'inventory.update');
-    return this.db.withOrcaContext(context, async (tx) => {
-      await this.role(tx, context, false, true);
-      const line = await this.line(tx, lineId, context);
-      return this.operation(
-        tx,
-        context,
-        input.clientScanId,
-        'SCAN',
-        { lineId, ...input },
-        async () => {
-          this.assertParentReady(line.parentReady);
-          if (line.version !== input.expectedVersion)
-            throw pickError(
-              'STALE_VERSION',
-              'Reload the line before another scan.',
+    return this.db
+      .withOrcaContext(context, async (tx) => {
+        await this.role(tx, context, false, true);
+        const line = await this.line(tx, lineId, context);
+        return this.operation(
+          tx,
+          context,
+          input.clientScanId,
+          'SCAN',
+          { lineId, ...input },
+          async () => {
+            this.assertParentReady(line.parentReady);
+            if (line.version !== input.expectedVersion)
+              throw pickError(
+                'STALE_VERSION',
+                'Reload the line before another scan.',
+              );
+            if (
+              await tx.operationalException.count({
+                where: {
+                  aggregateId: line.id,
+                  reasonCode: 'PICK_SHORT',
+                  status: 'OPEN',
+                  warehouseId: context.warehouseId,
+                },
+              })
+            )
+              throw pickError(
+                'PICK_SHORT',
+                'Manager must resolve the short pick first.',
+              );
+            const reservation =
+              line.orcaInventoryReservationFulfillmentItemLotId.find(
+                (r) => r.status === 'PICK_ASSIGNED',
+              );
+            // The lot may be omitted only when the bin cannot hold a different lot of this SKU.
+            const isLotImplied =
+              !input.lotScan?.trim() &&
+              !line.orcaProduct.trackExpiry &&
+              (
+                await tx.inventoryStock.groupBy({
+                  by: ['lotId'],
+                  where: {
+                    tenantId: line.tenantId,
+                    warehouseId: line.warehouseId,
+                    binId: line.binId,
+                    productId: line.productId,
+                    onHandQty: { gt: 0 },
+                  },
+                  take: 2,
+                  orderBy: { lotId: 'asc' },
+                })
+              ).length === 1;
+            validatePickScan(
+              {
+                bin: line.orcaBin.code,
+                sku: line.orcaProduct.sku,
+                lot: line.orcaLot.lotCode,
+                remaining: reservation
+                  ? reservation.qty - reservation.consumedQty
+                  : 0,
+                isLotImplied,
+              },
+              input,
             );
-          if (
-            await tx.operationalException.count({
+            if (!reservation)
+              throw pickError('NOT_ASSIGNED', 'No unpicked hold is assigned.');
+            const approval = await tx.operationalException.findFirst({
               where: {
-                aggregateId: line.id,
+                tenantId: line.tenantId,
+                warehouseId: line.warehouseId,
                 reasonCode: 'PICK_SHORT',
-                status: 'OPEN',
+                status: 'RESOLVED',
+                evidenceRefs: {
+                  path: ['replacementLineIds'],
+                  array_contains: [line.id],
+                },
+              },
+              select: { id: true },
+            });
+            const proof = await tx.pickConfirmation.create({
+              data: {
+                id: randomUUID(),
+                tenantId: line.tenantId,
+                warehouseId: line.warehouseId,
+                fulfillmentItemLotId: line.id,
+                qty: input.qty,
+                pickedByPlatformUserId: context.platformUserId,
+                pickedAt: new Date(),
+                operationKey: input.clientScanId,
+                substitutionApprovalRef: approval?.id ?? null,
+              },
+            });
+            await this.inventory.consume(
+              {
+                tenantId: line.tenantId,
+                warehouseId: line.warehouseId,
+                reservationId: reservation.id,
+                pickConfirmationId: proof.id,
+                operationKey: `pick:${input.clientScanId}`,
+              },
+              context,
+              tx,
+            );
+            const fulfillmentStatus = await this.complete(
+              tx,
+              line.orcaFulfillmentItem.fulfillmentOrderId,
+              line.tenantId,
+              line.pickWaveId,
+            );
+            return {
+              lineId: line.id,
+              fulfillmentOrderId: line.orcaFulfillmentItem.fulfillmentOrderId,
+              fulfillmentStatus,
+              confirmationId: proof.id,
+              pickedQty: line.pickedQty + input.qty,
+              remainingQty:
+                reservation.qty - reservation.consumedQty - input.qty,
+              version: line.version + 1,
+            };
+          },
+        );
+      })
+      .then((res) => {
+        if (
+          res &&
+          typeof res === 'object' &&
+          !Array.isArray(res) &&
+          res['fulfillmentStatus'] === 'PICKED' &&
+          typeof res['fulfillmentOrderId'] === 'string'
+        ) {
+          const fulfillmentOrderId = res['fulfillmentOrderId'];
+          void this.realtime
+            ?.emitDomainSignal({
+              dedupKey: `order-picked-for-packing:${fulfillmentOrderId}`,
+              topic: 'order.picked_ready_for_packing',
+              warehouseId: context.warehouseId,
+              payload: {
+                fulfillmentOrderId,
                 warehouseId: context.warehouseId,
               },
             })
-          )
-            throw pickError(
-              'PICK_SHORT',
-              'Manager must resolve the short pick first.',
-            );
-          const reservation =
-            line.orcaInventoryReservationFulfillmentItemLotId.find(
-              (r) => r.status === 'PICK_ASSIGNED',
-            );
-          // The lot may be omitted only when the bin cannot hold a different lot of this SKU.
-          const isLotImplied =
-            !input.lotScan?.trim() &&
-            !line.orcaProduct.trackExpiry &&
-            (
-              await tx.inventoryStock.groupBy({
-                by: ['lotId'],
-                where: {
-                  tenantId: line.tenantId,
-                  warehouseId: line.warehouseId,
-                  binId: line.binId,
-                  productId: line.productId,
-                  onHandQty: { gt: 0 },
-                },
-                take: 2,
-                orderBy: { lotId: 'asc' },
-              })
-            ).length === 1;
-          validatePickScan(
-            {
-              bin: line.orcaBin.code,
-              sku: line.orcaProduct.sku,
-              lot: line.orcaLot.lotCode,
-              remaining: reservation
-                ? reservation.qty - reservation.consumedQty
-                : 0,
-              isLotImplied,
-            },
-            input,
-          );
-          if (!reservation)
-            throw pickError('NOT_ASSIGNED', 'No unpicked hold is assigned.');
-          const approval = await tx.operationalException.findFirst({
-            where: {
-              tenantId: line.tenantId,
-              warehouseId: line.warehouseId,
-              reasonCode: 'PICK_SHORT',
-              status: 'RESOLVED',
-              evidenceRefs: {
-                path: ['replacementLineIds'],
-                array_contains: [line.id],
-              },
-            },
-            select: { id: true },
-          });
-          const proof = await tx.pickConfirmation.create({
-            data: {
-              id: randomUUID(),
-              tenantId: line.tenantId,
-              warehouseId: line.warehouseId,
-              fulfillmentItemLotId: line.id,
-              qty: input.qty,
-              pickedByPlatformUserId: context.platformUserId,
-              pickedAt: new Date(),
-              operationKey: input.clientScanId,
-              substitutionApprovalRef: approval?.id ?? null,
-            },
-          });
-          await this.inventory.consume(
-            {
-              tenantId: line.tenantId,
-              warehouseId: line.warehouseId,
-              reservationId: reservation.id,
-              pickConfirmationId: proof.id,
-              operationKey: `pick:${input.clientScanId}`,
-            },
-            context,
-            tx,
-          );
-          const fulfillmentStatus = await this.complete(
-            tx,
-            line.orcaFulfillmentItem.fulfillmentOrderId,
-            line.tenantId,
-            line.pickWaveId,
-          );
-          return {
-            lineId: line.id,
-            fulfillmentOrderId: line.orcaFulfillmentItem.fulfillmentOrderId,
-            fulfillmentStatus,
-            confirmationId: proof.id,
-            pickedQty: line.pickedQty + input.qty,
-            remainingQty: reservation.qty - reservation.consumedQty - input.qty,
-            version: line.version + 1,
-          };
-        },
-      );
-    });
+            .catch(() => undefined);
+        }
+        return res;
+      });
   }
   async short(lineId: string, input: PickShortDto, context: OrcaRlsContext) {
     this.scope(context, 'inventory.update');
@@ -961,102 +993,109 @@ export class PickingService {
         }),
       );
     }
-    return this.db.withOrcaContext(context, async (tx) => {
-      await this.role(tx, context, false, true);
-      const line = await this.line(tx, lineId, context);
-      return this.operation(
-        tx,
-        context,
-        input.clientScanId,
-        'SHORT',
-        { lineId, ...input },
-        async () => {
-          this.assertParentReady(line.parentReady);
-          const remaining =
-            line.orcaInventoryReservationFulfillmentItemLotId.reduce(
-              (sum, r) => sum + r.qty - r.consumedQty,
-              0,
-            );
-          if (
-            line.version !== input.expectedVersion ||
-            input.observedQty >= remaining ||
-            !input.reason.trim() ||
-            !input.evidenceKey.trim()
-          )
-            throw pickError(
-              'INVALID_SHORTAGE',
-              'Record evidence and an observed quantity below the remaining hold.',
-              'VALIDATION',
-            );
-          if (
-            await tx.operationalException.count({
-              where: {
-                aggregateId: line.id,
-                reasonCode: 'PICK_SHORT',
-                status: 'OPEN',
-              },
-            })
-          )
-            throw pickError(
-              'PICK_SHORT',
-              'This line already has an unresolved shortage.',
-            );
-          const countId = randomUUID(),
-            id = randomUUID();
-          await tx.operationalException.create({
-            data: {
-              id,
-              tenantId: line.tenantId,
-              warehouseId: line.warehouseId,
-              aggregateType: 'pick_line',
-              aggregateId: line.id,
-              reasonCode: 'PICK_SHORT',
-              status: 'OPEN',
-              correlationId: input.clientScanId,
-              evidenceRefs: {
-                observedQty: input.observedQty,
-                remainingQty: remaining,
-                pickedQty: line.pickedQty,
-                reason: input.reason,
-                evidenceKey: input.evidenceKey,
-                spotCountId: countId,
-                actorId: context.platformUserId,
-              },
-            },
-          });
-          await this.shortInventory.request(id, context, tx);
-          await tx.fulfillmentItemLot.update({
-            where: { id: line.id },
-            data: { version: { increment: 1 } },
-          });
-          if (line.pickWaveId)
-            await tx.pickWave.update({
-              where: { id: line.pickWaveId },
-              data: { status: 'EXCEPTION', version: { increment: 1 } },
-            });
-          await tx.outboxEvent.createMany({
-            data: [
-              {
-                id: randomUUID(),
+    return this.db
+      .withOrcaContext(context, async (tx) => {
+        await this.role(tx, context, false, true);
+        const line = await this.line(tx, lineId, context);
+        return this.operation(
+          tx,
+          context,
+          input.clientScanId,
+          'SHORT',
+          { lineId, ...input },
+          async () => {
+            this.assertParentReady(line.parentReady);
+            const remaining =
+              line.orcaInventoryReservationFulfillmentItemLotId.reduce(
+                (sum, r) => sum + r.qty - r.consumedQty,
+                0,
+              );
+            if (
+              line.version !== input.expectedVersion ||
+              input.observedQty >= remaining ||
+              !input.reason.trim() ||
+              !input.evidenceKey.trim()
+            )
+              throw pickError(
+                'INVALID_SHORTAGE',
+                'Record evidence and an observed quantity below the remaining hold.',
+                'VALIDATION',
+              );
+            if (
+              await tx.operationalException.count({
+                where: {
+                  aggregateId: line.id,
+                  reasonCode: 'PICK_SHORT',
+                  status: 'OPEN',
+                },
+              })
+            )
+              throw pickError(
+                'PICK_SHORT',
+                'This line already has an unresolved shortage.',
+              );
+            const countId = randomUUID(),
+              id = randomUUID();
+            await tx.operationalException.create({
+              data: {
+                id,
                 tenantId: line.tenantId,
                 warehouseId: line.warehouseId,
                 aggregateType: 'pick_line',
                 aggregateId: line.id,
-                type: 'pick.short_reported',
-                payload: { version: 1, shortageId: id, spotCountId: countId },
+                reasonCode: 'PICK_SHORT',
+                status: 'OPEN',
+                correlationId: input.clientScanId,
+                evidenceRefs: {
+                  observedQty: input.observedQty,
+                  remainingQty: remaining,
+                  pickedQty: line.pickedQty,
+                  reason: input.reason,
+                  evidenceKey: input.evidenceKey,
+                  spotCountId: countId,
+                  actorId: context.platformUserId,
+                },
               },
-            ],
-          });
-          return {
-            shortageId: id,
-            status: 'PICK_SHORT',
-            spotCountId: countId,
-            pickedQty: line.pickedQty,
-            version: line.version + 1,
-          };
-        },
-      );
-    });
+            });
+            await this.shortInventory.request(id, context, tx);
+            await tx.fulfillmentItemLot.update({
+              where: { id: line.id },
+              data: { version: { increment: 1 } },
+            });
+            if (line.pickWaveId)
+              await tx.pickWave.update({
+                where: { id: line.pickWaveId },
+                data: { status: 'EXCEPTION', version: { increment: 1 } },
+              });
+            await tx.outboxEvent.createMany({
+              data: [
+                {
+                  id: randomUUID(),
+                  tenantId: line.tenantId,
+                  warehouseId: line.warehouseId,
+                  aggregateType: 'pick_line',
+                  aggregateId: line.id,
+                  type: 'pick.short_reported',
+                  payload: { version: 1, shortageId: id, spotCountId: countId },
+                },
+              ],
+            });
+            return {
+              shortageId: id,
+              status: 'PICK_SHORT',
+              spotCountId: countId,
+              pickedQty: line.pickedQty,
+              version: line.version + 1,
+            };
+          },
+        );
+      })
+      .then((res) => {
+        void this.realtime
+          ?.publishWakeup('outbox_realtime')
+          .catch(() => undefined);
+        return res;
+      });
   }
   async replace(
     shortageId: string,
@@ -1069,98 +1108,129 @@ export class PickingService {
       ...context,
       action: 'inventory.update' as const,
     };
-    return this.db.withOrcaContext(inventoryContext, async (tx) => {
-      await this.role(tx, context, true);
-      return this.operation(
-        tx,
-        inventoryContext,
-        input.clientScanId,
-        'REPLACE',
-        { shortageId, ...input },
-        async () => {
-          await tx.$queryRaw`SELECT id FROM operational_exceptions WHERE id=${shortageId}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
-          const shortage = await tx.operationalException.findFirst({
-            where: {
-              id: shortageId,
-              warehouseId: context.warehouseId,
-              reasonCode: 'PICK_SHORT',
-              status: 'OPEN',
-              aggregateType: 'pick_line',
-            },
-          });
-          if (!shortage || !input.reason.trim())
-            throw pickError(
-              'NOT_FOUND',
-              'Open shortage and approval reason are required.',
-              'NOT_FOUND',
-            );
-          const line = await this.line(tx, shortage.aggregateId, context, true);
-          this.assertParentReady(line.parentReady);
-          const reservation =
-            line.orcaInventoryReservationFulfillmentItemLotId.find(
-              (r) => r.status === 'PICK_ASSIGNED',
-            );
-          if (!reservation)
-            throw pickError(
-              'NO_REPLACEMENT',
-              'The source reservation is no longer assigned.',
-            );
-          const holds = await this.inventory.reserveFefo(
-            {
-              tenantId: line.tenantId,
-              warehouseId: line.warehouseId,
-              fulfillmentOrderId: line.orcaFulfillmentItem.fulfillmentOrderId,
-              fulfillmentItemId: line.orcaFulfillmentItem.id,
-              productId: line.productId,
-              qty: reservation.qty - reservation.consumedQty,
-              operationKey: `replace:${input.clientScanId}`,
-              replacementReservationId: reservation.id,
-              substitutionApprovalRef: shortage.id,
-            },
-            inventoryContext,
-            tx,
-          );
-          await tx.fulfillmentItemLot.updateMany({
-            where: { id: { in: holds.map((h) => h.fulfillmentItemLotId) } },
-            data: { pickWaveId: line.pickWaveId, version: { increment: 1 } },
-          });
-          await tx.operationalException.update({
-            where: { id: shortage.id },
-            data: {
-              status: 'RESOLVED',
-              resolutionRef: input.clientScanId,
-              evidenceRefs: {
-                reported: shortage.evidenceRefs,
-                approvedBy: context.platformUserId,
-                // Product decision 2026-11-18: one operator may hold Manager and Staff roles and
-                // approve their own shortage (UC-84); the self-approval is kept for audit.
-                isSelfApproved:
-                  isJsonObject(shortage.evidenceRefs) &&
-                  shortage.evidenceRefs['actorId'] === context.platformUserId,
-                approvedAt: new Date().toISOString(),
-                reason: input.reason,
-                replacements: holds.map((h) => ({
-                  lotId: h.lotId,
-                  binId: h.binId,
-                  qty: h.qty,
-                })),
-                replacementLineIds: holds.map((h) => h.fulfillmentItemLotId),
+    return this.db
+      .withOrcaContext(inventoryContext, async (tx) => {
+        await this.role(tx, context, true);
+        return this.operation(
+          tx,
+          inventoryContext,
+          input.clientScanId,
+          'REPLACE',
+          { shortageId, ...input },
+          async () => {
+            await tx.$queryRaw`SELECT id FROM operational_exceptions WHERE id=${shortageId}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
+            const shortage = await tx.operationalException.findFirst({
+              where: {
+                id: shortageId,
+                warehouseId: context.warehouseId,
+                reasonCode: 'PICK_SHORT',
+                status: 'OPEN',
+                aggregateType: 'pick_line',
               },
-            },
-          });
-          if (line.pickWaveId)
-            await tx.pickWave.update({
-              where: { id: line.pickWaveId },
-              data: { status: 'IN_PROGRESS', version: { increment: 1 } },
             });
-          return {
-            shortageId: shortage.id,
-            status: 'RESOLVED',
-            replacementLineIds: holds.map((h) => h.fulfillmentItemLotId),
-          };
-        },
-      );
-    });
+            if (!shortage || !input.reason.trim())
+              throw pickError(
+                'NOT_FOUND',
+                'Open shortage and approval reason are required.',
+                'NOT_FOUND',
+              );
+            const line = await this.line(
+              tx,
+              shortage.aggregateId,
+              context,
+              true,
+            );
+            this.assertParentReady(line.parentReady);
+            const reservation =
+              line.orcaInventoryReservationFulfillmentItemLotId.find(
+                (r) => r.status === 'PICK_ASSIGNED',
+              );
+            if (!reservation)
+              throw pickError(
+                'NO_REPLACEMENT',
+                'The source reservation is no longer assigned.',
+              );
+            const holds = await this.inventory.reserveFefo(
+              {
+                tenantId: line.tenantId,
+                warehouseId: line.warehouseId,
+                fulfillmentOrderId: line.orcaFulfillmentItem.fulfillmentOrderId,
+                fulfillmentItemId: line.orcaFulfillmentItem.id,
+                productId: line.productId,
+                qty: reservation.qty - reservation.consumedQty,
+                operationKey: `replace:${input.clientScanId}`,
+                replacementReservationId: reservation.id,
+                substitutionApprovalRef: shortage.id,
+              },
+              inventoryContext,
+              tx,
+            );
+            await tx.fulfillmentItemLot.updateMany({
+              where: { id: { in: holds.map((h) => h.fulfillmentItemLotId) } },
+              data: { pickWaveId: line.pickWaveId, version: { increment: 1 } },
+            });
+            await tx.operationalException.update({
+              where: { id: shortage.id },
+              data: {
+                status: 'RESOLVED',
+                resolutionRef: input.clientScanId,
+                evidenceRefs: {
+                  reported: shortage.evidenceRefs,
+                  approvedBy: context.platformUserId,
+                  // Product decision 2026-11-18: one operator may hold Manager and Staff roles and
+                  // approve their own shortage (UC-84); the self-approval is kept for audit.
+                  isSelfApproved:
+                    isJsonObject(shortage.evidenceRefs) &&
+                    shortage.evidenceRefs['actorId'] === context.platformUserId,
+                  approvedAt: new Date().toISOString(),
+                  reason: input.reason,
+                  replacements: holds.map((h) => ({
+                    lotId: h.lotId,
+                    binId: h.binId,
+                    qty: h.qty,
+                  })),
+                  replacementLineIds: holds.map((h) => h.fulfillmentItemLotId),
+                },
+              },
+            });
+            if (line.pickWaveId)
+              await tx.pickWave.update({
+                where: { id: line.pickWaveId },
+                data: { status: 'IN_PROGRESS', version: { increment: 1 } },
+              });
+            return {
+              shortageId: shortage.id,
+              status: 'RESOLVED',
+              replacementLineIds: holds.map((h) => h.fulfillmentItemLotId),
+            };
+          },
+        );
+      })
+      .then((res) => {
+        if (
+          res &&
+          typeof res === 'object' &&
+          !Array.isArray(res) &&
+          typeof res['shortageId'] === 'string' &&
+          Array.isArray(res['replacementLineIds'])
+        ) {
+          const shortageId = res['shortageId'];
+          const replacementCount = res['replacementLineIds'].length;
+          void this.realtime
+            ?.emitDomainSignal({
+              dedupKey: `pick-short-replaced:${shortageId}`,
+              topic: 'pick.short_replaced',
+              warehouseId: context.warehouseId,
+              payload: {
+                shortageId,
+                replacementCount,
+                warehouseId: context.warehouseId,
+              },
+            })
+            .catch(() => undefined);
+        }
+        return res;
+      });
   }
   private async line(
     tx: Prisma.TransactionClient,

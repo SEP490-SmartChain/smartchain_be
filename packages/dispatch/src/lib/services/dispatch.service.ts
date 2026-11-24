@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { DeploymentEnvironment } from '@prisma/client';
 import {
@@ -9,6 +9,7 @@ import {
 import type { OrcaSystemRlsContext } from '@orca/db';
 import {
   ApplicationError,
+  RealtimeEventBusPort,
   ShipmentLabelStorage,
   shipmentLabelFormat,
   shipmentLabelKey,
@@ -38,6 +39,9 @@ export class DispatchService {
     private readonly breaker: RedisCarrierBreaker,
     private readonly client: CarrierBookingClient,
     private readonly labels: ShipmentLabelStorage,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
   private environment(): DeploymentEnvironment {
     try {
@@ -493,6 +497,18 @@ export class DispatchService {
         reason !== 'DISPATCH.BREAKER_UNAVAILABLE'
       ) {
         await this.repository.failure(job, lease, reason, null);
+        void this.realtime
+          ?.emitDomainSignal({
+            dedupKey: `label-failed:${lease.shipment.id}:${reason}`,
+            topic: 'shipment.label_failed',
+            tenantId: lease.shipment.tenantId,
+            warehouseId: lease.shipment.warehouseId,
+            payload: {
+              shipmentId: lease.shipment.id,
+              reason,
+            },
+          })
+          .catch(() => undefined);
         return;
       }
       await this.repository.defer(
@@ -518,6 +534,19 @@ export class DispatchService {
       const key = this.labelKey(row.tenantId, row.id, label);
       await this.labels.put(key, label);
       await this.repository.labelSaved(job, lease, key);
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `label-ready:${row.id}`,
+          topic: 'shipment.label_ready',
+          tenantId: row.tenantId,
+          warehouseId: row.warehouseId,
+          payload: {
+            shipmentId: row.id,
+            trackingNumber,
+            labelKey: key,
+          },
+        })
+        .catch(() => undefined);
     } catch (error) {
       const reason =
         error instanceof ApplicationError

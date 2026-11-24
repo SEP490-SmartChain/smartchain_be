@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma, type ReceiptReview } from '@prisma/client';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
 import {
   ASN_RECEIVED_TOPIC,
+  RealtimeEventBusPort,
   isAsnReceivedEventV1,
   type AsnReceivedEventV1,
 } from '@orca/shared';
@@ -169,6 +170,9 @@ export class ReceiptReviewService {
   constructor(
     private readonly db: PrismaService,
     private readonly clock: InventoryClock,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
   private async hasEvidence(
     tx: Prisma.TransactionClient,
@@ -279,304 +283,313 @@ export class ReceiptReviewService {
     const actor =
       context.actorScope === 'PLATFORM' ? context.platformUserId : '';
     try {
-      return await this.db.withOrcaContext(context, async (tx) => {
-        await tx.$executeRaw`SET LOCAL lock_timeout='3s'`;
-        await tx.$queryRaw`SELECT id FROM inbound_shipments WHERE id=${asnId}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
-        await tx.$queryRaw`SELECT id FROM inbound_receipts WHERE inbound_shipment_id=${asnId}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
-        const receipt = await this.receipt(tx, asnId, context);
-        const prior = await tx.receiptReview.findFirst({
-          where: {
-            tenantId: receipt.tenantId,
-            operationKey: input.operationKey,
-          },
-        });
-        if (prior) {
+      return await this.db
+        .withOrcaContext(context, async (tx) => {
+          await tx.$executeRaw`SET LOCAL lock_timeout='3s'`;
+          await tx.$queryRaw`SELECT id FROM inbound_shipments WHERE id=${asnId}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
+          await tx.$queryRaw`SELECT id FROM inbound_receipts WHERE inbound_shipment_id=${asnId}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
+          const receipt = await this.receipt(tx, asnId, context);
+          const prior = await tx.receiptReview.findFirst({
+            where: {
+              tenantId: receipt.tenantId,
+              operationKey: input.operationKey,
+            },
+          });
+          if (prior) {
+            if (
+              prior.receiptId !== receipt.id ||
+              prior.payloadHash !== normalized.hash ||
+              prior.reviewedByPlatformUserId !== actor
+            )
+              throw reviewError(
+                'CONFLICT',
+                'This operation already belongs to a different review.',
+              );
+            return project(prior);
+          }
+          const state = readiness(
+            receipt,
+            await this.hasEvidence(
+              tx,
+              receipt.id,
+              receipt.receivingRound,
+              staffFinalization,
+            ),
+          );
+          const inspectionIds = receipt.counts
+            .flatMap((c) =>
+              c.records.flatMap((r) => r.inspections.map((q) => q.id)),
+            )
+            .sort();
+          const discrepancyIds = receipt.discrepancies.map((d) => d.id).sort();
           if (
-            prior.receiptId !== receipt.id ||
-            prior.payloadHash !== normalized.hash ||
-            prior.reviewedByPlatformUserId !== actor
+            !state.ready ||
+            receipt.version !== input.expectedVersion ||
+            JSON.stringify(inspectionIds) !==
+              JSON.stringify(normalized.inspectionIds) ||
+            JSON.stringify(discrepancyIds) !==
+              JSON.stringify(normalized.discrepancyIds) ||
+            (input.decision === 'APPROVE' && !state.canApprove)
           )
             throw reviewError(
               'CONFLICT',
-              'This operation already belongs to a different review.',
+              'Reload complete count, QC and discrepancy evidence before deciding.',
             );
-          return project(prior);
-        }
-        const state = readiness(
-          receipt,
-          await this.hasEvidence(
-            tx,
-            receipt.id,
-            receipt.receivingRound,
-            staffFinalization,
-          ),
-        );
-        const inspectionIds = receipt.counts
-          .flatMap((c) =>
-            c.records.flatMap((r) => r.inspections.map((q) => q.id)),
+          const now = this.clock.now();
+          if (
+            !Number.isFinite(now.getTime()) ||
+            now < receipt.startedAt ||
+            receipt.counts.some(
+              (c) =>
+                now < c.countedAt ||
+                c.records.some((r) =>
+                  r.inspections.some((q) => now < q.inspectedAt),
+                ),
+            )
           )
-          .sort();
-        const discrepancyIds = receipt.discrepancies.map((d) => d.id).sort();
-        if (
-          !state.ready ||
-          receipt.version !== input.expectedVersion ||
-          JSON.stringify(inspectionIds) !==
-            JSON.stringify(normalized.inspectionIds) ||
-          JSON.stringify(discrepancyIds) !==
-            JSON.stringify(normalized.discrepancyIds) ||
-          (input.decision === 'APPROVE' && !state.canApprove)
-        )
-          throw reviewError(
-            'CONFLICT',
-            'Reload complete count, QC and discrepancy evidence before deciding.',
-          );
-        const now = this.clock.now();
-        if (
-          !Number.isFinite(now.getTime()) ||
-          now < receipt.startedAt ||
-          receipt.counts.some(
-            (c) =>
-              now < c.countedAt ||
-              c.records.some((r) =>
-                r.inspections.some((q) => now < q.inspectedAt),
+            throw reviewError(
+              'CONFLICT',
+              'Review must follow physical count and QC evidence.',
+            );
+          for (const record of receipt.counts.flatMap((c) => c.records)) {
+            await tx.$queryRaw`SELECT id FROM receiving_records WHERE id=${record.id}::uuid FOR UPDATE`;
+            await tx.$queryRaw`SELECT id FROM product_lots WHERE id=${record.lotId}::uuid FOR SHARE`;
+            await tx.$queryRaw`SELECT id FROM products WHERE id=${record.orcaLot.productId}::uuid FOR SHARE`;
+            if (input.decision === 'APPROVE') {
+              const qc = record.inspections[0];
+              if (!qc)
+                throw reviewError(
+                  'CONFLICT',
+                  'The current physical QC proposal is unavailable.',
+                );
+              const photos = await tx.receiptEvidence.count({
+                where: {
+                  id: { in: qc.photoIds },
+                  receivingRecordId: record.id,
+                  verifiedAt: { not: null },
+                  deletedAt: null,
+                },
+              });
+              if (photos !== qc.photoIds.length)
+                throw reviewError(
+                  'CONFLICT',
+                  'The QC photos must remain verified.',
+                );
+              const [calendar] = await tx.$queryRaw<
+                { localDate: string }[]
+              >`SELECT (${record.receivedAt}::timestamptz AT TIME ZONE time_zone)::date::text AS "localDate" FROM warehouses WHERE id=${record.warehouseId}::uuid`;
+              if (!calendar)
+                throw reviewError(
+                  'NOT_FOUND',
+                  'Warehouse calendar is unavailable.',
+                );
+              const lot = await tx.productLot.findUniqueOrThrow({
+                where: { id: record.lotId },
+                include: { orcaProduct: true },
+              });
+              const dates = countLotDates(
+                {
+                  lotCode: lot.lotCode,
+                  receivedQty: record.receivedQty,
+                  manufacturedOn: lot.manufacturedOn
+                    ?.toISOString()
+                    .slice(0, 10),
+                  expiresOn: lot.expiresOn?.toISOString().slice(0, 10),
+                },
+                {
+                  manufactureRequired: lot.orcaProduct.manufactureRequired,
+                  trackExpiry: lot.orcaProduct.trackExpiry,
+                  shelfLifeDays: lot.orcaProduct.shelfLifeDays,
+                  minimumPct: Number(lot.orcaProduct.minInboundShelfLifePct),
+                },
+                calendar.localDate,
+              );
+              if (
+                qc.acceptedQty > 0 &&
+                (dates.requiresQuarantine ||
+                  !['SELLABLE', 'NEAR_EXPIRY'].includes(lot.status))
+              )
+                throw reviewError(
+                  'CONFLICT',
+                  'Accepted units are no longer eligible; return them for another inspection.',
+                );
+            }
+          }
+          const noStock =
+            staffFinalization &&
+            receipt.counts.every((count) =>
+              count.records.every(
+                ({ inspections: [qc] }) =>
+                  qc && qc.acceptedQty === 0 && qc.quarantinedQty === 0,
               ),
-          )
-        )
-          throw reviewError(
-            'CONFLICT',
-            'Review must follow physical count and QC evidence.',
-          );
-        for (const record of receipt.counts.flatMap((c) => c.records)) {
-          await tx.$queryRaw`SELECT id FROM receiving_records WHERE id=${record.id}::uuid FOR UPDATE`;
-          await tx.$queryRaw`SELECT id FROM product_lots WHERE id=${record.lotId}::uuid FOR SHARE`;
-          await tx.$queryRaw`SELECT id FROM products WHERE id=${record.orcaLot.productId}::uuid FOR SHARE`;
-          if (input.decision === 'APPROVE') {
+            );
+          const id = randomUUID(),
+            notificationEventId = randomUUID();
+          const review = await tx.receiptReview.create({
+            data: {
+              id,
+              tenantId: receipt.tenantId,
+              warehouseId: receipt.warehouseId,
+              receiptId: receipt.id,
+              operationKey: input.operationKey,
+              payloadHash: normalized.hash,
+              decision: input.decision,
+              reason: normalized.reason,
+              inspectionIds,
+              discrepancyIds,
+              receiptVersion: receipt.version + 1,
+              receivingRound: receipt.receivingRound,
+              reviewedByPlatformUserId: actor,
+              reviewedAt: now,
+              notificationEventId,
+            },
+          });
+          for (const record of receipt.counts.flatMap((c) => c.records)) {
             const qc = record.inspections[0];
             if (!qc)
               throw reviewError(
                 'CONFLICT',
                 'The current physical QC proposal is unavailable.',
               );
-            const photos = await tx.receiptEvidence.count({
-              where: {
-                id: { in: qc.photoIds },
-                receivingRecordId: record.id,
-                verifiedAt: { not: null },
-                deletedAt: null,
-              },
+            await tx.receivingRecord.update({
+              where: { id: record.id },
+              data:
+                input.decision === 'APPROVE'
+                  ? {
+                      acceptedQty: qc.acceptedQty,
+                      quarantinedQty: qc.quarantinedQty,
+                      rejectedQty: qc.rejectedQty,
+                      qcState: 'APPROVED',
+                      approvedByPlatformUserId: actor,
+                      evidenceKey: `receipt-review:${id}:${record.id}`,
+                    }
+                  : { qcState: 'PENDING' },
             });
-            if (photos !== qc.photoIds.length)
-              throw reviewError(
-                'CONFLICT',
-                'The QC photos must remain verified.',
-              );
-            const [calendar] = await tx.$queryRaw<
-              { localDate: string }[]
-            >`SELECT (${record.receivedAt}::timestamptz AT TIME ZONE time_zone)::date::text AS "localDate" FROM warehouses WHERE id=${record.warehouseId}::uuid`;
-            if (!calendar)
-              throw reviewError(
-                'NOT_FOUND',
-                'Warehouse calendar is unavailable.',
-              );
-            const lot = await tx.productLot.findUniqueOrThrow({
-              where: { id: record.lotId },
-              include: { orcaProduct: true },
-            });
-            const dates = countLotDates(
-              {
-                lotCode: lot.lotCode,
-                receivedQty: record.receivedQty,
-                manufacturedOn: lot.manufacturedOn?.toISOString().slice(0, 10),
-                expiresOn: lot.expiresOn?.toISOString().slice(0, 10),
-              },
-              {
-                manufactureRequired: lot.orcaProduct.manufactureRequired,
-                trackExpiry: lot.orcaProduct.trackExpiry,
-                shelfLifeDays: lot.orcaProduct.shelfLifeDays,
-                minimumPct: Number(lot.orcaProduct.minInboundShelfLifePct),
-              },
-              calendar.localDate,
-            );
-            if (
-              qc.acceptedQty > 0 &&
-              (dates.requiresQuarantine ||
-                !['SELLABLE', 'NEAR_EXPIRY'].includes(lot.status))
-            )
-              throw reviewError(
-                'CONFLICT',
-                'Accepted units are no longer eligible; return them for another inspection.',
-              );
           }
-        }
-        const noStock =
-          staffFinalization &&
-          receipt.counts.every((count) =>
-            count.records.every(
-              ({ inspections: [qc] }) =>
-                qc && qc.acceptedQty === 0 && qc.quarantinedQty === 0,
-            ),
-          );
-        const id = randomUUID(),
-          notificationEventId = randomUUID();
-        const review = await tx.receiptReview.create({
-          data: {
-            id,
-            tenantId: receipt.tenantId,
-            warehouseId: receipt.warehouseId,
-            receiptId: receipt.id,
-            operationKey: input.operationKey,
-            payloadHash: normalized.hash,
-            decision: input.decision,
-            reason: normalized.reason,
-            inspectionIds,
-            discrepancyIds,
-            receiptVersion: receipt.version + 1,
-            receivingRound: receipt.receivingRound,
-            reviewedByPlatformUserId: actor,
-            reviewedAt: now,
-            notificationEventId,
-          },
-        });
-        for (const record of receipt.counts.flatMap((c) => c.records)) {
-          const qc = record.inspections[0];
-          if (!qc)
-            throw reviewError(
-              'CONFLICT',
-              'The current physical QC proposal is unavailable.',
-            );
-          await tx.receivingRecord.update({
-            where: { id: record.id },
-            data:
-              input.decision === 'APPROVE'
-                ? {
-                    acceptedQty: qc.acceptedQty,
-                    quarantinedQty: qc.quarantinedQty,
-                    rejectedQty: qc.rejectedQty,
-                    qcState: 'APPROVED',
-                    approvedByPlatformUserId: actor,
-                    evidenceKey: `receipt-review:${id}:${record.id}`,
-                  }
-                : { qcState: 'PENDING' },
+          await tx.inboundReceipt.update({
+            where: { id: receipt.id },
+            data: {
+              version: { increment: 1 },
+              status: noStock
+                ? 'COMPLETED'
+                : input.decision === 'APPROVE'
+                  ? 'APPROVED'
+                  : 'RECEIVING',
+              ...(noStock ? { completedAt: now } : {}),
+              ...(input.decision === 'RETURN'
+                ? { receivingRound: { increment: 1 } }
+                : {}),
+            },
           });
-        }
-        await tx.inboundReceipt.update({
-          where: { id: receipt.id },
-          data: {
-            version: { increment: 1 },
-            status: noStock
-              ? 'COMPLETED'
-              : input.decision === 'APPROVE'
-                ? 'APPROVED'
-                : 'RECEIVING',
-            ...(noStock ? { completedAt: now } : {}),
-            ...(input.decision === 'RETURN'
-              ? { receivingRound: { increment: 1 } }
-              : {}),
-          },
-        });
-        await tx.inboundShipment.update({
-          where: { id: asnId },
-          data: {
-            version: { increment: 1 },
-            status: noStock
-              ? 'COMPLETED'
-              : input.decision === 'APPROVE'
-                ? 'READY_FOR_PUTAWAY'
-                : 'RECEIVING',
-          },
-        });
-        await tx.outboxEvent.createMany({
-          data: [
-            {
-              id: notificationEventId,
-              tenantId: receipt.tenantId,
-              warehouseId: receipt.warehouseId,
-              ownerScope: 'TENANT',
-              aggregateType: 'receipt_review',
-              aggregateId: id,
-              type: 'receipt.reviewed',
-              status: 'PENDING',
-              schemaVersion: 1,
-              payload: {
-                version: 1,
-                reviewId: id,
-                receiptId: receipt.id,
-                decision: input.decision,
-                receiptVersion: review.receiptVersion,
-              },
+          await tx.inboundShipment.update({
+            where: { id: asnId },
+            data: {
+              version: { increment: 1 },
+              status: noStock
+                ? 'COMPLETED'
+                : input.decision === 'APPROVE'
+                  ? 'READY_FOR_PUTAWAY'
+                  : 'RECEIVING',
             },
-          ],
-        });
-        if (input.decision === 'APPROVE') {
-          const records = receipt.counts.flatMap((count) => count.records);
-          const quantity = (
-            field: 'acceptedQty' | 'quarantinedQty' | 'rejectedQty',
-          ) =>
-            records.reduce(
-              (sum, record) => sum + (record.inspections[0]?.[field] ?? 0),
-              0,
-            );
-          const event: AsnReceivedEventV1 = {
-            eventId: randomUUID(),
-            eventType: ASN_RECEIVED_TOPIC,
-            schemaVersion: 1,
-            occurredAt: now.toISOString(),
-            recordedAt: now.toISOString(),
-            ownerScope: 'TENANT',
-            tenantId: receipt.tenantId,
-            warehouseId: receipt.warehouseId,
-            payload: {
-              asnId,
-              asnCode: receipt.asn.asnCode,
-              receiptId: receipt.id,
-              reviewId: id,
-              receiptVersion: review.receiptVersion,
-              receivedQty: receipt.counts.reduce(
-                (sum, count) => sum + count.receivedQty,
-                0,
-              ),
-              acceptedQty: quantity('acceptedQty'),
-              quarantinedQty: quantity('quarantinedQty'),
-              rejectedQty: quantity('rejectedQty'),
-            },
-          };
-          if (!isAsnReceivedEventV1(event))
-            throw reviewError(
-              'CONFLICT',
-              'The physical receipt summary is invalid.',
-            );
-          // INSERT without RETURNING: Managers do not read the Owner's delivery claims.
-          await tx.receiptNotification.createMany({
-            data: [
-              {
-                id: event.eventId,
-                tenantId: receipt.tenantId,
-                warehouseId: receipt.warehouseId,
-                reviewId: id,
-                payload: { ...event.payload },
-                createdAt: now,
-                updatedAt: now,
-              },
-            ],
           });
           await tx.outboxEvent.createMany({
             data: [
               {
-                id: event.eventId,
+                id: notificationEventId,
                 tenantId: receipt.tenantId,
                 warehouseId: receipt.warehouseId,
                 ownerScope: 'TENANT',
                 aggregateType: 'receipt_review',
                 aggregateId: id,
-                type: ASN_RECEIVED_TOPIC,
+                type: 'receipt.reviewed',
+                status: 'PENDING',
                 schemaVersion: 1,
-                payload: { ...event, payload: { ...event.payload } },
+                payload: {
+                  version: 1,
+                  reviewId: id,
+                  receiptId: receipt.id,
+                  decision: input.decision,
+                  receiptVersion: review.receiptVersion,
+                },
               },
             ],
           });
-        }
-        return project(review);
-      });
+          if (input.decision === 'APPROVE') {
+            const records = receipt.counts.flatMap((count) => count.records);
+            const quantity = (
+              field: 'acceptedQty' | 'quarantinedQty' | 'rejectedQty',
+            ) =>
+              records.reduce(
+                (sum, record) => sum + (record.inspections[0]?.[field] ?? 0),
+                0,
+              );
+            const event: AsnReceivedEventV1 = {
+              eventId: randomUUID(),
+              eventType: ASN_RECEIVED_TOPIC,
+              schemaVersion: 1,
+              occurredAt: now.toISOString(),
+              recordedAt: now.toISOString(),
+              ownerScope: 'TENANT',
+              tenantId: receipt.tenantId,
+              warehouseId: receipt.warehouseId,
+              payload: {
+                asnId,
+                asnCode: receipt.asn.asnCode,
+                receiptId: receipt.id,
+                reviewId: id,
+                receiptVersion: review.receiptVersion,
+                receivedQty: receipt.counts.reduce(
+                  (sum, count) => sum + count.receivedQty,
+                  0,
+                ),
+                acceptedQty: quantity('acceptedQty'),
+                quarantinedQty: quantity('quarantinedQty'),
+                rejectedQty: quantity('rejectedQty'),
+              },
+            };
+            if (!isAsnReceivedEventV1(event))
+              throw reviewError(
+                'CONFLICT',
+                'The physical receipt summary is invalid.',
+              );
+            // INSERT without RETURNING: Managers do not read the Owner's delivery claims.
+            await tx.receiptNotification.createMany({
+              data: [
+                {
+                  id: event.eventId,
+                  tenantId: receipt.tenantId,
+                  warehouseId: receipt.warehouseId,
+                  reviewId: id,
+                  payload: { ...event.payload },
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              ],
+            });
+            await tx.outboxEvent.createMany({
+              data: [
+                {
+                  id: event.eventId,
+                  tenantId: receipt.tenantId,
+                  warehouseId: receipt.warehouseId,
+                  ownerScope: 'TENANT',
+                  aggregateType: 'receipt_review',
+                  aggregateId: id,
+                  type: ASN_RECEIVED_TOPIC,
+                  schemaVersion: 1,
+                  payload: { ...event, payload: { ...event.payload } },
+                },
+              ],
+            });
+          }
+          return project(review);
+        })
+        .then((res) => {
+          void this.realtime
+            ?.publishWakeup('outbox_realtime')
+            .catch(() => undefined);
+          return res;
+        });
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
