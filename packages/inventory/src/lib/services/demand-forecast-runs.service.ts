@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { InjectQueue } from '@nestjs/bullmq';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Queue } from 'bullmq';
 
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
-import { ApplicationError } from '@orca/shared';
+import { ApplicationError, RealtimeEventBusPort } from '@orca/shared';
 
 import { InventoryClock } from '../adapters/inventory-clock';
 import {
@@ -73,6 +73,9 @@ export class DemandForecastRunsService {
     @InjectQueue(DEMAND_FORECAST_QUEUE)
     private readonly queue: Queue<DemandForecastJobInput>,
     private readonly clock: InventoryClock,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   /** Creates or reuses today's run; the server owns the Vietnam business-date cutoff. */
@@ -193,13 +196,29 @@ export class DemandForecastRunsService {
     tenantId: string,
     result: DemandForecastJobResult | null,
   ): Promise<void> {
+    const finalStatus = result?.status ?? 'FAILED';
     await this.db.withSystemJobContext(
       'demand_forecast',
       'inventory.read',
       (tx) =>
-        tx.$executeRaw`UPDATE demand_forecast_runs SET status=${result?.status ?? 'FAILED'},result=${result ? JSON.stringify(result) : null}::jsonb,updated_at=now() WHERE id=${id}::uuid AND tenant_id=${tenantId}::uuid AND status='RUNNING'`,
+        tx.$executeRaw`UPDATE demand_forecast_runs SET status=${finalStatus},result=${result ? JSON.stringify(result) : null}::jsonb,updated_at=now() WHERE id=${id}::uuid AND tenant_id=${tenantId}::uuid AND status='RUNNING'`,
       { jobId: id, tenantId },
     );
+    const topic =
+      finalStatus === 'FAILED' || finalStatus === 'PROVIDER_UNAVAILABLE'
+        ? 'ai.forecast_failed'
+        : 'ai.forecast_completed';
+    void this.realtime
+      ?.emitDomainSignal({
+        dedupKey: `forecast:${id}:${topic}`,
+        topic,
+        tenantId,
+        payload: {
+          jobId: id,
+          status: finalStatus,
+        },
+      })
+      .catch(() => undefined);
   }
 
   /** Serializes quota, duplicate and retry checks for one seller across API processes. */

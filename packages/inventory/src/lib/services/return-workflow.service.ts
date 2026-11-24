@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
-import { EvidenceStorage } from '@orca/shared';
+import { EvidenceStorage, RealtimeEventBusPort } from '@orca/shared';
 import { InventoryClock } from '../adapters/inventory-clock';
 import { inventoryError } from '../domain/inventory-operation.errors';
 import {
@@ -51,6 +51,9 @@ export class ReturnWorkflowService {
     private readonly db: PrismaService,
     private readonly clock: InventoryClock,
     @Optional() private readonly storage?: EvidenceStorage,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   private run<T>(
@@ -301,7 +304,7 @@ export class ReturnWorkflowService {
         'INVALID_SOURCE',
         'Choose each original item-lot once.',
       );
-    return this.run(
+    const res = await this.run(
       context,
       'returns.create',
       ['SELLER_OWNER', 'OPS_DISPATCHER'],
@@ -421,13 +424,15 @@ export class ReturnWorkflowService {
         );
       },
     );
+    void this.realtime?.publishWakeup('outbox_realtime').catch(() => undefined);
+    return res;
   }
   async authorize(
     id: string,
     input: ReturnAuthorizeDto,
     context: OrcaRlsContext,
   ) {
-    return this.run(
+    const res = await this.run(
       context,
       'returns.update',
       ['OPS_DISPATCHER'],
@@ -469,14 +474,18 @@ export class ReturnWorkflowService {
         );
       },
     );
+    void this.realtime?.publishWakeup('outbox_realtime').catch(() => undefined);
+    return res;
   }
   async arrive(id: string, input: ReturnArrivalDto, context: OrcaRlsContext) {
-    return this.run(
+    let scopeMeta: { tenantId: string; warehouseId: string } | null = null;
+    const res = await this.run(
       context,
       'return_receipt.update',
       ['WAREHOUSE_STAFF'],
       async (tx) => {
         const r = await this.locked(tx, id, context);
+        scopeMeta = { tenantId: r.tenantId, warehouseId: r.originWarehouseId };
         return workflowJournal(
           tx,
           context,
@@ -531,6 +540,25 @@ export class ReturnWorkflowService {
         );
       },
     );
+    const meta = scopeMeta as { tenantId: string; warehouseId: string } | null;
+    if (meta) {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `return-arrived:${id}`,
+          topic: 'return.arrived',
+          tenantId: meta.tenantId,
+          warehouseId: meta.warehouseId,
+          payload: {
+            returnOrderId: id,
+            status: res.status,
+          },
+        })
+        .catch(() => undefined);
+      void this.realtime
+        ?.publishWakeup('outbox_realtime')
+        .catch(() => undefined);
+    }
+    return res;
   }
   async evidence(
     id: string,
@@ -581,12 +609,17 @@ export class ReturnWorkflowService {
       input.evidence,
     );
     await workflowStorage(this.storage).verify(evidence);
-    return this.run(
+    let inspectMeta: { tenantId: string; warehouseId: string } | null = null;
+    const res = await this.run(
       context,
       'return_qc.update',
       ['WAREHOUSE_STAFF'],
       async (tx) => {
         const r = await this.locked(tx, id, context);
+        inspectMeta = {
+          tenantId: r.tenantId,
+          warehouseId: r.originWarehouseId,
+        };
         return workflowJournal(
           tx,
           context,
@@ -633,15 +666,38 @@ export class ReturnWorkflowService {
         );
       },
     );
+    const meta = inspectMeta as {
+      tenantId: string;
+      warehouseId: string;
+    } | null;
+    if (meta) {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `return-inspected:${id}:${input.lineId}`,
+          topic: 'return.inspected',
+          tenantId: meta.tenantId,
+          warehouseId: meta.warehouseId,
+          payload: {
+            returnOrderId: id,
+            lineId: input.lineId,
+            classification: input.classification,
+            status: res.status,
+          },
+        })
+        .catch(() => undefined);
+    }
+    return res;
   }
   async review(id: string, input: ReturnReviewDto, context: OrcaRlsContext) {
     workflowReason(input.reason);
-    return this.run(
+    let reviewMeta: { tenantId: string; warehouseId: string } | null = null;
+    const res = await this.run(
       context,
       'return_review.update',
       ['WAREHOUSE_MANAGER'],
       async (tx) => {
         const r = await this.locked(tx, id, context);
+        reviewMeta = { tenantId: r.tenantId, warehouseId: r.originWarehouseId };
         return workflowJournal(
           tx,
           context,
@@ -691,6 +747,24 @@ export class ReturnWorkflowService {
         );
       },
     );
+    const meta = reviewMeta as { tenantId: string; warehouseId: string } | null;
+    if (meta) {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `return-reviewed:${id}:${input.lineId}:${res.version}`,
+          topic: 'return.reviewed',
+          tenantId: meta.tenantId,
+          warehouseId: meta.warehouseId,
+          payload: {
+            returnOrderId: id,
+            lineId: input.lineId,
+            decision: input.decision,
+            status: res.status,
+          },
+        })
+        .catch(() => undefined);
+    }
+    return res;
   }
   async download(id: string, lineId: string, context: OrcaRlsContext) {
     const object = await this.run(

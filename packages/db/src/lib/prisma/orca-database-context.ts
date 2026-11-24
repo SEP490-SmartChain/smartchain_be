@@ -66,6 +66,7 @@ const ORCA_RESOURCES = [
   'shipment',
   'integration_health',
   'reconciliation',
+  'in_app_notification',
   'outbox',
   'exception',
   'ai',

@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
-import { ApplicationError } from '@orca/shared';
+import { ApplicationError, RealtimeEventBusPort } from '@orca/shared';
 
 import { planPutaway } from '../domain/putaway-plan';
 import { readPutawayCandidates } from './putaway-bin-candidates';
@@ -22,6 +22,9 @@ export class PutawayPlanningService {
   constructor(
     private readonly db: PrismaService,
     private readonly clock: InventoryClock,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   async sweep(): Promise<{ planned: number; capacityRequired: number }> {
@@ -61,123 +64,160 @@ export class PutawayPlanningService {
         code: 'INBOUND.PUTAWAY_INVALID',
         message: 'A persisted physical receipt scope is required.',
       });
-    return this.db.withSystemJobContext(
-      'inbound_putaway',
-      'execution.create',
-      async (tx) => {
-        await tx.$executeRaw`SET LOCAL lock_timeout='3s'`;
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`putaway-plan:${recordId}`},0))`;
-        await tx.$queryRaw`SELECT id FROM receiving_records WHERE id=${recordId}::uuid FOR UPDATE`;
-        const record = await tx.receivingRecord.findFirst({
-          where: { id: recordId, tenantId },
-        });
-        if (!record) return { status: 'NO_WORK', taskIds: [] };
-        const ledger = await tx.inventoryTransaction.findFirst({
-          where: {
-            tenantId,
-            refType: 'receiving_record',
-            refId: recordId,
-            type: 'RECEIVE',
-            onHandDelta: record.acceptedQty,
-            orcaStock: { stockState: 'RECEIVING', lotId: record.lotId },
-          },
-          select: { stockId: true, binId: true },
-        });
-        if (!ledger?.stockId || !ledger.binId)
-          return { status: 'NO_WORK', taskIds: [] };
-        // Bin-before-stock order matches the physical inventory facade. No stock quantity is edited.
-        await tx.$queryRaw`SELECT b.id FROM bin_locations b JOIN warehouse_zones z ON z.id=b.zone_id WHERE b.warehouse_id=${record.warehouseId}::uuid AND b.is_active AND z.is_active AND (z.zone_type='STORAGE' OR b.id=${ledger.binId}::uuid) ORDER BY b.id FOR UPDATE OF b`;
-        await tx.$queryRaw`SELECT id FROM inventory_stocks WHERE id=${ledger.stockId}::uuid FOR UPDATE`;
-        const source = await tx.inventoryStock.findFirst({
-          where: {
-            id: ledger.stockId,
-            tenantId,
-            stockState: 'RECEIVING',
-            lotId: record.lotId,
-            binId: ledger.binId,
-          },
-        });
-        if (
-          !source?.unitWeightG ||
-          !source.unitVolumeM3 ||
-          source.unitVolumeM3.lte(0)
-        )
-          return { status: 'NO_WORK', taskIds: [] };
-        const unitWeightG = source.unitWeightG;
-        const unitVolumeM3 = source.unitVolumeM3;
-        const existing = await tx.putawayTask.findMany({
-          where: { tenantId, receivingRecordId: recordId, taskKind: 'INBOUND' },
-          select: { qty: true, status: true },
-        });
-        const remaining =
-          record.acceptedQty -
-          existing
-            .filter((t) => t.status !== 'CANCELLED')
-            .reduce((n, t) => n + t.qty, 0);
-        if (remaining <= 0) return { status: 'NO_WORK', taskIds: [] };
-        const candidates = await readPutawayCandidates(
-          tx,
-          {
-            tenantId,
-            warehouseId: record.warehouseId,
-            productId: source.productId,
-            lotId: record.lotId,
-            unitWeightG,
-            unitVolumeM3,
-          },
-          remaining,
-        );
-        const parts =
-          source.availableQty >= remaining
-            ? planPutaway(remaining, candidates)
-            : null;
-        if (!parts) {
+    return this.db
+      .withSystemJobContext(
+        'inbound_putaway',
+        'execution.create',
+        async (tx): Promise<PutawayPlanningResult> => {
+          await tx.$executeRaw`SET LOCAL lock_timeout='3s'`;
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`putaway-plan:${recordId}`},0))`;
+          await tx.$queryRaw`SELECT id FROM receiving_records WHERE id=${recordId}::uuid FOR UPDATE`;
+          const record = await tx.receivingRecord.findFirst({
+            where: { id: recordId, tenantId },
+          });
+          if (!record) return { status: 'NO_WORK', taskIds: [] };
+          const ledger = await tx.inventoryTransaction.findFirst({
+            where: {
+              tenantId,
+              refType: 'receiving_record',
+              refId: recordId,
+              type: 'RECEIVE',
+              onHandDelta: record.acceptedQty,
+              orcaStock: { stockState: 'RECEIVING', lotId: record.lotId },
+            },
+            select: { stockId: true, binId: true },
+          });
+          if (!ledger?.stockId || !ledger.binId)
+            return { status: 'NO_WORK', taskIds: [] };
+          // Bin-before-stock order matches the physical inventory facade. No stock quantity is edited.
+          await tx.$queryRaw`SELECT b.id FROM bin_locations b JOIN warehouse_zones z ON z.id=b.zone_id WHERE b.warehouse_id=${record.warehouseId}::uuid AND b.is_active AND z.is_active AND (z.zone_type='STORAGE' OR b.id=${ledger.binId}::uuid) ORDER BY b.id FOR UPDATE OF b`;
+          await tx.$queryRaw`SELECT id FROM inventory_stocks WHERE id=${ledger.stockId}::uuid FOR UPDATE`;
+          const source = await tx.inventoryStock.findFirst({
+            where: {
+              id: ledger.stockId,
+              tenantId,
+              stockState: 'RECEIVING',
+              lotId: record.lotId,
+              binId: ledger.binId,
+            },
+          });
+          if (
+            !source?.unitWeightG ||
+            !source.unitVolumeM3 ||
+            source.unitVolumeM3.lte(0)
+          )
+            return { status: 'NO_WORK', taskIds: [] };
+          const unitWeightG = source.unitWeightG;
+          const unitVolumeM3 = source.unitVolumeM3;
+          const existing = await tx.putawayTask.findMany({
+            where: {
+              tenantId,
+              receivingRecordId: recordId,
+              taskKind: 'INBOUND',
+            },
+            select: { qty: true, status: true },
+          });
+          const remaining =
+            record.acceptedQty -
+            existing
+              .filter((t) => t.status !== 'CANCELLED')
+              .reduce((n, t) => n + t.qty, 0);
+          if (remaining <= 0) return { status: 'NO_WORK', taskIds: [] };
+          const candidates = await readPutawayCandidates(
+            tx,
+            {
+              tenantId,
+              warehouseId: record.warehouseId,
+              productId: source.productId,
+              lotId: record.lotId,
+              unitWeightG,
+              unitVolumeM3,
+            },
+            remaining,
+          );
+          const parts =
+            source.availableQty >= remaining
+              ? planPutaway(remaining, candidates)
+              : null;
+          if (!parts) {
+            await this.event(
+              tx,
+              record,
+              'inbound.putaway_capacity_required',
+              [],
+              true,
+            );
+            return { status: 'CAPACITY_REQUIRED', taskIds: [] };
+          }
+          const taskIds: string[] = [];
+          for (const [index, part] of parts.entries()) {
+            await tx.binOccupancy.createMany({
+              data: [
+                {
+                  binId: part.binId,
+                  tenantId,
+                  warehouseId: record.warehouseId,
+                  claimedAt: this.clock.now(),
+                },
+              ],
+              skipDuplicates: true,
+            });
+            const task = await tx.putawayTask.create({
+              data: {
+                tenantId,
+                warehouseId: record.warehouseId,
+                taskKind: 'INBOUND',
+                sourceRefType: 'receiving_record',
+                sourceRefId: recordId,
+                receivingRecordId: recordId,
+                lotId: record.lotId,
+                fromBinId: ledger.binId,
+                toBinId: part.binId,
+                qty: part.qty,
+                confirmedQty: 0,
+                status: 'OPEN',
+                operationKey: `putaway-plan:${recordId}:${existing.length + index}`,
+              },
+            });
+            taskIds.push(task.id);
+          }
           await this.event(
             tx,
             record,
-            'inbound.putaway_capacity_required',
-            [],
-            true,
+            'inbound.putaway_planned',
+            taskIds,
+            false,
           );
-          return { status: 'CAPACITY_REQUIRED', taskIds: [] };
-        }
-        const taskIds: string[] = [];
-        for (const [index, part] of parts.entries()) {
-          await tx.binOccupancy.createMany({
-            data: [
-              {
-                binId: part.binId,
-                tenantId,
-                warehouseId: record.warehouseId,
-                claimedAt: this.clock.now(),
-              },
-            ],
-            skipDuplicates: true,
-          });
-          const task = await tx.putawayTask.create({
-            data: {
+          return { status: 'PLANNED' as const, taskIds };
+        },
+        { jobId: recordId, tenantId },
+      )
+      .then((res) => {
+        if (res.status === 'PLANNED') {
+          void this.realtime
+            ?.emitDomainSignal({
+              dedupKey: `putaway-plan-ready:${recordId}`,
+              topic: 'putaway.plan_ready',
               tenantId,
-              warehouseId: record.warehouseId,
-              taskKind: 'INBOUND',
-              sourceRefType: 'receiving_record',
-              sourceRefId: recordId,
-              receivingRecordId: recordId,
-              lotId: record.lotId,
-              fromBinId: ledger.binId,
-              toBinId: part.binId,
-              qty: part.qty,
-              confirmedQty: 0,
-              status: 'OPEN',
-              operationKey: `putaway-plan:${recordId}:${existing.length + index}`,
-            },
-          });
-          taskIds.push(task.id);
+              payload: {
+                receivingRecordId: recordId,
+                taskIds: res.taskIds,
+                taskCount: res.taskIds.length,
+              },
+            })
+            .catch(() => undefined);
+        } else if (res.status === 'CAPACITY_REQUIRED') {
+          void this.realtime
+            ?.emitDomainSignal({
+              dedupKey: `putaway-capacity-required:${recordId}`,
+              topic: 'putaway.capacity_required',
+              tenantId,
+              payload: { receivingRecordId: recordId },
+            })
+            .catch(() => undefined);
         }
-        await this.event(tx, record, 'inbound.putaway_planned', taskIds, false);
-        return { status: 'PLANNED', taskIds };
-      },
-      { jobId: recordId, tenantId },
-    );
+        return res;
+      });
   }
 
   private async event(

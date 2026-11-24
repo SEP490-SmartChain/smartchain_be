@@ -1,7 +1,9 @@
 import { BullModule, InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
 import {
+  Inject,
   Injectable,
   Module,
+  Optional,
   type DynamicModule,
   type OnModuleInit,
   type Type,
@@ -9,7 +11,7 @@ import {
 import { Queue, UnrecoverableError, type Job } from 'bullmq';
 
 import { DbModule, PrismaService } from '@orca/db';
-import { LedgerCreditPort } from '@orca/shared';
+import { LedgerCreditPort, RealtimeEventBusPort } from '@orca/shared';
 
 export const CLAIM_CREDIT_QUEUE = 'q.reconciliation.claim-credit';
 @Injectable()
@@ -17,6 +19,9 @@ export class ClaimCreditService {
   constructor(
     private readonly db: PrismaService,
     private readonly ledger: LedgerCreditPort,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
   async sweep(): Promise<{ leased: number; completed: number }> {
     const rows = await this.db.withSystemJobContext(
@@ -48,7 +53,20 @@ export class ClaimCreditService {
           tx.$executeRaw`SELECT public.orca_claim_credit_finish(${row.tenant_id}::uuid,${row.claim_id}::uuid,${succeeded})`,
         { tenantId: row.tenant_id, jobId: row.claim_id },
       );
-      if (succeeded) completed++;
+      if (succeeded) {
+        completed++;
+        void this.realtime
+          ?.emitDomainSignal({
+            dedupKey: `claim-credit:${row.claim_id}`,
+            topic: 'claim.credit_posted',
+            tenantId: row.tenant_id,
+            payload: {
+              claimId: row.claim_id,
+              tenantId: row.tenant_id,
+            },
+          })
+          .catch(() => undefined);
+      }
     }
     return { leased: rows.length, completed };
   }

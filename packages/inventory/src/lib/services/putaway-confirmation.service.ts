@@ -1,7 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
-import { ApplicationError } from '@orca/shared';
+import { ApplicationError, RealtimeEventBusPort } from '@orca/shared';
 import { InventoryFacade } from '../domain/inventory-facade.types';
 import { readWaitingPutaway } from './putaway-waiting';
 import {
@@ -32,6 +32,9 @@ export class PutawayConfirmationService {
   constructor(
     private readonly db: PrismaService,
     private readonly inventory: InventoryFacade,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
   async waiting(context: OrcaRlsContext, cursor?: string) {
     this.scope(context, 'asn.read');
@@ -131,6 +134,7 @@ export class PutawayConfirmationService {
       kind,
     );
     try {
+      let tenantId: string | undefined;
       const work = async (tx: Prisma.TransactionClient) => {
         await this.role(tx, kind === 'CONFIRM');
         const initial = await this.task(tx, taskId, context);
@@ -138,6 +142,7 @@ export class PutawayConfirmationService {
         await tx.$queryRaw`SELECT id FROM receiving_records WHERE id=${initial.receivingRecordId}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
         await tx.$queryRaw`SELECT id FROM putaway_tasks WHERE id=${taskId}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
         const t = await this.task(tx, taskId, context);
+        tenantId = t.tenantId;
         const manager = await this.manager(tx);
         const prior = await tx.putawayAction.findUnique({
           where: {
@@ -294,9 +299,26 @@ export class PutawayConfirmationService {
           assigneeId: assignee,
         };
       };
-      return kind === 'CONFIRM'
-        ? await this.inventory.transaction(context, work)
-        : await this.db.withOrcaContext(context, work);
+      const result =
+        kind === 'CONFIRM'
+          ? await this.inventory.transaction(context, work)
+          : await this.db.withOrcaContext(context, work);
+      if (kind === 'CONFIRM') {
+        void this.realtime
+          ?.emitDomainSignal({
+            dedupKey: `putaway-completed:${result.taskId}`,
+            topic: 'putaway.completed',
+            tenantId,
+            warehouseId: context.warehouseId,
+            payload: {
+              taskId: result.taskId,
+              confirmedQty: result.confirmedQty,
+              warehouseId: context.warehouseId,
+            },
+          })
+          .catch(() => undefined);
+      }
+      return result;
     } catch (e) {
       if (e instanceof ApplicationError && e.code.startsWith('INVENTORY.'))
         throw putawayError(

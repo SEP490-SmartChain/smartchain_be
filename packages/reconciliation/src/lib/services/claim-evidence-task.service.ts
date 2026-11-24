@@ -1,10 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import {
   ApplicationError,
   EvidenceStorage,
+  RealtimeEventBusPort,
   UploadRateLimiter,
   type EvidenceObject,
   type EvidenceUploadUrl,
@@ -63,6 +64,9 @@ export class ClaimEvidenceTaskService {
     private readonly db: PrismaService,
     private readonly storage: EvidenceStorage,
     private readonly limiter: UploadRateLimiter,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   private async query<T>(
@@ -247,6 +251,19 @@ export class ClaimEvidenceTaskService {
       input,
       context,
     );
+    void this.realtime
+      ?.emitDomainSignal({
+        dedupKey: `claim-evidence:${claimId}:${evidenceId}`,
+        topic: 'claim.evidence_submitted',
+        tenantId: verified.tenantId,
+        warehouseId,
+        payload: {
+          claimId,
+          evidenceId: verified.id,
+          warehouseId,
+        },
+      })
+      .catch(() => undefined);
     return {
       id: verified.id,
       verifiedAt: verified.verifiedAt,

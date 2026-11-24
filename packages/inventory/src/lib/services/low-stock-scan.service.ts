@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import { RealtimeEventBusPort } from '@orca/shared';
 import {
   calculateDaysOfCover,
   computeSuggestedReplenishment,
@@ -22,6 +23,9 @@ export class LowStockScanService {
     private readonly db: PrismaService,
     private readonly clock: InventoryClock,
     private readonly velocityService: SalesVelocityService,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
   async getRunningLowItems(
     tenantId: string,
@@ -122,12 +126,17 @@ export class LowStockScanService {
         cursor = seller.tenantId;
       }
     }
+    if (alerts > 0) {
+      void this.realtime
+        ?.publishWakeup('outbox_realtime')
+        .catch(() => undefined);
+    }
     return { scanned, alerts };
   }
   async sweepSellerLowStock(
     tenantId: string,
   ): Promise<{ emitted: boolean; totalItems: number }> {
-    return this.db.withSystemJobContext(
+    const result = await this.db.withSystemJobContext(
       'replenishment_scan',
       'inventory.read',
       async (tx) => {
@@ -217,5 +226,11 @@ export class LowStockScanService {
       },
       { tenantId },
     );
+    if (result.emitted) {
+      void this.realtime
+        ?.publishWakeup('outbox_realtime')
+        .catch(() => undefined);
+    }
+    return result;
   }
 }

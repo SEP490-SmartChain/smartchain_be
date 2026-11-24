@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
 import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
+import { RealtimeEventBusPort } from '@orca/shared';
 
 import { commercialError } from '../domain/commercial.errors';
 import { activateFundedSeller } from './commercial-activation';
@@ -29,6 +30,9 @@ export class MockOnboardingPaymentService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   async pay(
@@ -49,7 +53,7 @@ export class MockOnboardingPaymentService {
         'A current Seller Owner is required.',
         'AUTHORIZATION',
       );
-    return this.prisma.withOrcaActor(context, async (tx) => {
+    const result = await this.prisma.withOrcaActor(context, async (tx) => {
       // The context stays authenticated as the Owner. No platform impersonation or RLS bypass.
       await tx.$queryRaw`SELECT set_config('app.demo_payment_contract', ${contractId}, true)`;
       await tx.$queryRaw`SELECT id FROM tenants WHERE id=${tenantId}::uuid FOR UPDATE`;
@@ -213,5 +217,19 @@ export class MockOnboardingPaymentService {
         );
       return { contractId, ...updated };
     });
+    void this.realtime
+      ?.emitDomainSignal({
+        dedupKey: `mock-payment:${tenantId}:${contractId}:${result.serviceVersion}`,
+        topic: 'commercial.mock_payment_posted',
+        tenantId,
+        payload: {
+          tenantId,
+          contractId,
+          serviceStatus: result.serviceStatus,
+        },
+      })
+      .catch(() => undefined);
+    void this.realtime?.publishWakeup('outbox_realtime').catch(() => undefined);
+    return result;
   }
 }

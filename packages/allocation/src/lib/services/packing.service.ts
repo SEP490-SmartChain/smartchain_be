@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 
-import { Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import {
   ApplicationError,
   EvidenceStorage,
+  RealtimeEventBusPort,
   UploadRateLimiter,
 } from '@orca/shared';
 
@@ -57,6 +58,9 @@ export class PackingService {
     private readonly db: PrismaService,
     @Optional() private readonly evidenceStorage?: EvidenceStorage,
     @Optional() private readonly evidenceLimiter?: UploadRateLimiter,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   private async evidenceScope(
@@ -596,181 +600,194 @@ export class PackingService {
       if (committed !== undefined) return committed;
       throw error;
     }
-    return this.db.withOrcaActor(context, async (tx) => {
-      await this.authorize(tx, context);
-      return this.operation(
-        tx,
-        context,
-        input.operationId,
-        'HANDOVER',
-        { id, ...input },
-        async () => {
-          const membership = await tx.manifestShipment.findMany({
-            where: { manifestId: id, warehouseId: context.warehouseId },
-            select: {
-              shipmentId: true,
-              tenantId: true,
-              orcaShipment: {
-                select: {
-                  fulfillmentOrderId: true,
-                  fulfillmentOrder: { select: { parentOrderId: true } },
-                },
-              },
-            },
-          });
-          if (!membership.length)
-            throw failure('NOT_FOUND', 'Manifest not found.', 'NOT_FOUND');
-          for (const m of [...membership].sort((a, b) =>
-            a.orcaShipment.fulfillmentOrder.parentOrderId.localeCompare(
-              b.orcaShipment.fulfillmentOrder.parentOrderId,
-            ),
-          ))
-            if (
-              !(await this.parent(tx, m.orcaShipment.fulfillmentOrderId, true))
-                .ready
-            )
-              throw failure(
-                'ORDER_BLOCKED',
-                'An order is cancelled or awaiting cancellation.',
-              );
-          for (const m of [...membership].sort((a, b) =>
-            a.shipmentId.localeCompare(b.shipmentId),
-          )) {
-            await tx.$queryRaw`SELECT id FROM fulfillment_orders WHERE id=${m.orcaShipment.fulfillmentOrderId}::uuid FOR UPDATE`;
-            await tx.$queryRaw`SELECT id FROM shipments WHERE id=${m.shipmentId}::uuid FOR UPDATE`;
-          }
-          await tx.$queryRaw`SELECT id FROM manifests WHERE id=${id}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
-          const manifest = await tx.manifest.findFirst({
-            where: { id, warehouseId: context.warehouseId },
-            select: { status: true, parcelCount: true, carrierAccountId: true },
-          });
-          const liveMembership = await tx.manifestShipment.findMany({
-            where: { manifestId: id, warehouseId: context.warehouseId },
-            select: { shipmentId: true },
-          });
-          if (
-            !manifest ||
-            manifest.status !== 'DRAFT' ||
-            manifest.parcelCount !== membership.length ||
-            liveMembership.length !== membership.length ||
-            liveMembership.some(
-              (m) => !membership.some((old) => old.shipmentId === m.shipmentId),
-            )
-          )
-            throw failure(
-              'MANIFEST_CHANGED',
-              'Manifest membership changed. Reload before signing.',
-            );
-          if (input.confirmedParcelCount !== manifest.parcelCount)
-            throw failure(
-              'PARCEL_COUNT_MISMATCH',
-              'The physical parcel count must match every parcel on the current manifest.',
-              'BUSINESS_RULE',
-            );
-          if (context.actorScope !== 'PLATFORM' || !context.warehouseId)
-            throw failure(
-              'FORBIDDEN',
-              'Warehouse authority required.',
-              'AUTHORIZATION',
-            );
-          handoverEvidenceObject(input.evidenceKey, {
-            warehouseId: context.warehouseId,
-            manifestId: id,
-            actorId: context.platformUserId,
-            membershipHash: createHash('sha256')
-              .update(
-                liveMembership
-                  .map((m) => m.shipmentId)
-                  .sort()
-                  .join(','),
-              )
-              .digest('hex'),
-          });
-          const now = new Date();
-          for (const m of membership) {
-            const shipment = await tx.shipment.findFirst({
-              where: {
-                id: m.shipmentId,
-                warehouseId: context.warehouseId,
-                active: true,
-                bookingState: 'CONFIRMED',
-                carrierAccountId: manifest.carrierAccountId,
-                fulfillmentOrder: { status: 'LABEL_CREATED' },
-              },
-              select: { trackingNumber: true },
-            });
-            if (!shipment?.trackingNumber)
-              throw failure(
-                'LABEL_REQUIRED',
-                'A manifest parcel is no longer eligible.',
-              );
-            await tx.fulfillmentOrder.update({
-              where: { id: m.orcaShipment.fulfillmentOrderId },
-              data: {
-                status: 'HANDED_OVER',
-                handedOverAt: now,
-                version: { increment: 1 },
-              },
-            });
-            await tx.manifestShipment.update({
-              where: {
-                manifestId_shipmentId: {
-                  manifestId: id,
-                  shipmentId: m.shipmentId,
-                },
-              },
-              data: { confirmedAt: now },
-            });
-            await tx.outboxEvent.createMany({
-              data: [
-                {
-                  id: randomUUID(),
-                  tenantId: m.tenantId,
-                  warehouseId: context.warehouseId,
-                  aggregateType: 'fulfillment_order',
-                  aggregateId: m.orcaShipment.fulfillmentOrderId,
-                  type: 'parcel.handed_over',
-                  payload: {
-                    version: 1,
-                    manifestId: id,
-                    shipmentId: m.shipmentId,
-                    tenantId: m.tenantId,
-                    orderId: m.orcaShipment.fulfillmentOrder.parentOrderId,
-                    carrierSignerName: input.carrierSignerName,
-                    carrierAckRef: input.carrierAckRef ?? null,
-                    evidenceKey: input.evidenceKey,
-                    confirmationSource: 'WAREHOUSE_PHYSICAL_HANDOVER',
-                    confirmedParcelCount: input.confirmedParcelCount,
-                    actorId:
-                      context.actorScope === 'PLATFORM'
-                        ? context.platformUserId
-                        : '',
+    return this.db
+      .withOrcaActor(context, async (tx) => {
+        await this.authorize(tx, context);
+        return this.operation(
+          tx,
+          context,
+          input.operationId,
+          'HANDOVER',
+          { id, ...input },
+          async () => {
+            const membership = await tx.manifestShipment.findMany({
+              where: { manifestId: id, warehouseId: context.warehouseId },
+              select: {
+                shipmentId: true,
+                tenantId: true,
+                orcaShipment: {
+                  select: {
+                    fulfillmentOrderId: true,
+                    fulfillmentOrder: { select: { parentOrderId: true } },
                   },
                 },
-              ],
+              },
             });
-          }
-          if (context.actorScope !== 'PLATFORM')
-            throw failure(
-              'FORBIDDEN',
-              'Warehouse Staff required.',
-              'AUTHORIZATION',
-            );
-          await tx.manifest.update({
-            where: { id },
-            data: {
-              status: 'SIGNED',
-              signedAt: now,
-              signedByPlatformUserId: context.platformUserId,
-              carrierAckRef: input.carrierAckRef ?? null,
-              carrierSignerName: input.carrierSignerName,
-              evidenceKey: input.evidenceKey,
-            },
-          });
-          return { id, status: 'SIGNED' };
-        },
-      );
-    });
+            if (!membership.length)
+              throw failure('NOT_FOUND', 'Manifest not found.', 'NOT_FOUND');
+            for (const m of [...membership].sort((a, b) =>
+              a.orcaShipment.fulfillmentOrder.parentOrderId.localeCompare(
+                b.orcaShipment.fulfillmentOrder.parentOrderId,
+              ),
+            ))
+              if (
+                !(
+                  await this.parent(tx, m.orcaShipment.fulfillmentOrderId, true)
+                ).ready
+              )
+                throw failure(
+                  'ORDER_BLOCKED',
+                  'An order is cancelled or awaiting cancellation.',
+                );
+            for (const m of [...membership].sort((a, b) =>
+              a.shipmentId.localeCompare(b.shipmentId),
+            )) {
+              await tx.$queryRaw`SELECT id FROM fulfillment_orders WHERE id=${m.orcaShipment.fulfillmentOrderId}::uuid FOR UPDATE`;
+              await tx.$queryRaw`SELECT id FROM shipments WHERE id=${m.shipmentId}::uuid FOR UPDATE`;
+            }
+            await tx.$queryRaw`SELECT id FROM manifests WHERE id=${id}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
+            const manifest = await tx.manifest.findFirst({
+              where: { id, warehouseId: context.warehouseId },
+              select: {
+                status: true,
+                parcelCount: true,
+                carrierAccountId: true,
+              },
+            });
+            const liveMembership = await tx.manifestShipment.findMany({
+              where: { manifestId: id, warehouseId: context.warehouseId },
+              select: { shipmentId: true },
+            });
+            if (
+              !manifest ||
+              manifest.status !== 'DRAFT' ||
+              manifest.parcelCount !== membership.length ||
+              liveMembership.length !== membership.length ||
+              liveMembership.some(
+                (m) =>
+                  !membership.some((old) => old.shipmentId === m.shipmentId),
+              )
+            )
+              throw failure(
+                'MANIFEST_CHANGED',
+                'Manifest membership changed. Reload before signing.',
+              );
+            if (input.confirmedParcelCount !== manifest.parcelCount)
+              throw failure(
+                'PARCEL_COUNT_MISMATCH',
+                'The physical parcel count must match every parcel on the current manifest.',
+                'BUSINESS_RULE',
+              );
+            if (context.actorScope !== 'PLATFORM' || !context.warehouseId)
+              throw failure(
+                'FORBIDDEN',
+                'Warehouse authority required.',
+                'AUTHORIZATION',
+              );
+            handoverEvidenceObject(input.evidenceKey, {
+              warehouseId: context.warehouseId,
+              manifestId: id,
+              actorId: context.platformUserId,
+              membershipHash: createHash('sha256')
+                .update(
+                  liveMembership
+                    .map((m) => m.shipmentId)
+                    .sort()
+                    .join(','),
+                )
+                .digest('hex'),
+            });
+            const now = new Date();
+            for (const m of membership) {
+              const shipment = await tx.shipment.findFirst({
+                where: {
+                  id: m.shipmentId,
+                  warehouseId: context.warehouseId,
+                  active: true,
+                  bookingState: 'CONFIRMED',
+                  carrierAccountId: manifest.carrierAccountId,
+                  fulfillmentOrder: { status: 'LABEL_CREATED' },
+                },
+                select: { trackingNumber: true },
+              });
+              if (!shipment?.trackingNumber)
+                throw failure(
+                  'LABEL_REQUIRED',
+                  'A manifest parcel is no longer eligible.',
+                );
+              await tx.fulfillmentOrder.update({
+                where: { id: m.orcaShipment.fulfillmentOrderId },
+                data: {
+                  status: 'HANDED_OVER',
+                  handedOverAt: now,
+                  version: { increment: 1 },
+                },
+              });
+              await tx.manifestShipment.update({
+                where: {
+                  manifestId_shipmentId: {
+                    manifestId: id,
+                    shipmentId: m.shipmentId,
+                  },
+                },
+                data: { confirmedAt: now },
+              });
+              await tx.outboxEvent.createMany({
+                data: [
+                  {
+                    id: randomUUID(),
+                    tenantId: m.tenantId,
+                    warehouseId: context.warehouseId,
+                    aggregateType: 'fulfillment_order',
+                    aggregateId: m.orcaShipment.fulfillmentOrderId,
+                    type: 'parcel.handed_over',
+                    payload: {
+                      version: 1,
+                      manifestId: id,
+                      shipmentId: m.shipmentId,
+                      tenantId: m.tenantId,
+                      orderId: m.orcaShipment.fulfillmentOrder.parentOrderId,
+                      carrierSignerName: input.carrierSignerName,
+                      carrierAckRef: input.carrierAckRef ?? null,
+                      evidenceKey: input.evidenceKey,
+                      confirmationSource: 'WAREHOUSE_PHYSICAL_HANDOVER',
+                      confirmedParcelCount: input.confirmedParcelCount,
+                      actorId:
+                        context.actorScope === 'PLATFORM'
+                          ? context.platformUserId
+                          : '',
+                    },
+                  },
+                ],
+              });
+            }
+            if (context.actorScope !== 'PLATFORM')
+              throw failure(
+                'FORBIDDEN',
+                'Warehouse Staff required.',
+                'AUTHORIZATION',
+              );
+            await tx.manifest.update({
+              where: { id },
+              data: {
+                status: 'SIGNED',
+                signedAt: now,
+                signedByPlatformUserId: context.platformUserId,
+                carrierAckRef: input.carrierAckRef ?? null,
+                carrierSignerName: input.carrierSignerName,
+                evidenceKey: input.evidenceKey,
+              },
+            });
+            return { id, status: 'SIGNED' };
+          },
+        );
+      })
+      .then((res) => {
+        void this.realtime
+          ?.publishWakeup('outbox_realtime')
+          .catch(() => undefined);
+        return res;
+      });
   }
 
   async removeDraftShipment(

@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { DbModule } from '@orca/db';
 
 import { StructuredAuditLogger } from './audit/structured-audit.logger';
+import { RealtimeNotificationsModule } from './realtime-notifications/runtime';
 import { PrismaWebhookEndpointRepository } from './repositories/prisma-webhook-endpoint.repository';
 import { WebhookEndpointRepository } from './repositories/webhook-endpoint.repository';
 import { WebhookEndpointService } from './services/webhook-endpoint.service';
@@ -13,7 +14,7 @@ import { WebhookEndpointService } from './services/webhook-endpoint.service';
  * package khác nhìn thấy. Mọi thứ còn lại là nội bộ của package.
  */
 @Module({
-  imports: [DbModule],
+  imports: [DbModule, RealtimeNotificationsModule],
   controllers: [],
   providers: [
     WebhookEndpointService,
@@ -24,6 +25,10 @@ import { WebhookEndpointService } from './services/webhook-endpoint.service';
       useClass: PrismaWebhookEndpointRepository,
     },
   ],
-  exports: [WebhookEndpointService, WebhookEndpointRepository],
+  exports: [
+    WebhookEndpointService,
+    WebhookEndpointRepository,
+    RealtimeNotificationsModule,
+  ],
 })
 export class FanoutModule {}

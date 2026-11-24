@@ -21,3 +21,4 @@ export * from './lib/utils/simulation-input';
 export * from './lib/ports/operations-recovery.port';
 export * from './lib/ports/operations-correction.port';
 export * from './lib/ports/settlement-file-storage';
+export * from './lib/ports/realtime-event-bus.port';

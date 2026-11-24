@@ -1,10 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import {
   ApplicationError,
   EvidenceStorage,
+  RealtimeEventBusPort,
   UploadRateLimiter,
   type EvidenceObject,
 } from '@orca/shared';
@@ -33,6 +34,9 @@ export class ClaimsService {
     private readonly db: PrismaService,
     private readonly storage: EvidenceStorage,
     private readonly limiter: UploadRateLimiter,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
   private async query<T>(
     context: OrcaDatabaseContext,
@@ -107,7 +111,18 @@ export class ClaimsService {
         note: input.note,
       },
       context,
-    );
+    ).then((res) => {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `claim-opened:${res.id}`,
+          topic: 'claim.opened',
+          tenantId: context.tenantId ?? null,
+          warehouseId: context.warehouseId ?? null,
+          payload: { claimId: res.id, incidentType: input.incidentType },
+        })
+        .catch(() => undefined);
+      return res;
+    });
   }
   investigate(
     id: string,
@@ -125,7 +140,17 @@ export class ClaimsService {
         note: input.note,
       },
       context,
-    );
+    ).then((res) => {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `claim-investigated:${id}:${input.operationId}`,
+          topic: 'claim.investigated',
+          tenantId: context.tenantId ?? null,
+          payload: { claimId: id, responsibility: input.responsibility },
+        })
+        .catch(() => undefined);
+      return res;
+    });
   }
   decide(id: string, input: ClaimDecisionDto, context: OrcaDatabaseContext) {
     return this.command(
@@ -134,7 +159,17 @@ export class ClaimsService {
       input.operationId,
       { expectedVersion: input.expectedVersion, note: input.note },
       context,
-    );
+    ).then((res) => {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `claim-decided:${id}:${input.operationId}`,
+          topic: 'claim.decided',
+          tenantId: context.tenantId ?? null,
+          payload: { claimId: id, decision: input.decision },
+        })
+        .catch(() => undefined);
+      return res;
+    });
   }
   private photo(
     kind: string,

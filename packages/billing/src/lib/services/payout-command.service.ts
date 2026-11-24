@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma, type PayoutStatement } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
 import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
+import { RealtimeEventBusPort } from '@orca/shared';
 import { PrivateArtifactStorage } from '@orca/uploads';
 
 import { billingDate } from '../domain/billing-calendar';
@@ -48,6 +49,9 @@ export class PayoutCommandService {
     private readonly db: PrismaService,
     private readonly clock: BillingClock,
     private readonly artifacts: PrivateArtifactStorage,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   private async operation(
@@ -77,7 +81,7 @@ export class PayoutCommandService {
         ...payload,
       }),
     );
-    return this.db
+    const result = await this.db
       .withOrcaActor(
         orcaDatabaseContext(actor, action, { tenantId }),
         async (tx) => {
@@ -193,6 +197,8 @@ export class PayoutCommandService {
           );
         throw error;
       });
+    void this.realtime?.publishWakeup('outbox_realtime').catch(() => undefined);
+    return result;
   }
 
   async send(

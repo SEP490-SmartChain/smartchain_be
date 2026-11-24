@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma, type StockState } from '@prisma/client';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import { RealtimeEventBusPort } from '@orca/shared';
 import { InventoryClock } from '../adapters/inventory-clock';
 import { inventoryError } from '../domain/inventory-operation.errors';
 import {
@@ -14,7 +15,13 @@ import { PrismaInventoryFacade } from './prisma-inventory-facade';
 /** UC-109/110: a scan is the physical confirmation; QC alone never recognizes inventory. */
 @Injectable()
 export class ReturnStockService extends PrismaInventoryFacade {
-  constructor(db: PrismaService, clock: InventoryClock) {
+  constructor(
+    db: PrismaService,
+    clock: InventoryClock,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
+  ) {
     super(db, clock);
   }
   async confirm(id: string, input: ReturnStockDto, context: OrcaRlsContext) {
@@ -27,13 +34,15 @@ export class ReturnStockService extends PrismaInventoryFacade {
         'FORBIDDEN',
         'Assigned warehouse Staff is required.',
       );
-    return this.db.withOrcaContext(context, async (tx) => {
+    let stockMeta: { tenantId: string; warehouseId: string } | null = null;
+    const result = await this.db.withOrcaContext(context, async (tx) => {
       await workflowRole(tx, context, ['WAREHOUSE_STAFF']);
       await tx.$queryRaw`SELECT id FROM return_orders WHERE id=${id}::uuid AND origin_warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
       const r = await tx.returnOrder.findFirst({
         where: { id, originWarehouseId: context.warehouseId },
       });
       if (!r) throw inventoryError('NOT_FOUND', 'Return unavailable.');
+      stockMeta = { tenantId: r.tenantId, warehouseId: r.originWarehouseId };
       return workflowJournal(
         tx,
         context,
@@ -257,5 +266,25 @@ export class ReturnStockService extends PrismaInventoryFacade {
         },
       );
     });
+    const meta = stockMeta as { tenantId: string; warehouseId: string } | null;
+    if (meta) {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `return-restocked:${id}:${input.lineId}`,
+          topic: 'return.restocked',
+          tenantId: meta.tenantId,
+          warehouseId: meta.warehouseId,
+          payload: {
+            returnOrderId: id,
+            lineId: input.lineId,
+            status: result.status,
+          },
+        })
+        .catch(() => undefined);
+      void this.realtime
+        ?.publishWakeup('outbox_realtime')
+        .catch(() => undefined);
+    }
+    return result;
   }
 }

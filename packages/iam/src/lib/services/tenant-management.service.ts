@@ -1,6 +1,10 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { TenantStatus, type Prisma } from '@prisma/client';
-import { ApplicationError, type CursorPaginatedData } from '@orca/shared';
+import {
+  ApplicationError,
+  RealtimeEventBusPort,
+  type CursorPaginatedData,
+} from '@orca/shared';
 
 import {
   invalidDateRange,
@@ -40,6 +44,9 @@ export class TenantManagementService {
   constructor(
     private readonly repository: TenantManagementRepository,
     @Optional() private readonly notificationPort?: TenantNotificationPort,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   static async readRegisteredContacts(
@@ -183,6 +190,20 @@ export class TenantManagementService {
         internalNote: dto.internalNote?.trim(),
       });
     }
+
+    void this.realtime
+      ?.emitDomainSignal({
+        dedupKey: `tenant-status:${detail.id}:${detail.status}:${context.requestId ?? detail.updatedAt.toISOString()}`,
+        topic: 'tenant.status_changed',
+        tenantId: detail.id,
+        payload: {
+          tenantId: detail.id,
+          tenantName: detail.name,
+          status: detail.status,
+          reason: trimmedReason,
+        },
+      })
+      .catch(() => undefined);
 
     return this.mapToDetailDto(detail);
   }

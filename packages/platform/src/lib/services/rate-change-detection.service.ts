@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma, RateCollectionStatus } from '@prisma/client';
 import { PrismaService } from '@orca/db';
+import { RealtimeEventBusPort } from '@orca/shared';
 
 import {
   DEFAULT_RATE_CHANGE_THRESHOLD_PCT,
@@ -13,7 +14,12 @@ const MAX_ROWS = 5000;
 
 @Injectable()
 export class RateChangeDetectionService {
-  constructor(private readonly db: PrismaService) {}
+  constructor(
+    private readonly db: PrismaService,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
+  ) {}
 
   /** Compares a finished collection with the previous finished one of the same carrier account. */
   async detect(
@@ -118,6 +124,19 @@ export class RateChangeDetectionService {
       (tx) =>
         tx.rateChangeAlert.createMany({ data: rows, skipDuplicates: true }),
     );
+    if (created.count > 0) {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `rate-change-alert:${job.id}`,
+          topic: 'rate.change_alert_created',
+          payload: {
+            collectionJobId: job.id,
+            previousJobId: previous.id,
+            alertCount: created.count,
+          },
+        })
+        .catch(() => undefined);
+    }
     return { alerts: created.count };
   }
 }
