@@ -62,6 +62,7 @@ const DEFAULT_SLA_SCAN_MS = 300_000;
 @Injectable()
 export class SlaMonitorRunner implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(SlaMonitorRunner.name);
+  private initialTimer: ReturnType<typeof setTimeout> | undefined;
   private timer: ReturnType<typeof setInterval> | undefined;
   private running = false;
 
@@ -79,11 +80,14 @@ export class SlaMonitorRunner implements OnModuleInit, OnModuleDestroy {
       Number.isSafeInteger(raw) && raw >= 10_000 && raw <= 3_600_000
         ? raw
         : DEFAULT_SLA_SCAN_MS;
+    this.initialTimer = setTimeout(() => void this.tick(new Date()), 0);
+    this.initialTimer.unref();
     this.timer = setInterval(() => void this.tick(new Date()), intervalMs);
     this.timer.unref();
   }
 
   onModuleDestroy(): void {
+    if (this.initialTimer) clearTimeout(this.initialTimer);
     if (this.timer) clearInterval(this.timer);
   }
 

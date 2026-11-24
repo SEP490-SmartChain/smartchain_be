@@ -1,7 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 
 import { PrismaService } from '@orca/db';
 import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
+import { RealtimeEventBusPort } from '@orca/shared';
 
 import { commercialError } from '../domain/commercial.errors';
 
@@ -65,7 +66,12 @@ function accountant(actor: AuthPrincipal): void {
  */
 @Injectable()
 export class SepayReconciliationService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
+  ) {}
 
   async listUnmatched(
     actor: AuthPrincipal,
@@ -131,6 +137,26 @@ export class SepayReconciliationService {
           'The transfer could not be matched.',
           'DEPENDENCY_UNAVAILABLE',
         );
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `sepay-manual-match:${result.receiptId}`,
+          topic: 'commercial.payment_posted',
+          tenantId: result.tenantId,
+          payload: {
+            tenantId: result.tenantId,
+            invoiceId: result.invoiceId,
+            receiptId: result.receiptId,
+            amountVnd: result.amountVnd,
+            invoiceNumber: invoiceNo,
+          },
+        })
+        .catch(() => undefined);
+      void this.realtime
+        ?.publishWakeup('commercial_activation')
+        .catch(() => undefined);
+      void this.realtime
+        ?.publishWakeup('outbox_realtime')
+        .catch(() => undefined);
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : '';

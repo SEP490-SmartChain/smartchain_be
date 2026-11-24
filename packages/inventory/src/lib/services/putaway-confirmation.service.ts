@@ -1,7 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
-import { ApplicationError } from '@orca/shared';
+import { ApplicationError, RealtimeEventBusPort } from '@orca/shared';
 import { InventoryFacade } from '../domain/inventory-facade.types';
 import { readWaitingPutaway } from './putaway-waiting';
 import {
@@ -24,7 +24,7 @@ const TASK_SELECT = {
   assignedToPlatformUserId: true,
   version: true,
   orcaFromBin: { select: { code: true } },
-  orcaToBin: { select: { code: true } },
+  orcaToBin: { select: { code: true, barcode: true } },
   orcaLot: { select: { lotCode: true, productId: true } },
 } satisfies Prisma.PutawayTaskSelect;
 @Injectable()
@@ -32,6 +32,9 @@ export class PutawayConfirmationService {
   constructor(
     private readonly db: PrismaService,
     private readonly inventory: InventoryFacade,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
   async waiting(context: OrcaRlsContext, cursor?: string) {
     this.scope(context, 'asn.read');
@@ -102,6 +105,105 @@ export class PutawayConfirmationService {
       };
     });
   }
+  async placementOptions(
+    taskId: string,
+    context: OrcaRlsContext,
+  ): Promise<{
+    taskId: string;
+    version: number;
+    suggestedBinBarcode: string | null;
+    items: { code: string; barcode: string | null; maxQty: number }[];
+  }> {
+    this.scope(context, 'inventory.update');
+    return this.db.withOrcaContext(context, async (tx) => {
+      await this.role(tx, true);
+      const task = await this.task(tx, taskId, context);
+      if (
+        task.status !== 'ASSIGNED' ||
+        task.assignedToPlatformUserId !== context.platformUserId
+      )
+        throw putawayError(
+          'FORBIDDEN',
+          'Only the assigned Staff can choose a placement.',
+        );
+      const items = await tx.$queryRaw<
+        { code: string; barcode: string | null; maxQty: number }[]
+      >`
+        SELECT b.code, b.barcode, capacity.units AS "maxQty"
+        FROM bin_locations b
+        JOIN warehouse_zones z ON z.id=b.zone_id AND z.warehouse_id=b.warehouse_id
+        CROSS JOIN LATERAL (
+          SELECT public.orca_putaway_bin_units(${task.id}::uuid,b.id) units
+        ) capacity
+        WHERE b.warehouse_id=${task.warehouseId}::uuid AND b.is_active
+          AND z.is_active AND z.zone_type='STORAGE' AND capacity.units>0
+        ORDER BY (b.id=${task.toBinId}::uuid) DESC, b.code
+        LIMIT 100`;
+      return {
+        taskId: task.id,
+        version: task.version,
+        suggestedBinBarcode: task.orcaToBin.barcode,
+        items,
+      };
+    });
+  }
+
+  async placementHistory(
+    taskId: string,
+    context: OrcaRlsContext,
+  ): Promise<
+    {
+      id: string;
+      binCode: string;
+      qty: number;
+      actorId: string;
+      reason: string | null;
+      createdAt: string;
+    }[]
+  > {
+    this.scope(context, 'putaway.read');
+    return this.db.withOrcaContext(context, async (tx) => {
+      if (!(await this.manager(tx)))
+        throw putawayError(
+          'FORBIDDEN',
+          'Assigned Warehouse Manager access is required.',
+        );
+      const task = await this.task(tx, taskId, context);
+      const actions = await tx.putawayAction.findMany({
+        where: {
+          taskId: task.id,
+          tenantId: task.tenantId,
+          warehouseId: task.warehouseId,
+          kind: 'CONFIRM',
+        },
+        select: {
+          id: true,
+          qty: true,
+          actorId: true,
+          reason: true,
+          createdAt: true,
+          destinationBin: { select: { code: true } },
+        },
+        orderBy: { expectedVersion: 'desc' },
+        take: 100,
+      });
+      return actions.flatMap((action) =>
+        action.qty === null
+          ? []
+          : [
+              {
+                id: action.id,
+                binCode: action.destinationBin?.code ?? task.orcaToBin.code,
+                qty: action.qty,
+                actorId: action.actorId,
+                reason: action.reason,
+                createdAt: action.createdAt.toISOString(),
+              },
+            ],
+      );
+    });
+  }
+
   async assign(
     taskId: string,
     input: PutawayAssignmentInput,
@@ -131,6 +233,7 @@ export class PutawayConfirmationService {
       kind,
     );
     try {
+      let tenantId: string | undefined;
       const work = async (tx: Prisma.TransactionClient) => {
         await this.role(tx, kind === 'CONFIRM');
         const initial = await this.task(tx, taskId, context);
@@ -138,6 +241,7 @@ export class PutawayConfirmationService {
         await tx.$queryRaw`SELECT id FROM receiving_records WHERE id=${initial.receivingRecordId}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
         await tx.$queryRaw`SELECT id FROM putaway_tasks WHERE id=${taskId}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
         const t = await this.task(tx, taskId, context);
+        tenantId = t.tenantId;
         const manager = await this.manager(tx);
         const prior = await tx.putawayAction.findUnique({
           where: {
@@ -145,6 +249,7 @@ export class PutawayConfirmationService {
           },
         });
         if (prior) {
+          const confirmedQty = prior.resultConfirmedQty ?? prior.qty ?? 0;
           if (
             prior.requestHash !== hash ||
             prior.taskId !== t.id ||
@@ -167,10 +272,10 @@ export class PutawayConfirmationService {
             taskId: t.id,
             version: prior.expectedVersion + 1,
             status:
-              kind === 'ASSIGN'
-                ? ('ASSIGNED' as const)
-                : ('COMPLETED' as const),
-            confirmedQty: prior.qty ?? 0,
+              kind === 'CONFIRM' && confirmedQty === t.qty
+                ? ('COMPLETED' as const)
+                : ('ASSIGNED' as const),
+            confirmedQty,
             assigneeId: prior.assigneeId,
           };
         }
@@ -211,17 +316,26 @@ export class PutawayConfirmationService {
             'FORBIDDEN',
             'Staff can only claim an open task for themselves.',
           );
+        const confirmation = 'toBinScan' in input ? input : undefined;
+        const qty = confirmation
+          ? (confirmation.qty ?? t.qty - t.confirmedQty)
+          : 0;
+        const confirmedQty = t.confirmedQty + qty;
         if (
-          kind === 'CONFIRM' &&
+          confirmation &&
           (t.status !== 'ASSIGNED' ||
             assignee !== t.assignedToPlatformUserId ||
-            !('toBinScan' in input) ||
-            (input.qty !== undefined && input.qty !== t.qty))
+            qty <= 0 ||
+            confirmedQty > t.qty)
         )
           throw putawayError(
             'CONFLICT',
-            'Assigned Staff must confirm the complete task quantity.',
+            'Assigned Staff can only confirm a quantity within the remaining task balance.',
           );
+        const destination = confirmation
+          ? await this.destination(tx, t, confirmation)
+          : undefined;
+        const status = confirmedQty === t.qty ? 'COMPLETED' : 'ASSIGNED';
         await tx.putawayAction.create({
           data: {
             tenantId: t.tenantId,
@@ -233,13 +347,16 @@ export class PutawayConfirmationService {
             expectedVersion: input.expectedVersion,
             operationKey: key,
             requestHash: hash,
-            ...('toBinScan' in input
+            resultConfirmedQty: confirmedQty,
+            ...(confirmation && destination
               ? {
-                  fromBinScan: input.fromBinScan,
-                  toBinScan: input.toBinScan,
-                  skuScan: input.skuScan,
-                  lotScan: input.lotScan,
-                  qty: t.qty,
+                  fromBinScan: confirmation.fromBinScan,
+                  toBinScan: confirmation.toBinScan,
+                  skuScan: confirmation.skuScan,
+                  lotScan: confirmation.lotScan,
+                  qty,
+                  destinationBinId: destination.id,
+                  reason: confirmation.reason,
                 }
               : {}),
           },
@@ -247,13 +364,13 @@ export class PutawayConfirmationService {
         await tx.putawayTask.update({
           where: { id: t.id },
           data: {
-            status: kind === 'ASSIGN' ? 'ASSIGNED' : 'COMPLETED',
-            confirmedQty: kind === 'CONFIRM' ? t.qty : 0,
+            status,
+            confirmedQty,
             assignedToPlatformUserId: assignee,
             version: { increment: 1 },
           },
         });
-        if (kind === 'CONFIRM') {
+        if (destination) {
           const source = await tx.inventoryTransaction.findFirst({
             where: {
               tenantId: t.tenantId,
@@ -276,8 +393,8 @@ export class PutawayConfirmationService {
               tenantId: t.tenantId,
               warehouseId: t.warehouseId,
               stockId: source.stockId,
-              toBinId: t.toBinId,
-              qty: t.qty,
+              toBinId: destination.id,
+              qty,
               putawayTaskId: t.id,
               operationKey: key,
             },
@@ -288,15 +405,31 @@ export class PutawayConfirmationService {
         return {
           taskId: t.id,
           version: t.version + 1,
-          status:
-            kind === 'ASSIGN' ? ('ASSIGNED' as const) : ('COMPLETED' as const),
-          confirmedQty: kind === 'CONFIRM' ? t.qty : 0,
+          status,
+          confirmedQty,
           assigneeId: assignee,
         };
       };
-      return kind === 'CONFIRM'
-        ? await this.inventory.transaction(context, work)
-        : await this.db.withOrcaContext(context, work);
+      const result =
+        kind === 'CONFIRM'
+          ? await this.inventory.transaction(context, work)
+          : await this.db.withOrcaContext(context, work);
+      if (kind === 'CONFIRM' && result.status === 'COMPLETED') {
+        void this.realtime
+          ?.emitDomainSignal({
+            dedupKey: `putaway-completed:${result.taskId}`,
+            topic: 'putaway.completed',
+            tenantId,
+            warehouseId: context.warehouseId,
+            payload: {
+              taskId: result.taskId,
+              confirmedQty: result.confirmedQty,
+              warehouseId: context.warehouseId,
+            },
+          })
+          .catch(() => undefined);
+      }
+      return result;
     } catch (e) {
       if (e instanceof ApplicationError && e.code.startsWith('INVENTORY.'))
         throw putawayError(
@@ -318,6 +451,35 @@ export class PutawayConfirmationService {
       throw e;
     }
   }
+  private async destination(
+    tx: Prisma.TransactionClient,
+    task: { warehouseId: string; toBinId: string },
+    input: PutawayConfirmationInput,
+  ): Promise<{ id: string }> {
+    const bins = await tx.binLocation.findMany({
+      where: {
+        warehouseId: task.warehouseId,
+        isActive: true,
+        orcaZone: { isActive: true, zoneType: 'STORAGE' },
+        OR: [{ code: input.toBinScan }, { barcode: input.toBinScan }],
+      },
+      select: { id: true },
+      take: 2,
+    });
+    const [bin] = bins;
+    if (!bin || bins.length !== 1)
+      throw putawayError(
+        'CONFLICT',
+        'Scan an unambiguous active storage bin in this warehouse.',
+      );
+    if (bin.id !== task.toBinId && !input.reason)
+      throw putawayError(
+        'CONFLICT',
+        'Record why a different storage bin was used.',
+      );
+    return bin;
+  }
+
   private async task(
     tx: Prisma.TransactionClient,
     id: string,

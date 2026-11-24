@@ -1,12 +1,14 @@
 import {
+  Inject,
   Injectable,
   Logger,
+  Optional,
   type OnApplicationBootstrap,
   type OnApplicationShutdown,
 } from '@nestjs/common';
 
 import { PrismaService } from '@orca/db';
-import { ApplicationError } from '@orca/shared';
+import { ApplicationError, RealtimeEventBusPort } from '@orca/shared';
 
 import { OnboardingInvoiceService } from './onboarding-invoice.service';
 import { SigningVerificationService } from './signing-verification.service';
@@ -30,6 +32,7 @@ export class CommercialOutboxService
 {
   private readonly logger = new Logger(CommercialOutboxService.name);
   private timer: NodeJS.Timeout | null = null;
+  private unsubscribeWakeup: (() => void) | null = null;
   private isProcessing = false;
   constructor(
     private readonly prisma: PrismaService,
@@ -37,11 +40,18 @@ export class CommercialOutboxService
     private readonly invoices: OnboardingInvoiceService,
     private readonly plans: PlanChangeWorkerService,
     private readonly receipts: SignNowReceiptWorkerService,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   onApplicationBootstrap(): void {
     if (process.env['NODE_ENV'] === 'test' || process.env['JEST_WORKER_ID'])
       return;
+    this.unsubscribeWakeup =
+      this.realtime?.subscribeWakeup('commercial_signnow', () => {
+        void this.tick();
+      }) ?? null;
     this.timer = setInterval(() => {
       void this.tick();
     }, 5000);
@@ -49,6 +59,10 @@ export class CommercialOutboxService
   }
   onApplicationShutdown(): void {
     if (this.timer) clearInterval(this.timer);
+    if (this.unsubscribeWakeup) {
+      this.unsubscribeWakeup();
+      this.unsubscribeWakeup = null;
+    }
   }
 
   private async tick(): Promise<void> {
@@ -105,12 +119,13 @@ export class CommercialOutboxService
             : event.type === 'commercial.signing_requested'
               ? await this.signing.process(event.tenant_id, event.aggregate_id)
               : 'COMPLETED';
+      let issuedInvoiceId: string | null = null;
       if (
         result === 'COMPLETED' &&
         event.type !== 'commercial.plan_change_due'
       ) {
         isIssuingInvoice = true;
-        await this.invoices.issueForVerifiedContract(
+        issuedInvoiceId = await this.invoices.issueForVerifiedContract(
           event.tenant_id,
           event.aggregate_id,
         );
@@ -151,6 +166,71 @@ export class CommercialOutboxService
         },
         { tenantId: event.tenant_id, jobId: event.id },
       );
+      if (
+        result === 'COMPLETED' &&
+        (event.type === 'commercial.signing_requested' ||
+          event.type === 'commercial.signing_reconcile')
+      ) {
+        void this.realtime
+          ?.emitDomainSignal({
+            dedupKey: `contract-signed:${event.aggregate_id}:${event.id}`,
+            topic: 'commercial.contract_signed',
+            tenantId: event.tenant_id,
+            payload: {
+              tenantId: event.tenant_id,
+              contractId: event.aggregate_id,
+              requestId: event.id,
+              invoiceId: issuedInvoiceId,
+            },
+          })
+          .catch(() => undefined);
+      } else if (
+        result === 'STOPPED' &&
+        (event.type === 'commercial.signing_requested' ||
+          event.type === 'commercial.signing_reconcile')
+      ) {
+        void this.realtime
+          ?.emitDomainSignal({
+            dedupKey: `contract-declined:${event.aggregate_id}:${event.id}`,
+            topic: 'commercial.signing_declined',
+            tenantId: event.tenant_id,
+            payload: {
+              tenantId: event.tenant_id,
+              contractId: event.aggregate_id,
+              requestId: event.id,
+            },
+          })
+          .catch(() => undefined);
+      } else if (
+        result === 'COMPLETED' &&
+        event.type === 'commercial.plan_change_due'
+      ) {
+        void this.realtime
+          ?.emitDomainSignal({
+            dedupKey: `plan-change-applied:${event.aggregate_id}:${event.id}`,
+            topic: 'commercial.plan_change_applied',
+            tenantId: event.tenant_id,
+            payload: {
+              tenantId: event.tenant_id,
+              contractId: event.aggregate_id,
+            },
+          })
+          .catch(() => undefined);
+      }
+      if (issuedInvoiceId) {
+        void this.realtime
+          ?.emitDomainSignal({
+            dedupKey: `invoice-issued:${issuedInvoiceId}`,
+            topic: 'invoice.issued',
+            tenantId: event.tenant_id,
+            payload: {
+              tenantId: event.tenant_id,
+              contractId: event.aggregate_id,
+              invoiceId: issuedInvoiceId,
+            },
+          })
+          .catch(() => undefined);
+      }
     } catch (error) {
       const shouldRetryInvoice =
         isIssuingInvoice &&

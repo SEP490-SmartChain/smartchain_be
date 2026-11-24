@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { RealtimeEventBusPort } from '@orca/shared';
 import {
   Prisma,
   type FulfillmentOrderStatus,
@@ -114,7 +115,12 @@ function traceShipments(value: unknown): TraceShipmentRow[] {
 
 @Injectable()
 export class LotTraceService {
-  constructor(private readonly db: PrismaService) {}
+  constructor(
+    private readonly db: PrismaService,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
+  ) {}
   async trace(
     kind: 'lot' | 'parcel',
     id: string,
@@ -248,7 +254,7 @@ export class LotTraceService {
         'FORBIDDEN',
         'Scoped Ops notification authority required.',
       );
-    return this.db.withOrcaContext(context, async (tx) => {
+    const result = await this.db.withOrcaContext(context, async (tx) => {
       await workflowRole(tx, context, ['OPS_DISPATCHER']);
       await tx.$queryRaw`SELECT id FROM product_lots WHERE id=${lotId}::uuid FOR SHARE`;
       const lot = await tx.productLot.findUnique({ where: { id: lotId } });
@@ -297,5 +303,11 @@ export class LotTraceService {
         },
       );
     });
+    if (result.queued > 0) {
+      void this.realtime
+        ?.publishWakeup('outbox_realtime')
+        .catch(() => undefined);
+    }
+    return result;
   }
 }

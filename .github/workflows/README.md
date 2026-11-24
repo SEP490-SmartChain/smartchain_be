@@ -6,15 +6,32 @@
 feature/* -> pull request -> main -> production
 ```
 
-There is one deployed runtime environment. A push to `main` runs the full quality gate, prepares
-immutable `api`, `worker`, and `migrator` artifacts, verifies supply-chain evidence, backs up data,
-applies migrations once, and deploys production. A manual run is allowed only from `main` and acts
-as a force-rebuild path.
+There is one deployed runtime environment. A release can run its quality gate locally before the
+release PR. CD verifies a signed Git tag for the exact merge tree, then prepares immutable
+`api`, `worker`, and `migrator`
+artifacts, verifies supply-chain evidence, backs up data, applies migrations once, and deploys
+production. A manual run is allowed only from `main` and runs the full gate and image rebuild.
+
+### Release with local CI
+
+1. Create the release head commit with `[skip ci]` in its body so this PR does not start a GitHub
+   CI run. GitHub applies required PR checks if configured. Merge via the regular PR controls.
+2. Compare `git merge-tree --write-tree origin/main HEAD` with `git rev-parse 'HEAD^{tree}'`.
+   Continue only if they match. Generate Prisma Client, run `npm run check:local`, run the CI
+   script regression tests and `packages/db/prisma/tests/run-context-postgres.sh --release`,
+   then run `npm exec nx -- run db:rls` against its disposable database.
+3. Use an approved SSH signing key to create a signed `local-ci/<HEAD SHA>` tag for `HEAD`.
+   Its message is three lines in this order: `orca-local-ci-v1`, `base <origin/main SHA>`,
+   `tree <tested tree SHA>`. Push the tag with the release branch. The public signer list is
+   `.github/workflows/local-release-signers`.
+4. Use a merge commit into `main` and give the merge commit a message without a GitHub skip
+   directive. CD reuses the result only after verifying the tag's signer, release head, previous
+   `main` commit and merged tree. Missing or invalid evidence runs the full CD quality gate.
 
 | Workflow                  | Responsibility                                                     |
 | ------------------------- | ------------------------------------------------------------------ |
 | `ci.yml`                  | Nx quality gate, dependency/security/workflow/Compose checks       |
-| `reusable-node-ci.yml`    | Quality/E2E gate, migration check, Nx cache, affected Docker plan  |
+| `reusable-node-ci.yml`    | Quality/E2E gate, migration check and Nx cache                     |
 | `reusable-docker.yml`     | Build affected images, reuse unchanged digests, scan/sign new ones |
 | `cd.yml`                  | Validate `main`, prepare artifacts, and deploy production          |
 | `reusable-vps-deploy.yml` | Verify artifacts, sync files, backup, deploy, and rollback         |
@@ -58,7 +75,7 @@ runner with an appropriate evaluator budget.
 
 ## Affected Docker builds
 
-For a `main` push, `reusable-node-ci.yml` compares the current commit with the most recent
+For a `main` push, the Docker plan in `cd.yml` compares the current commit with the most recent
 successful `cd.yml` push on `main`. Nx maps that complete change range to the production
 artifacts:
 

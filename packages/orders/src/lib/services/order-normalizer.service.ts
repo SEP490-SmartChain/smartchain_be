@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 
 import { PrismaService } from '@orca/db';
 import { OrderAddressDirectory } from '@orca/catalog';
+import { RealtimeEventBusPort } from '@orca/shared';
 
 import {
   ORDER_NORMALIZE_JOB,
@@ -15,6 +16,9 @@ export class OrderNormalizerService {
   constructor(
     private readonly db: PrismaService,
     private readonly directory: OrderAddressDirectory,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   async normalize(job: NormalizeOrderJob): Promise<void> {
@@ -118,5 +122,6 @@ export class OrderNormalizerService {
       },
       { tenantId: job.tenantId, jobId: job.orderId },
     );
+    void this.realtime?.publishWakeup('outbox_realtime').catch(() => undefined);
   }
 }

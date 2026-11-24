@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
 import {
+  RealtimeEventBusPort,
   validateShipmentEventPayload,
   type ShipmentEventPayloadV1,
   type ShipmentEventTopic,
@@ -126,7 +127,12 @@ export function buildShipmentEvents(
 export class TrackingIngestService {
   private readonly logger = new Logger(TrackingIngestService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
+  ) {}
 
   async processOne(): Promise<IngestOutcome> {
     const receipt = await this.claim();
@@ -249,6 +255,22 @@ export class TrackingIngestService {
       throw new Error('TRACKING.APPLY_RESULT_INVALID');
     if (result === 'APPLIED' && to && CARRIER_PICKUP_STATUSES.has(to))
       await this.recordHandoverMismatch(shipment, receipt.id, to);
+    if (result === 'APPLIED' && events.length > 0) {
+      for (const evt of events) {
+        void this.realtime
+          ?.emitDomainSignal({
+            dedupKey: `${evt.eventType}:${evt.eventId}`,
+            topic: evt.eventType,
+            tenantId: evt.tenantId,
+            warehouseId: evt.warehouseId,
+            payload: { ...evt.payload },
+          })
+          .catch(() => undefined);
+      }
+      void this.realtime
+        ?.publishWakeup('outbox_realtime')
+        .catch(() => undefined);
+    }
     // The apply transaction also creates the operational exception for unmapped/invalid transitions.
     await this.close(
       receipt,
@@ -302,6 +324,18 @@ export class TrackingIngestService {
           },
           update: {},
         });
+        void this.realtime
+          ?.emitDomainSignal({
+            dedupKey: `handover-mismatch:${shipment.shipment_id}`,
+            topic: 'handover.carrier_pickup_mismatch',
+            warehouseId: shipment.warehouse_id,
+            payload: {
+              shipmentId: shipment.shipment_id,
+              fulfillmentOrderId: shipment.fulfillment_order_id,
+              carrierStatus,
+            },
+          })
+          .catch(() => undefined);
       },
       { jobId: receiptId },
     );

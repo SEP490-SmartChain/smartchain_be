@@ -110,3 +110,12 @@ header `X-Api-Key` có scope `catalog:write` (xem `packages/iam/README.md`); ten
 SKU configuration includes `manufactureRequired` (default false). Manufacture
 requirements and expiry tracking require lot tracking. The existing versioned
 configuration API owns this field. See [web receiving contract](../../docs/RECEIVING-WEB-MEDIA.md).
+
+## Sandbox simulator quotes
+
+With `DISPATCH_CARRIER_TRANSPORT=MOCK3PL`, carrier quotes use the configured external
+Mock3PL HTTP service and the existing `DISPATCH_MOCK3PL_URL/TOKEN/SCENARIO` settings.
+The account must be connected and SANDBOX; production accounts fail before HTTP.
+This path resolves authorized ORCA wards/services but does not decrypt or transmit live
+carrier credentials and does not call carrier endpoints. Real-carrier behavior stays selected
+by the default `CARRIER` transport. See `apps/mock3pl/README.md` for tariff and demo inputs.

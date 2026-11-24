@@ -56,6 +56,11 @@ const TASK_SELECT = {
   updatedAt: true,
   orcaFromBin: { select: { code: true, barcode: true } },
   orcaToBin: { select: { code: true, barcode: true } },
+  actions: {
+    where: { kind: 'CONFIRM' },
+    select: { qty: true, destinationBin: { select: { id: true, code: true } } },
+    orderBy: { expectedVersion: 'asc' },
+  },
   orcaLot: {
     select: {
       lotCode: true,
@@ -787,7 +792,7 @@ export class MobileInboundServiceAdapter {
     for (const initial of tasks) {
       let task = initial;
       if (task.status !== 'COMPLETED') {
-        if (task.toBinId !== bin.id) {
+        if (task.toBinId !== bin.id && task.confirmedQty === 0) {
           await this.overrides.overrideMobileDestination(
             task.id,
             {
@@ -831,7 +836,10 @@ export class MobileInboundServiceAdapter {
               toBinScan: bin.barcode ?? bin.code,
               skuScan: task.orcaLot.orcaProduct.sku,
               lotScan: task.orcaLot.lotCode,
-              qty: task.qty,
+              qty: task.qty - task.confirmedQty,
+              ...(task.toBinId === bin.id
+                ? {}
+                : { reason: 'Mobile scanned storage bin' }),
             },
             this.context(principal, 'inventory.update', warehouseId),
           );
@@ -843,29 +851,47 @@ export class MobileInboundServiceAdapter {
     tasks = await this.loadTasks(principal, warehouseId, recordIds);
     const effects: MobilePutawayLineEffectDto[] = [];
     for (const task of tasks) {
-      const stock = await this.findStock(
-        principal,
-        warehouseId,
-        bin.id,
-        task.lotId,
-      );
-      if (!stock) {
-        throw conflict(
-          'INBOUND.MOBILE_PUTAWAY_NOT_PLANNED',
-          'Không tìm thấy tồn kho sau khi cất hàng.',
-        );
+      const planned = { id: task.toBinId, code: task.orcaToBin.code };
+      const placements = new Map<string, { code: string; qty: number }>();
+      for (const action of task.actions) {
+        const destination = action.destinationBin ?? planned;
+        const prior = placements.get(destination.id);
+        placements.set(destination.id, {
+          code: destination.code,
+          qty: (prior?.qty ?? 0) + (action.qty ?? 0),
+        });
       }
-      effects.push({
-        receivingRecordId: task.receivingRecordId ?? '',
-        putawayTaskId: task.id,
-        stockId: stock.id,
-        lotId: task.lotId,
-        lotCode: task.orcaLot.lotCode,
-        toBinId: bin.id,
-        toBinCode: bin.code,
-        putawayQty: task.qty,
-        stockState: stock.stockState === 'SELLABLE' ? 'SELLABLE' : 'QUARANTINE',
-      });
+      if (placements.size === 0)
+        placements.set(planned.id, {
+          code: planned.code,
+          qty: task.confirmedQty,
+        });
+      for (const [binId, placement] of placements) {
+        const stock = await this.findStock(
+          principal,
+          warehouseId,
+          binId,
+          task.lotId,
+        );
+        if (!stock) {
+          throw conflict(
+            'INBOUND.MOBILE_PUTAWAY_NOT_PLANNED',
+            'Không tìm thấy tồn kho sau khi cất hàng.',
+          );
+        }
+        effects.push({
+          receivingRecordId: task.receivingRecordId ?? '',
+          putawayTaskId: task.id,
+          stockId: stock.id,
+          lotId: task.lotId,
+          lotCode: task.orcaLot.lotCode,
+          toBinId: binId,
+          toBinCode: placement.code,
+          putawayQty: placement.qty,
+          stockState:
+            stock.stockState === 'SELLABLE' ? 'SELLABLE' : 'QUARANTINE',
+        });
+      }
     }
     const receipt = await this.receiptRow(principal, warehouseId, asnId);
     const openDiscrepancies = await this.db.withOrcaActor(

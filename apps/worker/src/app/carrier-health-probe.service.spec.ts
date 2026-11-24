@@ -22,8 +22,11 @@ describe('CarrierHealthProbeService', () => {
     },
   };
 
+  let config: Record<string, string>;
+
   beforeEach(async () => {
     jest.clearAllMocks();
+    config = { REDIS_URL: 'redis://localhost:6379' };
 
     mockRedisInstance = {
       connect: jest.fn().mockResolvedValue('OK'),
@@ -43,9 +46,7 @@ describe('CarrierHealthProbeService', () => {
         },
         {
           provide: ConfigService,
-          useValue: {
-            get: jest.fn().mockReturnValue('redis://localhost:6379'),
-          },
+          useValue: { get: (key: string) => config[key] },
         },
       ],
     }).compile();
@@ -142,6 +143,56 @@ describe('CarrierHealthProbeService', () => {
       expect(mockRedisInstance.set).toHaveBeenCalledWith(
         'carrier_health:c3',
         expect.stringContaining('"status":"DOWN"'),
+        'EX',
+        86400,
+      );
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  it('probes the simulator instead of real endpoints when DISPATCH_CARRIER_TRANSPORT=MOCK3PL', async () => {
+    config['DISPATCH_CARRIER_TRANSPORT'] = 'MOCK3PL';
+    config['DISPATCH_MOCK3PL_URL'] = 'http://127.0.0.1:3100/mock3pl';
+    mockPrisma.carrier.findMany.mockResolvedValue([
+      {
+        id: 'c4',
+        code: 'GHN',
+        name: 'Giao Hàng Nhanh',
+        endpoints: [
+          {
+            id: 'e1',
+            baseUrl: 'https://dev-online-gateway.ghn.vn/shiip/public-api',
+            environment: 'SANDBOX',
+          },
+        ],
+      },
+      { id: 'c5', code: 'JT_EXPRESS', name: 'J&T', endpoints: [] },
+    ]);
+    const originalFetch = global.fetch;
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValue({ status: 404, ok: false } as Response);
+    global.fetch = fetchMock;
+
+    try {
+      await service.onModuleInit();
+      await service.probeAllCarriers();
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledWith(
+        'http://127.0.0.1:3100/mock3pl',
+        expect.anything(),
+      );
+      expect(mockRedisInstance.set).toHaveBeenCalledWith(
+        'carrier_health:c4',
+        expect.stringContaining('"status":"HEALTHY"'),
+        'EX',
+        86400,
+      );
+      expect(mockRedisInstance.set).toHaveBeenCalledWith(
+        'carrier_health:c5',
+        expect.stringContaining('"status":"UNKNOWN"'),
         'EX',
         86400,
       );

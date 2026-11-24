@@ -4,7 +4,22 @@ import type { StandardShipmentStatus } from './shipment-status';
 
 export type TrackingCarrierCode = 'GHN' | 'GHTK' | 'VIETTEL_POST';
 
+export interface CarrierEventDetails {
+  readonly reasonCode?: string;
+  readonly hub?: { readonly code: string; readonly name: string };
+  readonly courier?: {
+    readonly code: string;
+    readonly name: string;
+    readonly phoneMasked: string;
+    readonly vehiclePlate: string;
+  };
+  readonly attempt?: number;
+  readonly weightGram?: number;
+  readonly proof?: { readonly photoUrl: string };
+}
+
 export interface NormalizedCarrierEvent {
+  readonly details?: CarrierEventDetails;
   readonly carrierCode: TrackingCarrierCode;
   readonly trackingNumber: string;
   readonly clientReference: string | null;
@@ -189,6 +204,8 @@ export function normalizeViettelPostEvent(
 
 /** Mock 3PL simulator callback v1 (apps/mock3pl); already uses ORCA standard status names. */
 const MOCK_STATUS: Readonly<Record<string, Mapping>> = {
+  LABEL_CREATED: status('LABEL_CREATED'),
+  PICKED_UP: status('PICKED_UP'),
   IN_TRANSIT: status('IN_TRANSIT'),
   DELIVERED: status('DELIVERED'),
   DELIVERY_FAILED: status('DELIVERY_FAILED'),
@@ -206,19 +223,128 @@ const MOCK_FIELDS = [
   'occurredAt',
 ];
 
+function parseEventDetails(body: Record<string, unknown>): CarrierEventDetails {
+  const boundedCode = (value: unknown, field: string): string => {
+    const code = text(value, field, 64);
+    if (!/^[A-Za-z0-9_.-]+$/.test(code))
+      throw new CarrierEventInvalidError(`Invalid ${field}.`);
+    return code;
+  };
+  const closedObject = (
+    value: unknown,
+    fields: readonly string[],
+  ): Record<string, unknown> => {
+    const result = obj(value);
+    if (
+      Object.keys(result).length !== fields.length ||
+      Object.keys(result).some((key) => !fields.includes(key))
+    )
+      throw new CarrierEventInvalidError('Invalid event details.');
+    return result;
+  };
+  let hub: CarrierEventDetails['hub'];
+  if (body['hub'] !== undefined) {
+    const value = closedObject(body['hub'], ['code', 'name']);
+    hub = {
+      code: boundedCode(value['code'], 'hub.code'),
+      name: text(value['name'], 'hub.name', 100),
+    };
+  }
+  let courier: CarrierEventDetails['courier'];
+  if (body['courier'] !== undefined) {
+    const value = closedObject(body['courier'], [
+      'code',
+      'name',
+      'phoneMasked',
+      'vehiclePlate',
+    ]);
+    const phoneMasked = text(value['phoneMasked'], 'courier.phoneMasked', 24);
+    if (!/^[0-9xX*+ -]{4,24}$/.test(phoneMasked) || !phoneMasked.includes('*'))
+      throw new CarrierEventInvalidError('Courier phone must be masked.');
+    courier = {
+      code: boundedCode(value['code'], 'courier.code'),
+      name: text(value['name'], 'courier.name', 100),
+      phoneMasked,
+      vehiclePlate: text(value['vehiclePlate'], 'courier.vehiclePlate', 24),
+    };
+  }
+  const integer = (value: unknown, field: string, max: number): number => {
+    if (
+      typeof value !== 'number' ||
+      !Number.isSafeInteger(value) ||
+      value < 1 ||
+      value > max
+    )
+      throw new CarrierEventInvalidError(`Invalid ${field}.`);
+    return value;
+  };
+  let proof: CarrierEventDetails['proof'];
+  if (body['proof'] !== undefined) {
+    const value = closedObject(body['proof'], ['photoUrl']);
+    const photoUrl = text(value['photoUrl'], 'proof.photoUrl', 500);
+    let url: URL;
+    try {
+      url = new URL(photoUrl);
+    } catch {
+      throw new CarrierEventInvalidError('Invalid proof.photoUrl.');
+    }
+    if (
+      !['https:', 'http:'].includes(url.protocol) ||
+      url.username ||
+      url.password
+    )
+      throw new CarrierEventInvalidError('Invalid proof.photoUrl.');
+    proof = { photoUrl };
+  }
+  return {
+    ...(body['reasonCode'] !== undefined
+      ? { reasonCode: boundedCode(body['reasonCode'], 'reasonCode') }
+      : {}),
+    ...(hub ? { hub } : {}),
+    ...(courier ? { courier } : {}),
+    ...(proof ? { proof } : {}),
+    ...(body['attempt'] !== undefined
+      ? { attempt: integer(body['attempt'], 'attempt', 100) }
+      : {}),
+    ...(body['weightGram'] !== undefined
+      ? { weightGram: integer(body['weightGram'], 'weightGram', 2000000) }
+      : {}),
+  };
+}
+
 export function normalizeMockEvent(payload: unknown): NormalizedCarrierEvent {
   const body = obj(payload);
   const keys = Object.keys(body);
   if (
-    body['version'] !== 1 ||
-    keys.length !== MOCK_FIELDS.length ||
-    !keys.every((key) => MOCK_FIELDS.includes(key))
+    ![1, 2].includes(Number(body['version'])) ||
+    (body['version'] === 1 && keys.length !== MOCK_FIELDS.length) ||
+    (body['version'] !== 1 && body['version'] !== 2) ||
+    !keys.every((key) =>
+      (body['version'] === 1
+        ? MOCK_FIELDS
+        : [
+            ...MOCK_FIELDS,
+            'eventCode',
+            'reasonCode',
+            'hub',
+            'courier',
+            'attempt',
+            'proof',
+            'weightGram',
+          ]
+      ).includes(key),
+    )
   )
     throw new CarrierEventInvalidError('Unsupported simulator callback.');
+  if (!MOCK_FIELDS.every((key) => Object.hasOwn(body, key)))
+    throw new CarrierEventInvalidError('Missing simulator callback field.');
+  text(body['eventId'], 'eventId', 128);
   const carrier = body['carrierCode'];
   if (carrier !== 'GHN' && carrier !== 'GHTK' && carrier !== 'VIETTEL_POST')
     throw new CarrierEventInvalidError('Invalid carrierCode.');
-  const rawCode = text(body['status'], 'status', 50);
+  const state = text(body['status'], 'status', 50);
+  const rawCode =
+    body['version'] === 2 ? text(body['eventCode'], 'eventCode', 50) : state;
   const occurredAt = text(body['occurredAt'], 'occurredAt', 40);
   if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(occurredAt))
     throw new CarrierEventInvalidError('Invalid occurredAt.');
@@ -229,7 +355,10 @@ export function normalizeMockEvent(payload: unknown): NormalizedCarrierEvent {
     rawCode,
     eventTime: parseCarrierTime(occurredAt, 'occurredAt'),
     reason: null,
-    mapping: MOCK_STATUS[rawCode] ?? { kind: 'UNMAPPED' },
+    mapping: ['LOST', 'DAMAGED'].includes(rawCode)
+      ? { kind: 'UNMAPPED' }
+      : (MOCK_STATUS[state] ?? { kind: 'UNMAPPED' }),
+    ...(body['version'] === 2 ? { details: parseEventDetails(body) } : {}),
   };
 }
 

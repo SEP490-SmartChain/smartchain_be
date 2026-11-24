@@ -1,9 +1,10 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { PrismaService } from '@orca/db';
+import { RealtimeEventBusPort } from '@orca/shared';
 
 import { commercialError } from '../domain/commercial.errors';
 import { canonicalJson, sha256 } from '../domain/commercial.rules';
@@ -35,6 +36,9 @@ export class SignNowWebhookService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly signNow: SignNowPort,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   async receive(
@@ -118,7 +122,7 @@ export class SignNowWebhookService {
     const payloadHash = sha256(
       canonicalJson({ eventType, documentId, timestamp }),
     );
-    return this.prisma.$transaction(async (tx) => {
+    const outcome = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT set_config('app.actor_scope','SIGNNOW_WEBHOOK',true),set_config('app.orca_action','signnow_event.create',true),
         set_config('app.signnow_environment',${providerEnvironment},true),set_config('app.signnow_event_ref',${externalEventRef},true),
         set_config('app.seller_user','',true),set_config('app.platform_user','',true),set_config('app.current_tenant','',true),
@@ -153,5 +157,10 @@ export class SignNowWebhookService {
       });
       return { accepted: true };
     });
+    void this.realtime
+      ?.publishWakeup('commercial_signnow')
+      .catch(() => undefined);
+    void this.realtime?.publishWakeup('outbox_realtime').catch(() => undefined);
+    return outcome;
   }
 }

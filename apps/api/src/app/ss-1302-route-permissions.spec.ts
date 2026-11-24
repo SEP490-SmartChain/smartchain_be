@@ -84,6 +84,7 @@ import { MobileInboundController } from './inventory/mobile-inbound.controller';
 import { OrderIngestController } from './orders/order-ingest.controller';
 import { SellerOrdersController } from './orders/seller-orders.controller';
 import { SellerWithdrawalController } from './orders/seller-withdrawal.controller';
+import { FulfillmentSlaRiskController } from './orders/fulfillment-sla-risk.controller';
 import { PickingController } from './orders/picking.controller';
 import { PlatformCarrierAccountsController } from './platform/platform-carrier-accounts.controller';
 import { PlatformCarrierWebhooksController } from './platform/platform-carrier-webhooks.controller';
@@ -105,6 +106,10 @@ import { WarehouseVisualLayoutController } from './warehouse/warehouse-visual-la
 import { WarehouseLayoutController } from './warehouse/warehouse-layout.controller';
 import { SellerNotificationsController } from './webhooks/seller-notifications.controller';
 import { SellerNotificationEdgeController } from './webhooks/seller-notification-edge.controller';
+import {
+  NotificationCenterController,
+  RealtimeStreamController,
+} from '@orca/fanout';
 import { WebhookEndpointController } from './webhooks/webhook-endpoint.controller';
 
 const ROLES: readonly OrcaRole[] = [
@@ -165,6 +170,21 @@ interface ControllerAudit {
 // Handler/service restrictions (UC-46/47, self-profile, upload purpose) are
 // additionally exercised by their HTTP suites; this suite never invokes handlers.
 const AUDIT: readonly ControllerAudit[] = [
+  {
+    controller: RealtimeStreamController,
+    methods: {
+      stream: 'authenticated',
+    },
+  },
+  {
+    controller: NotificationCenterController,
+    methods: {
+      getUnreadCount: 'authenticated',
+      markAllRead: 'authenticated',
+      list: 'authenticated',
+      markRead: 'authenticated',
+    },
+  },
   {
     controller: OperationsExceptionsController,
     methods: {
@@ -286,6 +306,13 @@ const AUDIT: readonly ControllerAudit[] = [
       confirmEvidence: STAFF,
       downloadEvidence: RECEIVERS,
       replace: MANAGER,
+    },
+  },
+  {
+    controller: FulfillmentSlaRiskController,
+    methods: {
+      list: MANAGER,
+      explain: MANAGER,
     },
   },
   {
@@ -642,6 +669,8 @@ const AUDIT: readonly ControllerAudit[] = [
       list: RECEIVERS,
       staffOptions: MANAGER,
       assign: RECEIVERS,
+      placementOptions: STAFF,
+      placementHistory: MANAGER,
       confirm: STAFF,
     },
   },

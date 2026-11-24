@@ -72,6 +72,13 @@ export class Mock3plCarrierBookingClient extends CarrierBookingClient {
       throw bookingError('CARRIER_OUTCOME_UNCERTAIN', 'DEPENDENCY_RESPONSE');
     return { trackingNumber: value, reference };
   }
+  private chargedFee(value: unknown): { chargedFeeVnd?: string } {
+    // v1 simulator responses predate charged fees; retain lookup compatibility with those records.
+    if (value === undefined) return {};
+    if (typeof value !== 'string' || !/^[1-9]\d{0,19}$/.test(value))
+      throw bookingError('CARRIER_OUTCOME_UNCERTAIN', 'DEPENDENCY_RESPONSE');
+    return { chargedFeeVnd: value };
+  }
   override async create(
     account: CarrierBookingAccount,
     parcel: PackedCarrierParcel,
@@ -100,6 +107,8 @@ export class Mock3plCarrierBookingClient extends CarrierBookingClient {
         widthCm: parcel.widthCm.toFixed(2),
         heightCm: parcel.heightCm.toFixed(2),
         codVnd: parcel.codVnd,
+        originProvince: parcel.sender.province,
+        destinationProvince: parcel.recipient.province,
       },
     });
     // 503 = injected rejection before commit (no label); 408/5xx other = uncertain.
@@ -114,7 +123,10 @@ export class Mock3plCarrierBookingClient extends CarrierBookingClient {
     const body = record(response.data);
     if (body?.['packageRef'] !== parcel.reference)
       throw bookingError('CARRIER_OUTCOME_UNCERTAIN', 'DEPENDENCY_RESPONSE');
-    return this.waybill(body['waybill'], parcel.reference);
+    return {
+      ...this.waybill(body['waybill'], parcel.reference),
+      ...this.chargedFee(body['chargedFeeVnd']),
+    };
   }
 
   override async track(account: CarrierBookingAccount, trackingNumber: string) {
@@ -148,7 +160,11 @@ export class Mock3plCarrierBookingClient extends CarrierBookingClient {
     const result = await this.resolve(account, reference);
     if (result.kind !== 'FOUND')
       throw bookingError('LOOKUP_UNRESOLVED', 'DEPENDENCY_RESPONSE');
-    return { trackingNumber: result.trackingNumber, reference };
+    return {
+      trackingNumber: result.trackingNumber,
+      reference,
+      ...(result.chargedFeeVnd ? { chargedFeeVnd: result.chargedFeeVnd } : {}),
+    };
   }
   override async resolve(
     account: CarrierBookingAccount,
@@ -186,7 +202,18 @@ export class Mock3plCarrierBookingClient extends CarrierBookingClient {
         kind: 'UNRESOLVED',
         reason: 'DISPATCH.LOOKUP_REFERENCE_MISMATCH',
       };
-    return { kind: 'FOUND', trackingNumber: shipment['waybill'] };
+    try {
+      return {
+        kind: 'FOUND',
+        trackingNumber: shipment['waybill'],
+        ...this.chargedFee(shipment['chargedFeeVnd']),
+      };
+    } catch {
+      return {
+        kind: 'UNRESOLVED',
+        reason: 'DISPATCH.CARRIER_OUTCOME_UNCERTAIN',
+      };
+    }
   }
   override async label(
     account: CarrierBookingAccount,

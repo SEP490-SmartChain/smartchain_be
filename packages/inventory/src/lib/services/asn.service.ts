@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { OrcaRlsContext } from '@orca/db';
+import { RealtimeEventBusPort } from '@orca/shared';
 
 import { asnError } from '../domain/asn.errors';
 import type {
@@ -14,7 +15,12 @@ import { AsnRepository } from '../domain/asn.types';
 
 @Injectable()
 export class AsnService {
-  constructor(private readonly asns: AsnRepository) {}
+  constructor(
+    private readonly asns: AsnRepository,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
+  ) {}
 
   list(filter: AsnListFilter, context: OrcaRlsContext): Promise<AsnPage> {
     return this.asns.list(filter, context);
@@ -47,7 +53,21 @@ export class AsnService {
     version: number,
     context: OrcaRlsContext,
   ): Promise<AsnSummary> {
-    return this.asns.submit(id, version, context);
+    return this.asns.submit(id, version, context).then((summary) => {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `asn-submitted:${summary.id}`,
+          topic: 'asn.submitted',
+          warehouseId: summary.warehouseId,
+          payload: {
+            asnId: summary.id,
+            asnCode: summary.asnCode,
+            warehouseId: summary.warehouseId,
+          },
+        })
+        .catch(() => undefined);
+      return summary;
+    });
   }
 
   cancel(
@@ -55,6 +75,20 @@ export class AsnService {
     input: CancelAsnInput,
     context: OrcaRlsContext,
   ): Promise<AsnSummary> {
-    return this.asns.cancel(id, input, context);
+    return this.asns.cancel(id, input, context).then((summary) => {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `asn-cancelled:${summary.id}`,
+          topic: 'asn.cancelled',
+          warehouseId: summary.warehouseId,
+          payload: {
+            asnId: summary.id,
+            asnCode: summary.asnCode,
+            warehouseId: summary.warehouseId,
+          },
+        })
+        .catch(() => undefined);
+      return summary;
+    });
   }
 }

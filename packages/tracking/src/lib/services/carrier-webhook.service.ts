@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 
+import type { Prisma } from '@prisma/client';
+
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
@@ -225,6 +227,7 @@ export class CarrierWebhookService {
           event.rawCode,
           event.eventTime.toISOString(),
           event.reason,
+          ...(event.details ? [event.details] : []),
         ]),
       )
       .digest('hex');
@@ -249,6 +252,9 @@ export class CarrierWebhookService {
               event.mapping.kind === 'STATUS' ? event.mapping.status : null,
             reason: event.reason,
             payloadHash,
+            // Every nested detail is bounded and allowlisted by the provider parser.
+            normalizedDetails: (event.details ??
+              {}) as unknown as Prisma.InputJsonObject,
           },
         ],
         // Carrier retries and duplicates collapse onto the unique (carrier, dedupe key).

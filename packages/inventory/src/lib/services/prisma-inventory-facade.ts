@@ -901,20 +901,6 @@ export class PrismaInventoryFacade extends InventoryFacade {
       this.quantity(command.qty);
       if (command.putawayTaskId) {
         await client.$queryRaw`SELECT id FROM putaway_tasks WHERE id=${command.putawayTaskId}::uuid AND tenant_id=${command.tenantId}::uuid FOR UPDATE`;
-        if (
-          await client.inventoryTransaction.count({
-            where: {
-              tenantId: command.tenantId,
-              refType: 'putaway_task',
-              refId: command.putawayTaskId,
-              type: 'PUTAWAY',
-            },
-          })
-        )
-          throw inventoryError(
-            'ALREADY_PUTAWAY',
-            'This physical putaway has already been posted.',
-          );
       }
       const source = await client.inventoryStock.findFirst({
         where: {
@@ -958,16 +944,37 @@ export class PrismaInventoryFacade extends InventoryFacade {
             warehouseId: command.warehouseId,
             lotId: source.lotId,
             fromBinId: source.binId,
-            toBinId: command.toBinId,
             taskKind: 'INBOUND',
-            status: 'COMPLETED',
             sourceStockId: null,
             receivingRecordId: { not: null },
           },
         });
+        const planned = task?.operationKey.startsWith('putaway-plan:');
+        const placement =
+          planned && task && context.actorScope === 'PLATFORM'
+            ? await client.putawayAction.findFirst({
+                where: {
+                  tenantId: task.tenantId,
+                  warehouseId: task.warehouseId,
+                  taskId: task.id,
+                  kind: 'CONFIRM',
+                  operationKey: command.operationKey,
+                  actorId: context.platformUserId,
+                  expectedVersion: task.version - 1,
+                  destinationBinId: command.toBinId,
+                  resultConfirmedQty: task.confirmedQty,
+                  qty: command.qty,
+                },
+                select: { id: true },
+              })
+            : null;
         if (
           !task ||
-          task.confirmedQty !== command.qty ||
+          (planned
+            ? !placement
+            : task.status !== 'COMPLETED' ||
+              task.toBinId !== command.toBinId ||
+              task.confirmedQty !== command.qty) ||
           task.sourceRefType !== 'receiving_record' ||
           task.sourceRefId !== task.receivingRecordId ||
           !(await client.inventoryTransaction.findFirst({
@@ -985,6 +992,21 @@ export class PrismaInventoryFacade extends InventoryFacade {
             'PUTAWAY_REQUIRED',
             'Confirmed putaway quantity must match this movement.',
           );
+        if (
+          !planned &&
+          (await client.inventoryTransaction.count({
+            where: {
+              tenantId: command.tenantId,
+              refType: 'putaway_task',
+              refId: task.id,
+              type: 'PUTAWAY',
+            },
+          }))
+        )
+          throw inventoryError(
+            'ALREADY_PUTAWAY',
+            'This physical putaway has already been posted.',
+          );
         await this.lockLotMetadata(client, command.tenantId, source.lotId);
         const lot = await client.productLot.findFirst({
           where: {
@@ -1000,6 +1022,11 @@ export class PrismaInventoryFacade extends InventoryFacade {
           );
         state = 'SELLABLE';
       }
+      if (command.putawayTaskId && state === source.stockState)
+        throw inventoryError(
+          'PUTAWAY_REQUIRED',
+          'A putaway task requires receiving stock and a storage destination.',
+        );
       if (state === 'SELLABLE' && destination.zoneType !== 'STORAGE')
         throw inventoryError(
           'INVALID_BIN',

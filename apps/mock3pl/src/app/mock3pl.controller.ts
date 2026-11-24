@@ -1,3 +1,5 @@
+import { MockControlService } from './mock-control.service';
+import { mockDirectory } from './mock-scenarios';
 import { timingSafeEqual } from 'node:crypto';
 
 import {
@@ -24,6 +26,10 @@ import type { Request, Response } from 'express';
 import {
   MOCK_CARRIERS,
   MockLookupDto,
+  MockManualEventDto,
+  MockPauseDto,
+  MockFastForwardDto,
+  MockQuoteDto,
   MockProfileDto,
   MockScenarioDto,
   MockSettlementDto,
@@ -32,12 +38,24 @@ import {
 import { Mock3plService } from './mock3pl.service';
 import { Mock3plStore } from './mock3pl.store';
 import { MOCK_CONSOLE } from './mock-console';
+import { mockConsoleAsset } from './mock-console.assets';
 import { mockLabelPdf } from './mock-label-pdf';
 
 const MOCK_WAYBILL = /^(GHN|GHTK|VIETTEL_POST)-[a-f0-9]{20}$/;
 
 @Controller()
 export class MockConsoleController {
+  @Get('assets/:filename') asset(
+    @Param('filename') filename: string,
+    @Res() response: Response,
+  ): void {
+    const bytes = mockConsoleAsset(filename);
+    if (!bytes) throw new NotFoundException('MOCK_ASSET_NOT_FOUND');
+    response.setHeader('Cache-Control', 'public, max-age=86400');
+    response
+      .type(filename.endsWith('.woff2') ? 'font/woff2' : 'text/plain')
+      .send(bytes);
+  }
   @Get('console') console(@Res() response: Response) {
     response.type('html').send(MOCK_CONSOLE);
   }
@@ -90,7 +108,71 @@ export class Mock3plController {
   constructor(
     private readonly service: Mock3plService,
     private readonly store: Mock3plStore,
+    private readonly control: MockControlService,
   ) {}
+  @Get('shipments')
+  @ApiOperation({
+    summary: 'Latest 100 simulator shipments in the selected scenario',
+  })
+  list(@Query() dto: MockScenarioDto): ReturnType<MockControlService['list']> {
+    return this.control.list(dto.scenarioId);
+  }
+  @Get('carriers/:carrier/directory')
+  directory(
+    @Param('carrier') carrier: string,
+  ): ReturnType<typeof mockDirectory> {
+    return mockDirectory(carrierCode(carrier));
+  }
+  @Post('shipments/:waybill/events')
+  @HttpCode(202)
+  @ApiOperation({
+    summary:
+      'Idempotent manual event; queues a signed callback with durable retry',
+  })
+  event(
+    @Param('waybill') waybill: string,
+    @Body() dto: MockManualEventDto,
+  ): ReturnType<MockControlService['emit']> {
+    return this.control.emit(waybill, dto);
+  }
+  @Post('shipments/:waybill/pause')
+  @HttpCode(200)
+  pause(
+    @Param('waybill') waybill: string,
+    @Body() dto: MockPauseDto,
+  ): ReturnType<MockControlService['pause']> {
+    return this.control.pause(dto.scenarioId, waybill, dto.paused);
+  }
+  @Post('shipments/:waybill/fast-forward')
+  @HttpCode(202)
+  fastForward(
+    @Param('waybill') waybill: string,
+    @Body() dto: MockFastForwardDto,
+  ): ReturnType<MockControlService['fastForward']> {
+    return this.control.fastForward(
+      dto.scenarioId,
+      waybill,
+      dto.requestRef,
+      dto.maxSteps,
+    );
+  }
+  @Post('carriers/:carrier/quote')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Simulator purchase quote by route, volumetric weight and COD; creates no label',
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Exact chargedFeeVnd/codFeeVnd strings, chargeableWeightG, route and deliveryDays',
+  })
+  quote(
+    @Param('carrier') carrier: string,
+    @Body() dto: MockQuoteDto,
+  ): ReturnType<Mock3plService['quote']> {
+    return this.service.quote(carrierCode(carrier), dto);
+  }
   @Post('carriers/:carrier/shipments')
   @ApiResponse({
     status: 201,
@@ -104,6 +186,7 @@ export class Mock3plController {
         createdAt: { type: 'string', format: 'date-time' },
         labelPath: { type: 'string' },
         codVnd: { type: 'string', pattern: '^[0-9]+$' },
+        chargedFeeVnd: { type: 'string', pattern: '^[0-9]+$' },
       },
     },
   })

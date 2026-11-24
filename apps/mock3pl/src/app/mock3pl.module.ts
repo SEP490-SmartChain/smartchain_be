@@ -1,3 +1,4 @@
+import { MockControlService } from './mock-control.service';
 import { Module } from '@nestjs/common';
 import {
   Mock3plController,
@@ -14,6 +15,6 @@ import { Mock3plStore } from './mock3pl.store';
 @Module({
   imports: [],
   controllers: [Mock3plController, MockConsoleController],
-  providers: [Mock3plService, Mock3plStore, MockTokenGuard],
+  providers: [MockControlService, Mock3plService, Mock3plStore, MockTokenGuard],
 })
 export class Mock3plModule {}

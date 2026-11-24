@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import { RealtimeEventBusPort } from '@orca/shared';
 import { InventoryClock } from '../adapters/inventory-clock';
 import {
   isAllocatable,
@@ -23,6 +24,9 @@ export class LotRecallService extends PrismaInventoryFacade {
   constructor(
     db: PrismaService,
     private readonly recallClock: InventoryClock,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {
     super(db, recallClock);
   }
@@ -34,7 +38,7 @@ export class LotRecallService extends PrismaInventoryFacade {
       !context.warehouseId
     )
       throw inventoryError('FORBIDDEN', 'Ops recall authority required.');
-    return this.db.withOrcaContext(context, async (tx) => {
+    const result = await this.db.withOrcaContext(context, async (tx) => {
       await workflowRole(tx, context, ['OPS_DISPATCHER']);
       const [scope] = await tx.$queryRaw<
         { allowed: boolean }[]
@@ -346,6 +350,8 @@ export class LotRecallService extends PrismaInventoryFacade {
         },
       );
     });
+    void this.realtime?.publishWakeup('outbox_realtime').catch(() => undefined);
+    return result;
   }
   private async exception(
     tx: Prisma.TransactionClient,

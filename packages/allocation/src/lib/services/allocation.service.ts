@@ -1,10 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, type OrderStatus } from '@prisma/client';
 import { PrismaService, type OrcaSystemRlsContext } from '@orca/db';
 import { AllocationStockReader, InventoryFacade } from '@orca/inventory';
-import { AllocationPolicyPort, ApplicationError } from '@orca/shared';
+import {
+  AllocationPolicyPort,
+  ApplicationError,
+  RealtimeEventBusPort,
+} from '@orca/shared';
 import {
   allocationError,
   exactVnd,
@@ -21,6 +25,9 @@ export class AllocationService {
     private readonly stock: AllocationStockReader,
     private readonly policy: AllocationPolicyPort,
     private readonly config: ConfigService,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
   async fail(tenantId: string, orderId: string): Promise<void> {
     await this.db.withSystemJobContext(
@@ -354,6 +361,7 @@ export class AllocationService {
         throw error;
       }
     });
+    void this.realtime?.publishWakeup('outbox_realtime').catch(() => undefined);
   }
   private provinceRegions(): Record<string, string> {
     const raw = this.config.get<string>('REPLENISHMENT_PROVINCE_REGIONS_JSON');

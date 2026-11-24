@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 
 import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 
+import { SlaMonitorRunner } from '../tracking-worker.module';
 import { SlaMonitorService } from './sla-monitor.service';
 
 const context = {
@@ -32,6 +33,7 @@ function exceptionRow(overrides: Record<string, unknown> = {}) {
     resolution_ref: null,
     can_retry_label: false,
     created_at: new Date('2026-10-22T01:00:00.000Z'),
+    created_at_iso_us: undefined as string | undefined,
     updated_at: new Date('2026-10-22T01:00:00.000Z'),
     ...overrides,
   };
@@ -130,9 +132,163 @@ describe('SlaMonitorService', () => {
       expect(page.pagination).toEqual({
         limit: 2,
         hasNext: true,
-        nextCursor: '2026-10-22T01:00:00.000Z',
+        nextCursor:
+          '2026-10-22T01:00:00.000Z|00000000-0000-4000-8000-000000000101',
       });
-      expect(queryRaw.mock.calls[0]?.slice(1)).toEqual([false, 3, null]);
+      expect(queryRaw.mock.calls[0]?.slice(1)).toEqual([
+        false,
+        3,
+        null,
+        null,
+        null,
+        null,
+      ]);
+    });
+
+    it('passes warehouseId, reasonCode, and composite (microsecond-timestamp|uuid) cursor directly to SQL without JS Date truncation (M5 + Medium #4)', async () => {
+      const warehouseId = '00000000-0000-4000-8000-000000000300';
+      const cursorId = '00000000-0000-4000-8000-000000000199';
+      const cursorIsoUs = '2026-10-22T01:00:00.123456Z';
+      queryRaw.mockResolvedValueOnce([
+        exceptionRow({
+          reason_code: 'SLA.HANDOVER_OVERDUE',
+          warehouse_id: warehouseId,
+          created_at: new Date('2026-10-22T01:00:00.123Z'),
+          created_at_iso_us: cursorIsoUs,
+        }),
+      ]);
+
+      const page = await service.list(
+        context,
+        true,
+        50,
+        `${cursorIsoUs}|${cursorId}`,
+        warehouseId,
+        'SLA.HANDOVER_OVERDUE',
+      );
+
+      expect(page.items).toHaveLength(1);
+      expect(page.items[0]?.reasonCode).toBe('SLA.HANDOVER_OVERDUE');
+      expect(queryRaw.mock.calls[0]?.slice(1)).toEqual([
+        true,
+        51,
+        cursorIsoUs,
+        warehouseId,
+        'SLA.HANDOVER_OVERDUE',
+        cursorId,
+      ]);
+    });
+
+    it('paginates >50 rows sharing an identical microsecond timestamp via SQL ISO string without losing rows (Medium #4)', async () => {
+      const sharedUs = '2026-11-23T01:00:00.123456Z';
+      const all55 = Array.from({ length: 55 }, (_, i) => {
+        const suffix = String(55 - i).padStart(12, '0');
+        return exceptionRow({
+          id: `00006891-0000-4000-8000-${suffix}`,
+          reason_code: 'SLA.HANDOVER_OVERDUE',
+          created_at: new Date('2026-11-23T01:00:00.123Z'),
+          created_at_iso_us: sharedUs,
+        });
+      });
+
+      // Simulate PostgreSQL composite (created_at, id) < (cursorTsIso::timestamptz, cursorId) with full microsecond precision.
+      queryRaw.mockImplementation(async (...args: unknown[]) => {
+        const limitPlusOne = Number(args[2]);
+        const cursorTsIso = args[3] as string | null;
+        const cursorId = args[6] as string | null;
+        const filtered = all55.filter((row) => {
+          if (!cursorTsIso) return true;
+          const rowIso = row.created_at_iso_us ?? row.created_at.toISOString();
+          if (rowIso < cursorTsIso) return true;
+          if (rowIso === cursorTsIso && cursorId) {
+            return row.id < cursorId;
+          }
+          return false;
+        });
+        return filtered.slice(0, limitPlusOne);
+      });
+
+      const seenIds: string[] = [];
+      let cursor: string | undefined;
+      for (let pageNo = 0; pageNo < 5; pageNo += 1) {
+        const res = await service.list(
+          context,
+          true,
+          50,
+          cursor,
+          '00000000-0000-4000-8000-000000000300',
+          'SLA.HANDOVER_OVERDUE',
+        );
+        seenIds.push(...res.items.map((item) => item.id));
+        if (!res.pagination.hasNext) break;
+        expect(res.pagination.nextCursor).toBe(
+          `${sharedUs}|00006891-0000-4000-8000-000000000006`,
+        );
+        cursor = res.pagination.nextCursor ?? undefined;
+      }
+
+      expect(seenIds).toHaveLength(55);
+      expect(new Set(seenIds).size).toBe(55);
+      // Page 2 received the exact 6-digit microsecond timestamp string, never JS Date .123Z!
+      expect(queryRaw.mock.calls[1]?.[3]).toBe(sharedUs);
+    });
+
+    it('accepts legacy timestamp-only cursor and rejects malformed composite cursors', async () => {
+      const cursorIso = '2026-10-22T01:00:00.000Z';
+      queryRaw.mockResolvedValueOnce([]);
+      await service.list(context, true, 10, cursorIso);
+      expect(queryRaw.mock.calls[0]?.slice(1)).toEqual([
+        true,
+        11,
+        cursorIso,
+        null,
+        null,
+        null,
+      ]);
+
+      await expect(
+        service.list(context, true, 10, `${cursorIso}|not-a-uuid`),
+      ).rejects.toMatchObject({ code: 'SLA.INVALID_CURSOR' });
+    });
+
+    it('maps operational parcel identity for handover-overdue exceptions without exposing PII', async () => {
+      const foId = '00000000-0000-4000-8000-000000000250';
+      queryRaw.mockResolvedValueOnce([
+        exceptionRow({
+          reason_code: 'SLA.HANDOVER_OVERDUE',
+          aggregate_type: 'fulfillment_order',
+          aggregate_id: foId,
+          tracking_number: null,
+          fulfillment_order_id: foId,
+          order_code: 'UC166-DEMO-06',
+          parcel_no: 1,
+          fulfillment_status: 'PACKED',
+          deadline: '2026-11-23T21:00:00+07:00',
+          last_progress_at: null,
+          stall_hours: null,
+        }),
+      ]);
+
+      const page = await service.list(
+        context,
+        true,
+        20,
+        undefined,
+        '00000000-0000-4000-8000-000000000300',
+        'SLA.HANDOVER_OVERDUE',
+      );
+
+      expect(page.items).toHaveLength(1);
+      expect(page.items[0]).toMatchObject({
+        reasonCode: 'SLA.HANDOVER_OVERDUE',
+        aggregateType: 'fulfillment_order',
+        aggregateId: foId,
+        fulfillmentOrderId: foId,
+        orderCode: 'UC166-DEMO-06',
+        parcelNo: 1,
+        fulfillmentStatus: 'PACKED',
+        deadline: '2026-11-23T14:00:00.000Z',
+      });
     });
 
     it('rejects with SLA.INVALID_CURSOR for a malformed cursor', async () => {
@@ -205,6 +361,65 @@ describe('SlaMonitorService', () => {
       await expect(
         service.retryLabel(updateContext, exceptionId),
       ).rejects.toMatchObject({ code });
+    });
+  });
+
+  describe('SlaMonitorRunner', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('runs an initial scan on boot and periodic scans when SLA_MONITOR_ENABLED=true', async () => {
+      const scan = jest.fn().mockResolvedValue({
+        openedHandoverOverdue: 0,
+        openedTrackingStalled: 0,
+        resolved: 0,
+      });
+      const monitor = {
+        stallHours: jest.fn().mockReturnValue(48),
+        scan,
+      } as unknown as SlaMonitorService;
+      const runner = new SlaMonitorRunner(monitor, {
+        get: (key: string) =>
+          key === 'SLA_MONITOR_ENABLED'
+            ? 'true'
+            : key === 'SLA_SCAN_INTERVAL_MS'
+              ? '10000'
+              : undefined,
+      } as unknown as ConfigService);
+
+      runner.onModuleInit();
+      expect(scan).not.toHaveBeenCalled();
+
+      await jest.advanceTimersByTimeAsync(0);
+      expect(scan).toHaveBeenCalledTimes(1);
+
+      await jest.advanceTimersByTimeAsync(10_000);
+      expect(scan).toHaveBeenCalledTimes(2);
+
+      runner.onModuleDestroy();
+      await jest.advanceTimersByTimeAsync(20_000);
+      expect(scan).toHaveBeenCalledTimes(2);
+    });
+
+    it('does nothing when SLA_MONITOR_ENABLED is not true', async () => {
+      const scan = jest.fn();
+      const monitor = {
+        stallHours: jest.fn(),
+        scan,
+      } as unknown as SlaMonitorService;
+      const runner = new SlaMonitorRunner(monitor, {
+        get: () => 'false',
+      } as unknown as ConfigService);
+
+      runner.onModuleInit();
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(scan).not.toHaveBeenCalled();
+      runner.onModuleDestroy();
     });
   });
 });

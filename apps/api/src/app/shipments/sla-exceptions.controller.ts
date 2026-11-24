@@ -15,9 +15,11 @@ import {
 import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
-  IsDateString,
+  IsIn,
   IsInt,
   IsOptional,
+  IsUUID,
+  Matches,
   Max,
   Min,
 } from 'class-validator';
@@ -29,7 +31,15 @@ import {
   orcaDatabaseContext,
   type AuthPrincipal,
 } from '@orca/iam';
-import { SlaMonitorService } from '@orca/tracking';
+import { SlaMonitorService, type SlaReason } from '@orca/tracking';
+
+const SLA_REASON_CODES: readonly SlaReason[] = [
+  'SLA.HANDOVER_OVERDUE',
+  'SLA.TRACKING_STALLED',
+  'DISPATCH.LABEL_RETRIES_EXHAUSTED',
+];
+const SLA_CURSOR_PATTERN =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})(?:\|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$/i;
 
 class SlaExceptionQueryDto {
   @ApiPropertyOptional({
@@ -47,10 +57,29 @@ class SlaExceptionQueryDto {
   @Min(1)
   @Max(100)
   limit = 50;
-  @ApiPropertyOptional({ description: 'nextCursor from the previous page' })
+  @ApiPropertyOptional({
+    description:
+      'nextCursor from the previous page (<ISO-8601>|<uuid> or legacy <ISO-8601>)',
+  })
   @IsOptional()
-  @IsDateString()
+  @Matches(SLA_CURSOR_PATTERN, {
+    message: 'before must be an ISO-8601 timestamp or <ISO-8601>|<uuid> cursor',
+  })
   before?: string;
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Optional warehouse filter applied before SQL pagination',
+  })
+  @IsOptional()
+  @IsUUID()
+  warehouseId?: string;
+  @ApiPropertyOptional({
+    enum: SLA_REASON_CODES,
+    description: 'Optional reason code filter applied before SQL pagination',
+  })
+  @IsOptional()
+  @IsIn(SLA_REASON_CODES)
+  reasonCode?: SlaReason;
 }
 
 /**
@@ -79,6 +108,8 @@ export class SlaExceptionsController {
       query.openOnly,
       query.limit,
       query.before,
+      query.warehouseId,
+      query.reasonCode,
     );
   }
 

@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import { OrderAddressDirectory } from '@orca/catalog';
+import { RealtimeEventBusPort } from '@orca/shared';
 import { orderIntakeError } from '../domain/order-intake.errors';
 import type {
   CreateWithdrawalDto,
@@ -25,6 +26,9 @@ export class SellerWithdrawalService {
   constructor(
     private readonly db: PrismaService,
     private readonly directory: OrderAddressDirectory,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
   private scope(context: OrcaDatabaseContext) {
     if (
@@ -238,167 +242,184 @@ export class SellerWithdrawalService {
         ]),
       )
       .digest('hex');
-    return this.db.withOrcaContext(scope, async (tx) => {
-      await this.authorize(tx, scope.tenantId);
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${scope.tenantId},0))`;
-      const previous = await tx.idempotencyKey.findUnique({
-        where: {
-          tenantId_scope_key: {
+    return this.db
+      .withOrcaContext(scope, async (tx) => {
+        await this.authorize(tx, scope.tenantId);
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${scope.tenantId},0))`;
+        const previous = await tx.idempotencyKey.findUnique({
+          where: {
+            tenantId_scope_key: {
+              tenantId: scope.tenantId,
+              scope: SCOPE,
+              key: input.clientRequestId,
+            },
+          },
+        });
+        if (previous) {
+          if (previous.requestHash !== hash)
+            throw orderIntakeError(
+              'ORDERS.IDEMPOTENCY_CONFLICT',
+              'CONFLICT',
+              'The request reference has different content.',
+            );
+          const result = previous.responseBody;
+          if (
+            !result ||
+            typeof result !== 'object' ||
+            Array.isArray(result) ||
+            typeof result['orderId'] !== 'string'
+          )
+            throw new Error('Invalid saved withdrawal result');
+          return {
+            orderId: result['orderId'],
+            status: 'VALIDATED' as const,
+            replayed: true,
+          };
+        }
+        const [gate] = await tx.$queryRaw<
+          { eligible: boolean }[]
+        >`SELECT public.orca_withdrawal_eligible(${scope.tenantId}::uuid) AS eligible`;
+        if (!gate?.eligible)
+          throw orderIntakeError(
+            'ORDERS.WITHDRAWAL_BLOCKED',
+            'BUSINESS_RULE',
+            'Clear outstanding debt and confirm seller withdrawal eligibility.',
+          );
+        const address = await tx.sellerWithdrawalAddress.findUnique({
+          where: { tenantId: scope.tenantId },
+        });
+        if (!address || address.version !== input.addressVersion)
+          throw orderIntakeError(
+            'ORDERS.STALE_VERSION',
+            'CONFLICT',
+            'Register or reload the seller return address.',
+          );
+        const [choice] = await this.choices(tx, scope.tenantId, input);
+        if (!choice || choice.availableQty < input.qty)
+          throw orderIntakeError(
+            'ORDERS.WITHDRAWAL_STOCK_UNAVAILABLE',
+            'BUSINESS_RULE',
+            'The named warehouse and lot do not have enough eligible stock.',
+          );
+        const product = await tx.product.findFirst({
+          where: { id: input.productId, tenantId: scope.tenantId },
+          select: { declaredValue: true },
+        });
+        if (
+          !product ||
+          !product.declaredValue.isInteger() ||
+          product.declaredValue.lt(0)
+        )
+          throw orderIntakeError(
+            'ORDERS.INVALID_DECLARED_VALUE',
+            'VALIDATION',
+            'A nonnegative whole-VND catalog value is required.',
+          );
+        const value = product.declaredValue.mul(input.qty);
+        if (value.gt('999999999999'))
+          throw orderIntakeError(
+            'ORDERS.AMOUNT_OUT_OF_RANGE',
+            'VALIDATION',
+            'Withdrawal value exceeds the supported range.',
+          );
+        const id = randomUUID();
+        await tx.order.create({
+          data: {
+            id,
+            tenantId: scope.tenantId,
+            kind: 'WITHDRAWAL',
+            sourceChannel: 'WITHDRAWAL',
+            internalNote: input.reason?.trim(),
+            externalOrderCode: `WD-${input.clientRequestId}`,
+            requestedWarehouseId: input.warehouseId,
+            requestedLotId: input.lotId,
+            withdrawalAddressVersion: address.version,
+            recipientName: address.recipientName,
+            recipientPhone: address.recipientPhone,
+            recipientAddress: address.address,
+            toProvinceCode: address.provinceCode,
+            toWardCode: address.wardCode,
+            codAmount: '0',
+            customerShippingFee: '0',
+            shippingFeePayer: 'SENDER',
+            totalAmount: value,
+            declaredValue: value,
+            status: 'VALIDATED',
+            validatedAt: new Date(),
+            addressNormalizedAt: new Date(),
+          },
+          select: { id: true },
+        });
+        await tx.orderItem.createMany({
+          data: [
+            {
+              id: randomUUID(),
+              tenantId: scope.tenantId,
+              orderId: id,
+              productId: input.productId,
+              qty: input.qty,
+              unitPrice: product.declaredValue,
+              skuSnapshot: choice.sku,
+              productNameSnapshot: choice.productName,
+            },
+          ],
+        });
+        await tx.orderStatusHistory.createMany({
+          data: [
+            {
+              id: randomUUID(),
+              tenantId: scope.tenantId,
+              orderId: id,
+              toStatus: 'VALIDATED',
+              actorScope: 'TENANT',
+              changedBy: scope.sellerUserId,
+              systemReference: input.clientRequestId,
+              reason: 'WITHDRAWAL_REQUESTED',
+            },
+          ],
+        });
+        const result = { orderId: id, status: 'VALIDATED' as const };
+        await tx.idempotencyKey.create({
+          data: {
             tenantId: scope.tenantId,
             scope: SCOPE,
             key: input.clientRequestId,
+            requestHash: hash,
+            responseStatus: 202,
+            responseBody: result,
+            expiresAt: new Date('9999-12-31'),
           },
-        },
-      });
-      if (previous) {
-        if (previous.requestHash !== hash)
-          throw orderIntakeError(
-            'ORDERS.IDEMPOTENCY_CONFLICT',
-            'CONFLICT',
-            'The request reference has different content.',
-          );
-        const result = previous.responseBody;
-        if (
-          !result ||
-          typeof result !== 'object' ||
-          Array.isArray(result) ||
-          typeof result['orderId'] !== 'string'
-        )
-          throw new Error('Invalid saved withdrawal result');
-        return {
-          orderId: result['orderId'],
-          status: 'VALIDATED' as const,
-          replayed: true,
-        };
-      }
-      const [gate] = await tx.$queryRaw<
-        { eligible: boolean }[]
-      >`SELECT public.orca_withdrawal_eligible(${scope.tenantId}::uuid) AS eligible`;
-      if (!gate?.eligible)
-        throw orderIntakeError(
-          'ORDERS.WITHDRAWAL_BLOCKED',
-          'BUSINESS_RULE',
-          'Clear outstanding debt and confirm seller withdrawal eligibility.',
-        );
-      const address = await tx.sellerWithdrawalAddress.findUnique({
-        where: { tenantId: scope.tenantId },
-      });
-      if (!address || address.version !== input.addressVersion)
-        throw orderIntakeError(
-          'ORDERS.STALE_VERSION',
-          'CONFLICT',
-          'Register or reload the seller return address.',
-        );
-      const [choice] = await this.choices(tx, scope.tenantId, input);
-      if (!choice || choice.availableQty < input.qty)
-        throw orderIntakeError(
-          'ORDERS.WITHDRAWAL_STOCK_UNAVAILABLE',
-          'BUSINESS_RULE',
-          'The named warehouse and lot do not have enough eligible stock.',
-        );
-      const product = await tx.product.findFirst({
-        where: { id: input.productId, tenantId: scope.tenantId },
-        select: { declaredValue: true },
-      });
-      if (
-        !product ||
-        !product.declaredValue.isInteger() ||
-        product.declaredValue.lt(0)
-      )
-        throw orderIntakeError(
-          'ORDERS.INVALID_DECLARED_VALUE',
-          'VALIDATION',
-          'A nonnegative whole-VND catalog value is required.',
-        );
-      const value = product.declaredValue.mul(input.qty);
-      if (value.gt('999999999999'))
-        throw orderIntakeError(
-          'ORDERS.AMOUNT_OUT_OF_RANGE',
-          'VALIDATION',
-          'Withdrawal value exceeds the supported range.',
-        );
-      const id = randomUUID();
-      await tx.order.create({
-        data: {
-          id,
-          tenantId: scope.tenantId,
-          kind: 'WITHDRAWAL',
-          sourceChannel: 'WITHDRAWAL',
-          internalNote: input.reason?.trim(),
-          externalOrderCode: `WD-${input.clientRequestId}`,
-          requestedWarehouseId: input.warehouseId,
-          requestedLotId: input.lotId,
-          withdrawalAddressVersion: address.version,
-          recipientName: address.recipientName,
-          recipientPhone: address.recipientPhone,
-          recipientAddress: address.address,
-          toProvinceCode: address.provinceCode,
-          toWardCode: address.wardCode,
-          codAmount: '0',
-          customerShippingFee: '0',
-          shippingFeePayer: 'SENDER',
-          totalAmount: value,
-          declaredValue: value,
-          status: 'VALIDATED',
-          validatedAt: new Date(),
-          addressNormalizedAt: new Date(),
-        },
-        select: { id: true },
-      });
-      await tx.orderItem.createMany({
-        data: [
-          {
-            id: randomUUID(),
+        });
+        await tx.outboxEvent.createMany({
+          data: [
+            {
+              id: randomUUID(),
+              tenantId: scope.tenantId,
+              aggregateType: 'order',
+              aggregateId: id,
+              type: 'order.validated',
+              payload: { version: 1, tenantId: scope.tenantId, orderId: id },
+            },
+          ],
+        });
+        return result;
+      })
+      .then((res) => {
+        void this.realtime
+          ?.emitDomainSignal({
+            dedupKey: `withdrawal-created:${res.orderId}`,
+            topic: 'withdrawal.created',
             tenantId: scope.tenantId,
-            orderId: id,
-            productId: input.productId,
-            qty: input.qty,
-            unitPrice: product.declaredValue,
-            skuSnapshot: choice.sku,
-            productNameSnapshot: choice.productName,
-          },
-        ],
+            warehouseId: input.warehouseId,
+            payload: {
+              orderId: res.orderId,
+              warehouseId: input.warehouseId,
+              qty: input.qty,
+            },
+          })
+          .catch(() => undefined);
+        return res;
       });
-      await tx.orderStatusHistory.createMany({
-        data: [
-          {
-            id: randomUUID(),
-            tenantId: scope.tenantId,
-            orderId: id,
-            toStatus: 'VALIDATED',
-            actorScope: 'TENANT',
-            changedBy: scope.sellerUserId,
-            systemReference: input.clientRequestId,
-            reason: 'WITHDRAWAL_REQUESTED',
-          },
-        ],
-      });
-      const result = { orderId: id, status: 'VALIDATED' as const };
-      await tx.idempotencyKey.create({
-        data: {
-          tenantId: scope.tenantId,
-          scope: SCOPE,
-          key: input.clientRequestId,
-          requestHash: hash,
-          responseStatus: 202,
-          responseBody: result,
-          expiresAt: new Date('9999-12-31'),
-        },
-      });
-      await tx.outboxEvent.createMany({
-        data: [
-          {
-            id: randomUUID(),
-            tenantId: scope.tenantId,
-            aggregateType: 'order',
-            aggregateId: id,
-            type: 'order.validated',
-            payload: { version: 1, tenantId: scope.tenantId, orderId: id },
-          },
-        ],
-      });
-      return result;
-    });
   }
   private choices(
     tx: Prisma.TransactionClient,

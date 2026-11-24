@@ -114,6 +114,7 @@ integration('Platform carrier accounts with PostgreSQL RLS', () => {
       http as CarrierPingHttpClient,
       new CarrierEndpointResolver(db),
       new CatalogClock(),
+      new ConfigService({}),
     );
     service = new CarrierAccountService(
       new PrismaCarrierAccountRepository(db),
