@@ -729,6 +729,7 @@ enum AISuggestionStatus {
 }
 
 model Tenant {
+  fulfillmentSlaRiskObservations FulfillmentSlaRiskObservation[]
   demandForecastRuns DemandForecastRun[]
   claimEvidence ClaimEvidence[]
   claimCommands ClaimCommand[]
@@ -1461,6 +1462,8 @@ model Warehouse {
   orcaOperationalExceptionWarehouseId    OperationalException[]    @relation("OrcaOperationalExceptionWarehouseId")
   orcaAISuggestionWarehouseId            AISuggestion[]            @relation("OrcaAISuggestionWarehouseId")
   orcaForecastWarehouseId                Forecast[]                @relation("OrcaForecastWarehouseId")
+  fulfillmentSlaRiskRuns                 FulfillmentSlaRiskRun[]
+  fulfillmentSlaRiskObservations         FulfillmentSlaRiskObservation[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -2120,6 +2123,7 @@ model FulfillmentOrder {
   orcaPackingRecordFulfillmentOrderId PackingRecord[] @relation("OrcaPackingRecordFulfillmentOrderId")
   orcaReturnOrderFulfillmentOrderId   ReturnOrder[]   @relation("OrcaReturnOrderFulfillmentOrderId")
   orcaClaimFulfillmentOrderId         Claim[]         @relation("OrcaClaimFulfillmentOrderId")
+  fulfillmentSlaRiskObservations      FulfillmentSlaRiskObservation[]
 
   @@unique([id, warehouseId])
   @@unique([tenantId, id, warehouseId])
@@ -5096,4 +5100,78 @@ model CarrierCourier {
 
   @@unique([carrierId, externalCode])
   @@map("carrier_couriers")
+}
+
+/// UC-166 (Report 3 UC-156): warehouse-scoped SLA breach risk snapshot batch.
+model FulfillmentSlaRiskRun {
+  id                         String                        @id @default(uuid()) @db.Uuid
+  warehouseId                String                        @map("warehouse_id") @db.Uuid
+  bucketUtc                  DateTime                      @map("bucket_utc") @db.Timestamptz(6)
+  asOf                       DateTime                      @map("as_of") @db.Timestamptz(6)
+  state                      String                        @default("CAPTURED")
+  featureVersion             String                        @map("feature_version")
+  modelVersion               String?                       @map("model_version")
+  source                     String?
+  artifactDigest             String?                       @map("artifact_digest")
+  approvedForServe           Boolean                       @default(false) @map("approved_for_serve")
+  releaseDecisionDigest      String?                       @map("release_decision_digest")
+  scoringEpoch               Int                           @default(1) @map("scoring_epoch")
+  expectedCount              Int                           @default(0) @map("expected_count")
+  scoredCount                Int                           @default(0) @map("scored_count")
+  skippedMissingCalendarCount Int                          @default(0) @map("skipped_missing_calendar_count")
+  skippedUnsupportedCount    Int                           @default(0) @map("skipped_unsupported_count")
+  skippedBlockedCount        Int                           @default(0) @map("skipped_blocked_count")
+  skippedInsufficientDataCount Int                         @default(0) @map("skipped_insufficient_data_count")
+  activeOver30dCount         Int                           @default(0) @map("active_over_30d_count")
+  completedAt                DateTime?                     @map("completed_at") @db.Timestamptz(6)
+  leaseUntil                 DateTime?                     @map("lease_until") @db.Timestamptz(6)
+  leaseToken                 String?                       @map("lease_token") @db.Uuid
+  errorCode                  String?                       @map("error_code")
+  createdAt                  DateTime                      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime                      @default(now()) @map("updated_at") @db.Timestamptz(6)
+  warehouse                  Warehouse                     @relation(fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  observations               FulfillmentSlaRiskObservation[]
+
+  @@unique([warehouseId, bucketUtc])
+  @@unique([id, warehouseId])
+  @@index([warehouseId, state, asOf(sort: Desc)])
+  @@map("fulfillment_sla_risk_runs")
+}
+
+/// UC-166 (Report 3 UC-156): immutable per-parcel SLA risk observation at run.asOf.
+model FulfillmentSlaRiskObservation {
+  runId              String                @map("run_id") @db.Uuid
+  fulfillmentOrderId String                @map("fulfillment_order_id") @db.Uuid
+  warehouseId        String                @map("warehouse_id") @db.Uuid
+  tenantId           String                @map("tenant_id") @db.Uuid
+  fulfillmentVersion Int                   @map("fulfillment_version")
+  fulfillmentStatus  String                @map("fulfillment_status")
+  stage              String
+  orderKind          String                @map("order_kind")
+  deadlineAt         DateTime?             @map("deadline_at") @db.Timestamptz(6)
+  calendarFingerprint String               @map("calendar_fingerprint")
+  featureVersion     String                @map("feature_version")
+  features           Json                  @db.JsonB
+  missingMask        Json                  @map("missing_mask") @db.JsonB
+  exclusionCode      String?               @map("exclusion_code")
+  scoringEpoch       Int?                  @map("scoring_epoch")
+  source             String?
+  tier               String?
+  rankScore          Float?                @map("rank_score")
+  probability        Float?
+  reasons            Json?                 @db.JsonB
+  recommendationCode String?               @map("recommendation_code")
+  policyVersion      String?               @map("policy_version")
+  createdAt          DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime              @default(now()) @map("updated_at") @db.Timestamptz(6)
+  run                FulfillmentSlaRiskRun @relation(fields: [runId, warehouseId], references: [id, warehouseId], onDelete: Cascade, onUpdate: Restrict)
+  fulfillmentOrder   FulfillmentOrder      @relation(fields: [tenantId, fulfillmentOrderId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
+  warehouse          Warehouse             @relation(fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tenant             Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([runId, fulfillmentOrderId])
+  @@index([runId, tier, rankScore, deadlineAt, fulfillmentOrderId], map: "fulfillment_sla_risk_obs_rank_idx")
+  @@index([warehouseId, createdAt])
+  @@index([fulfillmentOrderId])
+  @@map("fulfillment_sla_risk_observations")
 }

@@ -22,6 +22,7 @@ import {
 import { OrdersWorkerModule } from '@orca/orders';
 import {
   DemandForecastProviderModule,
+  FulfillmentSlaRiskProviderModule,
   OperationsWorkerModule,
 } from '@orca/platform';
 import { RatingModule } from '@orca/rating';
@@ -31,7 +32,11 @@ import {
   ClaimsWorkerModule,
 } from '@orca/reconciliation';
 import { createBullAsyncOptions } from '@orca/shared';
-import { TrackingModule, TrackingWorkerModule } from '@orca/tracking';
+import {
+  FulfillmentSlaRiskWorkerModule,
+  TrackingModule,
+  TrackingWorkerModule,
+} from '@orca/tracking';
 
 import { CarrierHealthProbeService } from './carrier-health-probe.service';
 import { WorkerHeartbeatService } from './worker-heartbeat.service';
@@ -69,6 +74,7 @@ import { RateIntelligenceWorkerModule } from './rate-collection-worker.module';
     DispatchWorkerModule.register({ imports: [UploadModule] }),
     TrackingModule.register({ imports: [UploadModule] }),
     TrackingWorkerModule,
+    FulfillmentSlaRiskWorkerModule.register(FulfillmentSlaRiskProviderModule),
     ReconciliationModule.register({ imports: [UploadModule] }),
     ReconciliationWorkerModule.register({ imports: [UploadModule] }),
     ClaimsWorkerModule.register(BillingWorkerModule),

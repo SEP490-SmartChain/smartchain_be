@@ -6,6 +6,7 @@ import {
   type ModuleMetadata,
   type OnModuleDestroy,
   type OnModuleInit,
+  type Type,
 } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 
@@ -16,6 +17,7 @@ import { CarrierWebhookService } from './services/carrier-webhook.service';
 import { CarrierWebhookSettingsService } from './services/carrier-webhook-settings.service';
 import { ReturnTrackingService } from './services/return-tracking.service';
 import { SlaMonitorService } from './services/sla-monitor.service';
+import { FulfillmentSlaRiskService } from './services/fulfillment-sla-risk.service';
 import { TrackingService } from './services/tracking.service';
 
 @Injectable()
@@ -71,12 +73,14 @@ class ReturnTrackingPoller implements OnModuleInit, OnModuleDestroy {
     CarrierWebhookService,
     CarrierWebhookSettingsService,
     SlaMonitorService,
+    FulfillmentSlaRiskService,
   ],
   exports: [
     TrackingService,
     CarrierWebhookService,
     CarrierWebhookSettingsService,
     SlaMonitorService,
+    FulfillmentSlaRiskService,
   ],
 })
 export class TrackingModule {
@@ -88,6 +92,13 @@ export class TrackingModule {
       imports: [DispatchModule.register(options)],
       providers: [ReturnTrackingService, ReturnTrackingPoller],
       exports: [ReturnTrackingService],
+    };
+  }
+
+  static withExplanation(...providerModules: Type<unknown>[]): DynamicModule {
+    return {
+      module: TrackingModule,
+      imports: [...providerModules],
     };
   }
 }
