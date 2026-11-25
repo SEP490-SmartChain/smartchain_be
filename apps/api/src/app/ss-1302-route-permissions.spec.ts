@@ -386,6 +386,7 @@ const AUDIT: readonly ControllerAudit[] = [
       detail: FINANCIAL,
       pdf: FINANCIAL,
       lines: FINANCIAL,
+      createOnDemand: ['ORCA_ACCOUNTANT'],
       send: ['ORCA_ACCOUNTANT'],
       confirm: OWNER,
       dispute: OWNER,
@@ -465,6 +466,10 @@ const AUDIT: readonly ControllerAudit[] = [
       complete: ['ORCA_ACCOUNTANT'],
       match: ['ORCA_ACCOUNTANT'],
       export: ['ORCA_ACCOUNTANT'],
+      codAging: ['ORCA_ACCOUNTANT'],
+      remittances: ['ORCA_ACCOUNTANT'],
+      linkRemittance: ['ORCA_ACCOUNTANT'],
+      linkSepay: ['ORCA_ACCOUNTANT'],
     },
   },
   {

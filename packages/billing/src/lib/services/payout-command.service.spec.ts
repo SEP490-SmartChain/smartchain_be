@@ -40,6 +40,8 @@ function statement(overrides: Partial<PayoutStatement> = {}): PayoutStatement {
     tenantId,
     version: 1,
     revision: 1,
+    cycleKind: 'WEEKLY',
+    pendingReconBatchCount: 0,
     status: 'DRAFT',
     periodStart: new Date('2026-10-26'),
     periodEnd: new Date('2026-11-02'),
@@ -366,8 +368,8 @@ describe('PayoutCommandService', () => {
       expect(f.tx.payoutOperation.create).not.toHaveBeenCalled();
     },
   );
-  it.each(['2026-11-03T16:59:59Z', '2026-11-04T17:00:00Z'])(
-    'rejects approval outside Wednesday Vietnam time at %s',
+  it.each(['2026-11-03T16:59:59Z', '2026-11-08T23:00:00Z'])(
+    'rejects approval outside the Wednesday to Monday cutoff window at %s',
     async (time) => {
       const f = await fixture(
         statement({ status: 'CONFIRMED' }),
@@ -634,6 +636,36 @@ describe('PayoutCommandService', () => {
       }),
     });
   });
+  it('records a Thursday transfer as late after an approved Wednesday statement', async () => {
+    const thursday = new Date('2026-11-05T02:00:00Z');
+    const f = await fixture(
+      statement({
+        status: 'APPROVED',
+        approvedAt: wednesday,
+        approvedAmountVnd: money('900'),
+      }),
+      thursday,
+    );
+
+    await f.service.pay(accountant, id, tenantId, {
+      ...transfer(),
+      transferredAt: thursday.toISOString(),
+    });
+
+    expect(f.tx.payoutTransfer.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ isLate: true, confirmedAt: thursday }),
+    });
+  });
+  it('allows Thursday approval before the following Monday cutoff', async () => {
+    const f = await fixture(
+      statement({ status: 'CONFIRMED' }),
+      new Date('2026-11-05T02:00:00Z'),
+    );
+
+    await expect(
+      f.service.approve(accountant, id, tenantId, command),
+    ).resolves.toMatchObject({ status: 'APPROVED' });
+  });
   it.each(['evidence', 'amount', 'future', 'bank-reference'] as const)(
     'rejects a mismatched transfer %s without a payout debit',
     async (scenario) => {
@@ -688,5 +720,93 @@ describe('PayoutCommandService', () => {
     ).resolves.toEqual(result);
     expect(f.artifacts.evidenceHash).not.toHaveBeenCalled();
     expect(f.tx.sellerLedgerEntry.create).not.toHaveBeenCalled();
+  });
+
+  describe('on-demand statements', () => {
+    const tuesday = new Date('2026-11-03T03:00:00Z');
+    const onDemand = (overrides: Partial<PayoutStatement> = {}) =>
+      statement({
+        cycleKind: 'ON_DEMAND',
+        cutoffAt: monday,
+        reviewDeadlineAt: new Date('2026-11-09T03:00:00Z'),
+        ...overrides,
+      });
+
+    it('approves right after the Seller confirms, without waiting for Wednesday', async () => {
+      const f = await fixture(
+        onDemand({ status: 'CONFIRMED', confirmedAt: tuesday }),
+        tuesday,
+      );
+
+      await expect(
+        f.service.approve(accountant, id, tenantId, command),
+      ).resolves.toMatchObject({ status: 'APPROVED' });
+      expect(f.tx.payoutStatement.update).toHaveBeenCalledWith({
+        where: { id },
+        data: expect.objectContaining({
+          status: 'APPROVED',
+          approvedAt: tuesday,
+        }),
+      });
+    });
+
+    it('rejects with COMMERCIAL.PAYOUT_APPROVAL_NOT_DUE before the Seller confirms', async () => {
+      const f = await fixture(onDemand({ status: 'SENT' }), tuesday);
+
+      await expect(
+        f.service.approve(accountant, id, tenantId, command),
+      ).rejects.toMatchObject({ code: 'COMMERCIAL.PAYOUT_APPROVAL_NOT_DUE' });
+      expect(f.tx.payoutStatement.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects with COMMERCIAL.PAYOUT_APPROVAL_NOT_DUE for an auto-confirmed statement', async () => {
+      const f = await fixture(onDemand({ status: 'AUTO_CONFIRMED' }), tuesday);
+
+      await expect(
+        f.service.approve(accountant, id, tenantId, command),
+      ).rejects.toMatchObject({ code: 'COMMERCIAL.PAYOUT_APPROVAL_NOT_DUE' });
+      expect(f.tx.payoutStatement.update).not.toHaveBeenCalled();
+    });
+
+    it('records the transfer right after approval and never marks it late', async () => {
+      const f = await fixture(
+        onDemand({
+          status: 'APPROVED',
+          confirmedAt: tuesday,
+          approvedAt: tuesday,
+          approvedAmountVnd: money('900'),
+        }),
+        tuesday,
+      );
+
+      await expect(
+        f.service.pay(accountant, id, tenantId, {
+          ...transfer(),
+          transferredAt: tuesday.toISOString(),
+        }),
+      ).resolves.toMatchObject({ status: 'PAID' });
+      expect(f.tx.payoutTransfer.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ isLate: false, confirmedAt: tuesday }),
+      });
+    });
+
+    it('rejects with COMMERCIAL.PAYOUT_TRANSFER_INVALID for a transfer before approval', async () => {
+      const f = await fixture(
+        onDemand({
+          status: 'APPROVED',
+          approvedAt: tuesday,
+          approvedAmountVnd: money('900'),
+        }),
+        tuesday,
+      );
+
+      await expect(
+        f.service.pay(accountant, id, tenantId, {
+          ...transfer(),
+          transferredAt: new Date(tuesday.getTime() - 60000).toISOString(),
+        }),
+      ).rejects.toMatchObject({ code: 'COMMERCIAL.PAYOUT_TRANSFER_INVALID' });
+      expect(f.tx.payoutTransfer.create).not.toHaveBeenCalled();
+    });
   });
 });

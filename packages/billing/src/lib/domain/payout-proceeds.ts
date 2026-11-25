@@ -6,6 +6,8 @@ export function isPayoutProceeds(
   return (
     ['COD_CREDIT', 'CLAIM_CREDIT'].includes(entryType) ||
     (entryType === 'ADJUST' &&
-      ['PAYOUT_DISPUTE', 'APPROVED_FEE_CORRECTION'].includes(sourceType))
+      ['PAYOUT_DISPUTE', 'APPROVED_FEE_CORRECTION', 'CARRIER_DISPUTE'].includes(
+        sourceType,
+      ))
   );
 }

@@ -110,4 +110,45 @@ describe('SettlementBatchService.upload', () => {
       service.upload(context, 'NOPE', 'x.csv', file),
     ).rejects.toMatchObject({ code: 'RECONCILIATION.CARRIER_NOT_FOUND' });
   });
+
+  it.each([
+    'REMITTANCE_NOT_VERIFIED',
+    'REMITTANCE_REFERENCE_CONFLICT',
+    'REMITTANCE_INVALID',
+  ])('maps %s to a safe typed error', async (reason) => {
+    queryRaw.mockRejectedValueOnce(new Error(`ERROR: ${reason}`));
+
+    await expect(service.complete(context, batchId)).rejects.toMatchObject({
+      code: `RECONCILIATION.${reason}`,
+    });
+  });
+
+  it('links a bank receipt and replays its durable result', async () => {
+    queryRaw.mockResolvedValue([{ result: { id: batchId, isReplay: true } }]);
+
+    await expect(
+      service.linkRemittance(context, batchId, {
+        bankReference: 'synthetic-bank-1',
+        amountVnd: '1000',
+        receivedAt: '2026-11-01T00:00:00Z',
+        evidenceRef: 'synthetic-bank.pdf',
+      }),
+    ).resolves.toEqual({ id: batchId, isReplay: true });
+    expect(queryRaw.mock.calls[0]?.slice(1)).toEqual([
+      batchId,
+      'synthetic-bank-1',
+      '1000',
+      new Date('2026-11-01T00:00:00Z'),
+      'synthetic-bank.pdf',
+    ]);
+  });
+
+  it('uses only the persisted notification identity when linking SePay', async () => {
+    queryRaw.mockResolvedValue([{ result: { id: batchId, isReplay: false } }]);
+
+    await expect(service.linkSepay(context, batchId, batchId)).resolves.toEqual(
+      { id: batchId, isReplay: false },
+    );
+    expect(queryRaw.mock.calls[0]?.slice(1)).toEqual([batchId, batchId]);
+  });
 });

@@ -14,6 +14,7 @@ import { WeeklyPayoutService } from './weekly-payout.service';
 import { LedgerFacade } from './ledger-facade.service';
 import { CloseoutSettlementService } from './closeout-settlement.service';
 import { CommercialLifecycleService } from './commercial-lifecycle.service';
+import { OnDemandPayoutService } from './on-demand-payout.service';
 
 const enabled = Boolean(process.env['BILLING_TEST_WORKER_URL']);
 function url(name: string): string {
@@ -142,12 +143,96 @@ const accountant: AuthPrincipal = {
       const generated = await weekly.generate(f.tenantId);
       if (!generated) throw new Error('Expected Monday statement');
       const id = generated.statementId;
-      await commands.send(accountant, id, f.tenantId, {
-        operationKey: randomUUID(),
-        version: 1,
-      });
+      expect(
+        await ownerDb.payoutStatement.findUniqueOrThrow({ where: { id } }),
+      ).toMatchObject({ status: 'SENT', version: 2, sentAt: monday });
       return { ...f, id };
     }
+    it('pays an on-demand statement with the real clock once and excludes its sources from weekly capture', async () => {
+      const f = await fixture();
+      const realClock = new BillingClock();
+      const onDemand = new OnDemandPayoutService(app, realClock);
+      const liveModule = await Test.createTestingModule({
+        providers: [
+          PayoutCommandService,
+          { provide: PrismaService, useValue: app },
+          { provide: BillingClock, useValue: realClock },
+          { provide: PrivateArtifactStorage, useValue: artifacts },
+        ],
+      }).compile();
+      const liveCommands = liveModule.get(PayoutCommandService);
+      const command = {
+        operationKey: randomUUID(),
+        periodFrom: '2026-10-30T00:00:00+07:00',
+        periodTo: '2026-10-30T12:00:00+07:00',
+      };
+
+      const created = await onDemand.create(accountant, f.tenantId, command);
+      expect(
+        await ownerDb.payoutStatement.findUniqueOrThrow({
+          where: { id: created.statementId },
+        }),
+      ).toMatchObject({
+        periodStart: new Date('2026-10-30T00:00:00Z'),
+        periodEnd: new Date('2026-10-31T00:00:00Z'),
+        cutoffAt: new Date('2026-10-30T05:00:00Z'),
+      });
+      await expect(
+        onDemand.create(accountant, f.tenantId, command),
+      ).resolves.toEqual(created);
+      await expect(
+        liveCommands.approve(accountant, created.statementId, f.tenantId, {
+          operationKey: randomUUID(),
+          version: 2,
+        }),
+      ).rejects.toMatchObject({ code: 'COMMERCIAL.PAYOUT_APPROVAL_NOT_DUE' });
+      await liveCommands.confirm(f.actor, created.statementId, undefined, {
+        operationKey: randomUUID(),
+        version: 2,
+      });
+      await liveCommands.approve(accountant, created.statementId, f.tenantId, {
+        operationKey: randomUUID(),
+        version: 3,
+      });
+      const transfer = {
+        operationKey: randomUUID(),
+        version: 4,
+        amountVnd: '900',
+        bankReference: randomUUID(),
+        evidenceKey: `tenants/${f.tenantId}/contracts/${randomUUID()}/payout-${created.statementId}-${randomUUID()}.pdf`,
+        transferredAt: realClock.now().toISOString(),
+      };
+      const paid = await liveCommands.pay(
+        accountant,
+        created.statementId,
+        f.tenantId,
+        transfer,
+      );
+      expect(paid.status).toBe('PAID');
+      await expect(
+        liveCommands.pay(accountant, created.statementId, f.tenantId, transfer),
+      ).resolves.toEqual(paid);
+      expect(
+        await ownerDb.sellerLedgerEntry.count({
+          where: { tenantId: f.tenantId, entryType: 'PAYOUT' },
+        }),
+      ).toBe(1);
+      await expect(
+        onDemand.create(accountant, f.tenantId, {
+          ...command,
+          operationKey: randomUUID(),
+        }),
+      ).rejects.toMatchObject({
+        code: 'COMMERCIAL.ON_DEMAND_NOTHING_TO_SETTLE',
+      });
+      const generated = await weekly.generate(f.tenantId);
+      if (!generated) throw new Error('Expected weekly capture');
+      expect(
+        await ownerDb.payoutLine.count({
+          where: { statementId: generated.statementId },
+        }),
+      ).toBe(0);
+    });
     it('commits one reviewed payout under restricted actors and replays without another money effect', async () => {
       const f = await sent();
       await commands.confirm(f.actor, f.id, undefined, {
@@ -403,10 +488,7 @@ const accountant: AuthPrincipal = {
       }
       const generated = await weekly.generate(f.tenantId);
       const id = generated?.statementId ?? '';
-      await commands.send(accountant, id, f.tenantId, {
-        operationKey: randomUUID(),
-        version: 1,
-      });
+
       const disputedLine = await ownerDb.payoutLine.findFirstOrThrow({
         where: { statementId: id, includedAmountVnd: '100' },
       });
@@ -559,10 +641,7 @@ const accountant: AuthPrincipal = {
       clock.now.mockReturnValue(new Date('2026-11-08T23:00:00Z'));
       const next = await weekly.generate(f.tenantId);
       const id = next?.statementId ?? '';
-      await commands.send(accountant, id, f.tenantId, {
-        operationKey: randomUUID(),
-        version: 1,
-      });
+
       await commands.confirm(f.actor, id, undefined, {
         operationKey: randomUUID(),
         version: 2,
@@ -596,10 +675,7 @@ const accountant: AuthPrincipal = {
       clock.now.mockReturnValue(new Date('2026-11-15T23:00:00Z'));
       const released = await weekly.generate(f.tenantId);
       const releasedId = released?.statementId ?? '';
-      await commands.send(accountant, releasedId, f.tenantId, {
-        operationKey: randomUUID(),
-        version: 1,
-      });
+
       await commands.confirm(f.actor, releasedId, undefined, {
         operationKey: randomUUID(),
         version: 2,
@@ -698,7 +774,21 @@ const accountant: AuthPrincipal = {
     it('auto-confirms only sent statements after the deadline and closes unsent drafts without money', async () => {
       const sentStatement = await sent(),
         draft = await fixture();
-      const generated = await weekly.generate(draft.tenantId);
+      // Legacy/revision draft: generation now always sends, but old unsent drafts still expire safely.
+      const generated = await ownerDb.payoutStatement.create({
+        data: {
+          tenantId: draft.tenantId,
+          periodStart: new Date('2026-10-26'),
+          periodEnd: new Date('2026-11-02'),
+          revision: 1,
+          status: 'DRAFT',
+          cutoffAt: monday,
+          reviewDeadlineAt: new Date('2026-11-03T17:00:00Z'),
+          eligibleAmountVnd: '900',
+          openingBalanceVnd: '0',
+          closingBalanceVnd: '900',
+        },
+      });
       clock.now.mockReturnValue(wednesday);
       expect(await weekly.review(sentStatement.tenantId)).toEqual({
         reviewed: 1,
@@ -715,7 +805,7 @@ const accountant: AuthPrincipal = {
       expect(
         (
           await ownerDb.payoutStatement.findUniqueOrThrow({
-            where: { id: generated?.statementId },
+            where: { id: generated.id },
           })
         ).status,
       ).toBe('CLOSED');

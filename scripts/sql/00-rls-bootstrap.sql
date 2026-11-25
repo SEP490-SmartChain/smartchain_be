@@ -404,6 +404,16 @@ DO $$ BEGIN
    GRANT EXECUTE ON FUNCTION public.orca_report_authorized(text) TO orca_app;
   END IF;
  END IF;
+ IF to_regprocedure('public.orca_recon_link_remittance(uuid,text,numeric,timestamp with time zone,text)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_recon_link_remittance(uuid,text,numeric,timestamptz,text),
+   public.orca_recon_link_sepay(uuid,uuid),public.orca_recon_remittances(uuid),public.orca_recon_cod_aging(integer,integer,text),
+   public.orca_recon_update_dispute(uuid,integer,text,text,numeric,text,jsonb) TO app_user;
+  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='orca_app') THEN
+   GRANT EXECUTE ON FUNCTION public.orca_recon_link_remittance(uuid,text,numeric,timestamptz,text),
+    public.orca_recon_link_sepay(uuid,uuid),public.orca_recon_remittances(uuid),public.orca_recon_cod_aging(integer,integer,text),
+    public.orca_recon_update_dispute(uuid,integer,text,text,numeric,text),public.orca_recon_update_dispute(uuid,integer,text,text,numeric,text,jsonb) TO orca_app;
+  END IF;
+ END IF;
  IF to_regprocedure('public.orca_inventory_warning_days(uuid,uuid,integer)') IS NOT NULL THEN
   GRANT EXECUTE ON FUNCTION public.orca_inventory_warning_days(uuid,uuid,integer) TO app_user;
  END IF;

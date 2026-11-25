@@ -98,7 +98,10 @@ describe('WeeklyPayoutService', () => {
       ],
     });
     expect(f.tx.outboxEvent.createMany).toHaveBeenCalledWith({
-      data: [expect.objectContaining({ type: 'payout.generated' })],
+      data: [
+        expect.objectContaining({ type: 'payout.generated' }),
+        expect.objectContaining({ type: 'payout.sent' }),
+      ],
     });
     expect(f.db.withSystemJobContext).toHaveBeenCalledWith(
       'billing_payout',
@@ -118,6 +121,37 @@ describe('WeeklyPayoutService', () => {
     expect(f.tx.sellerLedgerEntry.findMany).not.toHaveBeenCalled();
     expect(f.tx.payoutStatement.create).not.toHaveBeenCalled();
     expect(f.tx.outboxEvent.createMany).not.toHaveBeenCalled();
+  });
+  it('sends the frozen lines atomically and exposes unfinished reconciliation without blocking', async () => {
+    const f = await fixture();
+    f.tx.$queryRaw.mockImplementation(async (sql: TemplateStringsArray) => {
+      const text = sql.join('');
+      if (text.includes('orca_payout_pending_recon')) return [{ count: 2 }];
+      if (text.includes('orca_payout_pending')) return [{ pending: false }];
+      return [{ allowed: true }];
+    });
+
+    await f.service.generate(tenantId);
+
+    expect(f.tx.payoutStatement.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ pendingReconBatchCount: 2 }),
+    });
+    expect(f.tx.payoutStatement.update).toHaveBeenCalledWith({
+      where: { id: expect.any(String) },
+      data: {
+        status: 'SENT',
+        sentAt: cutoff,
+        version: { increment: 1 },
+      },
+    });
+    expect(f.tx.payoutLine.createMany.mock.invocationCallOrder[0]).toBeLessThan(
+      f.tx.payoutStatement.update.mock.invocationCallOrder[0] ?? 0,
+    );
+    expect(
+      f.tx.payoutStatement.update.mock.invocationCallOrder[0],
+    ).toBeLessThan(
+      f.tx.outboxEvent.createMany.mock.invocationCallOrder[0] ?? 0,
+    );
   });
   it('defers a missed window instead of fabricating past Owner review', async () => {
     const f = await fixture();

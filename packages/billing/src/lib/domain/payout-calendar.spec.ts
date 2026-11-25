@@ -7,6 +7,8 @@ describe('payoutWeek', () => {
       periodStart: new Date('2026-10-26'),
       periodEnd: new Date('2026-11-02'),
       cutoffAt: new Date('2026-11-01T23:00:00Z'),
+      reconDeadlineAt: new Date('2026-11-01T16:59:59.999Z'),
+      paymentDeadlineAt: new Date('2026-11-08T23:00:00Z'),
       reviewDeadlineAt: new Date('2026-11-03T17:00:00Z'),
     });
   });
