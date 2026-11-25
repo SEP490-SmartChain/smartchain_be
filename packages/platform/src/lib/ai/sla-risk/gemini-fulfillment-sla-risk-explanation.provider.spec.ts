@@ -15,7 +15,7 @@ import { GeminiFulfillmentSlaRiskExplanationProvider } from './gemini-fulfillmen
 
 const BASE_ENV: Record<string, string> = {
   FULFILLMENT_SLA_RISK_EXPLANATION_ENABLED: 'true',
-  GEMINI_API_KEY: 'synthetic-gemini-api-key-value',
+  DEMAND_FORECAST_API_KEY: 'synthetic-gemini-api-key-value',
   FULFILLMENT_SLA_RISK_GEMINI_MODEL: 'gemini-2.5-flash',
   FULFILLMENT_SLA_RISK_GEMINI_ENDPOINT: 'https://gemini.example.test/v1beta',
   FULFILLMENT_SLA_RISK_EXPLANATION_TIMEOUT_MS: '1500',
@@ -228,7 +228,7 @@ describe('GeminiFulfillmentSlaRiskExplanationProvider & Grounding Contract (H2 +
   it('returns null without calling fetch or quota when disabled, missing key, missing model, insecure endpoint, or zero candidates', async () => {
     for (const badConfig of [
       { FULFILLMENT_SLA_RISK_EXPLANATION_ENABLED: 'false' },
-      { GEMINI_API_KEY: '' },
+      { DEMAND_FORECAST_API_KEY: '' },
       { FULFILLMENT_SLA_RISK_GEMINI_MODEL: '' },
       { FULFILLMENT_SLA_RISK_GEMINI_ENDPOINT: 'http://insecure.example.test' },
     ]) {
@@ -412,7 +412,7 @@ describe('GeminiFulfillmentSlaRiskExplanationProvider & Grounding Contract (H2 +
       'https://gemini.example.test/v1beta/models/gemini-2.5-flash:generateContent',
     );
     expect(new Headers(init?.headers).get('x-goog-api-key')).toBe(
-      BASE_ENV['GEMINI_API_KEY'],
+      BASE_ENV['DEMAND_FORECAST_API_KEY'],
     );
     const sentBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
     expect(sentBody['tools']).toBeUndefined();

@@ -86,6 +86,16 @@ function assignBin(value: number | null, edges: readonly number[]): string {
   return String(edges.length);
 }
 
+function isWarehouseSupported(
+  supportedWarehouses: readonly string[],
+  warehouseId: string,
+): boolean {
+  const normalized = warehouseId.toLowerCase();
+  return supportedWarehouses.some(
+    (entry) => entry === '*' || entry.toLowerCase() === normalized,
+  );
+}
+
 function resolveEmpiricalCohort(
   artifact: EmpiricalDurationArtifact,
   item: FulfillmentSlaRiskBatchItemInput,
@@ -93,17 +103,24 @@ function resolveEmpiricalCohort(
   loadBin: string,
   qtyBin: string,
 ): { readonly key: string; readonly stats: EmpiricalCohortStats } | null {
-  const base = `${item.warehouseId}|${item.stage}|${item.orderKind}`;
-  const candidates = [
-    `${base}|${ageBin}|${loadBin}|${qtyBin}`,
-    `${base}|${ageBin}|${loadBin}|*`,
-    `${base}|${ageBin}|*|*`,
-    `${base}|*|*|*`,
+  const bases = [
+    `${item.warehouseId}|${item.stage}|${item.orderKind}`,
+    ...(artifact.supportedWarehouses.includes('*')
+      ? [`*|${item.stage}|${item.orderKind}`]
+      : []),
   ];
-  for (const key of candidates) {
-    const stats = artifact.cohorts[key];
-    if (stats && stats.distinctParcels >= artifact.minCohortSamples) {
-      return { key, stats };
+  for (const base of bases) {
+    const candidates = [
+      `${base}|${ageBin}|${loadBin}|${qtyBin}`,
+      `${base}|${ageBin}|${loadBin}|*`,
+      `${base}|${ageBin}|*|*`,
+      `${base}|*|*|*`,
+    ];
+    for (const key of candidates) {
+      const stats = artifact.cohorts[key];
+      if (stats && stats.distinctParcels >= artifact.minCohortSamples) {
+        return { key, stats };
+      }
     }
   }
   return null;
@@ -161,7 +178,7 @@ function scoreEmpiricalDuration(
   item: FulfillmentSlaRiskBatchItemInput,
 ): FulfillmentSlaRiskBatchItemOutput {
   if (
-    !artifact.supportedWarehouses.includes(item.warehouseId) ||
+    !isWarehouseSupported(artifact.supportedWarehouses, item.warehouseId) ||
     !artifact.supportedOrderKinds.includes(item.orderKind)
   ) {
     return {
@@ -500,7 +517,7 @@ function scoreCalibratedLogistic(
   approvedBinsOverride?: readonly CalibratedProbabilityBin[],
 ): FulfillmentSlaRiskBatchItemOutput {
   if (
-    !artifact.supportedWarehouses.includes(item.warehouseId) ||
+    !isWarehouseSupported(artifact.supportedWarehouses, item.warehouseId) ||
     !artifact.supportedOrderKinds.includes(item.orderKind)
   ) {
     return {

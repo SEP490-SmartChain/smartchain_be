@@ -370,7 +370,9 @@ export class GeminiFulfillmentSlaRiskExplanationProvider extends FulfillmentSlaR
       (typeof enabledRaw === 'string' && enabledRaw.trim() === 'true');
     if (!enabled) return null;
 
-    const apiKey = (this.config.get<string>('GEMINI_API_KEY') ?? '').trim();
+    const apiKey = (
+      this.config.get<string>('DEMAND_FORECAST_API_KEY') ?? ''
+    ).trim();
     const modelId = (
       this.config.get<string>('FULFILLMENT_SLA_RISK_GEMINI_MODEL') ?? ''
     ).trim();
