@@ -233,6 +233,22 @@ No schema/migration or financial-write permission is added.
 
 ## Weekly payout corrections (22 November 2026)
 
+On-demand statements additionally require migration
+`20261125080000_on_demand_payout_operation_kind`. Without it, the database rejects
+the `ON_DEMAND_CREATE` idempotency receipt and rolls back statement creation.
+The PostgreSQL regression `on-demand-payout-operation.sql` checks the deployed
+constraint, preserves every legacy operation and rejects unknown operations.
+Both disposable billing and migration replay harnesses run it.
+Migration `20261125081000_on_demand_approval_statement_time` compares approval
+with the current UPDATE statement time. The application samples its clock after
+the transaction begins, so comparison with PostgreSQL `now()` (transaction start)
+rejects a legitimate approval. The real-clock PostgreSQL payout regression also
+verifies one PAYOUT on replay and exclusion from the next weekly capture.
+Partial-day on-demand periods store the day after the last included Vietnam
+date as their exclusive `periodEnd`. The exact timestamp cutoff and ledger
+selection are unchanged. This keeps the default "today" request valid under
+the existing nonempty calendar-period constraint; a midnight end is not extended.
+
 Generation freezes DRAFT lines then sends atomically with `sentAt` and
 `payout.generated` / `payout.sent` outbox events. Replay sends no second event.
 Manual SEND remains for open drafts. Frozen `pendingReconBatchCount` warns about

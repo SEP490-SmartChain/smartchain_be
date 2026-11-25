@@ -90,6 +90,40 @@ async function fixture(
 }
 
 describe('OnDemandPayoutService.create', () => {
+  it('stores a nonempty exclusive calendar period for a partial Vietnam day without extending the cutoff', async () => {
+    const f = await fixture();
+
+    await f.service.create(accountant, tenantId, command());
+
+    expect(f.tx.payoutStatement.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        periodStart: new Date('2026-11-24T00:00:00Z'),
+        periodEnd: new Date('2026-11-25T00:00:00Z'),
+        cutoffAt: new Date('2026-11-24T08:00:00Z'),
+      }),
+    });
+  });
+
+  it('preserves an exclusive Vietnam midnight end rather than adding another calendar day', async () => {
+    const f = await fixture();
+
+    await f.service.create(
+      accountant,
+      tenantId,
+      command({
+        periodTo: '2026-11-24T00:00:00+07:00',
+        periodFrom: '2026-11-23T00:00:00+07:00',
+      }),
+    );
+
+    expect(f.tx.payoutStatement.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        periodStart: new Date('2026-11-23T00:00:00Z'),
+        periodEnd: new Date('2026-11-24T00:00:00Z'),
+        cutoffAt: new Date('2026-11-23T17:00:00Z'),
+      }),
+    });
+  });
   it('sends an ON_DEMAND statement for the period capped by balance and proceeds', async () => {
     const f = await fixture();
 

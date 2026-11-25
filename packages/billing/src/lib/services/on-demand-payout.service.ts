@@ -173,7 +173,11 @@ export class OnDemandPayoutService {
             new Prisma.Decimal(0),
           );
         const periodStart = new Date(`${billingDate(from)}T00:00:00Z`);
-        const periodEnd = new Date(`${billingDate(to)}T00:00:00Z`);
+        // The header uses exclusive calendar dates; today's partial cutoff still
+        // occupies one day. Exact midnight remains exclusive of the new day.
+        const lastIncludedDay = billingDate(new Date(to.getTime() - 1));
+        const periodEnd = new Date(`${lastIncludedDay}T00:00:00Z`);
+        periodEnd.setUTCDate(periodEnd.getUTCDate() + 1);
         const previous = await tx.payoutStatement.aggregate({
           where: { tenantId, periodStart, periodEnd },
           _max: { revision: true },
