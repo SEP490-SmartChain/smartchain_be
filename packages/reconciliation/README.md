@@ -79,3 +79,11 @@ No project DB is migrated by this task; verification uses disposable PostgreSQL.
 - Freight-only agreed recoveries persist in `carrier_freight_recoveries` without seller ledger effects. Mixed freight/COD recovery needs a separate business allocation.
 
 Native GHN/GHTK settlement adapters await real sample files. CSV v1 remains supported; native headers are never guessed.
+
+Apply `20261125082000_completed_settlement_conflict` and
+`20261125083000_completed_settlement_business_error` for the repeated-completion
+error contract. The final function raises `BATCH_ALREADY_COMPLETED` as SQLSTATE
+`P0001`, because Prisma masks messages raised with unique-violation SQLSTATE
+`23505` even when a constraint name is supplied. The public error remains
+`RECONCILIATION.BATCH_ALREADY_COMPLETED` (409). The settlement-streaming SQL
+regression checks the exact business reason; money and locking guards are unchanged.

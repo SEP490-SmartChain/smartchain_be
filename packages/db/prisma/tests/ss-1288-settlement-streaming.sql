@@ -79,7 +79,18 @@ SELECT orca_test_assert((SELECT count(*)=3 FROM orca_recon_batch_records((SELECT
 SELECT set_config('app.orca_action','reconciliation.update',true);
 SELECT orca_recon_link_remittance((SELECT id FROM tmp_recon WHERE name='first'),'synthetic-bank-ss-1288-settlement-streaming.sql',1000000,now()-interval '1 hour','synthetic bank receipt');
 SELECT orca_test_assert((orca_recon_complete_batch((SELECT id FROM tmp_recon WHERE name='first'))->>'creditedVnd')='230000','SS-1288 recon completing the batch credits the matched parcel COD once despite the repeated row');
-SELECT orca_test_error($q$SELECT orca_recon_complete_batch((SELECT id FROM tmp_recon WHERE name='first'))$q$,'23505','SS-1288 recon a locked batch cannot be completed again');
+-- A completed batch is a business conflict, not a database unique-index violation.
+SELECT orca_test_error($q$SELECT orca_recon_complete_batch((SELECT id FROM tmp_recon WHERE name='first'))$q$,'P0001','SS-1288 recon a locked batch cannot be completed again');
+DO $$
+BEGIN
+ BEGIN
+  PERFORM orca_recon_complete_batch((SELECT id FROM tmp_recon WHERE name='first'));
+  RAISE EXCEPTION 'Completed batch was accepted twice';
+ EXCEPTION WHEN raise_exception THEN
+  PERFORM orca_test_assert(SQLERRM='BATCH_ALREADY_COMPLETED',
+   'SS-1288 completed-batch conflict retains its exact business reason through Prisma');
+ END;
+END $$;
 SELECT set_config('app.orca_action','reconciliation.create',true);
 INSERT INTO tmp_recon SELECT 'second',(orca_recon_create_batch('GHN','second.csv',repeat('4',64),2,50,200)->>'batchId')::uuid;
 SELECT orca_recon_mark_file_ready((SELECT id FROM tmp_recon WHERE name='second'));

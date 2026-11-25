@@ -37,6 +37,8 @@ for db in orca_fresh orca_upgrade; do
     psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$migration" >/tmp/orca-migration.log 2>&1 || { echo "$migration"; cat /tmp/orca-migration.log; exit 1; }
   done
   echo "PASS: migration replay $db"
+  psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$repo/packages/db/prisma/tests/on-demand-payout-operation.sql"
+  psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$repo/packages/db/prisma/tests/failed-return-session-principal.sql"
 done
 sh "$repo/packages/db/prisma/tests/run-order-intake-upgrade.sh"
 psql -X -v ON_ERROR_STOP=1 -q -d orca_upgrade -f "$repo/packages/db/prisma/tests/legacy-preservation.sql"
