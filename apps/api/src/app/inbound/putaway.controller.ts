@@ -29,6 +29,8 @@ import {
 } from '../common/openapi/api-envelope.decorator';
 import {
   PutawayListDto,
+  PutawayPlacementHistoryDto,
+  PutawayPlacementOptionsDto,
   PutawayResultDto,
   PutawayStaffDto,
   PutawayWaitingListDto,
@@ -119,13 +121,53 @@ export class PutawayController {
       orcaDatabaseContext(actor, 'putaway.update', { warehouseId: warehouse }),
     );
   }
+  @Get(':taskId/placement-options')
+  @RequireRoles('WAREHOUSE_STAFF')
+  @RequireOrcaAction('inventory.update')
+  @ApiOperation({
+    summary:
+      'UC-43: Find compatible storage and available unit counts for the assigned Staff task',
+  })
+  @ApiOkEnvelope(PutawayPlacementOptionsDto)
+  placementOptions(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouse: string,
+    @Param('taskId', new ParseUUIDPipe({ version: '4' })) task: string,
+  ) {
+    return this.putaway.placementOptions(
+      task,
+      orcaDatabaseContext(actor, 'inventory.update', {
+        warehouseId: warehouse,
+      }),
+    );
+  }
+  @Get(':taskId/placements')
+  @RequireRoles('WAREHOUSE_MANAGER')
+  @RequireOrcaAction('putaway.read')
+  @ApiOperation({
+    summary:
+      'UC-43: Read the latest physical placements for a task in the assigned warehouse',
+  })
+  @ApiOkEnvelope(PutawayPlacementHistoryDto, { isArray: true })
+  placementHistory(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouse: string,
+    @Param('taskId', new ParseUUIDPipe({ version: '4' })) task: string,
+  ) {
+    return this.putaway.placementHistory(
+      task,
+      orcaDatabaseContext(actor, 'putaway.read', { warehouseId: warehouse }),
+    );
+  }
   @Post(':taskId/confirmation')
   @HttpCode(200)
   @RequireRoles('WAREHOUSE_STAFF')
   @RequireOrcaAction('inventory.update')
   @ApiOperation({
     summary:
-      'UC-43: Assigned Staff confirms the storage bin for the full task; the full scan confirmation is also supported. Stock movement and replay are atomic.',
+      'UC-43: Assigned Staff confirms part or all of the remaining quantity in a scanned storage bin. Stock movement and replay are atomic.',
   })
   @ApiOkEnvelope(PutawayResultDto)
   @ApiErrorEnvelope(

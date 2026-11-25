@@ -84,6 +84,7 @@ import { MobileInboundController } from './inventory/mobile-inbound.controller';
 import { OrderIngestController } from './orders/order-ingest.controller';
 import { SellerOrdersController } from './orders/seller-orders.controller';
 import { SellerWithdrawalController } from './orders/seller-withdrawal.controller';
+import { FulfillmentSlaRiskController } from './orders/fulfillment-sla-risk.controller';
 import { PickingController } from './orders/picking.controller';
 import { PlatformCarrierAccountsController } from './platform/platform-carrier-accounts.controller';
 import { PlatformCarrierWebhooksController } from './platform/platform-carrier-webhooks.controller';
@@ -305,6 +306,13 @@ const AUDIT: readonly ControllerAudit[] = [
       confirmEvidence: STAFF,
       downloadEvidence: RECEIVERS,
       replace: MANAGER,
+    },
+  },
+  {
+    controller: FulfillmentSlaRiskController,
+    methods: {
+      list: MANAGER,
+      explain: MANAGER,
     },
   },
   {
@@ -666,6 +674,8 @@ const AUDIT: readonly ControllerAudit[] = [
       list: RECEIVERS,
       staffOptions: MANAGER,
       assign: RECEIVERS,
+      placementOptions: STAFF,
+      placementHistory: MANAGER,
       confirm: STAFF,
     },
   },

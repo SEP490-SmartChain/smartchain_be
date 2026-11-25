@@ -741,87 +741,88 @@ enum AISuggestionStatus {
 }
 
 model Tenant {
-  demandForecastRuns            DemandForecastRun[]
-  claimEvidence                 ClaimEvidence[]
-  claimCommands                 ClaimCommand[]
-  claimCreditIntents            ClaimCreditIntent[]
-  orderCancellations            OrderCancellation[]
-  sellerNotifications           SellerNotification[]
-  withdrawalAddress             SellerWithdrawalAddress?
-  pickOperations                PickOperation[]
-  obligationOffsets             LedgerObligationOffset[]
-  inventoryAlerts               InventoryAlert[]
-  inventoryNotificationSettings InventoryNotificationSetting[]
-  inventoryDigests              InventoryNotificationDigest[]
-  commercialSigningRequests     ContractSigningRequest[]
-  commercialAcceptances         ContractAcceptance[]
-  commercialPlanChanges         SellerPlanChange[]
-  inventoryOperationRecords     InventoryOperationRecord[]     @relation("InventoryOperationTenant")
-  orcaInboundReceipts           InboundReceipt[]               @relation("OrcaInboundReceiptTenant")
-  orcaReceiptCounts             ReceiptCount[]                 @relation("OrcaReceiptCountTenant")
-  orcaInboundDiscrepancies      InboundDiscrepancy[]           @relation("OrcaInboundDiscrepancyTenant")
-  id                            String                         @id @default(uuid()) @db.Uuid
-  name                          String
-  slug                          String                         @unique
-  status                        TenantStatus                   @default(ACTIVE)
-  createdAt                     DateTime                       @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt                     DateTime                       @updatedAt @map("updated_at") @db.Timestamptz(6)
-  deletedAt                     DateTime?                      @map("deleted_at") @db.Timestamptz(6)
-  suspendedAt                   DateTime?                      @map("suspended_at") @db.Timestamptz(6)
-  suspendedBy                   String?                        @map("suspended_by")
-  suspensionReason              String?                        @map("suspension_reason")
-  suspensionInternalNote        String?                        @map("suspension_internal_note")
-  unsuspendedAt                 DateTime?                      @map("unsuspended_at") @db.Timestamptz(6)
-  unsuspendedBy                 String?                        @map("unsuspended_by")
-  restorationReason             String?                        @map("restoration_reason")
-  subscriptions                 TenantSubscription[]
-  usageCounters                 TenantUsageCounter[]
-  serviceUsageMeters            ServiceUsageMeter[]
-  users                         User[]
-  userTokens                    UserToken[]
-  userRoles                     UserRole[]
-  refreshTokens                 RefreshToken[]
-  settings                      TenantSetting[]
-  webhookEndpoints              WebhookEndpoint[]
-  webhookDeliveries             WebhookDelivery[]
-  apiKeys                       TenantApiKey[]
-  integrationConnections        IntegrationConnection[]
-  warehouses                    Warehouse[]
-  warehouseBlackouts            WarehouseBlackout[]
-  products                      Product[]
-  carrierBlackoutZones          CarrierBlackoutZone[]
-  carrierCredentials            TenantCarrierCredential[]
-  warehouseCredentials          WarehouseCarrierCredential[]
-  inventoryStocks               InventoryStock[]
-  inventoryReservations         InventoryReservation[]
-  inventoryTransactions         InventoryTransaction[]
-  routingRules                  RoutingRule[]
-  routingRuleVersions           RoutingRuleVersion[]
-  ruleSimulationLogs            RuleSimulationLog[]
-  fallbackChains                FallbackChain[]
-  orders                        Order[]
-  orderItems                    OrderItem[]
-  fulfillmentOrders             FulfillmentOrder[]
-  fulfillmentOrderItems         FulfillmentOrderItem[]
-  orderStatusHistory            OrderStatusHistory[]
-  idempotencyKeys               IdempotencyKey[]
-  carrierRateCards              CarrierRateCard[]
-  rateQuotes                    RateQuote[]
-  dispatchDecisions             DispatchDecision[]
-  dispatchAttempts              DispatchAttempt[]
-  shipments                     Shipment[]
-  trackingEvents                TrackingEvent[]
-  reconciliationBatches         ReconciliationBatch[]
-  reconciliationRecords         ReconciliationRecord[]
-  reconciliationOverrides       ReconciliationMatchOverride[]
-  disputeTickets                DisputeTicket[]
-  disputeTicketItems            DisputeTicketItem[]
-  integrationFailures           IntegrationFailure[]
-  jobExecutions                 JobExecution[]
-  notificationTemplates         NotificationTemplate[]
-  notificationLogs              NotificationLog[]
-  outboxEvents                  OutboxEvent[]
-  UserPermission                UserPermission[]
+  fulfillmentSlaRiskObservations FulfillmentSlaRiskObservation[]
+  demandForecastRuns             DemandForecastRun[]
+  claimEvidence                  ClaimEvidence[]
+  claimCommands                  ClaimCommand[]
+  claimCreditIntents             ClaimCreditIntent[]
+  orderCancellations             OrderCancellation[]
+  sellerNotifications            SellerNotification[]
+  withdrawalAddress              SellerWithdrawalAddress?
+  pickOperations                 PickOperation[]
+  obligationOffsets              LedgerObligationOffset[]
+  inventoryAlerts                InventoryAlert[]
+  inventoryNotificationSettings  InventoryNotificationSetting[]
+  inventoryDigests               InventoryNotificationDigest[]
+  commercialSigningRequests      ContractSigningRequest[]
+  commercialAcceptances          ContractAcceptance[]
+  commercialPlanChanges          SellerPlanChange[]
+  inventoryOperationRecords      InventoryOperationRecord[]      @relation("InventoryOperationTenant")
+  orcaInboundReceipts            InboundReceipt[]                @relation("OrcaInboundReceiptTenant")
+  orcaReceiptCounts              ReceiptCount[]                  @relation("OrcaReceiptCountTenant")
+  orcaInboundDiscrepancies       InboundDiscrepancy[]            @relation("OrcaInboundDiscrepancyTenant")
+  id                             String                          @id @default(uuid()) @db.Uuid
+  name                           String
+  slug                           String                          @unique
+  status                         TenantStatus                    @default(ACTIVE)
+  createdAt                      DateTime                        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                      DateTime                        @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt                      DateTime?                       @map("deleted_at") @db.Timestamptz(6)
+  suspendedAt                    DateTime?                       @map("suspended_at") @db.Timestamptz(6)
+  suspendedBy                    String?                         @map("suspended_by")
+  suspensionReason               String?                         @map("suspension_reason")
+  suspensionInternalNote         String?                         @map("suspension_internal_note")
+  unsuspendedAt                  DateTime?                       @map("unsuspended_at") @db.Timestamptz(6)
+  unsuspendedBy                  String?                         @map("unsuspended_by")
+  restorationReason              String?                         @map("restoration_reason")
+  subscriptions                  TenantSubscription[]
+  usageCounters                  TenantUsageCounter[]
+  serviceUsageMeters             ServiceUsageMeter[]
+  users                          User[]
+  userTokens                     UserToken[]
+  userRoles                      UserRole[]
+  refreshTokens                  RefreshToken[]
+  settings                       TenantSetting[]
+  webhookEndpoints               WebhookEndpoint[]
+  webhookDeliveries              WebhookDelivery[]
+  apiKeys                        TenantApiKey[]
+  integrationConnections         IntegrationConnection[]
+  warehouses                     Warehouse[]
+  warehouseBlackouts             WarehouseBlackout[]
+  products                       Product[]
+  carrierBlackoutZones           CarrierBlackoutZone[]
+  carrierCredentials             TenantCarrierCredential[]
+  warehouseCredentials           WarehouseCarrierCredential[]
+  inventoryStocks                InventoryStock[]
+  inventoryReservations          InventoryReservation[]
+  inventoryTransactions          InventoryTransaction[]
+  routingRules                   RoutingRule[]
+  routingRuleVersions            RoutingRuleVersion[]
+  ruleSimulationLogs             RuleSimulationLog[]
+  fallbackChains                 FallbackChain[]
+  orders                         Order[]
+  orderItems                     OrderItem[]
+  fulfillmentOrders              FulfillmentOrder[]
+  fulfillmentOrderItems          FulfillmentOrderItem[]
+  orderStatusHistory             OrderStatusHistory[]
+  idempotencyKeys                IdempotencyKey[]
+  carrierRateCards               CarrierRateCard[]
+  rateQuotes                     RateQuote[]
+  dispatchDecisions              DispatchDecision[]
+  dispatchAttempts               DispatchAttempt[]
+  shipments                      Shipment[]
+  trackingEvents                 TrackingEvent[]
+  reconciliationBatches          ReconciliationBatch[]
+  reconciliationRecords          ReconciliationRecord[]
+  reconciliationOverrides        ReconciliationMatchOverride[]
+  disputeTickets                 DisputeTicket[]
+  disputeTicketItems             DisputeTicketItem[]
+  integrationFailures            IntegrationFailure[]
+  jobExecutions                  JobExecution[]
+  notificationTemplates          NotificationTemplate[]
+  notificationLogs               NotificationLog[]
+  outboxEvents                   OutboxEvent[]
+  UserPermission                 UserPermission[]
 
   serviceStatus                       SellerServiceStatus       @default(PENDING_ACTIVATION) @map("service_status")
   currentContractId                   String?                   @map("current_contract_id") @db.Uuid
@@ -1438,43 +1439,45 @@ model Warehouse {
   rateCollectionScenarios       RateCollectionScenario[]
   platformAssignments           PlatformUserWarehouse[]
 
-  ownershipScope                         OwnershipScope            @default(PLATFORM) @map("ownership_scope")
-  timeZone                               String                    @default("Asia/Ho_Chi_Minh") @map("time_zone")
-  cutoffMinute                           Int                       @default(840) @map("cutoff_minute")
-  orcaRoutingRuleWarehouseId             RoutingRule[]             @relation("OrcaRoutingRuleWarehouseId")
-  orcaOrderRequestedWarehouseId          Order[]                   @relation("OrcaOrderRequestedWarehouseId")
-  orcaFulfillmentOrderItemWarehouseId    FulfillmentOrderItem[]    @relation("OrcaFulfillmentOrderItemWarehouseId")
-  orcaDispatchDecisionWarehouseId        DispatchDecision[]        @relation("OrcaDispatchDecisionWarehouseId")
-  orcaDispatchAttemptWarehouseId         DispatchAttempt[]         @relation("OrcaDispatchAttemptWarehouseId")
-  orcaShipmentWarehouseId                Shipment[]                @relation("OrcaShipmentWarehouseId")
-  orcaOutboxEventWarehouseId             OutboxEvent[]             @relation("OrcaOutboxEventWarehouseId")
-  orcaWarehouseZoneWarehouseId           WarehouseZone[]           @relation("OrcaWarehouseZoneWarehouseId")
-  orcaBinLocationWarehouseId             BinLocation[]             @relation("OrcaBinLocationWarehouseId")
-  orcaBinOccupancyWarehouseId            BinOccupancy[]            @relation("OrcaBinOccupancyWarehouseId")
-  orcaInboundShipmentWarehouseId         InboundShipment[]         @relation("OrcaInboundShipmentWarehouseId")
-  orcaInboundLineWarehouseId             InboundLine[]             @relation("OrcaInboundLineWarehouseId")
-  orcaReceivingRecordWarehouseId         ReceivingRecord[]         @relation("OrcaReceivingRecordWarehouseId")
-  orcaQCResultWarehouseId                QCResult[]                @relation("OrcaQCResultWarehouseId")
-  orcaPutawayTaskWarehouseId             PutawayTask[]             @relation("OrcaPutawayTaskWarehouseId")
-  orcaFulfillmentItemLotWarehouseId      FulfillmentItemLot[]      @relation("OrcaFulfillmentItemLotWarehouseId")
-  orcaPickWaveWarehouseId                PickWave[]                @relation("OrcaPickWaveWarehouseId")
-  orcaPickConfirmationWarehouseId        PickConfirmation[]        @relation("OrcaPickConfirmationWarehouseId")
-  orcaPackingRecordWarehouseId           PackingRecord[]           @relation("OrcaPackingRecordWarehouseId")
-  orcaPackingMaterialUsageWarehouseId    PackingMaterialUsage[]    @relation("OrcaPackingMaterialUsageWarehouseId")
-  orcaManifestWarehouseId                Manifest[]                @relation("OrcaManifestWarehouseId")
-  orcaManifestShipmentWarehouseId        ManifestShipment[]        @relation("OrcaManifestShipmentWarehouseId")
-  orcaCarrierAccountWarehouseId          CarrierAccount[]          @relation("OrcaCarrierAccountWarehouseId")
-  orcaReturnOrderOriginWarehouseId       ReturnOrder[]             @relation("OrcaReturnOrderOriginWarehouseId")
-  orcaReturnLineWarehouseId              ReturnLine[]              @relation("OrcaReturnLineWarehouseId")
-  orcaStockDispositionRequestWarehouseId StockDispositionRequest[] @relation("OrcaStockDispositionRequestWarehouseId")
-  orcaCycleCountWarehouseId              CycleCount[]              @relation("OrcaCycleCountWarehouseId")
-  orcaCycleCountLineWarehouseId          CycleCountLine[]          @relation("OrcaCycleCountLineWarehouseId")
-  orcaCycleCountOperationWarehouseId     CycleCountOperation[]     @relation("OrcaCycleCountOperationWarehouseId")
-  orcaCycleCountStockClaimWarehouseId    CycleCountStockClaim[]    @relation("OrcaCycleCountStockClaimWarehouseId")
-  orcaInventoryDailySnapshotWarehouseId  InventoryDailySnapshot[]  @relation("OrcaInventoryDailySnapshotWarehouseId")
-  orcaOperationalExceptionWarehouseId    OperationalException[]    @relation("OrcaOperationalExceptionWarehouseId")
-  orcaAISuggestionWarehouseId            AISuggestion[]            @relation("OrcaAISuggestionWarehouseId")
-  orcaForecastWarehouseId                Forecast[]                @relation("OrcaForecastWarehouseId")
+  ownershipScope                         OwnershipScope                  @default(PLATFORM) @map("ownership_scope")
+  timeZone                               String                          @default("Asia/Ho_Chi_Minh") @map("time_zone")
+  cutoffMinute                           Int                             @default(840) @map("cutoff_minute")
+  orcaRoutingRuleWarehouseId             RoutingRule[]                   @relation("OrcaRoutingRuleWarehouseId")
+  orcaOrderRequestedWarehouseId          Order[]                         @relation("OrcaOrderRequestedWarehouseId")
+  orcaFulfillmentOrderItemWarehouseId    FulfillmentOrderItem[]          @relation("OrcaFulfillmentOrderItemWarehouseId")
+  orcaDispatchDecisionWarehouseId        DispatchDecision[]              @relation("OrcaDispatchDecisionWarehouseId")
+  orcaDispatchAttemptWarehouseId         DispatchAttempt[]               @relation("OrcaDispatchAttemptWarehouseId")
+  orcaShipmentWarehouseId                Shipment[]                      @relation("OrcaShipmentWarehouseId")
+  orcaOutboxEventWarehouseId             OutboxEvent[]                   @relation("OrcaOutboxEventWarehouseId")
+  orcaWarehouseZoneWarehouseId           WarehouseZone[]                 @relation("OrcaWarehouseZoneWarehouseId")
+  orcaBinLocationWarehouseId             BinLocation[]                   @relation("OrcaBinLocationWarehouseId")
+  orcaBinOccupancyWarehouseId            BinOccupancy[]                  @relation("OrcaBinOccupancyWarehouseId")
+  orcaInboundShipmentWarehouseId         InboundShipment[]               @relation("OrcaInboundShipmentWarehouseId")
+  orcaInboundLineWarehouseId             InboundLine[]                   @relation("OrcaInboundLineWarehouseId")
+  orcaReceivingRecordWarehouseId         ReceivingRecord[]               @relation("OrcaReceivingRecordWarehouseId")
+  orcaQCResultWarehouseId                QCResult[]                      @relation("OrcaQCResultWarehouseId")
+  orcaPutawayTaskWarehouseId             PutawayTask[]                   @relation("OrcaPutawayTaskWarehouseId")
+  orcaFulfillmentItemLotWarehouseId      FulfillmentItemLot[]            @relation("OrcaFulfillmentItemLotWarehouseId")
+  orcaPickWaveWarehouseId                PickWave[]                      @relation("OrcaPickWaveWarehouseId")
+  orcaPickConfirmationWarehouseId        PickConfirmation[]              @relation("OrcaPickConfirmationWarehouseId")
+  orcaPackingRecordWarehouseId           PackingRecord[]                 @relation("OrcaPackingRecordWarehouseId")
+  orcaPackingMaterialUsageWarehouseId    PackingMaterialUsage[]          @relation("OrcaPackingMaterialUsageWarehouseId")
+  orcaManifestWarehouseId                Manifest[]                      @relation("OrcaManifestWarehouseId")
+  orcaManifestShipmentWarehouseId        ManifestShipment[]              @relation("OrcaManifestShipmentWarehouseId")
+  orcaCarrierAccountWarehouseId          CarrierAccount[]                @relation("OrcaCarrierAccountWarehouseId")
+  orcaReturnOrderOriginWarehouseId       ReturnOrder[]                   @relation("OrcaReturnOrderOriginWarehouseId")
+  orcaReturnLineWarehouseId              ReturnLine[]                    @relation("OrcaReturnLineWarehouseId")
+  orcaStockDispositionRequestWarehouseId StockDispositionRequest[]       @relation("OrcaStockDispositionRequestWarehouseId")
+  orcaCycleCountWarehouseId              CycleCount[]                    @relation("OrcaCycleCountWarehouseId")
+  orcaCycleCountLineWarehouseId          CycleCountLine[]                @relation("OrcaCycleCountLineWarehouseId")
+  orcaCycleCountOperationWarehouseId     CycleCountOperation[]           @relation("OrcaCycleCountOperationWarehouseId")
+  orcaCycleCountStockClaimWarehouseId    CycleCountStockClaim[]          @relation("OrcaCycleCountStockClaimWarehouseId")
+  orcaInventoryDailySnapshotWarehouseId  InventoryDailySnapshot[]        @relation("OrcaInventoryDailySnapshotWarehouseId")
+  orcaOperationalExceptionWarehouseId    OperationalException[]          @relation("OrcaOperationalExceptionWarehouseId")
+  orcaAISuggestionWarehouseId            AISuggestion[]                  @relation("OrcaAISuggestionWarehouseId")
+  orcaForecastWarehouseId                Forecast[]                      @relation("OrcaForecastWarehouseId")
+  fulfillmentSlaRiskRuns                 FulfillmentSlaRiskRun[]
+  fulfillmentSlaRiskObservations         FulfillmentSlaRiskObservation[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -2126,14 +2129,15 @@ model FulfillmentOrder {
   shipments             Shipment[]
   integrationFailures   IntegrationFailure[]
 
-  pickAssignedAt                      DateTime?       @map("pick_assigned_at") @db.Timestamptz(6)
-  pickedAt                            DateTime?       @map("picked_at") @db.Timestamptz(6)
-  packedAt                            DateTime?       @map("packed_at") @db.Timestamptz(6)
-  handedOverAt                        DateTime?       @map("handed_over_at") @db.Timestamptz(6)
-  version                             Int             @default(1)
-  orcaPackingRecordFulfillmentOrderId PackingRecord[] @relation("OrcaPackingRecordFulfillmentOrderId")
-  orcaReturnOrderFulfillmentOrderId   ReturnOrder[]   @relation("OrcaReturnOrderFulfillmentOrderId")
-  orcaClaimFulfillmentOrderId         Claim[]         @relation("OrcaClaimFulfillmentOrderId")
+  pickAssignedAt                      DateTime?                       @map("pick_assigned_at") @db.Timestamptz(6)
+  pickedAt                            DateTime?                       @map("picked_at") @db.Timestamptz(6)
+  packedAt                            DateTime?                       @map("packed_at") @db.Timestamptz(6)
+  handedOverAt                        DateTime?                       @map("handed_over_at") @db.Timestamptz(6)
+  version                             Int                             @default(1)
+  orcaPackingRecordFulfillmentOrderId PackingRecord[]                 @relation("OrcaPackingRecordFulfillmentOrderId")
+  orcaReturnOrderFulfillmentOrderId   ReturnOrder[]                   @relation("OrcaReturnOrderFulfillmentOrderId")
+  orcaClaimFulfillmentOrderId         Claim[]                         @relation("OrcaClaimFulfillmentOrderId")
+  fulfillmentSlaRiskObservations      FulfillmentSlaRiskObservation[]
 
   @@unique([id, warehouseId])
   @@unique([tenantId, id, warehouseId])
@@ -3152,6 +3156,7 @@ model WarehouseZone {
 model BinLocation {
   putawayOverrideFrom           PutawayBinOverride[]   @relation("PutawayOverrideFrom")
   putawayOverrideTo             PutawayBinOverride[]   @relation("PutawayOverrideTo")
+  putawayPlacements             PutawayAction[]        @relation("PutawayActionDestination")
   relocations                   RelocationProof[]      @relation("RelocationDestination")
   id                            String                 @id @default(uuid()) @db.Uuid
   warehouseId                   String                 @map("warehouse_id") @db.Uuid
@@ -4945,25 +4950,29 @@ model InventoryNotificationDigest {
 
 /// Immutable SS-1078 assignment / physical scan evidence. SQL guards bind it to task and ledger.
 model PutawayAction {
-  id              String       @id @default(uuid()) @db.Uuid
-  tenantId        String       @map("tenant_id") @db.Uuid
-  warehouseId     String       @map("warehouse_id") @db.Uuid
-  taskId          String       @map("task_id") @db.Uuid
-  kind            String
-  actorId         String       @map("actor_id") @db.Uuid
-  assigneeId      String       @map("assignee_id") @db.Uuid
-  expectedVersion Int          @map("expected_version")
-  operationKey    String       @map("operation_key")
-  requestHash     String       @map("request_hash")
-  fromBinScan     String?      @map("from_bin_scan")
-  toBinScan       String?      @map("to_bin_scan")
-  skuScan         String?      @map("sku_scan")
-  lotScan         String?      @map("lot_scan")
-  qty             Int?
-  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
-  actor           PlatformUser @relation("PutawayActionActor", fields: [actorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  assignee        PlatformUser @relation("PutawayActionAssignee", fields: [assigneeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  task            PutawayTask  @relation(fields: [tenantId, taskId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
+  id                 String       @id @default(uuid()) @db.Uuid
+  tenantId           String       @map("tenant_id") @db.Uuid
+  warehouseId        String       @map("warehouse_id") @db.Uuid
+  taskId             String       @map("task_id") @db.Uuid
+  kind               String
+  actorId            String       @map("actor_id") @db.Uuid
+  assigneeId         String       @map("assignee_id") @db.Uuid
+  expectedVersion    Int          @map("expected_version")
+  operationKey       String       @map("operation_key")
+  requestHash        String       @map("request_hash")
+  fromBinScan        String?      @map("from_bin_scan")
+  toBinScan          String?      @map("to_bin_scan")
+  skuScan            String?      @map("sku_scan")
+  lotScan            String?      @map("lot_scan")
+  qty                Int?
+  destinationBinId   String?      @map("destination_bin_id") @db.Uuid
+  resultConfirmedQty Int?         @map("result_confirmed_qty")
+  reason             String?
+  destinationBin     BinLocation? @relation("PutawayActionDestination", fields: [destinationBinId, warehouseId], references: [id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
+  createdAt          DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  actor              PlatformUser @relation("PutawayActionActor", fields: [actorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  assignee           PlatformUser @relation("PutawayActionAssignee", fields: [assigneeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  task               PutawayTask  @relation(fields: [tenantId, taskId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([tenantId, operationKey])
   @@unique([taskId, expectedVersion])
@@ -5181,4 +5190,78 @@ model InAppNotificationRead {
   @@id([notificationId, userId])
   @@index([userId, readAt], map: "in_app_notification_reads_user_idx")
   @@map("in_app_notification_reads")
+}
+
+/// UC-166 (Report 3 UC-156): warehouse-scoped SLA breach risk snapshot batch.
+model FulfillmentSlaRiskRun {
+  id                           String                          @id @default(uuid()) @db.Uuid
+  warehouseId                  String                          @map("warehouse_id") @db.Uuid
+  bucketUtc                    DateTime                        @map("bucket_utc") @db.Timestamptz(6)
+  asOf                         DateTime                        @map("as_of") @db.Timestamptz(6)
+  state                        String                          @default("CAPTURED")
+  featureVersion               String                          @map("feature_version")
+  modelVersion                 String?                         @map("model_version")
+  source                       String?
+  artifactDigest               String?                         @map("artifact_digest")
+  approvedForServe             Boolean                         @default(false) @map("approved_for_serve")
+  releaseDecisionDigest        String?                         @map("release_decision_digest")
+  scoringEpoch                 Int                             @default(1) @map("scoring_epoch")
+  expectedCount                Int                             @default(0) @map("expected_count")
+  scoredCount                  Int                             @default(0) @map("scored_count")
+  skippedMissingCalendarCount  Int                             @default(0) @map("skipped_missing_calendar_count")
+  skippedUnsupportedCount      Int                             @default(0) @map("skipped_unsupported_count")
+  skippedBlockedCount          Int                             @default(0) @map("skipped_blocked_count")
+  skippedInsufficientDataCount Int                             @default(0) @map("skipped_insufficient_data_count")
+  activeOver30dCount           Int                             @default(0) @map("active_over_30d_count")
+  completedAt                  DateTime?                       @map("completed_at") @db.Timestamptz(6)
+  leaseUntil                   DateTime?                       @map("lease_until") @db.Timestamptz(6)
+  leaseToken                   String?                         @map("lease_token") @db.Uuid
+  errorCode                    String?                         @map("error_code")
+  createdAt                    DateTime                        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                    DateTime                        @default(now()) @map("updated_at") @db.Timestamptz(6)
+  warehouse                    Warehouse                       @relation(fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  observations                 FulfillmentSlaRiskObservation[]
+
+  @@unique([warehouseId, bucketUtc])
+  @@unique([id, warehouseId])
+  @@index([warehouseId, state, asOf(sort: Desc)])
+  @@map("fulfillment_sla_risk_runs")
+}
+
+/// UC-166 (Report 3 UC-156): immutable per-parcel SLA risk observation at run.asOf.
+model FulfillmentSlaRiskObservation {
+  runId               String                @map("run_id") @db.Uuid
+  fulfillmentOrderId  String                @map("fulfillment_order_id") @db.Uuid
+  warehouseId         String                @map("warehouse_id") @db.Uuid
+  tenantId            String                @map("tenant_id") @db.Uuid
+  fulfillmentVersion  Int                   @map("fulfillment_version")
+  fulfillmentStatus   String                @map("fulfillment_status")
+  stage               String
+  orderKind           String                @map("order_kind")
+  deadlineAt          DateTime?             @map("deadline_at") @db.Timestamptz(6)
+  calendarFingerprint String                @map("calendar_fingerprint")
+  featureVersion      String                @map("feature_version")
+  features            Json                  @db.JsonB
+  missingMask         Json                  @map("missing_mask") @db.JsonB
+  exclusionCode       String?               @map("exclusion_code")
+  scoringEpoch        Int?                  @map("scoring_epoch")
+  source              String?
+  tier                String?
+  rankScore           Float?                @map("rank_score")
+  probability         Float?
+  reasons             Json?                 @db.JsonB
+  recommendationCode  String?               @map("recommendation_code")
+  policyVersion       String?               @map("policy_version")
+  createdAt           DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime              @default(now()) @map("updated_at") @db.Timestamptz(6)
+  run                 FulfillmentSlaRiskRun @relation(fields: [runId, warehouseId], references: [id, warehouseId], onDelete: Cascade, onUpdate: Restrict)
+  fulfillmentOrder    FulfillmentOrder      @relation(fields: [tenantId, fulfillmentOrderId, warehouseId], references: [tenantId, id, warehouseId], onDelete: Restrict, onUpdate: Restrict)
+  warehouse           Warehouse             @relation(fields: [warehouseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tenant              Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([runId, fulfillmentOrderId])
+  @@index([runId, tier, rankScore, deadlineAt, fulfillmentOrderId], map: "fulfillment_sla_risk_obs_rank_idx")
+  @@index([warehouseId, createdAt])
+  @@index([fulfillmentOrderId])
+  @@map("fulfillment_sla_risk_observations")
 }

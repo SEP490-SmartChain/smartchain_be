@@ -62,3 +62,7 @@ _to_delete/
 # Local database dumps must never be committed
 /backup-*.sql
 /schema-diagram.sql
+
+# Python bytecode caches (offline ML tools)
+__pycache__/
+*.py[cod]

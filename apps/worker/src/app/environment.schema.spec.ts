@@ -1,3 +1,15 @@
+import { ConfigModule } from '@nestjs/config';
+import { Test } from '@nestjs/testing';
+
+import { PrismaService } from '@orca/db';
+import { FulfillmentSlaRiskProviderModule } from '@orca/platform';
+import {
+  FulfillmentSlaRiskRunner,
+  FulfillmentSlaRiskWorkerModule,
+  SlaMonitorService,
+  TrackingWorkerModule,
+} from '@orca/tracking';
+
 import { workerEnvironmentSchema } from './environment.schema';
 
 const storageConfig = {
@@ -117,4 +129,103 @@ describe('workerEnvironmentSchema', () => {
       );
     },
   );
+
+  it('defaults UC-166 SLA risk to off with empty fail-closed pilot scope', () => {
+    const result = workerEnvironmentSchema.validate({});
+    expect(result.error).toBeUndefined();
+    expect(result.value).toMatchObject({
+      FULFILLMENT_SLA_RISK_MODE: 'off',
+      FULFILLMENT_SLA_RISK_SOURCE: 'EMPIRICAL_DURATION',
+      FULFILLMENT_SLA_RISK_PILOT_WAREHOUSES: '',
+      FULFILLMENT_SLA_RISK_ALL_WAREHOUSES: false,
+      FULFILLMENT_SLA_RISK_INTERVAL_MS: 300000,
+      FULFILLMENT_SLA_RISK_TTL_SECONDS: 600,
+      FULFILLMENT_SLA_RISK_MAX_ACTIVE_PER_WAREHOUSE: 5000,
+      FULFILLMENT_SLA_RISK_RETENTION_DAYS: 90,
+    });
+  });
+
+  it('does not block worker boot when artifact path or digest is missing or invalid in serve mode (H5)', () => {
+    expect(
+      workerEnvironmentSchema.validate({
+        FULFILLMENT_SLA_RISK_MODE: 'serve',
+      }).error,
+    ).toBeUndefined();
+
+    expect(
+      workerEnvironmentSchema.validate({
+        FULFILLMENT_SLA_RISK_MODE: 'serve',
+        FULFILLMENT_SLA_RISK_BASELINE_PATH: '/srv/models/baseline.json',
+        FULFILLMENT_SLA_RISK_BASELINE_DIGEST: 'b'.repeat(64),
+      }).error,
+    ).toBeUndefined();
+
+    expect(
+      workerEnvironmentSchema.validate({
+        FULFILLMENT_SLA_RISK_MODE: 'serve',
+        FULFILLMENT_SLA_RISK_ARTIFACT_PATH:
+          'https://evil.example.test/model.json',
+        FULFILLMENT_SLA_RISK_ARTIFACT_DIGEST: 'not-a-digest',
+      }).error,
+    ).toBeUndefined();
+
+    expect(
+      workerEnvironmentSchema.validate({
+        FULFILLMENT_SLA_RISK_MODE: 'shadow',
+      }).error,
+    ).toBeUndefined();
+  });
+
+  it('boots operational workers including UC-104 SlaMonitorService even when UC-166 serve mode lacks artifacts (H5)', async () => {
+    const prevEnv = {
+      FULFILLMENT_SLA_RISK_MODE: process.env['FULFILLMENT_SLA_RISK_MODE'],
+      FULFILLMENT_SLA_RISK_PILOT_WAREHOUSES:
+        process.env['FULFILLMENT_SLA_RISK_PILOT_WAREHOUSES'],
+      FULFILLMENT_SLA_RISK_ARTIFACT_PATH:
+        process.env['FULFILLMENT_SLA_RISK_ARTIFACT_PATH'],
+      FULFILLMENT_SLA_RISK_ARTIFACT_DIGEST:
+        process.env['FULFILLMENT_SLA_RISK_ARTIFACT_DIGEST'],
+      SLA_MONITOR_ENABLED: process.env['SLA_MONITOR_ENABLED'],
+    };
+    process.env['FULFILLMENT_SLA_RISK_MODE'] = 'serve';
+    process.env['FULFILLMENT_SLA_RISK_PILOT_WAREHOUSES'] =
+      '00000400-0000-4000-8000-000000000001';
+    delete process.env['FULFILLMENT_SLA_RISK_ARTIFACT_PATH'];
+    delete process.env['FULFILLMENT_SLA_RISK_ARTIFACT_DIGEST'];
+    process.env['SLA_MONITOR_ENABLED'] = 'false';
+
+    try {
+      const moduleRef = await Test.createTestingModule({
+        imports: [
+          ConfigModule.forRoot({
+            isGlobal: true,
+            ignoreEnvFile: true,
+            validationSchema: workerEnvironmentSchema,
+            validationOptions: { abortEarly: false, allowUnknown: true },
+          }),
+          TrackingWorkerModule,
+          FulfillmentSlaRiskWorkerModule.register(
+            FulfillmentSlaRiskProviderModule,
+          ),
+        ],
+      })
+        .overrideProvider(PrismaService)
+        .useValue({
+          onModuleInit: jest.fn(),
+          onModuleDestroy: jest.fn(),
+          withSystemJobContext: jest.fn(),
+        })
+        .compile();
+
+      await moduleRef.init();
+      expect(moduleRef.get(SlaMonitorService)).toBeDefined();
+      expect(moduleRef.get(FulfillmentSlaRiskRunner)).toBeDefined();
+      await moduleRef.close();
+    } finally {
+      for (const [k, v] of Object.entries(prevEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
 });

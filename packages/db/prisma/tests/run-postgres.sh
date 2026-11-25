@@ -98,6 +98,60 @@ if [ -f "$repo/packages/db/prisma/tests/orca-invariants.sql" ]; then
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-ss-1317-stock.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/ss-1266-simulator-tracking.sql" >/tmp/orca-ss-1266-simulator.log 2>&1 || { cat /tmp/orca-ss-1266-simulator.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-ss-1266-simulator.log
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/uc-166-fulfillment-sla-risk.sql" >/tmp/orca-uc-166-sla-risk.log 2>&1 || { cat /tmp/orca-uc-166-sla-risk.log; exit 1; }
+  sed -n '/NOTICE:  PASS:/p' /tmp/orca-uc-166-sla-risk.log
+  # H1 end-to-end verification: run tools/fulfillment-sla-risk/export.sql using a restricted analytics LOGIN role granted orca_sla_risk_exporter.
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh <<'SQL'
+    CREATE ROLE uc166_analytics_login LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'export_test_only';
+    GRANT CONNECT ON DATABASE orca_fresh TO uc166_analytics_login;
+    GRANT orca_sla_risk_exporter TO uc166_analytics_login;
+    INSERT INTO public.fulfillment_sla_risk_export_warehouses(warehouse_id)
+      VALUES ('00000400-0000-0000-0000-000000000001') ON CONFLICT DO NOTHING;
+SQL
+  if psql -X -v ON_ERROR_STOP=1 -q -U uc166_analytics_login -d orca_fresh -c 'SELECT count(*) FROM public.orders' >/dev/null 2>&1; then
+    echo 'FAIL: uc166_analytics_login must not have direct SELECT on public.orders' >&2
+    exit 1
+  fi
+  if psql -X -v ON_ERROR_STOP=1 -q -U uc166_analytics_login -d orca_fresh -c 'SELECT count(*) FROM public.fulfillment_sla_risk_runs' >/dev/null 2>&1; then
+    echo 'FAIL: uc166_analytics_login must not have direct SELECT on fulfillment_sla_risk_runs' >&2
+    exit 1
+  fi
+  psql -X -v ON_ERROR_STOP=1 -U uc166_analytics_login -d orca_fresh \
+    -v warehouse_id=00000400-0000-0000-0000-000000000001 \
+    -v from_ts=2026-01-01T00:00:00Z \
+    -v to_ts=2026-03-01T00:00:00Z \
+    -v watermark_ts=2026-03-10T00:00:00Z \
+    -v lag_hours=24 \
+    -v hmac_key=synthetic-test-hmac-key-012345 \
+    -f "$repo/tools/fulfillment-sla-risk/export.sql" >/tmp/uc166-export.csv
+  head -n 1 /tmp/uc166-export.csv | grep -q '^warehouse_key,warehouse_time_zone,run_key,run_state,published_at,record_type,parent_group_key,parcel_key,.*outcome_available_at,handed_over_at,cancelled_at$'
+  psql -X -t -A -v ON_ERROR_STOP=1 -U uc166_analytics_login -d orca_fresh \
+    -v warehouse_id=00000400-0000-0000-0000-000000000001 \
+    -v from_ts=2026-01-01T00:00:00Z \
+    -v to_ts=2026-03-01T00:00:00Z \
+    -v watermark_ts=2026-03-10T00:00:00Z \
+    -v lag_hours=24 \
+    -v hmac_key=synthetic-test-hmac-key-012345 \
+    -f "$repo/tools/fulfillment-sla-risk/export_manifest.sql" >/tmp/uc166-manifest.json
+  grep -q '"warehouseId"[[:space:]]*:[[:space:]]*"00000400-0000-0000-0000-000000000001"' /tmp/uc166-manifest.json
+  grep -q '"warehouseKey"[[:space:]]*:[[:space:]]*"[0-9a-f]\{64\}"' /tmp/uc166-manifest.json
+  if psql -X -v ON_ERROR_STOP=1 -U uc166_analytics_login -d orca_fresh \
+    -v warehouse_id=00000400-0000-0000-0000-000000000002 \
+    -v from_ts=2026-01-01T00:00:00Z \
+    -v to_ts=2026-03-01T00:00:00Z \
+    -v watermark_ts=2026-03-10T00:00:00Z \
+    -v lag_hours=24 \
+    -v hmac_key=synthetic-test-hmac-key-012345 \
+    -f "$repo/tools/fulfillment-sla-risk/export.sql" >/dev/null 2>&1; then
+    echo 'FAIL: export.sql must fail for non-allowlisted warehouse' >&2
+    exit 1
+  fi
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh <<'SQL'
+    DELETE FROM public.fulfillment_sla_risk_export_warehouses WHERE warehouse_id = '00000400-0000-0000-0000-000000000001';
+    REVOKE CONNECT ON DATABASE orca_fresh FROM uc166_analytics_login;
+    DROP ROLE uc166_analytics_login;
+SQL
+  echo "PASS: UC-166 export.sql runs with restricted analytics LOGIN role (allowlist enforced)"
 fi
 # SS-1294: opt-in settlement ingestion benchmark (database stage), e.g. ORCA_RECON_BENCH_ROWS=1000000.
 if [ "${ORCA_RECON_BENCH_ROWS:-0}" != "0" ]; then
