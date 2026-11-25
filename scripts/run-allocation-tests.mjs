@@ -162,9 +162,11 @@ try {
       'api:test',
       process.env['ALLOCATION_TEST_OPERATIONS'] === '1'
         ? '--testPathPatterns=operations-exceptions.integration'
-        : process.env['ALLOCATION_TEST_INTAKE'] === '1'
-          ? '--testPathPatterns=allocation.integration|order-ingest.controller|seller-withdrawal.controller'
-          : '--testPathPatterns=allocation.integration',
+        : process.env['ALLOCATION_TEST_SLA_RISK'] === '1'
+          ? '--testPathPatterns=fulfillment-sla-risk.integration'
+          : process.env['ALLOCATION_TEST_INTAKE'] === '1'
+            ? '--testPathPatterns=allocation.integration|order-ingest.controller|seller-withdrawal.controller'
+            : '--testPathPatterns=allocation.integration|fulfillment-sla-risk.integration',
       ...(process.env['ALLOCATION_TEST_NAME']
         ? [`--testNamePattern=${process.env['ALLOCATION_TEST_NAME']}`]
         : []),

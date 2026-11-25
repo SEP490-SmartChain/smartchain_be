@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma, type InvoiceDocumentType } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
 import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
-import { ApplicationError } from '@orca/shared';
+import { ApplicationError, RealtimeEventBusPort } from '@orca/shared';
 
 import {
   billingDate,
@@ -30,6 +30,9 @@ export class MonthlyInvoiceService {
   constructor(
     private readonly db: PrismaService,
     private readonly clock: BillingClock,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   async subscribe(tenantId: string): Promise<string | null> {
@@ -38,7 +41,7 @@ export class MonthlyInvoiceService {
     const month = day.slice(0, 7);
     const { start } = billingPeriod(month);
     const date = new Date(`${month}-01T00:00:00Z`);
-    return this.db.withSystemJobContext(
+    const invoiceId = await this.db.withSystemJobContext(
       'billing_monthly',
       'finance.create',
       async (tx) => {
@@ -152,6 +155,12 @@ export class MonthlyInvoiceService {
       },
       { tenantId, jobId: month },
     );
+    if (invoiceId) {
+      void this.realtime
+        ?.publishWakeup('outbox_realtime')
+        .catch(() => undefined);
+    }
+    return invoiceId;
   }
 
   async close(
@@ -350,10 +359,16 @@ export class MonthlyInvoiceService {
       });
       return { invoiceIds: ids };
     };
-    return this.db.withOrcaActor(
+    const res = await this.db.withOrcaActor(
       orcaDatabaseContext(actor, 'finance.create', { tenantId }),
       close,
     );
+    if (res.invoiceIds.length > 0) {
+      void this.realtime
+        ?.publishWakeup('outbox_realtime')
+        .catch(() => undefined);
+    }
+    return res;
   }
 
   private async lock(tx: Tx, tenantId: string): Promise<void> {

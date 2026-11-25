@@ -125,13 +125,19 @@ export class PrismaService
   async withOrcaContext<TResult>(
     ctx: OrcaRlsContext,
     operation: (transaction: Prisma.TransactionClient) => Promise<TResult>,
+    txOptions?: { isolationLevel?: Prisma.TransactionIsolationLevel },
   ): Promise<TResult> {
     validateOrcaRlsContext(ctx);
 
-    return this.$transaction(async (transaction) => {
-      await PrismaService.applyOrcaContext(transaction, ctx);
-      return operation(transaction);
-    }).catch(transactionFailure);
+    return this.$transaction(
+      async (transaction) => {
+        await PrismaService.applyOrcaContext(transaction, ctx);
+        return operation(transaction);
+      },
+      txOptions?.isolationLevel
+        ? { isolationLevel: txOptions.isolationLevel }
+        : undefined,
+    ).catch(transactionFailure);
   }
 
   /** Strict human-actor entry point; shares transaction settings with the worker-aware helper. */
@@ -150,7 +156,11 @@ export class PrismaService
     systemJob: string,
     action: OrcaRlsAction,
     operation: (transaction: Prisma.TransactionClient) => Promise<TResult>,
-    options?: { jobId?: string; tenantId?: string },
+    options?: {
+      jobId?: string;
+      tenantId?: string;
+      isolationLevel?: Prisma.TransactionIsolationLevel;
+    },
   ): Promise<TResult> {
     return this.withOrcaContext(
       {
@@ -161,6 +171,9 @@ export class PrismaService
         tenantId: options?.tenantId,
       },
       operation,
+      options?.isolationLevel
+        ? { isolationLevel: options.isolationLevel }
+        : undefined,
     );
   }
 

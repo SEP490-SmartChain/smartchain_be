@@ -11,6 +11,7 @@ import {
   WEBHOOK_DELIVERY_QUEUE,
   WebhookDeliveryConfig,
 } from './config/webhook-delivery.config';
+import { RealtimeNotificationsWorkerModule } from './realtime-notifications/runtime';
 import { PrismaWebhookDeliveryRepository } from './repositories/prisma-webhook-delivery.repository';
 import { WebhookDeliveryRepository } from './repositories/webhook-delivery.repository';
 import { ChannelStockPublisher } from './services/channel-stock-publisher';
@@ -24,6 +25,7 @@ import { WebhookDeliveryProcessor } from './services/webhook-delivery.processor'
     ConfigModule,
     DbModule,
     BullModule.registerQueue({ name: WEBHOOK_DELIVERY_QUEUE }),
+    RealtimeNotificationsWorkerModule,
   ],
   providers: [
     SmtpEmailTransport,
@@ -39,6 +41,6 @@ import { WebhookDeliveryProcessor } from './services/webhook-delivery.processor'
       useClass: PrismaWebhookDeliveryRepository,
     },
   ],
-  exports: [FanoutService],
+  exports: [FanoutService, RealtimeNotificationsWorkerModule],
 })
 export class FanoutWorkerModule {}

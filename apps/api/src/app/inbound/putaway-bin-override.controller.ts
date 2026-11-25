@@ -72,7 +72,7 @@ export class PutawayBinOverrideController {
   @RequireOrcaAction('putaway.update')
   @ApiOperation({
     summary:
-      'SS-1304 / UC-42: Find compatible storage bins for the whole unconfirmed task; capacity includes open tasks',
+      'SS-1304 / UC-42: Find compatible storage bins for the remaining task quantity; capacity includes open tasks',
   })
   @ApiOkEnvelope(BinOptionsDto)
   options(

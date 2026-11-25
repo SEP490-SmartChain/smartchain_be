@@ -10,6 +10,7 @@ import {
   CloseoutSettlementService,
   PayoutQueryService,
   PayoutCommandService,
+  OnDemandPayoutService,
 } from '@orca/billing';
 import {
   AuthGuard,
@@ -83,6 +84,7 @@ describe('LedgerPayoutController HTTP contract', () => {
         { provide: PayoutQueryService, useValue: payouts },
         { provide: PayoutCommandService, useValue: commands },
         { provide: CloseoutSettlementService, useValue: closeout },
+        { provide: OnDemandPayoutService, useValue: {} },
         I18nMessageService,
         { provide: APP_GUARD, useClass: AuthGuard },
         { provide: APP_FILTER, useClass: HttpExceptionFilter },

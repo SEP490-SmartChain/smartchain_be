@@ -4,6 +4,8 @@ export interface PayoutWeek {
   readonly periodStart: Date;
   readonly periodEnd: Date;
   readonly cutoffAt: Date;
+  readonly reconDeadlineAt: Date;
+  readonly paymentDeadlineAt: Date;
   /** Exclusive end of Tuesday's review window (Wednesday 00:00 business time). */
   readonly reviewDeadlineAt: Date;
   readonly weekKey: string;
@@ -29,6 +31,8 @@ export function payoutWeek(now: Date): PayoutWeek {
     periodStart,
     periodEnd,
     cutoffAt,
+    reconDeadlineAt: new Date(cutoffAt.getTime() - 6 * 60 * 60 * 1000 - 1),
+    paymentDeadlineAt: new Date(cutoffAt.getTime() + 7 * 24 * 60 * 60 * 1000),
     weekKey: monday,
     reviewDeadlineAt: new Date(
       `${deadline.toISOString().slice(0, 10)}T00:00:00+07:00`,

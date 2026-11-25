@@ -163,4 +163,57 @@ describe('environmentSchema', () => {
     });
     expect(invalidNegative.error).toBeDefined();
   });
+
+  it('defaults UC-166 fulfillment SLA risk mode to off, bounds TTL and validates pilot warehouse scope', () => {
+    const defaults = environmentSchema.validate({});
+    expect(defaults.error).toBeUndefined();
+    expect(defaults.value).toMatchObject({
+      FULFILLMENT_SLA_RISK_MODE: 'off',
+      FULFILLMENT_SLA_RISK_PILOT_WAREHOUSES: '',
+      FULFILLMENT_SLA_RISK_ALL_WAREHOUSES: false,
+      FULFILLMENT_SLA_RISK_TTL_SECONDS: 600,
+      FULFILLMENT_SLA_RISK_EXPLANATION_ENABLED: false,
+      FULFILLMENT_SLA_RISK_EXPLANATION_TIMEOUT_MS: 8500,
+      FULFILLMENT_SLA_RISK_EXPLANATION_DAILY_LIMIT: 500,
+    });
+
+    expect(
+      environmentSchema.validate({
+        FULFILLMENT_SLA_RISK_EXPLANATION_ENABLED: 'true',
+        FULFILLMENT_SLA_RISK_EXPLANATION_TIMEOUT_MS: 10000,
+        FULFILLMENT_SLA_RISK_EXPLANATION_DAILY_LIMIT: 200,
+      }).error,
+    ).toBeUndefined();
+    expect(
+      environmentSchema.validate({
+        FULFILLMENT_SLA_RISK_EXPLANATION_TIMEOUT_MS: 100,
+      }).error,
+    ).toBeDefined();
+    expect(
+      environmentSchema.validate({
+        FULFILLMENT_SLA_RISK_EXPLANATION_DAILY_LIMIT: 0,
+      }).error,
+    ).toBeDefined();
+
+    expect(
+      environmentSchema.validate({
+        FULFILLMENT_SLA_RISK_MODE: 'serve',
+        FULFILLMENT_SLA_RISK_PILOT_WAREHOUSES:
+          '00000400-0000-4000-8000-000000000001',
+      }).error,
+    ).toBeUndefined();
+    expect(
+      environmentSchema.validate({
+        FULFILLMENT_SLA_RISK_PILOT_WAREHOUSES: 'not-a-uuid',
+      }).error,
+    ).toBeDefined();
+    expect(
+      environmentSchema.validate({ FULFILLMENT_SLA_RISK_MODE: 'invalid' })
+        .error,
+    ).toBeDefined();
+    expect(
+      environmentSchema.validate({ FULFILLMENT_SLA_RISK_TTL_SECONDS: 59 })
+        .error,
+    ).toBeDefined();
+  });
 });

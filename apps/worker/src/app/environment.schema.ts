@@ -83,6 +83,75 @@ export const workerEnvironmentSchema = Joi.object({
     .min(1000)
     .max(30000)
     .default(10000),
+  FULFILLMENT_SLA_RISK_MODE: Joi.string()
+    .valid('off', 'shadow', 'serve')
+    .default('off'),
+  FULFILLMENT_SLA_RISK_SOURCE: Joi.string()
+    .valid('EMPIRICAL_DURATION', 'CALIBRATED_LOGISTIC')
+    .default('EMPIRICAL_DURATION'),
+  FULFILLMENT_SLA_RISK_PILOT_WAREHOUSES: Joi.string()
+    .pattern(
+      /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\s*,\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})*)?$/i,
+    )
+    .allow('')
+    .default(''),
+  FULFILLMENT_SLA_RISK_ALL_WAREHOUSES: Joi.boolean()
+    .truthy('true')
+    .falsy('false')
+    .default(false),
+  FULFILLMENT_SLA_RISK_INTERVAL_MS: Joi.number()
+    .integer()
+    .min(10000)
+    .max(3600000)
+    .default(300000),
+  FULFILLMENT_SLA_RISK_TTL_SECONDS: Joi.number()
+    .integer()
+    .min(60)
+    .max(86400)
+    .default(600),
+  FULFILLMENT_SLA_RISK_MAX_ACTIVE_PER_WAREHOUSE: Joi.number()
+    .integer()
+    .min(1)
+    .max(50000)
+    .default(5000),
+  FULFILLMENT_SLA_RISK_RETENTION_DAYS: Joi.number()
+    .integer()
+    .min(1)
+    .max(3650)
+    .default(90),
+  // Isolate missing/invalid AI artifact configuration inside FulfillmentSlaRiskService so core workers never fail to boot.
+  FULFILLMENT_SLA_RISK_ARTIFACT_PATH: Joi.string()
+    .allow('')
+    .max(512)
+    .optional(),
+  FULFILLMENT_SLA_RISK_ARTIFACT_DIGEST: Joi.string()
+    .allow('')
+    .max(128)
+    .optional(),
+  FULFILLMENT_SLA_RISK_BASELINE_PATH: Joi.string()
+    .allow('')
+    .max(512)
+    .optional(),
+  FULFILLMENT_SLA_RISK_BASELINE_DIGEST: Joi.string()
+    .allow('')
+    .max(128)
+    .optional(),
+  FULFILLMENT_SLA_RISK_RELEASE_DECISION_PATH: Joi.string()
+    .allow('')
+    .max(512)
+    .optional(),
+  FULFILLMENT_SLA_RISK_RELEASE_DECISION_DIGEST: Joi.string()
+    .allow('')
+    .max(128)
+    .optional(),
+  FULFILLMENT_SLA_RISK_BASELINE_RELEASE_DECISION_PATH: Joi.string()
+    .allow('')
+    .max(512)
+    .optional(),
+  FULFILLMENT_SLA_RISK_BASELINE_RELEASE_DECISION_DIGEST: Joi.string()
+    .allow('')
+    .max(128)
+    .optional(),
   SIGNNOW_API_BASE_URL: Joi.string()
     .valid('https://api.signnow.com', 'https://api-eval.signnow.com')
     .default('https://api-eval.signnow.com'),

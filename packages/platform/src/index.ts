@@ -25,6 +25,8 @@ export * from './lib/operations-worker.module';
 export * from './lib/services/operations-queue-reader.service';
 export * from './lib/ai/ai-gateway.module';
 export { DemandForecastProviderModule } from './lib/ai/forecast/demand-forecast-provider.module';
+export { FulfillmentSlaRiskProviderModule } from './lib/ai/sla-risk/fulfillment-sla-risk-provider.module';
+export { FulfillmentSlaRiskExplanationModule } from './lib/ai/sla-risk/fulfillment-sla-risk-explanation.module';
 export * from './lib/ai/ai-gateway.service';
 export type {
   AiPackagingResult,

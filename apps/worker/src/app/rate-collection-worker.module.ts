@@ -1,6 +1,14 @@
 import { BullModule, InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
-import { Injectable, Logger, Module, type OnModuleInit } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  Module,
+  Optional,
+  type OnModuleInit,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { RealtimeEventBusPort } from '@orca/shared';
 import {
   DeploymentEnvironment,
   Prisma,
@@ -80,6 +88,9 @@ export class RateCollectionProcessor extends WorkerHost {
     private readonly planner: RateSamplePlannerService,
     private readonly detection: RateChangeDetectionService,
     @InjectQueue(RATE_COLLECTION_QUEUE) private readonly queue: Queue,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {
     super();
   }
@@ -392,6 +403,23 @@ export class RateCollectionProcessor extends WorkerHost {
               `Rate change detection failed: ${error instanceof Error ? error.message : 'unknown'}`,
             ),
           );
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `rate-collection:${collectionJobId}:${status}`,
+          topic: 'rate.collection_completed',
+          warehouseId: originWarehouseId,
+          payload: {
+            collectionJobId,
+            carrierId: job.carrierId,
+            warehouseId: originWarehouseId,
+            status,
+            recordCount: observations.length,
+          },
+        })
+        .catch(() => undefined);
+      void this.realtime
+        ?.publishWakeup('outbox_realtime')
+        .catch(() => undefined);
       return { status, recordCount: observations.length };
     } catch (error) {
       const maxAttempts =

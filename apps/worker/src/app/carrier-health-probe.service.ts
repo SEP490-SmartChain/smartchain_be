@@ -1,13 +1,18 @@
 import {
+  Inject,
   Injectable,
   Logger,
+  Optional,
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '@orca/db';
-import { getCarrierHealthKey } from '@orca/shared';
+import { getCarrierHealthKey, RealtimeEventBusPort } from '@orca/shared';
 import Redis from 'ioredis';
+
+/** Carriers apps/mock3pl emulates; others have no simulator and report UNKNOWN. */
+const SIMULATED_CARRIERS: readonly string[] = ['GHN', 'GHTK', 'VIETTEL_POST'];
 
 export interface CarrierHealthPayload {
   status: 'HEALTHY' | 'DEGRADED' | 'DOWN' | 'UNKNOWN';
@@ -28,6 +33,9 @@ export class CarrierHealthProbeService
   constructor(
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -111,16 +119,40 @@ export class CarrierHealthProbeService
         },
       });
 
+      const simulatorUrl = this.simulatorUrl();
       for (const carrier of carriers) {
         await this.probeSingleCarrier(
           carrier.id,
           carrier.code,
-          carrier.endpoints,
+          simulatorUrl === undefined
+            ? carrier.endpoints
+            : SIMULATED_CARRIERS.includes(carrier.code) && simulatorUrl
+              ? [
+                  {
+                    id: 'mock3pl',
+                    baseUrl: simulatorUrl,
+                    environment: 'SANDBOX',
+                  },
+                ]
+              : [],
         );
       }
     } catch (error) {
       this.logger.error(`Error during carrier health probing cycle: ${error}`);
     }
+  }
+
+  /**
+   * undefined: probe real carrier endpoints. A string ('' when unset) under
+   * DISPATCH_CARRIER_TRANSPORT=MOCK3PL: report the simulator ORCA actually calls.
+   */
+  private simulatorUrl(): string | undefined {
+    if (
+      (this.configService.get<string>('DISPATCH_CARRIER_TRANSPORT') ??
+        'CARRIER') !== 'MOCK3PL'
+    )
+      return undefined;
+    return this.configService.get<string>('DISPATCH_MOCK3PL_URL') ?? '';
   }
 
   private async probeSingleCarrier(
@@ -138,7 +170,7 @@ export class CarrierHealthProbeService
         latencyMs: 0,
         lastCheck,
       };
-      await this.saveCarrierHealth(carrierId, payload);
+      await this.saveCarrierHealth(carrierId, carrierCode, payload);
       return;
     }
 
@@ -171,7 +203,7 @@ export class CarrierHealthProbeService
       lastCheck,
     };
 
-    await this.saveCarrierHealth(carrierId, payload);
+    await this.saveCarrierHealth(carrierId, carrierCode, payload);
     this.logger.debug(
       `Probed carrier ${carrierCode} (${carrierId}): status=${overallStatus}, latency=${maxLatency}ms`,
     );
@@ -206,12 +238,43 @@ export class CarrierHealthProbeService
 
   private async saveCarrierHealth(
     carrierId: string,
+    carrierCode: string,
     payload: CarrierHealthPayload,
   ): Promise<void> {
     if (!this.redis || this.redis.status !== 'ready') return;
     try {
       const key = getCarrierHealthKey(carrierId);
+      const rawPrev =
+        typeof this.redis.get === 'function'
+          ? await this.redis.get(key).catch(() => null)
+          : null;
+      let previousStatus: string | null = null;
+      if (rawPrev) {
+        try {
+          const parsed = JSON.parse(rawPrev) as { status?: unknown };
+          if (typeof parsed.status === 'string') {
+            previousStatus = parsed.status;
+          }
+        } catch {
+          previousStatus = null;
+        }
+      }
       await this.redis.set(key, JSON.stringify(payload), 'EX', 86400);
+      if (previousStatus && previousStatus !== payload.status) {
+        void this.realtime
+          ?.emitDomainSignal({
+            dedupKey: `carrier-health:${carrierId}:${previousStatus}:${payload.status}:${payload.lastCheck}`,
+            topic: 'carrier.health_changed',
+            payload: {
+              carrierId,
+              carrierCode,
+              previousStatus,
+              status: payload.status,
+              latencyMs: payload.latencyMs,
+            },
+          })
+          .catch(() => undefined);
+      }
     } catch (error) {
       this.logger.warn(`Failed to write carrier health to Redis: ${error}`);
     }

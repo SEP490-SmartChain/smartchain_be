@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
 import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
+import { RealtimeEventBusPort } from '@orca/shared';
 import { PrivateArtifactStorage } from '@orca/uploads';
 
 import { commercialError } from '../domain/commercial.errors';
@@ -31,6 +32,9 @@ export class BankReceiptService {
     private readonly prisma: PrismaService,
     private readonly artifacts: PrivateArtifactStorage,
     private readonly config: ConfigService,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   async uploadEvidence(
@@ -152,7 +156,7 @@ export class BankReceiptService {
         'AUTHORIZATION',
       );
     await this.artifacts.evidenceHash(input.evidenceKey);
-    return this.prisma
+    const result = await this.prisma
       .withOrcaActor(
         orcaDatabaseContext(actor, 'finance.create', { tenantId }),
         async (tx) => {
@@ -409,5 +413,25 @@ export class BankReceiptService {
           );
         throw error;
       });
+    void this.realtime
+      ?.emitDomainSignal({
+        dedupKey: `bank-receipt:${result.receiptId}`,
+        topic: 'commercial.bank_receipt_posted',
+        tenantId,
+        payload: {
+          tenantId,
+          invoiceId,
+          receiptId: result.receiptId,
+          serviceActivated: result.serviceActivated,
+        },
+      })
+      .catch(() => undefined);
+    void this.realtime?.publishWakeup('outbox_realtime').catch(() => undefined);
+    if (!result.serviceActivated) {
+      void this.realtime
+        ?.publishWakeup('commercial_activation')
+        .catch(() => undefined);
+    }
+    return result;
   }
 }

@@ -1,9 +1,15 @@
+import type { ConfigService } from '@nestjs/config';
 import { CarrierCredentialStatus, DeploymentEnvironment } from '@prisma/client';
 
 import { CarrierEndpointResolver } from '../adapters/carrier-endpoint.resolver';
 import { CatalogClock } from '../adapters/catalog-clock';
 import { CarrierPingHttpClient } from '../ports/carrier-ping-http.client';
 import { CarrierPingService } from './carrier-ping.service';
+
+// Reads only the given values; ConfigService itself would fall back to the local .env.
+function fakeConfig(values: Record<string, string>): ConfigService {
+  return { get: (key: string) => values[key] } as unknown as ConfigService;
+}
 
 describe('CarrierPingService', () => {
   let httpClient: jest.Mocked<CarrierPingHttpClient>;
@@ -101,7 +107,12 @@ describe('CarrierPingService', () => {
     } as unknown as jest.Mocked<CarrierEndpointResolver>;
 
     clock = new CatalogClock();
-    service = new CarrierPingService(httpClient, endpointResolver, clock);
+    service = new CarrierPingService(
+      httpClient,
+      endpointResolver,
+      clock,
+      fakeConfig({}),
+    );
   });
 
   it('handles GHN ping success when API returns code 200', async () => {
@@ -367,5 +378,111 @@ describe('CarrierPingService', () => {
     expect(result.status).toBe(CarrierCredentialStatus.FAILED);
     expect(result.message).not.toContain('The signature is incorrect');
     expect(result.message).toContain('HTTP 200');
+  });
+
+  describe('with DISPATCH_CARRIER_TRANSPORT=MOCK3PL', () => {
+    const simulator = {
+      DISPATCH_CARRIER_TRANSPORT: 'MOCK3PL',
+      DISPATCH_MOCK3PL_URL: 'http://127.0.0.1:3100/mock3pl',
+      DISPATCH_MOCK3PL_TOKEN: 'test-only-token',
+      DISPATCH_MOCK3PL_SCENARIO: 'demo',
+    };
+    const build = (config: Record<string, string>) =>
+      new CarrierPingService(
+        httpClient,
+        endpointResolver,
+        clock,
+        fakeConfig(config),
+      );
+
+    it('returns CONNECTED when the simulator answers for the carrier', async () => {
+      httpClient.request.mockResolvedValue({ status: 200, data: {} });
+
+      const result = await build(simulator).ping(
+        'GHN',
+        { apiToken: 'any' },
+        DeploymentEnvironment.SANDBOX,
+      );
+
+      expect(result.status).toBe(CarrierCredentialStatus.CONNECTED);
+      expect(httpClient.request).toHaveBeenCalledWith(
+        expect.objectContaining({
+          method: 'GET',
+          url: 'http://127.0.0.1:3100/mock3pl/v1/carriers/GHN/profile?scenarioId=demo',
+          headers: { 'x-mock-token': 'test-only-token' },
+        }),
+      );
+      expect(endpointResolver.resolveBaseUrl).not.toHaveBeenCalled();
+    });
+
+    it('returns FAILED when the simulator is unreachable', async () => {
+      httpClient.request.mockRejectedValue(new Error('ECONNREFUSED'));
+
+      const result = await build(simulator).ping(
+        'GHTK',
+        { apiToken: 'any' },
+        DeploymentEnvironment.SANDBOX,
+      );
+
+      expect(result.status).toBe(CarrierCredentialStatus.FAILED);
+    });
+
+    it('returns FAILED for PRODUCTION accounts without calling the simulator', async () => {
+      const result = await build(simulator).ping(
+        'GHN',
+        { apiToken: 'any' },
+        DeploymentEnvironment.PRODUCTION,
+      );
+
+      expect(result.status).toBe(CarrierCredentialStatus.FAILED);
+      expect(httpClient.request).not.toHaveBeenCalled();
+    });
+
+    it('returns FAILED when the simulator is not configured', async () => {
+      const result = await build({
+        DISPATCH_CARRIER_TRANSPORT: 'MOCK3PL',
+      }).ping('GHN', { apiToken: 'any' }, DeploymentEnvironment.SANDBOX);
+
+      expect(result.status).toBe(CarrierCredentialStatus.FAILED);
+      expect(httpClient.request).not.toHaveBeenCalled();
+    });
+
+    it('returns FAILED for a carrier the simulator does not emulate', async () => {
+      const result = await build(simulator).ping(
+        'JT_EXPRESS',
+        { apiToken: 'any' },
+        DeploymentEnvironment.SANDBOX,
+      );
+
+      expect(result.status).toBe(CarrierCredentialStatus.FAILED);
+      expect(httpClient.request).not.toHaveBeenCalled();
+    });
+
+    it('verifies a GHTK pickup against the simulator instead of GHTK staging', async () => {
+      httpClient.request.mockResolvedValue({ status: 200, data: {} });
+
+      await build(simulator).verifyGhtkPickup(
+        { apiToken: 'any' },
+        DeploymentEnvironment.SANDBOX,
+        '19004492',
+      );
+
+      expect(httpClient.request).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: 'http://127.0.0.1:3100/mock3pl/v1/carriers/GHTK/profile?scenarioId=demo',
+        }),
+      );
+    });
+
+    it('returns FAILED for an unknown transport value', async () => {
+      const result = await build({ DISPATCH_CARRIER_TRANSPORT: 'BOTH' }).ping(
+        'GHN',
+        { apiToken: 'any' },
+        DeploymentEnvironment.SANDBOX,
+      );
+
+      expect(result.status).toBe(CarrierCredentialStatus.FAILED);
+      expect(httpClient.request).not.toHaveBeenCalled();
+    });
   });
 });

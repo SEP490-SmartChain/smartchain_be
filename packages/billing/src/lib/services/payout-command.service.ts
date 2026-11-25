@@ -1,15 +1,17 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma, type PayoutStatement } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
 import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
+import { RealtimeEventBusPort } from '@orca/shared';
 import { PrivateArtifactStorage } from '@orca/uploads';
 
 import { billingDate } from '../domain/billing-calendar';
 import { commercialError } from '../domain/commercial.errors';
 import { canonicalJson, sha256, vnd } from '../domain/commercial.rules';
 import { isPayoutProceeds } from '../domain/payout-proceeds';
+import { payoutWeek } from '../domain/payout-calendar';
 import type {
   PayoutCommandDto,
   PayoutDisputeCommandDto,
@@ -48,6 +50,9 @@ export class PayoutCommandService {
     private readonly db: PrismaService,
     private readonly clock: BillingClock,
     private readonly artifacts: PrivateArtifactStorage,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   private async operation(
@@ -77,7 +82,7 @@ export class PayoutCommandService {
         ...payload,
       }),
     );
-    return this.db
+    const result = await this.db
       .withOrcaActor(
         orcaDatabaseContext(actor, action, { tenantId }),
         async (tx) => {
@@ -193,6 +198,8 @@ export class PayoutCommandService {
           );
         throw error;
       });
+    void this.realtime?.publishWakeup('outbox_realtime').catch(() => undefined);
+    return result;
   }
 
   async send(
@@ -449,12 +456,17 @@ export class PayoutCommandService {
       {},
       async (tx, row, now) => {
         if (
-          !['CONFIRMED', 'AUTO_CONFIRMED'].includes(row.status) ||
-          new Date(`${billingDate(now)}T00:00:00Z`).getUTCDay() !== 3
+          row.cycleKind === 'ON_DEMAND'
+            ? row.status !== 'CONFIRMED'
+            : !['CONFIRMED', 'AUTO_CONFIRMED'].includes(row.status) ||
+              now < row.reviewDeadlineAt ||
+              now >= payoutWeek(row.cutoffAt ?? now).paymentDeadlineAt
         )
           throw commercialError(
             'PAYOUT_APPROVAL_NOT_DUE',
-            'Approve a confirmed statement on Wednesday business time.',
+            row.cycleKind === 'ON_DEMAND'
+              ? 'Approve an on-demand statement after the Seller confirms it.'
+              : 'Approve a confirmed statement from Wednesday until the next Monday cutoff.',
           );
         const lines = await tx.payoutLine.findMany({
           where: { tenantId, statementId: id },
@@ -687,11 +699,15 @@ export class PayoutCommandService {
           !row.approvedAt ||
           transferredAt < row.approvedAt ||
           transferredAt > now ||
-          new Date(`${billingDate(transferredAt)}T00:00:00Z`).getUTCDay() !== 3
+          // On-demand statements have no weekly transfer window: any time after approval.
+          (row.cycleKind === 'WEEKLY' &&
+            (transferredAt < row.reviewDeadlineAt ||
+              transferredAt >=
+                payoutWeek(row.cutoffAt ?? now).paymentDeadlineAt))
         )
           throw commercialError(
             'PAYOUT_TRANSFER_INVALID',
-            'Record the approved amount and an actual Wednesday transfer after approval.',
+            'Record the approved amount and actual transfer after approval and before the next Monday cutoff.',
             'VALIDATION',
           );
         if (
@@ -721,6 +737,10 @@ export class PayoutCommandService {
             status: 'CONFIRMED',
             confirmedByPlatformUserId: actor.userId,
             confirmedAt: transferredAt,
+            // Lateness is measured against the Wednesday payment day; on-demand has none.
+            isLate:
+              row.cycleKind === 'WEEKLY' &&
+              billingDate(transferredAt) !== billingDate(row.reviewDeadlineAt),
             evidenceKey: command.evidenceKey,
             requestHash: sha256(
               canonicalJson({

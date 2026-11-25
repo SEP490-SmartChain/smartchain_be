@@ -1,5 +1,33 @@
 # Bàn giao DB ORCA cho nhóm phát triển
 
+## Verified COD and weekly payout — 22 November 2026
+
+Apply additive migrations `20261122090000_recon_verified_weekly_payout` through
+`20261122094000_recon_money_guards` before the updated API and worker. This change
+does not apply migrations to any project database.
+
+`reconciliation_batch_remittances` is immutable bank evidence: many receipts per
+batch, globally unique namespace/reference, exact positive VND, authenticated
+Accountant verifier. Manual evidence is an attestation referencing the retained bank
+receipt; SePay evidence must be authenticated, unmatched PRODUCTION data. A SePay
+notification cannot also fund an invoice. API roles have only gateway execution,
+with grants restored by bootstrap for roles created after migration.
+
+The batch's `verified_remittance_used_vnd` counter backfills historical COD net
+usage. A posting trigger locks batch/shipment, checks funding and increments usage
+atomically. Direct counter rewrites are refused. Legacy credited batches are not
+retroactively marked bank verified and need sufficient linked evidence before any
+additional COD posting. `carrier_cod_resolutions` records agreed gross COD per row;
+the original expected COD credit and immutable sourced adjustment sum to that amount.
+Freight-only recoveries remain internal in `carrier_freight_recoveries`.
+
+Weekly generation sends only after freezing lines, with an outbox notification.
+`pending_recon_batch_count` is a frozen warning, not a generation blocker. Approval
+and actual transfer are allowed Wednesday through the next Monday 06:00 cutoff;
+actual transfer follows approval, and late transfers expose `is_late`.
+`reconciliation_due_notices` deduplicates Sunday notification intents. These platform
+events still require a notification delivery consumer; no email is sent by the scheduler.
+
 Ngày 03/10/2026, Asia/Ho_Chi_Minh. Theo yêu cầu sửa DB trước và để các thành viên sửa code, đợt này sửa Prisma, migration, SQL integrity/RLS và kiểm thử DB trong repo BE. Có hai sửa đổi tương thích tối thiểu để quality gate qua: read model Warehouse cho phép owner/district null và mapper reservation ACTIVE kiểm tra expiry bắt buộc. Các engine/service nghiệp vụ ORCA, API, worker và UI vẫn để nhóm triển khai; không sửa dữ liệu trên Drive. Migration chỉ được chạy trong PostgreSQL dùng một lần; chưa apply lên DB của dự án.
 
 ## 1. Kết quả và thứ tự migration
@@ -131,3 +159,12 @@ Kết quả chi tiết và giới hạn ở [ORCA-SRS-VERIFICATION.md](ORCA-SRS-
 ## SS-1268 Rate Intelligence additions
 
 Migration `20261103090000_rate_intelligence_imports` adds PLATFORM-only, append-only `rate_collection_jobs` and `rate_snapshots`. RLS authorizes reads/inserts with the existing `carrier_purchase` resource; there are no update/delete policies. DB triggers bind manual contract import evidence to the authenticated platform actor and require every snapshot to match its completed job. Compound uniqueness versions a route/area/weight/effective-date observation; an advisory lock serializes version assignment per carrier. These snapshots are evidence for the intelligence workflow and do not alter/publish `carrier_rate_cards` or affect historical quotes. Apply and test only in a disposable database according to this handoff; never apply to a live database from an agent task.
+
+## Shipping callback details — 21/11/2026
+
+`20261121100000_delivery_event_details` adds normalized carrier receipt JSON, masked
+`carrier_couriers` and event metadata, with shipment-scoped SELECT RLS and no direct API writes
+to couriers. It replaces the tracking apply gateway without changing its worker identity,
+receipt-bound job context, parent locking, state transition, dedupe or stock/ledger boundaries.
+Only disposable PostgreSQL 16 testing has been performed. Apply this migration before running
+updated API/worker against a target environment; source generation does not migrate its database.

@@ -11,6 +11,7 @@ import { CancellationPutbackController } from './orders/cancellation-putback.con
 import { SellerNotificationsController } from './webhooks/seller-notifications.controller';
 import { SellerNotificationEdgeController } from './webhooks/seller-notification-edge.controller';
 import { PlatformStaffController } from './iam/platform-staff.controller';
+import { FulfillmentSlaRiskController } from './orders/fulfillment-sla-risk.controller';
 import { PickingController } from './orders/picking.controller';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -40,6 +41,8 @@ import { ShipmentsController } from './shipments/shipments.controller';
 import { CarrierBreakersController } from './shipments/carrier-breakers.controller';
 import {
   FanoutModule,
+  NotificationCenterController,
+  RealtimeStreamController,
   SellerNotificationEdgeService,
   SellerNotificationService,
 } from '@orca/fanout';
@@ -52,6 +55,8 @@ import {
 import { OrdersModule, OrderNotificationSource } from '@orca/orders';
 import {
   AiGatewayModule,
+  FulfillmentSlaRiskExplanationModule,
+  FulfillmentSlaRiskProviderModule,
   PlatformModule,
   OperationsExceptionService,
 } from '@orca/platform';
@@ -172,7 +177,10 @@ import { createLoggerParams } from './config/logger.config';
     OrdersModule,
     AllocationModule.withEvidenceStorage(UploadModule),
     DispatchModule.register({ imports: [UploadModule] }),
-    TrackingModule,
+    TrackingModule.withExplanation(
+      FulfillmentSlaRiskProviderModule,
+      FulfillmentSlaRiskExplanationModule,
+    ),
     FanoutModule,
     ReconciliationModule.withClaimsStorage(UploadModule),
     UploadModule,
@@ -193,6 +201,7 @@ import { createLoggerParams } from './config/logger.config';
     SellerNotificationsController,
     SellerNotificationEdgeController,
     PickingController,
+    FulfillmentSlaRiskController,
     ReportsController,
     WebhookReportsController,
     ReceiptPackagingAiController,
@@ -262,6 +271,8 @@ import { createLoggerParams } from './config/logger.config';
     PutawayBinOverrideController,
     BinRelocationController,
     MobileInboundController,
+    RealtimeStreamController,
+    NotificationCenterController,
   ],
   providers: [
     {

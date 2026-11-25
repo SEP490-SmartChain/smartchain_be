@@ -68,6 +68,19 @@ describe('TrackingService.timeline', () => {
           eventTime: true,
           isApplied: true,
           ignoreReason: true,
+          reasonCode: true,
+          hubCode: true,
+          hubName: true,
+          attemptNo: true,
+          weightGram: true,
+          courier: {
+            select: {
+              externalCode: true,
+              displayName: true,
+              phoneMasked: true,
+              vehiclePlate: true,
+            },
+          },
         },
       }),
     );

@@ -1,11 +1,58 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
-import { ApplicationError } from '@orca/shared';
+import { ApplicationError, RealtimeEventBusPort } from '@orca/shared';
 
 export const SLA_SYSTEM_JOB = 'sla_monitor';
 const DEFAULT_STALL_HOURS = 48;
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ISO_CURSOR_TS_PATTERN =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * Medium #4 (2026-11-23 review): Preserve full PostgreSQL TIMESTAMPTZ(6) microsecond precision
+ * end-to-end by validating and forwarding the raw ISO-8601 string directly to SQL without
+ * truncating through JavaScript Date (which only stores milliseconds).
+ */
+function parseExceptionCursor(before: string | undefined): {
+  readonly cursorTsIso: string | null;
+  readonly cursorId: string | null;
+} {
+  if (!before) return { cursorTsIso: null, cursorId: null };
+  const parts = before.split('|');
+  if (parts.length > 2) {
+    throw new ApplicationError({
+      category: 'VALIDATION',
+      code: 'SLA.INVALID_CURSOR',
+      message: 'The page cursor is invalid.',
+    });
+  }
+  const [tsRaw, idRaw] = parts;
+  if (
+    !tsRaw ||
+    !ISO_CURSOR_TS_PATTERN.test(tsRaw) ||
+    !Number.isFinite(Date.parse(tsRaw))
+  ) {
+    throw new ApplicationError({
+      category: 'VALIDATION',
+      code: 'SLA.INVALID_CURSOR',
+      message: 'The page cursor is invalid.',
+    });
+  }
+  if (idRaw !== undefined) {
+    if (!UUID_PATTERN.test(idRaw)) {
+      throw new ApplicationError({
+        category: 'VALIDATION',
+        code: 'SLA.INVALID_CURSOR',
+        message: 'The page cursor is invalid.',
+      });
+    }
+    return { cursorTsIso: tsRaw, cursorId: idRaw };
+  }
+  return { cursorTsIso: tsRaw, cursorId: null };
+}
 
 export interface SlaScanResult {
   readonly openedHandoverOverdue: number;
@@ -27,6 +74,10 @@ export interface SlaExceptionView {
   readonly warehouseId: string;
   readonly warehouseCode: string;
   readonly trackingNumber: string | null;
+  readonly fulfillmentOrderId: string | null;
+  readonly orderCode: string | null;
+  readonly parcelNo: number | null;
+  readonly fulfillmentStatus: string | null;
   readonly readyAt: string | null;
   readonly deadline: string | null;
   readonly lastProgressAt: string | null;
@@ -48,6 +99,10 @@ interface ExceptionRow {
   readonly warehouse_id: string;
   readonly warehouse_code: string;
   readonly tracking_number: string | null;
+  readonly fulfillment_order_id?: string | null;
+  readonly order_code?: string | null;
+  readonly parcel_no?: number | null;
+  readonly fulfillment_status?: string | null;
   readonly ready_at: string | null;
   readonly deadline: string | null;
   readonly last_progress_at: string | null;
@@ -57,6 +112,7 @@ interface ExceptionRow {
   readonly resolution_ref: string | null;
   readonly can_retry_label: boolean;
   readonly created_at: Date;
+  readonly created_at_iso_us?: string;
   readonly updated_at: Date;
 }
 
@@ -85,6 +141,9 @@ export class SlaMonitorService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   stallHours(): number {
@@ -117,6 +176,25 @@ export class SlaMonitorService {
       resolved: 0,
     };
     this.logger.log({ event: 'sla_scan_completed', ...outcome });
+    const stamp = now.toISOString();
+    if (outcome.openedHandoverOverdue > 0) {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `sla-handover-overdue:${stamp}`,
+          topic: 'sla.handover_overdue',
+          payload: { count: outcome.openedHandoverOverdue, scannedAt: stamp },
+        })
+        .catch(() => undefined);
+    }
+    if (outcome.openedTrackingStalled > 0) {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `sla-tracking-stalled:${stamp}`,
+          topic: 'sla.tracking_stalled',
+          payload: { count: outcome.openedTrackingStalled, scannedAt: stamp },
+        })
+        .catch(() => undefined);
+    }
     return outcome;
   }
 
@@ -125,23 +203,19 @@ export class SlaMonitorService {
     isOpenOnly: boolean,
     limit: number,
     before: string | undefined,
+    warehouseId?: string,
+    reasonCode?: SlaReason,
   ): Promise<{
     items: SlaExceptionView[];
     pagination: { limit: number; hasNext: boolean; nextCursor: string | null };
   }> {
-    const cursor = before ? new Date(before) : null;
-    if (cursor && !Number.isFinite(cursor.getTime()))
-      throw new ApplicationError({
-        category: 'VALIDATION',
-        code: 'SLA.INVALID_CURSOR',
-        message: 'The page cursor is invalid.',
-      });
+    const { cursorTsIso, cursorId } = parseExceptionCursor(before);
     const rows = await this.prisma.withOrcaActor(
       { ...context, action: 'shipment.read' },
       (tx) =>
         tx.$queryRaw<
           ExceptionRow[]
-        >`SELECT * FROM orca_sla_exceptions(${isOpenOnly}, ${limit + 1}::integer, ${cursor}::timestamptz)`,
+        >`SELECT e.*, to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_iso_us FROM orca_sla_exceptions(${isOpenOnly}, ${limit + 1}::integer, ${cursorTsIso}::timestamptz, ${warehouseId ?? null}::uuid, ${reasonCode ?? null}::text, ${cursorId}::uuid) AS e`,
     );
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];
@@ -155,6 +229,10 @@ export class SlaMonitorService {
         warehouseId: row.warehouse_id,
         warehouseCode: row.warehouse_code,
         trackingNumber: row.tracking_number,
+        fulfillmentOrderId: row.fulfillment_order_id ?? null,
+        orderCode: row.order_code ?? null,
+        parcelNo: row.parcel_no ?? null,
+        fulfillmentStatus: row.fulfillment_status ?? null,
         readyAt: utc(row.ready_at),
         deadline: utc(row.deadline),
         lastProgressAt: utc(row.last_progress_at),
@@ -170,7 +248,9 @@ export class SlaMonitorService {
         limit,
         hasNext: rows.length > limit,
         nextCursor:
-          rows.length > limit && last ? last.created_at.toISOString() : null,
+          rows.length > limit && last
+            ? `${last.created_at_iso_us ?? last.created_at.toISOString()}|${last.id}`
+            : null,
       },
     };
   }

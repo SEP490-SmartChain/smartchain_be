@@ -79,6 +79,7 @@ class PrivateLabels extends ShipmentLabelStorage {
             timeoutRate: 0,
             returnRate: 0,
             trackingIntervalMs: 100,
+            shippingFeeVnd: '19000',
             ...extra,
           }),
         },
@@ -512,7 +513,10 @@ class PrivateLabels extends ShipmentLabelStorage {
       const freight = await owner.billableEvent.findFirstOrThrow({
         where: { refId: job.packageId, componentKey: 'return-freight' },
       });
-      expect(freight.amountVnd.toFixed(0)).toBe('35000');
+      // API pricing charges the booking's actual fee (2026-11-18 decision),
+      // while retaining the independent 35,000 prebooking quote in the snapshot.
+      expect(shipment?.carrierChargedFeeVnd?.toFixed(0)).toBe('19000');
+      expect(freight.amountVnd.toFixed(0)).toBe('19000');
       expect(shipment?.sellerFreightSnapshotVnd?.toFixed(0)).toBe('35000');
       expect(shipment?.dispatchSnapshot).toMatchObject({
         version: 2,
@@ -1180,6 +1184,11 @@ class PrivateLabels extends ShipmentLabelStorage {
       const claimed = await repository.claimCancel(outboundJob);
       expect(claimed?.lease.shipment.id).toBe(outbound.id);
       if (!claimed) throw new Error('Outbound cancellation claim required');
+      // Re-check under the packing-bound RLS job before calling the carrier.
+      // Using the shipment ID here loses access to the lease and leaves cancellation pending.
+      await expect(repository.cancelStillEligible(claimed.lease)).resolves.toBe(
+        true,
+      );
       await repository.cancelConfirmed(
         outboundJob,
         claimed.lease,

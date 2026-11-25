@@ -52,6 +52,7 @@ export interface DisputeDetail extends DisputeView {
     readonly matchStatus: string;
     readonly discrepancies: readonly string[];
     readonly claimedAmountVnd: string;
+    readonly resolvedCodVnd?: string | null;
   }[];
   readonly events: readonly {
     readonly kind: string;
@@ -63,6 +64,10 @@ export interface DisputeDetail extends DisputeView {
 }
 
 export interface DisputeChange {
+  readonly codResolutions?: readonly {
+    readonly rowNumber: number;
+    readonly amountVnd: string;
+  }[];
   readonly expectedVersion: number;
   readonly status?: DisputeStatus;
   readonly externalTicketRef?: string;
@@ -118,6 +123,16 @@ const DATABASE_ERRORS: ReadonlyArray<
     string,
   ]
 > = [
+  [
+    'REMITTANCE_NOT_VERIFIED',
+    'BUSINESS_RULE',
+    'Link sufficient verified bank remittance before resolving COD.',
+  ],
+  [
+    'DISPUTE_COD_ALLOCATION_REQUIRED',
+    'VALIDATION',
+    'Supply an agreed gross COD amount for each disputed COD row.',
+  ],
   ['BATCH_NOT_FOUND', 'NOT_FOUND', 'The batch is unavailable.'],
   [
     'BATCH_ALREADY_COMPLETED',
@@ -316,6 +331,58 @@ export class SettlementReviewService {
     }
   }
 
+  async codAging(
+    context: OrcaDatabaseContext,
+    limit: number,
+    after?: string,
+  ): Promise<{
+    items: {
+      carrierCode: string;
+      tenantId: string;
+      shipmentCount: number;
+      codVnd: string;
+      oldestDeliveredAt: string;
+    }[];
+    pagination: { limit: number; hasNext: boolean; nextCursor: string | null };
+  }> {
+    const days = Number(this.config.get<string>('COD_AGING_DAYS') ?? '7');
+    if (!Number.isInteger(days) || days < 1 || days > 365)
+      throw failure(
+        'VALIDATION',
+        'INVALID_AGING_DAYS',
+        'COD_AGING_DAYS must be between 1 and 365.',
+      );
+    const rows = await this.prisma.withOrcaActor(
+      { ...context, action: 'reconciliation.read' },
+      (tx) =>
+        tx.$queryRaw<
+          {
+            carrier_code: string;
+            tenant_id: string;
+            shipment_count: number;
+            cod_vnd: string;
+            oldest_delivered_at: Date;
+            cursor: string;
+          }[]
+        >`SELECT * FROM orca_recon_cod_aging(${days}::integer,${limit + 1}::integer,${after ?? null})`,
+    );
+    const page = rows.slice(0, limit);
+    return {
+      items: page.map((row) => ({
+        carrierCode: row.carrier_code,
+        tenantId: row.tenant_id,
+        shipmentCount: row.shipment_count,
+        codVnd: row.cod_vnd,
+        oldestDeliveredAt: row.oldest_delivered_at.toISOString(),
+      })),
+      pagination: {
+        limit,
+        hasNext: rows.length > limit,
+        nextCursor: rows.length > limit ? (page.at(-1)?.cursor ?? null) : null,
+      },
+    };
+  }
+
   /**
    * UC-142: streams an Excel workbook page by page; the whole batch is never held in memory.
    * Text cells are neutralized against spreadsheet formula injection.
@@ -446,7 +513,7 @@ export class SettlementReviewService {
         (tx) =>
           tx.$queryRaw<
             { result: { id: string; status: DisputeStatus; version: number } }[]
-          >`SELECT orca_recon_update_dispute(${disputeId}::uuid, ${change.expectedVersion}::integer, ${change.status ?? null}, ${change.externalTicketRef ?? null}, ${change.resolvedAmountVnd ?? null}::numeric, ${change.note ?? null}) AS result`,
+          >`SELECT orca_recon_update_dispute(${disputeId}::uuid, ${change.expectedVersion}::integer, ${change.status ?? null}, ${change.externalTicketRef ?? null}, ${change.resolvedAmountVnd ?? null}::numeric, ${change.note ?? null}, ${change.codResolutions ? JSON.stringify(change.codResolutions) : null}::jsonb) AS result`,
       );
       const result = rows[0]?.result;
       if (!result)

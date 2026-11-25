@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { PrismaService } from '@orca/db';
+import { RealtimeEventBusPort } from '@orca/shared';
 
 import { commercialError } from '../domain/commercial.errors';
 import { canonicalJson, sha256 } from '../domain/commercial.rules';
@@ -40,6 +41,9 @@ export class SepayWebhookService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   async receive(request: SepayWebhookRequest): Promise<SepayWebhookResult> {
@@ -71,14 +75,61 @@ export class SepayWebhookService {
     // Outgoing transfers and other accounts are not ORCA receipts; acknowledge so SePay stops retrying.
     if (transfer.direction !== 'in' || transfer.accountNumber !== accountNumber)
       return { accepted: true, recorded: false, match: null };
-    const match = await this.record(transfer, accountNumber);
-    return { accepted: true, recorded: true, match };
+    const recorded = await this.record(transfer, accountNumber);
+    if (recorded.status === 'POSTED') {
+      if (recorded.postedContext?.tenantId) {
+        void this.realtime
+          ?.emitDomainSignal({
+            dedupKey: `sepay-posted:${recorded.notificationId}`,
+            topic: 'commercial.payment_posted',
+            tenantId: recorded.postedContext.tenantId,
+            payload: {
+              tenantId: recorded.postedContext.tenantId,
+              invoiceId: recorded.postedContext.invoiceId,
+              receiptId: recorded.postedContext.receiptId,
+              amountVnd: transfer.amountVnd,
+              externalRef: transfer.providerTransactionId,
+              gateway: transfer.gateway,
+            },
+          })
+          .catch(() => undefined);
+      }
+      void this.realtime
+        ?.publishWakeup('commercial_activation')
+        .catch(() => undefined);
+      void this.realtime
+        ?.publishWakeup('outbox_realtime')
+        .catch(() => undefined);
+    } else {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `sepay-unmatched:${recorded.notificationId}`,
+          topic: 'sepay.unmatched_received',
+          payload: {
+            notificationId: recorded.notificationId,
+            externalRef: transfer.providerTransactionId,
+            amountVnd: transfer.amountVnd,
+            gateway: transfer.gateway,
+            content: transfer.content,
+          },
+        })
+        .catch(() => undefined);
+    }
+    return { accepted: true, recorded: true, match: recorded.status };
   }
 
   private async record(
     transfer: SepayTransfer,
     merchantRef: string,
-  ): Promise<SepayMatchStatus> {
+  ): Promise<{
+    readonly status: SepayMatchStatus;
+    readonly notificationId: string;
+    readonly postedContext: {
+      readonly tenantId: string;
+      readonly invoiceId: string | null;
+      readonly receiptId: string;
+    } | null;
+  }> {
     const environment =
       this.config.get<string>('NODE_ENV') === 'production'
         ? 'PRODUCTION'
@@ -148,7 +199,30 @@ export class SepayWebhookService {
           'The payment callback could not be matched safely.',
           'DEPENDENCY_UNAVAILABLE',
         );
-      return status;
+      let postedContext: {
+        readonly tenantId: string;
+        readonly invoiceId: string | null;
+        readonly receiptId: string;
+      } | null = null;
+      if (status === 'POSTED' && this.realtime) {
+        try {
+          const ctxRows = await tx.$queryRaw<
+            Array<{
+              readonly tenantId: string;
+              readonly invoiceId: string | null;
+              readonly receiptId: string;
+            }>
+          >`SELECT "tenantId", "invoiceId", "receiptId" FROM public.orca_sepay_posted_context(${stored.id}::uuid)`;
+          postedContext = ctxRows[0] ?? null;
+        } catch {
+          postedContext = null;
+        }
+      }
+      return {
+        status,
+        notificationId: stored.id,
+        postedContext,
+      };
     });
   }
 }

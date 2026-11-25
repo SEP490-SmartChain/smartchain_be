@@ -737,11 +737,14 @@ export class DispatchRepository {
    * already arrived/handed over, so the worker must not call the carrier or reverse freight.
    */
   async cancelStillEligible(lease: DispatchLease): Promise<boolean> {
+    const packageId =
+      lease.shipment.returnOrderId ?? lease.shipment.packingRecordId;
+    if (!packageId) throw dispatchFailure('INVALID_DISPATCH_SNAPSHOT');
     return this.db.withOrcaContext(
       {
         ...this.context({
           tenantId: lease.shipment.tenantId,
-          packageId: lease.shipment.returnOrderId ?? lease.shipment.id,
+          packageId,
           ...(lease.shipment.returnOrderId
             ? { returnOrderId: lease.shipment.returnOrderId }
             : {}),

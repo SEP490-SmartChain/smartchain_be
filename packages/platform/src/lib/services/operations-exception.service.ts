@@ -1,4 +1,4 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import type { Prisma, OperationalExceptionStatus } from '@prisma/client';
 import { createHash } from 'node:crypto';
@@ -6,6 +6,7 @@ import {
   ApplicationError,
   OperationsRecoveryPort,
   OperationsCorrectionPort,
+  RealtimeEventBusPort,
   type OperationsAddressCorrection,
   type OperationsRetryJob,
 } from '@orca/shared';
@@ -77,6 +78,9 @@ export class OperationsExceptionService {
     private readonly db: PrismaService,
     private readonly recovery: OperationsRecoveryPort,
     @Optional() private readonly corrections?: OperationsCorrectionPort,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   async correctionSource(context: OrcaDatabaseContext, id: string) {
@@ -407,7 +411,14 @@ export class OperationsExceptionService {
               );
       }
     }
-    return this.db.withOrcaActor(context, async (tx) => {
+    let emittedMeta: {
+      tenantId: string | null;
+      warehouseId: string | null;
+      orderId: string;
+      hasRetry: boolean;
+      corrected: boolean;
+    } | null = null;
+    const outcome = await this.db.withOrcaActor(context, async (tx) => {
       const [auth] = await tx.$queryRaw<
         { allowed: boolean }[]
       >`SELECT public.orca_exception_authorized(${id}::uuid,true) AS allowed`;
@@ -574,7 +585,41 @@ export class OperationsExceptionService {
             },
           ],
         });
+      emittedMeta = {
+        tenantId: row.tenantId,
+        warehouseId: row.warehouseId,
+        orderId: row.aggregateId,
+        hasRetry: Boolean(retryJob),
+        corrected: Boolean(correctionEvidence),
+      };
       return result;
     });
+    const meta = emittedMeta as {
+      tenantId: string | null;
+      warehouseId: string | null;
+      orderId: string;
+      hasRetry: boolean;
+      corrected: boolean;
+    } | null;
+    if (meta?.hasRetry) {
+      void this.realtime
+        ?.publishWakeup('outbox_realtime')
+        .catch(() => undefined);
+    }
+    if (meta?.corrected && meta.tenantId) {
+      void this.realtime
+        ?.emitDomainSignal({
+          dedupKey: `ops-order-corrected:${id}:${command.operationId}`,
+          topic: 'order.exception_corrected',
+          tenantId: meta.tenantId,
+          warehouseId: meta.warehouseId ?? undefined,
+          payload: {
+            exceptionId: id,
+            orderId: meta.orderId,
+          },
+        })
+        .catch(() => undefined);
+    }
+    return outcome;
   }
 }

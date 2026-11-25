@@ -129,6 +129,18 @@ try {
       "ALTER ROLE app_user LOGIN PASSWORD 'orca_intake_ci_test_only' NOSUPERUSER NOBYPASSRLS",
     );
   sql(readFileSync('packages/db/prisma/tests/orca-invariants.sql', 'utf8'));
+  sql(
+    readFileSync(
+      'packages/db/prisma/tests/failed-return-session-principal.sql',
+      'utf8',
+    ),
+  );
+  sql(
+    readFileSync(
+      'packages/db/prisma/tests/on-demand-payout-operation.sql',
+      'utf8',
+    ),
+  );
   const env = {
     ...process.env,
     ORCA_DISPOSABLE_DB: '1',

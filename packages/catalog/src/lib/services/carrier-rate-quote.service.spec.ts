@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import type {
   OrcaPlatformRlsContext,
   OrcaSystemRlsContext,
@@ -59,6 +60,7 @@ describe('CarrierRateQuoteService return pickup', () => {
         ) => work(tx),
       };
       const service = new CarrierRateQuoteService(
+        new ConfigService({ DISPATCH_CARRIER_TRANSPORT: 'CARRIER' }),
         db as unknown as PrismaService,
         {
           decrypt: () => ({ apiToken: 'test-only' }),
@@ -172,6 +174,7 @@ describe('CarrierRateQuoteService GHN preview', () => {
   function setup(response: CarrierPingHttpResponse) {
     const calls: CarrierPingHttpRequest[] = [];
     const service = new CarrierRateQuoteService(
+      new ConfigService({ DISPATCH_CARRIER_TRANSPORT: 'CARRIER' }),
       {} as PrismaService,
       {} as CredentialCrypto,
       {} as CarrierEndpointResolver,
@@ -287,6 +290,7 @@ describe('CarrierRateQuoteService account access', () => {
       },
     };
     const service = new CarrierRateQuoteService(
+      new ConfigService({ DISPATCH_CARRIER_TRANSPORT: 'CARRIER' }),
       db as unknown as PrismaService,
       { decrypt: () => ({}) } as unknown as CredentialCrypto,
       {} as CarrierEndpointResolver,
@@ -313,5 +317,148 @@ describe('CarrierRateQuoteService account access', () => {
     ).rejects.toThrow('RATE_QUOTE.SANDBOX_ACCOUNT_REQUIRED');
 
     expect(actions).toEqual(['carrier.read']);
+  });
+});
+
+describe('CarrierRateQuoteService simulator transport', () => {
+  const scenario = {
+    serviceId: 's',
+    originDivisionCode: 'a',
+    destinationDivisionCode: 'b',
+    weightG: 1000,
+    lengthCm: 10,
+    widthCm: 10,
+    heightCm: 10,
+    declaredValueVnd: 0,
+    codValueVnd: 100000,
+  };
+  const context: OrcaSystemRlsContext = {
+    actorScope: 'SYSTEM',
+    systemJob: 'dispatch_booking',
+    jobId: 'packed',
+    tenantId: 'seller',
+    action: 'shipment.read',
+  };
+  function setup(
+    environment = 'SANDBOX',
+    values: Readonly<Record<string, string | undefined>> = {},
+    response: CarrierPingHttpResponse = {
+      status: 200,
+      data: { chargedFeeVnd: '35000', deliveryDays: 3 },
+    },
+  ) {
+    const http = {
+      request: jest.fn(async (input: CarrierPingHttpRequest) => {
+        void input;
+        return response;
+      }),
+    };
+    const crypto = { decrypt: jest.fn() };
+    const endpoints = { resolveBaseUrl: jest.fn() };
+    const tx = {
+      carrierAccount: {
+        findFirst: async () => ({
+          id: 'account',
+          carrierId: 'v',
+          environment,
+          encryptedCredentials: 'sealed',
+          orcaCarrier: { code: 'VIETTEL_POST' },
+        }),
+      },
+      adminDivision: {
+        findUnique: async ({ where }: { where: { code: string } }) => ({
+          type: 'WARD',
+          name: 'ward',
+          parent: {
+            type: 'PROVINCE',
+            name: where.code === 'a' ? 'Hà Nội' : 'Hồ Chí Minh',
+            code: where.code,
+          },
+        }),
+      },
+      carrierService: { findFirst: async () => ({ code: 'VCN' }) },
+    };
+    const db = {
+      withOrcaContext: async (
+        _context: unknown,
+        work: (transaction: typeof tx) => Promise<unknown>,
+      ) => work(tx),
+    };
+    const config = new ConfigService({
+      DISPATCH_CARRIER_TRANSPORT: 'MOCK3PL',
+      DISPATCH_MOCK3PL_URL: 'http://simulator.test/mock3pl',
+      DISPATCH_MOCK3PL_TOKEN: 'test-control',
+      DISPATCH_MOCK3PL_SCENARIO: 'demo',
+      ...values,
+    });
+    const service = new CarrierRateQuoteService(
+      config,
+      db as unknown as PrismaService,
+      crypto as unknown as CredentialCrypto,
+      endpoints as unknown as CarrierEndpointResolver,
+      http,
+    );
+    return {
+      run: () => service.quote(context, 'account', scenario),
+      http,
+      crypto,
+      endpoints,
+    };
+  }
+  it('quotes a sandbox account without carrier credentials or a live carrier call', async () => {
+    const h = setup();
+    expect(await h.run()).toMatchObject({
+      quotedPriceVnd: 35000,
+      deliveryDays: 3,
+    });
+    expect(h.http.request.mock.calls[0]?.[0]).toMatchObject({
+      url: 'http://simulator.test/mock3pl/v1/carriers/VIETTEL_POST/quote',
+      data: {
+        scenarioId: 'demo',
+        originProvince: 'Hà Nội',
+        destinationProvince: 'Hồ Chí Minh',
+        codVnd: '100000',
+        lengthCm: '10.00',
+      },
+    });
+    expect(h.crypto.decrypt).not.toHaveBeenCalled();
+    expect(h.endpoints.resolveBaseUrl).not.toHaveBeenCalled();
+  });
+  it('refuses production accounts before any HTTP call', async () => {
+    const h = setup('PRODUCTION');
+    await expect(h.run()).rejects.toThrow(
+      'RATE_QUOTE.SIMULATOR_FORBIDDEN_IN_PRODUCTION',
+    );
+    expect(h.http.request).not.toHaveBeenCalled();
+  });
+  it.each([
+    { DISPATCH_MOCK3PL_URL: 'file:///secret' },
+    { DISPATCH_MOCK3PL_TOKEN: '' },
+    { DISPATCH_MOCK3PL_URL: 'http://user:password@simulator.test' },
+    { DISPATCH_MOCK3PL_SCENARIO: '../bad' },
+  ])('refuses invalid simulator configuration %j', async (values) => {
+    const h = setup('SANDBOX', values);
+    await expect(h.run()).rejects.toThrow(
+      'RATE_QUOTE.SIMULATOR_NOT_CONFIGURED',
+    );
+    expect(h.http.request).not.toHaveBeenCalled();
+  });
+  it.each([
+    null,
+    { chargedFeeVnd: 'NaN', deliveryDays: 1 },
+    { chargedFeeVnd: '-1', deliveryDays: 1 },
+    { chargedFeeVnd: '20000', deliveryDays: -1 },
+  ])('rejects malformed quote %j', async (data) => {
+    await expect(
+      setup('SANDBOX', {}, { status: 200, data }).run(),
+    ).rejects.toThrow('RATE_QUOTE.SIMULATOR_QUOTE_INVALID_RESPONSE');
+  });
+  it('keeps carrier outages retryable', async () => {
+    await expect(
+      setup('SANDBOX', {}, { status: 503, data: {} }).run(),
+    ).rejects.toMatchObject({
+      code: 'CARRIER.TEMPORARILY_UNAVAILABLE',
+      retryable: true,
+    });
   });
 });

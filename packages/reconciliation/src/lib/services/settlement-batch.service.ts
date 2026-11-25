@@ -6,6 +6,7 @@ import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import { ApplicationError, SettlementFileStorage } from '@orca/shared';
 
 import { inspectSettlementFile } from '../domain/settlement-file';
+import { settlementSchedule } from '../domain/settlement-calendar';
 
 export interface SettlementBatchView {
   readonly id: string;
@@ -18,6 +19,9 @@ export interface SettlementBatchView {
   readonly exceptionRows: number;
   readonly createdAt: string;
   readonly completedAt: string | null;
+  readonly dueForWeek: string;
+  readonly reconDeadlineAt: string;
+  readonly isLate: boolean;
 }
 
 export interface SettlementRecordView {
@@ -79,6 +83,20 @@ function failure(
 /** Translates refusals raised by the SQL functions into stable domain errors. */
 function mapDatabaseError(error: unknown): never {
   const message = error instanceof Error ? error.message : '';
+  for (const reason of [
+    'REMITTANCE_NOT_VERIFIED',
+    'REMITTANCE_REFERENCE_CONFLICT',
+    'REMITTANCE_INVALID',
+  ]) {
+    if (message.includes(reason))
+      throw failure(
+        reason === 'REMITTANCE_REFERENCE_CONFLICT'
+          ? 'CONFLICT'
+          : 'BUSINESS_RULE',
+        reason,
+        'Link sufficient verified bank evidence with a unique bank reference before posting COD.',
+      );
+  }
   if (message.includes('CARRIER_NOT_FOUND'))
     throw failure('NOT_FOUND', 'CARRIER_NOT_FOUND', 'Unknown carrier.');
   if (message.includes('BATCH_NOT_FOUND'))
@@ -188,19 +206,23 @@ export class SettlementBatchService {
     );
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];
+    const now = new Date();
     return {
-      items: page.map((row) => ({
-        id: row.id,
-        carrierCode: row.carrier_code,
-        fileName: row.file_name,
-        status: row.status,
-        totalRows: row.total_rows,
-        processedRows: row.processed_rows,
-        matchedRows: row.matched,
-        exceptionRows: row.exceptions,
-        createdAt: row.created_at.toISOString(),
-        completedAt: row.completed_at?.toISOString() ?? null,
-      })),
+      items: page.map((row) => {
+        return {
+          id: row.id,
+          carrierCode: row.carrier_code,
+          fileName: row.file_name,
+          status: row.status,
+          totalRows: row.total_rows,
+          processedRows: row.processed_rows,
+          matchedRows: row.matched,
+          exceptionRows: row.exceptions,
+          createdAt: row.created_at.toISOString(),
+          completedAt: row.completed_at?.toISOString() ?? null,
+          ...settlementSchedule(row.created_at, row.completed_at, now),
+        };
+      }),
       pagination: {
         limit,
         hasNext: rows.length > limit,
@@ -274,5 +296,96 @@ export class SettlementBatchService {
       if (error instanceof ApplicationError) throw error;
       return mapDatabaseError(error);
     }
+  }
+
+  async linkRemittance(
+    context: OrcaDatabaseContext,
+    batchId: string,
+    evidence: {
+      bankReference: string;
+      amountVnd: string;
+      receivedAt: string;
+      evidenceRef: string;
+    },
+  ): Promise<{ id: string; isReplay: boolean }> {
+    try {
+      const rows = await this.prisma.withOrcaActor(
+        { ...context, action: 'reconciliation.update' },
+        (tx) =>
+          tx.$queryRaw<
+            { result: { id: string; isReplay: boolean } }[]
+          >`SELECT orca_recon_link_remittance(${batchId}::uuid,${evidence.bankReference},${evidence.amountVnd}::numeric,${new Date(evidence.receivedAt)}::timestamptz,${evidence.evidenceRef}) AS result`,
+      );
+      const result = rows[0]?.result;
+      if (!result)
+        throw failure(
+          'DEPENDENCY_UNAVAILABLE',
+          'REMITTANCE_FAILED',
+          'Bank evidence could not be linked.',
+        );
+      return result;
+    } catch (error) {
+      return mapDatabaseError(error);
+    }
+  }
+
+  async linkSepay(
+    context: OrcaDatabaseContext,
+    batchId: string,
+    notificationId: string,
+  ): Promise<{ id: string; isReplay: boolean }> {
+    try {
+      const rows = await this.prisma.withOrcaActor(
+        { ...context, action: 'reconciliation.update' },
+        (tx) =>
+          tx.$queryRaw<
+            { result: { id: string; isReplay: boolean } }[]
+          >`SELECT orca_recon_link_sepay(${batchId}::uuid,${notificationId}::uuid) AS result`,
+      );
+      const result = rows[0]?.result;
+      if (!result)
+        throw failure(
+          'DEPENDENCY_UNAVAILABLE',
+          'REMITTANCE_FAILED',
+          'Bank evidence could not be linked.',
+        );
+      return result;
+    } catch (error) {
+      return mapDatabaseError(error);
+    }
+  }
+
+  async remittances(
+    context: OrcaDatabaseContext,
+    batchId: string,
+  ): Promise<
+    {
+      id: string;
+      bankReference: string;
+      amountVnd: string;
+      receivedAt: string;
+      evidenceRef: string;
+    }[]
+  > {
+    const rows = await this.prisma.withOrcaActor(
+      { ...context, action: 'reconciliation.read' },
+      (tx) =>
+        tx.$queryRaw<
+          {
+            id: string;
+            bank_reference: string;
+            amount_vnd: string;
+            received_at: Date;
+            evidence_ref: string;
+          }[]
+        >`SELECT * FROM orca_recon_remittances(${batchId}::uuid)`,
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      bankReference: row.bank_reference,
+      amountVnd: row.amount_vnd,
+      receivedAt: row.received_at.toISOString(),
+      evidenceRef: row.evidence_ref,
+    }));
   }
 }

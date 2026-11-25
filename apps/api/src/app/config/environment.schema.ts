@@ -64,6 +64,44 @@ export const environmentSchema = Joi.object({
     .max(10_000)
     .default(100),
   AI_TIMEOUT_MS: Joi.number().integer().min(1000).max(30_000).default(10_000),
+  FULFILLMENT_SLA_RISK_MODE: Joi.string()
+    .valid('off', 'shadow', 'serve')
+    .default('off'),
+  FULFILLMENT_SLA_RISK_PILOT_WAREHOUSES: Joi.string()
+    .pattern(
+      /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\s*,\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})*)?$/i,
+    )
+    .allow('')
+    .default(''),
+  FULFILLMENT_SLA_RISK_ALL_WAREHOUSES: Joi.boolean()
+    .truthy('true')
+    .falsy('false')
+    .default(false),
+  FULFILLMENT_SLA_RISK_TTL_SECONDS: Joi.number()
+    .integer()
+    .min(60)
+    .max(86_400)
+    .default(600),
+  FULFILLMENT_SLA_RISK_EXPLANATION_ENABLED: Joi.boolean()
+    .truthy('true')
+    .falsy('false')
+    .default(false),
+  DEMAND_FORECAST_API_KEY: Joi.string().allow('').max(4096).optional(),
+  FULFILLMENT_SLA_RISK_GEMINI_MODEL: Joi.string().allow('').max(128).optional(),
+  FULFILLMENT_SLA_RISK_GEMINI_ENDPOINT: Joi.string()
+    .uri({ scheme: ['https'] })
+    .allow('')
+    .optional(),
+  FULFILLMENT_SLA_RISK_EXPLANATION_TIMEOUT_MS: Joi.number()
+    .integer()
+    .min(500)
+    .max(15_000)
+    .default(8500),
+  FULFILLMENT_SLA_RISK_EXPLANATION_DAILY_LIMIT: Joi.number()
+    .integer()
+    .min(1)
+    .max(50_000)
+    .default(500),
   AUTH_WEB_ORIGIN: Joi.string()
     .uri({ scheme: ['http', 'https'] })
     .default('http://localhost:2324'),
