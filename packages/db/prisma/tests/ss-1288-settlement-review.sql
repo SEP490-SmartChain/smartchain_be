@@ -62,7 +62,7 @@ SELECT orca_test_assert((orca_recon_apply_manual_match((SELECT id FROM tmp_revie
   'Carrier typo in waybill')->>'matchStatus')='MANUALLY_MATCHED','SS-1288 review the Accountant links the typo row to the shipment');
 SELECT orca_test_error($q$SELECT orca_recon_apply_manual_match((SELECT id FROM tmp_review WHERE name='batch'),2,'00006410-0000-4000-8000-000000000001',
   '{"rowNumber":2,"shipmentId":"00006410-0000-4000-8000-000000000001","tenantId":"00000100-0000-0000-0000-000000000001","matchStatus":"AUTO_MATCHED"}'::jsonb,'Again')$q$,
-  '23505','SS-1288 review one shipment cannot be matched to two rows of a batch');
+  'P0001','SS-1288 review one shipment cannot be matched to two rows of a batch');
 SELECT orca_test_error($q$SELECT orca_recon_apply_manual_match((SELECT id FROM tmp_review WHERE name='batch'),1,'00006410-0000-4000-8000-000000000001','{"rowNumber":1}'::jsonb,'Twice')$q$,
   '23514','SS-1288 review a matched row cannot be matched again');
 RESET SESSION AUTHORIZATION;
@@ -107,6 +107,9 @@ SELECT orca_test_assert((SELECT jsonb_array_length(d->'events')=4 AND d->'items'
 SELECT set_config('app.orca_action','reconciliation.update',true);
 SELECT orca_recon_link_remittance((SELECT id FROM tmp_review WHERE name='batch'),'synthetic-bank-ss-1288-settlement-review.sql',1000000,now()-interval '1 hour','synthetic bank receipt');
 SELECT orca_test_assert((orca_recon_complete_batch((SELECT id FROM tmp_review WHERE name='batch'))->>'creditedVnd')='230000','SS-1288 review completion credits the manually matched parcel COD');
+-- A locked batch refuses manual matching with a business error the API maps to 409, not a masked 23505.
+SELECT orca_test_error($q$SELECT * FROM orca_recon_manual_candidate((SELECT id FROM tmp_review WHERE name='batch'),1,'TRACK-RC-1')$q$,'P0001','SS-1288 review a completed batch refuses manual candidates');
+SELECT orca_test_error($q$SELECT orca_recon_apply_manual_match((SELECT id FROM tmp_review WHERE name='batch'),1,'00006410-0000-4000-8000-000000000001','{"rowNumber":1}'::jsonb,'Too late')$q$,'P0001','SS-1288 review a completed batch refuses manual matches');
 RESET SESSION AUTHORIZATION;
 SELECT orca_test_assert((SELECT count(*)=1 FROM seller_ledger_entries WHERE entry_type='COD_CREDIT' AND source_type='RECONCILIATION_POSTING'),'SS-1288 review one COD_CREDIT for the manually matched parcel');
 SELECT orca_test_assert((SELECT count(*)=0 FROM seller_ledger_entries WHERE evidence_ref LIKE 'dispute:%'),'SS-1288 review resolving a dispute posts no money');
