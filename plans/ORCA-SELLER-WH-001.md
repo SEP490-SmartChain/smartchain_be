@@ -107,6 +107,7 @@ Sau khi duyệt, dùng `npm exec -- nx run billing:test --testPathPatterns='sell
   - `packages/inventory/README.md`.
   - `apps/api/src/app/billing/commercial-response.dto.ts`, `apps/api/src/app/billing/commercial.controller.spec.ts`.
   - `apps/api/src/app/inbound/asn.controller.ts` (+ `.spec.ts`), `apps/api/src/app/ss-1302-route-permissions.spec.ts`.
+  - `apps/api/src/app/orders/allocation.integration.spec.ts` (bổ sung `asnWarehouseSelection: Prisma.DbNull` tại 4 lời gọi `owner.sellerContract.create` copy từ bản ghi hợp đồng cũ).
   - `apps/api/src/app/common/i18n/translations/{en,vi}.json`.
 
 #### `smartchain_fe`
@@ -140,6 +141,7 @@ Sau khi duyệt, dùng `npm exec -- nx run billing:test --testPathPatterns='sell
 8. `nx run api:test --testPathPatterns='asn\.controller' --runInBand` (chạy với quyền loopback ngoài sandbox; sandbox chặn `connect 127.0.0.1` với `EPERM`) -> **PASS** (`1 suite, 77/77 tests`).
 9. `npx eslint` phạm vi `packages/inventory/...` -> **PASS** (exit 0); `packages/billing/src/lib/domain/asn-warehouse-selection.ts` sau khi bỏ non-null assertion -> **PASS** (exit 0).
 10. `npx prettier --write` trên các tệp `.ts` và `translations/{en,vi}.json` đã sửa ở BE -> **PASS** (exit 0).
+11. `npx prettier --write apps/api/src/app/orders/allocation.integration.spec.ts` -> **PASS** (exit 0, `unchanged`), và `nx run api:test --testPathPatterns='allocation\.integration' --runInBand` -> **PASS** (exit 0, biên dịch TypeScript sạch sau khi bổ sung `Prisma.DbNull`; `1 suite skipped / 96 tests skipped` do không bật DB dùng một lần cục bộ).
 
 #### `smartchain_fe`
 
