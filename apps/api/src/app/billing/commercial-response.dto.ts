@@ -1,6 +1,10 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
-import { ContractViewDto } from '@orca/billing';
+import {
+  ContractViewDto,
+  PlanServiceLabelsDto,
+  PlanServiceSelectionDto,
+} from '@orca/billing';
 
 export class CommercialIdDto {
   @ApiProperty() id!: string;
@@ -69,6 +73,8 @@ export class EffectivePlanDto extends SellerResourceDto {
   @ApiProperty() salesOrderAllowance!: number;
   @ApiProperty() warehouseAllowance!: number;
   @ApiProperty() storageAllowanceM3!: string;
+  @ApiProperty({ type: [PlanServiceLabelsDto] })
+  includedServiceLabels!: PlanServiceLabelsDto[];
 }
 export class PlanViewDto extends EffectivePlanDto {
   @ApiProperty() planId!: string;
@@ -168,6 +174,8 @@ export class PlanChoiceDto extends SellerResourceDto {
   @ApiProperty() salesOrderAllowance!: number;
   @ApiProperty() storageAllowanceM3!: string;
   @ApiProperty({ type: [String] }) includedServices!: string[];
+  @ApiPropertyOptional({ type: [PlanServiceSelectionDto] })
+  includedServiceSelections?: PlanServiceSelectionDto[];
   @ApiProperty({ format: 'date-time' }) effectiveFrom!: string;
   @ApiProperty({ format: 'date-time', nullable: true }) effectiveTo!:
     | string
@@ -208,6 +216,8 @@ export class AgreementRatesDto {
   freight!: AgreementFreightRatesDto;
 }
 export class PublishedTermsDto {
+  @ApiProperty({ type: [PlanServiceSelectionDto] })
+  includedServiceOptions!: PlanServiceSelectionDto[];
   @ApiProperty({ type: [PlanChoiceDto] }) plans!: PlanChoiceDto[];
   @ApiProperty({ type: [TariffChoiceDto] }) serviceTariffs!: TariffChoiceDto[];
   @ApiProperty({ type: [TariffChoiceDto] }) freightTariffs!: TariffChoiceDto[];

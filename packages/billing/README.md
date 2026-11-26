@@ -50,6 +50,8 @@ Prefix `/api/v1/commercial`, standard JSON envelopes; explicit DTOs in Swagger.
 
 - `GET plans`, `GET published-terms`, `POST plan-versions`, `POST agreements`.
 - The admin-only published terms response includes each plan version's quotas, included services and effective dates for the version details view.
+- Admin chooses `includedServices` codes from `published-terms.includedServiceOptions`. `POST plan-versions` accepts an empty array, deduplicates codes, and returns `COMMERCIAL.INVALID_INCLUDED_SERVICE_CODE` (400) for a code outside the catalog. The immutable version stores bilingual labels with the codes and carries forward the previous version's separate JSON configuration, including `inboundCartonAllowance` when present.
+- Seller plan, contract and quota responses project `includedServiceLabels` from the corresponding version. Legacy strings are preserved as saved. The Admin response includes `includedServiceSelections` for new versions and retains `includedServices` as display text.
 - The response also includes the latest published agreement settings for replacement and the effective plan version that superseded each older row, if any. Publish a replacement with its own agreement reference.
 - `GET agreements/:id/preview`, `GET contracts`, `GET tenants/:tenantId/contracts`.
 - `POST signing-requests`: stable operation UUID, agreement ID/version.

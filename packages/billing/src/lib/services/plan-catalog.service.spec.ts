@@ -6,6 +6,10 @@ import type { AuthPrincipal } from '@orca/iam';
 import { PrivateArtifactStorage } from '@orca/uploads';
 
 import { sha256 } from '../domain/commercial.rules';
+import {
+  selectPlanServices,
+  storePlanServices,
+} from '../domain/plan-included-services';
 import { SignNowPort } from '../ports/signnow.port';
 import {
   PlanCatalogService,
@@ -76,11 +80,16 @@ describe('PlanCatalogService', () => {
       storageAllowanceM3: new Prisma.Decimal('10'),
       effectiveFrom: new Date('2026-11-01T00:00:00.000Z'),
       effectiveTo: null,
+      includedServices: ['Miễn phí đóng gói', 'PICK_PACK_ORDER'],
     };
     findPlanVersions.mockResolvedValue([
       {
         ...plan,
         versionNo: 2,
+        includedServices: storePlanServices(
+          { inboundCartonAllowance: '5' },
+          selectPlanServices(['RETURN_HANDLING']),
+        ),
         agreements: [{ ...savedAgreement, versionRef: 'BASIC-V2' }],
       },
       { ...plan, versionNo: 1, agreements: [] },
@@ -94,9 +103,23 @@ describe('PlanCatalogService', () => {
 
     const result = await service.publishedTerms(admin);
 
+    expect(result.includedServiceOptions.map(({ code }) => code)).toEqual([
+      'PICK_PACK_ORDER',
+      'INBOUND_CARTON',
+      'STORAGE_M3_DAY',
+      'RETURN_HANDLING',
+    ]);
     expect(result.plans).toMatchObject([
       {
         versionNo: 2,
+        includedServices: ['Xử lý hàng hoàn'],
+        includedServiceSelections: [
+          {
+            code: 'RETURN_HANDLING',
+            labelVi: 'Xử lý hàng hoàn',
+            labelEn: 'Return handling',
+          },
+        ],
         publishedAgreementVersionRef: 'BASIC-V2',
         availableAgreementVersionRef: null,
         publishedAgreement: {
@@ -108,8 +131,13 @@ describe('PlanCatalogService', () => {
           claimCapVnd: '7890000',
         },
       },
-      { versionNo: 1, publishedAgreementVersionRef: null },
+      {
+        versionNo: 1,
+        publishedAgreementVersionRef: null,
+        includedServices: ['Miễn phí đóng gói', 'PICK_PACK_ORDER'],
+      },
     ]);
+    expect(result.plans[1]).not.toHaveProperty('includedServiceSelections');
   });
 
   it('lists the last published plan until a newer published plan takes over', async () => {
@@ -123,15 +151,38 @@ describe('PlanCatalogService', () => {
       effectiveFrom: new Date(0),
       effectiveTo: null,
       agreements: [savedAgreement],
+      includedServices: ['Mô tả lịch sử'],
     };
     const newer = {
       ...plan,
       id: '00000001-0000-4000-8000-000000000002',
       versionNo: 2,
+      includedServices: {
+        inboundCartonAllowance: '2',
+        planServiceDisplay: {
+          version: 1,
+          selections: [
+            {
+              code: 'RETURN_HANDLING',
+              labelVi: 'Nhãn đã công bố',
+              labelEn: 'Published label',
+            },
+          ],
+        },
+      },
     };
     findPlanVersions.mockResolvedValueOnce([plan]).mockResolvedValueOnce([]);
     await expect(service.list(admin)).resolves.toMatchObject({
-      plans: [{ id, versionNo: 1, agreementVersionRef: input.versionRef }],
+      plans: [
+        {
+          id,
+          versionNo: 1,
+          agreementVersionRef: input.versionRef,
+          includedServiceLabels: [
+            { labelVi: 'Mô tả lịch sử', labelEn: 'Mô tả lịch sử' },
+          ],
+        },
+      ],
     });
     expect(findPlanVersions).toHaveBeenNthCalledWith(
       1,
@@ -144,6 +195,12 @@ describe('PlanCatalogService', () => {
         }),
       }),
     );
+
+    findPlanVersions.mockResolvedValueOnce([newer]).mockResolvedValueOnce([]);
+    const catalog = await service.list(admin);
+    expect(catalog.plans[0]?.includedServiceLabels).toEqual([
+      { labelVi: 'Nhãn đã công bố', labelEn: 'Published label' },
+    ]);
     expect(findPlanVersions).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({
@@ -418,19 +475,20 @@ describe('PlanCatalogService.createVersion', () => {
       $queryRaw: jest.fn(async () => []),
       servicePlanVersion: { findFirst: latest, create },
     };
+    const withOrcaActor = jest.fn(
+      async (
+        _context: OrcaDatabaseContext,
+        work: (transaction: typeof tx) => Promise<unknown>,
+      ) => work(tx),
+    );
     const service = new PlanCatalogService(
-      {
-        withOrcaActor: async (
-          _context: OrcaDatabaseContext,
-          work: (transaction: typeof tx) => Promise<unknown>,
-        ) => work(tx),
-      } as unknown as PrismaService,
+      { withOrcaActor } as unknown as PrismaService,
       {} as SignNowPort,
       {} as PrivateArtifactStorage,
       new ConfigService(),
       {} as import('@orca/iam').PlatformStaffService,
     );
-    return { service, create, latest };
+    return { service, create, latest, withOrcaActor };
   }
   const command = {
     expectedVersionNo: 0,
@@ -452,6 +510,9 @@ describe('PlanCatalogService.createVersion', () => {
       data: expect.objectContaining({
         monthlyFeeVnd: new Prisma.Decimal('4000000'),
         versionNo: 1,
+        includedServices: {
+          planServiceDisplay: { version: 1, selections: [] },
+        },
       }),
     });
   });
@@ -473,6 +534,7 @@ describe('PlanCatalogService.createVersion', () => {
         monthlyFeeVnd: new Prisma.Decimal(terms.monthlyFeeVnd),
         storageAllowanceM3: new Prisma.Decimal(terms.storageAllowanceM3),
         effectiveFrom: new Date(terms.effectiveFrom),
+        includedServices: storePlanServices(undefined, []),
       });
 
       await expect(
@@ -481,6 +543,126 @@ describe('PlanCatalogService.createVersion', () => {
       expect(f.create).not.toHaveBeenCalled();
     },
   );
+  it('rejects unapproved codes before opening a write transaction', async () => {
+    const f = fixture();
+    await expect(
+      f.service.createVersion(admin, {
+        ...command,
+        includedServices: ['COMBO'],
+      }),
+    ).rejects.toMatchObject({
+      code: 'COMMERCIAL.INVALID_INCLUDED_SERVICE_CODE',
+      details: { field: 'includedServices' },
+    });
+    expect(f.withOrcaActor).not.toHaveBeenCalled();
+  });
+  it('keeps the underlying JSON configuration and deduplicates the selected codes', async () => {
+    const f = fixture();
+    const configuration = {
+      inboundCartonAllowance: '5',
+      prioritySupport: true,
+    };
+    f.latest.mockResolvedValue({
+      ...command,
+      versionNo: 1,
+      monthlyFeeVnd: new Prisma.Decimal(command.monthlyFeeVnd),
+      storageAllowanceM3: new Prisma.Decimal(command.storageAllowanceM3),
+      effectiveFrom: new Date(command.effectiveFrom),
+      includedServices: configuration,
+    });
+    await expect(
+      f.service.createVersion(admin, {
+        ...command,
+        expectedVersionNo: 1,
+        includedServices: [
+          'PICK_PACK_ORDER',
+          'INBOUND_CARTON',
+          'PICK_PACK_ORDER',
+        ],
+      }),
+    ).resolves.toEqual({ id });
+    expect(f.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        versionNo: 2,
+        includedServices: {
+          ...configuration,
+          planServiceDisplay: {
+            version: 1,
+            selections: [
+              {
+                code: 'INBOUND_CARTON',
+                labelVi: 'Tiếp nhận thùng hàng nhập kho',
+                labelEn: 'Inbound carton receiving',
+              },
+              {
+                code: 'PICK_PACK_ORDER',
+                labelVi: 'Soạn và đóng gói đơn hàng',
+                labelEn: 'Order picking and packing',
+              },
+            ],
+          },
+        },
+      }),
+    });
+  });
+  it('recognizes a reordered duplicate retry against the frozen selection', async () => {
+    const f = fixture();
+    const selections = selectPlanServices([
+      'PICK_PACK_ORDER',
+      'RETURN_HANDLING',
+    ]);
+    f.latest.mockResolvedValue({
+      ...command,
+      id,
+      versionNo: 2,
+      publishedByPlatformUserId: admin.userId,
+      monthlyFeeVnd: new Prisma.Decimal(command.monthlyFeeVnd),
+      storageAllowanceM3: new Prisma.Decimal(command.storageAllowanceM3),
+      effectiveFrom: new Date(command.effectiveFrom),
+      includedServices: storePlanServices(undefined, selections),
+    });
+    await expect(
+      f.service.createVersion(admin, {
+        ...command,
+        expectedVersionNo: 1,
+        includedServices: [
+          'RETURN_HANDLING',
+          'RETURN_HANDLING',
+          'PICK_PACK_ORDER',
+        ],
+      }),
+    ).resolves.toEqual({ id });
+    await expect(
+      f.service.createVersion(admin, {
+        ...command,
+        expectedVersionNo: 1,
+        includedServices: ['RETURN_HANDLING'],
+      }),
+    ).rejects.toMatchObject({ code: 'COMMERCIAL.PLAN_VERSION_STALE' });
+    expect(f.create).not.toHaveBeenCalled();
+  });
+  it('creates a tagged version even when a matching legacy string happens to be a code', async () => {
+    const f = fixture();
+    f.latest.mockResolvedValue({
+      ...command,
+      id,
+      versionNo: 1,
+      monthlyFeeVnd: new Prisma.Decimal(command.monthlyFeeVnd),
+      storageAllowanceM3: new Prisma.Decimal(command.storageAllowanceM3),
+      effectiveFrom: new Date(command.effectiveFrom),
+      includedServices: ['PICK_PACK_ORDER'],
+    });
+    await expect(
+      f.service.createVersion(admin, {
+        ...command,
+        expectedVersionNo: 1,
+        includedServices: ['PICK_PACK_ORDER'],
+      }),
+    ).resolves.toEqual({ id });
+    expect(f.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ versionNo: 2 }),
+    });
+  });
   it.each(['5000000', '7000000', '8000000'])(
     'rejects unapproved Basic price %s without publishing',
     async (fee) => {

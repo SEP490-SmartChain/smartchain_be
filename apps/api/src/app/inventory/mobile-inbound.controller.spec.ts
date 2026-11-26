@@ -33,6 +33,7 @@ interface StubAdapter {
   listEvidence: jest.Mock;
   submitCount: jest.Mock;
   confirmPutaway: jest.Mock;
+  preparePutaway: jest.Mock;
 }
 
 describe('MobileInboundController', () => {
@@ -49,6 +50,7 @@ describe('MobileInboundController', () => {
       listEvidence: jest.fn(),
       submitCount: jest.fn(),
       confirmPutaway: jest.fn(),
+      preparePutaway: jest.fn(),
     };
     const moduleRef: TestingModule = await Test.createTestingModule({
       controllers: [MobileInboundController],
@@ -84,6 +86,29 @@ describe('MobileInboundController', () => {
       WAREHOUSE_ID,
       'ASN-2026-0800',
     );
+  });
+
+  it('validates putaway preparation and forwards retry only when requested', async () => {
+    adapter.preparePutaway.mockResolvedValue({
+      status: 'WAITING',
+      reason: 'PLANNING',
+    });
+    await expect(
+      controller.preparePutaway(principal, WAREHOUSE_ID, ASN_ID, {
+        retryFailed: true,
+      }),
+    ).resolves.toMatchObject({ status: 'WAITING' });
+    expect(adapter.preparePutaway).toHaveBeenCalledWith(
+      principal,
+      WAREHOUSE_ID,
+      ASN_ID,
+      true,
+    );
+    expect(() =>
+      controller.preparePutaway(principal, WAREHOUSE_ID, ASN_ID, {
+        retryFailed: 'true',
+      }),
+    ).toThrow('retryFailed');
   });
 
   it('forwards the scanned bin code', async () => {

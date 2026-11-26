@@ -16,7 +16,6 @@ import { commercialError } from '../domain/commercial.errors';
 import {
   DEFAULT_CREDIT_LIMIT_VND,
   DEFAULT_DEPOSIT_VND,
-  canonicalJson,
   effectivePlanWindow,
   isPublishedTariffEffective,
   latestSigningAgreement,
@@ -25,6 +24,14 @@ import {
   vnd,
 } from '../domain/commercial.rules';
 import type { PlanView } from '../domain/commercial.types';
+import {
+  PLAN_INCLUDED_SERVICE_OPTIONS,
+  readPlanServiceLabels,
+  readPlanServiceSelections,
+  selectPlanServices,
+  storePlanServices,
+  type PlanServiceSelection,
+} from '../domain/plan-included-services';
 import type {
   CreatePlanVersionDto,
   PublishAgreementDto,
@@ -270,6 +277,9 @@ export class PlanCatalogService {
               salesOrderAllowance: row.salesOrderAllowance,
               warehouseAllowance: row.warehouseAllowance,
               storageAllowanceM3: row.storageAllowanceM3.toString(),
+              includedServiceLabels: readPlanServiceLabels(
+                row.includedServices,
+              ),
               agreementId: agreement?.id ?? null,
               agreementVersionRef: agreement?.versionRef ?? null,
               requiresBusinessProfile:
@@ -293,6 +303,7 @@ export class PlanCatalogService {
     actor: AuthPrincipal,
     input: CreatePlanVersionDto,
   ): Promise<{ id: string }> {
+    const selections = selectPlanServices(input.includedServices);
     if (
       (input.code === 'BASIC' &&
         (input.monthlyFeeVnd !== '4000000' ||
@@ -330,6 +341,9 @@ export class PlanCatalogService {
           where: { planId: plan.id },
           orderBy: { versionNo: 'desc' },
         });
+        const previousSelections = readPlanServiceSelections(
+          latest?.includedServices,
+        );
         if (
           latest &&
           (latest.versionNo === input.expectedVersionNo ||
@@ -341,8 +355,10 @@ export class PlanCatalogService {
           latest.storageAllowanceM3.equals(input.storageAllowanceM3) &&
           latest.effectiveFrom.getTime() ===
             new Date(input.effectiveFrom).getTime() &&
-          canonicalJson(latest.includedServices) ===
-            canonicalJson(input.includedServices)
+          previousSelections?.length === selections.length &&
+          previousSelections.every(
+            ({ code }, index) => code === selections[index]?.code,
+          )
         )
           return { id: latest.id };
         if ((latest?.versionNo ?? 0) !== input.expectedVersionNo)
@@ -358,7 +374,10 @@ export class PlanCatalogService {
             salesOrderAllowance: input.salesOrderAllowance,
             warehouseAllowance: input.warehouseAllowance,
             storageAllowanceM3: new Prisma.Decimal(input.storageAllowanceM3),
-            includedServices: input.includedServices,
+            includedServices: storePlanServices(
+              latest?.includedServices,
+              selections,
+            ),
             effectiveFrom: new Date(input.effectiveFrom),
             publishedByPlatformUserId: actor.userId,
           },
@@ -369,6 +388,7 @@ export class PlanCatalogService {
   }
 
   async publishedTerms(actor: AuthPrincipal): Promise<{
+    includedServiceOptions: readonly PlanServiceSelection[];
     plans: {
       id: string;
       name: string;
@@ -379,6 +399,7 @@ export class PlanCatalogService {
       salesOrderAllowance: number;
       storageAllowanceM3: string;
       includedServices: string[];
+      includedServiceSelections?: PlanServiceSelection[];
       effectiveFrom: string;
       effectiveTo: string | null;
       publishedAgreementVersionRef: string | null;
@@ -474,9 +495,13 @@ export class PlanCatalogService {
           plans.filter((plan) => plan.agreements.length).map((plan) => plan.id),
         );
         return {
+          includedServiceOptions: PLAN_INCLUDED_SERVICE_OPTIONS,
           plans: plans.map((plan) => {
             const agreement = plan.agreements[0];
             const current = currentPlans.get(plan.planId);
+            const includedServiceSelections = readPlanServiceSelections(
+              plan.includedServices,
+            );
             return {
               id: plan.id,
               name: plan.orcaPlan.name,
@@ -486,11 +511,13 @@ export class PlanCatalogService {
               warehouseAllowance: plan.warehouseAllowance,
               salesOrderAllowance: plan.salesOrderAllowance,
               storageAllowanceM3: plan.storageAllowanceM3.toString(),
-              includedServices: Array.isArray(plan.includedServices)
-                ? plan.includedServices.filter(
-                    (item): item is string => typeof item === 'string',
-                  )
-                : [],
+              includedServices: (
+                includedServiceSelections ??
+                readPlanServiceLabels(plan.includedServices)
+              ).map(({ labelVi }) => labelVi),
+              ...(includedServiceSelections === undefined
+                ? {}
+                : { includedServiceSelections }),
               effectiveFrom: plan.effectiveFrom.toISOString(),
               effectiveTo: plan.effectiveTo?.toISOString() ?? null,
               publishedAgreementVersionRef: agreement?.versionRef ?? null,

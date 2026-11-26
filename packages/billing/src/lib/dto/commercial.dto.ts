@@ -18,6 +18,17 @@ import {
   ValidateNested,
 } from 'class-validator';
 
+import { PLAN_INCLUDED_SERVICE_OPTIONS } from '../domain/plan-included-services';
+
+export class PlanServiceLabelsDto {
+  @ApiProperty() labelVi!: string;
+  @ApiProperty() labelEn!: string;
+}
+
+export class PlanServiceSelectionDto extends PlanServiceLabelsDto {
+  @ApiProperty() code!: string;
+}
+
 export class CreatePlanVersionDto {
   @ApiProperty({
     description: 'Latest known version number; zero for a new plan.',
@@ -48,7 +59,12 @@ export class CreatePlanVersionDto {
   })
   @Matches(/^(0|[1-9]\d{0,13})(\.\d{1,6})?$/)
   storageAllowanceM3!: string;
-  @ApiProperty({ type: [String] })
+  @ApiProperty({
+    enum: PLAN_INCLUDED_SERVICE_OPTIONS.map(({ code }) => code),
+    isArray: true,
+    maxItems: 100,
+    description: 'Approved service codes for display. An empty list is valid.',
+  })
   @IsArray()
   @ArrayMaxSize(100)
   @IsString({ each: true })
@@ -238,6 +254,8 @@ export class ContractViewDto {
   @ApiProperty() planVersionId!: string;
   @ApiPropertyOptional({ nullable: true }) planName!: string | null;
   @ApiPropertyOptional({ nullable: true }) monthlyFeeVnd!: string | null;
+  @ApiPropertyOptional({ type: [PlanServiceLabelsDto] })
+  includedServiceLabels?: PlanServiceLabelsDto[];
   @ApiProperty() depositRequiredVnd!: string;
   @ApiProperty() creditLimitVnd!: string;
   @ApiProperty() effectiveFrom!: string;

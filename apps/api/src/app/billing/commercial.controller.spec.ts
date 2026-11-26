@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import type { AddressInfo } from 'node:net';
 
 import { ValidationPipe, type INestApplication } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 
@@ -16,13 +17,16 @@ import {
   SellerContractService,
   SigningReconciliationService,
 } from '@orca/billing';
+import type { PrismaService } from '@orca/db';
 import {
   AuthGuard,
   IamService,
   OrcaActionGuard,
   type AuthPrincipal,
   type AuthRole,
+  type PlatformStaffService,
 } from '@orca/iam';
+import type { PrivateArtifactStorage } from '@orca/uploads';
 
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
@@ -63,6 +67,27 @@ describe('SS-990 HTTP security and envelope', () => {
     evidence: jest.fn(),
   };
   const mockPayments = { pay: jest.fn() };
+  const planWriteTransaction = jest.fn();
+  const planService = new PlanCatalogService(
+    { withOrcaActor: planWriteTransaction } as unknown as PrismaService,
+    {} as ConstructorParameters<typeof PlanCatalogService>[1],
+    {} as PrivateArtifactStorage,
+    new ConfigService(),
+    {} as PlatformStaffService,
+  );
+  const plans = {
+    createVersion: jest.fn(planService.createVersion.bind(planService)),
+    publishedTerms: jest.fn(),
+  };
+  const planVersion = {
+    expectedVersionNo: 0,
+    code: 'BASIC',
+    name: 'Basic',
+    monthlyFeeVnd: '4000000',
+    salesOrderAllowance: 500,
+    warehouseAllowance: 1,
+    storageAllowanceM3: '10',
+  };
   const bank = { post: jest.fn() };
   const customs = {
     inquiries: jest.fn(),
@@ -88,8 +113,8 @@ describe('SS-990 HTTP security and envelope', () => {
         { provide: BankReceiptService, useValue: bank },
         { provide: CustomContractService, useValue: customs },
         { provide: CommercialLifecycleService, useValue: lifecycle },
+        { provide: PlanCatalogService, useValue: plans },
         ...[
-          PlanCatalogService,
           OnboardingInvoiceService,
           CommercialUsageService,
           SigningReconciliationService,
@@ -118,6 +143,9 @@ describe('SS-990 HTTP security and envelope', () => {
   });
   beforeEach(() => {
     jest.resetAllMocks();
+    plans.createVersion.mockImplementation(
+      planService.createVersion.bind(planService),
+    );
     iam.authenticate.mockResolvedValue(owner);
     contracts.contracts.mockResolvedValue({
       contracts: [],
@@ -135,6 +163,69 @@ describe('SS-990 HTTP security and envelope', () => {
       hasEvidence: false,
     });
   });
+  it('rejects unknown included service codes without opening a write transaction', async () => {
+    iam.authenticate.mockResolvedValue(principal('ORCA_ADMIN'));
+    const response = await fetch(`${baseUrl}/plan-versions`, {
+      method: 'POST',
+      headers: authorization,
+      body: JSON.stringify({
+        ...planVersion,
+        effectiveFrom: '2026-11-01',
+        includedServices: ['Free packing'],
+      }),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      success: false,
+      error: {
+        code: 'COMMERCIAL.INVALID_INCLUDED_SERVICE_CODE',
+        details: { field: 'includedServices' },
+      },
+    });
+    expect(plans.createVersion).toHaveBeenCalledTimes(1);
+    expect(planWriteTransaction).not.toHaveBeenCalled();
+  });
+  it.each(['PICK_PACK_ORDER', [42], { inboundCartonAllowance: '5' }])(
+    'rejects malformed includedServices %p at the transport boundary',
+    async (includedServices) => {
+      iam.authenticate.mockResolvedValue(principal('ORCA_ADMIN'));
+      const response = await fetch(`${baseUrl}/plan-versions`, {
+        method: 'POST',
+        headers: authorization,
+        body: JSON.stringify({
+          ...planVersion,
+          effectiveFrom: '2026-11-01',
+          includedServices,
+        }),
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ success: false });
+      expect(plans.createVersion).not.toHaveBeenCalled();
+      expect(planWriteTransaction).not.toHaveBeenCalled();
+    },
+  );
+  it.each(['SELLER_OWNER', 'ORCA_ACCOUNTANT'] as const)(
+    'denies %s the Admin service options and plan creation',
+    async (role) => {
+      iam.authenticate.mockResolvedValue(principal(role));
+      const response = await fetch(`${baseUrl}/published-terms`, {
+        headers: authorization,
+      });
+      expect(response.status).toBe(403);
+      const write = await fetch(`${baseUrl}/plan-versions`, {
+        method: 'POST',
+        headers: authorization,
+        body: JSON.stringify({
+          ...planVersion,
+          effectiveFrom: '2026-11-01',
+          includedServices: [],
+        }),
+      });
+      expect(write.status).toBe(403);
+      expect(plans.publishedTerms).not.toHaveBeenCalled();
+      expect(plans.createVersion).not.toHaveBeenCalled();
+    },
+  );
   it('validates and routes the Admin rejection with seller resource scope', async () => {
     iam.authenticate.mockResolvedValue(principal('ORCA_ADMIN'));
     lifecycle.rejectPlanChange.mockResolvedValue({

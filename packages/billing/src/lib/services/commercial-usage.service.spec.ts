@@ -32,6 +32,7 @@ function fixture() {
     warehouseAllowance: 1,
     salesOrderAllowance: 500,
     storageAllowanceM3: new Prisma.Decimal(1),
+    includedServices: ['Mô tả gói hiện tại'],
   };
   const orders = jest.fn(async () => {
     if (action !== 'contract.read') throw new Error('Wrong quota row context');
@@ -66,9 +67,25 @@ function fixture() {
       ),
     },
     servicePlanVersion: {
-      findUnique: jest.fn(async ({ where }: { where: { id: string } }) =>
-        action === 'tariff.read' ? { ...plan, id: where.id } : null,
-      ),
+      findUnique: jest.fn(async ({ where }: { where: { id: string } }) => {
+        if (action !== 'tariff.read') return null;
+        const includedServices =
+          where.id === plan.id
+            ? plan.includedServices
+            : {
+                planServiceDisplay: {
+                  version: 1,
+                  selections: [
+                    {
+                      code: 'STORAGE_M3_DAY',
+                      labelVi: 'Lưu kho bản đã áp dụng',
+                      labelEn: 'Applied storage label',
+                    },
+                  ],
+                },
+              };
+        return { ...plan, id: where.id, includedServices };
+      }),
     },
     order: { count: orders },
     $queryRaw: jest.fn(
@@ -117,6 +134,9 @@ describe('CommercialUsageService', () => {
       periodFrom: '2026-10-01',
       periodToExclusive: '2026-11-01',
     });
+    expect(result.plan?.includedServiceLabels).toEqual([
+      { labelVi: 'Mô tả gói hiện tại', labelEn: 'Mô tả gói hiện tại' },
+    ]);
     expect(orders).toHaveBeenCalledWith({
       where: {
         tenantId,
@@ -156,6 +176,9 @@ describe('CommercialUsageService', () => {
     const result = await service.get(actor('SELLER_OWNER'));
 
     expect(result.plan?.id).toBe(effectivePlanId);
+    expect(result.plan?.includedServiceLabels).toEqual([
+      { labelVi: 'Lưu kho bản đã áp dụng', labelEn: 'Applied storage label' },
+    ]);
     expect(result.changes).toHaveLength(20);
     expect(tx.sellerPlanChange.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({

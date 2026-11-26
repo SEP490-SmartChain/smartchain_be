@@ -37,6 +37,7 @@ export async function readWaitingPutaway(
   tx: Prisma.TransactionClient,
   warehouseId: string,
   cursor?: string,
+  asnId?: string,
 ) {
   const rows = await tx.$queryRaw<WaitingRow[]>(Prisma.sql`
     SELECT r.id AS "receivingRecordId",r.tenant_id AS "tenantId",r.warehouse_id AS "warehouseId",
@@ -88,6 +89,7 @@ export async function readWaitingPutaway(
       AND h.status IN ('APPROVED','COMPLETED') AND r.qc_state='APPROVED'
       AND r.approved_by_platform_user_id IS NOT NULL AND r.evidence_key LIKE 'receipt-review:%'
       AND r.accepted_qty>coalesce(planned.qty,0)
+      ${asnId ? Prisma.sql`AND a.id=${asnId}::uuid` : Prisma.empty}
       ${cursor ? Prisma.sql`AND r.id>${cursor}::uuid` : Prisma.empty}
     ORDER BY r.id LIMIT 101
   `);

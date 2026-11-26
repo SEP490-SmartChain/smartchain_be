@@ -28,12 +28,20 @@ import {
   wrappedContractText,
 } from '../domain/contract-business-profile';
 import type { SigningView } from '../domain/commercial.types';
+import {
+  readPlanServiceLabels,
+  type PlanServiceLabels,
+} from '../domain/plan-included-services';
 import { ContractViewDto, type StartSigningDto } from '../dto/commercial.dto';
 import { SignNowPort } from '../ports/signnow.port';
 
 export function contractView(
   row: SellerContract,
-  plan?: { name: string; monthlyFeeVnd: string },
+  plan?: {
+    name: string;
+    monthlyFeeVnd: string;
+    includedServiceLabels: PlanServiceLabels[];
+  },
 ): ContractViewDto {
   return {
     id: row.id,
@@ -44,6 +52,7 @@ export function contractView(
     planVersionId: row.planVersionId,
     planName: plan?.name ?? null,
     monthlyFeeVnd: plan?.monthlyFeeVnd ?? null,
+    ...(plan && { includedServiceLabels: plan.includedServiceLabels }),
     depositRequiredVnd: row.depositRequiredVnd.toFixed(0),
     creditLimitVnd: row.creditLimitVnd.toFixed(0),
     effectiveFrom: row.effectiveFrom.toISOString().slice(0, 10),
@@ -759,6 +768,9 @@ export class SellerContractService {
                 ? {
                     name: plan.orcaPlan.name,
                     monthlyFeeVnd: plan.monthlyFeeVnd.toFixed(0),
+                    includedServiceLabels: readPlanServiceLabels(
+                      plan.includedServices,
+                    ),
                   }
                 : undefined,
             );

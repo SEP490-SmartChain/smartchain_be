@@ -6,6 +6,10 @@ import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
 
 import { commercialError } from '../domain/commercial.errors';
 import { billingDate, billingPeriod } from '../domain/billing-calendar';
+import {
+  readPlanServiceLabels,
+  type PlanServiceLabels,
+} from '../domain/plan-included-services';
 import { BillingClock } from './billing-clock';
 
 interface Occupancy {
@@ -26,6 +30,7 @@ interface CommercialUsageView {
     warehouseAllowance: number;
     salesOrderAllowance: number;
     storageAllowanceM3: string;
+    includedServiceLabels: PlanServiceLabels[];
   } | null;
   readonly usage: {
     periodFrom: string;
@@ -153,6 +158,7 @@ export class CommercialUsageService {
             warehouseAllowance: plan.warehouseAllowance,
             salesOrderAllowance: plan.salesOrderAllowance,
             storageAllowanceM3: plan.storageAllowanceM3.toString(),
+            includedServiceLabels: readPlanServiceLabels(plan.includedServices),
           },
           usage: {
             periodFrom: billingDate(monthFrom),
