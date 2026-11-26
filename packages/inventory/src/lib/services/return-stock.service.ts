@@ -4,6 +4,7 @@ import { PrismaService, type OrcaRlsContext } from '@orca/db';
 import { RealtimeEventBusPort } from '@orca/shared';
 import { InventoryClock } from '../adapters/inventory-clock';
 import { inventoryError } from '../domain/inventory-operation.errors';
+import { matchesReturnStockScan } from '../domain/return-stock-scan';
 import {
   assertWorkflowVersion,
   workflowJournal,
@@ -12,7 +13,10 @@ import {
 import { ReturnStockDto } from '../dto/return-workflow.dto';
 import { PrismaInventoryFacade } from './prisma-inventory-facade';
 
-/** UC-109/110: a scan is the physical confirmation; QC alone never recognizes inventory. */
+/**
+ * UC-109/110: the destination-bin scan is the physical confirmation; QC alone never recognizes
+ * inventory. Product and original lot come from the reviewed line's provenance (BR-29).
+ */
 @Injectable()
 export class ReturnStockService extends PrismaInventoryFacade {
   constructor(
@@ -144,13 +148,17 @@ export class ReturnStockService extends PrismaInventoryFacade {
               });
               if (
                 !scan ||
-                ![scan.code, scan.barcode].includes(input.binScan) ||
-                source.orcaProduct.sku !== input.skuScan ||
-                lot.lotCode !== input.lotScan
+                !matchesReturnStockScan(input, {
+                  binCode: scan.code,
+                  binBarcode: scan.barcode,
+                  sku: source.orcaProduct.sku,
+                  productBarcode: source.orcaProduct.barcode,
+                  lotCode: lot.lotCode,
+                })
               )
                 throw inventoryError(
                   'SCAN_MISMATCH',
-                  'Scan the destination bin, original SKU and original lot.',
+                  'Scan the destination bin; an optional product or lot scan must match the return line.',
                 );
               const target = await this.position(
                 client,
