@@ -1,0 +1,401 @@
+{
+  "warehouseId": "00000400-0000-0000-0000-000000000001",
+  "otherWarehouseId": "00000400-0000-0000-0000-000000000002",
+  "empiricalArtifact": {
+    "schemaVersion": "1.0",
+    "source": "EMPIRICAL_DURATION",
+    "featureVersion": "v1",
+    "modelVersion": "uc166-empirical-synthetic-v1",
+    "trainedAt": "2026-11-22T00:00:00.000Z",
+    "minCohortSamples": 30,
+    "supportedWarehouses": ["00000400-0000-0000-0000-000000000001"],
+    "supportedOrderKinds": ["SALES", "WITHDRAWAL"],
+    "binEdges": {
+      "stageAgeMinutes": [30, 90],
+      "stageOtherParcelsCount": [10, 25],
+      "remainingPickQty": [2, 6]
+    },
+    "cohorts": {
+      "00000400-0000-0000-0000-000000000001|PICKING|SALES|1|2|1": {
+        "p50Minutes": 75,
+        "p80Minutes": 140,
+        "distinctParcels": 42,
+        "observationCount": 58,
+        "distinguishesLoad": true
+      },
+      "00000400-0000-0000-0000-000000000001|WAITING_PACK|SALES|*|*|*": {
+        "p50Minutes": 45,
+        "p80Minutes": 95,
+        "distinctParcels": 35,
+        "observationCount": 40,
+        "distinguishesLoad": false
+      }
+    }
+  },
+  "logisticArtifact": {
+    "schemaVersion": "1.0",
+    "source": "CALIBRATED_LOGISTIC",
+    "featureVersion": "v1",
+    "modelVersion": "uc166-logistic-synthetic-v1",
+    "trainedAt": "2026-11-22T00:00:00.000Z",
+    "supportedWarehouses": ["00000400-0000-0000-0000-000000000001"],
+    "supportedOrderKinds": ["SALES"],
+    "featureOrder": [
+      "timeRemainingMinutes",
+      "parcelAgeMinutes",
+      "stageAgeMinutes",
+      "distinctSkuCount",
+      "totalItemQty",
+      "totalAllocatedQty",
+      "totalPickedQty",
+      "remainingPickQty",
+      "stageOtherParcelsCount",
+      "warehouseTotalActiveCount",
+      "warehouseBlockedCount",
+      "handoversLast60mCount",
+      "hasOpenPickShort",
+      "hasReservationIssue",
+      "isLabelVerifying",
+      "isDispatchFailed",
+      "isSplitParcel",
+      "missing_stageAgeMinutes",
+      "missing_labelMilestoneExact",
+      "missing_lotProgress",
+      "missing_handoverThroughputWindow",
+      "stage_WAITING_PICK",
+      "stage_PICKING",
+      "stage_WAITING_PACK",
+      "stage_WAITING_LABEL",
+      "stage_WAITING_HANDOVER",
+      "kind_SALES",
+      "kind_WITHDRAWAL",
+      "stage_WAITING_PICK__x__timeRemainingMinutes",
+      "stage_PICKING__x__timeRemainingMinutes",
+      "stage_WAITING_PACK__x__timeRemainingMinutes",
+      "stage_WAITING_LABEL__x__timeRemainingMinutes",
+      "stage_WAITING_HANDOVER__x__timeRemainingMinutes",
+      "stage_WAITING_PICK__x__stageOtherParcelsCount",
+      "stage_PICKING__x__stageOtherParcelsCount",
+      "stage_WAITING_PACK__x__stageOtherParcelsCount",
+      "stage_WAITING_LABEL__x__stageOtherParcelsCount",
+      "stage_WAITING_HANDOVER__x__stageOtherParcelsCount"
+    ],
+    "numericTransforms": {
+      "timeRemainingMinutes": {
+        "clipMin": 5,
+        "clipMax": 600,
+        "mean": 120,
+        "std": 60,
+        "imputeValue": 120
+      },
+      "parcelAgeMinutes": {
+        "clipMin": 0,
+        "clipMax": 1440,
+        "mean": 90,
+        "std": 60,
+        "imputeValue": 90
+      },
+      "stageAgeMinutes": {
+        "clipMin": 0,
+        "clipMax": 480,
+        "mean": 40,
+        "std": 30,
+        "imputeValue": 40
+      },
+      "distinctSkuCount": {
+        "clipMin": 1,
+        "clipMax": 20,
+        "mean": 2,
+        "std": 1.5,
+        "imputeValue": 2
+      },
+      "totalItemQty": {
+        "clipMin": 1,
+        "clipMax": 50,
+        "mean": 4,
+        "std": 3,
+        "imputeValue": 4
+      },
+      "totalAllocatedQty": {
+        "clipMin": 0,
+        "clipMax": 50,
+        "mean": 4,
+        "std": 3,
+        "imputeValue": 4
+      },
+      "totalPickedQty": {
+        "clipMin": 0,
+        "clipMax": 50,
+        "mean": 1,
+        "std": 2,
+        "imputeValue": 1
+      },
+      "remainingPickQty": {
+        "clipMin": 0,
+        "clipMax": 50,
+        "mean": 3,
+        "std": 2,
+        "imputeValue": 3
+      },
+      "stageOtherParcelsCount": {
+        "clipMin": 0,
+        "clipMax": 200,
+        "mean": 15,
+        "std": 10,
+        "imputeValue": 15
+      },
+      "warehouseTotalActiveCount": {
+        "clipMin": 0,
+        "clipMax": 500,
+        "mean": 40,
+        "std": 25,
+        "imputeValue": 40
+      },
+      "warehouseBlockedCount": {
+        "clipMin": 0,
+        "clipMax": 50,
+        "mean": 2,
+        "std": 2,
+        "imputeValue": 2
+      },
+      "handoversLast60mCount": {
+        "clipMin": 0,
+        "clipMax": 100,
+        "mean": 10,
+        "std": 5,
+        "imputeValue": 10
+      }
+    },
+    "weights": {
+      "timeRemainingMinutes": -1.2,
+      "parcelAgeMinutes": 0.1,
+      "stageAgeMinutes": 0.45,
+      "distinctSkuCount": 0.15,
+      "totalItemQty": 0.05,
+      "totalAllocatedQty": 0.0,
+      "totalPickedQty": -0.05,
+      "remainingPickQty": 0.35,
+      "stageOtherParcelsCount": 0.5,
+      "warehouseTotalActiveCount": 0.25,
+      "warehouseBlockedCount": 0.1,
+      "handoversLast60mCount": -0.1,
+      "hasOpenPickShort": 1.1,
+      "hasReservationIssue": 0.85,
+      "isLabelVerifying": 0.75,
+      "isDispatchFailed": 0.95,
+      "isSplitParcel": 0.15,
+      "missing_stageAgeMinutes": 0.05,
+      "missing_labelMilestoneExact": 0.05,
+      "missing_lotProgress": 0.05,
+      "missing_handoverThroughputWindow": 0.0,
+      "stage_WAITING_PICK": 0.1,
+      "stage_PICKING": 0.2,
+      "stage_WAITING_PACK": 0.0,
+      "stage_WAITING_LABEL": -0.1,
+      "stage_WAITING_HANDOVER": -0.3,
+      "kind_SALES": 0.0,
+      "kind_WITHDRAWAL": 0.2,
+      "stage_WAITING_PICK__x__timeRemainingMinutes": -0.2,
+      "stage_PICKING__x__timeRemainingMinutes": -0.3,
+      "stage_WAITING_PACK__x__timeRemainingMinutes": -0.1,
+      "stage_WAITING_LABEL__x__timeRemainingMinutes": -0.1,
+      "stage_WAITING_HANDOVER__x__timeRemainingMinutes": -0.05,
+      "stage_WAITING_PICK__x__stageOtherParcelsCount": 0.1,
+      "stage_PICKING__x__stageOtherParcelsCount": 0.2,
+      "stage_WAITING_PACK__x__stageOtherParcelsCount": 0.1,
+      "stage_WAITING_LABEL__x__stageOtherParcelsCount": 0.05,
+      "stage_WAITING_HANDOVER__x__stageOtherParcelsCount": 0.05
+    },
+    "intercept": -0.4,
+    "plattCalibration": { "coef": 1.05, "intercept": -0.1 },
+    "thresholds": { "highProbability": 0.7, "mediumProbability": 0.4 },
+    "calibratedBins": [
+      {
+        "minProbability": 0.0,
+        "maxProbability": 0.4,
+        "distinctParcels": 45,
+        "empiricalRate": 0.18,
+        "meanPredicted": 0.2,
+        "calibrated": true,
+        "verifiedOnHoldout": true
+      },
+      {
+        "minProbability": 0.4,
+        "maxProbability": 0.75,
+        "distinctParcels": 12,
+        "empiricalRate": 0.55,
+        "meanPredicted": 0.57,
+        "calibrated": false,
+        "verifiedOnHoldout": false
+      },
+      {
+        "minProbability": 0.75,
+        "maxProbability": 1.0,
+        "distinctParcels": 50,
+        "empiricalRate": 0.84,
+        "meanPredicted": 0.85,
+        "calibrated": true,
+        "verifiedOnHoldout": true
+      }
+    ],
+    "referenceContributions": {
+      "*|PICKING": {
+        "TIME_TO_CUTOFF": 0.0,
+        "STAGE_AGE": 0.0,
+        "STAGE_LOAD": 0.0,
+        "WORKLOAD_SIZE": 0.0,
+        "WAREHOUSE_CONGESTION": 0.0,
+        "PICK_SHORT": 0.0,
+        "RESERVATION": 0.0,
+        "LABEL_VERIFY": 0.0,
+        "DISPATCH_FAIL": 0.0
+      }
+    }
+  },
+  "vectors": [
+    {
+      "name": "empirical_high_with_pick_short_and_high_load",
+      "mode": "EMPIRICAL_DURATION",
+      "input": {
+        "correlationId": "vec-1",
+        "warehouseId": "00000400-0000-0000-0000-000000000001",
+        "stage": "PICKING",
+        "orderKind": "SALES",
+        "features": {
+          "stage": "PICKING",
+          "orderKind": "SALES",
+          "timeRemainingMinutes": 45,
+          "parcelAgeMinutes": 110,
+          "stageAgeMinutes": 55,
+          "distinctSkuCount": 2,
+          "totalItemQty": 4,
+          "totalAllocatedQty": 4,
+          "totalPickedQty": 1,
+          "remainingPickQty": 3,
+          "stageOtherParcelsCount": 30,
+          "warehouseTotalActiveCount": 60,
+          "warehouseBlockedCount": 3,
+          "handoversLast60mCount": 8,
+          "hasOpenPickShort": true,
+          "hasReservationIssue": false,
+          "isLabelVerifying": false,
+          "isDispatchFailed": false,
+          "isSplitParcel": false
+        },
+        "missingMask": {
+          "deadlineAt": false,
+          "stageAgeMinutes": false,
+          "labelMilestoneExact": false,
+          "lotProgress": false,
+          "handoverThroughputWindow": false
+        }
+      },
+      "expected": {
+        "outcome": "SCORED",
+        "source": "EMPIRICAL_DURATION",
+        "tier": "HIGH",
+        "rankScore": 95,
+        "probability": null,
+        "recommendationCode": "CHECK_PICK_SHORTAGE",
+        "reasonCodes": [
+          "OPEN_PICK_SHORTAGE",
+          "SHORT_TIME_TO_CUTOFF",
+          "PICK_BACKLOG_HIGH"
+        ]
+      }
+    },
+    {
+      "name": "logistic_high_calibrated_bin",
+      "mode": "CALIBRATED_LOGISTIC",
+      "input": {
+        "correlationId": "vec-2",
+        "warehouseId": "00000400-0000-0000-0000-000000000001",
+        "stage": "PICKING",
+        "orderKind": "SALES",
+        "features": {
+          "stage": "PICKING",
+          "orderKind": "SALES",
+          "timeRemainingMinutes": 30,
+          "parcelAgeMinutes": 150,
+          "stageAgeMinutes": 85,
+          "distinctSkuCount": 3,
+          "totalItemQty": 6,
+          "totalAllocatedQty": 6,
+          "totalPickedQty": 0,
+          "remainingPickQty": 6,
+          "stageOtherParcelsCount": 35,
+          "warehouseTotalActiveCount": 80,
+          "warehouseBlockedCount": 2,
+          "handoversLast60mCount": 5,
+          "hasOpenPickShort": false,
+          "hasReservationIssue": true,
+          "isLabelVerifying": false,
+          "isDispatchFailed": false,
+          "isSplitParcel": true
+        },
+        "missingMask": {
+          "deadlineAt": false,
+          "stageAgeMinutes": false,
+          "labelMilestoneExact": false,
+          "lotProgress": false,
+          "handoverThroughputWindow": false
+        }
+      },
+      "expected": {
+        "outcome": "SCORED",
+        "source": "CALIBRATED_LOGISTIC",
+        "tier": "HIGH",
+        "expectedProbability": 0.9986799305649995,
+        "recommendationCode": "CHECK_RESERVATION",
+        "reasonCodes": ["TIME_TO_CUTOFF_OR_SHORT", "STAGE_LOAD_OR_RESERVATION"]
+      }
+    },
+    {
+      "name": "logistic_uncalibrated_mid_bin_hides_probability",
+      "mode": "CALIBRATED_LOGISTIC",
+      "input": {
+        "correlationId": "vec-3",
+        "warehouseId": "00000400-0000-0000-0000-000000000001",
+        "stage": "PICKING",
+        "orderKind": "SALES",
+        "features": {
+          "stage": "PICKING",
+          "orderKind": "SALES",
+          "timeRemainingMinutes": 120,
+          "parcelAgeMinutes": 90,
+          "stageAgeMinutes": 55,
+          "distinctSkuCount": 2,
+          "totalItemQty": 4,
+          "totalAllocatedQty": 4,
+          "totalPickedQty": 1,
+          "remainingPickQty": 3,
+          "stageOtherParcelsCount": 20,
+          "warehouseTotalActiveCount": 40,
+          "warehouseBlockedCount": 2,
+          "handoversLast60mCount": 10,
+          "hasOpenPickShort": false,
+          "hasReservationIssue": false,
+          "isLabelVerifying": false,
+          "isDispatchFailed": false,
+          "isSplitParcel": false
+        },
+        "missingMask": {
+          "deadlineAt": false,
+          "stageAgeMinutes": false,
+          "labelMilestoneExact": false,
+          "lotProgress": false,
+          "handoverThroughputWindow": false
+        }
+      },
+      "expected": {
+        "outcome": "SCORED",
+        "source": "CALIBRATED_LOGISTIC",
+        "tier": "MEDIUM",
+        "probability": null,
+        "minRankScore": 0.4,
+        "maxRankScore": 0.7,
+        "recommendationCode": "REVIEW_PICK_BACKLOG"
+      }
+    }
+  ]
+}

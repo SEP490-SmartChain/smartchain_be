@@ -31,6 +31,7 @@ import {
   Matches,
   Max,
   Min,
+  ValidateNested,
 } from 'class-validator';
 
 import {
@@ -71,7 +72,26 @@ class OpenDisputeDto {
   note?: string;
 }
 
+class CodResolutionDto {
+  @ApiProperty({ minimum: 1 })
+  @IsInt()
+  @Min(1)
+  rowNumber!: number;
+  @ApiProperty({ description: 'Agreed gross COD, including withheld freight' })
+  @IsString()
+  @Matches(/^(0|[1-9]\d{0,17})$/)
+  amountVnd!: string;
+}
+
 class UpdateDisputeDto {
+  @ApiPropertyOptional({ type: [CodResolutionDto], maxItems: 500 })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(500)
+  @ValidateNested({ each: true })
+  @Type(() => CodResolutionDto)
+  codResolutions?: CodResolutionDto[];
   @ApiProperty({ minimum: 1 })
   @Type(() => Number)
   @IsInt()
@@ -177,7 +197,7 @@ export class CarrierDisputeController {
   @RequireOrcaAction('reconciliation.update')
   @ApiOperation({
     summary:
-      'UC-143: append a note or move OPEN → SUBMITTED → ACKNOWLEDGED → RESOLVED/REJECTED; resolving records the outcome only',
+      'UC-143: resolve with explicit per-row COD allocations and verified remittance; credit and adjustment commit together',
   })
   update(
     @CurrentUser() actor: AuthPrincipal,
@@ -192,6 +212,7 @@ export class CarrierDisputeController {
         status: body.status,
         externalTicketRef: body.externalTicketRef?.trim() || undefined,
         resolvedAmountVnd: body.resolvedAmountVnd,
+        codResolutions: body.codResolutions,
         note: body.note?.trim() || undefined,
       },
     );

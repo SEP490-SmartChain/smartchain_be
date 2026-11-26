@@ -31,6 +31,7 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  IsUUID,
   Length,
   Matches,
   Max,
@@ -101,6 +102,23 @@ class SettlementRecordQueryDto {
   exceptionsOnly = false;
 }
 
+class CodAgingQueryDto {
+  @ApiPropertyOptional({ default: 50, minimum: 1, maximum: 200 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit = 50;
+  @ApiPropertyOptional({
+    description: 'nextCursor from the previous aging page',
+  })
+  @IsOptional()
+  @IsString()
+  @Length(1, 200)
+  after?: string;
+}
+
 class ManualMatchDto {
   @ApiProperty({
     description: 'Tracking number of a shipment of the batch carrier',
@@ -112,6 +130,34 @@ class ManualMatchDto {
   @IsString()
   @Length(3, 500)
   reason!: string;
+}
+
+class RemittanceDto {
+  @ApiProperty({ maxLength: 100 })
+  @IsString()
+  @Length(1, 100)
+  bankReference!: string;
+  @ApiProperty({ description: 'Verified incoming bank amount, integer VND' })
+  @IsString()
+  @Matches(/^[1-9]\d{0,17}$/)
+  amountVnd!: string;
+  @ApiProperty({ format: 'date-time' })
+  @IsDateString({ strict: true })
+  @Matches(/T.*(?:Z|[+-]\d{2}:\d{2})$/)
+  receivedAt!: string;
+  @ApiProperty({ minLength: 3, maxLength: 500 })
+  @IsString()
+  @Length(3, 500)
+  evidenceRef!: string;
+}
+
+class SepayRemittanceDto {
+  @ApiProperty({
+    format: 'uuid',
+    description: 'Authenticated, unmatched production SePay notification',
+  })
+  @IsUUID()
+  notificationId!: string;
 }
 
 class SettlementExportQueryDto {
@@ -214,6 +260,23 @@ export class CarrierSettlementController {
     );
   }
 
+  @Get('cod-aging')
+  @RequireOrcaAction('reconciliation.read')
+  @ApiOperation({
+    summary:
+      'COD aging by carrier and seller; delivered shipments without COD credit',
+  })
+  codAging(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query() query: CodAgingQueryDto,
+  ) {
+    return this.review.codAging(
+      orcaDatabaseContext(actor, 'reconciliation.read'),
+      query.limit,
+      query.after,
+    );
+  }
+
   @Post(':batchId/complete')
   @RequireOrcaAction('reconciliation.update')
   @ApiOperation({
@@ -227,6 +290,57 @@ export class CarrierSettlementController {
     return this.batches.complete(
       orcaDatabaseContext(actor, 'reconciliation.update'),
       batchId,
+    );
+  }
+
+  @Post(':batchId/remittances')
+  @RequireOrcaAction('reconciliation.update')
+  @ApiOperation({
+    summary:
+      'UC-127/140: attest and link incoming bank evidence; one reference belongs to one batch',
+  })
+  linkRemittance(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('batchId', ParseUUIDPipe) batchId: string,
+    @Body() body: RemittanceDto,
+  ) {
+    return this.batches.linkRemittance(
+      orcaDatabaseContext(actor, 'reconciliation.update'),
+      batchId,
+      body,
+    );
+  }
+
+  @Get(':batchId/remittances')
+  @RequireOrcaAction('reconciliation.read')
+  @ApiOperation({
+    summary: 'List up to 200 immutable bank evidence links for a batch',
+  })
+  remittances(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('batchId', ParseUUIDPipe) batchId: string,
+  ) {
+    return this.batches.remittances(
+      orcaDatabaseContext(actor, 'reconciliation.read'),
+      batchId,
+    );
+  }
+
+  @Post(':batchId/sepay-remittances')
+  @RequireOrcaAction('reconciliation.update')
+  @ApiOperation({
+    summary:
+      'Link an authenticated unmatched production SePay receipt; amount comes from persisted evidence',
+  })
+  linkSepay(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('batchId', ParseUUIDPipe) batchId: string,
+    @Body() body: SepayRemittanceDto,
+  ) {
+    return this.batches.linkSepay(
+      orcaDatabaseContext(actor, 'reconciliation.update'),
+      batchId,
+      body.notificationId,
     );
   }
 

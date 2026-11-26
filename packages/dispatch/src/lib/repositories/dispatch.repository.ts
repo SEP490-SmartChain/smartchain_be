@@ -65,7 +65,8 @@ export class DispatchRepository {
       if (
         job.returnOrderId &&
         (!returnCase ||
-          !returnCase.authorizedByPlatformUserId ||
+          (!returnCase.authorizedByPlatformUserId &&
+            !returnCase.autoAuthorizedAt) ||
           !returnCase.reverseParcel ||
           returnCase.arrivedAt ||
           !['AUTHORIZED', 'IN_TRANSIT'].includes(returnCase.status))
@@ -148,8 +149,9 @@ export class DispatchRepository {
       ];
       if (amounts.some((v) => !v.isInteger() || v.isNegative()))
         throw dispatchFailure('INVALID_PACKED_MONEY');
+      // Return bookings carry no insurance; GHTK EXPRESS still requires a declared value of 1..20,000,000 VND.
       const money = returnCase
-        ? { codVnd: '0', declaredValueVnd: '0' }
+        ? { codVnd: '0', declaredValueVnd: '1' }
         : packedMoney(
             moneyRows,
             packing.fulfillmentOrderId,
@@ -176,9 +178,31 @@ export class DispatchRepository {
         packing,
         contract,
         ...money,
-        ...(returnCase ? { codVnd: '0', declaredValueVnd: '0' } : {}),
+        ...(returnCase ? { codVnd: '0', declaredValueVnd: '1' } : {}),
         returnCase,
       };
+    });
+  }
+  /** Carrier account of the original delivered outbound parcel; null for non-return jobs. */
+  async originalCarrierAccountId(job: DispatchJobData): Promise<string | null> {
+    if (!job.returnOrderId) return null;
+    return this.db.withOrcaContext(this.context(job), async (tx) => {
+      const ret = await tx.returnOrder.findFirst({
+        where: { id: job.returnOrderId, tenantId: job.tenantId },
+        select: { fulfillmentOrderId: true },
+      });
+      if (!ret) return null;
+      const original = await tx.shipment.findFirst({
+        where: {
+          tenantId: job.tenantId,
+          fulfillmentOrderId: ret.fulfillmentOrderId,
+          direction: 'OUTBOUND',
+          deliveredAt: { not: null },
+        },
+        orderBy: { deliveredAt: 'desc' },
+        select: { carrierAccountId: true },
+      });
+      return original?.carrierAccountId ?? null;
     });
   }
   async existing(job: DispatchJobData): Promise<Shipment | null> {
@@ -737,11 +761,14 @@ export class DispatchRepository {
    * already arrived/handed over, so the worker must not call the carrier or reverse freight.
    */
   async cancelStillEligible(lease: DispatchLease): Promise<boolean> {
+    const packageId =
+      lease.shipment.returnOrderId ?? lease.shipment.packingRecordId;
+    if (!packageId) throw dispatchFailure('INVALID_DISPATCH_SNAPSHOT');
     return this.db.withOrcaContext(
       {
         ...this.context({
           tenantId: lease.shipment.tenantId,
-          packageId: lease.shipment.returnOrderId ?? lease.shipment.id,
+          packageId,
           ...(lease.shipment.returnOrderId
             ? { returnOrderId: lease.shipment.returnOrderId }
             : {}),

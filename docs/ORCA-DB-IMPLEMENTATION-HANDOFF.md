@@ -1,5 +1,57 @@
 # Bàn giao DB ORCA cho nhóm phát triển
 
+## Return auto-authorization — 25 November 2026
+
+Migration `20261125090000_return_auto_authorization` adds nullable
+`return_orders.auto_authorized_at`. A check binds it to POST_DELIVERY rows with a
+`reverse_parcel` and no Ops authorizer. The lifecycle guard lets `returns.create` insert
+either an open REQUESTED row or an AUTHORIZED row carrying both markers; the P3 outbox
+guard lets that action emit `return.reverse_requested` only for its own system-authorized
+return. Dispatch scope, reverse booking guard, freight source and reverse cancellation now
+accept Ops or system authorization. Functions are patched from their live definitions and
+the migration aborts if an expected predicate is missing. Return lines may be inserted into
+the measured system-authorized header, and request-scoped packing reads retain the current
+seller/warehouse boundary. Apply before the updated API and worker.
+
+Keep the nullable column and authorization evidence if application rollback is needed.
+An old dispatch worker does not understand system authorization; pause new return intake
+and use a compatible worker to drain pending automatic returns before rolling back that
+worker. Do not erase the system marker or invent an Ops authorizer for existing returns.
+
+Verification: `npm exec nx -- run db:rls` passes on disposable PostgreSQL 15
+(fresh and historical upgrades). `node scripts/run-service-billing-tests.mjs --returns
+--completion` passes on disposable PostgreSQL 16/Redis/HTTP/SMTP: 45 inventory/privacy,
+12 reverse-dispatch, 2 notification and 1 return-handling ledger tests. No project
+database has been migrated by this verification.
+
+## Verified COD and weekly payout — 22 November 2026
+
+Apply additive migrations `20261122090000_recon_verified_weekly_payout` through
+`20261122094000_recon_money_guards` before the updated API and worker. This change
+does not apply migrations to any project database.
+
+`reconciliation_batch_remittances` is immutable bank evidence: many receipts per
+batch, globally unique namespace/reference, exact positive VND, authenticated
+Accountant verifier. Manual evidence is an attestation referencing the retained bank
+receipt; SePay evidence must be authenticated, unmatched PRODUCTION data. A SePay
+notification cannot also fund an invoice. API roles have only gateway execution,
+with grants restored by bootstrap for roles created after migration.
+
+The batch's `verified_remittance_used_vnd` counter backfills historical COD net
+usage. A posting trigger locks batch/shipment, checks funding and increments usage
+atomically. Direct counter rewrites are refused. Legacy credited batches are not
+retroactively marked bank verified and need sufficient linked evidence before any
+additional COD posting. `carrier_cod_resolutions` records agreed gross COD per row;
+the original expected COD credit and immutable sourced adjustment sum to that amount.
+Freight-only recoveries remain internal in `carrier_freight_recoveries`.
+
+Weekly generation sends only after freezing lines, with an outbox notification.
+`pending_recon_batch_count` is a frozen warning, not a generation blocker. Approval
+and actual transfer are allowed Wednesday through the next Monday 06:00 cutoff;
+actual transfer follows approval, and late transfers expose `is_late`.
+`reconciliation_due_notices` deduplicates Sunday notification intents. These platform
+events still require a notification delivery consumer; no email is sent by the scheduler.
+
 Ngày 03/10/2026, Asia/Ho_Chi_Minh. Theo yêu cầu sửa DB trước và để các thành viên sửa code, đợt này sửa Prisma, migration, SQL integrity/RLS và kiểm thử DB trong repo BE. Có hai sửa đổi tương thích tối thiểu để quality gate qua: read model Warehouse cho phép owner/district null và mapper reservation ACTIVE kiểm tra expiry bắt buộc. Các engine/service nghiệp vụ ORCA, API, worker và UI vẫn để nhóm triển khai; không sửa dữ liệu trên Drive. Migration chỉ được chạy trong PostgreSQL dùng một lần; chưa apply lên DB của dự án.
 
 ## 1. Kết quả và thứ tự migration

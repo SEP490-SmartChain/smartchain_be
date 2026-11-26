@@ -28,11 +28,21 @@ return authorization nor QC approval increases stock.
    child. The request must be at or before `deliveredAt + 7 × 24 hours`; future or
    missing delivery evidence is rejected. A partial request includes a reason and
    private pickup snapshot; the origin warehouse comes from the child.
-2. Ops authorizes a post-delivery request and atomically emits
-   `return.reverse_requested`. Authorization requires bounded declared reverse-parcel measurements and queues the
+2. The request is system-authorized in the same transaction when its declared
+   reverse parcel can be measured (migration `20261125090000_return_auto_authorization`):
+   a whole-parcel return reuses the original packing record; a partial return sums
+   catalog unit weight and takes the largest unit side, capped by the packed parcel.
+   It stores `auto_authorized_at` (never with an Ops authorizer) and emits
+   `return.reverse_requested`. The carrier reweighs at pickup; differences surface in
+   carrier reconciliation. Without measurable sources the request stays REQUESTED and
+   Ops authorizes it with bounded declared measurements, as before. Either path queues the
    dispatch worker. The worker freezes RETURN-direction pricing, uses the buyer pickup
    as sender and original warehouse as recipient, with zero COD and no declared-value
    insurance. Authorization is not a confirmed waybill.
+   The disposable returns runner covers automatic partial/whole-parcel requests, concurrent
+   replay and quantity caps. The existing manual approval/privacy fixtures use oversized
+   source measurements to keep testing the Ops fallback; automatic requests proceed directly
+   to physical arrival at version 1.
 3. For failed delivery, the restricted returns worker consumes verified
    `shipment.returned` events whose current outbound shipment is
    RETURNING/RETURNED and has no delivery timestamp. It creates one expected return

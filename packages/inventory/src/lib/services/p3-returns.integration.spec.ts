@@ -438,6 +438,7 @@ class PrivateEvidence extends EvidenceStorage {
     /** Delivered outbound parcel with committed picks; every return line needs that provenance. */
     async function seedParcel(
       picked: readonly number[],
+      autoAuthorization = false,
     ): Promise<SeededParcel> {
       if (picked.length === 0 || picked.some((qty) => qty < 1))
         throw new Error('A seeded parcel needs positive picked quantities.');
@@ -481,7 +482,8 @@ class PrivateEvidence extends EvidenceStorage {
             sku: randomUUID(),
             name: 'Synthetic SKU',
             weightG: 100,
-            lengthCm: 10,
+            // Oversized sources retain coverage of the Ops measurement fallback.
+            lengthCm: autoAuthorization ? 10 : 201,
             widthCm: 10,
             heightCm: 10,
             declaredValue: '1000',
@@ -621,8 +623,8 @@ class PrivateEvidence extends EvidenceStorage {
           warehouseId,
           fulfillmentOrderId: parcel.id,
           contentVerifiedAt: new Date(),
-          actualWeightG: 400,
-          actualLengthCm: 10,
+          actualWeightG: autoAuthorization ? 450 : 400,
+          actualLengthCm: autoAuthorization ? 12 : 201,
           actualWidthCm: 10,
           actualHeightCm: 10,
           packedByPlatformUserId: staffId,
@@ -838,6 +840,117 @@ class PrivateEvidence extends EvidenceStorage {
         ...overrides,
       };
     }
+
+    it.each([1, 4])(
+      'automatically authorizes %i measured units and queues reverse booking once on concurrent replay',
+      async (qty) => {
+        const parcel = await seedParcel([4], true);
+        const input = requestInput(parcel, [{ index: 0, qty }]);
+        const stockBefore = await owner.inventoryStock.findUniqueOrThrow({
+          where: { id: lineAt(parcel, 0).stockId },
+        });
+
+        const [created, replay] = await Promise.all([
+          service.request(input, sellerContext('returns.create')),
+          service.request(input, sellerContext('returns.create')),
+        ]);
+
+        expect(created).toEqual(replay);
+        expect(created).toMatchObject({ status: 'AUTHORIZED', version: 1 });
+        expect(
+          await owner.returnOrder.findUniqueOrThrow({
+            where: { id: created.id },
+          }),
+        ).toMatchObject({
+          autoAuthorizedAt: expect.any(Date),
+          authorizedByPlatformUserId: null,
+          reverseParcel: {
+            weightG: qty === 4 ? 450 : 100,
+            lengthCm: qty === 4 ? 12 : 10,
+            widthCm: 10,
+            heightCm: 10,
+          },
+        });
+        expect(
+          await owner.returnLine.count({
+            where: { returnOrderId: created.id },
+          }),
+        ).toBe(1);
+        for (const type of ['return.requested', 'return.reverse_requested'])
+          expect(
+            await owner.outboxEvent.count({
+              where: { aggregateId: created.id, type },
+            }),
+          ).toBe(1);
+        expect(
+          await owner.shipment.count({ where: { returnOrderId: created.id } }),
+        ).toBe(0);
+        expect(
+          await owner.inventoryStock.findUniqueOrThrow({
+            where: { id: stockBefore.id },
+          }),
+        ).toEqual(stockBefore);
+        await expect(
+          service.authorize(
+            created.id,
+            {
+              operationId: randomUUID(),
+              expectedVersion: 1,
+              parcel: { weightG: 500, lengthCm: 10, widthCm: 10, heightCm: 10 },
+            },
+            opsContext('returns.update'),
+          ),
+        ).rejects.toMatchObject({ code: 'INVENTORY.INVALID_STATE' });
+        await expect(
+          service.request(
+            { ...input, reason: 'Changed auto-authorized content' },
+            sellerContext('returns.create'),
+          ),
+        ).rejects.toMatchObject({ code: 'INVENTORY.IDEMPOTENCY_CONFLICT' });
+        const arrived = await service.arrive(
+          created.id,
+          {
+            operationId: randomUUID(),
+            expectedVersion: 1,
+            parcelScan: created.id,
+          },
+          staffContext('return_receipt.update'),
+        );
+        expect(arrived).toMatchObject({ status: 'ARRIVED', version: 2 });
+      },
+    );
+
+    it('serializes measured requests competing for the last returnable units', async () => {
+      const parcel = await seedParcel([4], true);
+
+      const results = await Promise.allSettled([
+        requestReturn(parcel, [{ index: 0, qty: 3 }]),
+        requestReturn(parcel, [{ index: 0, qty: 3 }]),
+      ]);
+
+      expect(
+        results.filter((result) => result.status === 'fulfilled'),
+      ).toHaveLength(1);
+      expect(
+        results.find((result) => result.status === 'rejected'),
+      ).toMatchObject({
+        reason: { code: 'INVENTORY.RETURN_QUANTITY_EXCEEDED' },
+      });
+      expect(
+        await owner.returnLine.aggregate({
+          where: { fulfillmentItemLotId: lineAt(parcel, 0).sourceId },
+          _sum: { requestedQty: true },
+        }),
+      ).toMatchObject({ _sum: { requestedQty: 3 } });
+      expect(
+        await owner.returnOrder.count({
+          where: {
+            fulfillmentOrderId: parcel.fulfillmentOrderId,
+            status: 'AUTHORIZED',
+          },
+        }),
+      ).toBe(1);
+    });
 
     it('accepts a return exactly at the seven day boundary and rejects it one millisecond outside', async () => {
       const parcel = await seedParcel([4]);
@@ -1080,6 +1193,10 @@ class PrivateEvidence extends EvidenceStorage {
         eligible.items.find((item) => item.id === lineAt(parcel, 0).sourceId),
       ).toMatchObject({
         fulfillmentOrderId: parcel.fulfillmentOrderId,
+        orderCode: expect.any(String),
+        parcelSequenceNo: expect.any(Number),
+        deliveredAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+        productName: expect.any(String),
         lotCode: lineAt(parcel, 0).lotCode,
         remainingQty: 1,
       });

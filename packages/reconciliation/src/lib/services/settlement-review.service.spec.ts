@@ -158,6 +158,28 @@ describe('SettlementReviewService', () => {
     });
   });
 
+  it('reports overdue COD with exact money and a bounded group cursor', async () => {
+    const row = {
+      carrier_code: 'GHN',
+      tenant_id: tenantId,
+      shipment_count: 2,
+      cod_vnd: '9007199254740993',
+      oldest_delivered_at: new Date('2026-11-01T00:00:00Z'),
+      cursor: `GHN:${tenantId}`,
+    };
+    queryRaw.mockResolvedValue([row, { ...row, carrier_code: 'GHTK' }]);
+
+    const result = await service.codAging(context, 1);
+
+    expect(result.items[0]?.codVnd).toBe('9007199254740993');
+    expect(result.pagination).toEqual({
+      limit: 1,
+      hasNext: true,
+      nextCursor: row.cursor,
+    });
+    expect(queryRaw.mock.calls[0]?.slice(1)).toEqual([7, 2, null]);
+  });
+
   describe('exportWorkbook', () => {
     it('streams every page into one workbook with exact amounts and neutralized text', async () => {
       const first = Array.from({ length: 2000 }, (_, i) => exportRow(i + 1));

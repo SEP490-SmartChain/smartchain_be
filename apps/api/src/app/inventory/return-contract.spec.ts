@@ -72,6 +72,19 @@ function check(
       getRequest: () => ({ user, params: { warehouseId: wh } }),
     }),
   } as unknown as ExecutionContext;
+  // The action grant returns.update is shared by authorize (OPS) and cancel (SELLER_OWNER),
+  // so the route-level role metadata is enforced here as well.
+  const requiredRoles = new Reflector().getAllAndOverride<string[] | undefined>(
+    'iam.roles',
+    [handler as Function, controller as Function], // eslint-disable-line @typescript-eslint/no-unsafe-function-type
+  );
+  if (
+    requiredRoles &&
+    !requiredRoles.some((r) => user.roles.some((held) => held === r))
+  )
+    throw Object.assign(new Error('AUTH.FORBIDDEN'), {
+      code: 'AUTH.FORBIDDEN',
+    });
   return new OrcaActionGuard(new Reflector()).canActivate(context);
 }
 describe('P3 API validation and live action metadata', () => {

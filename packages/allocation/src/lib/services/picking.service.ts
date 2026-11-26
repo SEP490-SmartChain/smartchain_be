@@ -425,6 +425,7 @@ export class PickingService {
             select: {
               fulfillmentOrder: {
                 select: {
+                  id: true,
                   sequenceNo: true,
                   parentOrderId: true,
                 },
@@ -469,6 +470,7 @@ export class PickingService {
         lines: rows.map((row) => ({
           id: row.id,
           version: row.version,
+          fulfillmentOrderId: row.orcaFulfillmentItem.fulfillmentOrder.id,
           orderCode: orderCodes.get(
             row.orcaFulfillmentItem.fulfillmentOrder.parentOrderId,
           )!,

@@ -1,5 +1,12 @@
 # @orca/db
 
+`20261125084000_failed_return_session_principal` authenticates failed-delivery
+return creation using the restricted `orca_worker_app` session, exact
+`returns_ingest` job and `returns.create` action. SECURITY DEFINER owners can
+have any database role name; they are not authenticated worker identities.
+`failed-return-session-principal.sql` runs the actual lifecycle trigger under
+a different current role, permits the scoped worker and denies unrelated jobs.
+
 SS-1012 adds immutable weekly review operations and approved closeout obligation offsets with scoped RLS. See [ledger/payout contract](../../docs/SS-1012-PAYOUT-REVIEW.md); run `node scripts/run-service-billing-tests.mjs --payout` against its automatically created disposable database.
 
 SS-1094 adds the strict `ai_inference_logs` Mongo schema and lazy append-only

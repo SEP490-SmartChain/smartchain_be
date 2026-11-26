@@ -12,6 +12,7 @@ import type {
   PayoutQueryDto,
   PayoutStatementViewDto,
   PayoutStatementDetailDto,
+  SellerDirectoryItemDto,
 } from '../dto/payout.dto';
 import { ledgerSeller } from './ledger-query.service';
 
@@ -34,6 +35,8 @@ function view(row: PayoutStatement): PayoutStatementViewDto {
     approvedAt: row.approvedAt?.toISOString() ?? null,
     closedAt: row.closedAt?.toISOString() ?? null,
     isLegacy: row.cutoffAt === null,
+    pendingReconBatchCount: row.pendingReconBatchCount,
+    cycleKind: row.cycleKind,
   };
 }
 
@@ -159,6 +162,51 @@ export class PayoutQueryService {
     );
   }
 
+  /** Platform queue for ORCA Accountant: frozen statements that still wait for approval, across sellers. */
+  async awaitingApproval(
+    actor: AuthPrincipal,
+  ): Promise<CursorPaginatedData<PayoutStatementViewDto>> {
+    return this.db.withOrcaActor(
+      orcaDatabaseContext(actor, 'finance.read'),
+      async (tx) => {
+        const rows = await tx.payoutStatement.findMany({
+          where: {
+            status: { in: ['CONFIRMED', 'AUTO_CONFIRMED'] },
+            approvedAt: null,
+          },
+          orderBy: [{ periodEnd: 'desc' }, { id: 'desc' }],
+          take: 100,
+        });
+        return {
+          items: rows.map(view),
+          pagination: { limit: 100, hasNext: false, nextCursor: null },
+        };
+      },
+    );
+  }
+
+  /** Active sellers (id, name, slug) so the accountant can pick a seller by name. */
+  async sellerDirectory(
+    actor: AuthPrincipal,
+  ): Promise<SellerDirectoryItemDto[]> {
+    return this.db.withOrcaActor(
+      orcaDatabaseContext(actor, 'finance.read'),
+      async (tx) => {
+        const rows = await tx.tenant.findMany({
+          where: { status: 'ACTIVE', deletedAt: null },
+          orderBy: [{ name: 'asc' }, { id: 'asc' }],
+          take: 500,
+          select: { id: true, name: true, slug: true },
+        });
+        return rows.map((row) => ({
+          id: row.id,
+          name: row.name,
+          slug: row.slug,
+        }));
+      },
+    );
+  }
+
   async detail(
     actor: AuthPrincipal,
     id: string,
@@ -207,6 +255,7 @@ export class PayoutQueryService {
             bankReference: true,
             amountVnd: true,
             confirmedAt: true,
+            isLate: true,
           },
         });
         return {
@@ -222,6 +271,7 @@ export class PayoutQueryService {
                 bankReference: transfer.bankReference,
                 amountVnd: transfer.amountVnd.toFixed(0),
                 confirmedAt: transfer.confirmedAt.toISOString(),
+                isLate: transfer.isLate,
               }
             : null,
         };

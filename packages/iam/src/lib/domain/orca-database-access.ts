@@ -84,7 +84,12 @@ const DATABASE_ACTION_GRANTS: Readonly<
     roles: ['SELLER_OWNER', 'OPS_DISPATCHER'],
     requiresWarehouse: true,
   },
-  'returns.update': { roles: ['OPS_DISPATCHER'], requiresWarehouse: true },
+  // Ops authorizes requests; a seller may only cancel its own unreceived request.
+  // Route and service roles, plus the lifecycle guard, narrow each path.
+  'returns.update': {
+    roles: ['OPS_DISPATCHER', 'SELLER_OWNER'],
+    requiresWarehouse: true,
+  },
   'return_receipt.update': {
     roles: ['WAREHOUSE_STAFF'],
     requiresWarehouse: true,

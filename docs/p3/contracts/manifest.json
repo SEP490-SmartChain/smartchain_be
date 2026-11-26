@@ -2,12 +2,12 @@
   "schemaVersion": 1,
   "generatedBy": "scripts/p3/check-contracts.mjs",
   "endpointCount": { "requests": 21, "responses": 23, "wireInterfaces": 70 },
-  "sourceSha": "eb5891cd299675b62bbf244d3249a5ae4f77f6f45d6fd712de0ca02dd2ca2e8f",
-  "wireSha": "35d8727bb8a0ddb253a41c2572604fbe395cc08aac52933cf60a2e2ce5289d2f",
-  "fixturesSha": "578688c2cb8eb76694345dc350421c36dfd6772adb0ba089ca6e03d14f22f5cf",
+  "sourceSha": "dd2ef9ff6d874dfc983606410660cf269a7cccecd08b4b2158ff3fdc2fbcc7ed",
+  "wireSha": "92f811460f19b15880c340455a5db28d3b6fe03696403cb90323bb781a7f3eca",
+  "fixturesSha": "db87190777fd06dcdc0d46abed9b70fa497879d8f519a65d1661c330119fa4f6",
   "files": {
-    "docs/p3/contracts/p3-wire.generated.ts": "35d8727bb8a0ddb253a41c2572604fbe395cc08aac52933cf60a2e2ce5289d2f",
-    "docs/p3/contracts/canonical-fixtures.json": "578688c2cb8eb76694345dc350421c36dfd6772adb0ba089ca6e03d14f22f5cf"
+    "docs/p3/contracts/p3-wire.generated.ts": "92f811460f19b15880c340455a5db28d3b6fe03696403cb90323bb781a7f3eca",
+    "docs/p3/contracts/canonical-fixtures.json": "db87190777fd06dcdc0d46abed9b70fa497879d8f519a65d1661c330119fa4f6"
   },
   "sources": [
     {
@@ -20,7 +20,7 @@
     },
     {
       "path": "apps/api/src/app/inventory/return-workflow.controller.ts",
-      "sha256": "40940318a701d9cf0ffc9750d97878e9d1bd2ecb75a6684329b21bde2c64146b"
+      "sha256": "090f84d5483564b39aa3be0af9ee0b69eb38bf302f6a00e74068768fe43e9f8c"
     },
     {
       "path": "packages/inventory/src/lib/dto/inventory-workflow.dto.ts",
@@ -28,15 +28,15 @@
     },
     {
       "path": "packages/inventory/src/lib/dto/return-workflow.dto.ts",
-      "sha256": "96bb0d016fd8073a5807a980b0763f78415c8c549f52af7226eb3cd32eb3694d"
+      "sha256": "c9de6b62df7a0b49f9e1ed6daa12769016ce114a81ad3b33b85c3bd9d154a351"
     },
     {
       "path": "packages/inventory/src/lib/services/lot-recall.service.ts",
-      "sha256": "6dea1dcce490572ee9fd8ad0beced19884a9a3386bc5c5cab3bbe21fa535a5eb"
+      "sha256": "d62f8df71d7f99c8905a61c99a995874bc78cf8cb8afc23c94e94007075b44eb"
     },
     {
       "path": "packages/inventory/src/lib/services/lot-trace.service.ts",
-      "sha256": "a4f7c1b743db50a14ad5c0169931ca9e18eea6b5942ead27315ceb55db8207dc"
+      "sha256": "56578dafbb393696be57fcf3c72441bf26a921171db949f9dee27a80bc190830"
     }
   ]
 }

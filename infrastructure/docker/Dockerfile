@@ -61,6 +61,7 @@ RUN --mount=type=cache,target=/root/.npm \
 # engine đúng platform sang runtime sau khi cài dependency đã prune.
 COPY --chown=node:node --from=builder /workspace/node_modules/.prisma ./node_modules/.prisma
 COPY --from=builder /workspace/dist/apps/${APP} ./
+COPY --chown=node:node infrastructure/models ./infrastructure/models
 
 RUN chown -R node:node /app
 USER node

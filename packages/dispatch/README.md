@@ -41,6 +41,11 @@ normalized identity/status/time. See [P3 integration](../../docs/SPRINT6-P3-RETU
 
 Cancellation keeps booking uncertainty pending and requires physical putback for picked stock. The additive `20261024092000` migration includes committed release/putback events in durable BACKORDER wakeups. The existing seller/SKU/stock matching and SELLABLE/available checks still apply; duplicate event delivery cannot create duplicate allocations. A cancellation request alone does not replenish picked goods.
 
+The pre-carrier cancellation recheck retains the original job identity: packing
+record ID for outbound shipments, return order ID for reverse shipments. A
+shipment ID cannot replace that source-bound RLS identity. Rebuild the worker
+after this fix; existing pending cancellation leases remain recoverable normally.
+
 ## Outbound workflow capacity and provider measurements
 
 Picking waves remain bounded to 50 parcels and 500 reservation-lot lines per

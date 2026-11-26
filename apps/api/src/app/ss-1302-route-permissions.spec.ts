@@ -85,6 +85,7 @@ import { MobileInboundController } from './inventory/mobile-inbound.controller';
 import { OrderIngestController } from './orders/order-ingest.controller';
 import { SellerOrdersController } from './orders/seller-orders.controller';
 import { SellerWithdrawalController } from './orders/seller-withdrawal.controller';
+import { FulfillmentSlaRiskController } from './orders/fulfillment-sla-risk.controller';
 import { PickingController } from './orders/picking.controller';
 import { PlatformCarrierAccountsController } from './platform/platform-carrier-accounts.controller';
 import { PlatformCarrierWebhooksController } from './platform/platform-carrier-webhooks.controller';
@@ -233,6 +234,7 @@ const AUDIT: readonly ControllerAudit[] = [
       eligible: ['SELLER_OWNER', 'OPS_DISPATCHER'],
       request: ['SELLER_OWNER', 'OPS_DISPATCHER'],
       authorize: ['OPS_DISPATCHER'],
+      cancel: OWNER,
       arrive: STAFF,
       evidence: STAFF,
       download: [
@@ -309,6 +311,13 @@ const AUDIT: readonly ControllerAudit[] = [
     },
   },
   {
+    controller: FulfillmentSlaRiskController,
+    methods: {
+      list: MANAGER,
+      explain: MANAGER,
+    },
+  },
+  {
     controller: InventoryWorkflowController,
     methods: {
       counts: RECEIVERS,
@@ -379,11 +388,14 @@ const AUDIT: readonly ControllerAudit[] = [
       detail: FINANCIAL,
       pdf: FINANCIAL,
       lines: FINANCIAL,
+      createOnDemand: ['ORCA_ACCOUNTANT'],
       send: ['ORCA_ACCOUNTANT'],
       confirm: OWNER,
       dispute: OWNER,
       resolve: ['ORCA_ACCOUNTANT'],
       approve: ['ORCA_ACCOUNTANT'],
+      awaitingApproval: ['ORCA_ACCOUNTANT'],
+      sellerDirectory: ['ORCA_ACCOUNTANT'],
       evidence: ['ORCA_ACCOUNTANT'],
       pay: ['ORCA_ACCOUNTANT'],
     },
@@ -397,6 +409,7 @@ const AUDIT: readonly ControllerAudit[] = [
       pdf: FINANCIAL,
       payment: OWNER,
       close: ['ORCA_ACCOUNTANT'],
+      previewClose: ['ORCA_ACCOUNTANT'],
     },
   },
   {
@@ -458,6 +471,10 @@ const AUDIT: readonly ControllerAudit[] = [
       complete: ['ORCA_ACCOUNTANT'],
       match: ['ORCA_ACCOUNTANT'],
       export: ['ORCA_ACCOUNTANT'],
+      codAging: ['ORCA_ACCOUNTANT'],
+      remittances: ['ORCA_ACCOUNTANT'],
+      linkRemittance: ['ORCA_ACCOUNTANT'],
+      linkSepay: ['ORCA_ACCOUNTANT'],
     },
   },
   {

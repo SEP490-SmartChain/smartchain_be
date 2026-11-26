@@ -134,6 +134,21 @@ export class InvoicesController {
     return this.invoices.paymentInstructions(actor, id);
   }
 
+  @Get('tenants/:tenantId/periods/:month/preview')
+  @RequireOrcaAction('finance.read')
+  @RequireRoles('ORCA_ACCOUNTANT')
+  @ApiOperation({
+    summary:
+      'Accountant previews what closing a seller month would issue (read only)',
+  })
+  previewClose(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('tenantId', ParseUUIDPipe) tenantId: string,
+    @Param('month') month: string,
+  ) {
+    return this.monthly.preview(tenantId, month, actor);
+  }
+
   @Post('tenants/:tenantId/periods/close')
   @RequireOrcaAction('finance.create')
   @RequireRoles('ORCA_ACCOUNTANT')

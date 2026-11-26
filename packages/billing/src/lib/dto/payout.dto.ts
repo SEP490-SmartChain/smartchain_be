@@ -29,6 +29,23 @@ export class PayoutQueryDto extends InvoiceTargetQueryDto {
   limit = 20;
 }
 
+export class OnDemandPayoutCommandDto {
+  @ApiProperty({ format: 'uuid' }) @IsUUID('4') operationKey!: string;
+  @ApiProperty({
+    format: 'date-time',
+    description:
+      'Start of the settled period (inclusive), ISO 8601 with timezone',
+  })
+  @IsDateString({ strict: true })
+  periodFrom!: string;
+  @ApiProperty({
+    format: 'date-time',
+    description:
+      'End of the settled period (exclusive), not in the future; ledger entries posted before it are captured',
+  })
+  @IsDateString({ strict: true })
+  periodTo!: string;
+}
 export class PayoutCommandDto {
   @ApiProperty({ format: 'uuid' }) @IsUUID('4') operationKey!: string;
   @ApiProperty({
@@ -73,6 +90,13 @@ export class PayoutMutationDto {
   @ApiPropertyOptional() transferId?: string;
 }
 export class PayoutStatementViewDto {
+  @ApiProperty({
+    enum: ['WEEKLY', 'ON_DEMAND'],
+    description:
+      'WEEKLY follows the Monday/Tuesday/Wednesday calendar; ON_DEMAND covers an Accountant-chosen period.',
+  })
+  cycleKind!: 'WEEKLY' | 'ON_DEMAND';
+  @ApiProperty() pendingReconBatchCount!: number;
   @ApiProperty() id!: string;
   @ApiProperty() tenantId!: string;
   @ApiProperty() status!: string;
@@ -120,6 +144,7 @@ export class PayoutReviewSummaryDto {
   disputedDebitsVnd!: string;
 }
 export class PayoutTransferViewDto {
+  @ApiProperty() isLate!: boolean;
   @ApiProperty() id!: string;
   @ApiProperty() bankReference!: string;
   @ApiProperty() amountVnd!: string;
@@ -145,4 +170,11 @@ export class PayoutLineViewDto {
   @ApiProperty() postedAt!: string;
   @ApiProperty({ type: [PayoutDisputeViewDto] })
   disputes!: PayoutDisputeViewDto[];
+}
+
+/** Accountant seller picker row: only the fields needed to identify a seller. */
+export interface SellerDirectoryItemDto {
+  id: string;
+  name: string;
+  slug: string;
 }

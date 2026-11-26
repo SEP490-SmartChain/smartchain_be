@@ -55,7 +55,12 @@ export class ReturnPageResponseDto {
 export class ReturnEligibleSourceResponseDto {
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty({ format: 'uuid' }) fulfillmentOrderId!: string;
+  @ApiProperty() orderCode!: string;
+  @ApiProperty() parcelSequenceNo!: number;
+  @ApiProperty({ type: String, nullable: true, format: 'date-time' })
+  deliveredAt!: string | null;
   @ApiProperty() sku!: string;
+  @ApiProperty() productName!: string;
   @ApiProperty() lotCode!: string;
   @ApiProperty() remainingQty!: number;
 }

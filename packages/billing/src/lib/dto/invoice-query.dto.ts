@@ -116,3 +116,14 @@ export class CloseBillingPeriodDto {
 export class ClosedBillingPeriodDto {
   @ApiProperty({ type: [String] }) invoiceIds!: string[];
 }
+
+/** What Chot ky would issue for one seller month; computed without writing anything. */
+export interface ClosePeriodPreviewDto {
+  month: string;
+  alreadyClosed: boolean;
+  billableEventCount: number;
+  billableTotalVnd: string;
+  adjustmentCount: number;
+  adjustmentTotalVnd: string;
+  hasMore: boolean;
+}

@@ -48,12 +48,21 @@ BEGIN
     ON CONFLICT(plan_id,version_no) DO NOTHING;
   SELECT id INTO plan_version_id FROM service_plan_versions WHERE plan_id=fixture_plan_id AND version_no=1;
 
+  -- Created as DRAFT so the return-handling line can be added; published lines are immutable.
   INSERT INTO service_tariff_versions(id,code,version_no,effective_from,status,
     published_by_platform_user_id,updated_at)
-    VALUES(gen_random_uuid(),'LOCAL-SPRINT3-TEST',1,current_date,'PUBLISHED',publisher_id,now())
+    VALUES(gen_random_uuid(),'LOCAL-SPRINT3-TEST',1,current_date,'DRAFT',publisher_id,now())
     ON CONFLICT(code,version_no) DO NOTHING;
   SELECT id INTO service_tariff_id FROM service_tariff_versions
     WHERE code='LOCAL-SPRINT3-TEST' AND version_no=1;
+  -- Contracted return handling (BR-47/INVENTORY.RETURN_TARIFF_REQUIRED): a posted return needs this line.
+  INSERT INTO service_tariff_lines(id,tariff_version_id,fee_type,unit,lower_bound,upper_bound,
+    unit_price_vnd,rounding_policy,updated_at)
+    VALUES(gen_random_uuid(),service_tariff_id,'RETURN_HANDLING','PARCEL',1,NULL,15000,
+      '{"version":1,"rounding":"CEIL_VND"}',now())
+    ON CONFLICT DO NOTHING;
+  UPDATE service_tariff_versions SET status='PUBLISHED',updated_at=now()
+    WHERE id=service_tariff_id AND status='DRAFT';
   INSERT INTO seller_freight_tariff_versions(id,code,version_no,effective_from,status,reference_basis,updated_at)
     VALUES(gen_random_uuid(),'LOCAL-SPRINT3-TEST',1,current_date,'PUBLISHED',
       '{"fixture":"local-sprint3-only"}',now()) ON CONFLICT(code,version_no) DO NOTHING;

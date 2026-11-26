@@ -135,6 +135,9 @@ export class WeeklyPayoutService {
           new Prisma.Decimal(0),
         );
         const id = randomUUID();
+        const [recon] = await tx.$queryRaw<
+          { count: number }[]
+        >`SELECT orca_payout_pending_recon(${tenantId}::uuid,${week.cutoffAt}::timestamptz) AS count`;
         await tx.payoutStatement.create({
           data: {
             id,
@@ -143,6 +146,7 @@ export class WeeklyPayoutService {
             periodEnd: week.periodEnd,
             revision: 1,
             status: 'DRAFT',
+            pendingReconBatchCount: recon?.count ?? 0,
             cutoffAt: week.cutoffAt,
             reviewDeadlineAt: week.reviewDeadlineAt,
             openingBalanceVnd: closing.minus(totalLines),
@@ -169,6 +173,11 @@ export class WeeklyPayoutService {
                   row.orcaPayoutLineLedgerEntryId[0]?.id ?? null,
               })),
           });
+        // Freeze lines while DRAFT, then send atomically before the outbox can publish.
+        await tx.payoutStatement.update({
+          where: { id },
+          data: { status: 'SENT', sentAt: now, version: { increment: 1 } },
+        });
         await tx.outboxEvent.createMany({
           data: [
             {
@@ -184,6 +193,21 @@ export class WeeklyPayoutService {
                 tenantId,
                 statementId: id,
                 cutoffAt: week.cutoffAt.toISOString(),
+                reviewDeadlineAt: week.reviewDeadlineAt.toISOString(),
+              },
+            },
+            {
+              id: randomUUID(),
+              ownerScope: 'TENANT',
+              tenantId,
+              aggregateType: 'payout_statement',
+              aggregateId: id,
+              type: 'payout.sent',
+              schemaVersion: 1,
+              payload: {
+                version: '1.0',
+                tenantId,
+                statementId: id,
                 reviewDeadlineAt: week.reviewDeadlineAt.toISOString(),
               },
             },
@@ -205,6 +229,8 @@ export class WeeklyPayoutService {
           where: {
             tenantId,
             cutoffAt: { not: null },
+            // On-demand statements wait for the Seller's own confirmation; never auto-confirmed.
+            cycleKind: 'WEEKLY',
             status: { in: ['DRAFT', 'SENT'] },
             reviewDeadlineAt: { lte: now },
           },
@@ -226,6 +252,7 @@ export class WeeklyPayoutService {
               id,
               tenantId,
               cutoffAt: { not: null },
+              cycleKind: 'WEEKLY',
               status: { in: ['DRAFT', 'SENT'] },
               reviewDeadlineAt: { lte: now },
             },

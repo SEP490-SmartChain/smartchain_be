@@ -108,6 +108,10 @@ BEGIN
   LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t.table_name);
     EXECUTE format('ALTER TABLE public.%I FORCE  ROW LEVEL SECURITY', t.table_name);
+    -- payout_statements owns its split tenant guard (migration 20261126095000); never restore a catch-all.
+    IF t.table_name = 'payout_statements' THEN
+      CONTINUE;
+    END IF;
     EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON public.%I', t.table_name);
     -- ORCA migrations own resource/action/seller/warehouse policies. Re-running
     -- bootstrap must not restore the legacy tenant-only permissive policy.
@@ -404,7 +408,125 @@ DO $$ BEGIN
    GRANT EXECUTE ON FUNCTION public.orca_report_authorized(text) TO orca_app;
   END IF;
  END IF;
+ IF to_regprocedure('public.orca_recon_link_remittance(uuid,text,numeric,timestamp with time zone,text)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_recon_link_remittance(uuid,text,numeric,timestamptz,text),
+   public.orca_recon_link_sepay(uuid,uuid),public.orca_recon_remittances(uuid),public.orca_recon_cod_aging(integer,integer,text),
+   public.orca_recon_update_dispute(uuid,integer,text,text,numeric,text,jsonb) TO app_user;
+  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='orca_app') THEN
+   GRANT EXECUTE ON FUNCTION public.orca_recon_link_remittance(uuid,text,numeric,timestamptz,text),
+    public.orca_recon_link_sepay(uuid,uuid),public.orca_recon_remittances(uuid),public.orca_recon_cod_aging(integer,integer,text),
+    public.orca_recon_update_dispute(uuid,integer,text,text,numeric,text),public.orca_recon_update_dispute(uuid,integer,text,text,numeric,text,jsonb) TO orca_app;
+  END IF;
+ END IF;
  IF to_regprocedure('public.orca_inventory_warning_days(uuid,uuid,integer)') IS NOT NULL THEN
   GRANT EXECUTE ON FUNCTION public.orca_inventory_warning_days(uuid,uuid,integer) TO app_user;
+ END IF;
+END $$;
+
+-- UC-166 (Report 3 UC-156): revoke direct access (including future blanket/default grants)
+-- and restore narrow EXECUTE privileges for roles provisioned after migrations.
+DO $$ DECLARE principal text; tbl text; BEGIN
+ FOREACH tbl IN ARRAY ARRAY[
+  'public.fulfillment_sla_risk_runs',
+  'public.fulfillment_sla_risk_observations',
+  'public.fulfillment_sla_risk_export_warehouses'
+ ] LOOP
+  IF to_regclass(tbl) IS NOT NULL THEN
+   EXECUTE format('REVOKE ALL ON TABLE %s FROM PUBLIC', tbl);
+   FOREACH principal IN ARRAY ARRAY['app_user','orca_app','orca_worker_app','orca_sla_risk_exporter'] LOOP
+    IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+     EXECUTE format('REVOKE ALL ON TABLE %s FROM %I', tbl, principal);
+    END IF;
+   END LOOP;
+  END IF;
+ END LOOP;
+
+ IF to_regprocedure('public.orca_sla_risk_read_latest(uuid,integer,integer,text,jsonb)') IS NOT NULL THEN
+  REVOKE ALL ON FUNCTION public.orca_sla_risk_read_latest(uuid,integer,integer,text,jsonb) FROM PUBLIC;
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_sla_risk_read_latest(uuid,integer,integer,text,jsonb) TO %I', principal);
+   END IF;
+  END LOOP;
+ ELSIF to_regprocedure('public.orca_sla_risk_read_latest(uuid,integer,integer,text)') IS NOT NULL THEN
+  REVOKE ALL ON FUNCTION public.orca_sla_risk_read_latest(uuid,integer,integer,text) FROM PUBLIC;
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_sla_risk_read_latest(uuid,integer,integer,text) TO %I', principal);
+   END IF;
+  END LOOP;
+ END IF;
+
+ IF to_regprocedure('public.orca_sla_risk_read_picking_targets(uuid,uuid)') IS NOT NULL THEN
+  REVOKE ALL ON FUNCTION public.orca_sla_risk_read_picking_targets(uuid,uuid) FROM PUBLIC;
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_sla_risk_read_picking_targets(uuid,uuid) TO %I', principal);
+   END IF;
+  END LOOP;
+ END IF;
+
+ IF to_regprocedure('public.orca_sla_risk_discover_warehouses(uuid,integer,uuid[],boolean)') IS NOT NULL
+    AND EXISTS(SELECT 1 FROM pg_roles WHERE rolname='orca_worker_app') THEN
+  REVOKE ALL ON FUNCTION
+    public.orca_sla_risk_discover_warehouses(uuid,integer,uuid[],boolean),
+    public.orca_sla_risk_reclaim_expired_run(uuid,integer,integer),
+    public.orca_sla_risk_read_unscored_batch(uuid,uuid,uuid,integer,integer),
+    public.orca_sla_risk_write_scores(uuid,uuid,uuid,integer,jsonb),
+    public.orca_sla_risk_finalize_run(uuid,uuid,uuid,integer,text),
+    public.orca_sla_risk_purge_expired(integer,integer)
+  FROM PUBLIC;
+  GRANT EXECUTE ON FUNCTION
+    public.orca_sla_risk_discover_warehouses(uuid,integer,uuid[],boolean),
+    public.orca_sla_risk_reclaim_expired_run(uuid,integer,integer),
+    public.orca_sla_risk_read_unscored_batch(uuid,uuid,uuid,integer,integer),
+    public.orca_sla_risk_write_scores(uuid,uuid,uuid,integer,jsonb),
+    public.orca_sla_risk_finalize_run(uuid,uuid,uuid,integer,text),
+    public.orca_sla_risk_purge_expired(integer,integer)
+  TO orca_worker_app;
+  IF to_regprocedure('public.orca_sla_risk_capture_and_claim(uuid,timestamptz,text,integer,integer,text,text,text,boolean,text)') IS NOT NULL THEN
+   REVOKE ALL ON FUNCTION public.orca_sla_risk_capture_and_claim(uuid,timestamptz,text,integer,integer,text,text,text,boolean,text) FROM PUBLIC;
+   GRANT EXECUTE ON FUNCTION public.orca_sla_risk_capture_and_claim(uuid,timestamptz,text,integer,integer,text,text,text,boolean,text) TO orca_worker_app;
+  ELSIF to_regprocedure('public.orca_sla_risk_capture_and_claim(uuid,timestamptz,text,integer,integer,text,text,text)') IS NOT NULL THEN
+   REVOKE ALL ON FUNCTION public.orca_sla_risk_capture_and_claim(uuid,timestamptz,text,integer,integer,text,text,text) FROM PUBLIC;
+   GRANT EXECUTE ON FUNCTION public.orca_sla_risk_capture_and_claim(uuid,timestamptz,text,integer,integer,text,text,text) TO orca_worker_app;
+  END IF;
+  IF to_regprocedure('public.orca_sla_risk_reset_epoch(uuid,uuid,uuid,text,text,text,integer,boolean,text)') IS NOT NULL THEN
+   REVOKE ALL ON FUNCTION public.orca_sla_risk_reset_epoch(uuid,uuid,uuid,text,text,text,integer,boolean,text) FROM PUBLIC;
+   GRANT EXECUTE ON FUNCTION public.orca_sla_risk_reset_epoch(uuid,uuid,uuid,text,text,text,integer,boolean,text) TO orca_worker_app;
+  ELSIF to_regprocedure('public.orca_sla_risk_reset_epoch(uuid,uuid,uuid,text,text,text,integer)') IS NOT NULL THEN
+   REVOKE ALL ON FUNCTION public.orca_sla_risk_reset_epoch(uuid,uuid,uuid,text,text,text,integer) FROM PUBLIC;
+   GRANT EXECUTE ON FUNCTION public.orca_sla_risk_reset_epoch(uuid,uuid,uuid,text,text,text,integer) TO orca_worker_app;
+  END IF;
+ END IF;
+
+ IF to_regprocedure('public.orca_sla_risk_export(uuid,timestamptz,timestamptz,timestamptz,integer,text)') IS NOT NULL
+    AND EXISTS(SELECT 1 FROM pg_roles WHERE rolname='orca_sla_risk_exporter') THEN
+  REVOKE ALL ON FUNCTION public.orca_sla_risk_export(uuid,timestamptz,timestamptz,timestamptz,integer,text) FROM PUBLIC;
+  GRANT EXECUTE ON FUNCTION public.orca_sla_risk_export(uuid,timestamptz,timestamptz,timestamptz,integer,text) TO orca_sla_risk_exporter;
+ END IF;
+
+ IF to_regprocedure('public.orca_sla_risk_export_manifest(uuid,timestamptz,timestamptz,timestamptz,integer,text)') IS NOT NULL
+    AND EXISTS(SELECT 1 FROM pg_roles WHERE rolname='orca_sla_risk_exporter') THEN
+  REVOKE ALL ON FUNCTION public.orca_sla_risk_export_manifest(uuid,timestamptz,timestamptz,timestamptz,integer,text) FROM PUBLIC;
+  GRANT EXECUTE ON FUNCTION public.orca_sla_risk_export_manifest(uuid,timestamptz,timestamptz,timestamptz,integer,text) TO orca_sla_risk_exporter;
+ END IF;
+
+ IF to_regprocedure('public.orca_sla_exceptions(boolean,integer,timestamptz,uuid,text)') IS NOT NULL THEN
+  REVOKE ALL ON FUNCTION public.orca_sla_exceptions(boolean,integer,timestamptz,uuid,text) FROM PUBLIC;
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_sla_exceptions(boolean,integer,timestamptz,uuid,text) TO %I', principal);
+   END IF;
+  END LOOP;
+ END IF;
+
+ IF to_regprocedure('public.orca_sla_exceptions(boolean,integer,timestamptz,uuid,text,uuid)') IS NOT NULL THEN
+  REVOKE ALL ON FUNCTION public.orca_sla_exceptions(boolean,integer,timestamptz,uuid,text,uuid) FROM PUBLIC;
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_sla_exceptions(boolean,integer,timestamptz,uuid,text,uuid) TO %I', principal);
+   END IF;
+  END LOOP;
  END IF;
 END $$;

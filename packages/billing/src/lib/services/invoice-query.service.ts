@@ -303,7 +303,11 @@ export class InvoiceQueryService {
       },
     );
     // Rendering does not need to hold a database connection or RLS transaction.
-    const bytes = invoicePdf(invoice, rows);
+    const bytes = invoicePdf(invoice, rows, {
+      bankCode: this.config?.get<string>('SEPAY_BANK_CODE'),
+      accountNumber: this.config?.get<string>('SEPAY_ACCOUNT_NUMBER'),
+      accountName: this.config?.get<string>('SEPAY_ACCOUNT_NAME'),
+    });
     if (bytes.length > 4 * 1024 * 1024)
       throw commercialError(
         'INVOICE_EXPORT_LIMIT',

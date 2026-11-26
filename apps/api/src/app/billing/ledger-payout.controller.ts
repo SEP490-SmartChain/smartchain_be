@@ -33,6 +33,8 @@ import {
   LedgerQueryDto,
   LedgerQueryService,
   LedgerSummaryDto,
+  OnDemandPayoutCommandDto,
+  OnDemandPayoutService,
   PayoutCommandDto,
   PayoutCommandService,
   PayoutDisputeCommandDto,
@@ -71,6 +73,7 @@ export class LedgerPayoutController {
     private readonly payouts: PayoutQueryService,
     private readonly commands: PayoutCommandService,
     private readonly closeout: CloseoutSettlementService,
+    private readonly onDemand: OnDemandPayoutService,
   ) {}
 
   @Get('closeout')
@@ -168,6 +171,28 @@ export class LedgerPayoutController {
     return this.payouts.list(actor, query);
   }
 
+  @Get('statements/awaiting-approval')
+  @RequireRoles('ORCA_ACCOUNTANT')
+  @RequireOrcaAction('finance.read')
+  @ApiPaginatedEnvelope(PayoutStatementViewDto)
+  @ApiOperation({
+    summary:
+      'ORCA Accountant queue of frozen seller statements waiting for approval (all sellers)',
+  })
+  awaitingApproval(@CurrentUser() actor: AuthPrincipal) {
+    return this.payouts.awaitingApproval(actor);
+  }
+
+  @Get('sellers')
+  @RequireRoles('ORCA_ACCOUNTANT')
+  @RequireOrcaAction('finance.read')
+  @ApiOperation({
+    summary: 'ORCA Accountant seller picker: active sellers (id, name, slug)',
+  })
+  sellerDirectory(@CurrentUser() actor: AuthPrincipal) {
+    return this.payouts.sellerDirectory(actor);
+  }
+
   @Get('statements/:id')
   @RequireOrcaAction('finance.read')
   @ApiOkEnvelope(PayoutStatementDetailDto)
@@ -221,6 +246,27 @@ export class LedgerPayoutController {
     @Query() query: PayoutQueryDto,
   ) {
     return this.payouts.lines(actor, id, query);
+  }
+
+  @Post('statements/on-demand')
+  @RequireRoles('ORCA_ACCOUNTANT')
+  @RequireOrcaAction('finance.create')
+  @ApiOperation({
+    summary:
+      'Freeze and send a statement for an Accountant-chosen period without waiting for the weekly cutoff; review, approval and transfer then use the statement commands',
+  })
+  @ApiCreatedEnvelope(PayoutMutationDto)
+  @ApiErrorEnvelope(400, 'Period ends in the future or spans more than 92 days')
+  @ApiErrorEnvelope(
+    422,
+    'No unsettled ledger entries were posted in the chosen period',
+  )
+  createOnDemand(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query() query: InvoiceTargetQueryDto,
+    @Body() command: OnDemandPayoutCommandDto,
+  ) {
+    return this.onDemand.create(actor, query.tenantId, command);
   }
 
   @Post('statements/:id/send')

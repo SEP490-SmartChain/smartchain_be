@@ -10,3 +10,6 @@ export * from './lib/services/carrier-webhook-settings.service';
 export * from './lib/dto/carrier-webhook-settings.dto';
 export * from './lib/services/tracking-ingest.service';
 export * from './lib/services/sla-monitor.service';
+export * from './lib/services/fulfillment-sla-risk.service';
+export * from './lib/dto/fulfillment-sla-risk.dto';
+export * from './lib/fulfillment-sla-risk-worker.module';

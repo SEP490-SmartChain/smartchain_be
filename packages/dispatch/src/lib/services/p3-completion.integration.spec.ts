@@ -79,6 +79,7 @@ class PrivateLabels extends ShipmentLabelStorage {
             timeoutRate: 0,
             returnRate: 0,
             trackingIntervalMs: 100,
+            shippingFeeVnd: '19000',
             ...extra,
           }),
         },
@@ -87,9 +88,15 @@ class PrivateLabels extends ShipmentLabelStorage {
     }
     async function newReturn(): Promise<DispatchJobData> {
       const [source] = await owner.$queryRaw<
-        { id: string; parcelId: string }[]
-      >`SELECT l.id,i.fulfillment_order_id AS "parcelId" FROM fulfillment_item_lots l JOIN fulfillment_order_items i ON i.id=l.fulfillment_item_id WHERE l.tenant_id=${tenantId}::uuid AND l.warehouse_id=${warehouseId}::uuid AND l.picked_qty>=4 AND (SELECT coalesce(sum(r.requested_qty),0) FROM return_lines r WHERE r.fulfillment_item_lot_id=l.id)<l.picked_qty AND NOT EXISTS(SELECT 1 FROM putaway_tasks t JOIN pick_confirmations p ON p.id=t.pick_confirmation_id WHERE p.fulfillment_item_lot_id=l.id AND t.task_kind='PUTBACK') AND EXISTS(SELECT 1 FROM shipments s WHERE s.fulfillment_order_id=i.fulfillment_order_id AND s.direction='OUTBOUND' AND s.delivered_at>transaction_timestamp()-interval '7 days') ORDER BY l.id LIMIT 1`;
+        { id: string; parcelId: string; productId: string }[]
+      >`SELECT l.id,l.product_id AS "productId",i.fulfillment_order_id AS "parcelId" FROM fulfillment_item_lots l JOIN fulfillment_order_items i ON i.id=l.fulfillment_item_id WHERE l.tenant_id=${tenantId}::uuid AND l.warehouse_id=${warehouseId}::uuid AND l.picked_qty>=4 AND (SELECT coalesce(sum(r.requested_qty),0) FROM return_lines r WHERE r.fulfillment_item_lot_id=l.id)<l.picked_qty AND NOT EXISTS(SELECT 1 FROM putaway_tasks t JOIN pick_confirmations p ON p.id=t.pick_confirmation_id WHERE p.fulfillment_item_lot_id=l.id AND t.task_kind='PUTBACK') AND EXISTS(SELECT 1 FROM shipments s WHERE s.fulfillment_order_id=i.fulfillment_order_id AND s.direction='OUTBOUND' AND s.delivered_at>transaction_timestamp()-interval '7 days') ORDER BY l.id LIMIT 1`;
       if (!source) throw new Error('Source fixture required');
+      // The inventory suite also leaves oversized manual-fallback fixtures; make this
+      // partial-return source measurable to exercise automatic authorization end to end.
+      await owner.product.update({
+        where: { id: source.productId },
+        data: { weightG: 100, lengthCm: 10, widthCm: 10, heightCm: 10 },
+      });
       const returns = new ReturnWorkflowService(api, { now: () => new Date() });
       const r = await returns.request(
         {
@@ -113,20 +120,13 @@ class PrivateLabels extends ShipmentLabelStorage {
           action: 'returns.create',
         },
       );
-      await returns.authorize(
-        r.id,
-        {
-          operationId: randomUUID(),
-          expectedVersion: 1,
-          parcel: { weightG: 500, lengthCm: 10, widthCm: 10, heightCm: 10 },
-        },
-        {
-          actorScope: 'PLATFORM',
-          platformUserId: opsId,
-          warehouseId,
-          action: 'returns.update',
-        },
-      );
+      expect(r).toMatchObject({ status: 'AUTHORIZED', version: 1 });
+      expect(
+        await owner.returnOrder.findUniqueOrThrow({ where: { id: r.id } }),
+      ).toMatchObject({
+        autoAuthorizedAt: expect.any(Date),
+        authorizedByPlatformUserId: null,
+      });
       return { tenantId, packageId: r.id, returnOrderId: r.id };
     }
     /** Relay-compatible job reconstructed from the durable due row, exactly like DispatchRelay. */
@@ -262,9 +262,18 @@ class PrivateLabels extends ShipmentLabelStorage {
       db = new PrismaService({
         datasourceUrl: process.env['BILLING_TEST_WORKER_URL'],
       });
-      const r = await owner.returnOrder.findFirstOrThrow({
-        where: { authorizedByPlatformUserId: { not: null } },
-        orderBy: { createdAt: 'desc' },
+      // Select the recall suite's seller/warehouse explicitly; other integration
+      // suites also create newer returns without a recalled delivered lot.
+      const [fixtureReturn] = await owner.$queryRaw<{ id: string }[]>`
+        SELECT r.id FROM return_orders r
+        WHERE r.authorized_by_platform_user_id IS NOT NULL AND EXISTS (
+          SELECT 1 FROM product_lots l JOIN fulfillment_item_lots x ON x.lot_id=l.id
+          WHERE l.status='RECALLED' AND l.tenant_id=r.tenant_id
+            AND x.warehouse_id=r.origin_warehouse_id AND x.picked_qty>0
+        ) ORDER BY r.created_at DESC LIMIT 1`;
+      if (!fixtureReturn) throw new Error('Recall workflow fixture required');
+      const r = await owner.returnOrder.findUniqueOrThrow({
+        where: { id: fixtureReturn.id },
       });
       tenantId = r.tenantId;
       warehouseId = r.originWarehouseId;
@@ -512,7 +521,10 @@ class PrivateLabels extends ShipmentLabelStorage {
       const freight = await owner.billableEvent.findFirstOrThrow({
         where: { refId: job.packageId, componentKey: 'return-freight' },
       });
-      expect(freight.amountVnd.toFixed(0)).toBe('35000');
+      // API pricing charges the booking's actual fee (2026-11-18 decision),
+      // while retaining the independent 35,000 prebooking quote in the snapshot.
+      expect(shipment?.carrierChargedFeeVnd?.toFixed(0)).toBe('19000');
+      expect(freight.amountVnd.toFixed(0)).toBe('19000');
       expect(shipment?.sellerFreightSnapshotVnd?.toFixed(0)).toBe('35000');
       expect(shipment?.dispatchSnapshot).toMatchObject({
         version: 2,
@@ -642,7 +654,7 @@ class PrivateLabels extends ShipmentLabelStorage {
         job.packageId,
         {
           operationId: randomUUID(),
-          expectedVersion: 2,
+          expectedVersion: 1,
           parcelScan: job.packageId,
         },
         {
@@ -1180,6 +1192,11 @@ class PrivateLabels extends ShipmentLabelStorage {
       const claimed = await repository.claimCancel(outboundJob);
       expect(claimed?.lease.shipment.id).toBe(outbound.id);
       if (!claimed) throw new Error('Outbound cancellation claim required');
+      // Re-check under the packing-bound RLS job before calling the carrier.
+      // Using the shipment ID here loses access to the lease and leaves cancellation pending.
+      await expect(repository.cancelStillEligible(claimed.lease)).resolves.toBe(
+        true,
+      );
       await repository.cancelConfirmed(
         outboundJob,
         claimed.lease,

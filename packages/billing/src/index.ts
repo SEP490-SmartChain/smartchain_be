@@ -28,6 +28,7 @@ export { MockOnboardingPaymentService } from './lib/services/mock-onboarding-pay
 export { LedgerQueryService } from './lib/services/ledger-query.service';
 export { PayoutQueryService } from './lib/services/payout-query.service';
 export { PayoutCommandService } from './lib/services/payout-command.service';
+export { OnDemandPayoutService } from './lib/services/on-demand-payout.service';
 export { LedgerFacade } from './lib/services/ledger-facade.service';
 export * from './lib/dto/ledger-query.dto';
 export * from './lib/dto/payout.dto';
