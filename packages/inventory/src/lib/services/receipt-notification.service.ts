@@ -79,11 +79,17 @@ export class ReceiptNotificationService {
     id: string,
     input: ReceiptNotificationClaimDto,
     context: OrcaRlsContext,
+    eligibleFrom: string | null = null,
   ): Promise<ReceiptNotificationClaim> {
     const tenantId = this.owner(context, 'asn_notification.update');
     if (context.actorScope !== 'TENANT') throw failure('FORBIDDEN');
     return this.db.withOrcaContext(context, async (tx) => {
-      await tx.$queryRaw`SELECT id FROM receipt_notifications WHERE id=${id}::uuid AND tenant_id=${tenantId}::uuid FOR UPDATE`;
+      const rows = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM receipt_notifications
+        WHERE id=${id}::uuid AND tenant_id=${tenantId}::uuid
+          AND (${eligibleFrom}::timestamptz IS NULL OR created_at >= ${eligibleFrom}::timestamptz)
+        FOR UPDATE`;
+      if (!rows.length) throw failure('NOT_FOUND');
       const row = await tx.receiptNotification.findFirst({
         where: { id, tenantId },
       });

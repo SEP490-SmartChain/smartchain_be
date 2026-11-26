@@ -2,6 +2,16 @@
 
 ## WF-05 reviewed ASN receipt
 
+For backend-triggered delivery, import `workflows/orca-wf05-webhook-asn-received.json`.
+Bind **ORCA ASN Notification Edge** (HTTP Header Auth with `Authorization` and
+`Bearer <integration key>`) to the webhook and API nodes. Use **ORCA SMTP** and a
+verified From address. The backend worker sends signed ticket batches after Manager
+approval and sweeps for pending notices every 30 seconds. The workflow uses the
+integration key throughout and processes each ticket through claim, SMTP and outcome.
+See the [cutover and canary instructions](../../docs/SS-1073-RECEIVING-NOTIFICATION.md#backend-triggered-wf-05).
+
+### Legacy WF-05
+
 `workflows/orca-wf05-asn-received.json` nhận `asn.received` đã ký, đối chiếu notice của đúng seller,
 claim trước SMTP và ghi outcome độc lập. Recovery chỉ đọc PENDING; claim bị mất phản hồi hoặc
 SMTP UNKNOWN không tự gửi lại. Import inactive, bind Crypto v2 **ORCA ASN Webhook HMAC**,

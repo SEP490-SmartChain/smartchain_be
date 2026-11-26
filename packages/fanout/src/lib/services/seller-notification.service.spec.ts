@@ -59,9 +59,15 @@ function fixture() {
     $executeRaw: jest.fn().mockResolvedValue(0),
     sellerNotification: {
       findFirst: jest.fn(async () => row),
-      findUnique: jest.fn().mockResolvedValue(null),
-      findMany: jest.fn(async () => (row ? [row] : [])),
-      create: jest.fn(async () => row),
+      findMany: jest.fn(
+        async ({ select }: Prisma.SellerNotificationFindManyArgs) =>
+          !select && row ? [row] : [],
+      ),
+      createMany: jest.fn(
+        async (_input: Prisma.SellerNotificationCreateManyArgs) => ({
+          count: 1,
+        }),
+      ),
       update: jest.fn(
         async ({ data }: { data: Partial<SellerNotification> }) => {
           if (!row) throw new Error('Missing fixture row');
@@ -160,16 +166,52 @@ describe('SellerNotificationService', () => {
       data: Array<{ payload: unknown }>;
     };
     expect(isOutboundEventV1(saved.data[0]?.payload)).toBe(true);
-    expect(f.tx.sellerNotification.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        tenantId: f.context.tenantId,
-        dedupKey: `payout.sent:${f.payload.resourceId}:1`,
-      }),
+    expect(f.tx.sellerNotification.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          tenantId: f.context.tenantId,
+          dedupKey: `payout.sent:${f.payload.resourceId}:1`,
+        }),
+      ],
     });
+  });
+  it('avoids the write transaction and lock when the source returns no candidates', async () => {
+    const f = fixture();
+    jest.mocked(f.source.discover).mockResolvedValue([]);
+
+    await expect(
+      f.service.refresh(
+        { ...f.context, action: 'seller_notification.create' },
+        'BILLING',
+      ),
+    ).resolves.toEqual({ captured: 0, hasMore: false });
+
+    expect(f.db.withOrcaActor).toHaveBeenCalledTimes(1);
+    expect(f.tx.$executeRaw).not.toHaveBeenCalled();
+    expect(f.tx.sellerNotification.findMany).not.toHaveBeenCalled();
+    expect(f.tx.outboxEvent.createMany).not.toHaveBeenCalled();
+  });
+  it('preserves a full source page indication without locking for expired candidates', async () => {
+    const f = fixture();
+    jest.mocked(f.source.discover).mockResolvedValue(
+      Array.from({ length: 100 }, () => ({
+        ...f.payload,
+        expiresAt: now.toISOString(),
+      })),
+    );
+
+    await expect(
+      f.service.refresh(
+        { ...f.context, action: 'seller_notification.create' },
+        'BILLING',
+      ),
+    ).resolves.toEqual({ captured: 0, hasMore: true });
+
+    expect(f.tx.$executeRaw).not.toHaveBeenCalled();
   });
   it('returns an existing intent on discovery replay without another event', async () => {
     const f = fixture();
-    f.tx.sellerNotification.findUnique.mockResolvedValue(f.row as never);
+    f.tx.sellerNotification.findMany.mockResolvedValue([f.requiredRow]);
 
     await expect(
       f.service.refresh(
@@ -178,15 +220,17 @@ describe('SellerNotificationService', () => {
       ),
     ).resolves.toMatchObject({ captured: 0 });
 
-    expect(f.tx.sellerNotification.create).not.toHaveBeenCalled();
+    expect(f.tx.sellerNotification.createMany).not.toHaveBeenCalled();
     expect(f.tx.outboxEvent.createMany).not.toHaveBeenCalled();
   });
   it('rejects a changed payload under the same business episode without another event', async () => {
     const f = fixture();
-    f.tx.sellerNotification.findUnique.mockResolvedValue({
-      ...f.requiredRow,
-      payload: { ...f.payload, notBefore: '2026-11-02T03:00:00.000Z' },
-    } as never);
+    f.tx.sellerNotification.findMany.mockResolvedValue([
+      {
+        ...f.requiredRow,
+        payload: { ...f.payload, notBefore: '2026-11-02T03:00:00.000Z' },
+      },
+    ]);
     await expect(
       f.service.refresh(
         { ...f.context, action: 'seller_notification.create' },
@@ -196,6 +240,58 @@ describe('SellerNotificationService', () => {
       code: 'SELLER_NOTIFICATION.SOURCE_CONFLICT',
       category: 'CONFLICT',
     });
+    expect(f.tx.outboxEvent.createMany).not.toHaveBeenCalled();
+  });
+  it('reads dedup keys once and writes one pair of batches for new notices', async () => {
+    const f = fixture();
+    const next = candidate();
+    jest.mocked(f.source.discover).mockResolvedValue([f.payload, next, next]);
+    const dedupKeys = [f.payload, next].map(
+      (item) => `${item.topic}:${item.resourceId}:${item.sourceVersion}`,
+    );
+
+    await expect(
+      f.service.refresh(
+        { ...f.context, action: 'seller_notification.create' },
+        'BILLING',
+      ),
+    ).resolves.toEqual({ captured: 2, hasMore: false });
+
+    expect(f.tx.sellerNotification.findMany).toHaveBeenCalledTimes(1);
+    expect(f.tx.sellerNotification.findMany).toHaveBeenCalledWith({
+      where: { tenantId: f.context.tenantId, dedupKey: { in: dedupKeys } },
+      select: { dedupKey: true, payload: true },
+    });
+    expect(f.tx.sellerNotification.createMany).toHaveBeenCalledTimes(1);
+    expect(f.tx.outboxEvent.createMany).toHaveBeenCalledTimes(1);
+    const saved = f.tx.sellerNotification.createMany.mock.calls.at(0)?.[0].data;
+    const events = f.tx.outboxEvent.createMany.mock.calls.at(0)?.[0].data;
+    expect(saved).toEqual(
+      dedupKeys.map((dedupKey) => expect.objectContaining({ dedupKey })),
+    );
+    expect(
+      Array.isArray(saved) ? saved.map((notice) => notice.id) : undefined,
+    ).toEqual(
+      Array.isArray(events) ? events.map((event) => event.id) : undefined,
+    );
+  });
+  it('rejects conflicting candidates within the same batch before writing either', async () => {
+    const f = fixture();
+    jest
+      .mocked(f.source.discover)
+      .mockResolvedValue([
+        f.payload,
+        { ...f.payload, notBefore: '2026-11-02T03:00:00.000Z' },
+      ]);
+
+    await expect(
+      f.service.refresh(
+        { ...f.context, action: 'seller_notification.create' },
+        'BILLING',
+      ),
+    ).rejects.toMatchObject({ code: 'SELLER_NOTIFICATION.SOURCE_CONFLICT' });
+
+    expect(f.tx.sellerNotification.createMany).not.toHaveBeenCalled();
     expect(f.tx.outboxEvent.createMany).not.toHaveBeenCalled();
   });
   it('rejects an expanded source projection before persisting it', async () => {
@@ -214,7 +310,7 @@ describe('SellerNotificationService', () => {
       ),
     ).rejects.toMatchObject({ code: 'SELLER_NOTIFICATION.INVALID_SOURCE' });
 
-    expect(f.tx.sellerNotification.create).not.toHaveBeenCalled();
+    expect(f.tx.sellerNotification.createMany).not.toHaveBeenCalled();
   });
   it('returns bounded own-seller links without exposing the saved recipient', async () => {
     const f = fixture();
@@ -244,6 +340,39 @@ describe('SellerNotificationService', () => {
         take: 100,
       }),
     );
+  });
+  it('reads at most two pending notices after checking live Owner scope in the same transaction', async () => {
+    const f = fixture();
+    const context = {
+      ...f.context,
+      action: 'seller_notification.read',
+    } as const;
+
+    await expect(
+      f.service.pending(context, 'BILLING', 2),
+    ).resolves.toMatchObject({
+      items: [{ id: f.requiredRow.id }],
+    });
+
+    expect(f.db.withOrcaActor).toHaveBeenCalledTimes(1);
+    expect(f.tx.sellerNotification.findMany).toHaveBeenCalledWith({
+      where: {
+        tenantId: f.context.tenantId,
+        family: 'BILLING',
+        status: 'PENDING',
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take: 2,
+    });
+
+    f.tx.sellerNotification.findMany.mockClear();
+    f.tx.$queryRaw.mockResolvedValueOnce([{ allowed: false }]);
+    await expect(
+      f.service.pending(context, 'BILLING', 2),
+    ).rejects.toMatchObject({
+      code: 'SELLER_NOTIFICATION.FORBIDDEN',
+    });
+    expect(f.tx.sellerNotification.findMany).not.toHaveBeenCalled();
   });
   it('returns NOT_FOUND within the current seller scope', async () => {
     const f = fixture();

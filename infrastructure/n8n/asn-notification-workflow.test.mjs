@@ -139,3 +139,46 @@ test('export binds credential-backed raw HMAC and has bounded claim/outcome reco
   );
   assert.equal(JSON.stringify(workflow).includes(secret), false);
 });
+
+test('backend-triggered export uses the ASN integration credential and processes one claim at a time', async () => {
+  const workflow = JSON.parse(
+    await readFile(
+      new URL(
+        './workflows/orca-wf05-webhook-asn-received.json',
+        import.meta.url,
+      ),
+    ),
+  );
+  const find = (name) => workflow.nodes.find((node) => node.name === name);
+  const trigger = find('Receive ASN tickets from BE');
+  assert.equal(workflow.active, false);
+  assert.equal(trigger.parameters.path, 'orca-wf05-receipt-push');
+  assert.equal(trigger.parameters.authentication, 'headerAuth');
+  assert.equal(trigger.parameters.responseMode, 'responseNode');
+  assert.equal(find('Process one ASN ticket').parameters.batchSize, 1);
+  assert.equal(find('Send reviewed ASN email').retryOnFail, false);
+  assert.deepEqual(
+    workflow.nodes
+      .filter((node) => node.type.endsWith('httpRequest'))
+      .map((node) => [
+        node.parameters.url,
+        node.credentials.httpHeaderAuth.name,
+      ]),
+    ['claim', 'outcome', 'outcome'].map((route) => [
+      `https://api.orcaaxis.tech/api/v1/asn-notification-edge/${route}`,
+      'ORCA ASN Notification Edge',
+    ]),
+  );
+  assert.equal(
+    trigger.credentials.httpHeaderAuth.name,
+    'ORCA ASN Notification Edge',
+  );
+  assert.equal(workflow.settings.saveDataErrorExecution, 'none');
+  assert.equal(workflow.settings.saveDataSuccessExecution, 'none');
+  assert.equal(workflow.settings.saveManualExecutions, false);
+  assert.equal(JSON.stringify(workflow).includes('ORCA Seller JWT'), false);
+  assert.equal(
+    workflow.nodes.some((node) => /scheduleTrigger|postgres/i.test(node.type)),
+    false,
+  );
+});

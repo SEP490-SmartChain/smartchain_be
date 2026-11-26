@@ -578,6 +578,7 @@ enum ReturnStatus {
   RESTOCKED
   QUARANTINED
   COMPLETED
+  CANCELLED
 }
 
 enum ReturnClassification {
@@ -3704,6 +3705,8 @@ model ReturnOrder {
   status                                ReturnStatus
   requestedAt                           DateTime               @map("requested_at") @db.Timestamptz(6)
   authorizedByPlatformUserId            String?                @map("authorized_by_platform_user_id") @db.Uuid
+  /// Set when the system authorized a measured post-delivery request; never with an Ops authorizer.
+  autoAuthorizedAt                      DateTime?              @map("auto_authorized_at") @db.Timestamptz(6)
   arrivedAt                             DateTime?              @map("arrived_at") @db.Timestamptz(6)
   inspectionDueAt                       DateTime?              @map("inspection_due_at") @db.Timestamptz(6)
   externalReturnRef                     String?                @map("external_return_ref")

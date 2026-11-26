@@ -23,6 +23,7 @@ export type RealtimeCategory =
   | 'SYSTEM';
 
 export type RealtimeWakeupTopic =
+  | 'asn_receipt_notification'
   | 'commercial_signnow'
   | 'commercial_activation'
   | 'outbox_realtime';

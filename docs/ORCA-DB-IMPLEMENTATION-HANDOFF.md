@@ -1,5 +1,29 @@
 # Bàn giao DB ORCA cho nhóm phát triển
 
+## Return auto-authorization — 25 November 2026
+
+Migration `20261125090000_return_auto_authorization` adds nullable
+`return_orders.auto_authorized_at`. A check binds it to POST_DELIVERY rows with a
+`reverse_parcel` and no Ops authorizer. The lifecycle guard lets `returns.create` insert
+either an open REQUESTED row or an AUTHORIZED row carrying both markers; the P3 outbox
+guard lets that action emit `return.reverse_requested` only for its own system-authorized
+return. Dispatch scope, reverse booking guard, freight source and reverse cancellation now
+accept Ops or system authorization. Functions are patched from their live definitions and
+the migration aborts if an expected predicate is missing. Return lines may be inserted into
+the measured system-authorized header, and request-scoped packing reads retain the current
+seller/warehouse boundary. Apply before the updated API and worker.
+
+Keep the nullable column and authorization evidence if application rollback is needed.
+An old dispatch worker does not understand system authorization; pause new return intake
+and use a compatible worker to drain pending automatic returns before rolling back that
+worker. Do not erase the system marker or invent an Ops authorizer for existing returns.
+
+Verification: `npm exec nx -- run db:rls` passes on disposable PostgreSQL 15
+(fresh and historical upgrades). `node scripts/run-service-billing-tests.mjs --returns
+--completion` passes on disposable PostgreSQL 16/Redis/HTTP/SMTP: 45 inventory/privacy,
+12 reverse-dispatch, 2 notification and 1 return-handling ledger tests. No project
+database has been migrated by this verification.
+
 ## Verified COD and weekly payout — 22 November 2026
 
 Apply additive migrations `20261122090000_recon_verified_weekly_payout` through

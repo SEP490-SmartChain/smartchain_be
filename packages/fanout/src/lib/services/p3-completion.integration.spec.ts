@@ -56,8 +56,18 @@ const enabled =
         datasourceUrl: process.env['BILLING_TEST_WORKER_URL'],
       });
       repository = new PrismaWebhookDeliveryRepository(db, config);
-      const event = await owner.outboxEvent.findFirstOrThrow({
-        where: { type: 'recall.customer_notification' },
+      // Use the seller exercised by reverse dispatch, rather than an arbitrary
+      // recall event left by the additional inventory suites.
+      const [fixtureEvent] = await owner.$queryRaw<{ id: string }[]>`
+        SELECT e.id FROM outbox_events e
+        WHERE e.type='recall.customer_notification' AND EXISTS (
+          SELECT 1 FROM outbox_events b
+          WHERE b.tenant_id=e.tenant_id AND b.type='return.reverse_booked'
+        ) ORDER BY e.created_at DESC LIMIT 1`;
+      if (!fixtureEvent)
+        throw new Error('Reverse dispatch notification fixture required');
+      const event = await owner.outboxEvent.findUniqueOrThrow({
+        where: { id: fixtureEvent.id },
       });
       tenantId = event.tenantId ?? '';
       server = createServer((req, res) => {

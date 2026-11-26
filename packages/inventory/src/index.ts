@@ -90,6 +90,7 @@ export {
 } from './lib/dto/bin-relocation.dto';
 
 export { ReceiptNotificationService } from './lib/services/receipt-notification.service';
+export { AsnReceiptNotificationEdgeService } from './lib/services/asn-receipt-notification-edge.service';
 export {
   ReceiptNotificationClaimDto,
   ReceiptNotificationOutcomeDto,

@@ -108,6 +108,10 @@ BEGIN
   LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t.table_name);
     EXECUTE format('ALTER TABLE public.%I FORCE  ROW LEVEL SECURITY', t.table_name);
+    -- payout_statements owns its split tenant guard (migration 20261126095000); never restore a catch-all.
+    IF t.table_name = 'payout_statements' THEN
+      CONTINUE;
+    END IF;
     EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON public.%I', t.table_name);
     -- ORCA migrations own resource/action/seller/warehouse policies. Re-running
     -- bootstrap must not restore the legacy tenant-only permissive policy.
