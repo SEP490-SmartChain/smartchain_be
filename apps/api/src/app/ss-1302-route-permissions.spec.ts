@@ -71,6 +71,7 @@ import { ReceiptStockController } from './inbound/receipt-stock.controller';
 import { WarehouseAsnsController } from './inbound/warehouse-asns.controller';
 import { InventoryDigestDeliveryController } from './inventory/inventory-digest-delivery.controller';
 import { ReceiptNotificationController } from './inbound/receipt-notification.controller';
+import { AsnReceiptNotificationEdgeController } from './inbound/asn-receipt-notification-edge.controller';
 import { InventoryDetailController } from './inventory/inventory-detail.controller';
 import { InventoryExpiryController } from './inventory/inventory-expiry.controller';
 import {
@@ -913,6 +914,10 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     // The edge authenticates a dedicated integration key and a scoped delivery ticket.
     controller: SellerNotificationEdgeController,
+    methods: { poll: 'public', claim: 'public', outcome: 'public' },
+  },
+  {
+    controller: AsnReceiptNotificationEdgeController,
     methods: { poll: 'public', claim: 'public', outcome: 'public' },
   },
   {

@@ -107,9 +107,11 @@ const monday = new Date('2026-11-02T00:00:00Z'),
     });
     const context = (actor: AuthPrincipal, op: 'read' | 'create' | 'update') =>
       orcaDatabaseContext(actor, `seller_notification.${op}`);
-    async function seller(roleCode = 'SELLER_OWNER') {
-      const tenantId = randomUUID(),
-        userId = randomUUID();
+    async function seller(
+      roleCode = 'SELLER_OWNER',
+      tenantId: string = randomUUID(),
+    ) {
+      const userId = randomUUID();
       await owner.tenant.create({
         data: { id: tenantId, name: 'SS1035 synthetic seller', slug: tenantId },
       });
@@ -165,8 +167,10 @@ const monday = new Date('2026-11-02T00:00:00Z'),
       });
       return { ...f, id: generated.statementId };
     }
-    async function held(status: 'ON_HOLD' | 'BACKORDER' = 'ON_HOLD') {
-      const f = await seller();
+    async function holdOrder(
+      f: Awaited<ReturnType<typeof seller>>,
+      status: 'ON_HOLD' | 'BACKORDER',
+    ) {
       const order = await owner.order.create({
         data: {
           tenantId: f.tenantId,
@@ -200,6 +204,30 @@ const monday = new Date('2026-11-02T00:00:00Z'),
         },
       });
       return { ...f, order };
+    }
+    async function held(status: 'ON_HOLD' | 'BACKORDER' = 'ON_HOLD') {
+      return holdOrder(await seller(), status);
+    }
+    async function addHeldOrders(
+      f: Awaited<ReturnType<typeof held>>,
+      count: number,
+    ) {
+      const data = Array.from({ length: count }, () => ({
+        ...f.order,
+        id: randomUUID(),
+        externalOrderCode: randomUUID(),
+      }));
+      await owner.order.createMany({ data });
+      await owner.orderStatusHistory.createMany({
+        data: data.map((order) => ({
+          tenantId: f.tenantId,
+          orderId: order.id,
+          toStatus: 'ON_HOLD' as const,
+          changedAt: monday,
+          changedBy: f.userId,
+          actorScope: 'TENANT' as const,
+        })),
+      });
     }
     async function commercial(tiered = false, monthlyFeeVnd = '7000000') {
       const tenantId = randomUUID(),
@@ -497,30 +525,68 @@ const monday = new Date('2026-11-02T00:00:00Z'),
         await owner.invoice.count({ where: { tenantId: f.tenantId } }),
       ).toBe(1);
     });
-    it('rejects missing paired outbox evidence and rolls back the delivery intent', async () => {
-      const f = await seller(),
-        id = randomUUID();
+    it('rolls back the whole notice and outbox batch when one notice has no paired event', async () => {
+      const f = await seller();
+      const pairedId = randomUUID();
+      const unpairedId = randomUUID();
+      const timestamp = monday.toISOString();
+      const payloadFor = (id: string) => ({
+        topic: 'order.on_hold',
+        resourceId: id,
+        sourceVersion: '1',
+        occurredAt: timestamp,
+        notBefore: timestamp,
+        expiresAt: null,
+      });
+      let stagedBatch = false;
       await expect(
-        app.withOrcaActor(context(f.actor, 'create'), (tx) =>
-          tx.sellerNotification.create({
-            data: {
+        app.withOrcaActor(context(f.actor, 'create'), async (tx) => {
+          await tx.sellerNotification.createMany({
+            data: [pairedId, unpairedId].map((id) => ({
               id,
               tenantId: f.tenantId,
               dedupKey: `order.on_hold:${id}:1`,
               family: 'ORDERS',
-              payload: {
-                topic: 'order.on_hold',
-                resourceId: id,
-                sourceVersion: '1',
-                occurredAt: monday.toISOString(),
-                notBefore: monday.toISOString(),
-                expiresAt: null,
+              payload: payloadFor(id),
+            })),
+          });
+          await tx.outboxEvent.createMany({
+            data: [
+              {
+                id: pairedId,
+                tenantId: f.tenantId,
+                ownerScope: 'TENANT',
+                aggregateType: 'seller_notification',
+                aggregateId: pairedId,
+                type: 'seller.notification_requested',
+                schemaVersion: 1,
+                createdAt: monday,
+                payload: {
+                  eventId: pairedId,
+                  eventType: 'seller.notification_requested',
+                  schemaVersion: 1,
+                  occurredAt: timestamp,
+                  recordedAt: timestamp,
+                  ownerScope: 'TENANT',
+                  tenantId: f.tenantId,
+                  warehouseId: null,
+                  payload: payloadFor(pairedId),
+                },
               },
-            },
-          }),
-        ),
+            ],
+          });
+          stagedBatch = true;
+        }),
       ).rejects.toThrow();
-      expect(await owner.sellerNotification.count({ where: { id } })).toBe(0);
+      expect(stagedBatch).toBe(true);
+      expect(
+        await owner.sellerNotification.count({
+          where: { tenantId: f.tenantId },
+        }),
+      ).toBe(0);
+      expect(await owner.outboxEvent.count({ where: { id: pairedId } })).toBe(
+        0,
+      );
     });
     it('isolates other sellers and denies staff and revoked Owners using actual RLS', async () => {
       const f = await commercial();
@@ -547,6 +613,9 @@ const monday = new Date('2026-11-02T00:00:00Z'),
       await owner.userRole.deleteMany({
         where: { tenantId: f.tenantId, userId: f.userId },
       });
+      await expect(
+        service.pending(context(f.actor, 'read'), 'BILLING', 2),
+      ).rejects.toMatchObject({ code: 'SELLER_NOTIFICATION.FORBIDDEN' });
       await expect(
         service.claim(notice.id, randomUUID(), context(f.actor, 'update')),
       ).rejects.toMatchObject({ code: 'SELLER_NOTIFICATION.FORBIDDEN' });
@@ -826,22 +895,7 @@ const monday = new Date('2026-11-02T00:00:00Z'),
     });
     it('advances bounded discovery beyond 100 captured invoices or order episodes', async () => {
       const f = await held();
-      const data = Array.from({ length: 100 }, () => ({
-        ...f.order,
-        id: randomUUID(),
-        externalOrderCode: randomUUID(),
-      }));
-      await owner.order.createMany({ data });
-      await owner.orderStatusHistory.createMany({
-        data: data.map((o) => ({
-          tenantId: f.tenantId,
-          orderId: o.id,
-          toStatus: 'ON_HOLD' as const,
-          changedAt: monday,
-          changedBy: f.userId,
-          actorScope: 'TENANT' as const,
-        })),
-      });
+      await addHeldOrders(f, 100);
       const first = await service.refresh(context(f.actor, 'create'), 'ORDERS');
       const second = await service.refresh(
         context(f.actor, 'create'),
@@ -855,5 +909,86 @@ const monday = new Date('2026-11-02T00:00:00Z'),
         }),
       ).toBe(101);
     });
+
+    it('bounds poll work on empty, sparse and busy seller pages while retaining pagination', async () => {
+      const tenantIdAt = (index: number) =>
+        `ffffffff-ffff-4fff-8fff-${String(index).padStart(12, '0')}`;
+      const firstSeller = await seller('SELLER_OWNER', tenantIdAt(1));
+      for (let index = 2; index <= 11; index++) {
+        await seller('SELLER_OWNER', tenantIdAt(index));
+      }
+      const key = 'synthetic-edge-key-for-poll-benchmark';
+      const edge = new SellerNotificationEdgeService(
+        app,
+        service,
+        () => Promise.reject(new Error('Poll does not read documents')),
+        key,
+        'synthetic-poll-benchmark-ticket-signing-key',
+      );
+      const transaction = jest.spyOn(app, 'withOrcaContext');
+      const sampleCount = 20;
+      const warmupCount = 2;
+      const measurePage = async (
+        label: string,
+        expectedTickets: number,
+        preparePage?: () => Promise<void>,
+      ) => {
+        const durationsMs: number[] = [];
+        const transactionCounts = new Set<number>();
+        for (let sample = 0; sample < warmupCount + sampleCount; sample++) {
+          await preparePage?.();
+          transaction.mockClear();
+          const startedAt = performance.now();
+          const page = await edge.poll(key, 'ORDERS', tenantIdAt(0));
+          const durationMs = performance.now() - startedAt;
+          expect(page.items).toHaveLength(expectedTickets);
+          expect(page.deferredSellers).toBe(0);
+          expect(page.nextCursor).toBe(tenantIdAt(10));
+          if (sample >= warmupCount) {
+            durationsMs.push(durationMs);
+            transactionCounts.add(transaction.mock.calls.length);
+          }
+        }
+        durationsMs.sort((a, b) => a - b);
+        const percentile = (p: number) =>
+          durationsMs[Math.ceil(sampleCount * p) - 1]?.toFixed(2);
+        process.stdout.write(
+          `Seller notice poll ${label}, samples=${durationsMs.length}, p50=${percentile(0.5)}ms, p95=${percentile(0.95)}ms, transactions=${[...transactionCounts].join(',')}\n`,
+        );
+        return [...transactionCounts];
+      };
+
+      try {
+        const empty = await measurePage('empty', 0);
+        const f = await holdOrder(firstSeller, 'ON_HOLD');
+        await service.refresh(context(f.actor, 'create'), 'ORDERS');
+        const sparse = await measurePage('one pending', 1);
+        const busy = await measurePage('20 new', 2, () => addHeldOrders(f, 20));
+        const firstPending = await owner.sellerNotification.findMany({
+          where: { tenantId: f.tenantId, family: 'ORDERS', status: 'PENDING' },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          take: 2,
+          select: { id: true },
+        });
+        const firstPage = await edge.poll(key, 'ORDERS', tenantIdAt(0));
+        expect(
+          firstPage.items.map(({ ticket }) => {
+            const [payload] = ticket.split('.');
+            if (!payload) throw new Error('Expected signed ticket payload');
+            return JSON.parse(Buffer.from(payload, 'base64url').toString()).id;
+          }),
+        ).toEqual(firstPending.map(({ id }) => id));
+        expect(await edge.poll(key, 'ORDERS', tenantIdAt(10))).toEqual({
+          items: [],
+          deferredSellers: 0,
+          nextCursor: null,
+        });
+        expect(empty).toEqual([31]);
+        expect(sparse).toEqual([31]);
+        expect(busy).toEqual([32]);
+      } finally {
+        transaction.mockRestore();
+      }
+    }, 30_000);
   },
 );

@@ -131,6 +131,12 @@ eligible notices. The existing delivery table prevents both workflows or a
 replayed webhook from sending twice. Disable the scheduled shared workflows
 when switching over to backend-triggered delivery.
 
+The worker reports `SELLER_NOTIFICATION.DISPATCH_SLOW` when the API poll or
+n8n webhook stage takes at least two seconds. Failed stages report
+`SELLER_NOTIFICATION.DISPATCH_RETRY`. Both report the family, stage, duration
+in milliseconds, and HTTP status when received. Use `stage: poll` for API and
+database investigation and `stage: webhook` for investigation of n8n ingress.
+
 Use the shared WF-11/WF-13 exports for system-wide automatic delivery. They
 poll once per minute, so issuance, order-state changes and time-based reminders
 use the same discovery path. Each successful poll advances a cursor over ten
@@ -138,6 +144,11 @@ sellers and returns at most two pending delivery tickets per seller. The BE
 reuses the existing eligibility and durable claim/outcome rules. Each workflow
 only requests its own family (`BILLING` or `ORDERS`). This mode does not depend
 on configuring a webhook or login credential for every workspace.
+
+When no notification is due, refresh skips the write transaction and advisory
+lock. New notifications and their paired outbox events are saved in one
+transaction. The edge poll reads at most two pending notices per seller after
+checking live Owner access in the same read transaction.
 
 1. Apply `20261118120000_seller_notification_edge_directory` before deploying the
    new API. Configure `SELLER_PORTAL_URL` with the portal origin and set

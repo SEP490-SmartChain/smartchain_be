@@ -47,9 +47,11 @@ import {
 } from '@orca/fanout';
 import { AuthGuard, IamModule } from '@orca/iam';
 import {
+  AsnReceiptNotificationEdgeService,
   InventoryClock,
   InventoryModule,
   PutawayPlanningService,
+  ReceiptNotificationService,
 } from '@orca/inventory';
 import { OrdersModule, OrderNotificationSource } from '@orca/orders';
 import {
@@ -105,6 +107,7 @@ import { InventoryNotificationSettingsController } from './inventory/inventory-n
 import { WarehouseInventoryNotificationSettingsController } from './inventory/inventory-notification-settings.controller';
 import { InventoryDigestDeliveryController } from './inventory/inventory-digest-delivery.controller';
 import { ReceiptNotificationController } from './inbound/receipt-notification.controller';
+import { AsnReceiptNotificationEdgeController } from './inbound/asn-receipt-notification-edge.controller';
 import { WarehouseController } from './warehouse/warehouse.controller';
 import { AdminDivisionsController } from './warehouse/admin-divisions.controller';
 import { WarehouseVisualLayoutController } from './warehouse/warehouse-visual-layout.controller';
@@ -249,6 +252,7 @@ import { createLoggerParams } from './config/logger.config';
     WarehouseInventoryNotificationSettingsController,
     InventoryDigestDeliveryController,
     ReceiptNotificationController,
+    AsnReceiptNotificationEdgeController,
     ProductSyncController,
     UploadsController,
     AsnController,
@@ -268,6 +272,26 @@ import { createLoggerParams } from './config/logger.config';
     NotificationCenterController,
   ],
   providers: [
+    {
+      provide: AsnReceiptNotificationEdgeService,
+      inject: [PrismaService, ReceiptNotificationService, ConfigService],
+      useFactory: (
+        db: PrismaService,
+        notices: ReceiptNotificationService,
+        config: ConfigService,
+      ) =>
+        new AsnReceiptNotificationEdgeService(db, notices, {
+          accessKey: config.get<string>('ORCA_ASN_NOTIFICATION_EDGE_KEY') ?? '',
+          ticketKey:
+            config.get<string>('ORCA_ASN_NOTIFICATION_TICKET_KEY') ?? '',
+          eligibleFrom:
+            config.get<string>('ORCA_ASN_NOTIFICATION_EDGE_FROM') ?? '',
+          allowedTenantId:
+            config
+              .get<string>('ORCA_ASN_NOTIFICATION_EDGE_TENANT_ID')
+              ?.toLowerCase() || null,
+        }),
+    },
     {
       provide: SellerNotificationEdgeService,
       inject: [

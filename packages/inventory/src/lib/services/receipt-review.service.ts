@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { Prisma, type ReceiptReview } from '@prisma/client';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
 import {
@@ -167,6 +167,8 @@ function readiness(receipt: Receipt, hasEvidence: boolean) {
 }
 @Injectable()
 export class ReceiptReviewService {
+  private readonly logger = new Logger(ReceiptReviewService.name);
+
   constructor(
     private readonly db: PrismaService,
     private readonly clock: InventoryClock,
@@ -305,7 +307,7 @@ export class ReceiptReviewService {
                 'CONFLICT',
                 'This operation already belongs to a different review.',
               );
-            return project(prior);
+            return { result: project(prior), hasNewNotice: false };
           }
           const state = readiness(
             receipt,
@@ -582,13 +584,25 @@ export class ReceiptReviewService {
               ],
             });
           }
-          return project(review);
+          return {
+            result: project(review),
+            hasNewNotice: input.decision === 'APPROVE',
+          };
         })
-        .then((res) => {
+        .then(({ result, hasNewNotice }) => {
           void this.realtime
             ?.publishWakeup('outbox_realtime')
             .catch(() => undefined);
-          return res;
+          if (hasNewNotice) {
+            void this.realtime
+              ?.publishWakeup('asn_receipt_notification')
+              .catch(() => {
+                this.logger.warn({
+                  code: 'RECEIPT_NOTIFICATION.EDGE_WAKEUP_FAILED',
+                });
+              });
+          }
+          return result;
         });
     } catch (error) {
       if (

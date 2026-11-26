@@ -1,0 +1,378 @@
+{
+  "id": "orcaWf05ReceiptPushV1",
+  "name": "ORCA WF-05 webhook — reviewed ASN receipt notification",
+  "active": false,
+  "nodes": [
+    {
+      "id": "push",
+      "name": "Receive ASN tickets from BE",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "orca-wf05-receipt-push",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "orca-wf05-receipt-push",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "orca-asn-notification-edge-placeholder",
+          "name": "ORCA ASN Notification Edge"
+        }
+      }
+    },
+    {
+      "id": "validate",
+      "name": "Validate ASN ticket batch",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 0],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const body = $input.first().json.body;\nconst items = body?.items;\nconst valid = body && Object.keys(body).length === 1 &&\n  Array.isArray(items) && items.length >= 1 && items.length <= 20 &&\n  items.every(item => item && Object.keys(item).length === 1 &&\n    typeof item.ticket === 'string' && item.ticket.length <= 1024 &&\n    /^[a-zA-Z0-9_-]+\\.[a-zA-Z0-9_-]+$/.test(item.ticket));\nreturn [{json: valid ? {valid: true, items} : {valid: false}}];"
+      }
+    },
+    {
+      "id": "is-batch",
+      "name": "Valid ASN ticket batch?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [440, 0],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "is-batch-condition",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "accept",
+      "name": "Acknowledge ASN batch",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [660, -80],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"accepted\":true}",
+        "options": { "responseCode": 200 }
+      }
+    },
+    {
+      "id": "reject",
+      "name": "Reject ASN batch",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [660, 120],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"code\":\"WF05.INVALID_TICKET_BATCH\"}",
+        "options": { "responseCode": 400 }
+      }
+    },
+    {
+      "id": "expand",
+      "name": "Expand ASN tickets",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [880, -80],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return $input.first().json.items.map(({ticket}) => ({json:{ticket}}));"
+      }
+    },
+    {
+      "id": "loop",
+      "name": "Process one ASN ticket",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [1100, -80],
+      "parameters": { "batchSize": 1, "options": {} }
+    },
+    {
+      "id": "reference",
+      "name": "Generate edge delivery claim",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [1320, -80],
+      "parameters": {
+        "action": "generate",
+        "encodingType": "uuid",
+        "dataPropertyName": "claimRef"
+      }
+    },
+    {
+      "id": "claim",
+      "name": "Claim ASN email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1540, -80],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.orcaaxis.tech/api/v1/asn-notification-edge/claim",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ticket:$json.ticket, claimRef:$json.claimRef}) }}",
+        "options": {
+          "timeout": 5000,
+          "redirect": { "redirect": { "followRedirects": false } }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "orca-asn-notification-edge-placeholder",
+          "name": "ORCA ASN Notification Edge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "first",
+      "name": "First ASN email claim?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1760, -80],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "first-condition",
+              "leftValue": "={{ $json.success === true && $json.data?.shouldSend === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "send",
+      "name": "Send reviewed ASN email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1980, -80],
+      "parameters": {
+        "fromEmail": "notifications@example.invalid",
+        "toEmail": "={{ $json.data.notice.recipient }}",
+        "subject": "ORCA — Kết quả nhận hàng",
+        "emailFormat": "text",
+        "text": "=ASN: {{ $json.data.notice.payload.asnCode }}\nĐã kiểm đếm: {{ $json.data.notice.payload.receivedQty }}\nChấp nhận: {{ $json.data.notice.payload.acceptedQty }}\nCách ly: {{ $json.data.notice.payload.quarantinedQty }}\nTừ chối: {{ $json.data.notice.payload.rejectedQty }}\nSố lượng chấp nhận sẽ có thể bán sau khi nhân viên xác nhận cất hàng. Xem ASN trong tài khoản ORCA của bạn.",
+        "options": {}
+      },
+      "credentials": {
+        "smtp": { "id": "orca-smtp-placeholder", "name": "ORCA SMTP" }
+      },
+      "retryOnFail": false,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "delivered",
+      "name": "Record ASN SMTP acknowledgement",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2200, -160],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.orcaaxis.tech/api/v1/asn-notification-edge/outcome",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ticket:$('Generate edge delivery claim').item.json.ticket, claimRef:$('Generate edge delivery claim').item.json.claimRef, status:'DELIVERED'}) }}",
+        "options": {
+          "timeout": 5000,
+          "redirect": { "redirect": { "followRedirects": false } }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "orca-asn-notification-edge-placeholder",
+          "name": "ORCA ASN Notification Edge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "unknown",
+      "name": "Record ASN SMTP uncertainty",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2200, 40],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.orcaaxis.tech/api/v1/asn-notification-edge/outcome",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ticket:$('Generate edge delivery claim').item.json.ticket, claimRef:$('Generate edge delivery claim').item.json.claimRef, status:'UNKNOWN'}) }}",
+        "options": {
+          "timeout": 5000,
+          "redirect": { "redirect": { "followRedirects": false } }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "orca-asn-notification-edge-placeholder",
+          "name": "ORCA ASN Notification Edge"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "error",
+      "name": "Report ASN delivery API error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2460, 180],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "console.warn('WF05.EDGE_DELIVERY_API_FAILED'); return [{json:{failed:true}}];"
+      }
+    }
+  ],
+  "connections": {
+    "Receive ASN tickets from BE": {
+      "main": [
+        [{ "node": "Validate ASN ticket batch", "type": "main", "index": 0 }]
+      ]
+    },
+    "Validate ASN ticket batch": {
+      "main": [
+        [{ "node": "Valid ASN ticket batch?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Valid ASN ticket batch?": {
+      "main": [
+        [{ "node": "Acknowledge ASN batch", "type": "main", "index": 0 }],
+        [{ "node": "Reject ASN batch", "type": "main", "index": 0 }]
+      ]
+    },
+    "Acknowledge ASN batch": {
+      "main": [[{ "node": "Expand ASN tickets", "type": "main", "index": 0 }]]
+    },
+    "Expand ASN tickets": {
+      "main": [
+        [{ "node": "Process one ASN ticket", "type": "main", "index": 0 }]
+      ]
+    },
+    "Process one ASN ticket": {
+      "main": [
+        [],
+        [{ "node": "Generate edge delivery claim", "type": "main", "index": 0 }]
+      ]
+    },
+    "Generate edge delivery claim": {
+      "main": [[{ "node": "Claim ASN email", "type": "main", "index": 0 }]]
+    },
+    "Claim ASN email": {
+      "main": [
+        [{ "node": "First ASN email claim?", "type": "main", "index": 0 }],
+        [
+          {
+            "node": "Report ASN delivery API error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "First ASN email claim?": {
+      "main": [
+        [{ "node": "Send reviewed ASN email", "type": "main", "index": 0 }],
+        [{ "node": "Process one ASN ticket", "type": "main", "index": 0 }]
+      ]
+    },
+    "Send reviewed ASN email": {
+      "main": [
+        [
+          {
+            "node": "Record ASN SMTP acknowledgement",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [{ "node": "Record ASN SMTP uncertainty", "type": "main", "index": 0 }]
+      ]
+    },
+    "Record ASN SMTP acknowledgement": {
+      "main": [
+        [{ "node": "Process one ASN ticket", "type": "main", "index": 0 }],
+        [
+          {
+            "node": "Report ASN delivery API error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record ASN SMTP uncertainty": {
+      "main": [
+        [{ "node": "Process one ASN ticket", "type": "main", "index": 0 }],
+        [
+          {
+            "node": "Report ASN delivery API error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report ASN delivery API error": {
+      "main": [
+        [{ "node": "Process one ASN ticket", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Ho_Chi_Minh",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "executionTimeout": 120
+  },
+  "pinData": {}
+}
