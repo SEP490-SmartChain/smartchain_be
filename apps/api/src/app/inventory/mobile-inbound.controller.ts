@@ -5,16 +5,10 @@ import {
   HttpCode,
   HttpException,
   Param,
-  ParseUUIDPipe,
   Post,
   Query,
 } from '@nestjs/common';
-import {
-  ApiBearerAuth,
-  ApiOperation,
-  ApiProperty,
-  ApiTags,
-} from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import { CurrentUser, RequireRoles, type AuthPrincipal } from '@orca/iam';
 import {
@@ -26,7 +20,6 @@ import {
   type MobileInspectionOutcome,
   type MobileInspectionSessionDto,
   type MobilePutawayCompletionDto,
-  type MobilePutawayPreparationDto,
   type MobileVideoEvidenceSummaryDto,
   type PresignMobileVideoDto,
   type PresignMobileVideoResponseDto,
@@ -34,20 +27,7 @@ import {
   type SubmitMobileCountLineInput,
 } from '@orca/inventory';
 
-import { ApiOkEnvelope } from '../common/openapi/api-envelope.decorator';
 import { MobileInboundServiceAdapter } from './mobile-inbound.service-adapter';
-
-class MobilePutawayPreparationResponseDto
-  implements MobilePutawayPreparationDto
-{
-  @ApiProperty({ format: 'uuid' }) asnId!: string;
-  @ApiProperty({ format: 'uuid' }) receiptId!: string;
-  @ApiProperty() receiptVersion!: number;
-  @ApiProperty({ enum: ['READY', 'WAITING', 'BLOCKED', 'NO_PUTAWAY'] })
-  status!: MobilePutawayPreparationDto['status'];
-  @ApiProperty({ type: String, nullable: true })
-  reason!: MobilePutawayPreparationDto['reason'];
-}
 
 type JsonObject = Record<string, unknown>;
 
@@ -250,36 +230,6 @@ export class MobileInboundController {
   ): Promise<MobileCountSubmissionResultDto> {
     const input = this.parseSubmitCount(body);
     return this.adapter.submitCount(principal, warehouseId, asnId, input);
-  }
-
-  @Post('asns/:asnId/prepare-putaway')
-  @HttpCode(200)
-  @ApiOperation({
-    summary:
-      'Prepare putaway tasks for the selected receipt and return readiness',
-  })
-  @ApiOkEnvelope(MobilePutawayPreparationResponseDto)
-  preparePutaway(
-    @CurrentUser() principal: AuthPrincipal,
-    @Param('warehouseId', new ParseUUIDPipe({ version: '4' }))
-    warehouseId: string,
-    @Param('asnId', new ParseUUIDPipe({ version: '4' })) asnId: string,
-    @Body() body?: unknown,
-  ): Promise<MobilePutawayPreparationDto> {
-    const input = body === undefined ? {} : body;
-    if (
-      !isRecord(input) ||
-      Object.keys(input).some((key) => key !== 'retryFailed') ||
-      ('retryFailed' in input && typeof input['retryFailed'] !== 'boolean')
-    ) {
-      throw invalidInput('retryFailed must be an optional boolean.');
-    }
-    return this.adapter.preparePutaway(
-      principal,
-      warehouseId,
-      asnId,
-      input['retryFailed'] === true,
-    );
   }
 
   @Post('asns/:asnId/confirm-putaway')

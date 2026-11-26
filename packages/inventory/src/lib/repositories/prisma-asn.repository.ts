@@ -9,9 +9,7 @@ import { asnError } from '../domain/asn.errors';
 import type {
   AsnListFilter,
   AsnPage,
-  AsnSubmitCheck,
   AsnSummary,
-  AsnWarehouseStorageCapacity,
   CancelAsnInput,
   CreateAsnInput,
   UpdateAsnInput,
@@ -89,42 +87,6 @@ function normalizeLines(lines: CreateAsnInput['lines']) {
 export class PrismaAsnRepository extends AsnRepository {
   constructor(private readonly db: PrismaService) {
     super();
-  }
-
-  override warehouseStorageCapacity(
-    warehouseId: string,
-    context: OrcaRlsContext,
-  ): Promise<AsnWarehouseStorageCapacity | null> {
-    return this.db.withOrcaContext(context, async (tx) => {
-      const [capacity] = await tx.$queryRaw<AsnWarehouseStorageCapacity[]>`
-        SELECT "warehouseId", "availableVolumeM3"
-        FROM public.orca_asn_warehouse_storage_capacity(${warehouseId}::uuid)
-      `;
-      return capacity ?? null;
-    });
-  }
-
-  override submitCheck(
-    id: string,
-    context: OrcaRlsContext,
-  ): Promise<AsnSubmitCheck> {
-    this.seller(context);
-    return this.db.withOrcaContext(context, async (tx) => {
-      const quota = await this.readWarehouseQuota(tx, id);
-      const [capacity] = await tx.$queryRaw<AsnWarehouseStorageCapacity[]>`
-        SELECT "warehouseId", "availableVolumeM3"
-        FROM public.orca_asn_warehouse_storage_capacity(${quota.warehouseId}::uuid)
-      `;
-      const availableVolumeM3 = capacity?.availableVolumeM3 ?? null;
-      return {
-        ...quota,
-        availableVolumeM3,
-        volumeFits:
-          quota.declaredVolumeM3 === null || availableVolumeM3 === null
-            ? null
-            : new Prisma.Decimal(quota.declaredVolumeM3).lte(availableVolumeM3),
-      };
-    });
   }
 
   override async skuOptions(filter: AsnListFilter, context: OrcaRlsContext) {
@@ -405,7 +367,6 @@ export class PrismaAsnRepository extends AsnRepository {
       if (current.status !== editable)
         throw asnError('INVALID_STATE', 'Only a draft ASN can be submitted.');
       this.version(current, version);
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`asn-warehouse-quota:${tenantId}`}, 0))`;
       await this.assertIntake(
         tx,
         tenantId,
@@ -419,22 +380,6 @@ export class PrismaAsnRepository extends AsnRepository {
           'An ASN must contain at least one line.',
         );
       await this.assertProducts(tx, tenantId, lines);
-      const {
-        warehouseAllowance,
-        occupiedWarehouseCount,
-        projectedWarehouseCount,
-      } = await this.readWarehouseQuota(tx, id);
-      if (projectedWarehouseCount > warehouseAllowance) {
-        throw asnError(
-          'WAREHOUSE_LIMIT_EXCEEDED',
-          'The requested warehouse would exceed the current service plan allowance.',
-          {
-            warehouseAllowance,
-            occupiedWarehouseCount,
-            projectedWarehouseCount,
-          },
-        );
-      }
       const cartonLabelRefs = Array.from(
         { length: current.cartonCount },
         (_, index) =>
@@ -545,28 +490,6 @@ export class PrismaAsnRepository extends AsnRepository {
       include: asnInclude,
     });
   }
-  private async readWarehouseQuota(
-    tx: Prisma.TransactionClient,
-    id: string,
-  ): Promise<Omit<AsnSubmitCheck, 'availableVolumeM3' | 'volumeFits'>> {
-    type QuotaRow = Omit<
-      AsnSubmitCheck,
-      'availableVolumeM3' | 'volumeFits' | 'warehouseAllowance'
-    > & {
-      warehouseAllowance: number | null;
-    };
-    const [quota] = await tx.$queryRaw<QuotaRow[]>`
-      SELECT * FROM public.orca_asn_warehouse_quota(${id}::uuid)
-    `;
-    if (!quota) throw asnError('NOT_FOUND', 'ASN draft was not found.');
-    if (quota.warehouseAllowance === null)
-      throw asnError(
-        'WAREHOUSE_QUOTA_UNAVAILABLE',
-        'No warehouse allowance is available for the current service plan.',
-      );
-    return { ...quota, warehouseAllowance: quota.warehouseAllowance };
-  }
-
   private async assertIntake(
     tx: Prisma.TransactionClient,
     tenantId: string,

@@ -17,7 +17,6 @@ All routes live under `/api/v1/warehouses/:warehouseId/mobile-inbound` and requi
 | POST   | `/asns/:asnId/evidence/:evidenceId/confirm` | C04     |
 | GET    | `/asns/:asnId/evidence`                     | C04     |
 | POST   | `/asns/:asnId/submit-count`                 | C05     |
-| POST   | `/asns/:asnId/prepare-putaway`              | C06     |
 | GET    | `/bins/lookup?code=…`                       | C06     |
 | POST   | `/asns/:asnId/confirm-putaway`              | C06     |
 
@@ -168,15 +167,8 @@ end-to-end orchestration against the existing services:
 `ReceiptInspectionService` (accepted intact units) →
 `ReceiptDiscrepancyService` → `ReceiptReviewService` (Staff self-review) →
 `ReceiptStockService` (first available receiving bin) →
-`prepare-putaway` → `q.inbound.putaway` (worker creates missing tasks) →
-`PutawayBinOverrideService` (scanned storage bin) →
+`PutawayPlanningService` → `PutawayBinOverrideService` (scanned storage bin) →
 `PutawayConfirmationService` (derived from-bin/SKU/lot scans).
-
-`prepare-putaway` checks the current receipt round and reports `READY` only
-when persisted tasks cover the accepted quantities. It returns a reason for
-`WAITING`, `BLOCKED`, or `NO_PUTAWAY`. Mobile keeps the bin scanner closed
-until `READY`. Repeated requests reuse the job for each receiving record.
-A subsequent call with `retryFailed: true` requeues a failed planning job.
 
 Quantity discrepancies now create an `OPEN` `inbound_discrepancies` row with
 `seller_acknowledged_at = null` and enqueue

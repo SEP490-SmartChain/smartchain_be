@@ -2,7 +2,6 @@ import {
   Body,
   Controller,
   Get,
-  Header,
   HttpCode,
   Param,
   ParseUUIDPipe,
@@ -26,9 +25,7 @@ import {
   CancelAsnDto,
   type AsnLineSummary,
   type AsnPage,
-  type AsnSubmitCheck,
   type AsnSummary,
-  type AsnWarehouseStorageCapacity,
   UpdateAsnDto,
   AllocationSuggestionService,
   AllocationSuggestionQueryDto,
@@ -99,33 +96,6 @@ class AsnSkuOptionResponseDto {
   @ApiProperty() trackExpiry!: boolean;
 }
 
-class AsnWarehouseStorageCapacityResponseDto
-  implements AsnWarehouseStorageCapacity
-{
-  @ApiProperty({ format: 'uuid' }) warehouseId!: string;
-  @ApiProperty({
-    type: String,
-    nullable: true,
-    description:
-      'Unoccupied and unreserved storage volume in cubic metres, or null if unknown',
-  })
-  availableVolumeM3!: string | null;
-}
-
-class AsnSubmitCheckResponseDto implements AsnSubmitCheck {
-  @ApiProperty({ format: 'uuid' }) warehouseId!: string;
-  @ApiProperty() warehouseAllowance!: number;
-  @ApiProperty() occupiedWarehouseCount!: number;
-  @ApiProperty() projectedWarehouseCount!: number;
-  @ApiProperty({ type: String, nullable: true }) declaredVolumeM3!:
-    | string
-    | null;
-  @ApiProperty({ type: String, nullable: true }) availableVolumeM3!:
-    | string
-    | null;
-  @ApiProperty({ type: Boolean, nullable: true }) volumeFits!: boolean | null;
-}
-
 @ApiTags('inbound')
 @ApiBearerAuth()
 @ApiErrorEnvelope(401, 'Authentication is required')
@@ -178,25 +148,6 @@ export class AsnController {
     );
   }
 
-  @Get('warehouses/:warehouseId/storage-capacity')
-  @Header('Cache-Control', 'private, no-store')
-  @RequireOrcaAction('asn.create')
-  @ApiOperation({
-    summary: 'Read available storage volume for an active ASN destination',
-  })
-  @ApiOkEnvelope(AsnWarehouseStorageCapacityResponseDto)
-  @ApiErrorEnvelope(404, 'Active ASN destination not found')
-  warehouseStorageCapacity(
-    @CurrentUser() actor: AuthPrincipal,
-    @Param('warehouseId', new ParseUUIDPipe({ version: '4' }))
-    warehouseId: string,
-  ): Promise<AsnWarehouseStorageCapacity> {
-    return this.asns.warehouseStorageCapacity(
-      warehouseId,
-      orcaDatabaseContext(actor, 'asn.create', { warehouseId }),
-    );
-  }
-
   @Get()
   @RequireOrcaAction('asn.read')
   @ApiOperation({
@@ -232,22 +183,6 @@ export class AsnController {
         warehouseId: dto.warehouseId,
       }),
     );
-  }
-
-  @Get(':id/submit-check')
-  @Header('Cache-Control', 'private, no-store')
-  @RequireOrcaAction('asn.create')
-  @ApiOperation({
-    summary:
-      'Compare draft ASN volume and current service plan warehouse usage',
-  })
-  @ApiOkEnvelope(AsnSubmitCheckResponseDto)
-  @ApiErrorEnvelope(409, 'Current plan warehouse allowance unavailable')
-  submitCheck(
-    @CurrentUser() actor: AuthPrincipal,
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
-  ): Promise<AsnSubmitCheck> {
-    return this.asns.submitCheck(id, orcaDatabaseContext(actor, 'asn.create'));
   }
 
   @Get(':id')
@@ -289,10 +224,7 @@ export class AsnController {
     summary: 'Submit a draft ASN and generate carton label references (UC-34)',
   })
   @ApiOkEnvelope(AsnResponseDto)
-  @ApiErrorEnvelope(
-    409,
-    'ASN state/version conflict or service plan warehouse quota prevents submission',
-  )
+  @ApiErrorEnvelope(409, 'ASN is no longer draft or version changed')
   submit(
     @CurrentUser() actor: AuthPrincipal,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,

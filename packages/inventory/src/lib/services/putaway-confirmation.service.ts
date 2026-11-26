@@ -50,25 +50,6 @@ export class PutawayConfirmationService {
       return readWaitingPutaway(tx, context.warehouseId, cursor);
     });
   }
-  async waitingForAsn(context: OrcaRlsContext, asnId: string) {
-    this.scope(context, 'asn.read');
-    return this.db.withOrcaContext(context, async (tx) => {
-      await this.role(tx, false);
-      const items = [];
-      let cursor: string | null = null;
-      do {
-        const page = await readWaitingPutaway(
-          tx,
-          context.warehouseId,
-          cursor ?? undefined,
-          asnId,
-        );
-        items.push(...page.items);
-        cursor = page.nextCursor;
-      } while (cursor);
-      return items;
-    });
-  }
   async list(context: OrcaRlsContext, cursor?: string) {
     this.scope(context, 'putaway.read');
     return this.db.withOrcaContext(context, async (tx) => {
