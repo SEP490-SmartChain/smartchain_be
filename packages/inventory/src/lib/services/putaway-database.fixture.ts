@@ -109,6 +109,10 @@ export async function startPutawayTestDatabase(): Promise<PutawayTestDatabase> {
     sql(
       "GRANT CONNECT ON DATABASE orca_test TO orca_app; GRANT USAGE ON SCHEMA public TO orca_app; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO orca_app; GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO orca_app; ALTER ROLE orca_worker_app LOGIN PASSWORD 'putaway-test-only' NOSUPERUSER NOBYPASSRLS;",
     );
+    // Mirror the CI grant for this restricted role's putaway_tasks update policy.
+    sql(
+      'GRANT EXECUTE ON FUNCTION public.orca_putback_actor(uuid,uuid,uuid) TO orca_app;',
+    );
     const port = docker(['port', container, '5432/tcp']).match(
       /^127\.0\.0\.1:(\d+)$/,
     )?.[1];

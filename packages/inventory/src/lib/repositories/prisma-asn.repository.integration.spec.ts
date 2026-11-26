@@ -38,6 +38,11 @@ const enabled = Boolean(
     const warehouseId = randomUUID(),
       otherWarehouse = randomUUID(),
       inactiveWarehouse = randomUUID();
+    const planId = randomUUID();
+    const standardVersionId = randomUUID();
+    const basicVersionId = randomUUID();
+    const standardContractId = randomUUID();
+    const basicContractId = randomUUID();
     const productId = randomUUID(),
       foreignProductId = randomUUID(),
       inactiveProduct = randomUUID();
@@ -112,6 +117,68 @@ const enabled = Boolean(
           status: id === inactiveWarehouse ? 'INACTIVE' : 'ACTIVE',
         })),
       });
+      await owner.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+        await tx.subscriptionPlan.create({
+          data: {
+            id: planId,
+            code: `ASN-${planId}`,
+            name: 'ASN tests',
+            orderQuota: 10,
+            apiCallQuota: 100,
+          },
+        });
+        const effective = new Date('2026-01-01T00:00:00.000Z');
+        await tx.servicePlanVersion.createMany({
+          data: [
+            { id: standardVersionId, versionNo: 1, warehouseAllowance: 3 },
+            { id: basicVersionId, versionNo: 2, warehouseAllowance: 1 },
+          ].map((version) => ({
+            ...version,
+            planId,
+            monthlyFeeVnd: 0,
+            salesOrderAllowance: 10,
+            storageAllowanceM3: 10,
+            includedServices: {},
+            effectiveFrom: effective,
+            publishedByPlatformUserId: managerId,
+          })),
+        });
+        for (const contract of [
+          {
+            id: standardContractId,
+            tenantId,
+            planVersionId: standardVersionId,
+            acceptedByUserId: ownerId,
+          },
+          {
+            id: basicContractId,
+            tenantId: otherTenant,
+            planVersionId: basicVersionId,
+            acceptedByUserId: foreignId,
+          },
+        ]) {
+          await tx.sellerContract.create({
+            data: {
+              ...contract,
+              contractKind: 'STANDARD',
+              agreementVersionRef: 'synthetic ASN testing',
+              serviceTariffVersionId: randomUUID(),
+              freightTariffVersionId: randomUUID(),
+              status: 'ACCEPTED',
+              effectiveFrom: effective,
+              acceptedAt: effective,
+              depositRequiredVnd: 0,
+              creditLimitVnd: 0,
+              claimCapVnd: 0,
+            },
+          });
+          await tx.tenant.update({
+            where: { id: contract.tenantId },
+            data: { currentContractId: contract.id },
+          });
+        }
+      });
       await principals.assignWarehouse(managerId, warehouseId);
       await principals.assignWarehouse(warehouseStaffId, warehouseId);
       await owner.product.createMany({
@@ -147,6 +214,21 @@ const enabled = Boolean(
         await owner.product.deleteMany({
           where: { tenantId: { in: [tenantId, otherTenant] } },
         });
+        await owner.$transaction(async (tx) => {
+          await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+          await tx.sellerPlanChange.deleteMany({
+            where: { tenantId: { in: [tenantId, otherTenant] } },
+          });
+          await tx.tenant.updateMany({
+            where: { id: { in: [tenantId, otherTenant] } },
+            data: { currentContractId: null },
+          });
+          await tx.sellerContract.deleteMany({
+            where: { tenantId: { in: [tenantId, otherTenant] } },
+          });
+          await tx.servicePlanVersion.deleteMany({ where: { planId } });
+          await tx.subscriptionPlan.deleteMany({ where: { id: planId } });
+        });
         await principals?.cleanup();
         await owner.warehouse.deleteMany({
           where: {
@@ -160,6 +242,342 @@ const enabled = Boolean(
       }
       await app?.$disconnect();
     });
+    it('aggregates storage volume across sellers with remaining holds and live seller scope', async () => {
+      const wh = otherWarehouse;
+      const ownLot = randomUUID();
+      const otherLot = randomUUID();
+      const source = randomUUID();
+      const storage = randomUUID();
+      const receiving = randomUUID();
+      const disabledZone = randomUUID();
+      const destination = randomUUID();
+      const overfilled = randomUUID();
+      const recordId = randomUUID();
+      const hold = {
+        tenantId: otherTenant,
+        warehouseId: wh,
+        taskKind: 'INBOUND' as const,
+        sourceRefType: 'receiving_record',
+        sourceRefId: recordId,
+        receivingRecordId: recordId,
+        lotId: otherLot,
+        fromBinId: source,
+        toBinId: destination,
+        qty: 3,
+        confirmedQty: 1,
+        assignedToPlatformUserId: warehouseStaffId,
+        status: 'ASSIGNED' as const,
+        operationKey: randomUUID(),
+      };
+      try {
+        // Isolated state for the read model. Requests below use the restricted app role.
+        await owner.$transaction(async (tx) => {
+          await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+          await tx.warehouseZone.createMany({
+            data: [
+              {
+                id: storage,
+                warehouseId: wh,
+                code: 'S',
+                zoneType: 'STORAGE',
+                isActive: true,
+              },
+              {
+                id: receiving,
+                warehouseId: wh,
+                code: 'R',
+                zoneType: 'RECEIVING',
+                isActive: true,
+              },
+              {
+                id: disabledZone,
+                warehouseId: wh,
+                code: 'D',
+                zoneType: 'STORAGE',
+                isActive: false,
+              },
+            ],
+          });
+          const bin = (
+            id: string,
+            zoneId: string,
+            maxVolumeM3: string,
+            isActive = true,
+          ) => ({
+            id,
+            warehouseId: wh,
+            zoneId,
+            maxVolumeM3,
+            code: id,
+            barcode: id,
+            maxWeightG: 1000000n,
+            isActive,
+          });
+          await tx.binLocation.createMany({
+            data: [
+              bin(destination, storage, '1'),
+              bin(randomUUID(), storage, '0.6'),
+              bin(overfilled, storage, '0.1'),
+              bin(source, receiving, '20'),
+              bin(randomUUID(), storage, '1', false),
+              bin(randomUUID(), disabledZone, '1'),
+            ],
+          });
+          await tx.productLot.createMany({
+            data: [
+              {
+                id: ownLot,
+                tenantId,
+                productId,
+                lotCode: ownLot,
+                firstReceivedAt: new Date(),
+                status: 'SELLABLE',
+              },
+              {
+                id: otherLot,
+                tenantId: otherTenant,
+                productId: foreignProductId,
+                lotCode: otherLot,
+                firstReceivedAt: new Date(),
+                status: 'SELLABLE',
+              },
+            ],
+          });
+          const ownStock = {
+            tenantId,
+            warehouseId: wh,
+            productId,
+            lotId: ownLot,
+            binId: destination,
+            onHandQty: 5,
+            unitVolumeM3: '0.1',
+            unitWeightG: 100,
+            stockState: 'SELLABLE' as const,
+          };
+          const foreignStock = {
+            ...ownStock,
+            tenantId: otherTenant,
+            productId: foreignProductId,
+            lotId: otherLot,
+          };
+          await tx.inventoryStock.createMany({
+            data: [
+              ownStock,
+              { ...foreignStock, binId: source, stockState: 'RECEIVING' },
+              { ...foreignStock, binId: overfilled, onHandQty: 2 },
+            ],
+          });
+          await tx.putawayTask.createMany({
+            data: [
+              hold,
+              { ...hold, status: 'CANCELLED', operationKey: randomUUID() },
+            ],
+          });
+        });
+
+        const newDraft = await repo.create(input(), ctx('asn.create'));
+        await expect(
+          repo.submitCheck(newDraft.id, ctx('asn.create', staffId)),
+        ).resolves.toMatchObject({
+          warehouseAllowance: 3,
+          occupiedWarehouseCount: 1,
+          projectedWarehouseCount: 2,
+          volumeFits: false,
+        });
+
+        for (const userId of [ownerId, staffId]) {
+          const capacity = await repo.warehouseStorageCapacity(
+            wh,
+            ctx('asn.create', userId),
+          );
+          expect(capacity).toEqual({
+            warehouseId: wh,
+            availableVolumeM3: '0.900000',
+          });
+        }
+        expect(
+          await repo.warehouseStorageCapacity(warehouseId, ctx('asn.create')),
+        ).toEqual({
+          warehouseId,
+          availableVolumeM3: '0',
+        });
+        expect(
+          await repo.warehouseStorageCapacity(
+            inactiveWarehouse,
+            ctx('asn.create'),
+          ),
+        ).toBeNull();
+        expect(
+          await repo.warehouseStorageCapacity(wh, ctx('asn.read')),
+        ).toBeNull();
+        expect(await repo.warehouseStorageCapacity(wh, platform())).toBeNull();
+        await owner.$transaction(async (tx) => {
+          await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+          await tx.putawayTask.create({
+            data: { ...hold, operationKey: randomUUID(), fromBinId: null },
+          });
+        });
+        expect(
+          await repo.warehouseStorageCapacity(wh, ctx('asn.create')),
+        ).toEqual({
+          warehouseId: wh,
+          availableVolumeM3: null,
+        });
+      } finally {
+        await owner.$transaction(async (tx) => {
+          await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+          await tx.putawayTask.deleteMany({ where: { warehouseId: wh } });
+          await tx.inventoryStock.deleteMany({ where: { warehouseId: wh } });
+          await tx.productLot.deleteMany({
+            where: { id: { in: [ownLot, otherLot] } },
+          });
+          await tx.binLocation.deleteMany({ where: { warehouseId: wh } });
+          await tx.warehouseZone.deleteMany({ where: { warehouseId: wh } });
+        });
+      }
+    });
+    it('limits parallel Basic submissions across different warehouses without blocking another ASN to the same warehouse', async () => {
+      const context = (action: OrcaRlsContext['action']): OrcaRlsContext => ({
+        actorScope: 'TENANT',
+        tenantId: otherTenant,
+        sellerUserId: foreignId,
+        action,
+      });
+      const draft = (warehouseId: string) =>
+        repo.create(
+          {
+            ...input(),
+            warehouseId,
+            lines: [{ productId: foreignProductId, declaredQty: 10 }],
+          },
+          context('asn.create'),
+        );
+      const [north, south] = await Promise.all([
+        draft(warehouseId),
+        draft(otherWarehouse),
+      ]);
+      await expect(
+        repo.submitCheck(north.id, context('asn.create')),
+      ).resolves.toMatchObject({
+        warehouseAllowance: 1,
+        occupiedWarehouseCount: 0,
+        projectedWarehouseCount: 1,
+        declaredVolumeM3: '0.010000',
+      });
+      const attempts = await Promise.allSettled(
+        [north, south].map((asn) =>
+          repo.submit(asn.id, asn.version, context('asn.update')),
+        ),
+      );
+      const committed = attempts.find(
+        (attempt) => attempt.status === 'fulfilled',
+      );
+      const rejected = attempts.find(
+        (attempt) => attempt.status === 'rejected',
+      );
+      expect(committed?.status).toBe('fulfilled');
+      expect(rejected?.reason).toMatchObject({
+        code: 'INBOUND.ASN_WAREHOUSE_LIMIT_EXCEEDED',
+        details: {
+          warehouseAllowance: 1,
+          occupiedWarehouseCount: 1,
+          projectedWarehouseCount: 2,
+        },
+      });
+      if (!committed) throw new Error('Expected one committed ASN');
+      const loser = committed.value.id === north.id ? south : north;
+      expect(await repo.get(loser.id, context('asn.read'))).toMatchObject({
+        status: 'DRAFT',
+        cartonLabelRefs: [],
+      });
+      await expect(
+        repo.submitCheck(loser.id, context('asn.create')),
+      ).resolves.toMatchObject({
+        occupiedWarehouseCount: 1,
+        projectedWarehouseCount: 2,
+      });
+      const same = await draft(committed.value.warehouseId);
+      await expect(
+        repo.submit(same.id, same.version, context('asn.update')),
+      ).resolves.toMatchObject({ status: 'SUBMITTED' });
+      for (const asn of [committed.value, same]) {
+        await repo.cancel(
+          asn.id,
+          { version: 2, reason: 'Release warehouse slot' },
+          context('asn.update'),
+        );
+      }
+      await expect(
+        repo.submit(loser.id, loser.version, context('asn.update')),
+      ).resolves.toMatchObject({ status: 'SUBMITTED' });
+    });
+
+    it('uses the latest effective applied plan and fails closed without a current contract', async () => {
+      const draft = await repo.create(input(), ctx('asn.create', staffId));
+      const appliedId = randomUUID();
+      const scheduledId = randomUUID();
+      try {
+        await owner.$transaction(async (tx) => {
+          await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+          for (const change of [
+            {
+              id: appliedId,
+              planVersionId: basicVersionId,
+              status: 'APPLIED',
+              effectiveOn: new Date('2026-01-02T00:00:00Z'),
+            },
+            {
+              id: scheduledId,
+              planVersionId: standardVersionId,
+              status: 'SCHEDULED',
+              effectiveOn: new Date('2099-01-01T00:00:00Z'),
+            },
+          ]) {
+            await tx.sellerPlanChange.create({
+              data: {
+                ...change,
+                tenantId,
+                contractId: standardContractId,
+                requestedByUserId: ownerId,
+                operationKey: change.id,
+              },
+            });
+          }
+        });
+        await expect(
+          repo.submitCheck(draft.id, ctx('asn.create', staffId)),
+        ).resolves.toMatchObject({
+          warehouseAllowance: 1,
+        });
+        await owner.$transaction(async (tx) => {
+          await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+          await tx.tenant.update({
+            where: { id: tenantId },
+            data: { currentContractId: null },
+          });
+        });
+        await expect(
+          repo.submit(draft.id, draft.version, ctx('asn.update', staffId)),
+        ).rejects.toMatchObject({
+          code: 'INBOUND.ASN_WAREHOUSE_QUOTA_UNAVAILABLE',
+        });
+        await expect(
+          repo.get(draft.id, ctx('asn.read')),
+        ).resolves.toMatchObject({ status: 'DRAFT' });
+      } finally {
+        await owner.$transaction(async (tx) => {
+          await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+          await tx.tenant.update({
+            where: { id: tenantId },
+            data: { currentContractId: standardContractId },
+          });
+          await tx.sellerPlanChange.deleteMany({
+            where: { id: { in: [appliedId, scheduledId] } },
+          });
+        });
+      }
+    });
+
     it('Owner creates a draft, complete operational projection, one audit, no stock or ledger', async () => {
       const draft = await repo.create(input(), ctx('asn.create'));
       expect(draft).toMatchObject({

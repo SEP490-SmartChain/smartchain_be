@@ -348,7 +348,27 @@ DO $$ DECLARE helper text; BEGIN
 END $$;
 
 -- Scoped warehouse aggregates and boolean eligibility/assignment helpers; PUBLIC EXECUTE is revoked.
+DO $$ DECLARE principal text; BEGIN
+ IF to_regprocedure('public.orca_asn_warehouse_storage_capacity(uuid)') IS NOT NULL THEN
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_asn_warehouse_storage_capacity(uuid) TO %I',principal);
+   END IF;
+  END LOOP;
+ END IF;
+END $$;
+
 -- Application principals may be provisioned after migrations (including orca_app in CI).
+DO $$ DECLARE principal text; BEGIN
+ IF to_regprocedure('public.orca_asn_warehouse_quota(uuid)') IS NOT NULL THEN
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_asn_warehouse_quota(uuid) TO %I',principal);
+   END IF;
+  END LOOP;
+ END IF;
+END $$;
+
 -- Keep this allowlist aligned with 20261022120000_allocation_application_grants;
 -- granting EXECUTE does not replace the helpers' seller/warehouse/action checks.
 DO $$ DECLARE principal text; BEGIN

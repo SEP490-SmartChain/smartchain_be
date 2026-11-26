@@ -595,6 +595,8 @@ const AUDIT: readonly ControllerAudit[] = [
     controller: AsnController,
     methods: {
       skuOptions: SELLERS,
+      warehouseStorageCapacity: SELLERS,
+      submitCheck: SELLERS,
       allocationSuggestion: SELLERS,
       list: SELLERS,
       create: SELLERS,
@@ -663,6 +665,7 @@ const AUDIT: readonly ControllerAudit[] = [
       listEvidence: STAFF,
       startInspection: STAFF,
       submitCount: STAFF,
+      preparePutaway: STAFF,
       confirmPutaway: STAFF,
     },
   },
