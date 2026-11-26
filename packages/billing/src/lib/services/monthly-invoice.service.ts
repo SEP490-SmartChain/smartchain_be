@@ -13,6 +13,7 @@ import {
 } from '../domain/billing-calendar';
 import { commercialError } from '../domain/commercial.errors';
 import { BillingClock } from './billing-clock';
+import type { ClosePeriodPreviewDto } from '../dto/invoice-query.dto';
 
 type Tx = Prisma.TransactionClient;
 interface SourceLine {
@@ -369,6 +370,72 @@ export class MonthlyInvoiceService {
         .catch(() => undefined);
     }
     return res;
+  }
+
+  /** Read-only preview of what Chot ky would issue for one seller month. Writes nothing. */
+  async preview(
+    tenantId: string,
+    month: string,
+    actor: AuthPrincipal,
+  ): Promise<ClosePeriodPreviewDto> {
+    const period = billingPeriod(month);
+    if (
+      !actor ||
+      actor.actorScope !== 'PLATFORM' ||
+      !actor.roles.includes('ORCA_ACCOUNTANT')
+    )
+      throw commercialError(
+        'BILLING_ACCOUNTANT_REQUIRED',
+        'Only the Accountant may preview a seller statement.',
+        'AUTHORIZATION',
+      );
+    return this.db.withSystemJobContext(
+      'billing_monthly_preview',
+      'finance.read',
+      async (tx) => {
+        const closure = await tx.billingPeriodClosure.findUnique({
+          where: { tenantId_periodKey: { tenantId, periodKey: month } },
+        });
+        const events = await tx.billableEvent.findMany({
+          where: {
+            tenantId,
+            eventAt: { lt: period.end },
+            orcaInvoiceLineBillableEventId: { none: {} },
+          },
+          select: { amountVnd: true },
+          take: 10001,
+        });
+        const adjustments = await tx.sellerLedgerEntry.findMany({
+          where: {
+            tenantId,
+            accountKind: 'OPERATING',
+            entryType: { in: ['ADJUST', 'CLAIM_CREDIT'] },
+            effectiveAt: { lt: period.end },
+            invoiceAdjustmentLines: { none: {} },
+          },
+          select: { signedAmountVnd: true },
+          take: 10001,
+        });
+        const billed = events
+          .slice(0, 10000)
+          .reduce((sum, e) => sum.plus(e.amountVnd), new Prisma.Decimal(0));
+        const adjusted = adjustments
+          .slice(0, 10000)
+          .reduce(
+            (sum, a) => sum.plus(a.signedAmountVnd),
+            new Prisma.Decimal(0),
+          );
+        return {
+          month,
+          alreadyClosed: Boolean(closure),
+          billableEventCount: Math.min(events.length, 10000),
+          billableTotalVnd: billed.toFixed(0),
+          adjustmentCount: Math.min(adjustments.length, 10000),
+          adjustmentTotalVnd: adjusted.toFixed(0),
+          hasMore: events.length > 10000 || adjustments.length > 10000,
+        };
+      },
+    );
   }
 
   private async lock(tx: Tx, tenantId: string): Promise<void> {

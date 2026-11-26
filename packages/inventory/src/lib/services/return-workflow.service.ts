@@ -11,6 +11,10 @@ import {
   RETURN_QC_HOURS,
 } from '../domain/return-rules';
 import {
+  estimateReverseParcel,
+  type ReverseParcel,
+} from '../domain/reverse-parcel-estimate';
+import {
   assertWorkflowVersion,
   workflowEvidenceObject,
   workflowJournal,
@@ -21,6 +25,7 @@ import {
 import { WorkflowEvidenceDto } from '../dto/inventory-workflow.dto';
 import {
   ReturnAuthorizeDto,
+  ReturnCancelDto,
   ReturnArrivalDto,
   ReturnInspectDto,
   ReturnRequestDto,
@@ -267,9 +272,30 @@ export class ReturnWorkflowService {
             id: true,
             pickedQty: true,
             orcaLot: { select: { lotCode: true } },
-            orcaProduct: { select: { sku: true } },
-            orcaFulfillmentItem: { select: { fulfillmentOrderId: true } },
+            orcaProduct: { select: { sku: true, name: true } },
+            orcaFulfillmentItem: {
+              select: {
+                fulfillmentOrderId: true,
+                fulfillmentOrder: {
+                  select: {
+                    sequenceNo: true,
+                    parentOrder: { select: { externalOrderCode: true } },
+                    shipments: {
+                      where: {
+                        direction: 'OUTBOUND',
+                        deliveredAt: { not: null },
+                      },
+                      orderBy: { deliveredAt: 'desc' },
+                      take: 1,
+                      select: { deliveredAt: true },
+                    },
+                  },
+                },
+              },
+            },
             orcaReturnLineFulfillmentItemLotId: {
+              // A cancelled request releases its quantity back to the original parcel.
+              where: { orcaReturnOrder: { status: { not: 'CANCELLED' } } },
               select: { requestedQty: true },
             },
           },
@@ -278,7 +304,15 @@ export class ReturnWorkflowService {
           items: rows.slice(0, 50).map((l) => ({
             id: l.id,
             fulfillmentOrderId: l.orcaFulfillmentItem.fulfillmentOrderId,
+            orderCode:
+              l.orcaFulfillmentItem.fulfillmentOrder.parentOrder
+                .externalOrderCode,
+            parcelSequenceNo: l.orcaFulfillmentItem.fulfillmentOrder.sequenceNo,
+            deliveredAt:
+              l.orcaFulfillmentItem.fulfillmentOrder.shipments[0]?.deliveredAt?.toISOString() ??
+              null,
             sku: l.orcaProduct.sku,
+            productName: l.orcaProduct.name,
             lotCode: l.orcaLot.lotCode,
             remainingQty:
               l.pickedQty -
@@ -351,6 +385,7 @@ export class ReturnWorkflowService {
               this.clock.now(),
             );
             const id = randomUUID();
+            const requestedUnits: { productId: string; qty: number }[] = [];
             for (const l of [...input.lines].sort((a, b) =>
               a.fulfillmentItemLotId.localeCompare(b.fulfillmentItemLotId),
             )) {
@@ -372,6 +407,7 @@ export class ReturnWorkflowService {
                 where: {
                   tenantId: child.tenantId,
                   fulfillmentItemLotId: source.id,
+                  orcaReturnOrder: { status: { not: 'CANCELLED' } },
                 },
                 _sum: { requestedQty: true },
               });
@@ -380,7 +416,15 @@ export class ReturnWorkflowService {
                 source.pickedQty,
                 prior._sum.requestedQty ?? 0,
               );
+              requestedUnits.push({ productId: source.productId, qty: l.qty });
             }
+            const parcel = await this.reverseParcelEstimate(
+              tx,
+              child.tenantId,
+              child.id,
+              requestedUnits,
+            );
+            const requestedAt = this.clock.now();
             await tx.returnOrder.create({
               data: {
                 id,
@@ -388,11 +432,17 @@ export class ReturnWorkflowService {
                 fulfillmentOrderId: child.id,
                 originWarehouseId: child.warehouseId,
                 returnKind: 'POST_DELIVERY',
-                status: 'REQUESTED',
-                requestedAt: this.clock.now(),
+                status: parcel ? 'AUTHORIZED' : 'REQUESTED',
+                requestedAt,
                 reason: input.reason,
                 pickupAddress: { ...input.pickup },
                 externalReturnRef: `post:${input.operationId}`,
+                ...(parcel
+                  ? {
+                      reverseParcel: { ...parcel },
+                      autoAuthorizedAt: requestedAt,
+                    }
+                  : {}),
               },
             });
             for (const l of input.lines)
@@ -419,13 +469,90 @@ export class ReturnWorkflowService {
               id,
               'return.requested',
             );
-            return { id, version: 1, status: 'REQUESTED' };
+            if (parcel)
+              await this.emit(
+                tx,
+                child.tenantId,
+                child.warehouseId,
+                id,
+                'return.reverse_requested',
+              );
+            return {
+              id,
+              version: 1,
+              status: parcel ? 'AUTHORIZED' : 'REQUESTED',
+            };
           },
         );
       },
     );
     void this.realtime?.publishWakeup('outbox_realtime').catch(() => undefined);
     return res;
+  }
+  /** Declared reverse-parcel measurements from the packed original or catalog units. */
+  private async reverseParcelEstimate(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    fulfillmentOrderId: string,
+    requestedUnits: readonly { productId: string; qty: number }[],
+  ): Promise<ReverseParcel | null> {
+    // Sequential: queries share one interactive transaction connection.
+    const packing = await tx.packingRecord.findFirst({
+      where: { tenantId, fulfillmentOrderId },
+      orderBy: { packedAt: 'desc' },
+      select: {
+        actualWeightG: true,
+        actualLengthCm: true,
+        actualWidthCm: true,
+        actualHeightCm: true,
+      },
+    });
+    const picked = await tx.fulfillmentItemLot.aggregate({
+      where: {
+        tenantId,
+        orcaFulfillmentItem: { fulfillmentOrderId },
+      },
+      _sum: { pickedQty: true },
+    });
+    const products = await tx.product.findMany({
+      where: {
+        tenantId,
+        id: { in: [...new Set(requestedUnits.map((u) => u.productId))] },
+      },
+      select: {
+        id: true,
+        weightG: true,
+        lengthCm: true,
+        widthCm: true,
+        heightCm: true,
+      },
+    });
+    const byId = new Map(products.map((p) => [p.id, p]));
+    return estimateReverseParcel({
+      parcelUnits: picked._sum.pickedQty ?? 0,
+      packed: packing
+        ? {
+            weightG: packing.actualWeightG,
+            lengthCm: packing.actualLengthCm.toNumber(),
+            widthCm: packing.actualWidthCm.toNumber(),
+            heightCm: packing.actualHeightCm.toNumber(),
+          }
+        : null,
+      lines: requestedUnits.map((u) => {
+        const product = byId.get(u.productId);
+        return {
+          qty: u.qty,
+          unit: product
+            ? {
+                weightG: product.weightG,
+                lengthCm: product.lengthCm.toNumber(),
+                widthCm: product.widthCm.toNumber(),
+                heightCm: product.heightCm.toNumber(),
+              }
+            : null,
+        };
+      }),
+    });
   }
   async authorize(
     id: string,
@@ -476,6 +603,39 @@ export class ReturnWorkflowService {
     );
     void this.realtime?.publishWakeup('outbox_realtime').catch(() => undefined);
     return res;
+  }
+  /**
+   * Seller withdrawal of an unreceived request. No operation-journal row is written: that table is
+   * inventory-scoped and a seller may not write it. The row lock, expectedVersion and the one-way
+   * transition to CANCELLED make a repeated or stale cancellation fail instead of double-applying.
+   */
+  async cancel(id: string, input: ReturnCancelDto, context: OrcaRlsContext) {
+    return this.run(context, 'returns.update', ['SELLER_OWNER'], async (tx) => {
+      const r = await this.locked(tx, id, context);
+      assertWorkflowVersion(r.version, input.expectedVersion);
+      if (
+        !['REQUESTED', 'AUTHORIZED'].includes(r.status) ||
+        r.arrivedAt ||
+        context.actorScope !== 'TENANT'
+      )
+        throw inventoryError(
+          'INVALID_STATE',
+          'Only a request that has not arrived can be cancelled.',
+        );
+      const booked = await tx.shipment.count({
+        where: { returnOrderId: id, direction: 'RETURN' },
+      });
+      if (booked > 0)
+        throw inventoryError(
+          'INVALID_STATE',
+          'A reverse waybill is already booked for this return.',
+        );
+      return tx.returnOrder.update({
+        where: { id },
+        data: { status: 'CANCELLED', version: { increment: 1 } },
+        select: { id: true, version: true, status: true },
+      });
+    });
   }
   async arrive(id: string, input: ReturnArrivalDto, context: OrcaRlsContext) {
     let scopeMeta: { tenantId: string; warehouseId: string } | null = null;
