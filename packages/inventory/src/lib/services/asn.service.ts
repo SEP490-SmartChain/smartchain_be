@@ -6,9 +6,7 @@ import { asnError } from '../domain/asn.errors';
 import type {
   AsnListFilter,
   AsnPage,
-  AsnSubmitCheck,
   AsnSummary,
-  AsnWarehouseStorageCapacity,
   CreateAsnInput,
   CancelAsnInput,
   UpdateAsnInput,
@@ -30,27 +28,6 @@ export class AsnService {
 
   skuOptions(filter: AsnListFilter, context: OrcaRlsContext) {
     return this.asns.skuOptions(filter, context);
-  }
-
-  submitCheck(id: string, context: OrcaRlsContext): Promise<AsnSubmitCheck> {
-    return this.asns.submitCheck(id, context);
-  }
-
-  async warehouseStorageCapacity(
-    warehouseId: string,
-    context: OrcaRlsContext,
-  ): Promise<AsnWarehouseStorageCapacity> {
-    const capacity = await this.asns.warehouseStorageCapacity(
-      warehouseId,
-      context,
-    );
-    if (!capacity) {
-      throw asnError(
-        'WAREHOUSE_NOT_FOUND',
-        'Warehouse not found for ASN intake.',
-      );
-    }
-    return capacity;
   }
 
   async get(id: string, context: OrcaRlsContext): Promise<AsnSummary> {

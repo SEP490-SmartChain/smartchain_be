@@ -11,7 +11,7 @@ import {
   AsnService,
   PutawayBinOverrideService,
   PutawayConfirmationService,
-  PutawayPlanningQueue,
+  PutawayPlanningService,
   ReceiptCountService,
   ReceiptDiscrepancyService,
   ReceiptEvidenceService,
@@ -28,8 +28,6 @@ import {
   type MobileInspectionSessionDto,
   type MobilePutawayCompletionDto,
   type MobilePutawayLineEffectDto,
-  type MobilePutawayPreparationDto,
-  type MobilePutawayPreparationReason,
   type MobileVideoEvidenceSummaryDto,
   type PresignMobileVideoDto,
   type PresignMobileVideoResponseDto,
@@ -43,17 +41,6 @@ type WorkspaceCount = NonNullable<WorkspaceLine['count']>;
 type WorkspaceLot = WorkspaceCount['lots'][number];
 type StockView = Awaited<ReturnType<ReceiptStockService['get']>>;
 type StockBin = StockView['bins'][number];
-
-const TASK_STATE_SELECT = {
-  id: true,
-  status: true,
-  qty: true,
-  receivingRecordId: true,
-  assignedToPlatformUserId: true,
-} satisfies Prisma.PutawayTaskSelect;
-type TaskState = Prisma.PutawayTaskGetPayload<{
-  select: typeof TASK_STATE_SELECT;
-}>;
 
 const TASK_SELECT = {
   id: true,
@@ -223,7 +210,7 @@ export class MobileInboundServiceAdapter {
     private readonly discrepancies: ReceiptDiscrepancyService,
     private readonly reviews: ReceiptReviewService,
     private readonly stocks: ReceiptStockService,
-    private readonly planningQueue: PutawayPlanningQueue,
+    private readonly planner: PutawayPlanningService,
     private readonly putaways: PutawayConfirmationService,
     private readonly overrides: PutawayBinOverrideService,
     private readonly evidence: ReceiptEvidenceService,
@@ -666,6 +653,16 @@ export class MobileInboundServiceAdapter {
       workspace,
     );
     workspace = await this.requireWorkspace(principal, warehouseId, asnId);
+    for (const { lot } of countLots(workspace)) {
+      const plan = await this.planner.generate(lot.recordId, asn.tenantId);
+      if (plan.status === 'CAPACITY_REQUIRED') {
+        throw businessRule(
+          'INBOUND.MOBILE_PUTAWAY_CAPACITY_REQUIRED',
+          'Không đủ sức chứa để lập tác vụ cất kệ.',
+        );
+      }
+    }
+
     return this.buildCountResult(
       asnId,
       workspace,
@@ -739,163 +736,6 @@ export class MobileInboundServiceAdapter {
     );
   }
 
-  async preparePutaway(
-    principal: AuthPrincipal,
-    warehouseId: string,
-    asnId: string,
-    retryFailed: boolean,
-  ): Promise<MobilePutawayPreparationDto> {
-    const context = this.context(principal, 'asn.read', warehouseId);
-    const asn = await this.asns.get(asnId, context);
-    const workspace = await this.requireWorkspace(
-      principal,
-      warehouseId,
-      asnId,
-    );
-    const result = (
-      status: MobilePutawayPreparationDto['status'],
-      reason: MobilePutawayPreparationReason | null,
-    ): MobilePutawayPreparationDto => ({
-      asnId,
-      receiptId: workspace.receiptId,
-      receiptVersion: workspace.version,
-      status,
-      reason,
-    });
-
-    if (workspace.status === 'COMPLETED') {
-      const hasReceivedUnits = countLots(workspace).length > 0;
-      return result(
-        'NO_PUTAWAY',
-        hasReceivedUnits ? 'ALREADY_COMPLETED' : 'NO_ACCEPTED_STOCK',
-      );
-    }
-    if (workspace.status === 'CANCELLED')
-      throw conflict(
-        'INBOUND.RECEIPT_STATE_INVALID',
-        'Phiếu nhận hàng đã hủy.',
-      );
-    if (workspace.lines.some((line) => !line.count))
-      return result('BLOCKED', 'COUNT_REQUIRED');
-    if (workspace.status !== 'APPROVED')
-      return result('BLOCKED', 'QC_REQUIRED');
-
-    const records = await this.putawayRecords(context, workspace);
-    if (records.length !== countLots(workspace).length)
-      return result('BLOCKED', 'QC_REQUIRED');
-    const accepted = records.filter((record) => record.acceptedQty > 0);
-    if (!accepted.length) {
-      return records.some((record) => record.quarantinedQty > 0)
-        ? result('BLOCKED', 'QUARANTINED')
-        : result('NO_PUTAWAY', 'NO_ACCEPTED_STOCK');
-    }
-
-    const tasks = await this.loadTasks(
-      principal,
-      warehouseId,
-      accepted.map((record) => record.id),
-      TASK_STATE_SELECT,
-    );
-    const uncovered = this.uncoveredRecords(accepted, tasks);
-    if (tasks.some((task) => this.assignedToAnother(task, principal.userId)))
-      return result('BLOCKED', 'TASK_ASSIGNED_TO_OTHER');
-    if (!uncovered.length) {
-      return tasks.some((task) => task.status !== 'COMPLETED')
-        ? result('READY', null)
-        : result('NO_PUTAWAY', 'ALREADY_COMPLETED');
-    }
-
-    const waiting = await this.putaways.waitingForAsn(context, asnId);
-    const reasons = new Map(
-      waiting.map((item) => [item.receivingRecordId, item.reason]),
-    );
-    const blockers = uncovered.map((record) => reasons.get(record.id));
-    const firstBlocker = blockers.find(
-      (reason) => reason !== undefined && reason !== 'PLANNING',
-    );
-    if (firstBlocker) return result('BLOCKED', firstBlocker);
-    if (blockers.some((reason) => reason === undefined)) {
-      // The planner can commit between the task and waiting reads.
-      const freshTasks = await this.loadTasks(
-        principal,
-        warehouseId,
-        accepted.map((record) => record.id),
-        TASK_STATE_SELECT,
-      );
-      if (!this.uncoveredRecords(accepted, freshTasks).length) {
-        if (
-          freshTasks.some((task) =>
-            this.assignedToAnother(task, principal.userId),
-          )
-        )
-          return result('BLOCKED', 'TASK_ASSIGNED_TO_OTHER');
-        return freshTasks.some((task) => task.status !== 'COMPLETED')
-          ? result('READY', null)
-          : result('NO_PUTAWAY', 'ALREADY_COMPLETED');
-      }
-      return result('BLOCKED', 'TASK_NOT_AVAILABLE');
-    }
-    // Scheduling uses DB-derived ids. Recheck live assignment in a scoped actor read.
-    const live = await this.putawayRecords(context, workspace);
-    const eligible = new Set(
-      live
-        .filter((record) => record.acceptedQty > 0)
-        .map((record) => record.id),
-    );
-    if (uncovered.some((record) => !eligible.has(record.id)))
-      return result('BLOCKED', 'TASK_NOT_AVAILABLE');
-    let planningFailed = false;
-    for (const record of uncovered) {
-      const queued = await this.planningQueue.request(
-        { receivingRecordId: record.id, tenantId: asn.tenantId },
-        retryFailed,
-      );
-      if (queued === 'PLANNING_FAILED') planningFailed = true;
-    }
-    return planningFailed
-      ? result('BLOCKED', 'PLANNING_FAILED')
-      : result('WAITING', 'PLANNING');
-  }
-
-  private putawayRecords(context: DatabaseContext, workspace: CountWorkspace) {
-    const recordIds = countLots(workspace).map(({ lot }) => lot.recordId);
-    return this.db.withOrcaActor(context, (tx) =>
-      tx.receivingRecord.findMany({
-        where: {
-          id: { in: recordIds },
-          receiptId: workspace.receiptId,
-          warehouseId: context.warehouseId,
-          qcState: 'APPROVED',
-        },
-        select: { id: true, acceptedQty: true, quarantinedQty: true },
-        orderBy: { id: 'asc' },
-      }),
-    );
-  }
-
-  private uncoveredRecords<T extends { id: string; acceptedQty: number }>(
-    records: readonly T[],
-    tasks: readonly TaskState[],
-  ): T[] {
-    const planned = new Map<string, number>();
-    for (const task of tasks) {
-      if (task.receivingRecordId && task.status !== 'CANCELLED')
-        planned.set(
-          task.receivingRecordId,
-          (planned.get(task.receivingRecordId) ?? 0) + task.qty,
-        );
-    }
-    return records.filter(
-      (record) => (planned.get(record.id) ?? 0) < record.acceptedQty,
-    );
-  }
-
-  private assignedToAnother(task: TaskState, userId: string): boolean {
-    return (
-      task.status === 'ASSIGNED' && task.assignedToPlatformUserId !== userId
-    );
-  }
-
   async confirmPutaway(
     principal: AuthPrincipal,
     warehouseId: string,
@@ -929,42 +769,19 @@ export class MobileInboundServiceAdapter {
         message: 'Không tìm thấy vị trí kệ kho',
       });
     }
-    const records = await this.putawayRecords(
-      this.context(principal, 'asn.read', warehouseId),
-      workspace,
-    );
-    const accepted = records.filter((record) => record.acceptedQty > 0);
-    const recordIds = accepted.map((record) => record.id);
-    const taskStates = await this.loadTasks(
-      principal,
-      warehouseId,
-      recordIds,
-      TASK_STATE_SELECT,
-    );
-    if (
-      taskStates.length === 0 ||
-      records.length !== countLots(workspace).length ||
-      this.uncoveredRecords(accepted, taskStates).length > 0
-    ) {
+    const recordIds = workspace.lines
+      .flatMap((line) => line.count?.lots ?? [])
+      .map((lot) => lot.recordId);
+    let tasks = await this.loadTasks(principal, warehouseId, recordIds);
+    if (tasks.length === 0) {
       throw conflict(
         'INBOUND.MOBILE_PUTAWAY_NOT_PLANNED',
         'Chưa có tác vụ cất kệ cho phiếu nhận hàng này.',
       );
     }
 
-    if (
-      taskStates.some((task) => this.assignedToAnother(task, principal.userId))
-    ) {
-      throw conflict(
-        'INBOUND.MOBILE_PUTAWAY_ASSIGNED_TO_OTHER',
-        'Tác vụ cất kệ đang được giao cho nhân viên khác.',
-      );
-    }
-
     // A fully completed replay is idempotent and may carry a stale version.
-    const hasPendingTasks = taskStates.some(
-      (task) => task.status !== 'COMPLETED',
-    );
+    const hasPendingTasks = tasks.some((task) => task.status !== 'COMPLETED');
     if (hasPendingTasks && workspace.version !== input.expectedReceiptVersion) {
       throw conflict(
         'INBOUND.VERSION_CONFLICT',
@@ -972,9 +789,9 @@ export class MobileInboundServiceAdapter {
       );
     }
 
-    for (const initial of taskStates) {
-      if (initial.status !== 'COMPLETED') {
-        let task = await this.requireTask(principal, warehouseId, initial.id);
+    for (const initial of tasks) {
+      let task = initial;
+      if (task.status !== 'COMPLETED') {
         if (task.toBinId !== bin.id && task.confirmedQty === 0) {
           await this.overrides.overrideMobileDestination(
             task.id,
@@ -1031,12 +848,7 @@ export class MobileInboundServiceAdapter {
       }
     }
 
-    const tasks = await this.loadTasks(
-      principal,
-      warehouseId,
-      recordIds,
-      TASK_SELECT,
-    );
+    tasks = await this.loadTasks(principal, warehouseId, recordIds);
     const effects: MobilePutawayLineEffectDto[] = [];
     for (const task of tasks) {
       const planned = { id: task.toBinId, code: task.orcaToBin.code };
@@ -1460,24 +1272,21 @@ export class MobileInboundServiceAdapter {
     );
   }
 
-  private async loadTasks<Select extends Prisma.PutawayTaskSelect>(
+  private async loadTasks(
     principal: AuthPrincipal,
     warehouseId: string,
     recordIds: readonly string[],
-    select: Select,
-  ): Promise<readonly Prisma.PutawayTaskGetPayload<{ select: Select }>[]> {
+  ): Promise<readonly TaskRow[]> {
     return this.db.withOrcaActor(
       this.context(principal, 'putaway.read', warehouseId),
       (tx) =>
         tx.putawayTask.findMany({
           where: {
             receivingRecordId: { in: [...recordIds] },
-            warehouseId,
-            status: { not: 'CANCELLED' },
             operationKey: { startsWith: 'putaway-plan:' },
             taskKind: 'INBOUND',
           },
-          select,
+          select: TASK_SELECT,
           orderBy: { id: 'asc' },
         }),
     );
@@ -1492,17 +1301,7 @@ export class MobileInboundServiceAdapter {
       this.context(principal, 'putaway.read', warehouseId),
       (tx) =>
         tx.putawayTask.findFirst({
-          where: {
-            id: taskId,
-            warehouseId,
-            OR: [
-              { status: { in: ['OPEN', 'COMPLETED'] } },
-              {
-                status: 'ASSIGNED',
-                assignedToPlatformUserId: principal.userId,
-              },
-            ],
-          },
+          where: { id: taskId, warehouseId },
           select: TASK_SELECT,
         }),
     );

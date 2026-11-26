@@ -425,29 +425,6 @@ export interface MobileBinLookupResponseDto {
   readonly availableVolumeM3: string;
 }
 
-export type MobilePutawayPreparationReason =
-  | 'PLANNING'
-  | 'PLANNING_FAILED'
-  | 'COUNT_REQUIRED'
-  | 'QC_REQUIRED'
-  | 'STOCK_REQUIRED'
-  | 'SOURCE_UNAVAILABLE'
-  | 'CAPACITY_REQUIRED'
-  | 'QUARANTINED'
-  | 'INELIGIBLE'
-  | 'TASK_ASSIGNED_TO_OTHER'
-  | 'TASK_NOT_AVAILABLE'
-  | 'NO_ACCEPTED_STOCK'
-  | 'ALREADY_COMPLETED';
-
-export interface MobilePutawayPreparationDto {
-  readonly asnId: string;
-  readonly receiptId: string;
-  readonly receiptVersion: number;
-  readonly status: 'READY' | 'WAITING' | 'BLOCKED' | 'NO_PUTAWAY';
-  readonly reason: MobilePutawayPreparationReason | null;
-}
-
 export interface ConfirmMobilePutawayDto {
   readonly operationKey: string;
   readonly expectedReceiptVersion: number;

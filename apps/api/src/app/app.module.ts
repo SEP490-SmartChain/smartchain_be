@@ -50,8 +50,7 @@ import { AuthGuard, IamModule } from '@orca/iam';
 import {
   InventoryClock,
   InventoryModule,
-  PUTAWAY_QUEUE,
-  PutawayPlanningQueue,
+  PutawayPlanningService,
 } from '@orca/inventory';
 import { OrdersModule, OrderNotificationSource } from '@orca/orders';
 import {
@@ -164,7 +163,6 @@ import { createLoggerParams } from './config/logger.config';
       useFactory: createLoggerParams,
     }),
     BullModule.forRootAsync(createBullAsyncOptions()),
-    BullModule.registerQueue({ name: PUTAWAY_QUEUE }),
     DemandForecastApiModule,
     I18nModule,
     DbModule,
@@ -332,7 +330,7 @@ import { createLoggerParams } from './config/logger.config';
         ),
     },
     InventoryClock,
-    PutawayPlanningQueue,
+    PutawayPlanningService,
     MobileInboundServiceAdapter,
     { provide: APP_INTERCEPTOR, useClass: TechnicalTelemetryInterceptor },
     { provide: APP_GUARD, useClass: AuthGuard },
