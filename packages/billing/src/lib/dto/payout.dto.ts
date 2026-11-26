@@ -171,3 +171,10 @@ export class PayoutLineViewDto {
   @ApiProperty({ type: [PayoutDisputeViewDto] })
   disputes!: PayoutDisputeViewDto[];
 }
+
+/** Accountant seller picker row: only the fields needed to identify a seller. */
+export interface SellerDirectoryItemDto {
+  id: string;
+  name: string;
+  slug: string;
+}

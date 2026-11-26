@@ -27,6 +27,7 @@ import {
 } from '../repositories/dispatch.repository';
 import { dispatchFailure, retryDelayMs } from '../domain/dispatch-state';
 import { parseDispatchSnapshot } from '../domain/dispatch-snapshot';
+import { prioritizeOriginalAccount } from '../domain/return-candidate-order';
 import { CarrierPricingService } from './carrier-pricing.service';
 
 @Injectable()
@@ -101,7 +102,11 @@ export class DispatchService {
       declaredValueVnd,
       codVnd,
     });
-    const first = priced.candidates[0];
+    const candidates = prioritizeOriginalAccount(
+      priced.candidates,
+      await this.repository.originalCarrierAccountId(job),
+    );
+    const first = candidates[0];
     if (!first) throw dispatchFailure('NO_API_QUOTE');
     const snapshot = parseDispatchSnapshot({
       version: 2,
@@ -113,7 +118,7 @@ export class DispatchService {
       codVnd,
       declaredValueVnd,
       environment,
-      candidates: priced.candidates,
+      candidates,
       ruleId: priced.ruleId,
       ruleVersion: priced.ruleVersion,
     });

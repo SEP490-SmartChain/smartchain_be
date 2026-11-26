@@ -263,7 +263,7 @@ try {
         : process.argv.includes('--notifications')
           ? '--testPathPatterns=seller-notifications.integration'
           : process.argv.includes('--returns')
-            ? '--testPathPatterns=return-recall.integration'
+            ? '--testPathPatterns=(return-recall|p3-returns|p3-privacy).integration'
             : process.argv.includes('--workflows')
               ? '--testPathPatterns=inventory-workflow.integration'
               : process.argv.includes('--reports')

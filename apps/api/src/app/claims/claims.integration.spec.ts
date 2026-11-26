@@ -601,15 +601,16 @@ function url(key: string): string {
           warehouseId: f.warehouse.id,
         },
       );
-      await returns.authorize(
-        r.id,
-        {
-          operationId: randomUUID(),
-          expectedVersion: 1,
-          parcel: { weightG: 10, lengthCm: 1, widthCm: 1, heightCm: 1 },
-        },
-        f.platformContext(ops, 'returns.update'),
-      );
+      if (r.status === 'REQUESTED')
+        await returns.authorize(
+          r.id,
+          {
+            operationId: randomUUID(),
+            expectedVersion: 1,
+            parcel: { weightG: 10, lengthCm: 1, widthCm: 1, heightCm: 1 },
+          },
+          f.platformContext(ops, 'returns.update'),
+        );
       const reverse = await owner.shipment.create({
         data: {
           tenantId: f.seller.tenantId,

@@ -409,7 +409,11 @@ export function responseFixtures(): P3Responses {
         {
           id: P3_FIXTURE_IDS.fulfillmentItemLot,
           fulfillmentOrderId: P3_FIXTURE_IDS.fulfillmentOrder,
+          orderCode: 'P3-SYNTHETIC-ORDER',
+          parcelSequenceNo: 1,
+          deliveredAt: '2026-10-01T03:00:00.000Z',
           sku: 'P3-SYNTHETIC-SKU',
+          productName: 'P3 synthetic product',
           lotCode: 'LOT-P3-001',
           remainingQty: 1,
         },

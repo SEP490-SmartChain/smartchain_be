@@ -60,6 +60,8 @@ export class ReturnAuthorizeDto extends WorkflowCommandDto {
   @Type(() => ReverseParcelDto)
   parcel!: ReverseParcelDto;
 }
+/** Seller withdraws an unreceived request; a booked reverse waybill blocks it. */
+export class ReturnCancelDto extends WorkflowCommandDto {}
 export class ReturnArrivalDto extends WorkflowCommandDto {
   @ApiProperty() @IsString() @MinLength(1) @MaxLength(200) parcelScan!: string;
 }

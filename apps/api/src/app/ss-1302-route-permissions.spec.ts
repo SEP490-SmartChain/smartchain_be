@@ -233,6 +233,7 @@ const AUDIT: readonly ControllerAudit[] = [
       eligible: ['SELLER_OWNER', 'OPS_DISPATCHER'],
       request: ['SELLER_OWNER', 'OPS_DISPATCHER'],
       authorize: ['OPS_DISPATCHER'],
+      cancel: OWNER,
       arrive: STAFF,
       evidence: STAFF,
       download: [
@@ -392,6 +393,8 @@ const AUDIT: readonly ControllerAudit[] = [
       dispute: OWNER,
       resolve: ['ORCA_ACCOUNTANT'],
       approve: ['ORCA_ACCOUNTANT'],
+      awaitingApproval: ['ORCA_ACCOUNTANT'],
+      sellerDirectory: ['ORCA_ACCOUNTANT'],
       evidence: ['ORCA_ACCOUNTANT'],
       pay: ['ORCA_ACCOUNTANT'],
     },
@@ -405,6 +408,7 @@ const AUDIT: readonly ControllerAudit[] = [
       pdf: FINANCIAL,
       payment: OWNER,
       close: ['ORCA_ACCOUNTANT'],
+      previewClose: ['ORCA_ACCOUNTANT'],
     },
   },
   {

@@ -171,6 +171,28 @@ export class LedgerPayoutController {
     return this.payouts.list(actor, query);
   }
 
+  @Get('statements/awaiting-approval')
+  @RequireRoles('ORCA_ACCOUNTANT')
+  @RequireOrcaAction('finance.read')
+  @ApiPaginatedEnvelope(PayoutStatementViewDto)
+  @ApiOperation({
+    summary:
+      'ORCA Accountant queue of frozen seller statements waiting for approval (all sellers)',
+  })
+  awaitingApproval(@CurrentUser() actor: AuthPrincipal) {
+    return this.payouts.awaitingApproval(actor);
+  }
+
+  @Get('sellers')
+  @RequireRoles('ORCA_ACCOUNTANT')
+  @RequireOrcaAction('finance.read')
+  @ApiOperation({
+    summary: 'ORCA Accountant seller picker: active sellers (id, name, slug)',
+  })
+  sellerDirectory(@CurrentUser() actor: AuthPrincipal) {
+    return this.payouts.sellerDirectory(actor);
+  }
+
   @Get('statements/:id')
   @RequireOrcaAction('finance.read')
   @ApiOkEnvelope(PayoutStatementDetailDto)
