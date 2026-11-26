@@ -16,7 +16,7 @@ VALUES
 ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO service_plan_versions(id,plan_id,version_no,monthly_fee_vnd,sales_order_allowance,storage_allowance_m3,warehouse_allowance,included_services,effective_from,published_by_platform_user_id,updated_at)
-SELECT '00000951-0000-4000-8000-000000000001', id, 99, 4000000, 500, 10, 1, '[]', '2026-10-02T00:00:00Z', '00000300-0000-0000-0000-000000000001', now()
+SELECT '00000951-0000-4000-8000-000000000001', id, 99, 0, 500, 10, 1, '[]', '2026-10-02T00:00:00Z', '00000300-0000-0000-0000-000000000001', now()
 FROM subscription_plans WHERE code = 'BASIC';
 
 INSERT INTO service_plan_versions(id,plan_id,version_no,monthly_fee_vnd,sales_order_allowance,storage_allowance_m3,warehouse_allowance,included_services,effective_from,published_by_platform_user_id,updated_at)
@@ -72,6 +72,7 @@ VALUES(
   '{"version":1,"warehouseIds":["00000400-0000-0000-0000-000000000001"]}'::jsonb
 );
 
+SELECT set_config('app.orca_action','contract.update',true);
 SELECT orca_test_error(
   'UPDATE seller_contracts SET asn_warehouse_selection = ''{"version":1,"warehouseIds":["00000400-0000-0000-0000-000000000002"]}''::jsonb WHERE id=''00000952-0000-4000-8000-000000000002''',
   '42501',
@@ -80,9 +81,9 @@ SELECT orca_test_error(
 
 RESET ROLE;
 UPDATE seller_contracts
-SET status='CONFIRMED',
-    confirmed_by_platform_user_id='00000300-0000-0000-0000-000000000001',
-    confirmed_at=now(),
+SET status='ACCEPTED',
+    accepted_by_user_id='00000200-0000-0000-0000-000000000001',
+    accepted_at=now(),
     signed_evidence_key='synthetic-wh-evidence.pdf'
 WHERE id='00000952-0000-4000-8000-000000000002';
 UPDATE tenants
@@ -138,9 +139,10 @@ VALUES(
   '{"version":1,"warehouseIds":["00000400-0000-0000-0000-000000000001","00000400-0000-0000-0000-000000000002"]}'::jsonb
 );
 
+SELECT set_config('app.orca_action','contract.update',true);
 SELECT orca_test_error(
   'UPDATE seller_plan_changes SET asn_warehouse_selection = NULL WHERE id=''00000953-0000-4000-8000-000000000001''',
-  '42501',
+  '23514',
   'WH-001 seller_plan_changes.asn_warehouse_selection is immutable'
 );
 SELECT set_config('app.orca_action','asn.create',true);
@@ -171,7 +173,7 @@ SELECT orca_test_assert(
 );
 
 RESET ROLE;
-SET LOCAL ROLE orca_worker_app;
+SET SESSION AUTHORIZATION orca_worker_app;
 SELECT set_config('app.actor_scope','SYSTEM',true),
        set_config('app.seller_user','',true),
        set_config('app.platform_user','',true),
@@ -191,7 +193,7 @@ UPDATE seller_plan_changes
 SET status = 'APPLIED'
 WHERE id = '00000953-0000-4000-8000-000000000001';
 
-RESET ROLE;
+RESET SESSION AUTHORIZATION;
 SET LOCAL ROLE app_user;
 SELECT set_config('app.actor_scope','TENANT',true),
        set_config('app.seller_user','00000200-0000-0000-0000-000000000002',true),

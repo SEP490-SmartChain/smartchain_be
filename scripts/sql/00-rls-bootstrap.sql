@@ -400,7 +400,7 @@ DO $$ DECLARE principal text; helper text; BEGIN
  END LOOP;
 END $$;
 
-DO $$ BEGIN
+DO $$ DECLARE principal text; BEGIN
  IF to_regprocedure('public.orca_warehouse_outbox_evidence_allowed(text,text,uuid,uuid,jsonb,text)') IS NOT NULL THEN
   GRANT EXECUTE ON FUNCTION public.orca_warehouse_outbox_evidence_allowed(text,text,uuid,uuid,jsonb,text) TO app_user;
   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='orca_app') THEN
