@@ -5,7 +5,7 @@ import {
   type AsnSummary,
   type PutawayBinOverrideService,
   type PutawayConfirmationService,
-  type PutawayPlanningService,
+  type PutawayPlanningQueue,
   type ReceiptCountService,
   type ReceiptDiscrepancyService,
   type ReceiptEvidenceService,
@@ -42,9 +42,12 @@ const principal: AuthPrincipal = {
 
 function adapterWith(
   version: number,
-  taskStatus: 'OPEN' | 'COMPLETED',
+  taskStatus: 'OPEN' | 'ASSIGNED' | 'COMPLETED' | 'MISSING',
   options: {
     taskBinId?: string;
+    assignedToPlatformUserId?: string;
+    waitingReason?: 'PLANNING' | 'STOCK_REQUIRED' | 'CAPACITY_REQUIRED';
+    planRequest?: PutawayPlanningQueue['request'];
     overrideMobileDestination?: PutawayBinOverrideService['overrideMobileDestination'];
     presign?: ReceiptEvidenceService['presign'];
   } = {},
@@ -111,7 +114,7 @@ function adapterWith(
     fromBinId: '00000420-0000-4000-8000-000000000002',
     toBinId: options.taskBinId ?? BIN_ID,
     receivingRecordId: RECORD_ID,
-    assignedToPlatformUserId: null,
+    assignedToPlatformUserId: options.assignedToPlatformUserId ?? null,
     updatedAt: new Date(),
     orcaFromBin: { code: 'RCV-01', barcode: 'QR-RCV-01' },
     orcaToBin: { code: 'BIN-A-01-02', barcode: 'QR-BIN-A-01-02' },
@@ -129,8 +132,18 @@ function adapterWith(
         barcode: 'QR-BIN-A-01-02',
       }),
     },
+    receivingRecord: {
+      findMany: jest
+        .fn()
+        .mockResolvedValue([
+          { id: RECORD_ID, acceptedQty: 800, quarantinedQty: 0 },
+        ]),
+    },
     putawayTask: {
-      findMany: jest.fn().mockResolvedValue([task]),
+      findFirst: jest.fn().mockResolvedValue(task),
+      findMany: jest
+        .fn()
+        .mockResolvedValue(taskStatus === 'MISSING' ? [] : [task]),
     },
     receiptEvidence: {
       findUnique: jest
@@ -158,8 +171,16 @@ function adapterWith(
     {} as unknown as ReceiptDiscrepancyService,
     {} as unknown as ReceiptReviewService,
     {} as unknown as ReceiptStockService,
-    {} as unknown as PutawayPlanningService,
-    {} as unknown as PutawayConfirmationService,
+    { request: options.planRequest } as unknown as PutawayPlanningQueue,
+    {
+      waitingForAsn: jest
+        .fn()
+        .mockResolvedValue(
+          options.waitingReason
+            ? [{ receivingRecordId: RECORD_ID, reason: options.waitingReason }]
+            : [],
+        ),
+    } as unknown as PutawayConfirmationService,
     {
       overrideMobileDestination: options.overrideMobileDestination,
     } as unknown as PutawayBinOverrideService,
@@ -257,5 +278,74 @@ describe('MobileInboundServiceAdapter.confirmPutaway version guard', () => {
         action: 'putaway.update',
       }),
     );
+  });
+});
+
+describe('MobileInboundServiceAdapter.preparePutaway', () => {
+  it('returns WAITING after requesting only the eligible record with persisted IDs', async () => {
+    const planRequest = jest.fn().mockResolvedValue('PLANNING');
+    const adapter = adapterWith(5, 'MISSING', {
+      waitingReason: 'PLANNING',
+      planRequest,
+    });
+    await expect(
+      adapter.preparePutaway(principal, WAREHOUSE_ID, ASN_ID, false),
+    ).resolves.toEqual({
+      asnId: ASN_ID,
+      receiptId: RECEIPT_ID,
+      receiptVersion: 5,
+      status: 'WAITING',
+      reason: 'PLANNING',
+    });
+    expect(planRequest).toHaveBeenCalledWith(
+      {
+        receivingRecordId: RECORD_ID,
+        tenantId: '00000100-0000-4000-8000-000000000001',
+      },
+      false,
+    );
+  });
+
+  it.each(['STOCK_REQUIRED', 'CAPACITY_REQUIRED'] as const)(
+    'blocks on %s without requesting a task',
+    async (waitingReason) => {
+      const planRequest = jest.fn();
+      const adapter = adapterWith(5, 'MISSING', { waitingReason, planRequest });
+      await expect(
+        adapter.preparePutaway(principal, WAREHOUSE_ID, ASN_ID, false),
+      ).resolves.toMatchObject({
+        status: 'BLOCKED',
+        reason: waitingReason,
+      });
+      expect(planRequest).not.toHaveBeenCalled();
+    },
+  );
+
+  it('blocks when another staff member owns the recorded task', async () => {
+    const planRequest = jest.fn();
+    const adapter = adapterWith(8, 'ASSIGNED', {
+      planRequest,
+      assignedToPlatformUserId: 'another-staff',
+    });
+    await expect(
+      adapter.preparePutaway(principal, WAREHOUSE_ID, ASN_ID, false),
+    ).resolves.toMatchObject({
+      status: 'BLOCKED',
+      reason: 'TASK_ASSIGNED_TO_OTHER',
+    });
+    expect(planRequest).not.toHaveBeenCalled();
+  });
+
+  it('returns READY only for persisted tasks, and makes no further job', async () => {
+    const planRequest = jest.fn();
+    const adapter = adapterWith(8, 'OPEN', { planRequest });
+    await expect(
+      adapter.preparePutaway(principal, WAREHOUSE_ID, ASN_ID, false),
+    ).resolves.toMatchObject({
+      status: 'READY',
+      reason: null,
+      receiptVersion: 8,
+    });
+    expect(planRequest).not.toHaveBeenCalled();
   });
 });

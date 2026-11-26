@@ -188,7 +188,7 @@ jobs:
           node-version: '22'
           package-manager-cache: false
       - name: Test production route configuration
-        run: node --test scripts/switch-domain.test.mjs
+        run: node --test scripts/switch-domain.test.mjs scripts/deploy.test.mjs
       - name: Kiểm tra Docker Compose
         env:
           SLOT: ci
