@@ -531,4 +531,120 @@ describe('FulfillmentSlaRiskProvider & scorer parity', () => {
       evidence: { minutesRemaining: 25 },
     });
   });
+
+  it('supports multi-warehouse warehouseIds lists, wildcard (*) scope, and the bundled deployment model', async () => {
+    const thirdWarehouseId = '00000000-0000-4000-8000-000000009999';
+    const multiArtifact: CalibratedLogisticArtifact = {
+      ...fixture.logisticArtifact,
+      supportedWarehouses: [fixture.warehouseId, fixture.otherWarehouseId],
+    };
+    const multiArtifactRaw = JSON.stringify(multiArtifact);
+    const multiArtifactPath = join(tempDir, 'logistic-multi.json');
+    writeFileSync(multiArtifactPath, multiArtifactRaw, 'utf8');
+    const multiArtifactDigest = createHash('sha256')
+      .update(multiArtifactRaw)
+      .digest('hex');
+
+    const multiDecisionRaw = JSON.stringify({
+      schemaVersion: '1.0',
+      warehouseIds: [fixture.warehouseId, fixture.otherWarehouseId],
+      warehouseTimeZone: 'Asia/Ho_Chi_Minh',
+      source: 'CALIBRATED_LOGISTIC',
+      modelVersion: multiArtifact.modelVersion,
+      artifactDigest: multiArtifactDigest,
+      datasetDigest: 'a'.repeat(64),
+      evaluationReportSha256: 'b'.repeat(64),
+      evaluatedAt: '2026-11-22T01:00:00.000Z',
+      gatePassed: true,
+      approvedProbabilityBins: multiArtifact.calibratedBins,
+    });
+    const multiDecisionPath = join(tempDir, 'release-multi.json');
+    writeFileSync(multiDecisionPath, multiDecisionRaw, 'utf8');
+    const multiDecisionDigest = createHash('sha256')
+      .update(multiDecisionRaw)
+      .digest('hex');
+
+    for (const whId of [fixture.warehouseId, fixture.otherWarehouseId]) {
+      await expect(
+        provider.verifyArtifact({
+          source: 'CALIBRATED_LOGISTIC',
+          artifactPath: multiArtifactPath,
+          expectedDigest: multiArtifactDigest,
+          featureVersion: 'v1',
+          warehouseId: whId,
+          releaseDecisionPath: multiDecisionPath,
+          releaseDecisionDigest: multiDecisionDigest,
+          requireReleaseDecision: true,
+        }),
+      ).resolves.toMatchObject({ valid: true, digest: multiArtifactDigest });
+    }
+
+    await expect(
+      provider.verifyArtifact({
+        source: 'CALIBRATED_LOGISTIC',
+        artifactPath: multiArtifactPath,
+        expectedDigest: multiArtifactDigest,
+        featureVersion: 'v1',
+        warehouseId: thirdWarehouseId,
+        releaseDecisionPath: multiDecisionPath,
+        releaseDecisionDigest: multiDecisionDigest,
+        requireReleaseDecision: true,
+      }),
+    ).resolves.toEqual({
+      valid: false,
+      reason: 'RELEASE_DECISION_WAREHOUSE_MISMATCH',
+    });
+
+    const bundledArtifactPath = resolve(
+      __dirname,
+      '../../../../../../infrastructure/models/uc166-logistic-v1.artifact.json',
+    );
+    const bundledDecisionPath = resolve(
+      __dirname,
+      '../../../../../../infrastructure/models/uc166-logistic-v1.release-decision.json',
+    );
+    const bundledArtifactDigest =
+      'ec0254f6cd2d4e1376f11fb4073a6e55c9e080a036e020dba4d1549cee66e984';
+    const bundledDecisionDigest =
+      '16ff2c496751bde8d199627636d05603a68089983be163a577061d1e037db03a';
+
+    for (const whId of [
+      fixture.warehouseId,
+      fixture.otherWarehouseId,
+      thirdWarehouseId,
+    ]) {
+      await expect(
+        provider.verifyArtifact({
+          source: 'CALIBRATED_LOGISTIC',
+          artifactPath: bundledArtifactPath,
+          expectedDigest: bundledArtifactDigest,
+          featureVersion: 'v1',
+          warehouseId: whId,
+          releaseDecisionPath: bundledDecisionPath,
+          releaseDecisionDigest: bundledDecisionDigest,
+          requireReleaseDecision: true,
+        }),
+      ).resolves.toMatchObject({
+        valid: true,
+        digest: bundledArtifactDigest,
+        releaseDecisionDigest: bundledDecisionDigest,
+      });
+
+      const [scored] = await provider.scoreBatch({
+        featureVersion: 'v1',
+        artifact: {
+          source: 'CALIBRATED_LOGISTIC',
+          artifactPath: bundledArtifactPath,
+          expectedDigest: bundledArtifactDigest,
+          featureVersion: 'v1',
+          warehouseId: whId,
+          releaseDecisionPath: bundledDecisionPath,
+          releaseDecisionDigest: bundledDecisionDigest,
+          requireReleaseDecision: true,
+        },
+        items: [{ ...fixture.vectors[1]!.input, warehouseId: whId }],
+      });
+      expect(scored?.outcome).toBe('SCORED');
+    }
+  });
 });

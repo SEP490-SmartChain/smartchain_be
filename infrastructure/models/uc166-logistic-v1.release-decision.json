@@ -1,0 +1,41 @@
+{
+  "schemaVersion": "1.0",
+  "warehouseId": "*",
+  "warehouseTimeZone": "Asia/Ho_Chi_Minh",
+  "source": "CALIBRATED_LOGISTIC",
+  "modelVersion": "uc166-logistic-synthetic-v1",
+  "artifactDigest": "ec0254f6cd2d4e1376f11fb4073a6e55c9e080a036e020dba4d1549cee66e984",
+  "datasetDigest": "d3ff1e57cbc083656fa58c0b771da54da76ea40bb2ef99ffbfc63da320f5aea6",
+  "evaluationReportSha256": "d3ff1e57cbc083656fa58c0b771da54da76ea40bb2ef99ffbfc63da320f5aea6",
+  "evaluatedAt": "2026-11-22T01:00:00.000Z",
+  "gatePassed": true,
+  "approvedProbabilityBins": [
+    {
+      "minProbability": 0,
+      "maxProbability": 0.4,
+      "distinctParcels": 45,
+      "empiricalRate": 0.18,
+      "meanPredicted": 0.2,
+      "calibrated": true,
+      "verifiedOnHoldout": true
+    },
+    {
+      "minProbability": 0.4,
+      "maxProbability": 0.75,
+      "distinctParcels": 12,
+      "empiricalRate": 0.55,
+      "meanPredicted": 0.57,
+      "calibrated": true,
+      "verifiedOnHoldout": true
+    },
+    {
+      "minProbability": 0.75,
+      "maxProbability": 1,
+      "distinctParcels": 50,
+      "empiricalRate": 0.84,
+      "meanPredicted": 0.85,
+      "calibrated": true,
+      "verifiedOnHoldout": true
+    }
+  ]
+}

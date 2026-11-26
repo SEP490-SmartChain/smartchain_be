@@ -1,7 +1,12 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
 import { BillingClock } from './billing-clock';
+import {
+  isValidSelectionForPlan,
+  readStoredAsnWarehouseSelection,
+} from '../domain/asn-warehouse-selection';
 import { planChangeEffectiveAt } from '../domain/commercial.rules';
 
 @Injectable()
@@ -57,11 +62,58 @@ export class PlanChangeWorkerService {
         });
         const plan = await tx.servicePlanVersion.findUnique({
           where: { id: change.planVersionId },
+          include: { orcaPlan: { select: { code: true } } },
         });
         const occupancy = await tx.inventoryStock.groupBy({
           by: ['warehouseId'],
           where: { tenantId, onHandQty: { gt: 0 } },
         });
+        const priorSelectionChange =
+          readStoredAsnWarehouseSelection(contract?.asnWarehouseSelection) !==
+          null
+            ? null
+            : await tx.sellerPlanChange.findFirst({
+                where: {
+                  tenantId,
+                  contractId,
+                  status: 'APPLIED',
+                  effectiveOn: { lte: change.effectiveOn },
+                  asnWarehouseSelection: { not: Prisma.AnyNull },
+                },
+                select: { id: true, asnWarehouseSelection: true },
+              });
+        const hasExistingSelection =
+          readStoredAsnWarehouseSelection(contract?.asnWarehouseSelection) !==
+            null ||
+          readStoredAsnWarehouseSelection(
+            priorSelectionChange?.asnWarehouseSelection,
+          ) !== null;
+        const selection = readStoredAsnWarehouseSelection(
+          change.asnWarehouseSelection,
+        );
+        const [warehouseCheck] = await tx.$queryRaw<
+          { allSelectedActive: boolean; requiredWarehouseIds: string[] }[]
+        >`SELECT "allSelectedActive", "requiredWarehouseIds" FROM public.orca_plan_change_worker_warehouse_check(${selection ? [...selection.warehouseIds] : []}::uuid[])`;
+        const warehouseSelectionValid = Boolean(
+          warehouseCheck &&
+            warehouseCheck.requiredWarehouseIds.length <=
+              (plan?.warehouseAllowance ?? 0) &&
+            (change.asnWarehouseSelection != null
+              ? selection !== null &&
+                contract !== null &&
+                contract.contractKind !== 'CUSTOM' &&
+                plan !== null &&
+                isValidSelectionForPlan(
+                  selection,
+                  plan.orcaPlan.code,
+                  plan.warehouseAllowance,
+                ) &&
+                warehouseCheck.allSelectedActive &&
+                warehouseCheck.requiredWarehouseIds.every((id) =>
+                  selection.warehouseIds.includes(id),
+                )
+              : !hasExistingSelection),
+        );
         if (
           !contract ||
           tenant?.currentContractId !== contractId ||
@@ -73,7 +125,8 @@ export class PlanChangeWorkerService {
           !plan ||
           plan.effectiveFrom > now ||
           (plan.effectiveTo && plan.effectiveTo <= now) ||
-          occupancy.length > plan.warehouseAllowance
+          occupancy.length > plan.warehouseAllowance ||
+          !warehouseSelectionValid
         ) {
           await tx.sellerPlanChange.update({
             where: { id: change.id },

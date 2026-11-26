@@ -168,16 +168,15 @@ production.
 
 Sau khi PR merge vào `main`:
 
-1. `cd.yml` chạy full quality gate theo mặc định. Với đợt phát hành đã chạy bộ kiểm tra trên
-   máy local, CD có thể dùng tag đã ký và đối chiếu cây Git cùng hai parent của merge commit.
-   Xem [quy trình CI local trước release](../.github/workflows/README.md#release-with-local-ci).
+1. `cd.yml` chạy full quality gate, migration check và API E2E.
 2. Nx xác định artifact bị ảnh hưởng kể từ lần production xanh gần nhất. Artifact thay đổi được
    build, kiểm tra, quét và ký; artifact không đổi reuse đúng digest đã ký. Thiếu baseline/tag thì
    build lại.
 3. Workflow xác minh đủ `api`, `worker`, `migrator`, chữ ký Cosign và SBOM theo immutable digest.
 4. PostgreSQL/MongoDB được backup, sau đó migrator chạy `prisma migrate deploy` đúng một lần.
-5. `api` và `worker` được deploy; nếu health check lỗi thì script khôi phục digest trước đó. Vì
-   database migration không tự rollback, migration phải tương thích ngược theo expand/contract.
+5. Deploy `worker` và chờ image mới healthy rồi mới deploy `api`. Nếu worker lỗi, khôi phục worker.
+   Nếu API lỗi, khôi phục API và giữ worker khỏe để xử lý job mà API mới có thể đã gửi. Database migration phải tương thích ngược
+   theo expand/contract vì sẽ vẫn được giữ khi khôi phục ứng dụng.
 
 `mock3pl` chỉ được build bởi quality gate như một project dev; CD không publish hoặc deploy image
 này. `workflow_dispatch` là đường force-rebuild nhưng release guard chỉ cho phép chạy từ `main`.

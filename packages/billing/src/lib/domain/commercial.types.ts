@@ -1,5 +1,7 @@
 import type { AuthPrincipal } from '@orca/iam';
 
+import type { PlanServiceLabels } from './plan-included-services';
+
 export type CommercialActor = AuthPrincipal;
 export interface PlanView {
   readonly id: string;
@@ -11,6 +13,7 @@ export interface PlanView {
   readonly salesOrderAllowance: number;
   readonly warehouseAllowance: number;
   readonly storageAllowanceM3: string;
+  readonly includedServiceLabels: PlanServiceLabels[];
   readonly agreementId: string | null;
   readonly agreementVersionRef: string | null;
   readonly requiresBusinessProfile: boolean;

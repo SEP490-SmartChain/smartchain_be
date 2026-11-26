@@ -86,16 +86,51 @@ export interface AsnSkuOption {
   trackExpiry: boolean;
 }
 
+export interface AsnWarehouseOption {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+}
+
+export type AsnWarehouseOptionPage = CursorPaginatedData<AsnWarehouseOption>;
+
 export interface CancelAsnInput {
   version: number;
   reason: string;
 }
 
+export interface AsnWarehouseStorageCapacity {
+  readonly warehouseId: string;
+  readonly availableVolumeM3: string | null;
+}
+
+export interface AsnSubmitCheck {
+  readonly warehouseId: string;
+  readonly warehouseAllowance: number;
+  readonly occupiedWarehouseCount: number;
+  readonly projectedWarehouseCount: number;
+  readonly declaredVolumeM3: string | null;
+  readonly availableVolumeM3: string | null;
+  readonly volumeFits: boolean | null;
+}
+
 export abstract class AsnRepository {
+  abstract submitCheck(
+    id: string,
+    context: OrcaRlsContext,
+  ): Promise<AsnSubmitCheck>;
+  abstract warehouseStorageCapacity(
+    warehouseId: string,
+    context: OrcaRlsContext,
+  ): Promise<AsnWarehouseStorageCapacity | null>;
   abstract skuOptions(
     filter: AsnListFilter,
     context: OrcaRlsContext,
   ): Promise<CursorPaginatedData<AsnSkuOption>>;
+  abstract warehouseOptions(
+    filter: AsnListFilter,
+    context: OrcaRlsContext,
+  ): Promise<AsnWarehouseOptionPage>;
   abstract list(
     filter: AsnListFilter,
     context: OrcaRlsContext,

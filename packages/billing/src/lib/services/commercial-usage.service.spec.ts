@@ -32,6 +32,7 @@ function fixture() {
     warehouseAllowance: 1,
     salesOrderAllowance: 500,
     storageAllowanceM3: new Prisma.Decimal(1),
+    includedServices: ['Mô tả gói hiện tại'],
   };
   const orders = jest.fn(async () => {
     if (action !== 'contract.read') throw new Error('Wrong quota row context');
@@ -45,10 +46,13 @@ function fixture() {
       })),
     },
     sellerContract: {
-      findUnique: jest.fn(async () => ({
-        id: contractId,
-        planVersionId: planId,
-      })),
+      findUnique: jest.fn(
+        async (): Promise<Record<string, unknown> | null> => ({
+          id: contractId,
+          planVersionId: planId,
+          asnWarehouseSelection: null,
+        }),
+      ),
     },
     sellerPlanChange: {
       findMany: jest.fn(
@@ -58,17 +62,50 @@ function fixture() {
             status: string;
             effectiveOn: Date;
             planVersionId: string;
+            asnWarehouseSelection?: unknown;
           }[]
         > => [],
       ),
       findFirst: jest.fn(
-        async (): Promise<{ planVersionId: string } | null> => null,
+        async (): Promise<{
+          planVersionId: string;
+          asnWarehouseSelection?: unknown;
+        } | null> => null,
+      ),
+    },
+    warehouse: {
+      findMany: jest.fn(
+        async (): Promise<
+          {
+            id: string;
+            code: string;
+            name: string;
+            status: string;
+            deletedAt: Date | null;
+          }[]
+        > => [],
       ),
     },
     servicePlanVersion: {
-      findUnique: jest.fn(async ({ where }: { where: { id: string } }) =>
-        action === 'tariff.read' ? { ...plan, id: where.id } : null,
-      ),
+      findUnique: jest.fn(async ({ where }: { where: { id: string } }) => {
+        if (action !== 'tariff.read') return null;
+        const includedServices =
+          where.id === plan.id
+            ? plan.includedServices
+            : {
+                planServiceDisplay: {
+                  version: 1,
+                  selections: [
+                    {
+                      code: 'STORAGE_M3_DAY',
+                      labelVi: 'Lưu kho bản đã áp dụng',
+                      labelEn: 'Applied storage label',
+                    },
+                  ],
+                },
+              };
+        return { ...plan, id: where.id, includedServices };
+      }),
     },
     order: { count: orders },
     $queryRaw: jest.fn(
@@ -117,6 +154,9 @@ describe('CommercialUsageService', () => {
       periodFrom: '2026-10-01',
       periodToExclusive: '2026-11-01',
     });
+    expect(result.plan?.includedServiceLabels).toEqual([
+      { labelVi: 'Mô tả gói hiện tại', labelEn: 'Mô tả gói hiện tại' },
+    ]);
     expect(orders).toHaveBeenCalledWith({
       where: {
         tenantId,
@@ -156,6 +196,9 @@ describe('CommercialUsageService', () => {
     const result = await service.get(actor('SELLER_OWNER'));
 
     expect(result.plan?.id).toBe(effectivePlanId);
+    expect(result.plan?.includedServiceLabels).toEqual([
+      { labelVi: 'Lưu kho bản đã áp dụng', labelEn: 'Applied storage label' },
+    ]);
     expect(result.changes).toHaveLength(20);
     expect(tx.sellerPlanChange.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -225,5 +268,50 @@ describe('CommercialUsageService', () => {
       tenantId,
       actorScope: 'TENANT',
     });
+  });
+
+  it('projects effective selectedWarehouses for Owner/Admin from APPLIED change or contract and omits them for Accountant', async () => {
+    const wh1 = '00000400-0000-4000-8000-000000000001';
+    const wh2 = '00000400-0000-4000-8000-000000000002';
+    const { service, tx } = fixture();
+    tx.sellerContract.findUnique.mockResolvedValue({
+      id: contractId,
+      planVersionId: planId,
+      asnWarehouseSelection: { version: 1, warehouseIds: [wh1] },
+    });
+    tx.sellerPlanChange.findFirst.mockResolvedValue({
+      planVersionId: planId,
+      asnWarehouseSelection: { version: 1, warehouseIds: [wh1, wh2] },
+    });
+    tx.warehouse.findMany.mockResolvedValue([
+      {
+        id: wh1,
+        code: 'HN',
+        name: 'Ha Noi',
+        status: 'ACTIVE',
+        deletedAt: null,
+      },
+      {
+        id: wh2,
+        code: 'HCM',
+        name: 'Ho Chi Minh',
+        status: 'INACTIVE',
+        deletedAt: null,
+      },
+    ]);
+
+    const ownerQuota = await service.get(actor('SELLER_OWNER'));
+    expect(ownerQuota.selectedWarehouses).toEqual([
+      { id: wh1, code: 'HN', name: 'Ha Noi', isActive: true },
+      { id: wh2, code: 'HCM', name: 'Ho Chi Minh', isActive: false },
+    ]);
+
+    tx.warehouse.findMany.mockClear();
+    const accountantQuota = await service.get(
+      actor('ORCA_ACCOUNTANT'),
+      tenantId,
+    );
+    expect(accountantQuota).not.toHaveProperty('selectedWarehouses');
+    expect(tx.warehouse.findMany).not.toHaveBeenCalled();
   });
 });

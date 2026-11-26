@@ -54,7 +54,8 @@ export interface CalibratedProbabilityBin {
 
 interface FulfillmentSlaRiskReleaseDecision {
   readonly schemaVersion: '1.0';
-  readonly warehouseId: string;
+  readonly warehouseId?: string;
+  readonly warehouseIds?: readonly string[];
   readonly warehouseTimeZone: string;
   readonly source: FulfillmentSlaRiskSource;
   readonly modelVersion: string;
@@ -126,11 +127,12 @@ function isOrderKinds(
   );
 }
 
-function isUuidList(value: unknown): value is readonly string[] {
-  return (
-    Array.isArray(value) &&
-    value.every((v) => typeof v === 'string' && UUID.test(v))
-  );
+function isWarehouseScopeItem(value: unknown): value is string {
+  return typeof value === 'string' && (value === '*' || UUID.test(value));
+}
+
+function isWarehouseScopeList(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every(isWarehouseScopeItem);
 }
 
 function sha256Hex(bytes: Buffer): string {
@@ -171,7 +173,7 @@ export function parseFulfillmentSlaRiskArtifact(
     return null;
   }
   if (
-    !isUuidList(raw['supportedWarehouses']) ||
+    !isWarehouseScopeList(raw['supportedWarehouses']) ||
     !isOrderKinds(raw['supportedOrderKinds'])
   ) {
     return null;
@@ -310,9 +312,18 @@ function parseReleaseDecision(
 ): FulfillmentSlaRiskReleaseDecision | null {
   if (!isRecord(raw)) return null;
   if (raw['schemaVersion'] !== '1.0') return null;
+  const hasSingleWarehouse = raw['warehouseId'] !== undefined;
+  const hasWarehouseList = raw['warehouseIds'] !== undefined;
+  if (!hasSingleWarehouse && !hasWarehouseList) {
+    return null;
+  }
+  if (hasSingleWarehouse && !isWarehouseScopeItem(raw['warehouseId'])) {
+    return null;
+  }
   if (
-    typeof raw['warehouseId'] !== 'string' ||
-    !UUID.test(raw['warehouseId'])
+    hasWarehouseList &&
+    (!isWarehouseScopeList(raw['warehouseIds']) ||
+      raw['warehouseIds'].length === 0)
   ) {
     return null;
   }
@@ -437,8 +448,22 @@ export async function loadAndVerifyReleaseDecision(options: {
   ) {
     return { ok: false, reason: 'RELEASE_DECISION_ARTIFACT_MISMATCH' };
   }
-  if (options.warehouseId && decision.warehouseId !== options.warehouseId) {
-    return { ok: false, reason: 'RELEASE_DECISION_WAREHOUSE_MISMATCH' };
+  if (options.warehouseId) {
+    const approved = new Set<string>();
+    if (decision.warehouseId) {
+      approved.add(decision.warehouseId.toLowerCase());
+    }
+    if (decision.warehouseIds) {
+      for (const id of decision.warehouseIds) {
+        approved.add(id.toLowerCase());
+      }
+    }
+    if (
+      !approved.has('*') &&
+      !approved.has(options.warehouseId.toLowerCase())
+    ) {
+      return { ok: false, reason: 'RELEASE_DECISION_WAREHOUSE_MISMATCH' };
+    }
   }
   return { ok: true, decision, digest: actualDigest };
 }

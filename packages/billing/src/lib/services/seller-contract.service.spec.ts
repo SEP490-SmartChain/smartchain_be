@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import type { AuthPrincipal } from '@orca/iam';
@@ -34,7 +35,7 @@ const command = {
   operationKey: id,
 };
 
-function fixture() {
+function fixture(env: Record<string, string> = {}) {
   const now = new Date('2026-01-01');
   const agreement = {
     id,
@@ -118,11 +119,28 @@ function fixture() {
     servicePlanVersion: {
       findFirst: jest.fn(async () => ({ agreements: [{ id }] })),
     },
-    sellerContract: { create: createContract },
+    sellerContract: {
+      create: createContract,
+      findMany: jest.fn(async () => []),
+    },
     contractSigningRequest: {
       findUnique: replay,
       findFirst: jest.fn(),
+      findMany: jest.fn(async () => []),
       create: createRequest,
+    },
+    warehouse: {
+      findMany: jest.fn(
+        async (): Promise<
+          {
+            id: string;
+            code?: string;
+            name?: string;
+            status?: string;
+            deletedAt?: Date | null;
+          }[]
+        > => [],
+      ),
     },
     outboxEvent: { createMany: jest.fn(async () => ({ count: 1 })) },
   };
@@ -139,6 +157,8 @@ function fixture() {
       environment: () => 'https://api-eval.signnow.com',
     } as unknown as SignNowPort,
     {} as PrivateArtifactStorage,
+    undefined,
+    new ConfigService(env),
   );
   return {
     service,
@@ -410,6 +430,153 @@ describe('SellerContractService.startSigning', () => {
       ),
     ).rejects.toMatchObject({ code: 'COMMERCIAL.SELLER_OWNER_REQUIRED' });
     expect(f.tx.$queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('persists sorted warehouse selection for Basic (1) and Standard (1-3) in contract and top-level snapshot', async () => {
+    const wh1 = '00000400-0000-4000-8000-000000000001';
+    const wh2 = '00000400-0000-4000-8000-000000000002';
+    const f = fixture({ COMMERCIAL_WAREHOUSE_SELECTION_ENABLED: 'true' });
+    f.agreement.plan.orcaPlan.code = 'STANDARD';
+    f.agreement.plan.warehouseAllowance = 3;
+    f.tx.warehouse.findMany.mockResolvedValue([{ id: wh1 }, { id: wh2 }]);
+
+    await f.service.startSigning(
+      owner,
+      { ...command, businessProfile, warehouseIds: [wh2, wh1] },
+      undefined,
+    );
+
+    const expectedSelection = { version: 1, warehouseIds: [wh1, wh2] };
+    expect(f.createContract).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        asnWarehouseSelection: expectedSelection,
+      }),
+    });
+    const reqData = f.createRequest.mock.calls[0]?.[0].data as unknown as {
+      snapshot: {
+        asnWarehouseSelection: unknown;
+        values: Record<string, string>;
+      };
+    };
+    expect(reqData.snapshot.asnWarehouseSelection).toEqual(expectedSelection);
+    expect(reqData.snapshot.values).not.toHaveProperty('asnWarehouseSelection');
+  });
+
+  it('rejects missing, over-limit, or inactive warehouses and detects replay conflicts on changed warehouseIds', async () => {
+    const wh1 = '00000400-0000-4000-8000-000000000001';
+    const wh2 = '00000400-0000-4000-8000-000000000002';
+    const f = fixture({ COMMERCIAL_WAREHOUSE_SELECTION_ENABLED: 'true' });
+
+    await expect(
+      f.service.startSigning(owner, { ...command, businessProfile }, undefined),
+    ).rejects.toMatchObject({ code: 'COMMERCIAL.INVALID_WAREHOUSE_SELECTION' });
+
+    await expect(
+      f.service.startSigning(
+        owner,
+        { ...command, businessProfile, warehouseIds: [wh1, wh2] },
+        undefined,
+      ),
+    ).rejects.toMatchObject({ code: 'COMMERCIAL.INVALID_WAREHOUSE_SELECTION' });
+
+    f.tx.warehouse.findMany.mockResolvedValue([]);
+    await expect(
+      f.service.startSigning(
+        owner,
+        { ...command, businessProfile, warehouseIds: [wh1] },
+        undefined,
+      ),
+    ).rejects.toMatchObject({ code: 'COMMERCIAL.INVALID_WAREHOUSE_SELECTION' });
+
+    const snapshot = {
+      businessProfile,
+      asnWarehouseSelection: { version: 1, warehouseIds: [wh1] },
+    };
+    f.replay.mockResolvedValue({
+      id,
+      contractId: id,
+      status: 'PREPARING',
+      errorCode: null,
+      completedAt: null,
+      signedPdfKey: null,
+      historyKey: null,
+      contract: {
+        agreementId: id,
+        agreementVersionRef: command.agreementVersionRef,
+        asnWarehouseSelection: { version: 1, warehouseIds: [wh1] },
+      },
+      createdByUserId: id,
+      snapshot,
+      snapshotHash: sha256(canonicalJson(snapshot)),
+    });
+    await expect(
+      f.service.startSigning(
+        owner,
+        { ...command, businessProfile, warehouseIds: [wh1] },
+        undefined,
+      ),
+    ).resolves.toMatchObject({ id, contractId: id });
+    await expect(
+      f.service.startSigning(
+        owner,
+        { ...command, businessProfile, warehouseIds: [wh2] },
+        undefined,
+      ),
+    ).rejects.toMatchObject({ code: 'COMMERCIAL.IDEMPOTENCY_CONFLICT' });
+  });
+
+  it('projects selectedWarehouses for Owner/Admin and omits them for Accountant', async () => {
+    const wh1 = '00000400-0000-4000-8000-000000000001';
+    const f = fixture();
+    const row = {
+      id,
+      tenantId: id,
+      contractKind: 'STANDARD',
+      status: 'ACCEPTED',
+      agreementVersionRef: 'DEMO-V3',
+      planVersionId: id,
+      depositRequiredVnd: new Prisma.Decimal('3000000'),
+      creditLimitVnd: new Prisma.Decimal('5000000'),
+      effectiveFrom: new Date('2026-01-01'),
+      version: 1,
+      signedEvidenceKey: null,
+      acceptedAt: null,
+      confirmedAt: null,
+      asnWarehouseSelection: { version: 1, warehouseIds: [wh1] },
+    };
+    (f.tx.sellerContract as { findMany: jest.Mock }).findMany.mockResolvedValue(
+      [row],
+    );
+    (
+      f.tx as unknown as { servicePlanVersion: { findMany: jest.Mock } }
+    ).servicePlanVersion.findMany = jest.fn(async () => []);
+    f.tx.warehouse.findMany.mockResolvedValue([
+      {
+        id: wh1,
+        code: 'WH-HN',
+        name: 'Ha Noi',
+        status: 'ACTIVE',
+        deletedAt: null,
+      },
+    ]);
+
+    const ownerView = await f.service.contracts(owner);
+    expect(ownerView.contracts[0]?.selectedWarehouses).toEqual([
+      { id: wh1, code: 'WH-HN', name: 'Ha Noi', isActive: true },
+    ]);
+
+    f.tx.warehouse.findMany.mockClear();
+    const accountant: AuthPrincipal = {
+      ...owner,
+      actorScope: 'PLATFORM',
+      tenantId: null,
+      roles: ['ORCA_ACCOUNTANT'],
+    };
+    const accountantView = await f.service.contracts(accountant, id);
+    expect(accountantView.contracts[0]).not.toHaveProperty(
+      'selectedWarehouses',
+    );
+    expect(f.tx.warehouse.findMany).not.toHaveBeenCalled();
   });
 });
 

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { type SellerNotification } from '@prisma/client';
+import type { Prisma, SellerNotification } from '@prisma/client';
 
 import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import {
@@ -53,27 +53,37 @@ export class SellerNotificationService {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
-  private async owner(
+  private sellerActor(
     context: OrcaDatabaseContext,
-  ): Promise<SellerNotificationIdentity> {
+  ): SellerNotificationIdentity {
     if (
       context.actorScope !== 'TENANT' ||
       !context.action.startsWith('seller_notification.')
     )
       throw failure('FORBIDDEN');
-    const allowed = await this.db.withOrcaActor(
-      context,
-      (tx) =>
-        tx.$queryRaw<
-          Array<{ allowed: boolean }>
-        >`SELECT public.orca_seller_notification_owner(${context.tenantId}::uuid) AS allowed`,
-    );
-    if (allowed[0]?.allowed !== true) throw failure('FORBIDDEN');
     return {
       actorScope: 'TENANT',
       sellerUserId: context.sellerUserId,
       tenantId: context.tenantId,
     };
+  }
+  private async assertCurrentOwner(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+  ): Promise<void> {
+    const allowed = await tx.$queryRaw<
+      Array<{ allowed: boolean }>
+    >`SELECT public.orca_seller_notification_owner(${tenantId}::uuid) AS allowed`;
+    if (allowed[0]?.allowed !== true) throw failure('FORBIDDEN');
+  }
+  private async owner(
+    context: OrcaDatabaseContext,
+  ): Promise<SellerNotificationIdentity> {
+    const actor = this.sellerActor(context);
+    await this.db.withOrcaActor(context, (tx) =>
+      this.assertCurrentOwner(tx, actor.tenantId),
+    );
+    return actor;
   }
   private payload(row: SellerNotification): SellerNotificationCandidate {
     if (!isSellerNotificationCandidate(row.payload))
@@ -136,76 +146,100 @@ export class SellerNotificationService {
       candidates.some((item) => !isSellerNotificationCandidate(item))
     )
       throw failure('INVALID_SOURCE');
+    const nowMs = now.getTime();
+    const eligible = candidates
+      .filter(
+        (payload) =>
+          Date.parse(payload.notBefore) <= nowMs &&
+          (payload.expiresAt === null || Date.parse(payload.expiresAt) > nowMs),
+      )
+      .map((payload) => ({
+        dedupKey: sellerNotificationKey(payload),
+        payload,
+      }));
+    const hasMore = candidates.length === 100;
+    if (!eligible.length) return { captured: 0, hasMore };
+
     return this.db.withOrcaActor(context, async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'seller-notifications:' + actor.tenantId},0))`;
-      let captured = 0;
-      for (const payload of candidates) {
-        if (
-          Date.parse(payload.notBefore) > now.getTime() ||
-          (payload.expiresAt && Date.parse(payload.expiresAt) <= now.getTime())
-        )
-          continue;
-        const dedupKey = sellerNotificationKey(payload);
-        const prior = await tx.sellerNotification.findUnique({
-          where: { tenantId_dedupKey: { tenantId: actor.tenantId, dedupKey } },
-        });
-        if (prior) {
-          if (!isDeepStrictEqual(prior.payload, { ...payload }))
+      const existing = await tx.sellerNotification.findMany({
+        where: {
+          tenantId: actor.tenantId,
+          dedupKey: {
+            in: [...new Set(eligible.map((notice) => notice.dedupKey))],
+          },
+        },
+        select: { dedupKey: true, payload: true },
+      });
+      const payloadByKey = new Map<string, unknown>(
+        existing.map(({ dedupKey, payload }) => [dedupKey, payload]),
+      );
+      const newNotices: Array<{
+        id: string;
+        dedupKey: string;
+        payload: SellerNotificationCandidate;
+      }> = [];
+      for (const { dedupKey, payload } of eligible) {
+        if (payloadByKey.has(dedupKey)) {
+          if (!isDeepStrictEqual(payloadByKey.get(dedupKey), { ...payload }))
             throw failure('SOURCE_CONFLICT');
           continue;
         }
-        const id = randomUUID();
-        await tx.sellerNotification.create({
-          data: {
-            id,
+        payloadByKey.set(dedupKey, { ...payload });
+        newNotices.push({ id: randomUUID(), dedupKey, payload });
+      }
+      if (!newNotices.length) return { captured: 0, hasMore };
+
+      await tx.sellerNotification.createMany({
+        data: newNotices.map(({ id, dedupKey, payload }) => ({
+          id,
+          tenantId: actor.tenantId,
+          family,
+          dedupKey,
+          createdAt: now,
+          updatedAt: now,
+          payload: { ...payload },
+        })),
+      });
+      // Outbox RLS checks for the paired notice in this transaction.
+      const timestamp = now.toISOString();
+      await tx.outboxEvent.createMany({
+        data: newNotices.map(({ id, payload }) => ({
+          id,
+          tenantId: actor.tenantId,
+          ownerScope: 'TENANT',
+          warehouseId: null,
+          aggregateType: 'seller_notification',
+          aggregateId: id,
+          type: SELLER_NOTIFICATION_REQUESTED,
+          schemaVersion: 1,
+          createdAt: now,
+          payload: {
+            eventId: id,
+            eventType: SELLER_NOTIFICATION_REQUESTED,
+            schemaVersion: 1,
+            occurredAt: timestamp,
+            recordedAt: timestamp,
+            ownerScope: 'TENANT',
             tenantId: actor.tenantId,
-            family,
-            dedupKey,
-            createdAt: now,
-            updatedAt: now,
+            warehouseId: null,
             payload: { ...payload },
           },
-        });
-        await tx.outboxEvent.createMany({
-          data: [
-            {
-              id,
-              tenantId: actor.tenantId,
-              ownerScope: 'TENANT',
-              warehouseId: null,
-              aggregateType: 'seller_notification',
-              aggregateId: id,
-              type: SELLER_NOTIFICATION_REQUESTED,
-              schemaVersion: 1,
-              createdAt: now,
-              payload: {
-                eventId: id,
-                eventType: SELLER_NOTIFICATION_REQUESTED,
-                schemaVersion: 1,
-                occurredAt: now.toISOString(),
-                recordedAt: now.toISOString(),
-                ownerScope: 'TENANT',
-                tenantId: actor.tenantId,
-                warehouseId: null,
-                payload: { ...payload },
-              },
-            },
-          ],
-        });
-        captured++;
-      }
-      return { captured, hasMore: candidates.length === 100 };
+        })),
+      });
+      return { captured: newNotices.length, hasMore };
     });
   }
-  async pending(context: OrcaDatabaseContext, family: Family) {
-    const actor = await this.owner(context);
-    const rows = await this.db.withOrcaActor(context, (tx) =>
-      tx.sellerNotification.findMany({
+  async pending(context: OrcaDatabaseContext, family: Family, limit = 100) {
+    const actor = this.sellerActor(context);
+    const rows = await this.db.withOrcaActor(context, async (tx) => {
+      await this.assertCurrentOwner(tx, actor.tenantId);
+      return tx.sellerNotification.findMany({
         where: { tenantId: actor.tenantId, family, status: 'PENDING' },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-        take: 100,
-      }),
-    );
+        take: limit,
+      });
+    });
     return { items: rows.map((row) => this.view(row)) };
   }
   async get(id: string, context: OrcaDatabaseContext) {

@@ -39,6 +39,7 @@ export * from './lib/domain/inventory-detail.types';
 export * from './lib/dto/inventory-detail-query.dto';
 export * from './lib/services/inventory-detail.service';
 export * from './lib/inventory-worker.module';
+export { PutawayPlanningQueue } from './lib/putaway-planning-queue.service';
 export { InboundPutawayWorkerModule } from './lib/putaway-worker.module';
 
 export { ReceiptInspectionService } from './lib/services/receipt-inspection.service';
@@ -90,6 +91,7 @@ export {
 } from './lib/dto/bin-relocation.dto';
 
 export { ReceiptNotificationService } from './lib/services/receipt-notification.service';
+export { AsnReceiptNotificationEdgeService } from './lib/services/asn-receipt-notification-edge.service';
 export {
   ReceiptNotificationClaimDto,
   ReceiptNotificationOutcomeDto,
@@ -143,6 +145,8 @@ export {
   type MobileInspectionOutcome,
   type MobileInspectionSessionDto,
   type MobilePutawayCompletionDto,
+  type MobilePutawayPreparationDto,
+  type MobilePutawayPreparationReason,
   type MobilePutawayLineEffectDto,
   type PresignMobileVideoDto,
   type PresignMobileVideoResponseDto,

@@ -4,10 +4,12 @@ import { Queue, type Job, UnrecoverableError } from 'bullmq';
 
 import { DbModule } from '@orca/db';
 
+import { PLAN_PUTAWAY_RECORD } from './putaway-planning-queue.service';
 import { InventoryClock } from './adapters/inventory-clock';
 import {
   PutawayPlanningService,
   PUTAWAY_QUEUE,
+  type PutawayPlanningResult,
 } from './services/putaway-planning.service';
 
 @Injectable()
@@ -39,7 +41,28 @@ export class PutawayPlanningProcessor extends WorkerHost {
   }
   override async process(
     job: Job,
-  ): Promise<{ planned: number; capacityRequired: number }> {
+  ): Promise<
+    { planned: number; capacityRequired: number } | PutawayPlanningResult
+  > {
+    if (job.name === PLAN_PUTAWAY_RECORD) {
+      const data: unknown = job.data;
+      const uuid =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+      if (
+        typeof data !== 'object' ||
+        data === null ||
+        Object.keys(data).length !== 2 ||
+        !('receivingRecordId' in data) ||
+        typeof data.receivingRecordId !== 'string' ||
+        !uuid.test(data.receivingRecordId) ||
+        !('tenantId' in data) ||
+        typeof data.tenantId !== 'string' ||
+        !uuid.test(data.tenantId)
+      ) {
+        throw new UnrecoverableError('Invalid inbound putaway record job');
+      }
+      return this.planner.generate(data.receivingRecordId, data.tenantId);
+    }
     if (
       job.name !== 'plan' ||
       !job.data ||

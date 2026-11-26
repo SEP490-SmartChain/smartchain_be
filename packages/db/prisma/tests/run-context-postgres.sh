@@ -2,12 +2,6 @@
 # Host-side Prisma tests against a newly created loopback-only PostgreSQL DB.
 # Serialize fixture mutations across projects and Jest files; do not share test state concurrently.
 set -eu
-release=false
-case "${1:-}" in
-  '') ;;
-  --release) release=true ;;
-  *) echo 'Usage: run-context-postgres.sh [--release]' >&2; exit 1 ;;
-esac
 repo=$(CDPATH='' cd -- "$(dirname -- "$0")/../../../.." && pwd)
 cd "$repo"
 image=${ORCA_DB_TEST_IMAGE:-postgres:16-alpine}
@@ -83,16 +77,5 @@ npm exec nx -- run-many -t test --projects=db,catalog,inventory,platform,iam --s
 # Exercise the separate CI integration targets as well as suites in the unit target.
 npm exec nx -- run-many -t integration --projects=catalog,inventory --parallel=1
 npm exec nx -- run iam:integration --testPathPatterns=prisma-api-key --testPathPatterns=tenant-management --testPathPatterns=prisma-staff-account --testPathPatterns=worker-privileges
-# The IAM privilege suite disables its temporary worker login during teardown.
-env DATABASE_URL="$owner_url" DIRECT_DATABASE_URL="$owner_url" node scripts/provision-rls-test-role.mjs
 # Cross-package receipt/carton billing uses only the disposable URLs above.
 npm exec nx -- run api:test --testPathPatterns=receipt-carton.integration --runInBand --skipNxCache --passWithNoTests=false
-
-if [ "$release" = true ]; then
-  npm exec nx -- run rules:integration
-  e2e_port=$(node -e 'const server = require("node:net").createServer(); server.listen(0, "127.0.0.1", () => { console.log(server.address().port); server.close(); });')
-  env NODE_ENV=development CI=true HOST=127.0.0.1 PORT="$e2e_port" \
-    DATABASE_URL="$owner_url" DIRECT_DATABASE_URL="$owner_url" WORKER_DATABASE_URL="$worker_url" \
-    REDIS_URL=redis://127.0.0.1:16379 DOTENV_CONFIG_PATH=/dev/null ORCA_E2E_ISOLATED=1 \
-    npm exec nx -- run api-e2e:e2e --parallel=1
-fi

@@ -1,6 +1,8 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { PrismaClient } from '@prisma/client';
+import { argon2id, hash } from 'argon2';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
 import {
   isAsnReceivedEventV1,
@@ -18,6 +20,7 @@ import { ReceiptInspectionService } from './receipt-inspection.service';
 import { ReceiptDiscrepancyService } from './receipt-discrepancy.service';
 import { ReceiptReviewService } from './receipt-review.service';
 import { ReceiptNotificationService } from './receipt-notification.service';
+import { AsnReceiptNotificationEdgeService } from './asn-receipt-notification-edge.service';
 import type { ReceiptReviewInput } from '../domain/receipt-review';
 import type { ReceiptInspectionInput } from '../domain/receipt-inspection';
 
@@ -37,6 +40,9 @@ const enabled = Boolean(
   process.env['INVENTORY_TEST_OWNER_URL'] &&
     process.env['INVENTORY_TEST_APP_URL'],
 );
+const connectedPort = process.env['ORCA_WF05_CONNECTED_API_PORT'];
+const edgeKey = 'synthetic-wf05-runtime-integration-key-only';
+const edgeTicketKey = 'synthetic-wf05-test-server-ticket-key-only';
 (enabled ? describe : describe.skip)(
   'UC-41 Manager review with real restricted PostgreSQL',
   () => {
@@ -616,6 +622,259 @@ const enabled = Boolean(
       });
       expect(await owner.inventoryStock.count({ where: { tenantId } })).toBe(0);
     });
+    it('uses a restricted directory and rejects tickets after cutoff or Owner revocation', async () => {
+      const f = await ready();
+      const review = await reviews.decide(f.asnId, await command(f), write());
+      const notice = await owner.receiptNotification.findUniqueOrThrow({
+        where: { reviewId: review.id },
+      });
+      const delivery = new ReceiptNotificationService(app, clock);
+      const cutoff = notice.createdAt.toISOString();
+      const config = {
+        accessKey: edgeKey,
+        ticketKey: edgeTicketKey,
+        eligibleFrom: cutoff,
+        allowedTenantId: tenantId,
+      };
+      const edge = new AsnReceiptNotificationEdgeService(app, delivery, config);
+      const credential = `Bearer ${edgeKey}`;
+      const secondOwner = await principals.sellerUser(tenantId, 'SELLER_OWNER');
+      const selected = [seller, secondOwner].sort()[0];
+      if (!selected) throw new Error('Missing fixture Owner');
+      const grant = await owner.userRole.findFirstOrThrow({
+        where: { userId: selected },
+      });
+      await owner.tenant.update({
+        where: { id: tenantId },
+        data: { status: 'SUSPENDED' },
+      });
+      try {
+        const withoutContext = await app.$queryRaw<unknown[]>`
+          SELECT * FROM public.orca_asn_receipt_notice_candidates(
+            ${cutoff}::timestamptz, ${tenantId}::uuid, NULL, NULL
+          )`;
+        expect(withoutContext).toEqual([]);
+        const foreign = new AsnReceiptNotificationEdgeService(app, delivery, {
+          ...config,
+          allowedTenantId: randomUUID(),
+        });
+        expect((await foreign.poll(credential)).items).toEqual([]);
+        const ticketForNotice = async () => {
+          const page = await edge.poll(credential);
+          const item = page.items.find(({ ticket }) => {
+            const payload = ticket.split('.')[0] ?? '';
+            return (
+              (
+                JSON.parse(Buffer.from(payload, 'base64url').toString()) as {
+                  id: string;
+                }
+              ).id === notice.id
+            );
+          });
+          if (!item)
+            throw new Error('Expected this notice in the restricted directory');
+          return item.ticket;
+        };
+        const initial = await ticketForNotice();
+        await expect(
+          foreign.claim(credential, initial, randomUUID()),
+        ).rejects.toMatchObject({
+          code: 'RECEIPT_NOTIFICATION.EDGE_UNAUTHENTICATED',
+        });
+        const laterCutoff = new AsnReceiptNotificationEdgeService(
+          app,
+          delivery,
+          {
+            ...config,
+            eligibleFrom: cutoff.replace('Z', '001Z'),
+          },
+        );
+        await expect(
+          laterCutoff.claim(credential, initial, randomUUID()),
+        ).rejects.toMatchObject({ code: 'RECEIPT_NOTIFICATION.NOT_FOUND' });
+        await owner.userRole.deleteMany({
+          where: { userId: selected, roleId: grant.roleId, tenantId },
+        });
+        await expect(
+          edge.claim(credential, initial, randomUUID()),
+        ).rejects.toMatchObject({ code: 'RECEIPT_NOTIFICATION.NOT_FOUND' });
+        const replacement = await ticketForNotice();
+        const recipient = selected === seller ? secondOwner : seller;
+        const claimRefs = [randomUUID(), randomUUID()];
+        const [edgeClaimRef, legacyClaimRef] = claimRefs;
+        if (!edgeClaimRef || !legacyClaimRef)
+          throw new Error('Missing claim references');
+        const claims = await Promise.allSettled([
+          edge.claim(credential, replacement, edgeClaimRef),
+          delivery.claim(
+            notice.id,
+            { claimRef: legacyClaimRef },
+            {
+              actorScope: 'TENANT',
+              tenantId,
+              sellerUserId: recipient,
+              action: 'asn_notification.update',
+            },
+          ),
+        ]);
+        const winners = claims.filter(
+          (claim) => claim.status === 'fulfilled' && claim.value.shouldSend,
+        );
+        expect(winners).toHaveLength(1);
+        const winner =
+          claimRefs[
+            claims.findIndex(
+              (claim) => claim.status === 'fulfilled' && claim.value.shouldSend,
+            )
+          ];
+        if (!winner) throw new Error('The DB did not authorize a first claim');
+        expect(
+          await owner.receiptNotification.findUniqueOrThrow({
+            where: { id: notice.id },
+          }),
+        ).toMatchObject({
+          recipient: `it-${recipient}@example.test`,
+          claimRef: winner,
+          status: 'CLAIMED',
+        });
+        const outcome = await edge.outcome(
+          credential,
+          replacement,
+          winner,
+          'UNKNOWN',
+        );
+        expect(outcome).toEqual({ status: 'UNKNOWN' });
+        await expect(
+          edge.outcome(credential, replacement, winner, 'UNKNOWN'),
+        ).resolves.toEqual(outcome);
+        await expect(
+          edge.outcome(credential, replacement, winner, 'DELIVERED'),
+        ).rejects.toMatchObject({
+          code: 'RECEIPT_NOTIFICATION.CLAIM_CONFLICT',
+        });
+      } finally {
+        await owner.userRole.createMany({
+          data: [grant],
+          skipDuplicates: true,
+        });
+        await owner.userRole.deleteMany({ where: { userId: secondOwner } });
+        await owner.tenant.update({
+          where: { id: tenantId },
+          data: { status: 'ACTIVE' },
+        });
+      }
+    });
+
+    it('paginates a backlog with equal commit timestamps without gaps or duplicate tickets', async () => {
+      for (let index = 0; index < 21; index++) {
+        const receipt = await ready(10);
+        await reviews.decide(receipt.asnId, await command(receipt), write());
+      }
+      const expected = await owner.receiptNotification.findMany({
+        where: { tenantId, status: 'PENDING' },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        select: { id: true },
+      });
+      const edge = new AsnReceiptNotificationEdgeService(
+        app,
+        new ReceiptNotificationService(app, clock),
+        {
+          accessKey: edgeKey,
+          ticketKey: edgeTicketKey,
+          eligibleFrom: now.toISOString(),
+          allowedTenantId: tenantId,
+        },
+      );
+      const credential = `Bearer ${edgeKey}`;
+      const first = await edge.poll(credential);
+      expect(first.items).toHaveLength(20);
+      expect(first.nextCursor).toMatchObject({ id: expected[19]?.id });
+      if (!first.nextCursor) throw new Error('Expected a second backlog page');
+      const second = await edge.poll(credential, first.nextCursor);
+      expect(second.nextCursor).toBeNull();
+      const ids = [...first.items, ...second.items].map(({ ticket }) => {
+        const payload = ticket.split('.')[0] ?? '';
+        return (
+          JSON.parse(Buffer.from(payload, 'base64url').toString()) as {
+            id: string;
+          }
+        ).id;
+      });
+      expect(ids).toEqual(expected.map(({ id }) => id));
+    }, 60_000);
+
+    (connectedPort ? it : it.skip)(
+      'delivers a committed Manager approval through the local backend and n8n webhook',
+      async () => {
+        const port = Number(connectedPort);
+        if (!Number.isInteger(port) || port <= 1024 || port > 65535)
+          throw new Error('Expected a runner-owned loopback API');
+        const base = `http://127.0.0.1:${port}/api/v1`;
+        const password = 'Synthetic-Manager-Fixture!26';
+        const managerAccount = await owner.platformUser.update({
+          where: { id: manager },
+          data: { passwordHash: await hash(password, { type: argon2id }) },
+          select: { email: true },
+        });
+        const fixture = await ready();
+        const input = await command(fixture);
+        const login = await fetch(`${base}/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: managerAccount.email, password }),
+        });
+        expect(login.status).toBe(200);
+        const { data: session } = (await login.json()) as {
+          data: { accessToken: string };
+        };
+        const approve = () =>
+          fetch(
+            `${base}/warehouses/${warehouseId}/asns/${fixture.asnId}/receiving/reviews`,
+            {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${session.accessToken}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify(input),
+            },
+          );
+        const response = await approve();
+        expect(response.status).toBe(200);
+        const { data: review } = (await response.json()) as {
+          data: { id: string };
+        };
+        expect((await approve()).status).toBe(200);
+        const deadline = Date.now() + 20_000;
+        let notice = await owner.receiptNotification.findUniqueOrThrow({
+          where: { reviewId: review.id },
+        });
+        while (notice.status === 'PENDING' || notice.status === 'CLAIMED') {
+          if (Date.now() >= deadline) break;
+          await delay(100);
+          notice = await owner.receiptNotification.findUniqueOrThrow({
+            where: { reviewId: review.id },
+          });
+        }
+        expect(notice).toMatchObject({
+          status: 'DELIVERED',
+          recipient: `it-${seller}@example.test`,
+        });
+        expect(notice.payload).toMatchObject({
+          asnId: fixture.asnId,
+          receivedQty: 7,
+          acceptedQty: 7,
+        });
+        expect(
+          await owner.receiptNotification.count({
+            where: { reviewId: review.id },
+          }),
+        ).toBe(1);
+        expect(await owner.inventoryStock.count({ where: { tenantId } })).toBe(
+          0,
+        );
+      },
+    );
     it('rejects fabricated received events and notices for an already committed review', async () => {
       const f = await ready();
       const review = await reviews.decide(f.asnId, await command(f), write());

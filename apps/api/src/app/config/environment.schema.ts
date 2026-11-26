@@ -86,7 +86,7 @@ export const environmentSchema = Joi.object({
     .truthy('true')
     .falsy('false')
     .default(false),
-  GEMINI_API_KEY: Joi.string().allow('').max(4096).optional(),
+  DEMAND_FORECAST_API_KEY: Joi.string().allow('').max(4096).optional(),
   FULFILLMENT_SLA_RISK_GEMINI_MODEL: Joi.string().allow('').max(128).optional(),
   FULFILLMENT_SLA_RISK_GEMINI_ENDPOINT: Joi.string()
     .uri({ scheme: ['https'] })

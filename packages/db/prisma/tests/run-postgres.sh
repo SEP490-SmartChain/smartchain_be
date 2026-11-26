@@ -64,6 +64,8 @@ if [ -f "$repo/packages/db/prisma/tests/orca-invariants.sql" ]; then
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-order-idempotency.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/commercial-signing.sql" >/tmp/orca-commercial.log 2>&1 || { cat /tmp/orca-commercial.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-commercial.log
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/seller-asn-warehouse-selection.sql" >/tmp/orca-seller-wh.log 2>&1 || { cat /tmp/orca-seller-wh.log; exit 1; }
+  sed -n '/NOTICE:  PASS:/p' /tmp/orca-seller-wh.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/demo-onboarding-payment.sql" >/tmp/orca-demo-payment.log 2>&1 || { cat /tmp/orca-demo-payment.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-demo-payment.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/shipping-and-provenance.sql" >/tmp/orca-shipping.log 2>&1 || { cat /tmp/orca-shipping.log; exit 1; }

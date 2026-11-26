@@ -167,6 +167,57 @@ function connection(name: string): string {
       });
       const seller = await principals.sellerUser(tenant.id, 'SELLER_OWNER');
       const staff = await principals.sellerUser(tenant.id, 'SELLER_STAFF');
+      await owner.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+        const subPlanId = randomUUID();
+        const planVerId = randomUUID();
+        const contractId = randomUUID();
+        await tx.subscriptionPlan.create({
+          data: {
+            id: subPlanId,
+            code: `REP-${subPlanId}`,
+            name: 'Replenishment Plan',
+            orderQuota: 100,
+            apiCallQuota: 0,
+          },
+        });
+        await tx.servicePlanVersion.create({
+          data: {
+            id: planVerId,
+            planId: subPlanId,
+            versionNo: 1,
+            monthlyFeeVnd: 0,
+            salesOrderAllowance: 100,
+            warehouseAllowance: 3,
+            storageAllowanceM3: 10,
+            includedServices: {},
+            effectiveFrom: new Date('2026-01-01T00:00:00Z'),
+            publishedByPlatformUserId: seller,
+          },
+        });
+        await tx.sellerContract.create({
+          data: {
+            id: contractId,
+            tenantId: tenant.id,
+            contractKind: 'STANDARD',
+            agreementVersionRef: 'replenishment-legacy',
+            planVersionId: planVerId,
+            serviceTariffVersionId: randomUUID(),
+            freightTariffVersionId: randomUUID(),
+            status: 'ACCEPTED',
+            effectiveFrom: new Date('2026-01-01T00:00:00Z'),
+            acceptedByUserId: seller,
+            acceptedAt: new Date('2026-01-01T00:00:00Z'),
+            depositRequiredVnd: 0,
+            creditLimitVnd: 0,
+            claimCapVnd: 0,
+          },
+        });
+        await tx.tenant.update({
+          where: { id: tenant.id },
+          data: { currentContractId: contractId, serviceStatus: 'ACTIVE' },
+        });
+      });
       await owner.inventoryNotificationSetting.create({
         data: {
           id: randomUUID(),
@@ -440,6 +491,39 @@ function connection(name: string): string {
         transitDays: 3,
         bufferDays: 30,
       });
+    });
+
+    it('filters allocation suggestion input warehouses to configured seller selection before computing shares', async () => {
+      const f = await fixture();
+      await sale(f, 600);
+      await owner.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+        await tx.sellerContract.updateMany({
+          where: { tenantId: f.tenant.id },
+          data: {
+            asnWarehouseSelection: {
+              version: 1,
+              warehouseIds: [f.wh.id],
+            },
+          },
+        });
+      });
+      const suggestion = await new AllocationSuggestionService(
+        new SalesVelocityService(app, clock, config),
+        app,
+        clock,
+      ).getSuggestion(
+        {
+          tenantId: f.tenant.id,
+          productId: f.product.id,
+          totalQuantity: 400,
+          declaredExpiryOn: '2026-10-29',
+        },
+        f.context,
+      );
+      expect(suggestion.allocations.map((a) => a.warehouseId)).toEqual([
+        f.wh.id,
+      ]);
     });
   },
 );

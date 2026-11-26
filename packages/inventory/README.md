@@ -47,6 +47,8 @@ See [current acceptance](../../docs/SS-1321-CURRENT-ACCEPTANCE.md).
 actual receiving results. See [ASN contract and dependencies](../../docs/SS-1063-ASN.md).
 These commands never post stock or invoke receiving/QC/putaway effects.
 
+Under `ORCA-SELLER-WH-001`, `GET /api/v1/asns/warehouse-options` returns the seller's active ORCA destination warehouses (`{ id, code, name }[]`) scoped via `public.orca_asn_warehouse_scope()` (selected warehouses from the effective contract or latest `APPLIED` plan change, or all active ORCA warehouses when `asn_warehouse_selection IS NULL` for legacy/Enterprise). The same scope guard is enforced across `POST /v1/asns`, `GET /v1/asns/:id/submit-check`, `POST /v1/asns/:id/submit`, `GET /v1/asns/warehouses/:warehouseId/storage-capacity`, and `GET /v1/asns/allocation-suggestion` (rejecting non-selected destinations with `409 INBOUND.ASN_WAREHOUSE_NOT_SELECTED`).
+
 ## Physical receiving (SS-1071)
 
 `AsnArrivalService` opens the UC-37 receipt. `ReceiptCountService` implements

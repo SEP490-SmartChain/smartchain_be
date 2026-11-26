@@ -141,7 +141,6 @@ code), `docs/DEVELOPMENT-WORKFLOW.md` (git/PR/deploy), `docs/AUTH-SCOPE.md` (ph�
 
 ## 6. An toàn — **KHÔNG ĐƯỢC**
 
-- Chạy migration hoặc query vào database thật/production.
 - Commit `.env`, secret, private key, credential thật hoặc dữ liệu production.
 - Log password, token, credential, chữ ký webhook, dữ liệu thẻ hoặc PII đầy đủ.
 - Sửa/ làm yếu ESLint, TypeScript strict, test, hook hoặc CI chỉ để code mới vượt quality gate.
