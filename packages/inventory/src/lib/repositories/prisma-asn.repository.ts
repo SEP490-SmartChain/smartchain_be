@@ -11,12 +11,17 @@ import type {
   AsnPage,
   AsnSubmitCheck,
   AsnSummary,
+  AsnWarehouseOptionPage,
   AsnWarehouseStorageCapacity,
   CancelAsnInput,
   CreateAsnInput,
   UpdateAsnInput,
 } from '../domain/asn.types';
 import { AsnRepository } from '../domain/asn.types';
+import {
+  assertWarehouseInAsnScope,
+  readSellerAsnWarehouseScope,
+} from './asn-warehouse-scope';
 
 const asnInclude = {
   orcaInboundReceipts: {
@@ -95,7 +100,10 @@ export class PrismaAsnRepository extends AsnRepository {
     warehouseId: string,
     context: OrcaRlsContext,
   ): Promise<AsnWarehouseStorageCapacity | null> {
+    this.seller(context);
     return this.db.withOrcaContext(context, async (tx) => {
+      const scope = await readSellerAsnWarehouseScope(tx);
+      assertWarehouseInAsnScope(scope, warehouseId);
       const [capacity] = await tx.$queryRaw<AsnWarehouseStorageCapacity[]>`
         SELECT "warehouseId", "availableVolumeM3"
         FROM public.orca_asn_warehouse_storage_capacity(${warehouseId}::uuid)
@@ -111,6 +119,8 @@ export class PrismaAsnRepository extends AsnRepository {
     this.seller(context);
     return this.db.withOrcaContext(context, async (tx) => {
       const quota = await this.readWarehouseQuota(tx, id);
+      const scope = await readSellerAsnWarehouseScope(tx);
+      assertWarehouseInAsnScope(scope, quota.warehouseId);
       const [capacity] = await tx.$queryRaw<AsnWarehouseStorageCapacity[]>`
         SELECT "warehouseId", "availableVolumeM3"
         FROM public.orca_asn_warehouse_storage_capacity(${quota.warehouseId}::uuid)
@@ -123,6 +133,62 @@ export class PrismaAsnRepository extends AsnRepository {
           quota.declaredVolumeM3 === null || availableVolumeM3 === null
             ? null
             : new Prisma.Decimal(quota.declaredVolumeM3).lte(availableVolumeM3),
+      };
+    });
+  }
+
+  override async warehouseOptions(
+    filter: AsnListFilter,
+    context: OrcaRlsContext,
+  ): Promise<AsnWarehouseOptionPage> {
+    this.seller(context);
+    return this.db.withOrcaContext(context, async (tx) => {
+      const scope = await readSellerAsnWarehouseScope(tx);
+      const rows = await tx.warehouse.findMany({
+        where: {
+          ownershipScope: 'PLATFORM',
+          status: 'ACTIVE',
+          deletedAt: null,
+          ...(scope.mode === 'SELECTED'
+            ? { id: { in: [...scope.warehouseIds] } }
+            : {}),
+          ...(filter.cursor ? { id: { gt: filter.cursor } } : {}),
+          ...(filter.search
+            ? {
+                OR: [
+                  {
+                    code: {
+                      contains: like(filter.search),
+                      mode: 'insensitive',
+                    },
+                  },
+                  {
+                    name: {
+                      contains: like(filter.search),
+                      mode: 'insensitive',
+                    },
+                  },
+                ],
+              }
+            : {}),
+        },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+        },
+        orderBy: { id: 'asc' },
+        take: filter.limit + 1,
+      });
+      const hasNext = rows.length > filter.limit;
+      const items = rows.slice(0, filter.limit);
+      return {
+        items,
+        pagination: {
+          limit: filter.limit,
+          hasNext,
+          nextCursor: hasNext ? (items.at(-1)?.id ?? null) : null,
+        },
       };
     });
   }
@@ -589,6 +655,8 @@ export class PrismaAsnRepository extends AsnRepository {
         'SERVICE_NOT_ACTIVE',
         'Activate seller service before creating or submitting a new ASN.',
       );
+    const scope = await readSellerAsnWarehouseScope(tx);
+    assertWarehouseInAsnScope(scope, warehouseId);
     const warehouse = await tx.warehouse.findFirst({
       where: {
         id: warehouseId,

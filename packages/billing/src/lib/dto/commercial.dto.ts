@@ -146,6 +146,13 @@ export class ContractBusinessProfileDto {
   @ApiProperty() @Matches(/^\+?[0-9][0-9 ()-]{6,24}$/) phone!: string;
 }
 
+export class SelectedWarehouseDto {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty() code!: string;
+  @ApiProperty() name!: string;
+  @ApiProperty() isActive!: boolean;
+}
+
 export class StartSigningDto {
   @ApiProperty() @IsUUID() agreementId!: string;
   @ApiProperty() @IsString() @MaxLength(100) agreementVersionRef!: string;
@@ -162,6 +169,16 @@ export class StartSigningDto {
   @ValidateNested()
   @Type(() => ContractBusinessProfileDto)
   businessProfile?: ContractBusinessProfileDto;
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Active ORCA warehouse UUIDs for ASN intake (Basic: 1; Standard: 1–3).',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsUUID('all', { each: true })
+  warehouseIds?: string[];
 }
 
 export class BankReceiptDto {
@@ -182,6 +199,16 @@ export class RequestPlanChangeDto {
   @ApiProperty() @IsUUID() planVersionId!: string;
   @ApiProperty() @IsUUID() operationKey!: string;
   @ApiProperty() @IsInt() @Min(1) expectedVersion!: number;
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Active ORCA warehouse UUIDs for ASN intake on the target plan (Basic: 1; Standard: 1–3).',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsUUID('all', { each: true })
+  warehouseIds?: string[];
 }
 
 export class CustomInquiryDto {
@@ -263,6 +290,13 @@ export class ContractViewDto {
   @ApiProperty() hasSignedEvidence!: boolean;
   @ApiPropertyOptional({ nullable: true }) acceptedAt!: string | null;
   @ApiPropertyOptional({ nullable: true }) confirmedAt!: string | null;
+  @ApiPropertyOptional({
+    type: [SelectedWarehouseDto],
+    nullable: true,
+    description:
+      'Selected active ORCA ASN destination warehouses, or null for legacy/Enterprise contracts. Omitted when caller lacks warehouse read scope.',
+  })
+  selectedWarehouses?: SelectedWarehouseDto[] | null;
 }
 
 export class MockOnboardingPaymentDto {

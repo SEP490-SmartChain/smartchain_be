@@ -86,6 +86,14 @@ export interface AsnSkuOption {
   trackExpiry: boolean;
 }
 
+export interface AsnWarehouseOption {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+}
+
+export type AsnWarehouseOptionPage = CursorPaginatedData<AsnWarehouseOption>;
+
 export interface CancelAsnInput {
   version: number;
   reason: string;
@@ -119,6 +127,10 @@ export abstract class AsnRepository {
     filter: AsnListFilter,
     context: OrcaRlsContext,
   ): Promise<CursorPaginatedData<AsnSkuOption>>;
+  abstract warehouseOptions(
+    filter: AsnListFilter,
+    context: OrcaRlsContext,
+  ): Promise<AsnWarehouseOptionPage>;
   abstract list(
     filter: AsnListFilter,
     context: OrcaRlsContext,

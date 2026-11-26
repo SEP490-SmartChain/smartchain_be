@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 
 import { Inject, Injectable, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
 import {
@@ -9,6 +11,15 @@ import {
   type AuthPrincipal,
 } from '@orca/iam';
 import { RealtimeEventBusPort } from '@orca/shared';
+
+import {
+  OPEN_ASN_STATUSES,
+  normalizeIncomingSelectionForReplay,
+  normalizeSelectionForPlan,
+  readStoredAsnWarehouseSelection,
+  sameWarehouseSelection,
+  warehouseSelectionEnabled,
+} from '../domain/asn-warehouse-selection';
 
 import { commercialError } from '../domain/commercial.errors';
 import {
@@ -35,6 +46,8 @@ export class CommercialLifecycleService {
     @Optional()
     @Inject(RealtimeEventBusPort)
     private readonly realtime?: RealtimeEventBusPort,
+    @Optional()
+    private readonly config?: ConfigService,
   ) {}
 
   async finalizeClosure(
@@ -247,6 +260,9 @@ export class CommercialLifecycleService {
         'AUTHORIZATION',
       );
     const tenantId = actor.tenantId;
+    const incomingSelection = normalizeIncomingSelectionForReplay(
+      input.warehouseIds,
+    );
     return this.prisma.withOrcaActor(
       orcaDatabaseContext(actor, 'contract.create'),
       async (tx) => {
@@ -262,7 +278,11 @@ export class CommercialLifecycleService {
         if (replay) {
           if (
             replay.planVersionId !== input.planVersionId ||
-            replay.requestedByUserId !== actor.userId
+            replay.requestedByUserId !== actor.userId ||
+            !sameWarehouseSelection(
+              readStoredAsnWarehouseSelection(replay.asnWarehouseSelection),
+              incomingSelection,
+            )
           )
             throw commercialError(
               'IDEMPOTENCY_CONFLICT',
@@ -309,6 +329,7 @@ export class CommercialLifecycleService {
             effectiveFrom: { lte: now },
             OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }],
           },
+          include: { orcaPlan: { select: { code: true } } },
         });
         if (!plan)
           throw commercialError(
@@ -333,6 +354,53 @@ export class CommercialLifecycleService {
             'PLAN_CHANGE_PENDING',
             'There is already a pending change for this contract.',
           );
+        const priorSelectionChange =
+          readStoredAsnWarehouseSelection(contract.asnWarehouseSelection) !==
+          null
+            ? null
+            : await tx.sellerPlanChange.findFirst({
+                where: {
+                  tenantId,
+                  contractId: contract.id,
+                  status: 'APPLIED',
+                  asnWarehouseSelection: { not: Prisma.AnyNull },
+                },
+                select: { id: true, asnWarehouseSelection: true },
+              });
+        const hasExistingSelection =
+          readStoredAsnWarehouseSelection(contract.asnWarehouseSelection) !==
+            null ||
+          readStoredAsnWarehouseSelection(
+            priorSelectionChange?.asnWarehouseSelection,
+          ) !== null;
+        const selection = normalizeSelectionForPlan(
+          input.warehouseIds,
+          plan.orcaPlan.code,
+          plan.warehouseAllowance,
+          warehouseSelectionEnabled(this.config) || hasExistingSelection,
+        );
+        if (selection) {
+          await PrismaService.applyOrcaContext(
+            tx,
+            orcaDatabaseContext(actor, 'warehouse.read'),
+          );
+          const activeWarehouses = await tx.warehouse.findMany({
+            where: {
+              id: { in: [...selection.warehouseIds] },
+              ownershipScope: 'PLATFORM',
+              status: 'ACTIVE',
+              deletedAt: null,
+            },
+            select: { id: true },
+          });
+          if (activeWarehouses.length !== selection.warehouseIds.length) {
+            throw commercialError(
+              'INVALID_WAREHOUSE_SELECTION',
+              'Choose only active ORCA warehouses.',
+              'VALIDATION',
+            );
+          }
+        }
         // Authorized quota read model: count seller stock-bearing warehouses, never warehouse ownership/assignments.
         await PrismaService.applyOrcaContext(
           tx,
@@ -350,6 +418,39 @@ export class CommercialLifecycleService {
           );
         await PrismaService.applyOrcaContext(
           tx,
+          orcaDatabaseContext(actor, 'asn.read'),
+        );
+        const openAsns = await tx.inboundShipment.groupBy({
+          by: ['warehouseId'],
+          where: {
+            tenantId,
+            status: { in: [...OPEN_ASN_STATUSES] },
+          },
+        });
+        const requiredIds = new Set([
+          ...occupancy.map((item) => item.warehouseId),
+          ...openAsns.map((item) => item.warehouseId),
+        ]);
+        if (selection) {
+          const missing = [...requiredIds].filter(
+            (id) => !selection.warehouseIds.includes(id),
+          );
+          if (missing.length > 0) {
+            throw commercialError(
+              'WAREHOUSE_SELECTION_REQUIRED_IN_USE',
+              'Keep all warehouses that still have stock on hand or open submitted ASNs.',
+              'BUSINESS_RULE',
+            );
+          }
+        } else if (requiredIds.size > plan.warehouseAllowance) {
+          throw commercialError(
+            'DOWNGRADE_OCCUPANCY_EXCEEDED',
+            'Withdraw stock from excess warehouses before requesting this downgrade.',
+            'BUSINESS_RULE',
+          );
+        }
+        await PrismaService.applyOrcaContext(
+          tx,
           orcaDatabaseContext(actor, 'contract.create'),
         );
         const row = await tx.sellerPlanChange.create({
@@ -361,6 +462,12 @@ export class CommercialLifecycleService {
             effectiveOn: nextCycleDate(now),
             operationKey: input.operationKey,
             status: 'REQUESTED',
+            ...(selection
+              ? {
+                  asnWarehouseSelection:
+                    selection as unknown as Prisma.InputJsonValue,
+                }
+              : {}),
           },
         });
         await tx.outboxEvent.createMany({

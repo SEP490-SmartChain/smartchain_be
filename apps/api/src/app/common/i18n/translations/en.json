@@ -139,7 +139,9 @@
     "PAYOUT_SOURCES_PENDING": "Financial sources are awaiting posting. Retry statement preparation after they complete.",
     "CLOSEOUT_EVIDENCE_INVALID": "Use server-uploaded closeout evidence and a reason for this seller contract.",
     "CLOSEOUT_OFFSET_EXCEEDED": "Offset only the current verified debt up to the separate deposit balance.",
-    "CLOSEOUT_REFUND_INVALID": "Record the exact final balances and actual completed closeout transfer."
+    "CLOSEOUT_REFUND_INVALID": "Record the exact final balances and actual completed closeout transfer.",
+    "INVALID_WAREHOUSE_SELECTION": "Choose valid active ORCA warehouses matching the selected plan allowance.",
+    "WAREHOUSE_SELECTION_REQUIRED_IN_USE": "Keep all warehouses that still have stock on hand or open submitted ASNs."
   },
   "rules": {
     "invalidSnapshot": "The rule snapshot is invalid. Review its conditions and action before evaluation.",
@@ -354,6 +356,8 @@
     "asnWarehouseNotFound": "No active warehouse was found for this inbound notice.",
     "asnWarehouseLimitExceeded": "Your warehouse limit is {warehouseAllowance}. Sending this ASN would bring your total to {projectedWarehouseCount}.",
     "asnWarehouseQuotaUnavailable": "The current warehouse allowance could not be determined. Check your active service agreement before submitting.",
+    "asnWarehouseNotSelected": "This warehouse is not in your selected plan warehouses. Choose an eligible warehouse or cancel this draft and create a new ASN.",
+    "asnWarehouseSelectionInvalid": "Your plan warehouse configuration could not be verified. Refresh or contact ORCA support.",
     "asnVersionConflict": "This ASN changed since you opened it. Reload before trying again.",
     "asnInvalidLine": "Check the active warehouse, active seller SKUs, quantities and carton count.",
     "asnDuplicate": "This creation request was already used with different ASN data.",

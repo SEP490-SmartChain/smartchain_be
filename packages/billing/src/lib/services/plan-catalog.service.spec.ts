@@ -99,6 +99,7 @@ describe('PlanCatalogService', () => {
       plans: [],
       signingConfigured: true,
       mockPaymentsEnabled: false,
+      warehouseSelectionEnabled: false,
     });
 
     const result = await service.publishedTerms(admin);
@@ -173,6 +174,7 @@ describe('PlanCatalogService', () => {
     };
     findPlanVersions.mockResolvedValueOnce([plan]).mockResolvedValueOnce([]);
     await expect(service.list(admin)).resolves.toMatchObject({
+      warehouseSelectionEnabled: false,
       plans: [
         {
           id,
@@ -225,6 +227,32 @@ describe('PlanCatalogService', () => {
           supersededByPlanVersionNo: 2,
         },
       ],
+    });
+    const enabledService = new PlanCatalogService(
+      {
+        withOrcaActor: jest.fn(
+          async (
+            _context: OrcaDatabaseContext,
+            work: (transaction: {
+              servicePlanVersion: { findMany: jest.Mock };
+            }) => Promise<unknown>,
+          ) => work({ servicePlanVersion: { findMany: findPlanVersions } }),
+        ),
+      } as unknown as PrismaService,
+      {
+        ...provider,
+        isConfigured: () => true,
+        adminSignerEmail: () => 'admin@example.test',
+      } as unknown as SignNowPort,
+      storage as unknown as PrivateArtifactStorage,
+      new ConfigService({ COMMERCIAL_WAREHOUSE_SELECTION_ENABLED: 'true' }),
+      {
+        hasActiveAdminEmail,
+      } as unknown as import('@orca/iam').PlatformStaffService,
+    );
+    findPlanVersions.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    await expect(enabledService.list(admin)).resolves.toMatchObject({
+      warehouseSelectionEnabled: true,
     });
   });
 

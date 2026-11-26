@@ -2,8 +2,16 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
-import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
+import {
+  decideOrcaDatabaseAction,
+  orcaDatabaseContext,
+  type AuthPrincipal,
+} from '@orca/iam';
 
+import {
+  readStoredAsnWarehouseSelection,
+  type SelectedWarehouseView,
+} from '../domain/asn-warehouse-selection';
 import { commercialError } from '../domain/commercial.errors';
 import { billingDate, billingPeriod } from '../domain/billing-calendar';
 import {
@@ -45,7 +53,9 @@ interface CommercialUsageView {
     planVersionId: string;
     status: string;
     effectiveOn: string;
+    selectedWarehouseIds?: readonly string[] | null;
   }[];
+  readonly selectedWarehouses?: SelectedWarehouseView[] | null;
 }
 
 @Injectable()
@@ -66,6 +76,10 @@ export class CommercialUsageService {
         'Select an authorized seller resource.',
         'VALIDATION',
       );
+    const canReadWarehouses = decideOrcaDatabaseAction(
+      actor,
+      'warehouse.read',
+    ).allowed;
     return this.prisma.withOrcaActor(
       orcaDatabaseContext(actor, 'contract.read', { tenantId }),
       async (tx) => {
@@ -91,6 +105,7 @@ export class CommercialUsageService {
             plan: null,
             usage: null,
             changes: [],
+            ...(canReadWarehouses ? { selectedWarehouses: null } : {}),
           };
         const now = this.clock.now();
         const businessDate = new Date(`${billingDate(now)}T00:00:00Z`);
@@ -108,7 +123,7 @@ export class CommercialUsageService {
             effectiveOn: { lte: businessDate },
           },
           orderBy: [{ effectiveOn: 'desc' }, { createdAt: 'desc' }],
-          select: { planVersionId: true },
+          select: { planVersionId: true, asnWarehouseSelection: true },
         });
         // Plan versions use tariff RLS; the quota rows below retain the seller-scoped contract read model.
         await PrismaService.applyOrcaContext(
@@ -125,6 +140,48 @@ export class CommercialUsageService {
             'The effective plan version is unavailable.',
             'NOT_FOUND',
           );
+        const effectiveSelection = applied
+          ? readStoredAsnWarehouseSelection(applied.asnWarehouseSelection)
+          : readStoredAsnWarehouseSelection(contract.asnWarehouseSelection);
+        let selectedWarehouses: SelectedWarehouseView[] | null | undefined =
+          undefined;
+        if (canReadWarehouses) {
+          if (effectiveSelection === null) {
+            selectedWarehouses = null;
+          } else {
+            await PrismaService.applyOrcaContext(
+              tx,
+              orcaDatabaseContext(actor, 'warehouse.read'),
+            );
+            const warehouses = await tx.warehouse.findMany({
+              where: {
+                id: { in: [...effectiveSelection.warehouseIds] },
+                ownershipScope: 'PLATFORM',
+              },
+              select: {
+                id: true,
+                code: true,
+                name: true,
+                status: true,
+                deletedAt: true,
+              },
+            });
+            const warehouseMap = new Map(warehouses.map((w) => [w.id, w]));
+            selectedWarehouses = effectiveSelection.warehouseIds.map((id) => {
+              const found = warehouseMap.get(id);
+              return {
+                id,
+                code: found?.code ?? id,
+                name: found?.name ?? id,
+                isActive: Boolean(
+                  found &&
+                    found.status === 'ACTIVE' &&
+                    found.deletedAt === null,
+                ),
+              };
+            });
+          }
+        }
         await PrismaService.applyOrcaContext(
           tx,
           orcaDatabaseContext(actor, 'contract.read', { tenantId }),
@@ -173,7 +230,16 @@ export class CommercialUsageService {
             planVersionId: change.planVersionId,
             status: change.status,
             effectiveOn: change.effectiveOn.toISOString().slice(0, 10),
+            ...(canReadWarehouses
+              ? {
+                  selectedWarehouseIds:
+                    readStoredAsnWarehouseSelection(
+                      change.asnWarehouseSelection,
+                    )?.warehouseIds ?? null,
+                }
+              : {}),
           })),
+          ...(selectedWarehouses !== undefined ? { selectedWarehouses } : {}),
         };
       },
     );

@@ -1214,5 +1214,90 @@ const enabled = Boolean(
         }
       },
     );
+
+    it('enforces selected warehouses per contract and APPLIED plan changes for Owner and Staff', async () => {
+      const thirdWarehouse = randomUUID();
+      await owner.warehouse.create({
+        data: {
+          id: thirdWarehouse,
+          code: `ASN-${thirdWarehouse}`,
+          name: 'Third Warehouse',
+          address: 'Test Street',
+          provinceCode: '01',
+          wardCode: '001',
+          latitude: 21,
+          longitude: 105,
+          dailyCapacity: 1000,
+          ownershipScope: 'PLATFORM',
+          status: 'ACTIVE',
+        },
+      });
+      const selectedContractId = randomUUID();
+      await owner.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+        await tx.sellerContract.create({
+          data: {
+            id: selectedContractId,
+            tenantId,
+            contractKind: 'STANDARD',
+            agreementVersionRef: 'selected-wh-test',
+            planVersionId: standardVersionId,
+            serviceTariffVersionId: randomUUID(),
+            freightTariffVersionId: randomUUID(),
+            status: 'ACCEPTED',
+            effectiveFrom: new Date('2026-01-01T00:00:00.000Z'),
+            acceptedByUserId: ownerId,
+            acceptedAt: new Date('2026-01-01T00:00:00.000Z'),
+            depositRequiredVnd: 0,
+            creditLimitVnd: 0,
+            claimCapVnd: 0,
+            asnWarehouseSelection: {
+              version: 1,
+              warehouseIds: [warehouseId, thirdWarehouse].sort(),
+            },
+          },
+        });
+        await tx.tenant.update({
+          where: { id: tenantId },
+          data: { currentContractId: selectedContractId },
+        });
+      });
+
+      try {
+        const ownerOpts = await repo.warehouseOptions(
+          { limit: 20 },
+          ctx('asn.create', ownerId),
+        );
+        const staffOpts = await repo.warehouseOptions(
+          { limit: 20 },
+          ctx('asn.create', staffId),
+        );
+        expect(ownerOpts.items.map((w) => w.id)).toEqual(
+          [warehouseId, thirdWarehouse].sort(),
+        );
+        expect(staffOpts.items.map((w) => w.id)).toEqual(
+          [warehouseId, thirdWarehouse].sort(),
+        );
+
+        await expect(
+          repo.create(
+            { ...input(), warehouseId: otherWarehouse },
+            ctx('asn.create'),
+          ),
+        ).rejects.toMatchObject({ code: 'INBOUND.ASN_WAREHOUSE_NOT_SELECTED' });
+
+        await expect(
+          repo.warehouseStorageCapacity(otherWarehouse, ctx('asn.create')),
+        ).rejects.toMatchObject({ code: 'INBOUND.ASN_WAREHOUSE_NOT_SELECTED' });
+      } finally {
+        await owner.$transaction(async (tx) => {
+          await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+          await tx.tenant.update({
+            where: { id: tenantId },
+            data: { currentContractId: standardContractId },
+          });
+        });
+      }
+    });
   },
 );

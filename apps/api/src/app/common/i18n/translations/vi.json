@@ -139,7 +139,9 @@
     "PAYOUT_SOURCES_PENDING": "Nguồn tài chính đang chờ ghi sổ. Hệ thống sẽ thử tạo sao kê lại sau.",
     "CLOSEOUT_EVIDENCE_INVALID": "Cần bằng chứng tất toán do hệ thống tải lên cho đúng hợp đồng.",
     "CLOSEOUT_OFFSET_EXCEEDED": "Chỉ bù khoản nợ còn lại trong phạm vi tiền cọc hiện có.",
-    "CLOSEOUT_REFUND_INVALID": "Cần đúng số dư tất toán và bằng chứng chuyển khoản thực tế."
+    "CLOSEOUT_REFUND_INVALID": "Cần đúng số dư tất toán và bằng chứng chuyển khoản thực tế.",
+    "INVALID_WAREHOUSE_SELECTION": "Chọn đúng số lượng kho ORCA đang hoạt động theo định mức của gói.",
+    "WAREHOUSE_SELECTION_REQUIRED_IN_USE": "Phải giữ lại tất cả kho còn tồn hàng hoặc còn ASN đã gửi đang xử lý."
   },
   "rules": {
     "invalidSnapshot": "Phiên bản quy tắc không hợp lệ. Hãy kiểm tra điều kiện và hành động trước khi đánh giá.",
@@ -354,6 +356,8 @@
     "asnWarehouseNotFound": "Không tìm thấy kho đang hoạt động để nhận phiếu gửi hàng.",
     "asnWarehouseLimitExceeded": "Gói đang dùng cho phép tối đa {warehouseAllowance} kho. Gửi phiếu này sẽ nâng tổng số kho lên {projectedWarehouseCount}.",
     "asnWarehouseQuotaUnavailable": "Chưa xác định được hạn mức số kho. Hãy kiểm tra gói dịch vụ đang có hiệu lực trước khi gửi phiếu.",
+    "asnWarehouseNotSelected": "Kho này không nằm trong danh sách kho đã chọn theo gói. Hãy chọn kho hợp lệ hoặc hủy nháp và tạo ASN mới.",
+    "asnWarehouseSelectionInvalid": "Cấu hình kho theo gói không hợp lệ. Vui lòng tải lại hoặc liên hệ ORCA.",
     "asnVersionConflict": "ASN đã thay đổi kể từ khi bạn mở. Hãy tải lại trước khi thử lại.",
     "asnInvalidLine": "Hãy kiểm tra kho hoạt động, SKU của seller, số lượng và số thùng.",
     "asnDuplicate": "Yêu cầu tạo này đã được dùng với dữ liệu ASN khác.",

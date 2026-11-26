@@ -32,6 +32,10 @@ export class AsnService {
     return this.asns.skuOptions(filter, context);
   }
 
+  warehouseOptions(filter: AsnListFilter, context: OrcaRlsContext) {
+    return this.asns.warehouseOptions(filter, context);
+  }
+
   submitCheck(id: string, context: OrcaRlsContext): Promise<AsnSubmitCheck> {
     return this.asns.submitCheck(id, context);
   }

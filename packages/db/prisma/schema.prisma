@@ -155,6 +155,7 @@ model SellerPlanChange {
   effectiveOn       DateTime           @map("effective_on") @db.Date
   status            String             @default("REQUESTED")
   operationKey      String             @map("operation_key")
+  asnWarehouseSelection Json?          @map("asn_warehouse_selection") @db.JsonB
   tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   contract          SellerContract     @relation(fields: [tenantId, contractId], references: [tenantId, id], onDelete: Restrict)
   plan              ServicePlanVersion @relation(fields: [planVersionId], references: [id], onDelete: Restrict)
@@ -3012,6 +3013,7 @@ model SellerContract {
   creditLimitVnd                  Decimal                    @map("credit_limit_vnd") @db.Decimal(20, 0)
   claimCapVnd                     Decimal                    @map("claim_cap_vnd") @db.Decimal(20, 0)
   closureRequestedAt              DateTime?                  @map("closure_requested_at") @db.Timestamptz(6)
+  asnWarehouseSelection           Json?                      @map("asn_warehouse_selection") @db.JsonB
   orcaTenantCurrentContractId     Tenant[]                   @relation("OrcaTenantCurrentContractId")
   orcaTenant                      Tenant                     @relation("OrcaSellerContractTenantId", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   orcaPlanVersion                 ServicePlanVersion         @relation("OrcaSellerContractPlanVersionId", fields: [planVersionId], references: [id], onDelete: Restrict, onUpdate: Restrict)

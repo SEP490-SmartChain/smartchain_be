@@ -76,6 +76,7 @@ describe('SS-990 HTTP security and envelope', () => {
     {} as PlatformStaffService,
   );
   const plans = {
+    list: jest.fn(),
     createVersion: jest.fn(planService.createVersion.bind(planService)),
     publishedTerms: jest.fn(),
   };
@@ -98,6 +99,7 @@ describe('SS-990 HTTP security and envelope', () => {
     setService: jest.fn(),
     finalizeClosure: jest.fn(),
     rejectPlanChange: jest.fn(),
+    requestPlanChange: jest.fn(),
   };
   const authorization = {
     authorization: 'Bearer synthetic-test-token',
@@ -481,5 +483,59 @@ describe('SS-990 HTTP security and envelope', () => {
     });
     expect(response.status).toBe(404);
     expect(bank.post).not.toHaveBeenCalled();
+  });
+
+  it('forwards optional warehouseIds in signing-requests and plan-changes and exposes warehouseSelectionEnabled in catalog', async () => {
+    const wh1 = '99000010-0000-4000-8000-000000000001';
+    plans.list.mockResolvedValue({
+      plans: [],
+      signingConfigured: true,
+      mockPaymentsEnabled: false,
+      warehouseSelectionEnabled: true,
+    });
+    const catalog = await fetch(`${baseUrl}/plans`, { headers: authorization });
+    expect(catalog.status).toBe(200);
+    expect(await catalog.json()).toMatchObject({
+      success: true,
+      data: { warehouseSelectionEnabled: true },
+    });
+
+    const signRes = await fetch(`${baseUrl}/signing-requests`, {
+      method: 'POST',
+      headers: authorization,
+      body: JSON.stringify({
+        agreementId: id,
+        agreementVersionRef: 'V1',
+        operationKey: id,
+        warehouseIds: [wh1],
+      }),
+    });
+    expect(signRes.status).toBe(201);
+    expect(contracts.startSigning).toHaveBeenCalledWith(
+      owner,
+      expect.objectContaining({ warehouseIds: [wh1] }),
+      expect.any(String),
+    );
+
+    lifecycle.requestPlanChange.mockResolvedValue({
+      id,
+      status: 'REQUESTED',
+      effectiveOn: '2026-11-01',
+    });
+    const changeRes = await fetch(`${baseUrl}/plan-changes`, {
+      method: 'POST',
+      headers: authorization,
+      body: JSON.stringify({
+        planVersionId: id,
+        operationKey: id,
+        expectedVersion: 1,
+        warehouseIds: [],
+      }),
+    });
+    expect(changeRes.status).toBe(201);
+    expect(lifecycle.requestPlanChange).toHaveBeenCalledWith(
+      owner,
+      expect.objectContaining({ warehouseIds: [] }),
+    );
   });
 });

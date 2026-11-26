@@ -75,4 +75,32 @@ describe('AsnService', () => {
       },
     );
   });
+
+  it('delegates warehouseOptions lookup to the repository', async () => {
+    const page = {
+      items: [
+        {
+          id: '00000400-0000-4000-8000-000000000001',
+          code: 'HN',
+          name: 'Ha Noi',
+        },
+      ],
+      pagination: { limit: 20, hasNext: false, nextCursor: null },
+    };
+    const repository = {
+      warehouseOptions: jest.fn().mockResolvedValue(page),
+    } as unknown as AsnRepository;
+    const service = new AsnService(repository);
+
+    await expect(
+      service.warehouseOptions(
+        { limit: 20 },
+        { ...context, action: 'asn.create' },
+      ),
+    ).resolves.toBe(page);
+    expect(repository.warehouseOptions).toHaveBeenCalledWith(
+      { limit: 20 },
+      { ...context, action: 'asn.create' },
+    );
+  });
 });

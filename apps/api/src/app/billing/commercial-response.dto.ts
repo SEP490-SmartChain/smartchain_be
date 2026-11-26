@@ -4,6 +4,7 @@ import {
   ContractViewDto,
   PlanServiceLabelsDto,
   PlanServiceSelectionDto,
+  SelectedWarehouseDto,
 } from '@orca/billing';
 
 export class CommercialIdDto {
@@ -88,6 +89,7 @@ export class PlanCatalogDto {
   @ApiProperty({ type: [PlanViewDto] }) plans!: PlanViewDto[];
   @ApiProperty() signingConfigured!: boolean;
   @ApiProperty() mockPaymentsEnabled!: boolean;
+  @ApiProperty() warehouseSelectionEnabled!: boolean;
 }
 export class SigningStateDto extends CommercialIdDto {
   @ApiProperty() contractId!: string;
@@ -235,6 +237,8 @@ export class QuotaUsageDto {
 }
 export class QuotaChangeDto extends PlanChangeStateDto {
   @ApiProperty() planVersionId!: string;
+  @ApiPropertyOptional({ type: [String], nullable: true })
+  selectedWarehouseIds?: string[] | null;
 }
 export class QuotasResponseDto {
   @ApiProperty() tenantId!: string;
@@ -244,4 +248,11 @@ export class QuotasResponseDto {
   @ApiProperty({ type: QuotaUsageDto, nullable: true })
   usage!: QuotaUsageDto | null;
   @ApiProperty({ type: [QuotaChangeDto] }) changes!: QuotaChangeDto[];
+  @ApiPropertyOptional({
+    type: [SelectedWarehouseDto],
+    nullable: true,
+    description:
+      'Effective active ORCA ASN destination warehouses, or null for legacy/Enterprise. Omitted for Accountant.',
+  })
+  selectedWarehouses?: SelectedWarehouseDto[] | null;
 }

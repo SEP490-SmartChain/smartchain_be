@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import { type Prisma as PrismaTypes } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
@@ -28,11 +29,32 @@ const admin: AuthPrincipal = {
   tenantId: null,
   roles: ['ORCA_ADMIN'],
 };
-function fixture() {
+function fixture(env: Record<string, string> = {}) {
   const clock = { now: jest.fn(() => new Date('2026-09-30T16:59:59Z')) };
   const state = { currentContractId: contractId, serviceStatus: 'ACTIVE' };
-  const contract = { id: contractId, status: 'ACCEPTED', version: 1 };
-  const change = {
+  const contract: {
+    id: string;
+    contractKind: string;
+    status: string;
+    version: number;
+    asnWarehouseSelection: unknown;
+  } = {
+    id: contractId,
+    contractKind: 'STANDARD',
+    status: 'ACCEPTED',
+    version: 1,
+    asnWarehouseSelection: null,
+  };
+  const change: {
+    id: string;
+    tenantId: string;
+    contractId: string;
+    planVersionId: string;
+    requestedByUserId: string;
+    status: string;
+    effectiveOn: Date;
+    asnWarehouseSelection: unknown;
+  } = {
     id,
     tenantId,
     contractId,
@@ -40,15 +62,26 @@ function fixture() {
     requestedByUserId: owner.userId,
     status: 'REQUESTED',
     effectiveOn: new Date('2026-10-01'),
+    asnWarehouseSelection: null,
   };
   const plan = {
     id: planId,
+    orcaPlan: { code: 'BASIC' },
     warehouseAllowance: 1,
     effectiveFrom: new Date('2026-01-01'),
     effectiveTo: null,
   };
+  const workerCheck = jest.fn(async () => ({
+    allSelectedActive: true,
+    requiredWarehouseIds: [] as string[],
+  }));
   const tx = {
-    $queryRaw: jest.fn(async () => []),
+    $queryRaw: jest.fn(async (sql: TemplateStringsArray) => {
+      if (sql.join('').includes('orca_plan_change_worker_warehouse_check')) {
+        return [await workerCheck()];
+      }
+      return [];
+    }),
     $executeRaw: jest.fn(async () => 1),
     tenant: { findUnique: jest.fn(async () => state), update: jest.fn() },
     sellerContract: {
@@ -66,7 +99,13 @@ function fixture() {
       findFirst: jest.fn(async () => plan),
       findUnique: jest.fn(async () => plan),
     },
+    warehouse: {
+      findMany: jest.fn(async () => [] as { id: string }[]),
+    },
     inventoryStock: {
+      groupBy: jest.fn(async (): Promise<{ warehouseId: string }[]> => []),
+    },
+    inboundShipment: {
       groupBy: jest.fn(async (): Promise<{ warehouseId: string }[]> => []),
     },
     user: { findFirst: jest.fn(async () => ({ id: owner.userId })) },
@@ -99,9 +138,12 @@ function fixture() {
     contract,
     change,
     plan,
+    workerCheck,
     service: new CommercialLifecycleService(
       db as unknown as PrismaService,
       clock,
+      undefined,
+      new ConfigService(env),
     ),
     worker: new PlanChangeWorkerService(db as unknown as PrismaService, clock),
   };
@@ -346,6 +388,88 @@ describe('PlanChangeWorkerService', () => {
     expect(f.tx.sellerPlanChange.update).toHaveBeenCalledWith({
       where: { id },
       data: { status: 'REJECTED' },
+    });
+  });
+
+  it('requires retaining in-use warehouses and detects replay conflicts on plan-change warehouseIds', async () => {
+    const wh1 = '00000400-0000-4000-8000-000000000001';
+    const wh2 = '00000400-0000-4000-8000-000000000002';
+    const f = fixture({ COMMERCIAL_WAREHOUSE_SELECTION_ENABLED: 'true' });
+    f.plan.orcaPlan.code = 'STANDARD';
+    f.plan.warehouseAllowance = 3;
+    f.tx.warehouse.findMany.mockImplementation(
+      async (args?: { where?: { id?: { in?: string[] } } }) =>
+        (args?.where?.id?.in ?? []).map((warehouseId) => ({ id: warehouseId })),
+    );
+    f.tx.inboundShipment.groupBy.mockResolvedValue([{ warehouseId: wh2 }]);
+
+    await expect(
+      f.service.requestPlanChange(owner, { ...command, warehouseIds: [wh1] }),
+    ).rejects.toMatchObject({
+      code: 'COMMERCIAL.WAREHOUSE_SELECTION_REQUIRED_IN_USE',
+    });
+    expect(f.tx.sellerPlanChange.create).not.toHaveBeenCalled();
+
+    await expect(
+      f.service.requestPlanChange(owner, {
+        ...command,
+        warehouseIds: [wh2, wh1],
+      }),
+    ).resolves.toMatchObject({ id, status: 'REQUESTED' });
+    expect(f.tx.sellerPlanChange.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        asnWarehouseSelection: { version: 1, warehouseIds: [wh1, wh2] },
+      }),
+    });
+
+    f.tx.sellerPlanChange.findUnique.mockResolvedValue({
+      ...f.change,
+      asnWarehouseSelection: { version: 1, warehouseIds: [wh1, wh2] },
+    });
+    await expect(
+      f.service.requestPlanChange(owner, { ...command, warehouseIds: [wh1] }),
+    ).rejects.toMatchObject({ code: 'COMMERCIAL.IDEMPOTENCY_CONFLICT' });
+  });
+
+  it('requires warehouseIds for an already configured seller even when rollout flag is off', async () => {
+    const wh1 = '00000400-0000-4000-8000-000000000001';
+    const f = fixture({ COMMERCIAL_WAREHOUSE_SELECTION_ENABLED: 'false' });
+    f.contract['asnWarehouseSelection'] = { version: 1, warehouseIds: [wh1] };
+
+    await expect(
+      f.service.requestPlanChange(owner, command),
+    ).rejects.toMatchObject({ code: 'COMMERCIAL.INVALID_WAREHOUSE_SELECTION' });
+  });
+
+  it('worker rejects scheduled plan change if selected warehouse became inactive or drops required stock/ASN warehouse', async () => {
+    const wh1 = '00000400-0000-4000-8000-000000000001';
+    const wh2 = '00000400-0000-4000-8000-000000000002';
+    const f = fixture();
+    f.clock.now.mockReturnValue(new Date('2026-09-30T17:00:00Z'));
+    f.change.status = 'SCHEDULED';
+    f.change['asnWarehouseSelection'] = { version: 1, warehouseIds: [wh1] };
+    f.tx.sellerPlanChange.findFirst.mockResolvedValue(f.change);
+
+    f.workerCheck.mockResolvedValueOnce({
+      allSelectedActive: false,
+      requiredWarehouseIds: [],
+    });
+    expect(await f.worker.applyDue(tenantId, contractId)).toBe('STOPPED');
+
+    f.workerCheck.mockResolvedValueOnce({
+      allSelectedActive: true,
+      requiredWarehouseIds: [wh2],
+    });
+    expect(await f.worker.applyDue(tenantId, contractId)).toBe('STOPPED');
+
+    f.workerCheck.mockResolvedValueOnce({
+      allSelectedActive: true,
+      requiredWarehouseIds: [wh1],
+    });
+    expect(await f.worker.applyDue(tenantId, contractId)).toBe('COMPLETED');
+    expect(f.tx.sellerPlanChange.update).toHaveBeenLastCalledWith({
+      where: { id },
+      data: { status: 'APPLIED' },
     });
   });
 });

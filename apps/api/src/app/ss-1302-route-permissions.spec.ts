@@ -600,6 +600,7 @@ const AUDIT: readonly ControllerAudit[] = [
     controller: AsnController,
     methods: {
       skuOptions: SELLERS,
+      warehouseOptions: SELLERS,
       warehouseStorageCapacity: SELLERS,
       submitCheck: SELLERS,
       allocationSuggestion: SELLERS,

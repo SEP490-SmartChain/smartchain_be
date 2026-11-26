@@ -441,6 +441,36 @@ DO $$ BEGIN
  IF to_regprocedure('public.orca_inventory_warning_days(uuid,uuid,integer)') IS NOT NULL THEN
   GRANT EXECUTE ON FUNCTION public.orca_inventory_warning_days(uuid,uuid,integer) TO app_user;
  END IF;
+ IF to_regprocedure('public.orca_asn_warehouse_scope()') IS NOT NULL THEN
+  REVOKE ALL ON FUNCTION public.orca_asn_warehouse_scope() FROM PUBLIC;
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_asn_warehouse_scope() TO %I', principal);
+   END IF;
+  END LOOP;
+ END IF;
+ IF to_regprocedure('public.orca_asn_warehouse_storage_capacity(uuid)') IS NOT NULL THEN
+  REVOKE ALL ON FUNCTION public.orca_asn_warehouse_storage_capacity(uuid) FROM PUBLIC;
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_asn_warehouse_storage_capacity(uuid) TO %I', principal);
+   END IF;
+  END LOOP;
+ END IF;
+ IF to_regprocedure('public.orca_asn_warehouse_quota(uuid)') IS NOT NULL THEN
+  REVOKE ALL ON FUNCTION public.orca_asn_warehouse_quota(uuid) FROM PUBLIC;
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_asn_warehouse_quota(uuid) TO %I', principal);
+   END IF;
+  END LOOP;
+ END IF;
+ IF to_regprocedure('public.orca_plan_change_worker_warehouse_check(uuid[])') IS NOT NULL THEN
+  REVOKE ALL ON FUNCTION public.orca_plan_change_worker_warehouse_check(uuid[]) FROM PUBLIC;
+  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='orca_worker_app') THEN
+   GRANT EXECUTE ON FUNCTION public.orca_plan_change_worker_warehouse_check(uuid[]) TO orca_worker_app;
+  END IF;
+ END IF;
 END $$;
 
 -- UC-166 (Report 3 UC-156): revoke direct access (including future blanket/default grants)

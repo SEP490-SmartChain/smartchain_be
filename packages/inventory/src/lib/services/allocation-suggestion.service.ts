@@ -10,6 +10,7 @@ import {
 import { computeAllocationSuggestion } from '../domain/allocation-calculator';
 import type { AllocationSuggestionResult } from '../domain/allocation-suggestion.types';
 import { asnError } from '../domain/asn.errors';
+import { readSellerAsnWarehouseScope } from '../repositories/asn-warehouse-scope';
 import { SalesVelocityService } from './sales-velocity.service';
 
 export interface AllocationSuggestionInput {
@@ -55,10 +56,12 @@ export class AllocationSuggestionService {
     }
 
     return this.db.withOrcaContext(context, async (tx) => {
+      const scope = await readSellerAsnWarehouseScope(tx);
       const velocitySummary = await this.velocityService.computeInTransaction(
         tx,
         tenantId,
         productId,
+        scope.mode === 'SELECTED' ? scope.warehouseIds : undefined,
       );
       const stock = await eligibleStock(
         tx,

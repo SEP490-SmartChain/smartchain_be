@@ -2,16 +2,27 @@ import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import type { SellerContract } from '@prisma/client';
+import { ConfigService } from '@nestjs/config';
+import { Prisma, type SellerContract } from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
 import {
+  decideOrcaDatabaseAction,
   orcaDatabaseContext,
   TenantManagementService,
   type AuthPrincipal,
 } from '@orca/iam';
 import { RealtimeEventBusPort } from '@orca/shared';
 import { PrivateArtifactStorage } from '@orca/uploads';
+
+import {
+  normalizeIncomingSelectionForReplay,
+  normalizeSelectionForPlan,
+  readStoredAsnWarehouseSelection,
+  sameWarehouseSelection,
+  type SelectedWarehouseView,
+  warehouseSelectionEnabled,
+} from '../domain/asn-warehouse-selection';
 
 import { commercialError } from '../domain/commercial.errors';
 import {
@@ -42,6 +53,7 @@ export function contractView(
     monthlyFeeVnd: string;
     includedServiceLabels: PlanServiceLabels[];
   },
+  selectedWarehouses?: SelectedWarehouseView[] | null,
 ): ContractViewDto {
   return {
     id: row.id,
@@ -60,6 +72,7 @@ export function contractView(
     hasSignedEvidence: Boolean(row.signedEvidenceKey),
     acceptedAt: row.acceptedAt?.toISOString() ?? null,
     confirmedAt: row.confirmedAt?.toISOString() ?? null,
+    ...(selectedWarehouses !== undefined ? { selectedWarehouses } : {}),
   };
 }
 
@@ -106,6 +119,8 @@ export class SellerContractService {
     @Optional()
     @Inject(RealtimeEventBusPort)
     private readonly realtime?: RealtimeEventBusPort,
+    @Optional()
+    private readonly config?: ConfigService,
   ) {}
 
   async startSigning(
@@ -117,6 +132,9 @@ export class SellerContractService {
     const businessProfile = input.businessProfile
       ? normalizedBusinessProfile(input.businessProfile)
       : null;
+    const incomingSelection = normalizeIncomingSelectionForReplay(
+      input.warehouseIds,
+    );
     const context = orcaDatabaseContext(actor, 'contract.create', { tenantId });
     if (!this.signNow.isConfigured())
       throw commercialError(
@@ -133,17 +151,26 @@ export class SellerContractService {
         include: { contract: true },
       });
       if (replay) {
-        const previousProfile =
+        const snapshotRecord =
           replay.snapshot &&
           typeof replay.snapshot === 'object' &&
           !Array.isArray(replay.snapshot)
-            ? (replay.snapshot['businessProfile'] ?? null)
+            ? (replay.snapshot as Record<string, unknown>)
             : null;
+        const previousProfile = snapshotRecord?.['businessProfile'] ?? null;
+        const previousSelection =
+          readStoredAsnWarehouseSelection(
+            snapshotRecord?.['asnWarehouseSelection'],
+          ) ??
+          readStoredAsnWarehouseSelection(
+            replay.contract.asnWarehouseSelection,
+          );
         if (
           replay.contract.agreementId !== input.agreementId ||
           replay.contract.agreementVersionRef !== input.agreementVersionRef ||
           replay.createdByUserId !== actor.userId ||
-          canonicalJson(previousProfile) !== canonicalJson(businessProfile)
+          canonicalJson(previousProfile) !== canonicalJson(businessProfile) ||
+          !sameWarehouseSelection(previousSelection, incomingSelection)
         )
           throw commercialError(
             'IDEMPOTENCY_CONFLICT',
@@ -289,6 +316,34 @@ export class SellerContractService {
           'Reload the catalog to select an agreement that supports contracting party details.',
           'VALIDATION',
         );
+      const selection = normalizeSelectionForPlan(
+        input.warehouseIds,
+        agreement.plan.orcaPlan.code,
+        agreement.plan.warehouseAllowance,
+        warehouseSelectionEnabled(this.config),
+      );
+      if (selection) {
+        await PrismaService.applyOrcaContext(
+          tx,
+          orcaDatabaseContext(actor, 'warehouse.read'),
+        );
+        const activeWarehouses = await tx.warehouse.findMany({
+          where: {
+            id: { in: [...selection.warehouseIds] },
+            ownershipScope: 'PLATFORM',
+            status: 'ACTIVE',
+            deletedAt: null,
+          },
+          select: { id: true },
+        });
+        if (activeWarehouses.length !== selection.warehouseIds.length) {
+          throw commercialError(
+            'INVALID_WAREHOUSE_SELECTION',
+            'Choose only active ORCA warehouses.',
+            'VALIDATION',
+          );
+        }
+      }
       await PrismaService.applyOrcaContext(tx, context);
       if (businessProfile) {
         const contacts = await TenantManagementService.readRegisteredContacts(
@@ -342,6 +397,14 @@ export class SellerContractService {
         pdfTextSnapshot: true,
         staticPdfText: true,
         ...(businessProfile ? { businessProfile: { ...businessProfile } } : {}),
+        ...(selection
+          ? {
+              asnWarehouseSelection: {
+                version: selection.version,
+                warehouseIds: [...selection.warehouseIds],
+              },
+            }
+          : {}),
         values: businessProfile
           ? Object.fromEntries(
               Object.entries(values).map(([key, value]) => {
@@ -371,6 +434,12 @@ export class SellerContractService {
           depositRequiredVnd: agreement.depositRequiredVnd,
           creditLimitVnd: agreement.creditLimitVnd,
           claimCapVnd: agreement.claimCapVnd,
+          ...(selection
+            ? {
+                asnWarehouseSelection:
+                  selection as unknown as Prisma.InputJsonValue,
+              }
+            : {}),
         },
       });
       const request = await tx.contractSigningRequest.create({
@@ -759,9 +828,70 @@ export class SellerContractService {
           where: { id: { in: contracts.map((row) => row.planVersionId) } },
           include: { orcaPlan: { select: { name: true } } },
         });
+        const canReadWarehouses = decideOrcaDatabaseAction(
+          actor,
+          'warehouse.read',
+        ).allowed;
+        const selections = new Map(
+          contracts.map((row) => [
+            row.id,
+            readStoredAsnWarehouseSelection(row.asnWarehouseSelection),
+          ]),
+        );
+        const warehouseIds = canReadWarehouses
+          ? [
+              ...new Set(
+                [...selections.values()].flatMap(
+                  (selection) => selection?.warehouseIds ?? [],
+                ),
+              ),
+            ]
+          : [];
+        const warehouseMap = new Map<string, SelectedWarehouseView>();
+        if (warehouseIds.length > 0) {
+          await PrismaService.applyOrcaContext(
+            tx,
+            orcaDatabaseContext(actor, 'warehouse.read'),
+          );
+          const warehouses = await tx.warehouse.findMany({
+            where: {
+              id: { in: warehouseIds },
+              ownershipScope: 'PLATFORM',
+            },
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              status: true,
+              deletedAt: true,
+            },
+          });
+          for (const w of warehouses) {
+            warehouseMap.set(w.id, {
+              id: w.id,
+              code: w.code,
+              name: w.name,
+              isActive: w.status === 'ACTIVE' && w.deletedAt === null,
+            });
+          }
+        }
         return {
           contracts: contracts.map((row) => {
             const plan = plans.find((item) => item.id === row.planVersionId);
+            const selection = selections.get(row.id) ?? null;
+            const selectedWarehouses = !canReadWarehouses
+              ? undefined
+              : selection === null
+                ? null
+                : selection.warehouseIds.map(
+                    (id) =>
+                      warehouseMap.get(id) ?? {
+                        id,
+                        code: id,
+                        name: id,
+                        isActive: false,
+                      },
+                  );
             return contractView(
               row,
               plan
@@ -773,6 +903,7 @@ export class SellerContractService {
                     ),
                   }
                 : undefined,
+              selectedWarehouses,
             );
           }),
           signingRequests: signingRequests.map((row) => ({

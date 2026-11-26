@@ -54,6 +54,7 @@ describe('ASN HTTP authorization and input contract', () => {
     get: jest.fn(),
     list: jest.fn(),
     skuOptions: jest.fn(),
+    warehouseOptions: jest.fn(),
     warehouseStorageCapacity: jest.fn(),
     submitCheck: jest.fn(),
   };
@@ -105,6 +106,10 @@ describe('ASN HTTP authorization and input contract', () => {
       pagination: { limit: 20, hasNext: false, nextCursor: null },
     });
     asns.skuOptions.mockResolvedValue({
+      items: [],
+      pagination: { limit: 20, hasNext: false, nextCursor: null },
+    });
+    asns.warehouseOptions.mockResolvedValue({
       items: [],
       pagination: { limit: 20, hasNext: false, nextCursor: null },
     });
@@ -662,6 +667,34 @@ describe('ASN HTTP authorization and input contract', () => {
     expect(asns.skuOptions).toHaveBeenCalled();
     expect(asns.get).not.toHaveBeenCalled();
   });
+  it.each(['SELLER_OWNER', 'SELLER_STAFF'] as const)(
+    'returns warehouse options with no-store header for %s',
+    async (role) => {
+      iam.authenticate.mockResolvedValue({ ...seller, roles: [role] });
+      asns.warehouseOptions.mockResolvedValue({
+        items: [{ id: warehouseId, code: 'HN-01', name: 'Ha Noi' }],
+        pagination: { limit: 20, hasNext: false, nextCursor: null },
+      });
+      const response = await fetch(`${url}/asns/warehouse-options?limit=20`, {
+        headers,
+      });
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toBe('private, no-store');
+      expect(await response.json()).toMatchObject({
+        success: true,
+        data: [{ id: warehouseId, code: 'HN-01', name: 'Ha Noi' }],
+      });
+      expect(asns.warehouseOptions).toHaveBeenCalledWith(
+        expect.objectContaining({ limit: 20 }),
+        expect.objectContaining({
+          actorScope: 'TENANT',
+          tenantId: id,
+          action: 'asn.create',
+        }),
+      );
+      expect(asns.get).not.toHaveBeenCalled();
+    },
+  );
   it('requires a nonblank cancellation reason and passes the version', async () => {
     expect(
       (await post(`/asns/${id}/cancel`, { version: 1, reason: '   ' })).status,

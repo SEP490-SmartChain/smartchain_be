@@ -99,6 +99,12 @@ class AsnSkuOptionResponseDto {
   @ApiProperty() trackExpiry!: boolean;
 }
 
+class AsnWarehouseOptionResponseDto {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty() code!: string;
+  @ApiProperty() name!: string;
+}
+
 class AsnWarehouseStorageCapacityResponseDto
   implements AsnWarehouseStorageCapacity
 {
@@ -173,6 +179,24 @@ export class AsnController {
     @Query() query: AsnListQueryDto,
   ) {
     return this.asns.skuOptions(
+      query,
+      orcaDatabaseContext(actor, 'asn.create'),
+    );
+  }
+
+  @Get('warehouse-options')
+  @Header('Cache-Control', 'private, no-store')
+  @RequireOrcaAction('asn.create')
+  @ApiOperation({
+    summary:
+      'List active selected ORCA warehouses permitted for seller ASN intake',
+  })
+  @ApiPaginatedEnvelope(AsnWarehouseOptionResponseDto)
+  warehouseOptions(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query() query: AsnListQueryDto,
+  ) {
+    return this.asns.warehouseOptions(
       query,
       orcaDatabaseContext(actor, 'asn.create'),
     );

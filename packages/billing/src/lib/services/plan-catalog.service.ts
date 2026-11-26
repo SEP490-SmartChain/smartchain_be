@@ -36,6 +36,7 @@ import type {
   CreatePlanVersionDto,
   PublishAgreementDto,
 } from '../dto/commercial.dto';
+import { warehouseSelectionEnabled } from '../domain/asn-warehouse-selection';
 import { mockPaymentsEnabled } from './mock-onboarding-payment.service';
 import { SignNowPort } from '../ports/signnow.port';
 import { freightTariffSelector } from '../domain/freight-pricing';
@@ -218,6 +219,7 @@ export class PlanCatalogService {
     plans: PlanView[];
     signingConfigured: boolean;
     mockPaymentsEnabled: boolean;
+    warehouseSelectionEnabled: boolean;
   }> {
     const now = new Date();
     const plans = await this.prisma.withOrcaActor(
@@ -296,6 +298,7 @@ export class PlanCatalogService {
       signingConfigured:
         this.signNow.isConfigured() && Boolean(this.signNow.adminSignerEmail()),
       mockPaymentsEnabled: mockPaymentsEnabled(this.config),
+      warehouseSelectionEnabled: warehouseSelectionEnabled(this.config),
     };
   }
 
