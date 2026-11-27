@@ -91,8 +91,20 @@ export class ReturnStockDto extends WorkflowCommandDto {
   @IsIn(['SELLABLE', 'QUARANTINE'])
   destination!: 'SELLABLE' | 'QUARANTINE';
   @ApiProperty() @IsString() @MinLength(1) @MaxLength(160) binScan!: string;
-  @ApiProperty() @IsString() @MinLength(1) @MaxLength(160) skuScan!: string;
-  @ApiProperty() @IsString() @MinLength(1) @MaxLength(160) lotScan!: string;
+  /** Optional cross-check: seller SKU or packaging barcode of the return line's product. */
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(160)
+  skuScan?: string;
+  /** Optional cross-check: original lot code from the return line's provenance. */
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(160)
+  lotScan?: string;
 }
 export class RecallLotDto extends WorkflowCommandDto {
   @ApiProperty() @IsString() @MinLength(3) @MaxLength(1000) reason!: string;
