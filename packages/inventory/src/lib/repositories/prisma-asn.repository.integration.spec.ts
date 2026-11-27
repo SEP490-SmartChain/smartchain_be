@@ -407,10 +407,25 @@ const enabled = Boolean(
             ctx('asn.create'),
           ),
         ).toBeNull();
-        expect(
-          await repo.warehouseStorageCapacity(wh, ctx('asn.read')),
-        ).toBeNull();
-        expect(await repo.warehouseStorageCapacity(wh, platform())).toBeNull();
+        const deniedContexts: OrcaRlsContext[] = [
+          ctx('asn.read'),
+          platform(),
+          { ...platform(), action: 'asn.create' },
+        ];
+        for (const context of deniedContexts) {
+          const targetWarehouseId = context.warehouseId ?? wh;
+          expect(
+            await repo.warehouseStorageCapacity(targetWarehouseId, context),
+          ).toBeNull();
+          expect(
+            await app.withOrcaContext(
+              context,
+              (tx) => tx.$queryRaw<unknown[]>`
+                SELECT * FROM public.orca_asn_warehouse_storage_capacity(${targetWarehouseId}::uuid)
+              `,
+            ),
+          ).toEqual([]);
+        }
         await owner.$transaction(async (tx) => {
           await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
           await tx.putawayTask.create({

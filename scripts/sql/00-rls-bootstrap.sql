@@ -441,6 +441,15 @@ DO $$ DECLARE principal text; BEGIN
  IF to_regprocedure('public.orca_inventory_warning_days(uuid,uuid,integer)') IS NOT NULL THEN
   GRANT EXECUTE ON FUNCTION public.orca_inventory_warning_days(uuid,uuid,integer) TO app_user;
  END IF;
+ -- The restricted application role in CI is provisioned after the directory migration.
+ IF to_regprocedure('public.orca_asn_receipt_notice_candidates(timestamptz,uuid,timestamptz,uuid)') IS NOT NULL THEN
+  REVOKE ALL ON FUNCTION public.orca_asn_receipt_notice_candidates(timestamptz,uuid,timestamptz,uuid) FROM PUBLIC;
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_asn_receipt_notice_candidates(timestamptz,uuid,timestamptz,uuid) TO %I', principal);
+   END IF;
+  END LOOP;
+ END IF;
  IF to_regprocedure('public.orca_asn_warehouse_scope()') IS NOT NULL THEN
   REVOKE ALL ON FUNCTION public.orca_asn_warehouse_scope() FROM PUBLIC;
   FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP

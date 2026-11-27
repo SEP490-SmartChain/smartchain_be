@@ -100,6 +100,9 @@ export class PrismaAsnRepository extends AsnRepository {
     warehouseId: string,
     context: OrcaRlsContext,
   ): Promise<AsnWarehouseStorageCapacity | null> {
+    if (context.actorScope !== 'TENANT' || context.action !== 'asn.create') {
+      return Promise.resolve(null);
+    }
     this.seller(context);
     return this.db.withOrcaContext(context, async (tx) => {
       const scope = await readSellerAsnWarehouseScope(tx);
