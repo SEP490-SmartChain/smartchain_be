@@ -81,7 +81,11 @@ describe('RegistrationController HTTP contract', () => {
   const post = (body: unknown, headers: Record<string, string> = {}) =>
     fetch(`${baseUrl}/v1/auth/register`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...headers },
+      headers: {
+        'Content-Type': 'application/json',
+        ...headers,
+        Connection: 'close',
+      },
       body: JSON.stringify(body),
     });
 
@@ -98,6 +102,7 @@ describe('RegistrationController HTTP contract', () => {
     const body = await response.json();
 
     expect(response.status).toBe(200);
+    expect(response.headers.get('connection')).toBe('close');
     expect(body).toMatchObject({
       success: true,
       data: {
@@ -170,8 +175,14 @@ describe('RegistrationController HTTP contract', () => {
     const response = await post(validBody, {
       origin: 'https://evil.attacker.com',
     });
+    const body = await response.json();
 
     expect(response.status).toBe(403);
+    expect(response.headers.get('connection')).toBe('close');
+    expect(body).toMatchObject({
+      success: false,
+      error: { code: 'AUTH.FORBIDDEN', statusCode: 403 },
+    });
     expect(mockRegistration.registerBusiness).not.toHaveBeenCalled();
   });
 });
