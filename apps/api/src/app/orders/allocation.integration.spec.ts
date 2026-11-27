@@ -757,6 +757,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
           confirmedByPlatformUserId: null,
           confirmedAt: null,
           signedEvidenceKey: null,
+          asnWarehouseSelection: Prisma.DbNull,
         },
       });
       const cache = new RatingCache(
@@ -820,6 +821,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
             status: 'ACCEPTED',
             acceptedByUserId: dispatchSellerOwner,
             acceptedAt: new Date(),
+            asnWarehouseSelection: Prisma.DbNull,
           },
         });
         await owner.tenant.update({
@@ -3948,6 +3950,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
             status: 'ACCEPTED',
             acceptedByUserId: sellerOwner,
             acceptedAt: await databaseNow(),
+            asnWarehouseSelection: Prisma.DbNull,
           },
         });
         const sales = await f.order(1),
@@ -5514,6 +5517,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
           id: randomUUID(),
           status: 'TERMINATING',
           closureRequestedAt: new Date(),
+          asnWarehouseSelection: Prisma.DbNull,
         },
       });
       for (const id of [withdrawal.id, afterTermination.id])

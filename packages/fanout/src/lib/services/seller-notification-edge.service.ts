@@ -149,8 +149,9 @@ export class SellerNotificationEdgeService {
         const pending = await this.notices.pending(
           { ...actor, action: 'seller_notification.read' },
           family,
+          NOTICES_PER_SELLER,
         );
-        for (const item of pending.items.slice(0, NOTICES_PER_SELLER)) {
+        for (const item of pending.items) {
           items.push({ ticket: this.issue(owner, item.id, family) });
         }
       } catch (error) {

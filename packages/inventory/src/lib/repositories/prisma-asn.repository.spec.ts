@@ -28,9 +28,32 @@ function fixture(serviceStatus = 'ACTIVE') {
     orcaInboundReceipts: [],
     orcaInboundLineInboundShipmentId: [],
   };
+  const scopeRow = {
+    mode: 'LEGACY',
+    warehouseIds: null as string[] | null,
+    warehouseAllowance: 3 as number | null,
+  };
   const tx = {
     $executeRaw: jest.fn(async () => 1),
-    $queryRaw: jest.fn(async () => [{ id, available: true }]),
+    $queryRaw: jest.fn(async (sql: TemplateStringsArray) => {
+      const text = sql.join('');
+      if (text.includes('orca_asn_warehouse_scope')) return [scopeRow];
+      if (text.includes('orca_asn_warehouse_quota')) {
+        return [
+          {
+            warehouseId: id,
+            warehouseAllowance: 3,
+            occupiedWarehouseCount: 0,
+            projectedWarehouseCount: 1,
+            declaredVolumeM3: '1',
+          },
+        ];
+      }
+      if (text.includes('orca_asn_warehouse_storage_capacity')) {
+        return [{ warehouseId: id, availableVolumeM3: '5' }];
+      }
+      return [{ id, available: true }];
+    }),
     tenant: {
       findUnique: jest.fn(async () => ({
         status: 'ACTIVE',
@@ -38,7 +61,12 @@ function fixture(serviceStatus = 'ACTIVE') {
         serviceStatus,
       })),
     },
-    warehouse: { findFirst: jest.fn(async () => ({ id })) },
+    warehouse: {
+      findFirst: jest.fn(async () => ({ id })),
+      findMany: jest.fn(async () => [
+        { id, code: 'WH-01', name: 'Warehouse 1' },
+      ]),
+    },
     product: { findMany: jest.fn(async () => [{ id }]) },
     inboundShipment: {
       findFirst: jest.fn(async () => null),
@@ -59,6 +87,7 @@ function fixture(serviceStatus = 'ACTIVE') {
   return {
     tx,
     row,
+    scopeRow,
     repo: new PrismaAsnRepository(db as unknown as PrismaService),
   };
 }
@@ -124,5 +153,79 @@ describe('ASN seller service activation gate', () => {
     ).resolves.toMatchObject({ id, status: 'SUBMITTED' });
     expect(f.tx.inboundShipment.update).not.toHaveBeenCalled();
     expect(f.tx.tenant.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('scopes warehouseOptions and enforces selected warehouses on create, submit, submitCheck, and storageCapacity', async () => {
+    const f = fixture();
+    const otherWh = '10000000-0000-4000-8000-000000000099';
+    f.scopeRow.mode = 'SELECTED';
+    f.scopeRow.warehouseIds = [id];
+    f.scopeRow.warehouseAllowance = 1;
+
+    await expect(
+      f.repo.warehouseOptions({ limit: 20 }, context),
+    ).resolves.toMatchObject({
+      items: [{ id, code: 'WH-01', name: 'Warehouse 1' }],
+    });
+    expect(f.tx.warehouse.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: { in: [id] },
+          ownershipScope: 'PLATFORM',
+          status: 'ACTIVE',
+          deletedAt: null,
+        }),
+      }),
+    );
+
+    await expect(
+      f.repo.create({ ...input, warehouseId: otherWh }, context),
+    ).rejects.toMatchObject({ code: 'INBOUND.ASN_WAREHOUSE_NOT_SELECTED' });
+
+    f.row.warehouseId = otherWh;
+    await expect(
+      f.repo.submit(id, 1, { ...context, action: 'asn.update' }),
+    ).rejects.toMatchObject({ code: 'INBOUND.ASN_WAREHOUSE_NOT_SELECTED' });
+
+    await expect(
+      f.repo.warehouseStorageCapacity(otherWh, context),
+    ).rejects.toMatchObject({ code: 'INBOUND.ASN_WAREHOUSE_NOT_SELECTED' });
+
+    f.tx.$queryRaw.mockImplementation(async (sql: TemplateStringsArray) => {
+      const text = sql.join('');
+      if (text.includes('orca_asn_warehouse_quota')) {
+        return [
+          {
+            warehouseId: otherWh,
+            warehouseAllowance: 1,
+            occupiedWarehouseCount: 0,
+            projectedWarehouseCount: 1,
+            declaredVolumeM3: '1',
+          },
+        ];
+      }
+      if (text.includes('orca_asn_warehouse_scope')) {
+        return [f.scopeRow];
+      }
+      return [];
+    });
+    await expect(f.repo.submitCheck(id, context)).rejects.toMatchObject({
+      code: 'INBOUND.ASN_WAREHOUSE_NOT_SELECTED',
+    });
+
+    f.scopeRow.mode = 'INCONSISTENT';
+    f.scopeRow.warehouseIds = null;
+    await expect(
+      f.repo.warehouseOptions({ limit: 20 }, context),
+    ).rejects.toMatchObject({
+      code: 'INBOUND.ASN_WAREHOUSE_SELECTION_INVALID',
+    });
+
+    f.scopeRow.mode = 'NO_CONTRACT';
+    await expect(
+      f.repo.warehouseOptions({ limit: 20 }, context),
+    ).rejects.toMatchObject({
+      code: 'INBOUND.ASN_WAREHOUSE_QUOTA_UNAVAILABLE',
+    });
   });
 });

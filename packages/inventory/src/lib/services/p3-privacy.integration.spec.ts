@@ -323,7 +323,8 @@ async function sqlStateOf(operation: Promise<unknown>): Promise<string> {
           sku: randomUUID(),
           name: 'Synthetic SKU',
           weightG: 100,
-          lengthCm: 10,
+          // Keep the manual-authorization privacy checks on oversized source measurements.
+          lengthCm: 201,
           widthCm: 10,
           heightCm: 10,
           declaredValue: '1000',
@@ -494,7 +495,7 @@ async function sqlStateOf(operation: Promise<unknown>): Promise<string> {
             fulfillmentOrderId: parcel.id,
             contentVerifiedAt: new Date(),
             actualWeightG: 400,
-            actualLengthCm: 10,
+            actualLengthCm: 201,
             actualWidthCm: 10,
             actualHeightCm: 10,
             packedByPlatformUserId: staffId,
@@ -1063,9 +1064,11 @@ async function sqlStateOf(operation: Promise<unknown>): Promise<string> {
         status: 'DELIVERED',
       });
 
+      // Expiring SLA-risk alerts does not redact recipient/contact PII. Keep
+      // checking the missing P3 retention mechanism independently of that job.
       const retentionFunctions = await owner.$queryRaw<
         { count: bigint }[]
-      >`SELECT count(*)::bigint AS count FROM pg_proc WHERE proname ~* '(retention|redact|anonymi[sz]e|purge)'`;
+      >`SELECT count(*)::bigint AS count FROM pg_proc WHERE proname ~* '(retention|redact|anonymi[sz]e|purge)' AND proname <> 'orca_sla_risk_purge_expired'`;
       expect(Number(retentionFunctions[0]?.count ?? -1n)).toBe(0);
     });
 

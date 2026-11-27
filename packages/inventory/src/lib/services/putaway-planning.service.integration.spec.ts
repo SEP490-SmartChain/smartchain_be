@@ -16,6 +16,8 @@ import {
 } from './putaway-planning.service';
 import { Queue, QueueEvents, Worker } from 'bullmq';
 import { PutawayPlanningProcessor } from '../putaway-worker.module';
+import { PutawayPlanningQueue } from '../putaway-planning-queue.service';
+import { PutawayConfirmationService } from './putaway-confirmation.service';
 import { recordReceiptSessionEvidence } from './receipt-session-evidence.fixture';
 import {
   startPutawayTestDatabase,
@@ -687,6 +689,126 @@ const enabled = process.env['ORCA_DISPOSABLE_DB'] === '1';
         }),
       ).toBe(0);
     });
+    it('deduplicates mobile preparation and exposes the committed task to warehouse staff', async () => {
+      const redisPort = Number(process.env['INVENTORY_TEST_REDIS_PORT']);
+      if (!Number.isInteger(redisPort) || redisPort < 1 || redisPort > 65535)
+        throw new Error('Explicit disposable loopback Redis port required');
+      const w = await warehouse();
+      const f = await received(w);
+      const otherStaff = await principals.platformUser('WAREHOUSE_STAFF');
+      await principals.assignWarehouse(otherStaff, w.id);
+      if (!f.record.receiptId) throw new Error('Expected a linked receipt');
+      const receipt = await owner.inboundReceipt.findUniqueOrThrow({
+        where: { id: f.record.receiptId },
+      });
+      const reader = new PutawayConfirmationService(
+        app,
+        new PrismaInventoryFacade(app, clock),
+      );
+      const prefix = `putaway-mobile-test-${randomUUID()}`;
+      const connection = {
+        host: '127.0.0.1',
+        port: redisPort,
+        maxRetriesPerRequest: null,
+      };
+      const queue = new Queue(PUTAWAY_QUEUE, { connection, prefix });
+      const events = new QueueEvents(PUTAWAY_QUEUE, { connection, prefix });
+      const processor = new PutawayPlanningProcessor(planner);
+      const consumer = new Worker(
+        PUTAWAY_QUEUE,
+        (job) => processor.process(job),
+        {
+          connection,
+          prefix,
+          autorun: false,
+        },
+      );
+      try {
+        await events.waitUntilReady();
+        expect(
+          await reader.waitingForAsn(
+            context(w.id, 'asn.read'),
+            receipt.inboundShipmentId,
+          ),
+        ).toEqual([
+          expect.objectContaining({
+            receivingRecordId: f.record.id,
+            reason: 'PLANNING',
+          }),
+        ]);
+        const producer = new PutawayPlanningQueue(queue);
+        const request = {
+          receivingRecordId: f.record.id,
+          tenantId: f.tenantId,
+        };
+        expect(
+          await Promise.all([
+            producer.request(request, false),
+            producer.request(request, false),
+          ]),
+        ).toEqual(['PLANNING', 'PLANNING']);
+        expect(await queue.getWaitingCount()).toBe(1);
+        const [job] = await queue.getWaiting();
+        expect(job).toBeDefined();
+        if (!job) throw new Error('Expected a queued putaway job');
+        const workerRun = consumer.run();
+        try {
+          await expect(
+            job.waitUntilFinished(events, 20000),
+          ).resolves.toMatchObject({ status: 'PLANNED' });
+          const tasks = await reader.list(context(w.id, 'putaway.read'));
+          expect(tasks.items).toEqual([
+            expect.objectContaining({ status: 'OPEN', qty: 7 }),
+          ]);
+          expect(
+            await reader.waitingForAsn(
+              context(w.id, 'asn.read'),
+              receipt.inboundShipmentId,
+            ),
+          ).toEqual([]);
+          const task = tasks.items[0];
+          if (!task) throw new Error('Expected a persisted task');
+          await reader.assign(
+            task.id,
+            {
+              operationKey: randomUUID(),
+              expectedVersion: task.version,
+              assigneeId: otherStaff,
+            },
+            context(w.id, 'putaway.update', otherStaff),
+          );
+          const callerScope = context(w.id, 'putaway.read');
+          await expect(
+            app.withOrcaContext(callerScope, (tx) =>
+              tx.putawayTask.findMany({
+                where: { receivingRecordId: f.record.id, warehouseId: w.id },
+                select: {
+                  id: true,
+                  qty: true,
+                  status: true,
+                  assignedToPlatformUserId: true,
+                },
+              }),
+            ),
+          ).resolves.toEqual([
+            {
+              id: task.id,
+              qty: 7,
+              status: 'ASSIGNED',
+              assignedToPlatformUserId: otherStaff,
+            },
+          ]);
+        } finally {
+          await consumer.close();
+          await workerRun;
+        }
+      } finally {
+        await consumer.close();
+        await events.close();
+        await queue.obliterate({ force: true });
+        await queue.close();
+      }
+    }, 30000);
     it('executes a real BullMQ recovery job and safely redelivers after a successful response is lost', async () => {
       const redisPort = Number(process.env['INVENTORY_TEST_REDIS_PORT']);
       if (!Number.isInteger(redisPort) || redisPort < 1 || redisPort > 65535)

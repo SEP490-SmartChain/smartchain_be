@@ -1,6 +1,11 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
-import { ContractViewDto } from '@orca/billing';
+import {
+  ContractViewDto,
+  PlanServiceLabelsDto,
+  PlanServiceSelectionDto,
+  SelectedWarehouseDto,
+} from '@orca/billing';
 
 export class CommercialIdDto {
   @ApiProperty() id!: string;
@@ -69,6 +74,8 @@ export class EffectivePlanDto extends SellerResourceDto {
   @ApiProperty() salesOrderAllowance!: number;
   @ApiProperty() warehouseAllowance!: number;
   @ApiProperty() storageAllowanceM3!: string;
+  @ApiProperty({ type: [PlanServiceLabelsDto] })
+  includedServiceLabels!: PlanServiceLabelsDto[];
 }
 export class PlanViewDto extends EffectivePlanDto {
   @ApiProperty() planId!: string;
@@ -82,6 +89,7 @@ export class PlanCatalogDto {
   @ApiProperty({ type: [PlanViewDto] }) plans!: PlanViewDto[];
   @ApiProperty() signingConfigured!: boolean;
   @ApiProperty() mockPaymentsEnabled!: boolean;
+  @ApiProperty() warehouseSelectionEnabled!: boolean;
 }
 export class SigningStateDto extends CommercialIdDto {
   @ApiProperty() contractId!: string;
@@ -168,6 +176,8 @@ export class PlanChoiceDto extends SellerResourceDto {
   @ApiProperty() salesOrderAllowance!: number;
   @ApiProperty() storageAllowanceM3!: string;
   @ApiProperty({ type: [String] }) includedServices!: string[];
+  @ApiPropertyOptional({ type: [PlanServiceSelectionDto] })
+  includedServiceSelections?: PlanServiceSelectionDto[];
   @ApiProperty({ format: 'date-time' }) effectiveFrom!: string;
   @ApiProperty({ format: 'date-time', nullable: true }) effectiveTo!:
     | string
@@ -208,6 +218,8 @@ export class AgreementRatesDto {
   freight!: AgreementFreightRatesDto;
 }
 export class PublishedTermsDto {
+  @ApiProperty({ type: [PlanServiceSelectionDto] })
+  includedServiceOptions!: PlanServiceSelectionDto[];
   @ApiProperty({ type: [PlanChoiceDto] }) plans!: PlanChoiceDto[];
   @ApiProperty({ type: [TariffChoiceDto] }) serviceTariffs!: TariffChoiceDto[];
   @ApiProperty({ type: [TariffChoiceDto] }) freightTariffs!: TariffChoiceDto[];
@@ -225,6 +237,8 @@ export class QuotaUsageDto {
 }
 export class QuotaChangeDto extends PlanChangeStateDto {
   @ApiProperty() planVersionId!: string;
+  @ApiPropertyOptional({ type: [String], nullable: true })
+  selectedWarehouseIds?: string[] | null;
 }
 export class QuotasResponseDto {
   @ApiProperty() tenantId!: string;
@@ -234,4 +248,11 @@ export class QuotasResponseDto {
   @ApiProperty({ type: QuotaUsageDto, nullable: true })
   usage!: QuotaUsageDto | null;
   @ApiProperty({ type: [QuotaChangeDto] }) changes!: QuotaChangeDto[];
+  @ApiPropertyOptional({
+    type: [SelectedWarehouseDto],
+    nullable: true,
+    description:
+      'Effective active ORCA ASN destination warehouses, or null for legacy/Enterprise. Omitted for Accountant.',
+  })
+  selectedWarehouses?: SelectedWarehouseDto[] | null;
 }

@@ -1,16 +1,25 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 
-import { PrismaClient } from '@prisma/client';
+import { ConfigService } from '@nestjs/config';
+import {
+  PrismaClient,
+  type Prisma,
+  type ServicePlanVersion,
+} from '@prisma/client';
 
 import { PrismaService } from '@orca/db';
-import type { AuthPrincipal } from '@orca/iam';
+import type { AuthPrincipal, PlatformStaffService } from '@orca/iam';
 import type { RecordServiceFee } from '@orca/shared';
+import type { PrivateArtifactStorage } from '@orca/uploads';
 
 import { BillingFacade } from './billing-facade.service';
 import { ServiceTariffService } from './service-tariff.service';
 import { ServiceBillingOutboxService } from './service-billing-outbox.service';
 import { canonicalJson, sha256 } from '../domain/commercial.rules';
+import type { SignNowPort } from '../ports/signnow.port';
+import { PlanCatalogService } from './plan-catalog.service';
+import { SellerContractService } from './seller-contract.service';
 
 const enabled = Boolean(process.env['BILLING_TEST_WORKER_URL']);
 function testUrl(name: string): string {
@@ -57,10 +66,39 @@ const at = '2026-10-17T00:00:00.000Z';
       ]);
     });
 
+    async function fixturePlan(
+      code: string,
+      allowance: number,
+      includedServices: Prisma.InputJsonValue = { inboundCartonAllowance: '0' },
+    ) {
+      const parent = await owner.subscriptionPlan.create({
+        data: {
+          code,
+          name: 'Synthetic billing plan',
+          orderQuota: allowance,
+          apiCallQuota: 0,
+        },
+      });
+      return owner.servicePlanVersion.create({
+        data: {
+          planId: parent.id,
+          versionNo: 1,
+          monthlyFeeVnd: '7000000',
+          salesOrderAllowance: allowance,
+          storageAllowanceM3: '1',
+          warehouseAllowance: 1,
+          includedServices,
+          effectiveFrom: new Date('2026-01-01'),
+          publishedByPlatformUserId: adminId,
+        },
+      });
+    }
+
     async function fixture(
       allowance = 0,
       contractFrom = '2026-01-01',
       eventTime = at,
+      assignedPlan?: ServicePlanVersion,
     ) {
       const tenantId = randomUUID();
       await owner.tenant.create({
@@ -70,27 +108,7 @@ const at = '2026-10-17T00:00:00.000Z';
           slug: tenantId,
         },
       });
-      const parent = await owner.subscriptionPlan.create({
-        data: {
-          code: tenantId,
-          name: 'Synthetic billing plan',
-          orderQuota: allowance,
-          apiCallQuota: 0,
-        },
-      });
-      const plan = await owner.servicePlanVersion.create({
-        data: {
-          planId: parent.id,
-          versionNo: 1,
-          monthlyFeeVnd: '7000000',
-          salesOrderAllowance: allowance,
-          storageAllowanceM3: '1',
-          warehouseAllowance: 1,
-          includedServices: { inboundCartonAllowance: '0' },
-          effectiveFrom: new Date('2026-01-01'),
-          publishedByPlatformUserId: adminId,
-        },
-      });
+      const plan = assignedPlan ?? (await fixturePlan(tenantId, allowance));
       const tariff = await owner.serviceTariffVersion.create({
         data: {
           code: tenantId,
@@ -176,6 +194,182 @@ const at = '2026-10-17T00:00:00.000Z';
       }
       return { tenantId, tariff, plan, contract, intent };
     }
+
+    it('keeps charges and allowances identical across selected and empty service lists', async () => {
+      const legacy = await fixturePlan('ENTERPRISE', 1);
+      const admin: AuthPrincipal = {
+        userId: adminId,
+        tenantId: null,
+        sessionId: randomUUID(),
+        actorScope: 'PLATFORM',
+        roles: ['ORCA_ADMIN'],
+        permissions: [],
+        email: 'admin@example.test',
+        fullName: 'Synthetic Admin',
+        phone: null,
+        avatarUrl: null,
+      };
+      const config = new ConfigService();
+      const artifacts = {} as PrivateArtifactStorage;
+      const signNow = {} as SignNowPort;
+      const catalog = new PlanCatalogService(
+        app,
+        signNow,
+        artifacts,
+        config,
+        {} as PlatformStaffService,
+      );
+      const command = {
+        code: 'ENTERPRISE' as const,
+        name: 'Synthetic billing plan',
+        monthlyFeeVnd: '7000000',
+        salesOrderAllowance: 1,
+        warehouseAllowance: 1,
+        storageAllowanceM3: '1',
+        effectiveFrom: '2026-01-01',
+      };
+      const selected = await catalog.createVersion(admin, {
+        ...command,
+        expectedVersionNo: 1,
+        includedServices: [
+          'PICK_PACK_ORDER',
+          'INBOUND_CARTON',
+          'INBOUND_CARTON',
+        ],
+      });
+      await expect(
+        catalog.createVersion(admin, {
+          ...command,
+          expectedVersionNo: 2,
+          includedServices: ['Miễn phí đóng gói'],
+        }),
+      ).rejects.toMatchObject({
+        code: 'COMMERCIAL.INVALID_INCLUDED_SERVICE_CODE',
+      });
+      expect(
+        await owner.servicePlanVersion.count({
+          where: { planId: legacy.planId },
+        }),
+      ).toBe(2);
+      const empty = await catalog.createVersion(admin, {
+        ...command,
+        expectedVersionNo: 2,
+        includedServices: [],
+      });
+      const versions = await owner.servicePlanVersion.findMany({
+        where: { id: { in: [selected.id, empty.id] } },
+        orderBy: { versionNo: 'asc' },
+      });
+      expect(versions.map((version) => version.includedServices)).toMatchObject(
+        [
+          {
+            inboundCartonAllowance: '0',
+            planServiceDisplay: {
+              selections: [
+                { code: 'INBOUND_CARTON' },
+                { code: 'PICK_PACK_ORDER' },
+              ],
+            },
+          },
+          {
+            inboundCartonAllowance: '0',
+            planServiceDisplay: { selections: [] },
+          },
+        ],
+      );
+
+      const contracts = new SellerContractService(app, signNow, artifacts);
+      const role = await owner.role.findUniqueOrThrow({
+        where: { code: 'SELLER_OWNER' },
+      });
+      for (const version of [legacy, ...versions]) {
+        expect(version.monthlyFeeVnd.equals(legacy.monthlyFeeVnd)).toBe(true);
+        expect(version.warehouseAllowance).toBe(legacy.warehouseAllowance);
+        expect(version.salesOrderAllowance).toBe(legacy.salesOrderAllowance);
+        expect(
+          version.storageAllowanceM3.equals(legacy.storageAllowanceM3),
+        ).toBe(true);
+
+        const f = await fixture(1, '2026-01-01', at, version);
+        const carton = await f.intent({
+          type: 'INBOUND_CARTON',
+          refType: 'RECEIPT',
+        });
+        await expect(
+          billing.record(carton.input, carton.evidence),
+        ).resolves.toMatchObject({ amountVnd: '20000' });
+        for (const amountVnd of ['0', '8000']) {
+          const order = await f.intent();
+          await expect(
+            billing.record(order.input, order.evidence),
+          ).resolves.toMatchObject({ amountVnd });
+        }
+
+        const userId = randomUUID();
+        const email = `${userId}@example.test`;
+        await owner.user.create({
+          data: {
+            id: userId,
+            tenantId: f.tenantId,
+            email,
+            passwordHash: 'synthetic-no-login',
+            fullName: 'Synthetic Owner',
+            emailVerifiedAt: new Date('2026-01-01'),
+          },
+        });
+        await owner.userRole.create({
+          data: { tenantId: f.tenantId, userId, roleId: role.id },
+        });
+        const seller: AuthPrincipal = {
+          ...admin,
+          userId,
+          email,
+          tenantId: f.tenantId,
+          actorScope: 'TENANT',
+          roles: ['SELLER_OWNER'],
+        };
+        const result = await contracts.contracts(seller);
+        expect(result.contracts).toMatchObject([
+          { id: f.contract.id, planVersionId: version.id },
+        ]);
+        expect(result.contracts[0]?.includedServiceLabels).toEqual(
+          version.id === selected.id
+            ? [
+                {
+                  labelVi: 'Tiếp nhận thùng hàng nhập kho',
+                  labelEn: 'Inbound carton receiving',
+                },
+                {
+                  labelVi: 'Soạn và đóng gói đơn hàng',
+                  labelEn: 'Order picking and packing',
+                },
+              ]
+            : [],
+        );
+      }
+    });
+
+    it('keeps legacy plan text and the existing error for an unconfigured inbound allowance', async () => {
+      const legacy = await fixturePlan(randomUUID(), 0, [
+        'Historical packing description',
+      ]);
+      const f = await fixture(0, '2026-01-01', at, legacy);
+      const carton = await f.intent({
+        type: 'INBOUND_CARTON',
+        refType: 'RECEIPT',
+      });
+      await expect(
+        billing.record(carton.input, carton.evidence),
+      ).rejects.toMatchObject({
+        code: 'COMMERCIAL.INBOUND_ALLOWANCE_UNCONFIGURED',
+      });
+      const saved = await owner.servicePlanVersion.findUniqueOrThrow({
+        where: { id: legacy.id },
+      });
+      expect(saved.includedServices).toEqual([
+        'Historical packing description',
+      ]);
+    });
     it('uses worker credentials without superuser or RLS bypass', async () => {
       expect(
         await worker.$queryRaw`SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user`,

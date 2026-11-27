@@ -67,6 +67,7 @@ export class SalesVelocityService {
     tx: Prisma.TransactionClient,
     tenantId: string,
     productId: string,
+    allowedWarehouseIds?: readonly string[],
   ): Promise<SkuSalesVelocitySummary> {
     const product = await tx.product.findFirst({
       where: { tenantId, id: productId, deletedAt: null, isActive: true },
@@ -75,7 +76,14 @@ export class SalesVelocityService {
     if (!product)
       throw inventoryError('NOT_FOUND', 'Product not found for this seller.');
     const warehouses = await tx.warehouse.findMany({
-      where: { ownershipScope: 'PLATFORM', status: 'ACTIVE', deletedAt: null },
+      where: {
+        ownershipScope: 'PLATFORM',
+        status: 'ACTIVE',
+        deletedAt: null,
+        ...(allowedWarehouseIds !== undefined
+          ? { id: { in: [...allowedWarehouseIds] } }
+          : {}),
+      },
       select: { id: true, code: true, name: true, region: true },
       orderBy: { code: 'asc' },
     });

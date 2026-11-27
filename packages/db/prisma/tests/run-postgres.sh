@@ -39,6 +39,9 @@ for db in orca_fresh orca_upgrade; do
   echo "PASS: migration replay $db"
   psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$repo/packages/db/prisma/tests/on-demand-payout-operation.sql"
   psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$repo/packages/db/prisma/tests/failed-return-session-principal.sql"
+  psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$repo/packages/db/prisma/tests/return-auto-authorization.sql"
+  psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$repo/packages/db/prisma/tests/return-seller-cancel.sql"
+  psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$repo/packages/db/prisma/tests/payout-queue-read-exception.sql"
 done
 sh "$repo/packages/db/prisma/tests/run-order-intake-upgrade.sh"
 psql -X -v ON_ERROR_STOP=1 -q -d orca_upgrade -f "$repo/packages/db/prisma/tests/legacy-preservation.sql"
@@ -61,6 +64,8 @@ if [ -f "$repo/packages/db/prisma/tests/orca-invariants.sql" ]; then
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-order-idempotency.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/commercial-signing.sql" >/tmp/orca-commercial.log 2>&1 || { cat /tmp/orca-commercial.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-commercial.log
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/seller-asn-warehouse-selection.sql" >/tmp/orca-seller-wh.log 2>&1 || { cat /tmp/orca-seller-wh.log; exit 1; }
+  sed -n '/NOTICE:  PASS:/p' /tmp/orca-seller-wh.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/demo-onboarding-payment.sql" >/tmp/orca-demo-payment.log 2>&1 || { cat /tmp/orca-demo-payment.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-demo-payment.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/shipping-and-provenance.sql" >/tmp/orca-shipping.log 2>&1 || { cat /tmp/orca-shipping.log; exit 1; }

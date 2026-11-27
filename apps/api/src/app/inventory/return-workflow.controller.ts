@@ -26,6 +26,7 @@ import {
   ReturnStockService,
   ReturnRequestDto,
   ReturnAuthorizeDto,
+  ReturnCancelDto,
   ReturnArrivalDto,
   ReturnInspectDto,
   ReturnReviewDto,
@@ -150,6 +151,27 @@ export class ReturnWorkflowController {
     @Body() body: ReturnAuthorizeDto,
   ) {
     return this.service.authorize(
+      id,
+      body,
+      this.context(actor, 'returns.update', wh),
+    );
+  }
+  @Post(':id/cancel')
+  @HttpCode(200)
+  @RequireOrcaAction('returns.update')
+  @RequireRoles('SELLER_OWNER')
+  @ApiOperation({
+    summary:
+      'Seller cancels a request before physical arrival and before a reverse waybill is booked',
+  })
+  @ApiOkEnvelope(ReturnResultDto)
+  cancel(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' })) wh: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() body: ReturnCancelDto,
+  ) {
+    return this.service.cancel(
       id,
       body,
       this.context(actor, 'returns.update', wh),

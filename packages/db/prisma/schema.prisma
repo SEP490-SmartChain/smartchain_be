@@ -155,6 +155,7 @@ model SellerPlanChange {
   effectiveOn       DateTime           @map("effective_on") @db.Date
   status            String             @default("REQUESTED")
   operationKey      String             @map("operation_key")
+  asnWarehouseSelection Json?          @map("asn_warehouse_selection") @db.JsonB
   tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   contract          SellerContract     @relation(fields: [tenantId, contractId], references: [tenantId, id], onDelete: Restrict)
   plan              ServicePlanVersion @relation(fields: [planVersionId], references: [id], onDelete: Restrict)
@@ -578,6 +579,7 @@ enum ReturnStatus {
   RESTOCKED
   QUARANTINED
   COMPLETED
+  CANCELLED
 }
 
 enum ReturnClassification {
@@ -3011,6 +3013,7 @@ model SellerContract {
   creditLimitVnd                  Decimal                    @map("credit_limit_vnd") @db.Decimal(20, 0)
   claimCapVnd                     Decimal                    @map("claim_cap_vnd") @db.Decimal(20, 0)
   closureRequestedAt              DateTime?                  @map("closure_requested_at") @db.Timestamptz(6)
+  asnWarehouseSelection           Json?                      @map("asn_warehouse_selection") @db.JsonB
   orcaTenantCurrentContractId     Tenant[]                   @relation("OrcaTenantCurrentContractId")
   orcaTenant                      Tenant                     @relation("OrcaSellerContractTenantId", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   orcaPlanVersion                 ServicePlanVersion         @relation("OrcaSellerContractPlanVersionId", fields: [planVersionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -3704,6 +3707,8 @@ model ReturnOrder {
   status                                ReturnStatus
   requestedAt                           DateTime               @map("requested_at") @db.Timestamptz(6)
   authorizedByPlatformUserId            String?                @map("authorized_by_platform_user_id") @db.Uuid
+  /// Set when the system authorized a measured post-delivery request; never with an Ops authorizer.
+  autoAuthorizedAt                      DateTime?              @map("auto_authorized_at") @db.Timestamptz(6)
   arrivedAt                             DateTime?              @map("arrived_at") @db.Timestamptz(6)
   inspectionDueAt                       DateTime?              @map("inspection_due_at") @db.Timestamptz(6)
   externalReturnRef                     String?                @map("external_return_ref")

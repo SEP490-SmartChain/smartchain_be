@@ -280,7 +280,8 @@ class PrivateEvidence extends EvidenceStorage {
           sku: randomUUID(),
           name: 'Synthetic SKU',
           weightG: 100,
-          lengthCm: 10,
+          // This suite exercises the manual measurement fallback for oversized sources.
+          lengthCm: 201,
           widthCm: 10,
           heightCm: 10,
           declaredValue: '1000',
@@ -441,7 +442,7 @@ class PrivateEvidence extends EvidenceStorage {
             fulfillmentOrderId: parcel.id,
             contentVerifiedAt: new Date(),
             actualWeightG: 400,
-            actualLengthCm: 10,
+            actualLengthCm: 201,
             actualWidthCm: 10,
             actualHeightCm: 10,
             packedByPlatformUserId: staffId,

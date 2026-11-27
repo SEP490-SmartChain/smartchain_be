@@ -13,7 +13,7 @@ import {
 import { ApplicationError } from '@orca/shared';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
-import { I18nMessageService } from '../common/i18n/i18n-message.service';
+import { I18nModule } from '../common/i18n/i18n.module';
 import { AsnController } from './asn.controller';
 import { WarehouseAsnsController } from './warehouse-asns.controller';
 const id = '00000000-0000-4000-8000-000000000001';
@@ -54,9 +54,13 @@ describe('ASN HTTP authorization and input contract', () => {
     get: jest.fn(),
     list: jest.fn(),
     skuOptions: jest.fn(),
+    warehouseOptions: jest.fn(),
+    warehouseStorageCapacity: jest.fn(),
+    submitCheck: jest.fn(),
   };
   beforeAll(async () => {
     const module = await Test.createTestingModule({
+      imports: [I18nModule],
       controllers: [AsnController, WarehouseAsnsController],
       providers: [
         { provide: IamService, useValue: iam },
@@ -67,7 +71,6 @@ describe('ASN HTTP authorization and input contract', () => {
           provide: AllocationSuggestionService,
           useValue: allocationSuggestions,
         },
-        I18nMessageService,
         { provide: APP_GUARD, useClass: AuthGuard },
         { provide: APP_FILTER, useClass: HttpExceptionFilter },
         { provide: APP_INTERCEPTOR, useClass: TransformInterceptor },
@@ -106,6 +109,10 @@ describe('ASN HTTP authorization and input contract', () => {
       items: [],
       pagination: { limit: 20, hasNext: false, nextCursor: null },
     });
+    asns.warehouseOptions.mockResolvedValue({
+      items: [],
+      pagination: { limit: 20, hasNext: false, nextCursor: null },
+    });
   });
   const post = (path: string, payload: unknown) =>
     fetch(`${url}${path}`, {
@@ -131,6 +138,113 @@ describe('ASN HTTP authorization and input contract', () => {
       warehouseIds: [warehouseId],
     });
   }
+  it.each(['SELLER_OWNER', 'SELLER_STAFF'] as const)(
+    'returns only the requested warehouse capacity for %s',
+    async (role) => {
+      iam.authenticate.mockResolvedValue({ ...seller, roles: [role] });
+      const capacity = { warehouseId, availableVolumeM3: '8.125000' };
+      asns.warehouseStorageCapacity.mockResolvedValue(capacity);
+      const response = await fetch(
+        `${url}/asns/warehouses/${warehouseId}/storage-capacity`,
+        { headers },
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toBe('private, no-store');
+      expect(await response.json()).toEqual({
+        success: true,
+        data: capacity,
+        meta: expect.any(Object),
+      });
+      expect(asns.warehouseStorageCapacity).toHaveBeenCalledWith(
+        warehouseId,
+        expect.objectContaining({
+          actorScope: 'TENANT',
+          tenantId: seller.tenantId,
+          action: 'asn.create',
+        }),
+      );
+    },
+  );
+  it('rejects a malformed warehouse ID and rejects platform access to seller capacity', async () => {
+    const malformed = await fetch(
+      `${url}/asns/warehouses/invalid/storage-capacity`,
+      { headers },
+    );
+    expect(malformed.status).toBe(400);
+    warehouseStaff();
+    const forbidden = await fetch(
+      `${url}/asns/warehouses/${warehouseId}/storage-capacity`,
+      { headers },
+    );
+    expect(forbidden.status).toBe(403);
+    expect(asns.warehouseStorageCapacity).not.toHaveBeenCalled();
+  });
+  it('returns the scoped draft comparison without caching it', async () => {
+    const comparison = {
+      warehouseId,
+      warehouseAllowance: 1,
+      occupiedWarehouseCount: 1,
+      projectedWarehouseCount: 2,
+      declaredVolumeM3: '1.5',
+      availableVolumeM3: '1',
+      volumeFits: false,
+    };
+    asns.submitCheck.mockResolvedValue(comparison);
+    const response = await fetch(`${url}/asns/${id}/submit-check`, { headers });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(await response.json()).toMatchObject({
+      success: true,
+      data: comparison,
+    });
+    expect(asns.submitCheck).toHaveBeenCalledWith(
+      id,
+      expect.objectContaining({
+        tenantId: seller.tenantId,
+        action: 'asn.create',
+      }),
+    );
+  });
+  it.each([
+    [
+      'vi',
+      'Gói đang dùng cho phép tối đa 1 kho. Gửi phiếu này sẽ nâng tổng số kho lên 2.',
+    ],
+    [
+      'en',
+      'Your warehouse limit is 1. Sending this ASN would bring your total to 2.',
+    ],
+  ])('localizes the quota conflict for %s', async (locale, message) => {
+    const quota = {
+      warehouseAllowance: 1,
+      occupiedWarehouseCount: 1,
+      projectedWarehouseCount: 2,
+    };
+    asns.submit.mockRejectedValue(
+      new ApplicationError({
+        category: 'CONFLICT',
+        code: 'INBOUND.ASN_WAREHOUSE_LIMIT_EXCEEDED',
+        message: 'Warehouse allowance exceeded.',
+        messageKey: 'inbound.asnWarehouseLimitExceeded',
+        messageArgs: quota,
+        details: quota,
+      }),
+    );
+    const response = await fetch(`${url}/asns/${id}/submit`, {
+      method: 'POST',
+      headers: { ...headers, 'accept-language': locale },
+      body: JSON.stringify({ version: 1 }),
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      success: false,
+      error: {
+        code: 'INBOUND.ASN_WAREHOUSE_LIMIT_EXCEEDED',
+        message,
+        details: quota,
+      },
+    });
+  });
   it.each(['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'] as const)(
     'keeps declarations out of warehouse list/detail and blocks seller read bypass for %s',
     async (role) => {
@@ -553,6 +667,34 @@ describe('ASN HTTP authorization and input contract', () => {
     expect(asns.skuOptions).toHaveBeenCalled();
     expect(asns.get).not.toHaveBeenCalled();
   });
+  it.each(['SELLER_OWNER', 'SELLER_STAFF'] as const)(
+    'returns warehouse options with no-store header for %s',
+    async (role) => {
+      iam.authenticate.mockResolvedValue({ ...seller, roles: [role] });
+      asns.warehouseOptions.mockResolvedValue({
+        items: [{ id: warehouseId, code: 'HN-01', name: 'Ha Noi' }],
+        pagination: { limit: 20, hasNext: false, nextCursor: null },
+      });
+      const response = await fetch(`${url}/asns/warehouse-options?limit=20`, {
+        headers,
+      });
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toBe('private, no-store');
+      expect(await response.json()).toMatchObject({
+        success: true,
+        data: [{ id: warehouseId, code: 'HN-01', name: 'Ha Noi' }],
+      });
+      expect(asns.warehouseOptions).toHaveBeenCalledWith(
+        expect.objectContaining({ limit: 20 }),
+        expect.objectContaining({
+          actorScope: 'TENANT',
+          tenantId: id,
+          action: 'asn.create',
+        }),
+      );
+      expect(asns.get).not.toHaveBeenCalled();
+    },
+  );
   it('requires a nonblank cancellation reason and passes the version', async () => {
     expect(
       (await post(`/asns/${id}/cancel`, { version: 1, reason: '   ' })).status,

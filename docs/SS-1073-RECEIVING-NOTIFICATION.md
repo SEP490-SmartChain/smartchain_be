@@ -25,6 +25,52 @@ Read/update actions `asn_notification.read/update` are Owner-only and live SQL r
 
 ## Deployment
 
+### Backend-triggered WF-05
+
+ORCA-WF05-001 uses the existing approved receipt, durable notification and
+`asn.received` transaction. After a new notice commits, the API wakes the worker.
+The worker sends authenticated ticket batches to
+`/webhook/orca-wf05-receipt-push` and rediscovers pending notices every 30 seconds.
+The public seller event and the Seller Owner API remain available for their existing consumers.
+
+1. Apply the additive `20261126120000_asn_receipt_notice_edge_directory` migration
+   before deploying the supporting API/worker. Keep ASN dispatch disabled by
+   leaving `ORCA_ASN_NOTIFICATION_N8N_ORIGIN` empty on the worker.
+2. Set distinct random 32–256 character keys for
+   `ORCA_ASN_NOTIFICATION_EDGE_KEY` and `ORCA_ASN_NOTIFICATION_TICKET_KEY`.
+   The API needs both keys. The worker and n8n use the edge key. Keep the ticket
+   key in the API environment. Set `ORCA_ASN_NOTIFICATION_EDGE_FROM` to the
+   approved UTC cutoff and `ORCA_ASN_NOTIFICATION_EDGE_TENANT_ID` to the canary
+   seller UUID. Review the pending backlog before choosing the cutoff.
+3. Import `infrastructure/n8n/workflows/orca-wf05-webhook-asn-received.json` and
+   bind **ORCA ASN Notification Edge** as HTTP Header Auth on the trigger,
+   claim and outcome nodes. Its header name is `Authorization` and value is
+   `Bearer <edge key>`. Bind SMTP and use a verified From address. Constrain
+   the HTTP credential to the trusted API host and keep execution payload saving disabled.
+4. Publish WF-05, disable the legacy WF-05 copies and retire subscriptions that
+   target those copies. Set
+   `ORCA_ASN_NOTIFICATION_API_ORIGIN` and `ORCA_ASN_NOTIFICATION_N8N_ORIGIN`
+   on the worker. Use HTTPS origins in production and loopback HTTP for local
+   dispatcher tests. Approve one new receipt for the canary seller and verify
+   one SMTP acknowledgement and `DELIVERED`. Review results before removing the canary restriction.
+
+Webhook ACK indicates batch acceptance. The API independently requires the
+integration key and a valid notice-specific ticket for `claim` and `outcome`.
+The first claim returns a recipient chosen from the database. Follow-on claims
+return `shouldSend:false`. Receipt approvals remain independent of delivery.
+SMTP uncertainty or lost outcome can leave a `CLAIMED` or `UNKNOWN` notice.
+Use SMTP evidence to reconcile these states. For rollback, disable ASN dispatch,
+unpublish the new workflow and retain the additive SQL and notice evidence.
+
+Local acceptance uses disposable PostgreSQL and Redis plus real API/worker
+processes and n8n 2.38.7 with a synthetic SMTP sink. Run it from the backend repo.
+
+```sh
+node scripts/run-asn-receipt-notification-edge-e2e.mjs
+```
+
+### Legacy per-seller WF-05
+
 Migration `20261014180000_asn_received_notifications` adds the evidence table, source/claim guards, new topic RLS and unique received-event reference. Existing receipt reviews are preserved without backfilling or sending historical emails. Apply the additive migration before deploying the new API and worker. Old API instances can continue approving during a rolling update without the new notification; only approvals handled by the new API produce the new notice. Complete the API rollout before activating WF-05. New notices and received events still require source evidence and must commit together. No historical reviews are backfilled; no project or production DB was modified during development.
 
 Import inactive `infrastructure/n8n/workflows/orca-wf05-asn-received.json`. Bind:

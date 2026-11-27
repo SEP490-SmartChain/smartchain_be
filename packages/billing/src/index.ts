@@ -1,4 +1,5 @@
 export * from './lib/domain/commercial.errors';
+export * from './lib/domain/asn-warehouse-selection';
 export * from './lib/domain/commercial.rules';
 export * from './lib/domain/freight-pricing';
 export type * from './lib/domain/commercial.types';
