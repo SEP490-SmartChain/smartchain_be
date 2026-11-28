@@ -5,6 +5,11 @@ export * from './lib/services/orders.service';
 export * from './lib/orders-worker.module';
 export * from './lib/dto/ingest-order.dto';
 export * from './lib/domain/order-intake.types';
+export type {
+  AutoCodView,
+  AutoParcelCodView,
+  ExcelShipPolicy,
+} from './lib/domain/excel-ship-policy';
 export * from './lib/ports/billing-facade';
 export * from './lib/services/seller-orders.service';
 export * from './lib/services/order-import.service';

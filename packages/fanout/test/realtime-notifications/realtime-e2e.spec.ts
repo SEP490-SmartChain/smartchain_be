@@ -568,16 +568,23 @@ describe('Cross-Package Realtime Notifications E2E Gate (C12)', () => {
         const staff = toAuthPrincipal(
           makeCanonicalPrincipal('WAREHOUSE_STAFF'),
         );
+        const peer = toAuthPrincipal(
+          makeCanonicalPrincipal('WAREHOUSE_STAFF', {
+            userId: '33333333-3333-4333-8333-333333333398',
+          }),
+        );
         const dispatcher = toAuthPrincipal(
           makeCanonicalPrincipal('OPS_DISPATCHER'),
         );
 
         const sellerEvents: MessageEvent[] = [];
         const staffEvents: MessageEvent[] = [];
+        const peerEvents: MessageEvent[] = [];
         const dispatcherEvents: MessageEvent[] = [];
 
         const subSeller = harness.subscribeActor(seller, sellerEvents);
         const subStaff = harness.subscribeActor(staff, staffEvents);
+        const subPeer = harness.subscribeActor(peer, peerEvents);
         const subDisp = harness.subscribeActor(dispatcher, dispatcherEvents);
         await flushMicrotasks();
 
@@ -604,9 +611,17 @@ describe('Cross-Package Realtime Notifications E2E Gate (C12)', () => {
           makeCanonicalOutboxEvent({
             id: '99999999-9999-4999-8999-999999999803',
             type: 'pick.wave_ready',
-            tenantId: CANONICAL_TENANT_ID,
+            ownerScope: 'PLATFORM',
+            aggregateType: 'pick_wave',
+            aggregateId: 'wave-e2e-1',
             warehouseId: CANONICAL_WAREHOUSE_ID,
-            payload: { waveId: 'wave-e2e-1', orderCount: 4 },
+            payload: {
+              waveId: 'wave-e2e-1',
+              waveCode: 'PICK-E2E-1',
+              warehouseId: CANONICAL_WAREHOUSE_ID,
+              recipientUserId: staff.userId,
+              orderCount: 4,
+            },
             createdAt: '2026-11-24T05:00:03.000Z',
           }),
           makeCanonicalOutboxEvent({
@@ -667,6 +682,9 @@ describe('Cross-Package Realtime Notifications E2E Gate (C12)', () => {
           'pick.wave_ready',
         ]);
 
+        expect(staffNotifs[0]?.notification.resourceId).toBe('wave-e2e-1');
+        expect(notificationEventsFrom(peerEvents)).toEqual([]);
+
         const dispatcherNotifs = notificationEventsFrom(dispatcherEvents);
         expect(dispatcherNotifs).toHaveLength(1);
         expect(dispatcherNotifs[0]?.notification.severity).toBe('CRITICAL');
@@ -674,6 +692,7 @@ describe('Cross-Package Realtime Notifications E2E Gate (C12)', () => {
 
         subSeller.unsubscribe();
         subStaff.unsubscribe();
+        subPeer.unsubscribe();
         subDisp.unsubscribe();
       } finally {
         await harness.teardown();

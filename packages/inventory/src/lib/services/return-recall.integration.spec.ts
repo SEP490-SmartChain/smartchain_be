@@ -1,8 +1,9 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
-import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import { type PrismaService, type OrcaRlsContext } from '@orca/db';
 import { EvidenceStorage, type EvidenceObject } from '@orca/shared';
+import { createInventoryIntegrationPrisma } from '../repositories/integration-prisma.fixture';
 import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
 import { InventoryClock } from '../adapters/inventory-clock';
 import { ReturnWorkflowService } from './return-workflow.service';
@@ -95,10 +96,10 @@ class PrivateEvidence extends EvidenceStorage {
       owner = new PrismaClient({
         datasources: { db: { url: process.env['BILLING_TEST_OWNER_URL'] } },
       });
-      app = new PrismaService({
+      app = createInventoryIntegrationPrisma({
         datasources: { db: { url: process.env['BILLING_TEST_APP_URL'] } },
       });
-      worker = new PrismaService({
+      worker = createInventoryIntegrationPrisma({
         datasources: { db: { url: process.env['BILLING_TEST_WORKER_URL'] } },
       });
       principals = new IntegrationPrincipals(owner);

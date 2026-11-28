@@ -113,6 +113,10 @@ BEGIN
       CONTINUE;
     END IF;
     EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON public.%I', t.table_name);
+    -- Adjustment history uses its own warehouse-scoped read policy.
+    IF t.table_name = 'asn_policy_adjustments' THEN
+      CONTINUE;
+    END IF;
     -- ORCA migrations own resource/action/seller/warehouse policies. Re-running
     -- bootstrap must not restore the legacy tenant-only permissive policy.
     IF EXISTS (
@@ -132,6 +136,19 @@ BEGIN
   END LOOP;
 END
 $$;
+
+-- Restore the migration's scoped grants for application roles created after replay.
+DO $$ DECLARE principal text; BEGIN
+ IF to_regprocedure('public.orca_create_asn_policy_adjustment(uuid,uuid,uuid,uuid,integer,text,jsonb,jsonb)') IS NOT NULL THEN
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('REVOKE INSERT, UPDATE, DELETE ON public.asn_policy_adjustments FROM %I', principal);
+    EXECUTE format('GRANT SELECT ON public.asn_policy_adjustments TO %I', principal);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_create_asn_policy_adjustment(uuid,uuid,uuid,uuid,integer,text,jsonb,jsonb), public.orca_verify_asn_adjustment_relabel(uuid,uuid,uuid,text) TO %I', principal);
+   END IF;
+  END LOOP;
+ END IF;
+END $$;
 
 
 -- 2A. Một số bảng cấu hình cho phép tenant đọc cả dòng dùng chung (tenant_id IS NULL),
@@ -348,6 +365,31 @@ DO $$ DECLARE helper text; BEGIN
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO orca_app',to_regprocedure(helper));
    END IF;
   END LOOP;
+ END IF;
+END $$;
+
+-- D11 settings helpers must also be available when CI provisions the API role after migrations.
+DO $$ BEGIN
+ IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'orca_app')
+   AND to_regprocedure('public.orca_seller_dispatch_policy()') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_seller_dispatch_policy(),
+    public.orca_save_seller_dispatch_policy(integer, boolean), public.orca_freight_markup(),
+    public.orca_save_freight_markup(integer, text),
+    public.orca_pick_parent_ready(uuid),
+    public.orca_store_dispatch_offer(uuid, uuid, integer, text, text, integer, jsonb, timestamptz),
+    public.orca_confirm_dispatch_offers(text, jsonb),
+    public.orca_seller_parcel_sku_estimates(uuid[]) TO orca_app;
+ END IF;
+ IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'orca_app')
+   AND to_regprocedure('public.orca_seller_dispatch_review(uuid)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_seller_dispatch_review(uuid),
+    public.orca_confirm_packed_dispatch_review(uuid, uuid, uuid),
+    public.orca_dispatch_review_states(uuid[]) TO orca_app;
+ END IF;
+ IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'orca_app')
+   AND to_regprocedure('public.orca_seller_parcel_freight_reviews(uuid[])') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_seller_order_freight_projection(uuid[]),
+    public.orca_seller_parcel_freight_reviews(uuid[]) TO orca_app;
  END IF;
 END $$;
 

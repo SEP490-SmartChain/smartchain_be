@@ -266,11 +266,13 @@ class PrivateLabels extends ShipmentLabelStorage {
       // suites also create newer returns without a recalled delivered lot.
       const [fixtureReturn] = await owner.$queryRaw<{ id: string }[]>`
         SELECT r.id FROM return_orders r
-        WHERE r.authorized_by_platform_user_id IS NOT NULL AND EXISTS (
+        WHERE r.authorized_by_platform_user_id IS NOT NULL
+          AND EXISTS (SELECT 1 FROM seller_contracts c WHERE c.tenant_id=r.tenant_id)
+          AND EXISTS (
           SELECT 1 FROM product_lots l JOIN fulfillment_item_lots x ON x.lot_id=l.id
           WHERE l.status='RECALLED' AND l.tenant_id=r.tenant_id
             AND x.warehouse_id=r.origin_warehouse_id AND x.picked_qty>0
-        ) ORDER BY r.created_at DESC LIMIT 1`;
+        ) ORDER BY r.created_at DESC, r.id DESC LIMIT 1`;
       if (!fixtureReturn) throw new Error('Recall workflow fixture required');
       const r = await owner.returnOrder.findUniqueOrThrow({
         where: { id: fixtureReturn.id },
@@ -602,6 +604,7 @@ class PrivateLabels extends ShipmentLabelStorage {
     });
     it('recovers a committed carrier timeout by reference without creating a second waybill', async () => {
       const job = await newReturn();
+      const carrierCreatesBefore = await mockCounter('GHN:create');
       await profile({
         timeoutRate: 1,
         timeoutMs: 9000,
@@ -618,6 +621,8 @@ class PrivateLabels extends ShipmentLabelStorage {
       await service.process(job);
       row = await repository.existing(job);
       expect(row?.bookingState).toBe('CONFIRMED');
+      expect(row?.trackingNumber).toEqual(expect.any(String));
+      expect(await mockCounter('GHN:create')).toBe(carrierCreatesBefore + 1);
       expect(
         await owner.dispatchAttempt.count({
           where: { bookingRef: `orca-r-${job.packageId}` },

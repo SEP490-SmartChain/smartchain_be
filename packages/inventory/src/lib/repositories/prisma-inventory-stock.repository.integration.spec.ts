@@ -3,8 +3,9 @@ import { randomUUID } from 'node:crypto';
 
 import { PrismaClient, TenantStatus, WarehouseStatus } from '@prisma/client';
 
-import { type OrcaRlsContext, PrismaService } from '@orca/db';
+import { type OrcaRlsContext, type PrismaService } from '@orca/db';
 
+import { createInventoryIntegrationPrisma } from './integration-prisma.fixture';
 import { IntegrationPrincipals } from './integration-principals.fixture';
 import { PrismaInventoryStockRepository } from './prisma-inventory-stock.repository';
 
@@ -138,7 +139,7 @@ describeIntegration(
           db: { url: requiredTestUrl('INVENTORY_TEST_OWNER_URL') },
         },
       });
-      appDb = new PrismaService({
+      appDb = createInventoryIntegrationPrisma({
         datasources: { db: { url: requiredTestUrl('INVENTORY_TEST_APP_URL') } },
       });
       repository = new PrismaInventoryStockRepository(appDb);

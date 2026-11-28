@@ -37,6 +37,7 @@ for db in orca_fresh orca_upgrade; do
     psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$migration" >/tmp/orca-migration.log 2>&1 || { echo "$migration"; cat /tmp/orca-migration.log; exit 1; }
   done
   echo "PASS: migration replay $db"
+  psql -X -v ON_ERROR_STOP=1 -q -d "$db" -c "SELECT to_regprocedure('public.orca_seller_freight_origins()') IS NOT NULL AND to_regprocedure('public.orca_seller_order_freight_projection(uuid[])') IS NOT NULL" >/dev/null
   psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$repo/packages/db/prisma/tests/on-demand-payout-operation.sql"
   psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$repo/packages/db/prisma/tests/failed-return-session-principal.sql"
   psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$repo/packages/db/prisma/tests/return-auto-authorization.sql"
@@ -79,6 +80,8 @@ if [ -f "$repo/packages/db/prisma/tests/orca-invariants.sql" ]; then
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-sprint4.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/sprint5-dispatch.sql" >/tmp/orca-sprint5.log 2>&1 || { cat /tmp/orca-sprint5.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-sprint5.log
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/excel-carrier-cod.sql" >/tmp/orca-excel-carrier-cod.log 2>&1 || { cat /tmp/orca-excel-carrier-cod.log; exit 1; }
+  sed -n '/NOTICE:  PASS:/p' /tmp/orca-excel-carrier-cod.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/carrier-charged-freight.sql" >/tmp/orca-charged-freight.log 2>&1 || { cat /tmp/orca-charged-freight.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-charged-freight.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/ss-1266-carrier-tracking.sql" >/tmp/orca-ss-1266-tracking.log 2>&1 || { cat /tmp/orca-ss-1266-tracking.log; exit 1; }
@@ -105,6 +108,11 @@ if [ -f "$repo/packages/db/prisma/tests/orca-invariants.sql" ]; then
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-ss-1266-simulator.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/uc-166-fulfillment-sla-risk.sql" >/tmp/orca-uc-166-sla-risk.log 2>&1 || { cat /tmp/orca-uc-166-sla-risk.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-uc-166-sla-risk.log
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -c "GRANT EXECUTE ON FUNCTION public.orca_seller_freight_warehouse_scope(), public.orca_seller_freight_origins(), public.orca_seller_freight_quote_material(uuid, \"DeploymentEnvironment\", text, text), public.orca_seller_order_freight_projection(uuid[]) TO orca_app;"
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/seller-freight-quote.sql" >/tmp/orca-seller-freight-quote.log 2>&1 || { cat /tmp/orca-seller-freight-quote.log; exit 1; }
+  sed -n '/NOTICE:  PASS:/p' /tmp/orca-seller-freight-quote.log
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/seller-dispatch-review.sql" >/tmp/orca-seller-dispatch-review.log 2>&1 || { cat /tmp/orca-seller-dispatch-review.log; exit 1; }
+  sed -n '/NOTICE:  PASS:/p' /tmp/orca-seller-dispatch-review.log
   # H1 end-to-end verification: run tools/fulfillment-sla-risk/export.sql using a restricted analytics LOGIN role granted orca_sla_risk_exporter.
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh <<'SQL'
     CREATE ROLE uc166_analytics_login LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'export_test_only';

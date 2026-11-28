@@ -2,8 +2,9 @@ import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { PrismaClient } from '@prisma/client';
-import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import { type PrismaService, type OrcaRlsContext } from '@orca/db';
 
+import { createInventoryIntegrationPrisma } from '../repositories/integration-prisma.fixture';
 import { InventoryClock } from '../adapters/inventory-clock';
 import { PrismaAsnRepository } from '../repositories/prisma-asn.repository';
 import { AsnService } from './asn.service';
@@ -61,8 +62,10 @@ function target(name: string): string {
   });
   beforeAll(async () => {
     owner = new PrismaClient({ datasourceUrl: target('SS1099_OWNER_URL') });
-    app = new PrismaService({ datasourceUrl: target('SS1099_APP_URL') });
-    worker = new PrismaService({
+    app = createInventoryIntegrationPrisma({
+      datasourceUrl: target('SS1099_APP_URL'),
+    });
+    worker = createInventoryIntegrationPrisma({
       datasourceUrl: target('WORKER_DATABASE_URL'),
     });
     const [marker] = await owner.$queryRaw<{ marker: string }[]>`

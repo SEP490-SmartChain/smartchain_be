@@ -105,7 +105,10 @@ run('Failover acceptance: GHTK 100% error → breaker OPEN → VTP', () => {
 
   it('opens the GHTK breaker, books on VTP, and never creates a GHTK label', async () => {
     const outcomes: string[] = [];
-    const booked: Record<string, string> = {};
+    const booked: Record<
+      string,
+      { trackingNumber: string; chargedFeeVnd?: string }
+    > = {};
     for (let i = 0; i < threshold + 2; i++) {
       const ref = `s5-pkg-${i}`;
       // Candidate chain: GHTK first (rule/default), VTP fallback — same as DispatchService.
@@ -121,7 +124,7 @@ run('Failover acceptance: GHTK 100% error → breaker OPEN → VTP', () => {
         try {
           const waybill = await client.create(account, parcel(ref));
           await breaker.report(id, 'SANDBOX', permit, true);
-          booked[ref] = waybill.trackingNumber;
+          booked[ref] = waybill;
           outcomes.push(`${ref}:${account.carrier}:BOOKED`);
           break;
         } catch (error) {
@@ -143,7 +146,9 @@ run('Failover acceptance: GHTK 100% error → breaker OPEN → VTP', () => {
     // Every parcel was booked exactly once, on VTP.
     expect(Object.keys(booked)).toHaveLength(threshold + 2);
     expect(
-      Object.values(booked).every((w) => w.startsWith('VIETTEL_POST-')),
+      Object.values(booked).every((w) =>
+        w.trackingNumber.startsWith('VIETTEL_POST-'),
+      ),
     ).toBe(true);
     // BR-58 evidence: GHTK has no label for any reference; VTP lookup returns the same waybill.
     for (const [ref, waybill] of Object.entries(booked)) {
@@ -152,9 +157,10 @@ run('Failover acceptance: GHTK 100% error → breaker OPEN → VTP', () => {
       });
       await expect(client.resolve(vtp, ref)).resolves.toEqual({
         kind: 'FOUND',
-        trackingNumber: waybill,
+        trackingNumber: waybill.trackingNumber,
+        chargedFeeVnd: waybill.chargedFeeVnd,
       });
-      const pdf = await client.label(vtp, waybill);
+      const pdf = await client.label(vtp, waybill.trackingNumber);
       expect(Buffer.from(pdf).subarray(0, 5).toString()).toBe('%PDF-');
     }
     // Retry schedule used by the worker before a breaker trip: 2s/4s/8s + bounded jitter.
@@ -168,6 +174,7 @@ run('Failover acceptance: GHTK 100% error → breaker OPEN → VTP', () => {
     await expect(client.resolve(vtp, reference)).resolves.toEqual({
       kind: 'FOUND',
       trackingNumber: booked.trackingNumber,
+      chargedFeeVnd: booked.chargedFeeVnd,
     });
     await expect(
       client.cancel(vtp, booked.trackingNumber, reference + '-wrong'),
@@ -175,6 +182,7 @@ run('Failover acceptance: GHTK 100% error → breaker OPEN → VTP', () => {
     await expect(client.resolve(vtp, reference)).resolves.toEqual({
       kind: 'FOUND',
       trackingNumber: booked.trackingNumber,
+      chargedFeeVnd: booked.chargedFeeVnd,
     });
     await expect(
       client.cancel(vtp, booked.trackingNumber, reference),

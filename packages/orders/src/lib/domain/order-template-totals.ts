@@ -1,5 +1,7 @@
 import type { Workbook } from 'exceljs';
 
+import { EXCEL_SHIP_POLICY_LABELS } from './excel-ship-policy-labels';
+
 /** Presentation only: the importer never trusts these formulas or their cached values. */
 export const ORDER_TOTAL_COLUMNS = [
   'Tổng khách phải thanh toán',
@@ -20,7 +22,7 @@ function sku(ref: string): string {
   return `TRIM(LEFT(${ref},FIND(" — ",${ref}&" — ")-1))`;
 }
 
-export function writeOrderTotals(book: Workbook): void {
+export function writeOrderTotals(book: Workbook, hasShipPolicy = false): void {
   const sheet = book.getWorksheet('Don hang');
   if (!sheet) return;
   book.calcProperties.fullCalcOnLoad = true;
@@ -29,16 +31,28 @@ export function writeOrderTotals(book: Workbook): void {
   const catalogSkus = sku("'San pham'!$A$2:$A$5001");
   const catalogPrices = "'San pham'!$B$2:$B$5001";
   const orderCodes = '$A$2:$A$101';
-  const lineTotals = '$V$2:$V$101';
-  const itemErrors = '$W$2:$W$101';
+  const firstResultColumn = hasShipPolicy ? 17 : 18;
+  const [
+    totalColumn,
+    paidColumn,
+    codColumn,
+    priceColumn,
+    lineColumn,
+    errorColumn,
+  ] = hasShipPolicy
+    ? ['Q', 'R', 'S', 'T', 'U', 'V']
+    : ['R', 'S', 'T', 'U', 'V', 'W'];
+  const lastInputColumn = hasShipPolicy ? 'O' : 'P';
+  const lineTotals = `$${lineColumn}$2:$${lineColumn}$101`;
+  const itemErrors = `$${errorColumn}$2:$${errorColumn}$101`;
 
   ORDER_TOTAL_COLUMNS.forEach((header, index) => {
-    const col = sheet.getColumn(index + 18);
+    const col = sheet.getColumn(index + firstResultColumn);
     col.width = index < 3 ? 27 : 20;
     col.hidden = index >= 3;
     col.outlineLevel = 0;
     col.numFmt = '#,##0';
-    const cell = sheet.getCell(1, index + 18);
+    const cell = sheet.getCell(1, index + firstResultColumn);
     cell.value = header;
     cell.font = {
       name: 'Arial',
@@ -71,15 +85,17 @@ export function writeOrderTotals(book: Workbook): void {
     const lookup = `INDEX(${catalogPrices},MATCH(1,INDEX(--EXACT(${catalogSkus},${currentSku}),0),0))`;
     const available = `SUMPRODUCT(--EXACT(${catalogSkus},${currentSku}))`;
     const effective = `IF(TRIM(${product}&"")="","",IF(${price}<>"",IF(${integer(price, max)},VALUE(${price}),""),IFERROR(IF(AND(${available}=1,NOT(ISBLANK(${lookup})),${integer(lookup, max)}),VALUE(${lookup}),""),"")))`;
-    sheet.getCell(row, 21).value = { formula: effective };
+    const effectivePrice = `${priceColumn}${row}`;
+    sheet.getCell(effectivePrice).value = { formula: effective };
 
     const duplicates = `SUMPRODUCT(${mask},--EXACT(${sku('$G$2:$G$101')},${currentSku}))`;
-    const validItem = `AND(EXACT(${code}&"",TRIM(${code}&"")),TRIM(${product}&"")<>"",${available}>0,${integer(qty, 1000000, 1)},ISNUMBER(U${row}),${duplicates}=1)`;
-    sheet.getCell(row, 22).value = {
-      formula: `IFERROR(IF(${validItem},VALUE(${qty})*U${row},0),0)`,
+    const validItem = `AND(EXACT(${code}&"",TRIM(${code}&"")),TRIM(${product}&"")<>"",${available}>0,${integer(qty, 1000000, 1)},ISNUMBER(${effectivePrice}),${duplicates}=1)`;
+    sheet.getCell(`${lineColumn}${row}`).value = {
+      formula: `IFERROR(IF(${validItem},VALUE(${qty})*${effectivePrice},0),0)`,
     };
-    sheet.getCell(row, 23).value = {
-      formula: `IF(COUNTA(A${row}:P${row})=0,0,IFERROR(IF(NOT(EXACT(${code}&"",TRIM(${code}&""))),5,IF(OR(TRIM(${product}&"")="",${available}=0),1,IF(NOT(${integer(qty, 1000000, 1)}),2,IF(NOT(ISNUMBER(U${row})),3,IF(${duplicates}<>1,4,0))))),1))`,
+    const emptyRow = `COUNTA(A${row}:${lastInputColumn}${row})=0`;
+    sheet.getCell(`${errorColumn}${row}`).value = {
+      formula: `IF(${emptyRow},0,IFERROR(IF(NOT(EXACT(${code}&"",TRIM(${code}&""))),5,IF(OR(TRIM(${product}&"")="",${available}=0),1,IF(NOT(${integer(qty, 1000000, 1)}),2,IF(NOT(ISNUMBER(${effectivePrice})),3,IF(${duplicates}<>1,4,0))))),1))`,
     };
 
     const gross = `SUMPRODUCT(${mask},${lineTotals})`;
@@ -88,9 +104,11 @@ export function writeOrderTotals(book: Workbook): void {
     const discount = amount('J');
     const paid = amount('K');
     const shipping = amount('L');
-    const shippingPaid = amount('M');
+    const shippingPaid = hasShipPolicy ? '0' : amount('M');
     const remaining = `${gross}-${discount}-${paid}+${shipping}-${shippingPaid}`;
-    const validMoney = ['J', 'K', 'L', 'M'].map(
+    const validMoney = (
+      hasShipPolicy ? ['J', 'K', 'L'] : ['J', 'K', 'L', 'M']
+    ).map(
       (column) =>
         `AND(NOT(_xlfn.ISFORMULA(${column}${row})),OR(TRIM(${column}${row}&"")="",${integer(`${column}${row}`, max)}))`,
     );
@@ -106,12 +124,17 @@ export function writeOrderTotals(book: Workbook): void {
       'M',
       'N',
       'O',
-      'P',
+      ...(hasShipPolicy ? [] : ['P']),
     ].map(
       (column) =>
         `SUMPRODUCT(${mask},--(TRIM($${column}$2:$${column}$101&"")<>""),--NOT(EXACT(TRIM($${column}$2:$${column}$101&""),TRIM(${column}${row}&""))))=0`,
     );
-    const policy = `OR(N${row}="",N${row}="Người nhận",N${row}="Khách trả phí giao hàng",AND(OR(N${row}="Người gửi",N${row}="Shop miễn phí giao hàng"),${shipping}=0,${shippingPaid}=0))`;
+    const policyCell = `TRIM(M${row}&"")`;
+    const feeBlank = `TRIM(L${row}&"")=""`;
+    const auto = `EXACT(${policyCell},"${EXCEL_SHIP_POLICY_LABELS.CUSTOMER_CARRIER_QUOTE}")`;
+    const policy = hasShipPolicy
+      ? `AND(NOT(_xlfn.ISFORMULA(M${row})),OR(AND(${feeBlank},OR(${auto},EXACT(${policyCell},"${EXCEL_SHIP_POLICY_LABELS.SHOP_PAYS}"))),AND(NOT(${feeBlank}),EXACT(${policyCell},"${EXCEL_SHIP_POLICY_LABELS.CUSTOMER_FIXED}"))))`
+      : `OR(N${row}="",N${row}="Người nhận",N${row}="Khách trả phí giao hàng",AND(OR(N${row}="Người gửi",N${row}="Shop miễn phí giao hàng"),${shipping}=0,${shippingPaid}=0))`;
     const validPayment = `AND(${[...validMoney, ...conflicts, policy, `${discount}<=${gross}`, `${paid}<=${gross}-${discount}`, `${shippingPaid}<=${shipping}`, `${gross}<=${max}`, `${remaining}<=${max}`].join(',')})`;
     const repeated = `AND(${code}<>"",SUMPRODUCT(--EXACT(TRIM($A$2:${code}&""),TRIM(${code}&"")))>1)`;
     const itemMessages = [
@@ -127,14 +150,24 @@ export function writeOrderTotals(book: Workbook): void {
       '"Kiểm tra sản phẩm/giá/SL"',
     );
     const paymentMessage = `IF(${discount}>${gross},"Giảm giá tối đa "&TEXT(${gross},"#,##0")&" VND",IF(${paid}>${gross}-${discount},"Tiền hàng đã trả tối đa "&TEXT(${gross}-${discount},"#,##0")&" VND",IF(${shippingPaid}>${shipping},"Phí ship đã trả tối đa "&TEXT(${shipping},"#,##0")&" VND","Kiểm tra thông tin/thanh toán")))`;
-    const total = `IF(COUNTA(A${row}:P${row})=0,"",IF(${repeated},"",IF(SUMPRODUCT(${mask},${itemErrors})>0,${itemMessage},IFERROR(IF(${validPayment},${gross}-${discount}+${shipping},${paymentMessage}),"Kiểm tra thông tin/thanh toán"))))`;
+    const freightPending = '"Phí ship chờ tính"';
+    const totalAmount = `${gross}-${discount}+${shipping}`;
+    const total = `IF(${emptyRow},"",IF(${repeated},"",IF(SUMPRODUCT(${mask},${itemErrors})>0,${itemMessage},IFERROR(IF(${validPayment},${hasShipPolicy ? `IF(${auto},${freightPending},${totalAmount})` : totalAmount},${paymentMessage}),"Kiểm tra thông tin/thanh toán"))))`;
+    const totalCell = `${totalColumn}${row}`;
+    const paidCell = `${paidColumn}${row}`;
+    const paidVisible = hasShipPolicy
+      ? `OR(ISNUMBER(${totalCell}),${totalCell}=${freightPending})`
+      : `ISNUMBER(${totalCell})`;
+    const pendingCod = hasShipPolicy
+      ? `IF(${totalCell}=${freightPending},TEXT(${gross}-${discount}-${paid},"#,##0")&" VND + phí ship chờ tính","")`
+      : '""';
     const formulas = [
       total,
-      `IF(ISNUMBER(R${row}),${paid}+${shippingPaid},"")`,
-      `IF(ISNUMBER(R${row}),R${row}-S${row},"")`,
+      `IF(${paidVisible},${paid}+${shippingPaid},"")`,
+      `IF(ISNUMBER(${totalCell}),${totalCell}-${paidCell},${pendingCod})`,
     ];
     formulas.forEach((formula, index) => {
-      const cell = sheet.getCell(row, index + 18);
+      const cell = sheet.getCell(row, index + firstResultColumn);
       cell.value = { formula };
       cell.font = {
         name: 'Arial',
@@ -165,12 +198,14 @@ export function writeOrderTotals(book: Workbook): void {
     });
   }
   sheet.addConditionalFormatting({
-    ref: 'R2:T101',
+    ref: `${totalColumn}2:${codColumn}101`,
     rules: [
       {
         type: 'expression',
         priority: 1,
-        formulae: ['AND($R2<>"",NOT(ISNUMBER($R2)))'],
+        formulae: [
+          `AND($${totalColumn}2<>"",NOT(ISNUMBER($${totalColumn}2))${hasShipPolicy ? `,$${totalColumn}2<>${'"Phí ship chờ tính"'}` : ''})`,
+        ],
         style: {
           font: { color: { argb: 'FFB91C1C' } },
           fill: {
@@ -182,6 +217,6 @@ export function writeOrderTotals(book: Workbook): void {
       },
     ],
   });
-  sheet.autoFilter = 'A1:T101';
-  sheet.pageSetup.printArea = 'A1:T101';
+  sheet.autoFilter = `A1:${codColumn}101`;
+  sheet.pageSetup.printArea = `A1:${codColumn}101`;
 }

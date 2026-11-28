@@ -132,11 +132,6 @@ export class PickWaveRequestService {
   }
   async process(id: string): Promise<void> {
     try {
-      let emittedWave: {
-        readonly waveId: string;
-        readonly warehouseId: string;
-        readonly assigneeId: string;
-      } | null = null;
       await this.db.withSystemJobContext(
         'pick_wave',
         'execution.create',
@@ -175,34 +170,12 @@ export class PickWaveRequestService {
               'Wave result has no committed reference.',
             );
           await tx.$executeRaw`SELECT public.orca_pick_wave_finish(${id}::uuid,${waveId}::uuid,NULL::text)`;
-          emittedWave = {
-            waveId,
-            warehouseId: request.warehouseId,
-            assigneeId: request.assigneeId,
-          };
         },
         { jobId: id },
       );
-      if (emittedWave) {
-        const wave = emittedWave as {
-          readonly waveId: string;
-          readonly warehouseId: string;
-          readonly assigneeId: string;
-        };
-        void this.realtime
-          ?.emitDomainSignal({
-            dedupKey: `pick-wave-ready:${wave.waveId}`,
-            topic: 'pick.wave_ready',
-            warehouseId: wave.warehouseId,
-            recipientUserId: wave.assigneeId,
-            payload: {
-              waveId: wave.waveId,
-              waveCode: wave.waveId.slice(0, 8),
-              warehouseId: wave.warehouseId,
-            },
-          })
-          .catch(() => undefined);
-      }
+      void this.realtime
+        ?.publishWakeup('outbox_realtime')
+        .catch(() => undefined);
     } catch (error) {
       if (error instanceof ApplicationError && !error.retryable)
         await this.db.withSystemJobContext(

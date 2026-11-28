@@ -33,6 +33,8 @@ describe('Platform tariff HTTP contract', () => {
     listSeller: jest.fn(),
     close: jest.fn(),
     read: jest.fn(),
+    freightMarkup: jest.fn(),
+    saveFreightMarkup: jest.fn(),
   };
   const catalogue = { services: jest.fn(), zoneCodes: jest.fn() };
   const carrierId = randomUUID();
@@ -65,14 +67,14 @@ describe('Platform tariff HTTP contract', () => {
     jest.clearAllMocks();
     iam.authenticate.mockResolvedValue(actor);
   });
-  function request(path: string, body?: unknown) {
+  function request(path: string, body?: unknown, method?: string) {
     return fetch(`${url}/v1/platform/tariffs/${path}`, {
-      method: body ? 'POST' : 'GET',
+      method: method ?? (body ? 'POST' : 'GET'),
       headers: {
         authorization: 'Bearer fixture',
         'content-type': 'application/json',
       },
-      ...(body ? { body: JSON.stringify(body) } : {}),
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
   }
   it.each([
@@ -170,5 +172,84 @@ describe('Platform tariff HTTP contract', () => {
   it('rejects malformed carrier identity before reading zones', async () => {
     expect((await request('carriers/invalid/zone-codes')).status).toBe(400);
     expect(catalogue.zoneCodes).not.toHaveBeenCalled();
+  });
+
+  it('allows only ORCA_ADMIN to read and update freight markup with strict VND validation', async () => {
+    tariffs.freightMarkup.mockResolvedValue({ markupVnd: '5000', version: 1 });
+    const getRes = await request('freight-markup');
+    expect(getRes.status).toBe(200);
+    expect(await getRes.json()).toMatchObject({
+      success: true,
+      data: { markupVnd: '5000', version: 1 },
+    });
+
+    tariffs.saveFreightMarkup.mockResolvedValue({
+      markupVnd: '7000',
+      version: 2,
+    });
+    const putRes = await request(
+      'freight-markup',
+      { markupVnd: '7000', expectedVersion: 1 },
+      'PUT',
+    );
+    expect(putRes.status).toBe(200);
+    expect(await putRes.json()).toMatchObject({
+      success: true,
+      data: { markupVnd: '7000', version: 2 },
+    });
+    expect(tariffs.saveFreightMarkup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorScope: 'PLATFORM',
+        action: 'tariff.update',
+      }),
+      1,
+      '7000',
+    );
+
+    expect(
+      (
+        await request(
+          'freight-markup',
+          { markupVnd: '-100', expectedVersion: 1 },
+          'PUT',
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await request(
+          'freight-markup',
+          { markupVnd: '7000', expectedVersion: 1, extra: true },
+          'PUT',
+        )
+      ).status,
+    ).toBe(400);
+  });
+
+  it.each([
+    'ORCA_ACCOUNTANT',
+    'SELLER_OWNER',
+    'SELLER_STAFF',
+    'OPS_DISPATCHER',
+    'WAREHOUSE_MANAGER',
+  ])('denies freight markup read and write to %s', async (role) => {
+    iam.authenticate.mockResolvedValue({
+      ...actor,
+      roles: [role],
+      actorScope: role.startsWith('SELLER') ? 'TENANT' : 'PLATFORM',
+      tenantId: role.startsWith('SELLER') ? randomUUID() : null,
+    });
+    expect((await request('freight-markup')).status).toBe(403);
+    expect(
+      (
+        await request(
+          'freight-markup',
+          { markupVnd: '7000', expectedVersion: 1 },
+          'PUT',
+        )
+      ).status,
+    ).toBe(403);
+    expect(tariffs.freightMarkup).not.toHaveBeenCalled();
+    expect(tariffs.saveFreightMarkup).not.toHaveBeenCalled();
   });
 });

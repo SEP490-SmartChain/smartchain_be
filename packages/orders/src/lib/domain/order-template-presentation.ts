@@ -25,6 +25,7 @@ function wholeNumber(min: number, max: number, prompt: string): DataValidation {
 export function writeOrderGuide(
   sheet: Worksheet,
   products: readonly { sku: string; name: string }[] = [],
+  hasShipPolicy = false,
 ): void {
   sheet.columns = [
     { width: 24 },
@@ -54,7 +55,9 @@ export function writeOrderGuide(
       first,
       2,
       200000,
-      'Giảm 50.000; đã trả 100.000; phí ship 30.000',
+      hasShipPolicy
+        ? 'Giảm 50.000; đã trả 100.000; Khách trả mức shop đã báo: 30.000'
+        : 'Giảm 50.000; đã trả 100.000; phí ship 30.000',
       'Điền đầy đủ ở dòng này',
     ],
     [
@@ -141,7 +144,9 @@ export function writeOrderGuide(
     ],
     [
       '03 • THANH TOÁN TOÀN ĐƠN',
-      'Giảm giá, tiền hàng đã trả, phí giao hàng và phí đã trả chỉ điền ở dòng đầu của đơn; để trống = 0. Các dòng sản phẩm tiếp theo để trống các khoản này.',
+      hasShipPolicy
+        ? 'Điền giảm giá, tiền hàng đã trả và chọn chính sách phí ship ở dòng đầu của đơn. Giảm giá và tiền hàng đã trả có thể để trống (0 VND).'
+        : 'Giảm giá, tiền hàng đã trả, phí giao hàng và phí đã trả chỉ điền ở dòng đầu của đơn; để trống = 0. Các dòng sản phẩm tiếp theo để trống các khoản này.',
     ],
     [
       'Giảm giá và đặt cọc',
@@ -149,11 +154,15 @@ export function writeOrderGuide(
     ],
     [
       'Phí giao hàng với khách',
-      'Phí giao hàng thu khách là toàn bộ phí đã thỏa thuận; để trống hoặc 0 nếu shop miễn phí. Nếu khách đã trả trước phí ship, mở nhóm nâng cao để điền phần đã trả; ORCA chỉ thu phần còn lại. Đây không phải cước ORCA tính cho shop.',
+      hasShipPolicy
+        ? 'Shop bao ship: để trống mức phí. Khách trả mức shop đã báo: nhập một mức phí cho cả đơn. Khách trả theo báo giá DVVC: để trống mức phí, ORCA chốt cước từng kiện sau đóng gói.'
+        : 'Phí giao hàng thu khách là toàn bộ phí đã thỏa thuận; để trống hoặc 0 nếu shop miễn phí. Nếu khách đã trả trước phí ship, mở nhóm nâng cao để điền phần đã trả; ORCA chỉ thu phần còn lại. Đây không phải cước ORCA tính cho shop.',
     ],
     [
       'Số tiền thu khi giao',
-      'Ba cột xanh bên phải tự tính: Tổng khách phải thanh toán = tiền hàng − giảm giá + phí ship; Khách đã trả = tiền hàng đã trả + phí ship đã trả; Còn thu = tổng thanh toán − đã trả. Chỉ hiện ở dòng đầu mỗi đơn. Sửa ở cột nhập liệu, không sửa kết quả.',
+      hasShipPolicy
+        ? 'Ba cột xanh bên phải tính số tiền ở dòng đầu mỗi đơn. Với báo giá DVVC, số tiền còn thu khi giao hiển thị tiền hàng còn thu và phí ship chờ tính. Sửa dữ liệu ở các ô nhập liệu.'
+        : 'Ba cột xanh bên phải tự tính: Tổng khách phải thanh toán = tiền hàng − giảm giá + phí ship; Khách đã trả = tiền hàng đã trả + phí ship đã trả; Còn thu = tổng thanh toán − đã trả. Chỉ hiện ở dòng đầu mỗi đơn. Sửa ở cột nhập liệu, không sửa kết quả.',
     ],
     [
       'ĐƠN NHIỀU SẢN PHẨM',
@@ -173,11 +182,15 @@ export function writeOrderGuide(
     ],
     [
       'THÔNG TIN NÂNG CAO',
-      'Mẫu có 12 cột nhập liệu A–L và 3 cột kết quả xanh R–T. Bấm số 2 ở góc trên trái bảng Excel để mở Phí giao hàng khách đã trả (M), Giá trị khai báo (O), Kênh bán hàng (P); bấm số 1 để thu gọn. Ô giá trống dùng bảng giá theo SKU; thiếu giá sẽ báo cần kiểm tra.',
+      hasShipPolicy
+        ? 'Mẫu có 13 cột nhập liệu A–M và 3 cột kết quả xanh Q–S. Bấm số 2 ở góc trên trái để mở Giá trị khai báo (N) và Kênh bán hàng (O).'
+        : 'Mẫu có 12 cột nhập liệu A–L và 3 cột kết quả xanh R–T. Bấm số 2 ở góc trên trái bảng Excel để mở Phí giao hàng khách đã trả (M), Giá trị khai báo (O), Kênh bán hàng (P); bấm số 1 để thu gọn. Ô giá trống dùng bảng giá theo SKU; thiếu giá sẽ báo cần kiểm tra.',
     ],
     [
       'GIÁ TRỊ MẶC ĐỊNH',
-      'Phí giao hàng đã trả: để trống = 0. Giá trị khai báo: để trống = tổng tiền hàng trước giảm giá. Kênh bán hàng: để trống = Excel. Chính sách phí ship tự suy ra từ phí đã nhập. Giữ các cột ẩn và công thức có sẵn. ORCA tính lại từ dữ liệu gốc khi upload, không lấy số tiền ở cột kết quả.',
+      hasShipPolicy
+        ? 'Giá trị khai báo trống lấy tổng tiền hàng trước giảm giá. Kênh bán hàng trống lấy Excel. Giữ các cột ẩn và công thức có sẵn. Khi tải file lên, ORCA tính lại từ dữ liệu gốc.'
+        : 'Phí giao hàng đã trả: để trống = 0. Giá trị khai báo: để trống = tổng tiền hàng trước giảm giá. Kênh bán hàng: để trống = Excel. Chính sách phí ship tự suy ra từ phí đã nhập. Giữ các cột ẩn và công thức có sẵn. ORCA tính lại từ dữ liệu gốc khi upload, không lấy số tiền ở cột kết quả.',
     ],
     [
       'KIỂM TRA VÀ NHẬP LẠI',
@@ -220,7 +233,10 @@ export function writeOrderGuide(
   };
 }
 
-export function styleOrderTemplate(book: Workbook): void {
+export function styleOrderTemplate(
+  book: Workbook,
+  hasShipPolicy = false,
+): void {
   const sheet = book.getWorksheet('Don hang');
   const products = book.getWorksheet('San pham');
   const addresses = book.getWorksheet('Dia chi');
@@ -248,11 +264,11 @@ export function styleOrderTemplate(book: Workbook): void {
   // ExcelJS emits explicit outlinePr after pageSetUpPr, violating the OOXML
   // sequence and causing Excel to repair/remove this worksheet. Both summary
   // options default to true in Excel, so omit outlinePr and retain the groups.
-  for (const col of [13, 15, 16]) {
+  for (const col of hasShipPolicy ? [14, 15] : [13, 15, 16]) {
     sheet.getColumn(col).outlineLevel = 1;
     sheet.getColumn(col).hidden = true;
   }
-  for (const col of [14, 17]) {
+  for (const col of hasShipPolicy ? [16] : [14, 17]) {
     sheet.getColumn(col).outlineLevel = 0;
     sheet.getColumn(col).hidden = true;
   }
@@ -274,7 +290,20 @@ export function styleOrderTemplate(book: Workbook): void {
     'Tùy chọn. Để trống ORCA lấy tổng tiền hàng trước giảm giá. Không phải giá bán mặc định.',
     'Tùy chọn. Để trống = Excel. Chỉ điền ở dòng đầu mỗi đơn.',
   ];
-  for (let col = 1; col <= 16; col++) {
+  if (hasShipPolicy) {
+    prompts.splice(
+      11,
+      3,
+      'Chỉ nhập mức phí cho toàn đơn khi chọn Khách trả mức shop đã báo.',
+      'Chọn một chính sách ở dòng đầu mỗi mã đơn. Các dòng sản phẩm tiếp theo để trống.',
+    );
+    sheet.getColumn(13).width = 35;
+  }
+  const lastInputColumn = hasShipPolicy ? 15 : 16;
+  const monetaryColumns = hasShipPolicy
+    ? [9, 10, 11, 12, 14]
+    : [9, 10, 11, 12, 13, 15];
+  for (let col = 1; col <= lastInputColumn; col++) {
     const header = sheet.getCell(1, col);
     header.font = {
       name: 'Arial',
@@ -305,7 +334,7 @@ export function styleOrderTemplate(book: Workbook): void {
   }
   for (let row = 2; row <= 101; row++) {
     sheet.getRow(row).height = 32;
-    for (let col = 1; col <= 16; col++) {
+    for (let col = 1; col <= lastInputColumn; col++) {
       const cell = sheet.getCell(row, col);
       cell.font = {
         name: 'Arial',
@@ -314,7 +343,8 @@ export function styleOrderTemplate(book: Workbook): void {
       };
       cell.alignment = {
         vertical: 'middle',
-        horizontal: [8, 9, 10, 11, 12, 13, 15].includes(col) ? 'right' : 'left',
+        horizontal:
+          col === 8 || monetaryColumns.includes(col) ? 'right' : 'left',
         wrapText: true,
       };
       cell.fill = {
@@ -325,7 +355,7 @@ export function styleOrderTemplate(book: Workbook): void {
       cell.border = { bottom: { style: 'hair', color: { argb: LINE } } };
       if (col === 8)
         cell.dataValidation = wholeNumber(1, 1000000, prompts[col - 1] ?? '');
-      else if ([9, 10, 11, 12, 13, 15].includes(col))
+      else if (monetaryColumns.includes(col))
         cell.dataValidation = wholeNumber(0, MAX_VND, prompts[col - 1] ?? '');
       else if (!cell.dataValidation?.type)
         cell.dataValidation = {

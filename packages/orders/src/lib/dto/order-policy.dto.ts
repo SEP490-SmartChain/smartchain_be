@@ -1,11 +1,28 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsBoolean, IsInt, Matches, Min } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  IsBoolean,
+  IsInt,
+  IsUUID,
+  Matches,
+  Min,
+  ValidateIf,
+} from 'class-validator';
 
 export class OrderPolicyVersionDto {
   @ApiProperty({ minimum: 1 })
   @IsInt()
   @Min(1)
   expectedVersion!: number;
+}
+
+export class ConfirmOrderHoldDto extends OrderPolicyVersionDto {
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Held shipment for a packed Excel order.',
+  })
+  @ValidateIf((_: object, value: unknown) => value !== undefined)
+  @IsUUID('4')
+  shipmentId?: string;
 }
 
 export class OrderPolicyDto extends OrderPolicyVersionDto {
@@ -23,6 +40,17 @@ export class OrderPolicyView {
   @ApiProperty() holdCodMinAmount!: string;
   @ApiProperty() version!: number;
 }
+export class SellerDispatchPolicyDto extends OrderPolicyVersionDto {
+  @ApiProperty()
+  @IsBoolean()
+  autoConfirm!: boolean;
+}
+
+export class SellerDispatchPolicyView {
+  @ApiProperty() autoConfirm!: boolean;
+  @ApiProperty() version!: number;
+}
+
 export class OrderPolicyTransitionView {
   @ApiProperty() id!: string;
   @ApiProperty() status!: string;

@@ -4,6 +4,7 @@ import { orderIntakeError } from './order-intake.errors';
 import { readFriendlyOrders } from './friendly-order-workbook';
 import { readSellerSheetWorkbook } from './seller-sheet-workbook';
 import { readSimpleOrders } from './simple-order-workbook';
+import type { ExcelShipPolicy } from './excel-ship-policy';
 import type { OrderImportIssue } from './order-import-issues';
 
 export const ORDER_IMPORT_MAX_BYTES = 1024 * 1024;
@@ -102,6 +103,7 @@ function cellText(value: CellValue): string {
 }
 
 export interface OrderWorkbookRow {
+  readonly excelShipPolicy?: ExcelShipPolicy;
   readonly issues?: readonly OrderImportIssue[];
   readonly format?: 'friendly';
   readonly excelRows?: readonly number[];

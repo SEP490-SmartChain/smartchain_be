@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
-import { Queue, QueueEvents, Worker } from 'bullmq';
+import { Queue, QueueEvents, RedisConnection, Worker } from 'bullmq';
 import {
   Prisma,
   PrismaClient,
@@ -44,12 +44,16 @@ import {
   Mock3plCarrierBookingClient,
   RoutingCarrierBookingClient,
   RealCarrierBookingClient,
+  DispatchProcessor,
+  DispatchRelay,
+  DispatchRelayQueue,
   DispatchRepository,
   DispatchService,
   RedisCarrierBreaker,
   type CarrierBookingAccount,
   type PackedCarrierParcel,
   type CarrierBookingHttpClient,
+  type DispatchJobData,
   CarrierPricingService,
 } from '@orca/dispatch';
 import {
@@ -64,7 +68,9 @@ import {
   AllocationCostPort,
   AllocationPolicyPort,
   EvidenceStorage,
+  SHIPMENT_LABEL_QUEUE,
   UploadRateLimiter,
+  parseRedisConnection,
 } from '@orca/shared';
 import { Global, Module, ValidationPipe } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
@@ -95,7 +101,7 @@ import { OrderCancellationController } from './order-cancellation.controller';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
 import { I18nMessageService } from '../common/i18n/i18n-message.service';
-import type { AddressInfo } from 'node:net';
+import { createConnection, createServer, type AddressInfo } from 'node:net';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { resolve } from 'node:path';
@@ -664,7 +670,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
             : `GHN-${randomUUID().replaceAll('-', '').slice(0, 20)}`,
           chargeableWeightG: 100,
           shippingFee: '10000',
-          status: uncertain ? 'LABEL_VERIFYING' : 'CREATED',
+          status: uncertain ? 'LABEL_VERIFYING' : 'LABEL_CREATED',
           bookingState: uncertain ? 'UNKNOWN' : 'CONFIRMED',
           bookingRef: randomUUID(),
           codAmountVnd: '200000',
@@ -760,44 +766,62 @@ const admin = '00000300-0000-0000-0000-000000000001',
           asnWarehouseSelection: Prisma.DbNull,
         },
       });
-      const cache = new RatingCache(
-        new ConfigService({
-          REDIS_URL: process.env['ALLOCATION_TEST_REDIS_URL'] ?? '',
-        }),
-      );
+      const redisUrl = process.env['ALLOCATION_TEST_REDIS_URL'];
+      if (!redisUrl) throw new Error('Disposable Redis is required.');
+      const connection = parseRedisConnection(redisUrl);
+      if (!['127.0.0.1', 'localhost'].includes(connection.host))
+        throw new Error('Disposable Redis must use loopback.');
+      const cache = new RatingCache(new ConfigService({ REDIS_URL: redisUrl }));
       let breaker: RedisCarrierBreaker | undefined;
+      let queue: Queue<DispatchJobData> | undefined;
+      let producer: DispatchRelayQueue | undefined;
+      let redisGate: ReturnType<typeof createServer> | undefined;
       try {
         await owner.tenant.update({
           where: { id: dispatchTenantId },
           data: { currentContractId: standard.id, serviceStatus: 'ACTIVE' },
         });
-        const f = await pickedFixture(await fixture(4, dispatchTenantId));
+        const inventory = await fixture(4, dispatchTenantId);
         const packing = appModule.get(PackingService);
-        const detail = await packing.detail(
-          f.context(staff, 'packing.read'),
-          f.parcel.id,
-        );
-        const packed = (await packing.pack(
-          f.context(staff, 'packing.create'),
-          f.parcel.id,
-          {
-            operationId: randomUUID(),
-            expectedVersion: f.parcel.version,
-            actualWeightG: 100,
-            actualLengthCm: '10',
-            actualWidthCm: '8',
-            actualHeightCm: '5',
-            contents: detail.items.map((i) => ({ itemId: i.id, qty: i.qty })),
-            materials: [],
-          },
-        )) as { id: string };
-        const event = await owner.outboxEvent.findFirstOrThrow({
-          where: {
-            tenantId: dispatchTenantId,
-            aggregateId: packed.id,
-            type: 'package.packed',
-          },
-        });
+        const unquotableWeightG = 200;
+        async function packForDispatch(actualWeightG: number) {
+          const f = await pickedFixture(inventory);
+          const detail = await packing.detail(
+            f.context(staff, 'packing.read'),
+            f.parcel.id,
+          );
+          const packed = (await packing.pack(
+            f.context(staff, 'packing.create'),
+            f.parcel.id,
+            {
+              operationId: randomUUID(),
+              expectedVersion: f.parcel.version,
+              actualWeightG,
+              actualLengthCm: '10',
+              actualWidthCm: '8',
+              actualHeightCm: '5',
+              contents: detail.items.map((i) => ({ itemId: i.id, qty: i.qty })),
+              materials: [],
+            },
+          )) as { id: string };
+          const event = await owner.outboxEvent.findFirstOrThrow({
+            where: {
+              tenantId: dispatchTenantId,
+              aggregateId: packed.id,
+              type: 'package.packed',
+            },
+          });
+          return { f, packed, event };
+        }
+        const unquotable = await packForDispatch(unquotableWeightG);
+        const { f, packed, event } = await packForDispatch(100);
+        // Both PostgreSQL timestamps round to the same JavaScript millisecond.
+        await owner.$executeRaw`
+          UPDATE outbox_events
+          SET created_at = date_trunc('milliseconds', now()) - interval '1 second'
+            + CASE WHEN id=${unquotable.event.id}::uuid THEN interval '123 microseconds'
+                   ELSE interval '789 microseconds' END
+          WHERE id IN (${unquotable.event.id}::uuid, ${event.id}::uuid)`;
         const job = {
           tenantId: dispatchTenantId,
           packageId: packed.id,
@@ -854,6 +878,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
           },
         });
         const config = new ConfigService({
+          DISPATCH_ENABLED: 'true',
           CARRIER_ENVIRONMENT: 'SANDBOX',
           CREDENTIAL_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
           CREDENTIAL_ENCRYPTION_KEY_VERSION: 'test',
@@ -866,7 +891,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
               wardName: 'Synthetic ward',
             },
           }),
-          REDIS_URL: process.env['ALLOCATION_TEST_REDIS_URL'],
+          REDIS_URL: redisUrl,
         });
         const crypto = new CredentialCrypto(config);
         const account = await owner.carrierAccount.create({
@@ -949,6 +974,33 @@ const admin = '00000300-0000-0000-0000-000000000001',
           new CarrierEndpointResolver(worker),
           config,
         );
+        const quote: CarrierRateQuoteService['quote'] = async (
+          _context,
+          _accountId,
+          { weightG },
+        ) => {
+          const isDeliverable = weightG !== unquotableWeightG;
+          return {
+            quotedPriceVnd: isDeliverable ? 35000 : null,
+            deliveryDays: 2,
+            isDeliverable,
+            feeBreakdown: {},
+          };
+        };
+        const bookingClient: CarrierBookingClient = {
+          create,
+          label: async () => labelBytes,
+          resolve: async () => ({ kind: 'UNRESOLVED', reason: 'TEST_ONLY' }),
+          lookup: async () => {
+            throw new Error('Unexpected lookup');
+          },
+          cancel: async () => {
+            throw new Error('Unexpected cancellation');
+          },
+          track: async () => {
+            throw new Error('Unexpected tracking');
+          },
+        };
         const dispatch = new DispatchService(
           repository,
           config,
@@ -956,33 +1008,12 @@ const admin = '00000300-0000-0000-0000-000000000001',
           new CarrierPricingService(
             config,
             dispatchDirectory,
-            // No carrier network here: every connected account quotes one fixed API price.
-            {
-              quote: async () => ({
-                quotedPriceVnd: 35000,
-                deliveryDays: 2,
-                isDeliverable: true,
-                feeBreakdown: {},
-              }),
-            } as unknown as CarrierRateQuoteService,
+            { quote } as CarrierRateQuoteService,
             new DispatchRuleReader(worker),
             new RuleEngine(),
           ),
           breaker,
-          {
-            create,
-            label: async () => labelBytes,
-            resolve: async () => ({ kind: 'UNRESOLVED', reason: 'TEST_ONLY' }),
-            lookup: async () => {
-              throw new Error('Unexpected lookup');
-            },
-            cancel: async () => {
-              throw new Error('Unexpected cancellation');
-            },
-            track: async () => {
-              throw new Error('Unexpected tracking');
-            },
-          },
+          bookingClient,
           {
             put: async (key: string, value: Uint8Array) => {
               storedLabels.set(key, value);
@@ -992,13 +1023,133 @@ const admin = '00000300-0000-0000-0000-000000000001',
           },
         );
 
-        await dispatch.process(job);
-        await dispatch.process(job);
+        queue = new Queue<DispatchJobData>(SHIPMENT_LABEL_QUEUE, {
+          connection,
+          prefix: `qa-dispatch-${randomUUID()}`,
+        });
+        let redisAvailable = false;
+        const gate = createServer((client) => {
+          if (!redisAvailable) {
+            client.destroy();
+            return;
+          }
+          const upstream = createConnection({
+            host: connection.host,
+            port: connection.port,
+          });
+          client.on('error', () => upstream.destroy());
+          upstream.on('error', () => client.destroy());
+          client.on('close', () => upstream.destroy());
+          upstream.on('close', () => client.destroy());
+          client.pipe(upstream).pipe(client);
+        });
+        redisGate = gate;
+        await new Promise<void>((resolve, reject) => {
+          gate.once('error', reject);
+          gate.listen(0, '127.0.0.1', resolve);
+        });
+        const endpoint = gate.address();
+        if (!endpoint || typeof endpoint === 'string')
+          throw new Error('Missing disposable Redis gate address');
+        const producerUrl = new URL(redisUrl);
+        producerUrl.hostname = endpoint.address;
+        producerUrl.port = String(endpoint.port);
+        producer = new DispatchRelayQueue(
+          new ConfigService({ REDIS_URL: producerUrl.toString() }),
+          queue,
+        );
+        const producerConnection = producer.getBackend().connection;
+        const relay = new DispatchRelay(
+          repository,
+          dispatch,
+          config,
+          producer,
+          new OrderCancellationService(
+            worker,
+            workerModule.get(InventoryFacade),
+            dispatchDirectory,
+            bookingClient,
+          ),
+        );
+        await databaseNow();
+        expect((await repository.pendingEvents(2)).map(({ id }) => id)).toEqual(
+          [unquotable.event.id, event.id],
+        );
+
+        await relay.tick();
+
+        expect(await queue.getWaiting()).toHaveLength(0);
+        expect(create).not.toHaveBeenCalled();
+        const waitingForRedis = await owner.outboxEvent.findUniqueOrThrow({
+          where: { id: event.id },
+        });
+        expect(waitingForRedis).toMatchObject({
+          status: 'PENDING',
+          attempts: 1,
+          lastError: 'DISPATCH.RELAY_FAILURE',
+        });
+        const deferred = await owner.outboxEvent.findUniqueOrThrow({
+          where: { id: unquotable.event.id },
+        });
+        expect(deferred).toMatchObject({
+          status: 'PENDING',
+          attempts: 1,
+          lastError: 'DISPATCH.NO_API_QUOTE',
+        });
+        expect(
+          deferred.availableAt.getTime() - deferred.updatedAt.getTime(),
+        ).toBe(5000);
+        expect(
+          await owner.shipment.count({
+            where: { packingRecordId: unquotable.packed.id },
+          }),
+        ).toBe(0);
+        expect(deferred.createdAt.getTime()).toBe(
+          waitingForRedis.createdAt.getTime(),
+        );
+        // Keep the earlier cursor row ineligible without changing the target's
+        // persisted backoff. The target becomes eligible on its own.
+        await owner.outboxEvent.update({
+          where: { id: unquotable.event.id },
+          data: {
+            availableAt: new Date(deferred.availableAt.getTime() + 60000),
+          },
+        });
+
+        redisAvailable = true;
+        await RedisConnection.waitUntilReady(await producerConnection.client);
+        // Scheduled timestamps have sub-millisecond precision in PostgreSQL.
+        await delay(
+          Math.max(0, waitingForRedis.availableAt.getTime() - Date.now() + 1),
+        );
+        const resumeAt = await databaseNow();
+        const afterDeferred = await repository.pendingEvents(1, {
+          createdThrough: resumeAt,
+          afterId: unquotable.event.id,
+        });
+        expect(afterDeferred.map(({ id }) => id)).toEqual([event.id]);
+        await relay.tick();
+        expect(
+          await owner.outboxEvent.findUniqueOrThrow({
+            where: { id: event.id },
+          }),
+        ).toMatchObject({ status: 'PUBLISHED' });
+        const queued = await queue.getWaiting();
+        expect(queued.map(({ data }) => data)).toEqual([job]);
+        const [queuedJob] = queued;
+        if (!queuedJob)
+          throw new Error('Dispatch relay did not enqueue the parcel');
+
+        const processor = new DispatchProcessor(dispatch, config);
+        await processor.process(queuedJob);
+        await processor.process(queuedJob);
 
         const shipment = await owner.shipment.findFirstOrThrow({
           where: { packingRecordId: packed.id },
         });
         expect(shipment).toMatchObject({
+          active: true,
+          direction: 'OUTBOUND',
           bookingState: 'CONFIRMED',
           trackingNumber,
           carrierAccountId: account.id,
@@ -1049,8 +1200,21 @@ const admin = '00000300-0000-0000-0000-000000000001',
           confirmedByPlatformUserId: null,
         });
       } finally {
-        await breaker?.onModuleDestroy();
-        cache.onModuleDestroy();
+        try {
+          await Promise.all([
+            producer?.close(),
+            queue?.close(),
+            breaker?.onModuleDestroy(),
+          ]);
+        } finally {
+          cache.onModuleDestroy();
+          if (redisGate?.listening) {
+            const gate = redisGate;
+            await new Promise<void>((resolve, reject) =>
+              gate.close((error) => (error ? reject(error) : resolve())),
+            );
+          }
+        }
       }
     });
     async function handoverPhoto(

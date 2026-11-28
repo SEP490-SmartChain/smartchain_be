@@ -50,6 +50,10 @@ function adapterWith(
     planRequest?: PutawayPlanningQueue['request'];
     overrideMobileDestination?: PutawayBinOverrideService['overrideMobileDestination'];
     presign?: ReceiptEvidenceService['presign'];
+    assertLabelsVerified?: PutawayConfirmationService['assertLabelsVerified'];
+    receiptStatus?: 'RECEIVING' | 'APPROVED';
+    countedLines?: readonly boolean[];
+    trackLot?: boolean;
   } = {},
 ): MobileInboundServiceAdapter {
   const asn = {
@@ -80,28 +84,24 @@ function adapterWith(
     version,
     receivingRound: 1,
     lastReview: null,
-    status: 'APPROVED',
+    status: options.receiptStatus ?? 'APPROVED',
     asnId: ASN_ID,
     asnCode: 'ASN-2026-0800',
     cartonCount: 1,
     asnStatus: 'READY_FOR_PUTAWAY',
-    lines: [
-      {
-        id: LINE_ID,
-        lineNo: 1,
-        sku: 'SKU-SHIRT-800',
-        productName: 'Áo thun',
-        declaredQty: 800,
-        trackLot: true,
-        manufactureRequired: false,
-        trackExpiry: false,
-        shelfLifeDays: null,
-        minInboundShelfLifePct: 50,
-        count: {
-          lots: [{ recordId: RECORD_ID }],
-        },
-      },
-    ],
+    lines: (options.countedLines ?? [true]).map((counted, index) => ({
+      id: index === 0 ? LINE_ID : `line-${index + 1}`,
+      lineNo: index + 1,
+      sku: 'SKU-SHIRT-800',
+      productName: 'Áo thun',
+      declaredQty: 800,
+      trackLot: index === 0 && (options.trackLot ?? true),
+      manufactureRequired: false,
+      trackExpiry: false,
+      shelfLifeDays: null,
+      minInboundShelfLifePct: 50,
+      count: counted ? { lots: [{ recordId: RECORD_ID }] } : null,
+    })),
   };
 
   const task = {
@@ -125,6 +125,11 @@ function adapterWith(
   };
 
   const tx = {
+    $queryRaw: jest.fn().mockResolvedValue([]),
+    inboundReceipt: {
+      findUnique: jest.fn().mockResolvedValue({ startedAt: new Date() }),
+    },
+    tenant: { findUnique: jest.fn().mockResolvedValue({ name: 'Seller' }) },
     binLocation: {
       findFirst: jest.fn().mockResolvedValue({
         id: BIN_ID,
@@ -173,6 +178,8 @@ function adapterWith(
     {} as unknown as ReceiptStockService,
     { request: options.planRequest } as unknown as PutawayPlanningQueue,
     {
+      assertLabelsVerified:
+        options.assertLabelsVerified ?? jest.fn().mockResolvedValue(undefined),
       waitingForAsn: jest
         .fn()
         .mockResolvedValue(
@@ -222,6 +229,32 @@ describe('MobileInboundServiceAdapter.presignEvidence', () => {
   });
 });
 
+describe('MobileInboundServiceAdapter.startInspection', () => {
+  it.each([
+    [true, [true], 'COUNTED'],
+    [true, [false], 'RECEIVING'],
+    [false, [true], 'RECEIVING'],
+    [true, [true, false], 'RECEIVING'],
+    [true, [true, true], 'COUNTED'],
+  ] as const)(
+    'resumes the counted tracked ASN at warehouse review (%s, %s)',
+    async (trackLot, countedLines, status) => {
+      const adapter = adapterWith(2, 'OPEN', {
+        receiptStatus: 'RECEIVING',
+        countedLines,
+        trackLot,
+      });
+      await expect(
+        adapter.startInspection(principal, WAREHOUSE_ID, ASN_ID, 3),
+      ).resolves.toMatchObject({
+        status,
+        receiptVersion: 2,
+        receivingRound: 1,
+      });
+    },
+  );
+});
+
 describe('MobileInboundServiceAdapter.confirmPutaway version guard', () => {
   it('rejects a non-positive expectedReceiptVersion before touching services', async () => {
     const adapter = adapterWith(2, 'OPEN');
@@ -251,6 +284,37 @@ describe('MobileInboundServiceAdapter.confirmPutaway version guard', () => {
       code: 'INBOUND.VERSION_CONFLICT',
       category: 'CONFLICT',
     });
+  });
+
+  it('rejects putaway before any bin override when labels are unverified at the scanned shelf', async () => {
+    const labelsRequired = new Error(
+      'Manager must verify labels for the scanned shelf',
+    );
+    const assertLabelsVerified = jest.fn().mockRejectedValue(labelsRequired);
+    const overrideMobileDestination = jest.fn();
+    const adapter = adapterWith(2, 'OPEN', {
+      taskBinId: '00000420-0000-4000-8000-000000000003',
+      assertLabelsVerified,
+      overrideMobileDestination,
+    });
+
+    await expect(
+      adapter.confirmPutaway(principal, WAREHOUSE_ID, ASN_ID, {
+        operationKey: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+        expectedReceiptVersion: 2,
+        scannedBinCode: 'QR-BIN-A-01-02',
+      }),
+    ).rejects.toBe(labelsRequired);
+    expect(assertLabelsVerified).toHaveBeenCalledWith(
+      [TASK_ID],
+      BIN_ID,
+      expect.objectContaining({
+        platformUserId: STAFF_ID,
+        warehouseId: WAREHOUSE_ID,
+        action: 'inventory.update',
+      }),
+    );
+    expect(overrideMobileDestination).not.toHaveBeenCalled();
   });
 
   it('uses the Staff destination operation when the scanned bin differs', async () => {

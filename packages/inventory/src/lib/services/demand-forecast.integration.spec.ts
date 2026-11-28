@@ -2,8 +2,9 @@ import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, PrismaClient } from '@prisma/client';
-import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import { type PrismaService, type OrcaRlsContext } from '@orca/db';
 import type { Queue } from 'bullmq';
+import { createInventoryIntegrationPrisma } from '../repositories/integration-prisma.fixture';
 import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
 import { DemandForecastRunsService } from './demand-forecast-runs.service';
 import type { DemandForecastJobInput } from './demand-forecast.service';
@@ -43,10 +44,10 @@ function connection(name: string): string {
       owner = new PrismaClient({
         datasources: { db: { url: connection('INVENTORY_TEST_OWNER_URL') } },
       });
-      app = new PrismaService({
+      app = createInventoryIntegrationPrisma({
         datasources: { db: { url: connection('INVENTORY_TEST_APP_URL') } },
       });
-      worker = new PrismaService({
+      worker = createInventoryIntegrationPrisma({
         datasources: { db: { url: connection('INVENTORY_TEST_WORKER_URL') } },
       });
       const warehouse = await owner.warehouse.create({

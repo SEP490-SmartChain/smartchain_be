@@ -1,3 +1,4 @@
+import { readAsnReceiptPolicy } from '../domain/asn-receipt-policy';
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
@@ -366,15 +367,7 @@ export class ReceiptPackagingAiService {
         tenantId: r.tenantId,
       },
       select: {
-        orcaProduct: {
-          select: {
-            manufactureRequired: true,
-            trackExpiry: true,
-            trackLot: true,
-            shelfLifeDays: true,
-            minInboundShelfLifePct: true,
-          },
-        },
+        productId: true,
       },
     });
     const evidence = await tx.receiptEvidence.findFirst({
@@ -391,8 +384,9 @@ export class ReceiptPackagingAiService {
       },
     });
     if (!line || !evidence) throw packagingError('NOT_FOUND');
+    const policy = await readAsnReceiptPolicy(tx, asnId, line.productId);
     if (
-      !line.orcaProduct.trackLot ||
+      !policy.trackLot ||
       evidence.fileSizeBytes > 4 * 1024 * 1024 ||
       (!initial && evidence.sha256 !== p.evidenceSha256) ||
       (await tx.receiptCount.count({
@@ -417,7 +411,7 @@ export class ReceiptPackagingAiService {
         fileSizeBytes: evidence.fileSizeBytes,
         contentType: this.imageType(evidence.contentType),
       } satisfies EvidenceObject,
-      product: line.orcaProduct,
+      product: policy,
       timeZone: warehouse.timeZone,
     };
   }

@@ -196,6 +196,7 @@ export class PrismaOrderIntakeRepository extends OrderIntakeRepository {
           items: unusedItems,
           paymentBreakdown,
           collectionAmount,
+          excelShipPolicy,
           ...header
         } = input;
         void unusedItems;
@@ -212,6 +213,14 @@ export class PrismaOrderIntakeRepository extends OrderIntakeRepository {
                 }
               : {}),
             ...(paymentBreakdown ?? {}),
+            ...(excelShipPolicy
+              ? {
+                  excelShipPolicy: excelShipPolicy.mode,
+                  ...(excelShipPolicy.mode === 'CUSTOMER_CARRIER_QUOTE'
+                    ? { shippingChargeAmount: null, shippingPaidAmount: null }
+                    : {}),
+                }
+              : {}),
             id,
             tenantId: client.tenantId,
             totalAmount: total,

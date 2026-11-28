@@ -97,6 +97,7 @@ import { ProductSyncController } from './catalog/product-sync.controller';
 import { ProductsController } from './catalog/products.controller';
 import { ApiKeysController } from './iam/api-keys.controller';
 import { OrderIngestController } from './orders/order-ingest.controller';
+import { SellerFreightApiModule } from './orders/seller-freight';
 import { SellerOrdersController } from './orders/seller-orders.controller';
 import { SellerWithdrawalController } from './orders/seller-withdrawal.controller';
 import { StaffAccountsController } from './iam/staff-accounts.controller';
@@ -128,6 +129,7 @@ import { PlatformTenantsController } from './platform/platform-tenants.controlle
 import { UploadsController } from './uploads/uploads.controller';
 import { WarehouseAsnsController } from './inbound/warehouse-asns.controller';
 import { ReceiptDiscrepancyController } from './inbound/receipt-discrepancy.controller';
+import { AsnPolicyAdjustmentController } from './inbound/asn-policy-adjustment.controller';
 import { ReceiptReviewController } from './inbound/receipt-review.controller';
 import { ReceiptCartonController } from './inbound/receipt-carton.controller';
 import { ReceiptPackagingAiController } from './inbound/receipt-packaging-ai.controller';
@@ -190,6 +192,7 @@ import { createLoggerParams } from './config/logger.config';
     ReconciliationModule.withClaimsStorage(UploadModule),
     UploadModule,
     PlatformModule,
+    SellerFreightApiModule,
   ],
   controllers: [
     OperationsExceptionsController,
@@ -271,6 +274,7 @@ import { createLoggerParams } from './config/logger.config';
     ReceiptInspectionController,
     ReceiptDiscrepancyController,
     ReceiptReviewController,
+    AsnPolicyAdjustmentController,
     ReceiptCartonController,
     ReceiptStockController,
     PutawayController,

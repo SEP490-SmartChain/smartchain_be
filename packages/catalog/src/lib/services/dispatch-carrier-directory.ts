@@ -48,7 +48,7 @@ export class DispatchCarrierDirectory {
           deletedAt: null,
           carrier: { isActive: true, deletedAt: null },
         },
-        select: { id: true, code: true, carrierId: true },
+        select: { id: true, code: true, name: true, carrierId: true },
       }),
     );
   }

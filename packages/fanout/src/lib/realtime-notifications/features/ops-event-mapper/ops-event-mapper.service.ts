@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { isEventUuid } from '@orca/shared';
 import type {
   RealtimeCategory,
   RealtimeParams,
@@ -21,6 +22,7 @@ import {
 import {
   OPS_EVENT_TOPICS,
   OPS_STATIC_TOPIC_SPECS,
+  OPS_SYNC_AREAS,
   RECEIPT_REVIEW_RULES,
   SHIPMENT_STATUS_RULES,
   type OpsAudienceRole,
@@ -133,12 +135,19 @@ function buildTarget(
     nonEmptyString(input.payload['warehouseId']) ??
     null;
 
+  const isAssignedWave = input.topic === 'pick.wave_ready';
+  const recipientUserId = isAssignedWave
+    ? (nonEmptyString(input.recipientUserId) ??
+      nonEmptyString(input.payload['recipientUserId']))
+    : null;
+  if (isAssignedWave && (!warehouseId || !recipientUserId)) return null;
+
   return {
     actorScope: 'PLATFORM',
     tenantId: null,
     warehouseId,
     targetRole: role,
-    recipientUserId: null,
+    recipientUserId: recipientUserId ?? null,
   };
 }
 
@@ -241,7 +250,7 @@ function resolveShipmentStatusPlan(
 }
 
 function resolvePlan(
-  topic: OpsEventTopic,
+  topic: Exclude<OpsEventTopic, 'shipment.seller_review_required'>,
   payload: Readonly<Record<string, unknown>>,
 ): ResolvedMappingPlan | null {
   if (topic === 'receipt.reviewed') {
@@ -270,6 +279,93 @@ function resolvePlan(
   };
 }
 
+function mapSellerDispatchReview(
+  input: RealtimeMapperInput,
+): EventMappingOutput {
+  const { eventId, tenantId, topic, payload, occurredAt } = input;
+  const orderId = payload['orderId'];
+  const parcelId = payload['fulfillmentOrderId'];
+  const orderCode = nonEmptyString(payload['orderCode']);
+  const parcelNumber = payload['parcelNumber'];
+  const reason = payload['reason'];
+  if (
+    !isEventUuid(eventId) ||
+    !isEventUuid(tenantId) ||
+    !isEventUuid(orderId) ||
+    !isEventUuid(parcelId) ||
+    !orderCode ||
+    typeof parcelNumber !== 'number' ||
+    !Number.isSafeInteger(parcelNumber) ||
+    parcelNumber < 1 ||
+    (reason !== 'PRICE_CHANGED' && reason !== 'SERVICE_UNAVAILABLE')
+  ) {
+    return { notifications: [], uiSyncs: [] };
+  }
+
+  const params: Record<string, RealtimePrimitive> = { orderCode, parcelNumber };
+  const previousCarrierName = nonEmptyString(payload['previousCarrierName']);
+  const previousServiceName = nonEmptyString(payload['previousServiceName']);
+  const serviceLabel = [previousCarrierName, previousServiceName]
+    .filter((part): part is string => Boolean(part))
+    .join(' · ');
+  if (serviceLabel) {
+    params['serviceName'] = serviceLabel;
+  }
+  if (reason === 'PRICE_CHANGED') {
+    for (const key of ['previousAmountVnd', 'amountVnd'] as const) {
+      const amount = payload[key];
+      if (
+        typeof amount !== 'string' ||
+        !/^(0|[1-9][0-9]{0,19})$/.test(amount)
+      ) {
+        return { notifications: [], uiSyncs: [] };
+      }
+      params[key] = amount;
+    }
+  }
+  const eventKey =
+    reason === 'PRICE_CHANGED'
+      ? 'seller_dispatch_price_changed'
+      : 'seller_dispatch_service_unavailable';
+  const bodyKey = serviceLabel
+    ? `Notifications.events.${eventKey}.body`
+    : `Notifications.events.${eventKey}.bodyWithoutService`;
+  const target: RealtimeTarget = {
+    actorScope: 'TENANT',
+    tenantId,
+    targetRole: 'SELLER_OWNER',
+    warehouseId: null,
+    recipientUserId: null,
+  };
+  const uiSync: RealtimeUiSyncPayload = {
+    topic,
+    syncAreas: [OPS_SYNC_AREAS.OUTBOUND_ORDERS],
+    resourceType: 'order',
+    resourceId: orderId,
+    status: reason,
+    occurredAt,
+  };
+  return {
+    notifications: [
+      {
+        dedupKey: buildDedupKey(topic, eventId, orderId, occurredAt, target),
+        topic,
+        category: 'OUTBOUND',
+        severity: 'WARNING',
+        target,
+        titleKey: `Notifications.events.${eventKey}.title`,
+        bodyKey,
+        params: sanitizeParamsForRole(params, target.targetRole),
+        targetPath: `/orders?${new URLSearchParams({ orderId, parcelId })}`,
+        resourceType: uiSync.resourceType,
+        resourceId: uiSync.resourceId,
+        uiSync,
+      },
+    ],
+    uiSyncs: [{ target, uiSync }],
+  };
+}
+
 /**
  * Maps ORCA operational outbox events (Flows 1, 2, 3, 6, 7) into scoped in-app
  * notifications and live UI-sync signals with strict role/scope isolation and
@@ -287,6 +383,9 @@ export class OpsEventMapperService implements RealtimeEventMapperPort {
     }
 
     const topic = input.topic as OpsEventTopic;
+    if (topic === 'shipment.seller_review_required') {
+      return mapSellerDispatchReview(input);
+    }
     const plan = resolvePlan(topic, input.payload);
     if (!plan) {
       return { notifications: [], uiSyncs: [] };
@@ -341,7 +440,12 @@ export class OpsEventMapperService implements RealtimeEventMapperPort {
         titleKey,
         bodyKey,
         params,
-        targetPath: resolveTargetPath(plan, rule, receiptId),
+        targetPath:
+          input.topic === 'pick.wave_ready' && resourceId && target.warehouseId
+            ? sanitizeTargetPath(
+                `/warehouse/picking?${new URLSearchParams({ warehouse: target.warehouseId, wave: resourceId })}`,
+              )
+            : resolveTargetPath(plan, rule, receiptId),
         resourceType: plan.resourceType,
         resourceId,
         uiSync,

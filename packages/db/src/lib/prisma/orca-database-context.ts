@@ -69,6 +69,7 @@ const ORCA_RESOURCES = [
   'in_app_notification',
   'outbox',
   'exception',
+  'freight_quote',
   'ai',
 ] as const;
 

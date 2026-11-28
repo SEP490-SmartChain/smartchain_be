@@ -187,7 +187,10 @@ function toDateOnly(value: Date | null): string | null {
   return value === null ? null : value.toISOString().slice(0, 10);
 }
 
-function mobileLines(asn: AsnSummary): MobileAsnLineDto[] {
+function mobileLines(
+  asn: AsnSummary,
+  policies: ReadonlyMap<string, MobileAsnLineDto['receiptPolicy']>,
+): MobileAsnLineDto[] {
   return asn.lines.map((line) => ({
     inboundLineId: line.id,
     lineNo: line.lineNo,
@@ -197,7 +200,14 @@ function mobileLines(asn: AsnSummary): MobileAsnLineDto[] {
     declaredQty: line.declaredQty,
     declaredLotCode: line.declaredLotCode,
     declaredExpiryOn: toDateOnly(line.declaredExpiryOn),
+    receiptPolicy: policies.get(line.productId),
   }));
+}
+
+function needsSeparateWarehouseReview(workspace: CountWorkspace): boolean {
+  return workspace.lines.some(
+    (line) => line.trackLot || line.trackExpiry || line.manufactureRequired,
+  );
 }
 
 function countLots(
@@ -248,7 +258,10 @@ export class MobileInboundServiceAdapter {
       asnVersion: asn.version,
       receiptId: workspace?.receiptId ?? null,
       receiptVersion: workspace?.version ?? null,
-      lines: mobileLines(asn),
+      lines: mobileLines(
+        asn,
+        await this.inboundPolicies(principal, warehouseId, asn.id),
+      ),
     };
   }
 
@@ -289,10 +302,38 @@ export class MobileInboundServiceAdapter {
       receiptId: workspace.receiptId,
       receiptVersion: workspace.version,
       receivingRound: workspace.receivingRound,
-      status: toReceiptStatus(workspace.status),
+      // Counting records evidence without advancing the receipt until warehouse QC.
+      status:
+        workspace.status === 'RECEIVING' &&
+        needsSeparateWarehouseReview(workspace) &&
+        workspace.lines.every((line) => line.count !== null)
+          ? 'COUNTED'
+          : toReceiptStatus(workspace.status),
       startedAt,
-      lines: mobileLines(asn),
+      lines: mobileLines(
+        asn,
+        await this.inboundPolicies(principal, warehouseId, asn.id),
+      ),
     };
+  }
+
+  private async inboundPolicies(
+    principal: AuthPrincipal,
+    warehouseId: string,
+    asnId: string,
+  ) {
+    return this.db.withOrcaActor(
+      this.context(principal, 'asn.read', warehouseId),
+      async (tx) => {
+        const policies = await tx.$queryRaw<
+          { productId: string; policy: MobileAsnLineDto['receiptPolicy'] }[]
+        >`
+        SELECT product_id AS "productId", public.orca_asn_receipt_policy(${asnId}::uuid,product_id) AS policy
+        FROM (SELECT DISTINCT product_id FROM inbound_lines WHERE inbound_shipment_id=${asnId}::uuid) products
+      `;
+        return new Map(policies.map((row) => [row.productId, row.policy]));
+      },
+    );
   }
 
   async lookupBin(
@@ -540,25 +581,30 @@ export class MobileInboundServiceAdapter {
     );
     const actualByLine = this.validateCountInput(input, workspace);
 
+    const requiresWarehouseReview = needsSeparateWarehouseReview(workspace);
+    for (const line of workspace.lines) {
+      const submitted = input.lines.find(
+        (item) => item.inboundLineId === line.id,
+      );
+      if (
+        (actualByLine.get(line.id) ?? 0) > 0 &&
+        line.trackLot &&
+        !submitted?.lots?.length
+      ) {
+        throw conflict(
+          'INBOUND.MOBILE_LOT_DETAILS_REQUIRED',
+          'Phiếu này cần kiểm theo lô. Hãy cập nhật ứng dụng hoặc mở phiếu trong màn Kiểm nhận trên web.',
+        );
+      }
+    }
     for (const line of workspace.lines) {
       const actual = actualByLine.get(line.id);
-      if (actual === undefined) {
+      if (actual === undefined)
         throw invalid('Thiếu số lượng thực nhận cho một dòng hàng.');
-      }
       const lineInput = input.lines.find(
         (candidate) => candidate.inboundLineId === line.id,
       );
-      const lots =
-        line.trackLot && lineInput?.lotCode
-          ? [
-              {
-                lotCode: lineInput.lotCode,
-                receivedQty: actual,
-                manufacturedOn: lineInput.manufacturedOn ?? undefined,
-                expiresOn: lineInput.expiresOn ?? undefined,
-              },
-            ]
-          : [];
+      const lots = lineInput?.lots ?? [];
       await this.counts.record(
         asnId,
         {
@@ -567,11 +613,28 @@ export class MobileInboundServiceAdapter {
           inboundLineId: line.id,
           receivedQty: actual,
           lots,
-          generateLotCodes: line.trackLot && lots.length === 0,
+          generateLotCodes:
+            line.trackLot && lots.some((lot) => !lot.lotCode?.trim()),
         },
         this.context(principal, 'asn_count.create', warehouseId),
       );
       workspace = await this.requireWorkspace(principal, warehouseId, asnId);
+    }
+
+    if (requiresWarehouseReview) {
+      return {
+        ...this.buildCountResult(
+          asnId,
+          workspace,
+          input,
+          actualByLine,
+          new Date().toISOString(),
+          principal.userId,
+        ),
+        receiptStatus: 'COUNTED',
+        sellerNotified: false,
+        requiresWarehouseReview: true,
+      };
     }
 
     const outcome = input.outcome;
@@ -972,6 +1035,15 @@ export class MobileInboundServiceAdapter {
       );
     }
 
+    if (hasPendingTasks) {
+      await this.putaways.assertLabelsVerified(
+        taskStates
+          .filter((task) => task.status !== 'COMPLETED')
+          .map((task) => task.id),
+        bin.id,
+        this.context(principal, 'inventory.update', warehouseId),
+      );
+    }
     for (const initial of taskStates) {
       if (initial.status !== 'COMPLETED') {
         let task = await this.requireTask(principal, warehouseId, initial.id);

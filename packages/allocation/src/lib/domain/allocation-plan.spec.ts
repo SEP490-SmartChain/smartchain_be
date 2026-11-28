@@ -91,6 +91,16 @@ describe('planWarehouses', () => {
   });
 });
 describe('splitCod', () => {
+  it.each([
+    ['200000', '0', ['120000', '80000']],
+    ['220000', '20000', ['140000', '80000']],
+  ])(
+    'conserves Excel collection %s and assigns fixed freight %s once',
+    (total, freight, expected) => {
+      expect(splitCod(total, freight, ['120000', '80000'])).toEqual(expected);
+    },
+  );
+
   it('keeps later shares in thousand-VND units when rounding would exceed collectible COD', () => {
     const shares = splitCod('1600', '0', ['0', '1', '1']).map(BigInt);
     expect(shares.reduce((a, b) => a + b, 0n)).toBe(1600n);

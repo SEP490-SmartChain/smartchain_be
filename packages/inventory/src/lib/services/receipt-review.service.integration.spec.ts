@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { PrismaClient } from '@prisma/client';
 import { argon2id, hash } from 'argon2';
-import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import { type PrismaService, type OrcaRlsContext } from '@orca/db';
 import {
   isAsnReceivedEventV1,
   isAsnReceivedPayloadV1,
@@ -11,6 +11,7 @@ import {
   type UploadRateLimiter,
 } from '@orca/shared';
 import { InventoryClock } from '../adapters/inventory-clock';
+import { createInventoryIntegrationPrisma } from '../repositories/integration-prisma.fixture';
 import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
 import { PrismaAsnRepository } from '../repositories/prisma-asn.repository';
 import { AsnArrivalService } from './asn-arrival.service';
@@ -208,7 +209,7 @@ const edgeTicketKey = 'synthetic-wf05-test-server-ticket-key-only';
       owner = new PrismaClient({
         datasources: { db: { url: testUrl('INVENTORY_TEST_OWNER_URL') } },
       });
-      app = new PrismaService({
+      app = createInventoryIntegrationPrisma({
         datasources: { db: { url: testUrl('INVENTORY_TEST_APP_URL') } },
       });
       const [role] = await app.$queryRaw<
@@ -281,6 +282,92 @@ const edgeTicketKey = 'synthetic-wf05-test-server-ticket-key-only';
       context(actor, warehouse, 'asn_review.read');
     const write = (actor = manager, warehouse = warehouseId) =>
       context(actor, warehouse, 'asn_review.create');
+    it('keeps prior evidence and recounts the same unposted lot after a policy correction', async () => {
+      const f = await fixture(true);
+      const lot = f.lots[0]!;
+      const proof = await owner.receiptEvidence.findFirstOrThrow({
+        where: { receiptId: f.receiptId, verifiedAt: { not: null } },
+      });
+      const originalCount = await owner.receiptCount.findFirstOrThrow({
+        where: { receiptId: f.receiptId, receivingRound: 1 },
+      });
+      const adjustment = {
+        operationKey: randomUUID(),
+        expectedVersion: 2,
+        productId: expiryProduct,
+        reason: 'Correct the duration with verified packaging evidence',
+        policy: {
+          trackLot: true,
+          trackExpiry: true,
+          manufactureRequired: true,
+          shelfLifeDays: 180,
+          minInboundShelfLifePct: 50,
+          minOutboundDays: 28,
+          nearExpiryDays: 15,
+        },
+        correction: {
+          lotId: lot.lotId,
+          lotCode: lot.lotCode,
+          manufacturedOn: '2026-07-08',
+          expiresOn: null,
+          evidenceId: proof.id,
+        },
+      };
+      await expect(
+        reviews.adjustPolicy(f.asnId, adjustment, write(staff)),
+      ).rejects.toMatchObject({ code: 'INBOUND.REVIEW_FORBIDDEN' });
+      await expect(
+        reviews.adjustPolicy(f.asnId, adjustment, write()),
+      ).resolves.toEqual({ id: adjustment.operationKey, status: 'REINSPECT' });
+      await expect(
+        reviews.adjustPolicy(f.asnId, adjustment, write()),
+      ).resolves.toEqual({ id: adjustment.operationKey, status: 'REINSPECT' });
+      await expect(
+        counts.get(f.asnId, context(staff, warehouseId, 'asn.read'), true),
+      ).resolves.toMatchObject({
+        receivingRound: 2,
+        lines: [
+          {
+            shelfLifeDays: 180,
+            policySource: 'APPROVED_ADJUSTMENT',
+            count: null,
+          },
+        ],
+      });
+      const counted = await counts.record(
+        f.asnId,
+        {
+          operationKey: randomUUID(),
+          expectedVersion: 3,
+          inboundLineId: f.lineId,
+          receivedQty: 7,
+          lots: [
+            {
+              lotCode: lot.lotCode,
+              receivedQty: 7,
+              manufacturedOn: '2026-07-08',
+            },
+          ],
+        },
+        context(staff, warehouseId, 'asn_count.create'),
+      );
+      expect(counted.lots).toMatchObject([
+        { lotId: lot.lotId, expiresOn: '2027-01-04' },
+      ]);
+      expect(
+        await owner.receiptCount.findUnique({
+          where: { id: originalCount.id },
+        }),
+      ).toEqual(originalCount);
+      expect(
+        await owner.asnPolicyAdjustment.findUnique({
+          where: { id: adjustment.operationKey },
+        }),
+      ).toMatchObject({
+        lotDetails: { oldExpiresOn: '2026-10-16', newExpiresOn: '2027-01-04' },
+      });
+    });
+
     async function ready(receivedQty = 7, withMedia = true) {
       const f = await fixture(false, receivedQty, [receivedQty], withMedia);
       if (f.recordId)

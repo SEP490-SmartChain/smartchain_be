@@ -24,6 +24,17 @@ import {
   CarrierBookingClient,
   CarrierBookingHttpClient,
 } from './ports/carrier-booking.client';
+import {
+  OrderFreightPort,
+  OrderParcelQuotePort,
+  OriginScopePort,
+  SellerQuotePort,
+} from './seller-freight/shared/ports';
+import { SELLER_FREIGHT_PRICING_PROVIDERS } from './seller-freight/pricing';
+import { SELLER_FREIGHT_ORDER_PROVIDERS } from './seller-freight/order-lookup';
+import { SELLER_FREIGHT_RUNTIME_PROVIDERS } from './seller-freight/runtime';
+import { DispatchReviewService } from './seller-freight/dispatch-review/dispatch-review.service';
+import { DispatchReviewPort } from './seller-freight/shared/dispatch-review';
 
 /**
  * DispatchModule — public API của package `@orca/dispatch`.
@@ -54,6 +65,11 @@ import {
       provide: CarrierBookingHttpClient,
       useClass: AxiosCarrierBookingHttpClient,
     },
+    ...SELLER_FREIGHT_RUNTIME_PROVIDERS,
+    ...SELLER_FREIGHT_PRICING_PROVIDERS,
+    ...SELLER_FREIGHT_ORDER_PROVIDERS,
+    DispatchReviewService,
+    { provide: DispatchReviewPort, useExisting: DispatchReviewService },
   ],
   exports: [
     OrderCancellationService,
@@ -61,6 +77,11 @@ import {
     CarrierBookingClient,
     DispatchRepository,
     RedisCarrierBreaker,
+    OriginScopePort,
+    SellerQuotePort,
+    OrderParcelQuotePort,
+    OrderFreightPort,
+    DispatchReviewPort,
   ],
 })
 export class DispatchModule {

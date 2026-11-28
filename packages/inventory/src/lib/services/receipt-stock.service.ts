@@ -1,3 +1,4 @@
+import { readAsnReceiptPolicy } from '../domain/asn-receipt-policy';
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
@@ -199,6 +200,7 @@ export class ReceiptStockService {
       select: {
         manufacturedOn: true,
         expiresOn: true,
+        productId: true,
         orcaProduct: {
           select: {
             weightG: true,
@@ -218,9 +220,14 @@ export class ReceiptStockService {
         'Physical SKU metadata is unavailable.',
       );
     const product = lot.orcaProduct;
+    const policy = await readAsnReceiptPolicy(
+      tx,
+      record.orcaReceipt.inboundShipmentId,
+      lot.productId,
+    );
     let accepted = record.acceptedQty;
     let quarantine = record.quarantinedQty;
-    if (product.trackExpiry && accepted > 0) {
+    if (policy.trackExpiry && accepted > 0) {
       const [day] = await tx.$queryRaw<{ localDate: string }[]>`
         SELECT (${record.receivedAt}::timestamptz AT TIME ZONE time_zone)::date::text AS "localDate"
         FROM warehouses WHERE id=${record.warehouseId}::uuid
@@ -234,9 +241,9 @@ export class ReceiptStockService {
         !meetsInboundShelfLife({
           expiresOn: lot.expiresOn,
           manufacturedOn: lot.manufacturedOn,
-          shelfLifeDays: product.shelfLifeDays,
+          shelfLifeDays: policy.shelfLifeDays,
           localDate: day.localDate,
-          minimumPct: Number(product.minInboundShelfLifePct),
+          minimumPct: policy.minInboundShelfLifePct,
         })
       ) {
         quarantine += accepted;
