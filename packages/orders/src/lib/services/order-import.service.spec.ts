@@ -5,9 +5,11 @@ import { Workbook } from 'exceljs';
 import { ApplicationError } from '@orca/shared';
 import type { CatalogService, OrderLocationsService } from '@orca/catalog';
 import {
+  EXCEL_SHIP_POLICY_COLUMNS,
   FRIENDLY_ORDER_COLUMNS,
-  PAYMENT_TEMPLATE_COLUMNS,
+  friendlyOrderTemplate,
 } from '../domain/friendly-order-workbook';
+import { EXCEL_SHIP_POLICY_LABELS } from '../domain/excel-ship-policy-labels';
 import {
   ORDER_IMPORT_COLUMNS,
   readOrderWorkbook,
@@ -322,22 +324,29 @@ describe('Excel intake through the shared pipeline', () => {
       Uint8Array.from(Buffer.from(template.contentBase64, 'base64')).buffer,
     );
     expect(book.getWorksheet('Don hang')?.getRow(1).getCell(1).value).toBe(
-      PAYMENT_TEMPLATE_COLUMNS[0],
+      EXCEL_SHIP_POLICY_COLUMNS[0],
     );
     expect(book.getWorksheet('Don hang')?.getColumn(3).numFmt).toBe('@');
-    expect(book.getWorksheet('Don hang')?.getColumn(17).hidden).toBe(true);
     const inputSheet = book.getWorksheet('Don hang')!;
     expect(inputSheet.columns.filter((column) => !column.hidden)).toHaveLength(
-      15,
+      16,
     );
-    for (const col of [13, 15, 16]) {
+    for (const col of [14, 15]) {
       expect(inputSheet.getColumn(col).hidden).toBe(true);
       expect(inputSheet.getColumn(col).outlineLevel).toBe(1);
     }
-    for (const col of [14, 17]) {
-      expect(inputSheet.getColumn(col).hidden).toBe(true);
-      expect(inputSheet.getColumn(col).outlineLevel).toBe(0);
-    }
+    expect(inputSheet.getColumn(16).hidden).toBe(true);
+    expect(inputSheet.getColumn(16).outlineLevel).toBe(0);
+    expect(inputSheet.getColumn(13).hidden).toBe(false);
+    expect(inputSheet.getCell('M2').dataValidation.formulae).toEqual([
+      `"${Object.values(EXCEL_SHIP_POLICY_LABELS).join(',')}"`,
+    ]);
+    expect(inputSheet.getRow(1).values).not.toContain(
+      'Phí giao hàng khách đã trả (VND)',
+    );
+    expect(inputSheet.getCell('S2').formula).toContain(
+      'VND + phí ship chờ tính',
+    );
     expect(
       book.getWorksheet('Don hang')?.getCell('G2').dataValidation.formulae,
     ).toEqual(['ORCA_Products']);
@@ -378,6 +387,199 @@ describe('Excel intake through the shared pipeline', () => {
     await expect(
       readOrderWorkbook(Buffer.from(template.contentBase64, 'base64')),
     ).rejects.toMatchObject({ code: 'ORDERS.EMPTY_WORKBOOK' });
+  });
+
+  it('previews three shipping policies in one detailed file and applies the whole fixed fee once per order', async () => {
+    const secondProduct = randomUUID();
+    catalog.resolveOrderSkus.mockResolvedValue([
+      { sku: 'AO-001', id: productId },
+      { sku: 'AO-002', id: secondProduct },
+    ]);
+    const book = new Workbook();
+    const sheet = book.addWorksheet('Don hang');
+    sheet.addRow(EXCEL_SHIP_POLICY_COLUMNS);
+    for (const [mode, label] of Object.entries(EXCEL_SHIP_POLICY_LABELS)) {
+      sheet.addRow([
+        mode,
+        'Khách mẫu',
+        '0900000001',
+        '12 Đường Mẫu',
+        'Hà Nội',
+        'Ba Đình',
+        'AO-001',
+        1,
+        150000,
+        10000,
+        20000,
+        mode === 'CUSTOMER_FIXED' ? 20000 : null,
+        label,
+      ]);
+      sheet.addRow([mode, null, null, null, null, null, 'AO-002', 1, 80000]);
+    }
+    const bytes = Buffer.from(await book.xlsx.writeBuffer());
+    const preview = await service.import(context, bytes, true);
+    expect(preview).toMatchObject({ ready: 3, accepted: 0, rejected: 0 });
+    expect(preview.items).toMatchObject([
+      {
+        goodsDueVnd: '200000',
+        finalOrderCodVnd: '200000',
+        excelRows: [2, 3],
+        excelShipPolicy: { mode: 'SHOP_PAYS' },
+      },
+      {
+        goodsDueVnd: '200000',
+        finalOrderCodVnd: '220000',
+        excelRows: [4, 5],
+        excelShipPolicy: { mode: 'CUSTOMER_FIXED', agreedFeeVnd: '20000' },
+      },
+      {
+        goodsDueVnd: '200000',
+        finalOrderCodVnd: null,
+        excelRows: [6, 7],
+        excelShipPolicy: { mode: 'CUSTOMER_CARRIER_QUOTE' },
+      },
+    ]);
+    expect(orders.ingest).not.toHaveBeenCalled();
+    const imported = await service.import(context, bytes);
+    expect(imported).toMatchObject({ accepted: 3, rejected: 0 });
+    expect(orders.ingest.mock.calls.map((call) => call[2])).toMatchObject([
+      {
+        codAmount: '200000',
+        customerShippingFee: '0',
+        shippingFeePayer: 'SENDER',
+      },
+      {
+        codAmount: '200000',
+        customerShippingFee: '20000',
+        shippingFeePayer: 'RECIPIENT',
+      },
+      {
+        codAmount: '200000',
+        customerShippingFee: '0',
+        shippingFeePayer: 'RECIPIENT',
+        excelShipPolicy: { mode: 'CUSTOMER_CARRIER_QUOTE' },
+      },
+    ]);
+  });
+
+  it('locates missing, conflicting and invalid amounts by original Excel row and column while previewing valid orders', async () => {
+    const book = new Workbook();
+    const sheet = book.addWorksheet('Don hang');
+    sheet.addRow(EXCEL_SHIP_POLICY_COLUMNS);
+    const addOrder = (
+      code: string,
+      fee: number | null,
+      policy: string | null,
+      paid = 0,
+    ) =>
+      sheet.addRow([
+        code,
+        'Khách mẫu',
+        '0900000001',
+        '12 Đường Mẫu',
+        'Hà Nội',
+        'Ba Đình',
+        'AO-001',
+        1,
+        200000,
+        0,
+        paid,
+        fee,
+        policy,
+      ]);
+    addOrder('BLANK', null, null);
+    addOrder('CONFLICT', 20000, EXCEL_SHIP_POLICY_LABELS.CUSTOMER_FIXED);
+    sheet.addRow([
+      'CONFLICT',
+      null,
+      null,
+      null,
+      null,
+      null,
+      'AO-002',
+      1,
+      50000,
+      null,
+      null,
+      30000,
+      EXCEL_SHIP_POLICY_LABELS.CUSTOMER_CARRIER_QUOTE,
+    ]);
+    addOrder('NEGATIVE', -1, EXCEL_SHIP_POLICY_LABELS.CUSTOMER_FIXED);
+    addOrder('FRACTION', 0.5, EXCEL_SHIP_POLICY_LABELS.CUSTOMER_FIXED);
+    addOrder(
+      'AUTO-WITH-FEE',
+      0,
+      EXCEL_SHIP_POLICY_LABELS.CUSTOMER_CARRIER_QUOTE,
+    );
+    addOrder(
+      'PAID',
+      null,
+      EXCEL_SHIP_POLICY_LABELS.CUSTOMER_CARRIER_QUOTE,
+      200000,
+    );
+    const bytes = Buffer.from(await book.xlsx.writeBuffer());
+    const result = await service.import(context, bytes, true);
+    expect(result).toMatchObject({ ready: 1, rejected: 5 });
+    expect(result.items).toMatchObject([
+      {
+        externalOrderCode: 'BLANK',
+        issues: expect.arrayContaining([
+          { field: 'excelShipPolicy', reason: 'INVALID', row: 2, column: 'M' },
+        ]),
+      },
+      {
+        externalOrderCode: 'CONFLICT',
+        issues: expect.arrayContaining([
+          {
+            field: 'excelShipPolicy',
+            reason: 'INCONSISTENT',
+            row: 4,
+            column: 'M',
+          },
+          {
+            field: 'shippingChargeAmount',
+            reason: 'INCONSISTENT',
+            row: 4,
+            column: 'L',
+          },
+        ]),
+      },
+      {
+        externalOrderCode: 'NEGATIVE',
+        issues: expect.arrayContaining([
+          {
+            field: 'shippingChargeAmount',
+            reason: 'MONEY',
+            row: 5,
+            column: 'L',
+          },
+        ]),
+      },
+      {
+        externalOrderCode: 'FRACTION',
+        issues: expect.arrayContaining([
+          {
+            field: 'shippingChargeAmount',
+            reason: 'MONEY',
+            row: 6,
+            column: 'L',
+          },
+        ]),
+      },
+      {
+        externalOrderCode: 'AUTO-WITH-FEE',
+        issues: expect.arrayContaining([
+          {
+            field: 'shippingChargeAmount',
+            reason: 'INVALID',
+            row: 7,
+            column: 'L',
+          },
+        ]),
+      },
+      { externalOrderCode: 'PAID', goodsDueVnd: '0', finalOrderCodVnd: null },
+    ]);
+    expect(orders.ingest).not.toHaveBeenCalled();
   });
 
   it('exports worksheet properties in the OOXML sequence accepted by native Excel', async () => {
@@ -438,7 +640,10 @@ describe('Excel intake through the shared pipeline', () => {
   });
 
   async function pricedTemplate() {
-    const template = await service.template(context, false, true);
+    const template = await friendlyOrderTemplate({
+      products: await catalog.orderTemplateProducts(context),
+      locations: await directory.list(context),
+    });
     const book = new Workbook();
     await book.xlsx.load(
       Uint8Array.from(Buffer.from(template.contentBase64, 'base64')).buffer,

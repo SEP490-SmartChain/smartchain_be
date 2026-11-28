@@ -6,20 +6,50 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Put,
   Query,
   ForbiddenException,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiProperty,
+  ApiTags,
+} from '@nestjs/swagger';
+import { IsInt, IsString, Matches, Max, Min } from 'class-validator';
 
 import { RatingCatalogueService } from '@orca/catalog';
 import type { OrcaPlatformRlsContext } from '@orca/db';
 import {
   CurrentUser,
+  RequireOrcaAction,
   RequireRoles,
   buildOrcaContext,
   type AuthPrincipal,
 } from '@orca/iam';
 import { TariffCloseDto, TariffListDto, TariffRepository } from '@orca/rating';
+import {
+  ApiErrorEnvelope,
+  ApiOkEnvelope,
+} from '../common/openapi/api-envelope.decorator';
+
+class FreightMarkupDto {
+  @ApiProperty({ example: '5000', description: 'Markup in VND per parcel' })
+  @IsString()
+  @Matches(/^(0|[1-9][0-9]{0,11})$/)
+  markupVnd!: string;
+
+  @ApiProperty({ minimum: 1, maximum: 2147483646 })
+  @IsInt()
+  @Min(1)
+  @Max(2147483646)
+  expectedVersion!: number;
+}
+
+class FreightMarkupView {
+  @ApiProperty() markupVnd!: string;
+  @ApiProperty() version!: number;
+}
 
 @ApiTags('Platform - Freight tariffs')
 @ApiBearerAuth()
@@ -75,6 +105,30 @@ export class PlatformTariffsController {
     @Query() query: TariffListDto,
   ) {
     return this.tariffs.listSeller(this.context(actor, 'tariff.read'), query);
+  }
+
+  @Get('freight-markup')
+  @RequireRoles('ORCA_ADMIN')
+  @RequireOrcaAction('tariff.read')
+  @ApiOkEnvelope(FreightMarkupView)
+  freightMarkup(@CurrentUser() actor: AuthPrincipal) {
+    return this.tariffs.freightMarkup(this.context(actor, 'tariff.read'));
+  }
+
+  @Put('freight-markup')
+  @RequireRoles('ORCA_ADMIN')
+  @RequireOrcaAction('tariff.update')
+  @ApiOkEnvelope(FreightMarkupView)
+  @ApiErrorEnvelope(409, 'RATING.STALE_VERSION')
+  saveFreightMarkup(
+    @CurrentUser() actor: AuthPrincipal,
+    @Body() input: FreightMarkupDto,
+  ) {
+    return this.tariffs.saveFreightMarkup(
+      this.context(actor, 'tariff.update'),
+      input.expectedVersion,
+      input.markupVnd,
+    );
   }
   @Get(':kind/:id')
   read(

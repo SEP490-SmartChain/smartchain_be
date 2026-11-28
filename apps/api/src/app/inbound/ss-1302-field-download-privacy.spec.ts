@@ -30,6 +30,17 @@ import { WarehouseAsnsController } from './warehouse-asns.controller';
 const id = '00000000-0000-4000-8000-000000000001';
 const warehouseId = '00000000-0000-4000-8000-000000000002';
 const foreignId = '00000000-0000-4000-8000-000000000003';
+const productId = '00000000-0000-4000-8000-000000000004';
+const submittedPolicy = {
+  source: 'SUBMITTED_SNAPSHOT',
+  trackLot: true,
+  manufactureRequired: false,
+  trackExpiry: true,
+  shelfLifeDays: 365,
+  minInboundShelfLifePct: 80,
+  minOutboundDays: 30,
+  nearExpiryDays: 60,
+};
 const now = new Date('2026-10-13T00:00:00Z');
 const ROLES: readonly OrcaRole[] = [
   'ORCA_ADMIN',
@@ -90,6 +101,7 @@ function receipt() {
           ...privateFields,
           id,
           lineNo: 1,
+          productId,
           declaredQty: 10,
           declaredLotCode: 'synthetic-seller-lot',
           declaredExpiryOn: new Date('2028-01-01'),
@@ -98,10 +110,10 @@ function receipt() {
             sku: 'SKU-TEST',
             name: 'Test goods',
             trackLot: true,
-            manufactureRequired: false,
+            manufactureRequired: true,
             trackExpiry: true,
-            shelfLifeDays: 365,
-            minInboundShelfLifePct: new Prisma.Decimal(80),
+            shelfLifeDays: 180,
+            minInboundShelfLifePct: new Prisma.Decimal(25),
           },
         },
       ],
@@ -167,6 +179,7 @@ describe('SS-1302 field and private-download HTTP contracts', () => {
   const iam = { authenticate: jest.fn() };
   const asns = { get: jest.fn(), list: jest.fn() };
   const tx = {
+    $queryRaw: jest.fn(),
     inboundReceipt: { findFirst: jest.fn() },
     receivingRecord: { findFirst: jest.fn() },
     receiptEvidence: { findMany: jest.fn(), findFirst: jest.fn() },
@@ -221,6 +234,7 @@ describe('SS-1302 field and private-download HTTP contracts', () => {
     jest.clearAllMocks();
     iam.authenticate.mockResolvedValue(actor('WAREHOUSE_STAFF'));
     tx.inboundReceipt.findFirst.mockResolvedValue(receipt());
+    tx.$queryRaw.mockResolvedValue([{ productId, policy: submittedPolicy }]);
     tx.receivingRecord.findFirst.mockResolvedValue({
       id,
       tenantId: foreignId,
@@ -425,6 +439,31 @@ describe('SS-1302 field and private-download HTTP contracts', () => {
       );
     },
   );
+
+  it('exposes the submitted policy source only on the explicit receiving contract', async () => {
+    const response = await fetch(
+      `${base}/v1/warehouses/${warehouseId}/asns/${id}/receiving?policyContract=2`,
+      { headers },
+    );
+
+    expect(response.status).toBe(200);
+    const body: unknown = await response.json();
+    expect(envelopeData(body)).toMatchObject({
+      lines: [
+        {
+          productId,
+          policySource: submittedPolicy.source,
+          manufactureRequired: false,
+          shelfLifeDays: 365,
+          minInboundShelfLifePct: 80,
+          minOutboundDays: 30,
+          nearExpiryDays: 60,
+        },
+      ],
+    });
+    expect(JSON.stringify(body)).not.toContain('synthetic-secret-marker');
+    expect(JSON.stringify(body)).not.toContain('synthetic-recipient-marker');
+  });
 
   it.each(['WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER'] as const)(
     'keeps declarations visible before %s has any saved count',

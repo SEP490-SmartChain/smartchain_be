@@ -1,3 +1,5 @@
+import type { ExcelShipPolicy } from './excel-ship-policy';
+
 export const ORDER_RECEIVED_EVENT = 'order.received';
 export const ORDER_NORMALIZE_QUEUE = 'q.order.normalize';
 export const ORDER_NORMALIZE_JOB = 'order_normalize';
@@ -26,6 +28,8 @@ export interface OrderPaymentBreakdown {
 }
 
 export interface OrderIntakeInput {
+  /** Metadata supplied by the detailed Excel parser after DTO validation. */
+  readonly excelShipPolicy?: ExcelShipPolicy;
   /** Explicit total recipient collection, including any buyer freight. Never added to legacy COD. */
   readonly collectionAmount?: string;
   readonly deliveryNote?: string;

@@ -75,11 +75,12 @@ export class WarehouseAsnsController {
     @Param('warehouseId', new ParseUUIDPipe({ version: '4' }))
     warehouseId: string,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Query('policyContract') policyContract?: string,
   ) {
-    return this.counts.get(
-      id,
-      orcaDatabaseContext(actor, 'asn.read', { warehouseId }),
-    );
+    const context = orcaDatabaseContext(actor, 'asn.read', { warehouseId });
+    return policyContract === '2'
+      ? this.counts.get(id, context, true)
+      : this.counts.get(id, context);
   }
 
   @Post(':id/receiving/counts')

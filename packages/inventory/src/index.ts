@@ -81,6 +81,7 @@ export {
 export {
   PutawayAssignmentDto,
   PutawayConfirmationDto,
+  PutawayLabelVerificationDto,
   PutawayQueryDto,
 } from './lib/dto/putaway-confirmation.dto';
 

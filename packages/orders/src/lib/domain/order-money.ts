@@ -4,6 +4,25 @@ import { paymentIssue } from './order-import-issues';
 
 /** Merchandise COD excludes buyer freight (BR-16/54). Check both exact totals before accepting or previewing. */
 export function validateOrderMoney(input: OrderIntakeInput): void {
+  const policy = input.excelShipPolicy;
+  if (policy) {
+    const expectedFee =
+      policy.mode === 'CUSTOMER_FIXED' ? policy.agreedFeeVnd : '0';
+    if (
+      input.collectionAmount !== undefined ||
+      !input.paymentBreakdown ||
+      input.shippingFeePayer !==
+        (policy.mode === 'SHOP_PAYS' ? 'SENDER' : 'RECIPIENT') ||
+      input.customerShippingFee !== expectedFee ||
+      input.paymentBreakdown.shippingChargeAmount !== expectedFee ||
+      input.paymentBreakdown.shippingPaidAmount !== '0'
+    )
+      throw orderIntakeError(
+        'ORDERS.INVALID_PAYMENT_BREAKDOWN',
+        'VALIDATION',
+        'The Excel shipping policy must match the detailed payment amounts.',
+      );
+  }
   if (input.collectionAmount !== undefined) {
     if (
       !/^(0|[1-9]\d{0,11})$/.test(input.collectionAmount) ||
@@ -49,7 +68,12 @@ export function validateOrderMoney(input: OrderIntakeInput): void {
         'ORDERS.INVALID_PAYMENT_BREAKDOWN',
         'VALIDATION',
         'Payment amount exceeds the permitted amount.',
-        { ...issue },
+        {
+          field: issue.field,
+          reason: issue.reason,
+          ...(issue.amount === undefined ? {} : { amount: issue.amount }),
+          ...(issue.maximum === undefined ? {} : { maximum: issue.maximum }),
+        },
       );
     if (
       discount < 0n ||

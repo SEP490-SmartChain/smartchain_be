@@ -1,3 +1,4 @@
+import { readAsnReceiptPolicy } from '../domain/asn-receipt-policy';
 import { createHash, randomUUID } from 'node:crypto';
 
 import { Injectable } from '@nestjs/common';
@@ -715,7 +716,10 @@ export class PrismaInventoryFacade extends InventoryFacade {
           tenantId: command.tenantId,
           warehouseId: command.warehouseId,
         },
-        include: { orcaLot: { include: { orcaProduct: true } } },
+        include: {
+          orcaInboundLine: { select: { inboundShipmentId: true } },
+          orcaLot: { include: { orcaProduct: true } },
+        },
       });
       if (
         !receipt ||
@@ -762,7 +766,12 @@ export class PrismaInventoryFacade extends InventoryFacade {
       // Below inbound shelf-life threshold stays quarantined; review does not make it allocatable.
       let accepted = receipt.acceptedQty;
       let quarantine = receipt.quarantinedQty;
-      if (product.trackExpiry) {
+      const policy = await readAsnReceiptPolicy(
+        client,
+        receipt.orcaInboundLine.inboundShipmentId,
+        lot.productId,
+      );
+      if (policy.trackExpiry) {
         const [day] = await client.$queryRaw<
           { localDate: string }[]
         >`SELECT (${receipt.receivedAt}::timestamptz AT TIME ZONE time_zone)::date::text AS "localDate" FROM warehouses WHERE id=${command.warehouseId}::uuid`;
@@ -775,9 +784,9 @@ export class PrismaInventoryFacade extends InventoryFacade {
           !meetsInboundShelfLife({
             expiresOn: lot.expiresOn,
             manufacturedOn: lot.manufacturedOn,
-            shelfLifeDays: product.shelfLifeDays,
+            shelfLifeDays: policy.shelfLifeDays,
             localDate: day.localDate,
-            minimumPct: Number(product.minInboundShelfLifePct),
+            minimumPct: policy.minInboundShelfLifePct,
           })
         ) {
           quarantine += accepted;

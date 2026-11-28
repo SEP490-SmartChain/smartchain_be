@@ -28,6 +28,8 @@ import { WarehouseModule } from './warehouse.module';
 import { OrderAddressDirectory } from './services/order-address-directory';
 import { OrderAddressApiClient } from './adapters/order-address-api.client';
 import { OrderLocationsService } from './services/order-locations.service';
+import { SellerCarrierMaterialPort } from './seller-freight/shared';
+import { PrismaSellerFreightCatalogAdapter } from './seller-freight/runtime';
 
 /**
  * CatalogModule — public API của package `@orca/catalog`.
@@ -71,6 +73,11 @@ import { OrderLocationsService } from './services/order-locations.service';
       provide: ProductSyncRateLimiter,
       useExisting: RedisProductSyncRateLimiter,
     },
+    PrismaSellerFreightCatalogAdapter,
+    {
+      provide: SellerCarrierMaterialPort,
+      useExisting: PrismaSellerFreightCatalogAdapter,
+    },
   ],
   exports: [
     DispatchCarrierDirectory,
@@ -88,6 +95,8 @@ import { OrderLocationsService } from './services/order-locations.service';
     CarrierPingHttpClient,
     CredentialCrypto,
     WarehouseModule,
+    PrismaSellerFreightCatalogAdapter,
+    SellerCarrierMaterialPort,
   ],
 })
 export class CatalogModule {}

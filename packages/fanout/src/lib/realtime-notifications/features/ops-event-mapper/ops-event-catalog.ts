@@ -37,6 +37,7 @@ export const OPS_EVENT_TOPICS = [
   'order.picked_ready_for_packing',
   'shipment.label_ready',
   'shipment.label_failed',
+  'shipment.seller_review_required',
   'parcel.handed_over',
   // Flow 3 — Shipment Tracking & Daily SLA
   'shipment.status_changed',
@@ -151,7 +152,12 @@ export const RECEIPT_REVIEW_RULES: Readonly<
 
 export const OPS_STATIC_TOPIC_SPECS: Readonly<
   Record<
-    Exclude<OpsEventTopic, 'receipt.reviewed' | 'shipment.status_changed'>,
+    Exclude<
+      OpsEventTopic,
+      | 'receipt.reviewed'
+      | 'shipment.status_changed'
+      | 'shipment.seller_review_required'
+    >,
     OpsStaticTopicSpec
   >
 > = {

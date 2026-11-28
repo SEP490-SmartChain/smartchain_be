@@ -916,6 +916,56 @@ describe('picking use-case authorization, evidence and idempotency', () => {
     expect(f.fulfillmentOrder.create).not.toHaveBeenCalled();
     expect(f.inventory.reserveFefo).not.toHaveBeenCalled();
   });
+  it('previews ready parcels beyond a full page of unapproved Seller orders', async () => {
+    const f = fixture();
+    const createdAt = new Date(Date.now() - 2_000);
+    const waiting = Array.from({ length: 1000 }, (_, i) => ({
+      id: `waiting-${i}`,
+      parentOrderId: `order-${i}`,
+      createdAt,
+    }));
+    f.fulfillmentOrder.findMany
+      .mockResolvedValueOnce(waiting)
+      .mockResolvedValueOnce([
+        {
+          id: 'parcel-ready',
+          parentOrderId: 'order-ready',
+          createdAt: new Date(Date.now() - 1_000),
+          items: [{ id: 'item', qty: 1 }],
+          inventoryReservations: [
+            {
+              id: 'hold',
+              qty: 1,
+              expiresAt: new Date(Date.now() + 60_000),
+              fulfillmentItemLotId: 'line',
+              orcaFulfillmentItemLot: { fulfillmentItemId: 'item' },
+            },
+          ],
+        },
+      ]);
+    f.raw
+      .mockResolvedValueOnce([{ manager: true, staff: true, warehouse: true }])
+      .mockResolvedValueOnce(waiting.map(({ id }) => ({ id, allowed: false })))
+      .mockResolvedValueOnce([{ id: 'parcel-ready', allowed: true }]);
+
+    await expect(
+      f.picking.previewWave(
+        { cutoffAt: new Date().toISOString(), maxParcels: 1 },
+        context('execution.read'),
+      ),
+    ).resolves.toMatchObject({ proposedParcels: 1, proposedOrders: 1 });
+    expect(f.fulfillmentOrder.findMany).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        where: expect.objectContaining({
+          OR: expect.arrayContaining([
+            { createdAt, id: { gt: 'waiting-999' } },
+          ]),
+        }),
+      }),
+    );
+  });
+
   it('returns only operational pick fields and matching open shortage evidence', async () => {
     const f = fixture();
     f.fulfillmentItemLot.findMany.mockResolvedValue([line]);
@@ -981,7 +1031,29 @@ describe('picking use-case authorization, evidence and idempotency', () => {
   describe('PickingService.confirm without a lot scan', () => {
     const noLot = { ...scan, lotScan: undefined };
 
-    it('confirms when the SKU is not expiry-tracked and the bin holds one lot', async () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    it('requires a lot scan by default even for a single lot without expiry', async () => {
+      const environment = { ...process.env };
+      delete environment.ORCA_PICK_REQUIRE_LOT_SCAN;
+      jest.replaceProperty(process, 'env', environment);
+      const f = fixture();
+
+      await expect(
+        f.picking.confirm('line', noLot, context('inventory.update')),
+      ).rejects.toMatchObject({ code: 'PICK.LOT_SCAN_REQUIRED' });
+      expect(f.inventoryStock.groupBy).not.toHaveBeenCalled();
+      expect(f.inventory.consume).not.toHaveBeenCalled();
+    });
+
+    beforeEach(() => {
+      jest.replaceProperty(process, 'env', {
+        ...process.env,
+        ORCA_PICK_REQUIRE_LOT_SCAN: 'false',
+      });
+    });
+
+    it('confirms single-lot untracked stock when the rollback flag is enabled', async () => {
       const f = fixture();
 
       await f.picking.confirm('line', noLot, context('inventory.update'));

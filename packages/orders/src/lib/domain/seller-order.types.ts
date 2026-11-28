@@ -1,9 +1,25 @@
 import type { OrderPaymentBreakdown } from './order-intake.types';
+import type {
+  AutoCodView,
+  AutoParcelCodView,
+  ExcelShipPolicy,
+} from './excel-ship-policy';
 
 export interface SellerOrderSummary {
+  dispatchReviewState?: 'AWAITING_INITIAL' | 'AWAITING_PACKED' | null;
   kind?: 'SALES' | 'WITHDRAWAL';
   collectionMode?: 'DIRECT';
-  paymentBreakdown?: OrderPaymentBreakdown | null;
+  excelShipPolicy?: ExcelShipPolicy;
+  autoCod?: AutoCodView;
+  paymentBreakdown?:
+    | OrderPaymentBreakdown
+    | {
+        discountAmount: string;
+        goodsPaidAmount: string;
+        shippingChargeAmount: null;
+        shippingPaidAmount: null;
+      }
+    | null;
   id: string;
   externalOrderCode: string;
   sourceChannel: string;
@@ -72,6 +88,7 @@ export interface SellerOrderDetail extends SellerOrderSummary {
     sequenceNo: number;
     status: string;
     codAmount?: string;
+    autoCod?: AutoParcelCodView;
     items: {
       productId: string;
       sku?: string | null;

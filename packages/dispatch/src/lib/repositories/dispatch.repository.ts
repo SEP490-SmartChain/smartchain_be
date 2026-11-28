@@ -1,6 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { packedMoney, type ChildMoneyEvidence } from '../domain/parcel-money';
 import { Injectable } from '@nestjs/common';
+import type {
+  PackedReviewOffer,
+  PackedReviewReason,
+  PackedSellerDispatchTerms,
+} from '../domain/packed-seller-dispatch-review';
+import {
+  MANUAL_DISPATCH_REJECTED,
+  MANUAL_DISPATCH_REQUOTE,
+} from '../domain/packed-seller-dispatch-review';
+import { freightSaleVnd } from '../seller-freight/runtime/freight-markup.reader';
 import { operationsRecoveryResult } from '@orca/shared';
 import { Prisma, type Shipment } from '@prisma/client';
 import {
@@ -17,12 +27,25 @@ import {
   parseDispatchSnapshot,
   type DispatchSnapshot,
 } from '../domain/dispatch-snapshot';
+import {
+  AUTO_COD_CANDIDATE_REJECTED,
+  AUTO_COD_MAX_INTENTS,
+  AUTO_COD_REPRICE_REQUIRED,
+  carrierOptionKey,
+} from '../domain/auto-cod-quote';
+
+type AutoDispatchSnapshot = Extract<DispatchSnapshot, { version: 3 }>;
 
 export interface DispatchJobData {
   readonly tenantId: string;
   readonly packageId: string;
   readonly eventId?: string;
   readonly returnOrderId?: string;
+}
+
+export interface DispatchEventScan {
+  readonly createdThrough: Date;
+  readonly afterId?: string;
 }
 export interface DispatchLease {
   readonly shipment: Shipment;
@@ -39,6 +62,39 @@ export class DispatchRepository {
     return operationsRecoveryResult(result?.data);
   }
   constructor(private readonly db: PrismaService) {}
+
+  async packedReviewTerms(
+    job: DispatchJobData,
+  ): Promise<PackedSellerDispatchTerms | null> {
+    return this.db.withOrcaContext(this.context(job), async (tx) => {
+      const [row] = await tx.$queryRaw<
+        { terms: PackedSellerDispatchTerms | null }[]
+      >`
+        SELECT public.orca_read_packed_dispatch_terms() AS terms
+      `;
+      return row?.terms ?? null;
+    });
+  }
+
+  async stagePackedReview(
+    job: DispatchJobData,
+    orderVersion: number,
+    packingVersion: number,
+    reason: PackedReviewReason,
+    offers: readonly PackedReviewOffer[],
+    expiresAt: Date,
+  ) {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        const [row] = await tx.$queryRaw<{ staged: boolean }[]>`
+        SELECT public.orca_stage_packed_dispatch_review(${orderVersion}::int, ${packingVersion}::int,
+          ${reason}, ${JSON.stringify(offers)}::jsonb, ${expiresAt}::timestamptz) AS staged
+      `;
+        return row?.staged === true;
+      },
+    );
+  }
   context(job: DispatchJobData): OrcaSystemRlsContext {
     if (job.returnOrderId && job.returnOrderId !== job.packageId)
       throw dispatchFailure('RETURN_IDENTITY_MISMATCH');
@@ -142,6 +198,8 @@ export class DispatchRepository {
             ChildMoneyEvidence[]
           >`SELECT * FROM orca_dispatch_order_amounts()`;
       const order = packing.orcaFulfillmentOrder.parentOrder;
+      const isAutoCod =
+        !returnCase && order.excelShipPolicy === 'CUSTOMER_CARRIER_QUOTE';
       const amounts = [
         order.codAmount,
         order.customerShippingFee,
@@ -156,7 +214,7 @@ export class DispatchRepository {
             moneyRows,
             packing.fulfillmentOrderId,
             order.codAmount.toFixed(0),
-            order.shippingFeePayer === 'RECIPIENT'
+            !isAutoCod && order.shippingFeePayer === 'RECIPIENT'
               ? order.customerShippingFee.toFixed(0)
               : '0',
             order.declaredValue.toFixed(0),
@@ -177,6 +235,7 @@ export class DispatchRepository {
       return {
         packing,
         contract,
+        isAutoCod,
         ...money,
         ...(returnCase ? { codVnd: '0', declaredValueVnd: '1' } : {}),
         returnCase,
@@ -210,6 +269,12 @@ export class DispatchRepository {
       tx.shipment.findFirst({
         where: {
           tenantId: job.tenantId,
+          NOT: {
+            active: false,
+            failureCode: {
+              in: [MANUAL_DISPATCH_REQUOTE, MANUAL_DISPATCH_REJECTED],
+            },
+          },
           ...(job.returnOrderId
             ? { returnOrderId: job.returnOrderId }
             : {
@@ -238,7 +303,9 @@ export class DispatchRepository {
   ) {
     const loaded = await this.loadPacked(job);
     if (
-      loaded.codVnd !== snapshot.codVnd ||
+      loaded.isAutoCod !== (snapshot.version === 3) ||
+      loaded.codVnd !==
+        (snapshot.autoCodFreeze?.goodsDueVnd ?? snapshot.codVnd) ||
       loaded.declaredValueVnd !== snapshot.declaredValueVnd
     )
       throw dispatchFailure('PACKED_MONEY_CHANGED');
@@ -265,7 +332,13 @@ export class DispatchRepository {
           },
           orderBy: { createdAt: 'desc' },
         });
-        if (existing) return existing;
+        const reprepare =
+          existing &&
+          !existing.active &&
+          [MANUAL_DISPATCH_REQUOTE, MANUAL_DISPATCH_REJECTED].includes(
+            existing.failureCode ?? '',
+          );
+        if (existing && !reprepare) return existing;
         if (job.returnOrderId) {
           await tx.$executeRaw`SELECT public.orca_reverse_lock_source(${job.returnOrderId}::uuid)`;
           const source = await tx.returnOrder.findFirst({
@@ -288,54 +361,257 @@ export class DispatchRepository {
           },
         });
         if (!current) throw dispatchFailure('PACKING_CHANGED');
-        const candidate = snapshot.candidates[0];
-        if (!candidate) throw dispatchFailure('NO_ELIGIBLE_CARRIER');
-        if (!job.returnOrderId)
-          await tx.dispatchDecision.create({
-            data: {
-              tenantId: job.tenantId,
-              fulfillmentOrderId: current.fulfillmentOrderId,
-              warehouseId: current.warehouseId,
-              selectedCarrierId: candidate.carrierId,
-              selectedServiceId: candidate.serviceId,
-              carrierAccountId: candidate.accountId,
-              matchedRuleId: snapshot.ruleId,
-              ruleVersion: snapshot.ruleVersion,
-              kind: 'CARRIER',
-              decisionVersion: 1,
-              decisionReason: snapshot.ruleId
-                ? 'MATCHED_CARRIER_RULE'
-                : 'PLATFORM_DEFAULT',
-              snapshot: snapshot as unknown as Prisma.InputJsonValue,
+        if (
+          snapshot.version === 3 &&
+          !(await this.matchesAutoFreeze(
+            tx,
+            job,
+            current.fulfillmentOrderId,
+            snapshot,
+          ))
+        )
+          throw dispatchFailure('AUTO_COD_TERMS_CHANGED');
+        const revision = reprepare
+          ? (await tx.shipment.count({
+              where: {
+                tenantId: job.tenantId,
+                packingRecordId: job.packageId,
+                direction: 'OUTBOUND',
+              },
+            })) + 1
+          : 1;
+        return this.insertIntent(
+          tx,
+          job,
+          current,
+          snapshot,
+          rating,
+          revision,
+          existing ? existing.version + 1 : 1,
+        );
+      },
+    );
+  }
+
+  private async insertIntent(
+    tx: Prisma.TransactionClient,
+    job: DispatchJobData,
+    packing: { id: string; warehouseId: string; fulfillmentOrderId: string },
+    snapshot: DispatchSnapshot,
+    rating: Prisma.InputJsonValue,
+    revision = 1,
+    version = 1,
+  ) {
+    const candidate = snapshot.candidates[0];
+    if (!candidate) throw dispatchFailure('NO_ELIGIBLE_CARRIER');
+    const snapshotJson = snapshot as unknown as Prisma.InputJsonValue;
+    if (!job.returnOrderId)
+      await tx.dispatchDecision.create({
+        data: {
+          tenantId: job.tenantId,
+          fulfillmentOrderId: packing.fulfillmentOrderId,
+          warehouseId: packing.warehouseId,
+          selectedCarrierId: candidate.carrierId,
+          selectedServiceId: candidate.serviceId,
+          carrierAccountId: candidate.accountId,
+          matchedRuleId: snapshot.ruleId,
+          ruleVersion: snapshot.ruleVersion,
+          kind: 'CARRIER',
+          decisionVersion: revision,
+          decisionReason: snapshot.ruleId
+            ? 'MATCHED_CARRIER_RULE'
+            : 'PLATFORM_DEFAULT',
+          snapshot: snapshotJson,
+        },
+      });
+    const ref = job.returnOrderId
+      ? `orca-r-${job.returnOrderId}`
+      : stableBookingReference(packing.id);
+    return tx.shipment.create({
+      data: {
+        tenantId: job.tenantId,
+        fulfillmentOrderId: packing.fulfillmentOrderId,
+        packingRecordId: packing.id,
+        warehouseId: packing.warehouseId,
+        carrierId: candidate.carrierId,
+        serviceId: candidate.serviceId,
+        carrierAccountId: candidate.accountId,
+        credentialId: null,
+        bookingRef: revision > 1 ? `${ref}-${revision}` : ref,
+        returnOrderId: job.returnOrderId ?? null,
+        bookingState: 'INTENT',
+        direction: job.returnOrderId ? 'RETURN' : 'OUTBOUND',
+        active: true,
+        status: 'BOOKING_PENDING',
+        chargeableWeightG: candidate.chargeableWeightG,
+        shippingFee: candidate.purchaseVnd,
+        purchaseExpectedFeeVnd: candidate.purchaseVnd,
+        sellerFreightSnapshotVnd: snapshot.sellerFeeVnd,
+        codAmountVnd: snapshot.codVnd,
+        ratingSnapshot: rating,
+        dispatchSnapshot: snapshotJson,
+        version,
+      },
+    });
+  }
+
+  private async matchesAutoFreeze(
+    tx: Prisma.TransactionClient,
+    job: DispatchJobData,
+    fulfillmentId: string,
+    snapshot: AutoDispatchSnapshot,
+  ): Promise<boolean> {
+    const freeze = snapshot.autoCodFreeze;
+    const packing = await tx.packingRecord.findFirst({
+      where: {
+        id: job.packageId,
+        tenantId: job.tenantId,
+        fulfillmentOrderId: fulfillmentId,
+        version: freeze.packingVersion,
+        packedAt: { not: null },
+        contentVerifiedAt: { not: null },
+      },
+      select: {
+        orcaFulfillmentOrder: {
+          select: {
+            codAmount: true,
+            status: true,
+            parentOrder: {
+              select: {
+                excelShipPolicy: true,
+                codAmount: true,
+                declaredValue: true,
+                version: true,
+              },
             },
-          });
-        return tx.shipment.create({
-          data: {
+          },
+        },
+      },
+    });
+    const child = packing?.orcaFulfillmentOrder;
+    const order = child?.parentOrder;
+    if (
+      !child ||
+      order?.excelShipPolicy !== 'CUSTOMER_CARRIER_QUOTE' ||
+      order.version !== freeze.orderVersion ||
+      child.codAmount.toString() !== freeze.goodsDueVnd ||
+      !['PACKED', 'LABEL_VERIFYING', 'PACKED_AWAITING_LABEL'].includes(
+        child.status,
+      )
+    )
+      return false;
+    const moneyRows = await tx.$queryRaw<
+      ChildMoneyEvidence[]
+    >`SELECT * FROM orca_dispatch_order_amounts()`;
+    const money = packedMoney(
+      moneyRows,
+      fulfillmentId,
+      order.codAmount.toString(),
+      '0',
+      order.declaredValue.toString(),
+    );
+    return (
+      money.codVnd === freeze.goodsDueVnd &&
+      money.declaredValueVnd === snapshot.declaredValueVnd &&
+      Date.parse(freeze.expiresAt) > Date.now()
+    );
+  }
+
+  async rejectedAutoCandidates(job: DispatchJobData): Promise<Set<string>> {
+    const rows = await this.db.withOrcaContext(this.context(job), (tx) =>
+      tx.shipment.findMany({
+        where: {
+          tenantId: job.tenantId,
+          packingRecordId: job.packageId,
+          direction: 'OUTBOUND',
+          failureCode: {
+            in: [AUTO_COD_CANDIDATE_REJECTED, MANUAL_DISPATCH_REJECTED],
+          },
+        },
+        select: { carrierAccountId: true, serviceId: true },
+        take: AUTO_COD_MAX_INTENTS,
+      }),
+    );
+    return new Set(
+      rows.flatMap((row) =>
+        row.carrierAccountId
+          ? [
+              carrierOptionKey({
+                carrierAccountId: row.carrierAccountId,
+                serviceId: row.serviceId,
+              }),
+            ]
+          : [],
+      ),
+    );
+  }
+
+  async replaceAutoIntent(
+    job: DispatchJobData,
+    lease: DispatchLease,
+    snapshot: AutoDispatchSnapshot,
+    rating: Prisma.InputJsonValue,
+  ) {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        const row = await this.owned(tx, lease, true);
+        if (
+          row.bookingState !== 'INTENT' ||
+          lease.snapshot.version !== 3 ||
+          !row.warehouseId ||
+          row.packingRecordId !== job.packageId
+        )
+          throw dispatchFailure('INVALID_CREATION_STATE');
+        if (
+          !(await this.matchesAutoFreeze(
+            tx,
+            job,
+            row.fulfillmentOrderId,
+            snapshot,
+          ))
+        )
+          throw dispatchFailure('AUTO_COD_TERMS_CHANGED');
+        const attempts = await tx.shipment.count({
+          where: {
             tenantId: job.tenantId,
-            fulfillmentOrderId: current.fulfillmentOrderId,
-            packingRecordId: current.id,
-            warehouseId: current.warehouseId,
-            carrierId: candidate.carrierId,
-            serviceId: candidate.serviceId,
-            carrierAccountId: candidate.accountId,
-            credentialId: null,
-            bookingRef: job.returnOrderId
-              ? `orca-r-${job.returnOrderId}`
-              : stableBookingReference(current.id),
-            returnOrderId: job.returnOrderId ?? null,
-            bookingState: 'INTENT',
-            direction: job.returnOrderId ? 'RETURN' : 'OUTBOUND',
-            active: true,
-            status: 'BOOKING_PENDING',
-            chargeableWeightG: candidate.chargeableWeightG,
-            shippingFee: candidate.purchaseVnd,
-            purchaseExpectedFeeVnd: candidate.purchaseVnd,
-            sellerFreightSnapshotVnd: snapshot.sellerFeeVnd,
-            codAmountVnd: loaded.codVnd,
-            ratingSnapshot: rating,
-            dispatchSnapshot: snapshot as unknown as Prisma.InputJsonValue,
+            packingRecordId: job.packageId,
+            direction: 'OUTBOUND',
           },
         });
+        if (attempts >= AUTO_COD_MAX_INTENTS)
+          throw dispatchFailure('AUTO_COD_INTENTS_EXHAUSTED');
+        await tx.shipment.update({
+          where: { id: row.id },
+          data: {
+            bookingState: 'FAILED',
+            active: false,
+            leaseToken: null,
+            leaseUntil: null,
+            failureCode:
+              row.failureCode === AUTO_COD_CANDIDATE_REJECTED
+                ? AUTO_COD_CANDIDATE_REJECTED
+                : AUTO_COD_REPRICE_REQUIRED,
+            version: { increment: 1 },
+          },
+        });
+        await PrismaService.applyOrcaContext(tx, {
+          ...this.context(job),
+          action: 'shipment.create',
+        });
+        return this.insertIntent(
+          tx,
+          job,
+          {
+            id: job.packageId,
+            warehouseId: row.warehouseId,
+            fulfillmentOrderId: row.fulfillmentOrderId,
+          },
+          snapshot,
+          rating,
+          attempts + 1,
+          row.version + 1,
+        );
       },
     );
   }
@@ -397,19 +673,116 @@ export class DispatchRepository {
       },
     );
   }
-  private async owned(tx: Prisma.TransactionClient, lease: DispatchLease) {
-    await this.lock(tx, lease.shipment.fulfillmentOrderId);
+  private async owned(
+    tx: Prisma.TransactionClient,
+    lease: DispatchLease,
+    requireParentReady = false,
+  ) {
+    const ready = await this.lock(tx, lease.shipment.fulfillmentOrderId);
+    if (requireParentReady && !ready) throw dispatchFailure('ORDER_BLOCKED');
     const row = await tx.shipment.findFirst({
       where: {
         id: lease.shipment.id,
         tenantId: lease.shipment.tenantId,
         leaseToken: lease.token,
         active: true,
+        ...(requireParentReady ? { leaseUntil: { gt: new Date() } } : {}),
       },
     });
     if (!row) throw dispatchFailure('STALE_DISPATCH_LEASE');
     return row;
   }
+
+  private async releaseAutoLease(
+    tx: Prisma.TransactionClient,
+    row: Shipment,
+    failureCode: string | null,
+    delayMs: number,
+    incrementRetry = false,
+  ) {
+    await tx.shipment.update({
+      where: { id: row.id },
+      data: {
+        failureCode,
+        nextAttemptAt: new Date(Date.now() + delayMs),
+        leaseToken: null,
+        leaseUntil: null,
+        version: { increment: 1 },
+        ...(incrementRetry ? { retryCount: { increment: 1 } } : {}),
+      },
+    });
+  }
+
+  private async passesAutoCodHold(tx: Prisma.TransactionClient, row: Shipment) {
+    const [gate] = await tx.$queryRaw<
+      { allowed: boolean }[]
+    >`SELECT public.orca_dispatch_auto_cod_gate(${row.id}::uuid) AS allowed`;
+    if (gate?.allowed === true) return true;
+    // Owner confirmation advances next_attempt_at; the periodic check observes policy changes.
+    await this.releaseAutoLease(tx, row, null, 300_000);
+    return false;
+  }
+
+  async canRefreshAutoHold(job: DispatchJobData, lease: DispatchLease) {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        const row = await this.owned(tx, lease, true);
+        if (lease.snapshot.version !== 3 || row.bookingState !== 'INTENT')
+          throw dispatchFailure('INVALID_CREATION_STATE');
+        return this.passesAutoCodHold(tx, row);
+      },
+    );
+  }
+
+  async deferAutoReprice(
+    job: DispatchJobData,
+    lease: DispatchLease,
+    reason: string,
+  ) {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) => {
+        const row = await this.owned(tx, lease, true);
+        if (lease.snapshot.version !== 3 || row.bookingState !== 'INTENT')
+          throw dispatchFailure('INVALID_CREATION_STATE');
+        const repriceReason =
+          row.failureCode === AUTO_COD_CANDIDATE_REJECTED
+            ? AUTO_COD_CANDIDATE_REJECTED
+            : AUTO_COD_REPRICE_REQUIRED;
+        if (
+          row.retryCount < 3 &&
+          reason !== 'DISPATCH.AUTO_COD_INTENTS_EXHAUSTED'
+        ) {
+          await this.releaseAutoLease(
+            tx,
+            row,
+            repriceReason,
+            30_000 * 2 ** row.retryCount,
+            true,
+          );
+          return;
+        }
+        await tx.shipment.update({
+          where: { id: row.id },
+          data: {
+            bookingState: 'FAILED',
+            active: false,
+            failureCode: repriceReason,
+            leaseToken: null,
+            leaseUntil: null,
+            version: { increment: 1 },
+          },
+        });
+        await tx.fulfillmentOrder.update({
+          where: { id: row.fulfillmentOrderId },
+          data: { status: 'PACKED_AWAITING_LABEL', version: { increment: 1 } },
+        });
+        await this.exception(tx, row, reason);
+      },
+    );
+  }
+
   async requested(
     job: DispatchJobData,
     lease: DispatchLease,
@@ -418,9 +791,59 @@ export class DispatchRepository {
     return this.db.withOrcaContext(
       { ...this.context(job), action: 'shipment.update' },
       async (tx) => {
-        const row = await this.owned(tx, lease);
+        const row = await this.owned(
+          tx,
+          lease,
+          lease.snapshot.version === 3 ||
+            lease.snapshot.manualQuoteExpiresAt !== undefined,
+        );
         if (row.bookingState !== 'INTENT')
           throw dispatchFailure('INVALID_CREATION_STATE');
+        if (
+          lease.snapshot.manualQuoteExpiresAt &&
+          Date.parse(lease.snapshot.manualQuoteExpiresAt) <= Date.now()
+        ) {
+          if (
+            !(await this.reopenManualDispatch(tx, row, MANUAL_DISPATCH_REQUOTE))
+          )
+            throw dispatchFailure('STALE_DISPATCH_LEASE');
+          return null;
+        }
+        if (lease.snapshot.version === 3) {
+          if (
+            row.failureCode === AUTO_COD_CANDIDATE_REJECTED ||
+            row.failureCode === AUTO_COD_REPRICE_REQUIRED ||
+            !(await this.matchesAutoFreeze(
+              tx,
+              job,
+              row.fulfillmentOrderId,
+              lease.snapshot,
+            ))
+          ) {
+            await this.releaseAutoLease(
+              tx,
+              row,
+              row.failureCode === AUTO_COD_CANDIDATE_REJECTED
+                ? AUTO_COD_CANDIDATE_REJECTED
+                : AUTO_COD_REPRICE_REQUIRED,
+              0,
+            );
+            return null;
+          }
+          if (!(await this.passesAutoCodHold(tx, row))) return null;
+          // The gate now holds the packing row until this transaction records REQUESTED.
+          if (
+            !(await this.matchesAutoFreeze(
+              tx,
+              job,
+              row.fulfillmentOrderId,
+              lease.snapshot,
+            ))
+          ) {
+            await this.releaseAutoLease(tx, row, AUTO_COD_REPRICE_REQUIRED, 0);
+            return null;
+          }
+        }
         const attemptNo =
           (await tx.dispatchAttempt.count({
             where: {
@@ -437,7 +860,10 @@ export class DispatchRepository {
             carrierAccountId: row.carrierAccountId,
             credentialId: null,
             attemptNo,
-            isFallback: row.candidateIndex > 0,
+            isFallback:
+              row.candidateIndex > 0 ||
+              (lease.snapshot.version === 3 &&
+                row.bookingRef !== stableBookingReference(job.packageId)),
             outcome: 'UNKNOWN',
             durationMs: 0,
             bookingState: 'REQUESTED',
@@ -448,7 +874,12 @@ export class DispatchRepository {
         });
         await tx.shipment.update({
           where: { id: row.id },
-          data: { bookingState: 'REQUESTED' },
+          data: {
+            bookingState: 'REQUESTED',
+            ...(lease.snapshot.version === 3
+              ? { leaseUntil: new Date(Date.now() + 60_000) }
+              : {}),
+          },
         });
         return attempt.id;
       },
@@ -540,6 +971,9 @@ export class DispatchRepository {
           await this.finishAttempt(tx, job, lease, attemptId, {
             outcome: 'HTTP_ERROR',
             bookingState: 'FAILED',
+            ...(lease.snapshot.version === 3
+              ? { lookupEvidence: { kind: 'DEFINITE_FAILURE', reason } }
+              : {}),
           });
         if (delayMs !== null) {
           await tx.shipment.update({
@@ -549,6 +983,28 @@ export class DispatchRepository {
               retryCount: { increment: 1 },
               failureCode: reason,
               nextAttemptAt: new Date(Date.now() + delayMs),
+              leaseToken: null,
+              leaseUntil: null,
+              version: { increment: 1 },
+            },
+          });
+          return;
+        }
+        if (
+          !job.returnOrderId &&
+          reason === 'DISPATCH.CARRIER_REJECTED' &&
+          (await this.reopenManualDispatch(tx, row, MANUAL_DISPATCH_REJECTED))
+        )
+          return;
+        if (lease.snapshot.version === 3) {
+          // This booking is known absent. Keep the durable slot discoverable until its replacement is ready.
+          await tx.shipment.update({
+            where: { id: row.id },
+            data: {
+              bookingState: 'INTENT',
+              retryCount: 0,
+              failureCode: AUTO_COD_CANDIDATE_REJECTED,
+              nextAttemptAt: new Date(),
               leaseToken: null,
               leaseUntil: null,
               version: { increment: 1 },
@@ -607,7 +1063,10 @@ export class DispatchRepository {
             purchaseExpectedFeeVnd: candidate.purchaseVnd,
             sellerFreightSnapshotVnd:
               lease.snapshot.version === 2
-                ? candidate.purchaseVnd
+                ? freightSaleVnd(
+                    candidate.purchaseVnd,
+                    lease.snapshot.freightMarkupVnd ?? '0',
+                  )
                 : row.sellerFreightSnapshotVnd,
             codAmountVnd: row.codAmountVnd,
             ratingSnapshot: row.ratingSnapshot ?? Prisma.JsonNull,
@@ -615,7 +1074,10 @@ export class DispatchRepository {
               lease.snapshot.version === 2
                 ? ({
                     ...lease.snapshot,
-                    sellerFeeVnd: candidate.purchaseVnd,
+                    sellerFeeVnd: freightSaleVnd(
+                      candidate.purchaseVnd,
+                      lease.snapshot.freightMarkupVnd ?? '0',
+                    ),
                   } as unknown as Prisma.InputJsonValue)
                 : (row.dispatchSnapshot ?? Prisma.JsonNull),
             candidateIndex: nextIndex,
@@ -623,6 +1085,29 @@ export class DispatchRepository {
         });
       },
     );
+  }
+
+  async refreshManualDispatch(job: DispatchJobData, lease: DispatchLease) {
+    return this.db.withOrcaContext(
+      { ...this.context(job), action: 'shipment.update' },
+      async (tx) =>
+        this.reopenManualDispatch(
+          tx,
+          await this.owned(tx, lease, true),
+          MANUAL_DISPATCH_REQUOTE,
+        ),
+    );
+  }
+
+  private async reopenManualDispatch(
+    tx: Prisma.TransactionClient,
+    shipment: Shipment,
+    reason: string,
+  ) {
+    const [row] = await tx.$queryRaw<{ reopened: boolean }[]>`
+      SELECT public.orca_reopen_manual_dispatch(${shipment.id}::uuid, ${shipment.leaseToken}::uuid, ${reason}) AS reopened
+    `;
+    return row?.reopened === true;
   }
   /**
    * Fences a confirmed booking as CANCEL_REQUESTED before any carrier call. CANCEL_UNKNOWN and an
@@ -1061,6 +1546,7 @@ export class DispatchRepository {
             tenantId: job.tenantId,
             fulfillmentOrderId: row.fulfillmentOrderId,
             carrierId: row.carrierId,
+            bookingRef: row.bookingRef,
             bookingState: { in: ['UNKNOWN', 'REQUESTED'] },
           },
           data: {
@@ -1088,7 +1574,7 @@ export class DispatchRepository {
         const row = await this.owned(tx, lease);
         if (row.trackingNumber && row.trackingNumber !== trackingNumber)
           throw dispatchFailure('TRACKING_CONFLICT');
-        // API-priced parcels (snapshot v2) bill the fee the carrier reported for the created
+        // API-priced parcels bill the fee the carrier reported for the created
         // waybill; the prebooking quote stays frozen as evidence. It is written once
         // (orca_shipment_charged_fee_guard), so a replayed confirmation keeps the first fee.
         // Without a reported fee, or for legacy tariff snapshots, the frozen quote is billed.
@@ -1096,13 +1582,16 @@ export class DispatchRepository {
         // An already confirmed row has posted its billable event; never re-price it on replay.
         const reportedFeeVnd =
           row.bookingState !== 'CONFIRMED' &&
-          lease.snapshot.version === 2 &&
+          lease.snapshot.version >= 2 &&
           chargedFeeVnd !== undefined &&
           /^[1-9]\d{0,17}$/.test(chargedFeeVnd)
             ? chargedFeeVnd
             : null;
         const recordedFeeVnd = row.carrierChargedFeeVnd?.toFixed(0) ?? null;
-        const billedFeeVnd = recordedFeeVnd ?? reportedFeeVnd ?? quotedFeeVnd;
+        const carrierFee = recordedFeeVnd ?? reportedFeeVnd;
+        const billedFeeVnd = carrierFee
+          ? freightSaleVnd(carrierFee, lease.snapshot.freightMarkupVnd ?? '0')
+          : quotedFeeVnd;
         const bookingFee = reportedFeeVnd
           ? {
               kind: 'BOOKING_FEE',
@@ -1285,7 +1774,7 @@ export class DispatchRepository {
       }),
     );
   }
-  async pendingEvents(limit = 25) {
+  async pendingEvents(limit = 25, scan?: DispatchEventScan) {
     return this.db.withSystemJobContext(DISPATCH_JOB, 'outbox.read', (tx) =>
       tx.outboxEvent.findMany({
         where: {
@@ -1294,6 +1783,8 @@ export class DispatchRepository {
           status: 'PENDING',
           tenantId: { not: null },
           availableAt: { lte: new Date() },
+          ...(scan ? { createdAt: { lte: scan.createdThrough } } : {}),
+          ...(scan?.afterId ? { id: { not: scan.afterId } } : {}),
         },
         select: {
           id: true,
@@ -1301,8 +1792,12 @@ export class DispatchRepository {
           aggregateId: true,
           payload: true,
           type: true,
+          attempts: true,
         },
-        orderBy: { createdAt: 'asc' },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        // Compare the cursor at PostgreSQL timestamp precision. Exclude its ID
+        // explicitly because the cursor row may already be published or deferred.
+        ...(scan?.afterId ? { cursor: { id: scan.afterId } } : {}),
         take: limit,
       }),
     );
@@ -1310,8 +1805,39 @@ export class DispatchRepository {
   async markEnqueued(job: DispatchJobData, eventId: string) {
     return this.db.withOrcaContext(
       { ...this.context(job), action: 'shipment.update' },
-      (tx) =>
-        tx.outboxEvent.updateMany({
+      async (tx) => {
+        const shipment = await tx.shipment.findFirst({
+          where: {
+            tenantId: job.tenantId,
+            ...(job.returnOrderId
+              ? { returnOrderId: job.returnOrderId }
+              : { packingRecordId: job.packageId, direction: 'OUTBOUND' }),
+          },
+          orderBy: { createdAt: 'desc' },
+          select: { fulfillmentOrderId: true },
+        });
+        if (shipment && !job.returnOrderId) {
+          await this.lock(tx, shipment.fulfillmentOrderId);
+          const [latest] = await tx.shipment.findMany({
+            where: {
+              tenantId: job.tenantId,
+              packingRecordId: job.packageId,
+              direction: 'OUTBOUND',
+            },
+            orderBy: { createdAt: 'desc' },
+            select: { active: true, failureCode: true },
+            take: 1,
+          });
+          if (
+            latest &&
+            !latest.active &&
+            [MANUAL_DISPATCH_REQUOTE, MANUAL_DISPATCH_REJECTED].includes(
+              latest.failureCode ?? '',
+            )
+          )
+            return;
+        }
+        return tx.outboxEvent.updateMany({
           where: {
             id: eventId,
             tenantId: job.tenantId,
@@ -1322,7 +1848,8 @@ export class DispatchRepository {
             ownerScope: 'TENANT',
           },
           data: { status: 'PUBLISHED', publishedAt: new Date() },
-        }),
+        });
+      },
     );
   }
   async deferEvent(eventId: string, reason: string): Promise<void> {
@@ -1330,11 +1857,15 @@ export class DispatchRepository {
       DISPATCH_JOB,
       'outbox.read',
       async (tx) => {
-        await tx.$queryRaw`SELECT orca_dispatch_defer_event(${eventId}::uuid,${reason})`;
+        await tx.$executeRaw`SELECT orca_dispatch_defer_event(${eventId}::uuid,${reason})`;
       },
     );
   }
-  async preparationFailed(job: DispatchJobData, reason: string) {
+  async preparationFailed(
+    job: DispatchJobData,
+    reason: string,
+    terminalEventId?: string,
+  ) {
     return this.db.withOrcaContext(
       { ...this.context(job), action: 'shipment.update' },
       async (tx) => {
@@ -1407,6 +1938,21 @@ export class DispatchRepository {
           where: { id: packing.fulfillmentOrderId },
           data: { status: 'PACKED_AWAITING_LABEL', version: { increment: 1 } },
         });
+        if (terminalEventId)
+          await tx.outboxEvent.updateMany({
+            where: {
+              id: terminalEventId,
+              tenantId: job.tenantId,
+              aggregateId: job.packageId,
+              type: 'package.packed',
+              status: 'PENDING',
+            },
+            data: {
+              status: 'FAILED',
+              lastError: reason,
+              attempts: { increment: 1 },
+            },
+          });
       },
     );
   }

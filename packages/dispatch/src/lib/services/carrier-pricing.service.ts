@@ -45,6 +45,9 @@ export interface CarrierPricingRequest {
   readonly itemCount: number;
   readonly declaredValueVnd: string;
   readonly codVnd: string;
+  readonly serviceId?: string;
+  /** When true (manual Seller alternative selection), include all active connected services while keeping any matched Admin rule ordered first. */
+  readonly ignoreRuleFilter?: boolean;
 }
 
 export interface CarrierPricingResult {
@@ -139,7 +142,7 @@ export class CarrierPricingService {
         : null;
     const chosen = rule?.action['carrierServiceId'];
     const fallbacks = rule?.action['fallbackServiceIds'];
-    const serviceIds =
+    const ruleServiceIds =
       typeof chosen === 'string'
         ? [
             chosen,
@@ -147,7 +150,15 @@ export class CarrierPricingService {
               ? fallbacks.filter((v): v is string => typeof v === 'string')
               : []),
           ]
-        : services.map((service) => service.id);
+        : [];
+    const allServiceIds = services.map((service) => service.id);
+    const serviceIds = request.serviceId
+      ? [request.serviceId]
+      : request.ignoreRuleFilter
+        ? [...ruleServiceIds, ...allServiceIds]
+        : ruleServiceIds.length
+          ? ruleServiceIds
+          : allServiceIds;
     const targets = [...new Set(serviceIds)].flatMap((serviceId) => {
       const service = services.find((item) => item.id === serviceId);
       const account = accounts.find(
@@ -219,11 +230,33 @@ export class CarrierPricingService {
       ];
     });
     // A matched rule fixes the booking order (main service, then its fallbacks); without one the
-    // seller's tier ranks every connected carrier by API price/estimate.
-    const ranked =
-      typeof chosen === 'string'
-        ? orderQuotesByRule(priced, serviceIds, (quote) => quote.service.id)
-        : rankCarrierQuotes(priced, request.tier);
+    // seller's tier ranks every connected carrier by API price/estimate. When ignoreRuleFilter is set
+    // (Seller manual service selection), keep matched rule services first and append every remaining
+    // active carrier that returned a valid quote.
+    let ranked: typeof priced;
+    if (request.ignoreRuleFilter && !request.serviceId) {
+      const preferred = ruleServiceIds.length
+        ? orderQuotesByRule(priced, ruleServiceIds, (quote) => quote.service.id)
+        : [];
+      const seen = new Set(preferred.map((quote) => quote.service.id));
+      const others = priced.filter((quote) => !seen.has(quote.service.id));
+      const rankedOthers = rankCarrierQuotes(others, request.tier);
+      for (const quote of rankedOthers) seen.add(quote.service.id);
+      const unrankedPriced = others
+        .filter((quote) => !seen.has(quote.service.id))
+        .sort(
+          (a, b) =>
+            a.priceVnd - b.priceVnd ||
+            a.carrierId.localeCompare(b.carrierId) ||
+            a.service.id.localeCompare(b.service.id),
+        );
+      ranked = [...preferred, ...rankedOthers, ...unrankedPriced];
+    } else {
+      ranked =
+        request.serviceId || typeof chosen === 'string'
+          ? orderQuotesByRule(priced, serviceIds, (quote) => quote.service.id)
+          : rankCarrierQuotes(priced, request.tier);
+    }
     // A carrier outage is not "no carrier serves this parcel": defer and retry instead of opening
     // an operational exception (the relay backs off; see orca_dispatch_defer_event).
     if (
@@ -247,6 +280,7 @@ export class CarrierPricingService {
         carrierCode: account.orcaCarrier.code,
         serviceId: service.id,
         serviceCode,
+        serviceName: service.name,
         purchaseVnd: String(priceVnd),
         rateCardId: null,
         rateCardVersion: null,

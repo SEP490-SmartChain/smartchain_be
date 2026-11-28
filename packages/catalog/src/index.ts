@@ -56,3 +56,5 @@ export { OrderAddressDirectory } from './lib/services/order-address-directory';
 
 export * from './lib/dto/warehouse-visual-layout.dto';
 export * from './lib/services/warehouse-visual-layout.service';
+export * from './lib/seller-freight/shared';
+export * from './lib/seller-freight/runtime';

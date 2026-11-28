@@ -1,3 +1,4 @@
+import { readAsnReceiptPolicy } from '../domain/asn-receipt-policy';
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { Prisma, type ReceiptInspection } from '@prisma/client';
@@ -125,7 +126,11 @@ export class ReceiptInspectionService {
             'Warehouse calendar is unavailable.',
           );
         const localDate = calendar.localDate;
-        const product = record.orcaLot.orcaProduct;
+        const product = await readAsnReceiptPolicy(
+          tx,
+          asnId,
+          record.orcaLot.productId,
+        );
         const dates = countLotDates(
           {
             lotCode: record.orcaLot.lotCode,

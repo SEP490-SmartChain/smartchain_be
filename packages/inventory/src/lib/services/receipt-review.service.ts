@@ -1,3 +1,7 @@
+import {
+  readAsnReceiptPolicy,
+  type AsnReceiptPolicy,
+} from '../domain/asn-receipt-policy';
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { Prisma, type ReceiptReview } from '@prisma/client';
@@ -246,6 +250,128 @@ export class ReceiptReviewService {
       };
     });
   }
+  async listPolicyAdjustments(asnId: string, context: OrcaRlsContext) {
+    this.scope(context, 'asn_review.read');
+    return this.db.withOrcaContext(context, async (tx) => {
+      const notice = await tx.inboundShipment.findFirst({
+        where: { id: asnId, warehouseId: context.warehouseId },
+        select: { id: true },
+      });
+      if (!notice)
+        throw reviewError('NOT_FOUND', 'The ASN is outside this warehouse.');
+      return tx.asnPolicyAdjustment.findMany({
+        where: { asnId, warehouseId: context.warehouseId },
+        select: {
+          id: true,
+          productId: true,
+          status: true,
+          reason: true,
+          nextRound: true,
+          oldPolicy: true,
+          newPolicy: true,
+          lotDetails: true,
+          relabelProof: true,
+          createdAt: true,
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: 100,
+      });
+    });
+  }
+
+  async adjustPolicy(
+    asnId: string,
+    input: {
+      operationKey: string;
+      expectedVersion: number;
+      productId: string;
+      reason: string;
+      policy: Omit<AsnReceiptPolicy, 'source'>;
+      correction?: {
+        lotId: string;
+        lotCode: string;
+        manufacturedOn: string | null;
+        expiresOn: string | null;
+        evidenceId: string;
+      };
+    },
+    context: OrcaRlsContext,
+  ) {
+    this.scope(context, 'asn_review.create');
+    try {
+      return await this.db.withOrcaContext(context, async (tx) => {
+        await tx.$executeRaw`SET LOCAL lock_timeout='3s'`;
+        const [row] = await tx.$queryRaw<{ status: string }[]>`
+          SELECT public.orca_create_asn_policy_adjustment(
+            ${asnId}::uuid,${context.warehouseId}::uuid,${input.productId}::uuid,
+            ${input.operationKey}::uuid,${input.expectedVersion}::integer,${input.reason},
+            ${JSON.stringify(input.policy)}::jsonb,
+            ${input.correction ? JSON.stringify(input.correction) : null}::jsonb
+          ) AS status
+        `;
+        if (!row) throw reviewError('CONFLICT', 'No adjustment was recorded.');
+        return { id: input.operationKey, status: row.status };
+      });
+    } catch (error) {
+      throw this.adjustmentError(error);
+    }
+  }
+
+  async verifyPolicyRelabel(
+    asnId: string,
+    adjustmentId: string,
+    lotCode: string,
+    context: OrcaRlsContext,
+  ) {
+    this.scope(context, 'asn_review.create');
+    try {
+      return await this.db.withOrcaContext(context, async (tx) => {
+        await tx.$executeRaw`SET LOCAL lock_timeout='3s'`;
+        await tx.$executeRaw`SELECT public.orca_verify_asn_adjustment_relabel(${asnId}::uuid,
+          ${context.warehouseId}::uuid,${adjustmentId}::uuid,${lotCode})`;
+        return { id: adjustmentId, status: 'RELABEL_VERIFIED' as const };
+      });
+    } catch (error) {
+      throw this.adjustmentError(error);
+    }
+  }
+
+  private adjustmentError(error: unknown): unknown {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2010'
+    ) {
+      switch (error.meta?.['code']) {
+        case '42501':
+          return reviewError(
+            'FORBIDDEN',
+            'Warehouse Manager access is required.',
+          );
+        case 'P0002':
+          return reviewError(
+            'NOT_FOUND',
+            'The assignment, SKU or lot is outside this receipt.',
+          );
+        case '22007':
+        case '22008':
+        case '22023':
+          return reviewError(
+            'INVALID',
+            'The corrected configuration or lot details are invalid.',
+          );
+        case '23505':
+        case '23514':
+        case '55P03':
+        case '40P01':
+          return reviewError(
+            'CONFLICT',
+            'Reload the receipt. Its status, stock, evidence or lot no longer permits this adjustment.',
+          );
+      }
+    }
+    return error;
+  }
+
   async decide(
     asnId: string,
     input: ReceiptReviewInput,
@@ -389,6 +515,11 @@ export class ReceiptReviewService {
                 where: { id: record.lotId },
                 include: { orcaProduct: true },
               });
+              const policy = await readAsnReceiptPolicy(
+                tx,
+                asnId,
+                lot.productId,
+              );
               const dates = countLotDates(
                 {
                   lotCode: lot.lotCode,
@@ -399,10 +530,8 @@ export class ReceiptReviewService {
                   expiresOn: lot.expiresOn?.toISOString().slice(0, 10),
                 },
                 {
-                  manufactureRequired: lot.orcaProduct.manufactureRequired,
-                  trackExpiry: lot.orcaProduct.trackExpiry,
-                  shelfLifeDays: lot.orcaProduct.shelfLifeDays,
-                  minimumPct: Number(lot.orcaProduct.minInboundShelfLifePct),
+                  ...policy,
+                  minimumPct: policy.minInboundShelfLifePct,
                 },
                 calendar.localDate,
               );

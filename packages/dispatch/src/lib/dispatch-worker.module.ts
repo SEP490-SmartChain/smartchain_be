@@ -1,6 +1,7 @@
 import { InjectQueue, Processor, WorkerHost, BullModule } from '@nestjs/bullmq';
 import {
   Module,
+  Inject,
   Injectable,
   Logger,
   type DynamicModule,
@@ -11,12 +12,13 @@ import {
 } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { Queue, type Job } from 'bullmq';
-import { ApplicationError } from '@orca/shared';
+import { ApplicationError, parseRedisConnection } from '@orca/shared';
 import { DispatchModule } from './dispatch.module';
 import { DispatchService } from './services/dispatch.service';
 import { OrderCancellationService } from './services/order-cancellation.service';
 import {
   DispatchRepository,
+  type DispatchEventScan,
   type DispatchJobData,
 } from './repositories/dispatch.repository';
 import {
@@ -24,6 +26,50 @@ import {
   dispatchQueueJobId,
   dispatchFailure,
 } from './domain/dispatch-state';
+
+const DISPATCH_PAGE_SIZE = 25;
+const DISPATCH_RELAY_UNAVAILABLE = 'DISPATCH.RELAY_UNAVAILABLE';
+type PendingDispatchEvent = Awaited<
+  ReturnType<DispatchRepository['pendingEvents']>
+>[number];
+
+@Injectable()
+export class DispatchRelayQueue
+  extends Queue<DispatchJobData>
+  implements OnModuleDestroy
+{
+  constructor(
+    config: ConfigService,
+    @InjectQueue(DISPATCH_QUEUE) queue: Queue<DispatchJobData>,
+  ) {
+    super(DISPATCH_QUEUE, {
+      prefix: queue.opts.prefix,
+      connection: {
+        ...parseRedisConnection(config.getOrThrow<string>('REDIS_URL')),
+        enableOfflineQueue: false,
+        autoResendUnfulfilledCommands: false,
+        commandTimeout: 5000,
+        maxRetriesPerRequest: 1,
+      },
+      // The registered queue and consumer keep the normal readiness/version
+      // checks. This producer must reject an add while Redis is unavailable.
+      skipWaitingForReady: true,
+      skipVersionCheck: true,
+      skipMetasUpdate: true,
+    });
+    const logger = new Logger(DispatchRelayQueue.name);
+    this.on('error', () =>
+      logger.warn({
+        event: 'dispatch_relay_redis_unavailable',
+        code: DISPATCH_RELAY_UNAVAILABLE,
+      }),
+    );
+  }
+
+  onModuleDestroy(): Promise<void> {
+    return this.close();
+  }
+}
 
 @Processor(DISPATCH_QUEUE, { autorun: false, concurrency: 4 })
 @Injectable()
@@ -58,11 +104,12 @@ export class DispatchRelay implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(DispatchRelay.name);
   private timer: ReturnType<typeof setInterval> | undefined;
   private running = false;
+  private pendingScan: DispatchEventScan | undefined;
   constructor(
     private readonly repository: DispatchRepository,
     private readonly service: DispatchService,
     private readonly config: ConfigService,
-    @InjectQueue(DISPATCH_QUEUE) private readonly queue: Queue<DispatchJobData>,
+    @Inject(DispatchRelayQueue) private readonly queue: Queue<DispatchJobData>,
     private readonly cancellations: OrderCancellationService,
   ) {}
   onModuleInit(): void {
@@ -80,77 +127,134 @@ export class DispatchRelay implements OnModuleInit, OnModuleDestroy {
       removeOnFail: 1000,
     });
   }
+  private async publishEvent(event: PendingDispatchEvent): Promise<void> {
+    if (!event.tenantId) return;
+    const reverse = event.type === 'return.reverse_requested';
+    const payload = event.payload;
+    const job: DispatchJobData = {
+      tenantId: event.tenantId,
+      packageId: event.aggregateId,
+      eventId: event.id,
+      ...(reverse ? { returnOrderId: event.aggregateId } : {}),
+    };
+
+    try {
+      if (
+        !payload ||
+        typeof payload !== 'object' ||
+        Array.isArray(payload) ||
+        payload['version'] !== 1 ||
+        payload[reverse ? 'returnOrderId' : 'packageId'] !== event.aggregateId
+      )
+        throw dispatchFailure('INVALID_PACKED_EVENT');
+      const intent = await this.service.prepare(job);
+      await this.enqueue(job, intent.version);
+      await this.repository.markEnqueued(job, event.id);
+    } catch (error) {
+      const code =
+        error instanceof ApplicationError
+          ? error.code
+          : 'DISPATCH.RELAY_FAILURE';
+      if (
+        !reverse &&
+        code.startsWith('DISPATCH.AUTO_COD_') &&
+        event.attempts >= 3
+      ) {
+        try {
+          await this.repository.preparationFailed(job, code, event.id);
+          return;
+        } catch {
+          this.logger.warn({
+            event: 'dispatch_preparation_failure_not_recorded',
+            eventId: event.id,
+            code: DISPATCH_RELAY_UNAVAILABLE,
+          });
+        }
+      }
+      if (
+        error instanceof ApplicationError &&
+        error.category === 'BUSINESS_RULE'
+      ) {
+        await this.repository.preparationFailed(job, code).catch(() =>
+          this.logger.warn({
+            event: 'dispatch_preparation_failure_not_recorded',
+            eventId: event.id,
+            code: DISPATCH_RELAY_UNAVAILABLE,
+          }),
+        );
+      }
+      try {
+        await this.repository.deferEvent(event.id, code);
+        this.logger.warn({
+          event: 'dispatch_event_deferred',
+          eventId: event.id,
+          code,
+        });
+      } catch {
+        this.logger.warn({
+          event: 'dispatch_event_defer_failed',
+          eventId: event.id,
+          code: DISPATCH_RELAY_UNAVAILABLE,
+        });
+      }
+    }
+  }
+
+  private async scanPendingEvents(): Promise<void> {
+    const scan = this.pendingScan ?? { createdThrough: new Date() };
+    const events = await this.repository.pendingEvents(
+      DISPATCH_PAGE_SIZE,
+      scan,
+    );
+    for (const event of events) await this.publishEvent(event);
+    const last = events.at(-1);
+    // Finish a bounded scan before coming back to rows still eligible at its head.
+    this.pendingScan =
+      last && events.length === DISPATCH_PAGE_SIZE
+        ? { createdThrough: scan.createdThrough, afterId: last.id }
+        : undefined;
+  }
+
+  private async scanDueShipments(): Promise<void> {
+    for (const row of await this.repository.due()) {
+      if (!row.packingRecordId) continue;
+      await this.enqueue(
+        {
+          tenantId: row.tenantId,
+          packageId: row.returnOrderId ?? row.packingRecordId,
+          ...(row.returnOrderId ? { returnOrderId: row.returnOrderId } : {}),
+        },
+        row.version,
+      ).catch(() =>
+        this.logger.warn({
+          event: 'dispatch_due_enqueue_failed',
+          shipmentId: row.id,
+          code: DISPATCH_RELAY_UNAVAILABLE,
+        }),
+      );
+    }
+  }
+
+  private phaseUnavailable(phase: 'cancellations' | 'outbox' | 'due'): void {
+    this.logger.warn({
+      event: 'dispatch_relay_unavailable',
+      phase,
+      code: DISPATCH_RELAY_UNAVAILABLE,
+    });
+  }
+
   async tick(): Promise<void> {
     if (this.running) return;
     this.running = true;
     try {
-      await this.cancellations.sweep();
+      await this.cancellations
+        .sweep()
+        .catch(() => this.phaseUnavailable('cancellations'));
       if (this.config.get<string>('DISPATCH_ENABLED') !== 'true') return;
-      for (const event of await this.repository.pendingEvents()) {
-        if (!event.tenantId) continue;
-        const payload = event.payload;
-        const job = {
-          tenantId: event.tenantId,
-          packageId: event.aggregateId,
-          eventId: event.id,
-          ...(event.type === 'return.reverse_requested'
-            ? { returnOrderId: event.aggregateId }
-            : {}),
-        };
-        try {
-          if (
-            !payload ||
-            typeof payload !== 'object' ||
-            Array.isArray(payload) ||
-            payload['version'] !== 1 ||
-            (event.type === 'return.reverse_requested'
-              ? payload['returnOrderId']
-              : payload['packageId']) !== event.aggregateId
-          )
-            throw dispatchFailure('INVALID_PACKED_EVENT');
-          const intent = await this.service.prepare(job);
-          await this.enqueue(job, intent.version);
-          await this.repository.markEnqueued(job, event.id);
-        } catch (error) {
-          const code =
-            error instanceof ApplicationError
-              ? error.code
-              : 'DISPATCH.RELAY_FAILURE';
-          if (
-            error instanceof ApplicationError &&
-            error.category === 'BUSINESS_RULE'
-          ) {
-            try {
-              await this.repository.preparationFailed(job, code);
-            } catch {
-              /* Invalid evidence cannot authorize business writes. */
-            }
-          }
-          this.logger.warn({
-            event: 'dispatch_event_deferred',
-            eventId: event.id,
-            code,
-          });
-          await this.repository.deferEvent(event.id, code);
-        }
-      }
-      for (const row of await this.repository.due())
-        if (row.packingRecordId)
-          await this.enqueue(
-            {
-              tenantId: row.tenantId,
-              packageId: row.returnOrderId ?? row.packingRecordId,
-              ...(row.returnOrderId
-                ? { returnOrderId: row.returnOrderId }
-                : {}),
-            },
-            row.version,
-          );
-    } catch {
-      this.logger.warn({
-        event: 'dispatch_relay_unavailable',
-        code: 'DISPATCH.RELAY_UNAVAILABLE',
-      });
+      await this.scanPendingEvents().catch(() =>
+        this.phaseUnavailable('outbox'),
+      );
+      await this.scanDueShipments().catch(() => this.phaseUnavailable('due'));
     } finally {
       this.running = false;
     }
@@ -158,7 +262,7 @@ export class DispatchRelay implements OnModuleInit, OnModuleDestroy {
 }
 @Module({
   imports: [ConfigModule, BullModule.registerQueue({ name: DISPATCH_QUEUE })],
-  providers: [DispatchRelay, DispatchProcessor],
+  providers: [DispatchRelayQueue, DispatchRelay, DispatchProcessor],
 })
 export class DispatchWorkerModule {
   static register(options: {

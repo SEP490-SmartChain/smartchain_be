@@ -4,6 +4,8 @@ import type { OrderLocation } from '@orca/catalog';
 import type { OrderWorkbookRow } from './order-workbook';
 import { orderIntakeError } from './order-intake.errors';
 import { paymentIssue, type OrderImportIssue } from './order-import-issues';
+import type { ExcelShipPolicy } from './excel-ship-policy';
+import { EXCEL_SHIP_POLICY_LABELS } from './excel-ship-policy-labels';
 import {
   styleOrderTemplate,
   writeOrderGuide,
@@ -250,6 +252,35 @@ export const PAYMENT_TEMPLATE_COLUMNS = [
   '_orca_reference',
 ];
 
+export const EXCEL_SHIP_POLICY_COLUMNS = [
+  ...PAYMENT_TEMPLATE_COLUMNS.slice(0, 11),
+  'Mức phí ship shop đã báo (VND)',
+  'Chính sách phí giao hàng với khách *',
+  ...PAYMENT_TEMPLATE_COLUMNS.slice(14),
+];
+
+const PAYMENT_AMOUNT_PATTERN = /^(0|[1-9]\d{0,11})$/;
+const EXCEL_PAYMENT_FIELDS = [
+  { field: 'discountAmount', column: 'J' },
+  { field: 'goodsPaidAmount', column: 'K' },
+  { field: 'shippingChargeAmount', column: 'L' },
+  null,
+  { field: 'declaredValue', column: 'N' },
+] as const;
+
+function readExcelShipPolicy(
+  label: string,
+  agreedFeeVnd: string,
+): ExcelShipPolicy | undefined {
+  if (label === EXCEL_SHIP_POLICY_LABELS.SHOP_PAYS)
+    return { mode: 'SHOP_PAYS' };
+  if (label === EXCEL_SHIP_POLICY_LABELS.CUSTOMER_FIXED)
+    return { mode: 'CUSTOMER_FIXED', agreedFeeVnd };
+  if (label === EXCEL_SHIP_POLICY_LABELS.CUSTOMER_CARRIER_QUOTE)
+    return { mode: 'CUSTOMER_CARRIER_QUOTE' };
+  return undefined;
+}
+
 export function readTemplatePrices(
   sheet?: Worksheet,
 ): ReadonlyMap<string, string | null> {
@@ -279,19 +310,27 @@ export function readTemplatePrices(
 }
 
 function readPaymentOrders(sheet: Worksheet): OrderWorkbookRow[] {
+  const hasShipPolicy =
+    sheet.getCell('M1').value === EXCEL_SHIP_POLICY_COLUMNS[12];
+  const inputColumns = hasShipPolicy
+    ? EXCEL_SHIP_POLICY_COLUMNS
+    : PAYMENT_ORDER_COLUMNS;
+  const firstResultColumn = inputColumns.length + 1;
+  const fullColumnCount = inputColumns.length + ORDER_TOTAL_COLUMNS.length;
   if (
     sheet.rowCount > 101 ||
-    sheet.columnCount > 23 ||
-    (sheet.columnCount > 17 &&
-      (sheet.columnCount !== 23 ||
+    sheet.columnCount > fullColumnCount ||
+    (sheet.columnCount >= firstResultColumn &&
+      (sheet.columnCount !== fullColumnCount ||
         !ORDER_TOTAL_COLUMNS.every((header, index) => {
-          const value = sheet.getCell(1, index + 18).value;
+          const value = sheet.getCell(1, index + firstResultColumn).value;
           return (
             value === header || (index < 3 && value === `${header} (tự tính)`)
           );
         }))) ||
-    !PAYMENT_ORDER_COLUMNS.every((header, i) => {
+    !inputColumns.every((header, i) => {
       const value = sheet.getRow(1).getCell(i + 1).value;
+      if (hasShipPolicy) return value === header;
       return (
         value === header ||
         value === PAYMENT_TEMPLATE_COLUMNS[i] ||
@@ -317,23 +356,58 @@ function readPaymentOrders(sheet: Worksheet): OrderWorkbookRow[] {
     PREVIOUS_TEMPLATE_ORDER_CODE,
   ].includes(String(sheet.getCell('A1').value));
   const invalid = new Set<number>();
+  const policyCells = new Map<number, string>();
+  const rowIssues = new Map<number, OrderImportIssue[]>();
+  const addRowIssue = (row: number, issue: OrderImportIssue) => {
+    const issues = rowIssues.get(row) ?? [];
+    issues.push({ ...issue, row });
+    rowIssues.set(row, issues);
+  };
   for (let row = 2; row <= sheet.rowCount; row++) {
     const source = sheet.getRow(row);
     const cells = Array.from(
       { length: 15 },
       (_, i) => source.getCell(i + 1).value,
     );
-    cells[12] = source.getCell(14).value;
-    cells[13] = source.getCell(16).value;
-    cells[14] = source.getCell(17).value;
-    const amounts = [10, 11, 12, 13, 15].map((col) => {
+    const policyCell = source.getCell(hasShipPolicy ? 13 : 14).value;
+    cells[12] = policyCell;
+    cells[13] = source.getCell(hasShipPolicy ? 15 : 16).value;
+    cells[14] = source.getCell(hasShipPolicy ? 16 : 17).value;
+    const amounts = (
+      hasShipPolicy ? [10, 11, 12, 0, 14] : [10, 11, 12, 13, 15]
+    ).map((col, index) => {
+      if (col === 0) return '';
       try {
-        return text(source.getCell(col).value, 9);
+        const amount = text(source.getCell(col).value, 9);
+        if (amount && !PAYMENT_AMOUNT_PATTERN.test(amount)) {
+          if (hasShipPolicy) throw new Error('Invalid payment amount');
+          invalid.add(row);
+        }
+        return amount;
       } catch {
         invalid.add(row);
+        const details = EXCEL_PAYMENT_FIELDS[index];
+        if (hasShipPolicy && details)
+          addRowIssue(row, { ...details, reason: 'MONEY' });
         return '';
       }
     });
+    if (hasShipPolicy && policyCell != null && policyCell !== '') {
+      const label = typeof policyCell === 'string' ? policyCell.trim() : '';
+      const policy = readExcelShipPolicy(label, amounts[2] ?? '');
+      policyCells.set(row, label);
+      if (!policy)
+        addRowIssue(row, {
+          field: 'excelShipPolicy',
+          column: 'M',
+          reason: 'INVALID',
+        });
+      cells[12] = policy
+        ? policy.mode === 'SHOP_PAYS'
+          ? 'Người gửi'
+          : 'Người nhận'
+        : 'invalid';
+    }
     if (
       modern &&
       typeof cells[6] === 'string' &&
@@ -347,15 +421,14 @@ function readPaymentOrders(sheet: Worksheet): OrderWorkbookRow[] {
     }
     // The policy is about buyer freight, never the carrier invoice paid by the shop.
     if (
+      !hasShipPolicy &&
       modern &&
       !cells[12] &&
       amounts[2] &&
-      /^(0|[1-9]\d{0,11})$/.test(amounts[2]) &&
+      PAYMENT_AMOUNT_PATTERN.test(amounts[2]) &&
       BigInt(amounts[2]) > 0n
     )
       cells[12] = 'Khách trả phí giao hàng';
-    if (amounts.some((v) => v && !/^(0|[1-9]\d{0,11})$/.test(v)))
-      invalid.add(row);
     payments.set(row, amounts);
     cells[9] = '';
     cells[10] = amounts[4] ?? '';
@@ -364,7 +437,8 @@ function readPaymentOrders(sheet: Worksheet): OrderWorkbookRow[] {
     if (
       cells.slice(0, 9).every((v) => v == null || v === '') &&
       [12, 13].every((i) => !cells[i]) &&
-      amounts.every((v) => !v)
+      amounts.every((v) => !v) &&
+      (!hasShipPolicy || !invalid.has(row))
     ) {
       cells[11] = '';
     }
@@ -384,12 +458,52 @@ function readPaymentOrders(sheet: Worksheet): OrderWorkbookRow[] {
         : ([] as OrderImportIssue[]),
     };
     const values = payments.get(group.row) ?? [];
-    for (const row of group.excelRows ?? [group.row]) {
+    const label = policyCells.get(group.row) ?? '';
+    const fee = values[2] ?? '';
+    const policy = hasShipPolicy ? readExcelShipPolicy(label, fee) : undefined;
+    if (hasShipPolicy && !policy) {
+      group.invalidFields.push('excelShipPolicy');
       if (
+        !rowIssues
+          .get(group.row)
+          ?.some((issue) => issue.field === 'excelShipPolicy')
+      )
+        addRowIssue(group.row, {
+          field: 'excelShipPolicy',
+          column: 'M',
+          reason: 'INVALID',
+        });
+    }
+    if (policy && (policy.mode === 'CUSTOMER_FIXED') !== (fee !== ''))
+      addRowIssue(group.row, {
+        field: 'shippingChargeAmount',
+        column: 'L',
+        reason: policy.mode === 'SHOP_PAYS' ? 'FREE_SHIPPING' : 'INVALID',
+      });
+    for (const row of group.excelRows ?? [group.row]) {
+      if (hasShipPolicy) {
+        const otherLabel = policyCells.get(row);
+        if (otherLabel && otherLabel !== label)
+          addRowIssue(row, {
+            field: 'excelShipPolicy',
+            column: 'M',
+            reason: 'INCONSISTENT',
+          });
+        (payments.get(row) ?? []).forEach((value, index) => {
+          const details = EXCEL_PAYMENT_FIELDS[index];
+          if (value && value !== values[index] && details)
+            addRowIssue(row, { ...details, reason: 'INCONSISTENT' });
+        });
+        for (const issue of rowIssues.get(row) ?? []) {
+          group.issues.push(issue);
+          group.invalidFields.push(issue.field);
+        }
+      } else if (
         invalid.has(row) ||
         (payments.get(row) ?? []).some((v, i) => v && v !== values[i])
-      )
+      ) {
         group.invalidFields.push('paymentBreakdown');
+      }
     }
     if (!group.invalidFields.length) {
       const [
@@ -414,7 +528,14 @@ function readPaymentOrders(sheet: Worksheet): OrderWorkbookRow[] {
       );
       if (issue) {
         group.invalidFields.push('paymentBreakdown');
-        group.issues.push(issue);
+        const details =
+          hasShipPolicy &&
+          EXCEL_PAYMENT_FIELDS.find((entry) => entry?.field === issue.field);
+        group.issues.push(
+          details
+            ? { ...issue, row: group.row, column: details.column }
+            : issue,
+        );
       }
       group.payload['paymentBreakdown'] = p;
       group.payload['codAmount'] = (
@@ -426,7 +547,11 @@ function readPaymentOrders(sheet: Worksheet): OrderWorkbookRow[] {
         BigInt(p.shippingChargeAmount) - BigInt(p.shippingPaidAmount)
       ).toString();
     }
-    return group;
+    return {
+      ...group,
+      invalidFields: [...new Set(group.invalidFields)],
+      ...(policy ? { excelShipPolicy: policy } : {}),
+    };
   });
 }
 
@@ -553,20 +678,30 @@ export async function sellerSheetTemplate(
   };
 }
 
-export async function friendlyOrderTemplate(options: {
-  products: readonly { sku: string; name: string }[];
-  locations: readonly OrderLocation[];
-}): Promise<{ fileName: string; contentBase64: string }> {
+export async function friendlyOrderTemplate(
+  options: {
+    products: readonly { sku: string; name: string }[];
+    locations: readonly OrderLocation[];
+  },
+  hasShipPolicy = false,
+): Promise<{ fileName: string; contentBase64: string }> {
   const book = new Workbook();
   const sheet = book.addWorksheet('Don hang', {
     views: [{ state: 'frozen', ySplit: 1, xSplit: 1 }],
   });
-  sheet.addRow([...PAYMENT_TEMPLATE_COLUMNS]);
-  sheet.columns = PAYMENT_TEMPLATE_COLUMNS.map((header, i) => ({
+  const columns = hasShipPolicy
+    ? EXCEL_SHIP_POLICY_COLUMNS
+    : PAYMENT_TEMPLATE_COLUMNS;
+  const policyColumn = hasShipPolicy ? 13 : 14;
+  const monetaryColumns = hasShipPolicy
+    ? [7, 8, 9, 10, 11, 13]
+    : [7, 8, 9, 10, 11, 12, 14];
+  sheet.addRow([...columns]);
+  sheet.columns = columns.map((header, i) => ({
     header,
     width: i === 6 ? 45 : i === 3 ? 35 : 25,
-    ...(i === 16 ? { hidden: true } : {}),
-    style: { numFmt: [7, 8, 9, 10, 11, 12, 14].includes(i) ? '#,##0' : '@' },
+    ...(i === columns.length - 1 ? { hidden: true } : {}),
+    style: { numFmt: monetaryColumns.includes(i) ? '#,##0' : '@' },
   }));
   sheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
   sheet.getRow(1).fill = {
@@ -576,9 +711,9 @@ export async function friendlyOrderTemplate(options: {
   };
   sheet.getRow(1).height = 32;
   for (let row = 2; row <= 101; row++)
-    sheet.getCell(row, 17).value = randomUUID();
+    sheet.getCell(row, columns.length).value = randomUUID();
   const guide = book.addWorksheet('Huong dan');
-  writeOrderGuide(guide, options.products);
+  writeOrderGuide(guide, options.products, hasShipPolicy);
   const products = book.addWorksheet('San pham');
   products.addRow(['Sản phẩm', 'Giá bán mặc định (VND)', 'Mã SKU']);
   options.products.forEach((p) =>
@@ -645,16 +780,22 @@ export async function friendlyOrderTemplate(options: {
         errorTitle: 'Chọn sản phẩm',
         error: 'Chọn sản phẩm trong danh mục của bạn.',
       };
-    sheet.getCell(row, 14).dataValidation = {
+    sheet.getCell(row, policyColumn).dataValidation = {
       type: 'list',
       allowBlank: true,
-      formulae: ['"Shop miễn phí giao hàng,Khách trả phí giao hàng"'],
+      formulae: [
+        hasShipPolicy
+          ? `"${Object.values(EXCEL_SHIP_POLICY_LABELS).join(',')}"`
+          : '"Shop miễn phí giao hàng,Khách trả phí giao hàng"',
+      ],
       showErrorMessage: true,
-      error: 'Chọn shop miễn phí hoặc khách trả phí giao hàng.',
+      error: hasShipPolicy
+        ? 'Chọn một chính sách phí ship ở dòng đầu mỗi mã đơn.'
+        : 'Chọn shop miễn phí hoặc khách trả phí giao hàng.',
     };
   }
-  styleOrderTemplate(book);
-  writeOrderTotals(book);
+  styleOrderTemplate(book, hasShipPolicy);
+  writeOrderTotals(book, hasShipPolicy);
   return {
     fileName: 'orca-orders.xlsx',
     contentBase64: Buffer.from(await book.xlsx.writeBuffer()).toString(

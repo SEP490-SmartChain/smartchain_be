@@ -2,6 +2,8 @@ import type { OrderPaymentBreakdown } from './order-intake.types';
 
 export interface OrderImportIssue {
   field: string;
+  row?: number;
+  column?: string;
   reason:
     | 'QUANTITY'
     | 'MISSING_PRICE'

@@ -80,6 +80,35 @@ export function sellerView(row: SellerWithLines) {
 @Injectable()
 export class TariffRepository {
   constructor(private readonly db: PrismaService) {}
+
+  async freightMarkup(context: OrcaPlatformRlsContext) {
+    return this.db.withOrcaContext(context, async (tx) => {
+      const [row] = await tx.$queryRaw<
+        { setting: { markupVnd: string; version: number } }[]
+      >`
+        SELECT public.orca_freight_markup() AS setting
+      `;
+      if (!row) throw ratingError('MARKUP_NOT_FOUND');
+      return row.setting;
+    });
+  }
+
+  async saveFreightMarkup(
+    context: OrcaPlatformRlsContext,
+    expectedVersion: number,
+    markupVnd: string,
+  ) {
+    return this.db.withOrcaContext(context, async (tx) => {
+      const [row] = await tx.$queryRaw<
+        { setting: { markupVnd: string; version: number } | null }[]
+      >`
+        SELECT public.orca_save_freight_markup(${expectedVersion}::integer, ${markupVnd}) AS setting
+      `;
+      if (!row?.setting) throw ratingError('STALE_VERSION', true);
+      return row.setting;
+    });
+  }
+
   private async transact<T>(
     context: OrcaPlatformRlsContext,
     action:

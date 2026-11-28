@@ -351,6 +351,31 @@ DO $$ DECLARE helper text; BEGIN
  END IF;
 END $$;
 
+-- D11 settings helpers must also be available when CI provisions the API role after migrations.
+DO $$ BEGIN
+ IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'orca_app')
+   AND to_regprocedure('public.orca_seller_dispatch_policy()') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_seller_dispatch_policy(),
+    public.orca_save_seller_dispatch_policy(integer, boolean), public.orca_freight_markup(),
+    public.orca_save_freight_markup(integer, text),
+    public.orca_pick_parent_ready(uuid),
+    public.orca_store_dispatch_offer(uuid, uuid, integer, text, text, integer, jsonb, timestamptz),
+    public.orca_confirm_dispatch_offers(text, jsonb),
+    public.orca_seller_parcel_sku_estimates(uuid[]) TO orca_app;
+ END IF;
+ IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'orca_app')
+   AND to_regprocedure('public.orca_seller_dispatch_review(uuid)') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_seller_dispatch_review(uuid),
+    public.orca_confirm_packed_dispatch_review(uuid, uuid, uuid),
+    public.orca_dispatch_review_states(uuid[]) TO orca_app;
+ END IF;
+ IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'orca_app')
+   AND to_regprocedure('public.orca_seller_parcel_freight_reviews(uuid[])') IS NOT NULL THEN
+  GRANT EXECUTE ON FUNCTION public.orca_seller_order_freight_projection(uuid[]),
+    public.orca_seller_parcel_freight_reviews(uuid[]) TO orca_app;
+ END IF;
+END $$;
+
 -- Scoped warehouse aggregates and boolean eligibility/assignment helpers; PUBLIC EXECUTE is revoked.
 DO $$ DECLARE principal text; BEGIN
  IF to_regprocedure('public.orca_asn_warehouse_storage_capacity(uuid)') IS NOT NULL THEN

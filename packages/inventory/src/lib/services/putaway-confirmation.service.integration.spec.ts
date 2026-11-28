@@ -446,7 +446,10 @@ const enabled = Boolean(
         service().waiting(context(w.id, 'asn.read', ops)),
       ).rejects.toMatchObject({ code: 'INBOUND.PUTAWAY_FORBIDDEN' });
     });
-    async function taskFixture(capacities: readonly number[] = [1000]) {
+    async function taskFixture(
+      capacities: readonly number[] = [1000],
+      verifyLabels = true,
+    ) {
       const w = await warehouse(capacities),
         f = await received(w),
         planned = await planner.generate(f.record.id, f.tenantId);
@@ -471,6 +474,17 @@ const enabled = Boolean(
         lotScan: lot.lotCode,
         qty: task.qty,
       };
+      if (verifyLabels) {
+        for (const bin of w.bins) {
+          if (!bin.barcode) throw new Error('Fixture bin requires a QR');
+          await service().verifyLabels(
+            task.id,
+            task.version,
+            bin.barcode,
+            context(w.id, 'putaway.update', manager),
+          );
+        }
+      }
       return { w, f, task, input };
     }
     async function claim(
@@ -492,6 +506,62 @@ const enabled = Boolean(
       expectedVersion: version,
       toBinId: f.w.bins[1]!.id,
       reason: 'Closer safe aisle for the handling team',
+    });
+    it('requires scoped Manager label verification for the actual bin', async () => {
+      const f = await taskFixture([1000, 1000], false);
+      await claim(f);
+      const scope = context(f.w.id, 'inventory.update');
+      await expect(
+        service().confirm(f.task.id, f.input, scope),
+      ).rejects.toMatchObject({
+        code: 'INBOUND.PUTAWAY_LABELS_REQUIRED',
+      });
+      const target = f.w.bins[0]!;
+      const alternate = f.w.bins[1]!;
+      await expect(
+        service().verifyLabels(
+          f.task.id,
+          2,
+          target.barcode!,
+          context(f.w.id, 'putaway.update'),
+        ),
+      ).rejects.toMatchObject({ code: 'INBOUND.PUTAWAY_FORBIDDEN' });
+      await service().verifyLabels(
+        f.task.id,
+        2,
+        alternate.barcode!,
+        context(f.w.id, 'putaway.update', manager),
+      );
+      await expect(
+        service().confirm(f.task.id, f.input, scope),
+      ).rejects.toMatchObject({
+        code: 'INBOUND.PUTAWAY_LABELS_REQUIRED',
+      });
+      expect(
+        await owner.inventoryTransaction.count({
+          where: { refId: f.task.id, type: 'PUTAWAY' },
+        }),
+      ).toBe(0);
+      await service().verifyLabels(
+        f.task.id,
+        2,
+        target.barcode!,
+        context(f.w.id, 'putaway.update', manager),
+      );
+      await expect(
+        service().confirm(
+          f.task.id,
+          {
+            ...f.input,
+            skuScan: `ORCA:SKU:${f.f.product.id}`,
+            lotScan: `ORCA:LOT:${f.task.lotId}`,
+          },
+          scope,
+        ),
+      ).resolves.toMatchObject({
+        status: 'COMPLETED',
+        confirmedQty: f.input.qty,
+      });
     });
     it('SS-1304 retargets OPEN work with immutable Manager audit and no stock/QC effect', async () => {
       const f = await taskFixture([1000, 1000]);

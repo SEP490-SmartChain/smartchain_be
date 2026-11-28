@@ -977,6 +977,68 @@ const enabled = Boolean(
       ).rejects.toMatchObject({ code: 'INBOUND.ASN_INVALID_STATE' });
       expect(await owner.inventoryStock.count({ where: { tenantId } })).toBe(0);
     });
+    it('freezes all seven SKU fields on Submit and reuses the snapshot on retries', async () => {
+      const original = await owner.product.findUniqueOrThrow({
+        where: { id: productId },
+      });
+      const policy = {
+        trackLot: true,
+        manufactureRequired: true,
+        trackExpiry: true,
+        shelfLifeDays: 180,
+        minInboundShelfLifePct: 35.25,
+        minOutboundDays: 28,
+        nearExpiryDays: 15,
+      };
+      try {
+        await owner.product.update({ where: { id: productId }, data: policy });
+        const first = await repo.create(input(), ctx('asn.create'));
+        await repo.submit(first.id, first.version, ctx('asn.update'));
+        await owner.product.update({
+          where: { id: productId },
+          data: { shelfLifeDays: 18, minInboundShelfLifePct: 25 },
+        });
+        await repo.submit(first.id, first.version, ctx('asn.update'));
+        const second = await repo.create(input(), ctx('asn.create'));
+        await repo.submit(second.id, second.version, ctx('asn.update'));
+        const [left, right] = await Promise.all(
+          [first, second].map((asn) =>
+            owner.inboundShipment.findUniqueOrThrow({
+              where: { id: asn.id },
+              select: { lotExpiryPolicySnapshot: true },
+            }),
+          ),
+        );
+        expect(left?.lotExpiryPolicySnapshot).toEqual({
+          schemaVersion: 1,
+          byProductId: { [productId]: policy },
+        });
+        expect(right?.lotExpiryPolicySnapshot).toEqual({
+          schemaVersion: 1,
+          byProductId: {
+            [productId]: {
+              ...policy,
+              shelfLifeDays: 18,
+              minInboundShelfLifePct: 25,
+            },
+          },
+        });
+      } finally {
+        await owner.product.update({
+          where: { id: productId },
+          data: {
+            trackLot: original.trackLot,
+            trackExpiry: original.trackExpiry,
+            manufactureRequired: original.manufactureRequired,
+            shelfLifeDays: original.shelfLifeDays,
+            minInboundShelfLifePct: original.minInboundShelfLifePct,
+            minOutboundDays: original.minOutboundDays,
+            nearExpiryDays: original.nearExpiryDays,
+          },
+        });
+      }
+    });
+
     it('concurrent edits accept exactly one revision', async () => {
       const draft = await repo.create(input(), ctx('asn.create'));
       const results = await Promise.allSettled(

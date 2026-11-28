@@ -12,6 +12,11 @@ import { ApplicationError } from '@orca/shared';
 import { CarrierEndpointResolver } from '../adapters/carrier-endpoint.resolver';
 import { CredentialCrypto } from '../adapters/credential-crypto';
 import { CarrierPingHttpClient } from '../ports/carrier-ping-http.client';
+import type {
+  SellerGeoNode,
+  SellerQuotePreviewOutcome,
+  SellerQuoteScenario,
+} from '../seller-freight/shared';
 
 export interface CarrierQuoteScenario {
   readonly serviceId: string;
@@ -571,5 +576,156 @@ export class CarrierRateQuoteService {
       }),
     );
     return row?.etaDays ?? null;
+  }
+
+  /**
+   * Quote-only preview on pre-authorized SQL material for an active Seller Owner D2 warehouse.
+   * Performs zero database reads/writes and never leaks decrypted credentials or raw PII.
+   */
+  async quoteAuthorizedSellerMaterial(
+    scenario: SellerQuoteScenario,
+  ): Promise<SellerQuotePreviewOutcome> {
+    const toGeoNode = (node: SellerGeoNode): GeoNode => ({
+      code: node.code,
+      type: node.type,
+      name: node.name,
+      parent: node.parent ? toGeoNode(node.parent) : null,
+      locationMappings: Array.isArray(node.locationMappings)
+        ? [...node.locationMappings]
+        : [],
+    });
+
+    const originGeo = toGeoNode(scenario.originGeo);
+    const destinationGeo = toGeoNode(scenario.destinationGeo);
+    if (
+      originGeo.type !== 'WARD' ||
+      destinationGeo.type !== 'WARD' ||
+      !provinceOf(originGeo) ||
+      !provinceOf(destinationGeo)
+    ) {
+      return { kind: 'FAILED', reason: 'ADDRESS_UNMAPPED' };
+    }
+
+    const carrierScenario: CarrierQuoteScenario = {
+      serviceId: scenario.serviceId,
+      originDivisionCode: originGeo.code,
+      destinationDivisionCode: destinationGeo.code,
+      weightG: scenario.weightG,
+      lengthCm: scenario.lengthCm,
+      widthCm: scenario.widthCm,
+      heightCm: scenario.heightCm,
+      declaredValueVnd: scenario.declaredValueVnd,
+      codValueVnd: scenario.codValueVnd,
+      useAccountPickup: true,
+    };
+
+    try {
+      const transport =
+        this.config.get<string>('DISPATCH_CARRIER_TRANSPORT') ?? 'CARRIER';
+      let quoteResult: CarrierQuoteResult;
+
+      if (transport === 'MOCK3PL') {
+        if (
+          scenario.carrierAccount.environment !== DeploymentEnvironment.SANDBOX
+        ) {
+          return { kind: 'FAILED', reason: 'NO_QUOTE' };
+        }
+        quoteResult = await this.quoteSimulator(
+          scenario.carrierAccount.carrierCode,
+          carrierScenario,
+          originGeo,
+          destinationGeo,
+        );
+      } else if (transport === 'CARRIER') {
+        const expectedKeyVersion = this.config.get<string>(
+          'CREDENTIAL_ENCRYPTION_KEY_VERSION',
+        );
+        if (
+          expectedKeyVersion &&
+          scenario.carrierAccount.keyVersion !== expectedKeyVersion
+        ) {
+          return { kind: 'FAILED', reason: 'NO_QUOTE' };
+        }
+        const credentials = this.crypto.decrypt(
+          scenario.carrierAccount.encryptedCredentials,
+        );
+        const baseUrl =
+          scenario.resolvedBaseUrl ??
+          (await this.endpoints.resolveBaseUrl(
+            scenario.carrierAccount.carrierCode,
+            scenario.carrierAccount.environment,
+          ));
+
+        if (scenario.carrierAccount.carrierCode === 'GHN') {
+          const pickup = scenario.carrierAccount.pickupMapping;
+          if (
+            pickup &&
+            typeof pickup === 'object' &&
+            !Array.isArray(pickup) &&
+            typeof (pickup as Record<string, unknown>)['shop_id'] ===
+              'string' &&
+            (pickup as Record<string, unknown>)['shop_id'] !==
+              credentials['shopId']
+          ) {
+            return { kind: 'FAILED', reason: 'NO_QUOTE' };
+          }
+          quoteResult = await this.quoteGhn(
+            baseUrl,
+            credentials,
+            scenario.serviceCode,
+            carrierScenario,
+            originGeo,
+            destinationGeo,
+          );
+        } else if (scenario.carrierAccount.carrierCode === 'GHTK') {
+          quoteResult = await this.quoteGhtk(
+            baseUrl,
+            credentials,
+            scenario.serviceCode,
+            carrierScenario,
+            scenario.carrierAccount.pickupMapping,
+            originGeo,
+            destinationGeo,
+            scenario.zoneEtaDays,
+          );
+        } else {
+          return { kind: 'FAILED', reason: 'NO_QUOTE' };
+        }
+      } else {
+        return { kind: 'FAILED', reason: 'NO_QUOTE' };
+      }
+
+      const fee = quoteResult.quotedPriceVnd;
+      if (fee === null || !Number.isSafeInteger(fee) || fee <= 0) {
+        return { kind: 'FAILED', reason: 'NO_QUOTE' };
+      }
+      return {
+        kind: 'PRICED',
+        amountVnd: String(fee),
+        deliveryDays: quoteResult.deliveryDays,
+      };
+    } catch (error) {
+      if (
+        error instanceof ApplicationError &&
+        (error.category === 'DEPENDENCY_UNAVAILABLE' ||
+          error.category === 'DEPENDENCY_TIMEOUT' ||
+          error.code === 'CARRIER.TEMPORARILY_UNAVAILABLE')
+      ) {
+        return { kind: 'FAILED', reason: 'TEMPORARY' };
+      }
+      if (error instanceof Error && error.message.startsWith('RATE_QUOTE.')) {
+        if (
+          [
+            'RATE_QUOTE.GHN_WARD_NOT_FOUND',
+            'RATE_QUOTE.WARD_DIVISION_REQUIRED',
+            'RATE_QUOTE.GHTK_PICKUP_MAPPING_REQUIRED',
+          ].includes(error.message)
+        ) {
+          return { kind: 'FAILED', reason: 'ADDRESS_UNMAPPED' };
+        }
+        return { kind: 'FAILED', reason: 'NO_QUOTE' };
+      }
+      return { kind: 'FAILED', reason: 'TEMPORARY' };
+    }
   }
 }

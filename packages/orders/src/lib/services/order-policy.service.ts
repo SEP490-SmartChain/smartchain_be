@@ -8,6 +8,8 @@ import type {
   OrderPolicyDto,
   OrderPolicyView,
   OrderPolicyTransitionView,
+  SellerDispatchPolicyDto,
+  SellerDispatchPolicyView,
 } from '../dto/order-policy.dto';
 
 @Injectable()
@@ -55,6 +57,7 @@ export class OrderPolicyService {
     id: string,
     expectedVersion: number,
     action: 'CONFIRM_HOLD',
+    shipmentId?: string,
   ): Promise<OrderPolicyTransitionView> {
     if (context.actorScope !== 'TENANT' || context.action !== 'orders.update')
       throw orderIntakeError(
@@ -79,6 +82,18 @@ export class OrderPolicyService {
           'CONFLICT',
           'Reload the order before continuing.',
         );
+      if (shipmentId) {
+        const [result] = await tx.$queryRaw<
+          { approved: boolean }[]
+        >`SELECT public.orca_confirm_dispatch_auto_cod(${id}::uuid,${shipmentId}::uuid) AS approved`;
+        if (!result?.approved)
+          throw orderIntakeError(
+            'ORDERS.INVALID_STATE',
+            'CONFLICT',
+            'Reload the order to review the current parcel collection.',
+          );
+        return { id, status: order.status, version: order.version };
+      }
       const allowed =
         order.status === 'ON_HOLD' && order.holdReason === 'HOLD_RISKY_COD';
       if (!allowed)
@@ -126,6 +141,41 @@ export class OrderPolicyService {
       });
       await this.event(tx, context.tenantId, id, 'order.validated');
       return { id, status, version: order.version + 1 };
+    });
+  }
+
+  async dispatchPolicy(
+    context: OrcaDatabaseContext,
+  ): Promise<SellerDispatchPolicyView> {
+    return this.db.withOrcaActor(context, async (tx) => {
+      const [row] = await tx.$queryRaw<
+        { policy: SellerDispatchPolicyView }[]
+      >`SELECT public.orca_seller_dispatch_policy() AS policy`;
+      if (!row)
+        throw orderIntakeError(
+          'ORDERS.POLICY_UNAVAILABLE',
+          'BUSINESS_RULE',
+          'Dispatch policy is unavailable.',
+        );
+      return row.policy;
+    });
+  }
+
+  async saveDispatchPolicy(
+    context: OrcaDatabaseContext,
+    input: SellerDispatchPolicyDto,
+  ): Promise<SellerDispatchPolicyView> {
+    return this.db.withOrcaActor(context, async (tx) => {
+      const [row] = await tx.$queryRaw<
+        { policy: SellerDispatchPolicyView | null }[]
+      >`SELECT public.orca_save_seller_dispatch_policy(${input.expectedVersion}::integer, ${input.autoConfirm}) AS policy`;
+      if (!row?.policy)
+        throw orderIntakeError(
+          'ORDERS.STALE_VERSION',
+          'CONFLICT',
+          'Reload the dispatch policy before editing.',
+        );
+      return row.policy;
     });
   }
 

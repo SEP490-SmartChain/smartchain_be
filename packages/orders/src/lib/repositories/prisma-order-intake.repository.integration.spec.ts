@@ -22,6 +22,8 @@ import { plainToInstance } from 'class-transformer';
 import { IngestOrderDto } from '../dto/ingest-order.dto';
 import { FriendlyChannelOrderDto } from '../dto/friendly-channel-order.dto';
 import { ORDER_IMPORT_COLUMNS } from '../domain/order-workbook';
+import { friendlyOrderTemplate } from '../domain/friendly-order-workbook';
+import { EXCEL_SHIP_POLICY_LABELS } from '../domain/excel-ship-policy-labels';
 import { PrismaOrderIntakeRepository } from './prisma-order-intake.repository';
 import { BillingFacade } from '../ports/billing-facade';
 
@@ -549,7 +551,10 @@ function url(name: string): string {
         catalog,
         catalogModule.get(OrderLocationsService),
       );
-      const template = await importer.template(seller, false, true);
+      const template = await friendlyOrderTemplate({
+        products: await catalog.orderTemplateProducts(seller),
+        locations: await catalogModule.get(OrderLocationsService).list(seller),
+      });
       const book = new Workbook();
       await book.xlsx.load(
         Uint8Array.from(Buffer.from(template.contentBase64, 'base64')).buffer,
@@ -621,6 +626,126 @@ function url(name: string): string {
       await expect(
         importer.template({ ...seller, sellerUserId: staffUserId }),
       ).rejects.toMatchObject({ code: 'AUTH.FORBIDDEN' });
+    });
+
+    it('persists and replays an Excel carrier-quote policy and redacts its money to staff', async () => {
+      const importer = new OrderImportService(
+        new OrdersService(repository),
+        catalog,
+        catalogModule.get(OrderLocationsService),
+      );
+      const file = await importer.template(seller, false, true);
+      const book = new Workbook();
+      await book.xlsx.load(
+        Uint8Array.from(Buffer.from(file.contentBase64, 'base64')).buffer,
+      );
+      const sheet = book.getWorksheet('Don hang')!;
+      const code = `AUTO-${randomUUID()}`;
+      const cells = [
+        code,
+        'Khách thử',
+        '0900000001',
+        '12 Đường thử',
+        'Test province',
+        'Test ward',
+        'TEST-SKU',
+        2,
+        120000,
+        10000,
+        30000,
+        null,
+        EXCEL_SHIP_POLICY_LABELS.CUSTOMER_CARRIER_QUOTE,
+      ];
+      cells.forEach((value, index) => {
+        sheet.getCell(2, index + 1).value = value;
+      });
+      const bytes = Buffer.from(await book.xlsx.writeBuffer());
+      expect(await importer.import(seller, bytes, true)).toMatchObject({
+        ready: 1,
+        items: [
+          {
+            externalOrderCode: code,
+            goodsDueVnd: '200000',
+            finalOrderCodVnd: null,
+          },
+        ],
+      });
+      expect(
+        await owner.order.count({
+          where: { tenantId, externalOrderCode: code },
+        }),
+      ).toBe(0);
+
+      const result = await importer.import(seller, bytes);
+      const id = result.items[0]?.orderId;
+      if (!id) throw new Error('Expected accepted Excel order');
+      expect(
+        await owner.order.findUnique({
+          where: { id },
+          select: {
+            excelShipPolicy: true,
+            shippingChargeAmount: true,
+            shippingPaidAmount: true,
+          },
+        }),
+      ).toEqual({
+        excelShipPolicy: 'CUSTOMER_CARRIER_QUOTE',
+        shippingChargeAmount: null,
+        shippingPaidAmount: null,
+      });
+      expect(await importer.import(seller, bytes)).toMatchObject({
+        items: [{ orderId: id, existing: true }],
+      });
+      expect(
+        await owner.outboxEvent.count({
+          where: { aggregateId: id, type: 'order.received' },
+        }),
+      ).toBe(1);
+      sheet.getCell('M2').value = EXCEL_SHIP_POLICY_LABELS.CUSTOMER_FIXED;
+      sheet.getCell('L2').value = 0;
+      const changed = Buffer.from(await book.xlsx.writeBuffer());
+      expect(await importer.import(seller, changed, true)).toMatchObject({
+        items: [{ status: 'REJECTED', code: 'ORDERS.IDEMPOTENCY_CONFLICT' }],
+      });
+
+      const reader = new SellerOrdersService(app, directory);
+      const ownerRead = { ...seller, action: 'orders.read' } as const;
+      const detail = await reader.detail(ownerRead, id, true);
+      expect(detail).toMatchObject({
+        excelShipPolicy: { mode: 'CUSTOMER_CARRIER_QUOTE' },
+        paymentBreakdown: {
+          discountAmount: '10000',
+          goodsPaidAmount: '30000',
+          shippingChargeAmount: null,
+          shippingPaidAmount: null,
+        },
+        autoCod: {
+          state: 'PENDING',
+          goodsDueVnd: '200000',
+          parcelCount: null,
+          fixedCodSubtotalVnd: '0',
+          finalOrderCodVnd: null,
+        },
+      });
+      expect(
+        (await reader.list(ownerRead, { limit: 10, q: code }, true)).items[0],
+      ).toMatchObject({ autoCod: detail.autoCod });
+      const staff = { ...ownerRead, sellerUserId: staffUserId };
+      for (const view of [
+        await reader.detail(staff, id, false),
+        (await reader.list(staff, { limit: 10, q: code }, false)).items[0],
+      ]) {
+        expect(view).not.toHaveProperty('excelShipPolicy');
+        expect(view).not.toHaveProperty('paymentBreakdown');
+        expect(view).not.toHaveProperty('autoCod');
+      }
+      await expect(
+        reader.detail(
+          { ...ownerRead, tenantId: otherTenantId, sellerUserId: otherUserId },
+          id,
+          true,
+        ),
+      ).rejects.toMatchObject({ code: 'ORDERS.NOT_FOUND' });
     });
 
     it('friendly channel metadata and SKU intake require the active seller key and reuse durable acceptance', async () => {

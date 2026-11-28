@@ -285,7 +285,11 @@ export function sanitizeParamsForRole(
   const result: Record<string, RealtimePrimitive> = {};
   const stripFinancial = targetRole === 'WAREHOUSE_STAFF';
   for (const [key, value] of Object.entries(params)) {
-    if (stripFinancial && SENSITIVE_FIELD_PATTERN.test(key)) {
+    const isWaveCode =
+      key === 'waveCode' &&
+      typeof value === 'string' &&
+      /^PICK-[0-9a-f-]{36}$/i.test(value);
+    if (stripFinancial && SENSITIVE_FIELD_PATTERN.test(key) && !isWaveCode) {
       continue;
     }
     if (

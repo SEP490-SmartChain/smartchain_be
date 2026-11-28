@@ -48,6 +48,7 @@ import {
   type SellerOrderDetail,
   type SellerOrderPage,
   type OrderImportResult,
+  type ExcelShipPolicy,
 } from '@orca/orders';
 
 import {
@@ -56,6 +57,34 @@ import {
   ApiOkEnvelope,
   ApiPaginatedEnvelope,
 } from '../common/openapi/api-envelope.decorator';
+
+class ExcelShipPolicyDto {
+  @ApiProperty({
+    enum: ['SHOP_PAYS', 'CUSTOMER_FIXED', 'CUSTOMER_CARRIER_QUOTE'],
+  })
+  mode!: ExcelShipPolicy['mode'];
+  @ApiPropertyOptional({ description: 'Whole VND for CUSTOMER_FIXED.' })
+  agreedFeeVnd?: string;
+}
+
+class AutoCodDto {
+  @ApiProperty({ enum: ['PENDING', 'PARTIAL', 'FINAL'] }) state!: string;
+  @ApiProperty() goodsDueVnd!: string;
+  @ApiProperty() fixedParcelCount!: number;
+  @ApiProperty({ type: Number, nullable: true }) parcelCount!: number | null;
+  @ApiProperty() fixedCodSubtotalVnd!: string;
+  @ApiProperty({ type: String, nullable: true }) finalOrderCodVnd!:
+    | string
+    | null;
+}
+
+class AutoParcelCodDto {
+  @ApiProperty() goodsDueVnd!: string;
+  @ApiProperty({ type: String, nullable: true }) quotedFeeVnd!: string | null;
+  @ApiProperty({ type: String, nullable: true }) finalCodVnd!: string | null;
+  @ApiProperty({ type: String, format: 'uuid', nullable: true })
+  approvalShipmentId!: string | null;
+}
 
 class SellerOrderDto {
   @ApiPropertyOptional({ enum: ['SALES', 'WITHDRAWAL'] }) kind?: string;
@@ -73,8 +102,8 @@ class SellerOrderDto {
     properties: {
       discountAmount: { type: 'string' },
       goodsPaidAmount: { type: 'string' },
-      shippingChargeAmount: { type: 'string' },
-      shippingPaidAmount: { type: 'string' },
+      shippingChargeAmount: { type: 'string', nullable: true },
+      shippingPaidAmount: { type: 'string', nullable: true },
     },
     required: [
       'discountAmount',
@@ -83,7 +112,14 @@ class SellerOrderDto {
       'shippingPaidAmount',
     ],
   })
-  paymentBreakdown?: Record<string, string> | null;
+  paymentBreakdown?: Record<string, string | null> | null;
+  @ApiPropertyOptional({
+    type: ExcelShipPolicyDto,
+    description: 'Seller Owner only.',
+  })
+  excelShipPolicy?: ExcelShipPolicyDto;
+  @ApiPropertyOptional({ type: AutoCodDto, description: 'Seller Owner only.' })
+  autoCod?: AutoCodDto;
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty() externalOrderCode!: string;
   @ApiProperty() sourceChannel!: string;
@@ -188,6 +224,11 @@ class OrderFulfillmentDto {
   @ApiPropertyOptional({ description: 'Owner only, exact VND' })
   codAmount?: string;
   @ApiProperty({ type: [OrderLineDto] }) items!: OrderLineDto[];
+  @ApiPropertyOptional({
+    type: AutoParcelCodDto,
+    description: 'Seller Owner only.',
+  })
+  autoCod?: AutoParcelCodDto;
   @ApiProperty({ type: [OrderParcelDto] }) parcels!: OrderParcelDto[];
   @ApiProperty({ type: [OrderShipmentDto] }) shipments!: OrderShipmentDto[];
 }
@@ -246,6 +287,8 @@ class ImportIssueDto {
   reason!: string;
   @ApiPropertyOptional() amount?: string;
   @ApiPropertyOptional() maximum?: string;
+  @ApiPropertyOptional() row?: number;
+  @ApiPropertyOptional() column?: string;
 }
 class ImportRowDto {
   @ApiPropertyOptional() existing?: boolean;
@@ -258,6 +301,12 @@ class ImportRowDto {
   @ApiPropertyOptional() orderId?: string;
   @ApiPropertyOptional() code?: string;
   @ApiPropertyOptional({ type: [String] }) fields?: string[];
+  @ApiPropertyOptional({ type: ExcelShipPolicyDto })
+  excelShipPolicy?: ExcelShipPolicyDto;
+  @ApiPropertyOptional() goodsDueVnd?: string;
+  @ApiPropertyOptional({ type: String, nullable: true }) finalOrderCodVnd?:
+    | string
+    | null;
 }
 class ImportDto {
   @ApiPropertyOptional() ready?: number;
