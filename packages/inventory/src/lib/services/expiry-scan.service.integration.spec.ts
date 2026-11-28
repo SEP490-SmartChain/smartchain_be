@@ -1,8 +1,9 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
-import { PrismaService } from '@orca/db';
+import type { PrismaService } from '@orca/db';
 import { InventoryClock } from '../adapters/inventory-clock';
+import { createInventoryIntegrationPrisma } from '../repositories/integration-prisma.fixture';
 import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
 import { ExpiryScanService } from './expiry-scan.service';
 import { InventoryExpiryService } from './inventory-expiry.service';
@@ -39,10 +40,10 @@ function connection(name: string): string {
       owner = new PrismaClient({
         datasources: { db: { url: connection('INVENTORY_TEST_OWNER_URL') } },
       });
-      app = new PrismaService({
+      app = createInventoryIntegrationPrisma({
         datasources: { db: { url: connection('INVENTORY_TEST_APP_URL') } },
       });
-      worker = new PrismaService({
+      worker = createInventoryIntegrationPrisma({
         datasources: { db: { url: connection('INVENTORY_TEST_WORKER_URL') } },
       });
       principals = new IntegrationPrincipals(owner);

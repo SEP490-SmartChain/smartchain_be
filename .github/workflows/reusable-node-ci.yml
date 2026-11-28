@@ -250,7 +250,14 @@ jobs:
         if: steps.integration-plan.outputs.projects != ''
         env:
           PROJECTS: ${{ steps.integration-plan.outputs.projects }}
-        run: npx nx run-many -t integration --projects="$PROJECTS" --parallel=1
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          if [[ ",$PROJECTS," == *,inventory,* ]]; then
+            node scripts/collect-inventory-ci-diagnostics.mjs &
+            diagnostics_pid=$!
+            trap 'kill "$diagnostics_pid" 2>/dev/null || true; wait "$diagnostics_pid" 2>/dev/null || true' EXIT
+          fi
+          npx nx run-many -t integration --projects="$PROJECTS" --parallel=1
 
       - name: IAM integration tests (real PostgreSQL)
         if: steps.integration-plan.outputs.iam == 'true'

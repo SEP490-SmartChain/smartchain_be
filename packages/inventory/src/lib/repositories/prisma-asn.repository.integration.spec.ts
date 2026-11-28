@@ -1,8 +1,9 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
-import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import { type PrismaService, type OrcaRlsContext } from '@orca/db';
 import { PrismaAsnRepository } from './prisma-asn.repository';
+import { createInventoryIntegrationPrisma } from './integration-prisma.fixture';
 import { IntegrationPrincipals } from './integration-principals.fixture';
 
 function testUrl(name: string) {
@@ -74,7 +75,7 @@ const enabled = Boolean(
       owner = new PrismaClient({
         datasources: { db: { url: testUrl('INVENTORY_TEST_OWNER_URL') } },
       });
-      app = new PrismaService({
+      app = createInventoryIntegrationPrisma({
         datasources: { db: { url: testUrl('INVENTORY_TEST_APP_URL') } },
       });
       const [role] = await app.$queryRaw<

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { PrismaClient } from '@prisma/client';
 import { argon2id, hash } from 'argon2';
-import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import { type PrismaService, type OrcaRlsContext } from '@orca/db';
 import {
   isAsnReceivedEventV1,
   isAsnReceivedPayloadV1,
@@ -11,6 +11,7 @@ import {
   type UploadRateLimiter,
 } from '@orca/shared';
 import { InventoryClock } from '../adapters/inventory-clock';
+import { createInventoryIntegrationPrisma } from '../repositories/integration-prisma.fixture';
 import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
 import { PrismaAsnRepository } from '../repositories/prisma-asn.repository';
 import { AsnArrivalService } from './asn-arrival.service';
@@ -208,10 +209,8 @@ const edgeTicketKey = 'synthetic-wf05-test-server-ticket-key-only';
       owner = new PrismaClient({
         datasources: { db: { url: testUrl('INVENTORY_TEST_OWNER_URL') } },
       });
-      app = new PrismaService({
+      app = createInventoryIntegrationPrisma({
         datasources: { db: { url: testUrl('INVENTORY_TEST_APP_URL') } },
-        // This suite checks receipt behavior under RLS, independently of runtime latency.
-        transactionOptions: { timeout: 20_000 },
       });
       const [role] = await app.$queryRaw<
         { rolsuper: boolean; rolbypassrls: boolean }[]

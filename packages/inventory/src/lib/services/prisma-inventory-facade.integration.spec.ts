@@ -8,6 +8,7 @@ import { Queue, QueueEvents } from 'bullmq';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
 import { ApplicationError } from '@orca/shared';
 
+import { createInventoryIntegrationPrisma } from '../repositories/integration-prisma.fixture';
 import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
 import { PrismaInventoryFacade } from './prisma-inventory-facade';
 import { InventoryDetailService } from './inventory-detail.service';
@@ -52,7 +53,7 @@ integration(
         'connection_limit',
         String(connectionLimit),
       );
-      app = new PrismaService({
+      app = createInventoryIntegrationPrisma({
         datasources: { db: { url: boundedAppUrl.toString() } },
       });
       const [role] = await app.$queryRaw<
@@ -697,7 +698,7 @@ integration(
         !['127.0.0.1', 'localhost'].includes(url.hostname)
       )
         throw new Error('Only disposable worker database allowed.');
-      const worker = new PrismaService({
+      const worker = createInventoryIntegrationPrisma({
         datasources: { db: { url: workerUrl } },
       });
       try {
@@ -837,7 +838,7 @@ integration(
         where: { id: hold.reservationId },
         data: { expiresAt: new Date(0) },
       });
-      const worker = new PrismaService({
+      const worker = createInventoryIntegrationPrisma({
         datasources: { db: { url: workerUrl } },
       });
       const connection = { host: '127.0.0.1', port };
@@ -910,7 +911,7 @@ integration(
 
     it('SS-1125 keeps assignment/expiry races consistent and retries a deferred TTL key', async () => {
       if (!workerUrl) throw new Error('INVENTORY_TEST_WORKER_URL is required.');
-      const worker = new PrismaService({
+      const worker = createInventoryIntegrationPrisma({
         datasources: { db: { url: workerUrl } },
       });
       try {

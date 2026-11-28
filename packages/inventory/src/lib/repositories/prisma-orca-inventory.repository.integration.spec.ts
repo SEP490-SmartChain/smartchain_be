@@ -3,8 +3,9 @@ import { randomUUID } from 'node:crypto';
 
 import { type Prisma, PrismaClient } from '@prisma/client';
 
-import { type OrcaRlsContext, PrismaService } from '@orca/db';
+import { type OrcaRlsContext, type PrismaService } from '@orca/db';
 
+import { createInventoryIntegrationPrisma } from './integration-prisma.fixture';
 import { IntegrationPrincipals } from './integration-principals.fixture';
 import { PrismaInventoryReservationRepository } from './prisma-inventory-reservation.repository';
 import { PrismaInventoryStockRepository } from './prisma-inventory-stock.repository';
@@ -62,7 +63,7 @@ describeDatabase(
       owner = new PrismaClient({
         datasources: { db: { url: testUrl('INVENTORY_TEST_OWNER_URL') } },
       });
-      app = new PrismaService({
+      app = createInventoryIntegrationPrisma({
         datasources: { db: { url: testUrl('INVENTORY_TEST_APP_URL') } },
       });
       principals = new IntegrationPrincipals(owner);

@@ -18,9 +18,10 @@ import type {
   WarehouseZone,
 } from '@prisma/client';
 
-import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import { type PrismaService, type OrcaRlsContext } from '@orca/db';
 
 import { InventoryClock } from '../adapters/inventory-clock';
+import { createInventoryIntegrationPrisma } from '../repositories/integration-prisma.fixture';
 import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
 import { LotRecallService } from './lot-recall.service';
 import { LotTraceService } from './lot-trace.service';
@@ -817,7 +818,7 @@ function stringArrayField(value: unknown, key: string): string[] {
       owner = new PrismaClient({
         datasources: { db: { url: process.env['BILLING_TEST_OWNER_URL'] } },
       });
-      app = new PrismaService({
+      app = createInventoryIntegrationPrisma({
         datasources: { db: { url: process.env['BILLING_TEST_APP_URL'] } },
       });
       principals = new IntegrationPrincipals(owner);
