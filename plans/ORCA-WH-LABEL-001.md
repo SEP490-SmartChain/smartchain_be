@@ -100,6 +100,26 @@ node_modules/.bin/jest --config packages/inventory/jest.integration.config.cts \
   -t 'SS-1304 rejects sameDestination and rolls back proof/holds/stock$'
 ```
 
+### Hồi quy timeout khi duyệt phiếu và ghi tồn, 28/11/2026
+
+Log kế tiếp xác nhận UC-41 hết ngân sách Prisma ở 12,545 giây. UC-44 dừng ở bước ghi tồn của fixture với lỗi contention đã được chuyển sang thông báo chung. Cả hai ca qua khi chạy riêng trên PostgreSQL 15 với role hạn chế. Kiểm tra trước và sau sửa bằng cùng một độ trễ mô phỏng ở truy vấn khóa dòng nhận hàng. Mô phỏng kiểm tra được cơ chế hết hạn và cách hiển thị lỗi, còn nguyên nhân gây chậm trên runner và mã DB gốc của UC-44 trong lượt CI vẫn cần bằng chứng từ runner.
+
+Phạm vi kiểm thử đã yêu cầu sửa gồm hai spec `receipt-review.service.integration.spec.ts` và `putaway-confirmation.service.integration.spec.ts`. Cấp ngân sách 20 giây cho client ứng dụng của hai spec, dùng cùng client cho các bước tạo bằng chứng, duyệt phiếu và ghi tồn trong spec cất hàng để tránh mỗi fixture có ngân sách riêng. Các quyền RLS, thời gian chờ khóa, logic nghiệp vụ, ngân sách runtime và các test đo hiệu năng tiếp tục theo hợp đồng hiện tại. Chỉ chạy các ca UC-41, UC-44, `sameDestination` và hồi quy cạnh tranh liên quan. Không chạy CI local.
+
+Trên PostgreSQL 15 tạm với `orca_app` và `orca_worker_app`, baseline 2/2 ca qua khi không chèn độ trễ. Với truy vấn chậm 10,3 và 12,55 giây, baseline tái hiện cả hai lỗi. Cùng độ trễ sau sửa đạt 2/2. Sau khi bỏ độ trễ, các ca `sameDestination`, cạnh tranh di chuyển cùng phiên bản tồn và cạnh tranh duyệt cùng phiếu đạt 3/3. Prettier trên hai spec và `git diff --check` đạt. Review độc lập không có lỗi chặn. Các suite kiểm đếm đồng thời, giới hạn bằng chứng và cạnh tranh sức chứa ngoài hai spec vẫn có thể gặp lỗi tương tự dưới ngân sách 10 giây. Chưa xác minh lại trên runner GitHub Actions.
+
+```sh
+spec_dir=packages/inventory/src/lib/services
+node_modules/.bin/jest --config packages/inventory/jest.integration.config.cts \
+  --runInBand --runTestsByPath "$spec_dir/putaway-confirmation.service.integration.spec.ts" \
+  "$spec_dir/receipt-review.service.integration.spec.ts" \
+  -t 'reserves incoming putaway capacity even while the destination has no physical stock|uses a restricted directory and rejects tickets after cutoff or Owner revocation'
+node_modules/.bin/jest --config packages/inventory/jest.integration.config.cts \
+  --runInBand --runTestsByPath "$spec_dir/putaway-confirmation.service.integration.spec.ts" \
+  "$spec_dir/receipt-review.service.integration.spec.ts" \
+  -t 'SS-1304 rejects sameDestination and rolls back proof/holds/stock$|UC-44 two concurrent intents cannot spend the same stock revision$|serializes duplicate and competing decisions with one approval effect$'
+```
+
 ## Thứ tự và bước tiếp theo
 
 1. Sau duyệt, khóa parser/DTO, sự kiện và mốc chuyển sang yêu cầu quét lô. Xác minh kho thử có Manager, Staff và hàng/lô mẫu. Ghi vai trò, bản web/app và bằng chứng trước khi thay đổi.

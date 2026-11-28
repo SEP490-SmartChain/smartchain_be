@@ -210,6 +210,8 @@ const edgeTicketKey = 'synthetic-wf05-test-server-ticket-key-only';
       });
       app = new PrismaService({
         datasources: { db: { url: testUrl('INVENTORY_TEST_APP_URL') } },
+        // This suite checks receipt behavior under RLS, independently of runtime latency.
+        transactionOptions: { timeout: 20_000 },
       });
       const [role] = await app.$queryRaw<
         { rolsuper: boolean; rolbypassrls: boolean }[]
