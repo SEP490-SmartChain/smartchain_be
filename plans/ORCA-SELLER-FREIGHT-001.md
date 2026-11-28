@@ -669,3 +669,9 @@ Reviewer Codex độc lập đọc thay đổi API, SQL và Seller UI, kết lu�
 ### Hợp nhất P1–P3 với P4 và D11
 
 Đối chiếu `develop` local `a6760eae` và cập nhật P1–P3 `d5730726`. Xử lý merge và ghi bằng chứng tại [ORCA-BE-MERGE-001](./ORCA-BE-MERGE-001-PLAN.md).
+
+### Fixture Manager cho ca `db:rls` D11, 29/11/2026
+
+Người dùng duyệt cho `packages/db/prisma/tests/seller-dispatch-review.sql` tự tạo Manager có quyền đúng kho trong transaction của ca. Quyền kho của Manager dùng chung đã bị thu hồi bởi `orca-invariants.sql` trên CI #433. Dùng cùng Manager mới qua role ứng dụng hạn chế ở hai assertion trước và sau khi Seller xác nhận. Giữ logic phân quyền, API và migration hiện tại. Chỉ chạy file SQL D11 bằng `psql` trên PostgreSQL 15 tạm, có tái hiện trạng thái Manager dùng chung bị thu hồi. Không chạy CI local.
+
+Tạo PostgreSQL 15 dùng một lần, nạp migration, bootstrap và chỉ các dữ liệu nền cần cho ca D11. Mô phỏng thu hồi quyền kho đã commit của Manager cũ rồi chạy đúng file `seller-dispatch-review.sql` bằng `psql -X -q -v ON_ERROR_STOP=1 -f -`. Bản `4be9e05c` tái hiện lỗi ở assertion dòng 113. Bản sửa đạt 35/35 assertion. Kiểm sau `ROLLBACK` xác nhận quyền kho của Manager cũ vẫn bị thu hồi và Manager riêng của D11 không còn trong DB. `git diff --check` đạt. Review độc lập không có lỗi chặn.

@@ -1,5 +1,16 @@
 BEGIN;
 
+-- Use a dedicated Manager because the shared fixture tests warehouse revocation.
+INSERT INTO platform_users (id, email, password_hash, full_name, updated_at)
+VALUES ('00006360-0000-4000-8000-000000000001', 'dispatch-review-manager@example.test',
+  'synthetic-fixture-hash', 'Dispatch review test Manager', now());
+INSERT INTO platform_user_roles (id, platform_user_id, role_id, updated_at)
+SELECT gen_random_uuid(), '00006360-0000-4000-8000-000000000001', id, now()
+FROM roles WHERE code = 'WAREHOUSE_MANAGER' AND deleted_at IS NULL;
+INSERT INTO platform_user_warehouses (id, platform_user_id, warehouse_id, updated_at)
+VALUES (gen_random_uuid(), '00006360-0000-4000-8000-000000000001',
+  '00000400-0000-0000-0000-000000000001', now());
+
 SET LOCAL SESSION AUTHORIZATION orca_app;
 SELECT set_config('app.actor_scope', 'TENANT', true),
   set_config('app.current_tenant', '00000100-0000-0000-0000-000000000001', true),
@@ -70,7 +81,7 @@ GRANT SELECT ON d11_target TO orca_app;
 
 SET LOCAL SESSION AUTHORIZATION orca_app;
 SELECT set_config('app.actor_scope', 'PLATFORM', true),
-  set_config('app.platform_user', '00000300-0000-0000-0000-000000000003', true),
+  set_config('app.platform_user', '00006360-0000-4000-8000-000000000001', true),
   set_config('app.warehouse', '00000400-0000-0000-0000-000000000001', true),
   set_config('app.current_tenant', '', true), set_config('app.seller_user', '', true),
   set_config('app.orca_action', 'execution.read', true);
@@ -105,7 +116,7 @@ SELECT orca_test_assert((SELECT o.delivery_tier = 'EXPRESS' AND o.version = f.ve
   FROM d11_target f JOIN orders o ON o.id = f.id), 'D11 confirmation persists the chosen tier once');
 SET LOCAL SESSION AUTHORIZATION orca_app;
 SELECT set_config('app.actor_scope', 'PLATFORM', true),
-  set_config('app.platform_user', '00000300-0000-0000-0000-000000000003', true),
+  set_config('app.platform_user', '00006360-0000-4000-8000-000000000001', true),
   set_config('app.warehouse', '00000400-0000-0000-0000-000000000001', true),
   set_config('app.current_tenant', '', true), set_config('app.seller_user', '', true),
   set_config('app.orca_action', 'execution.read', true);
