@@ -87,6 +87,19 @@ Ca split trong `packages/inventory/src/lib/services/putaway-confirmation.service
 
 Kết quả PostgreSQL 16 tạm với `orca_app`: 2/2 ca tem qua, gồm chia đủ 7 đơn vị và chặn xác nhận khi chưa có đúng tem cho ô đích. Prettier trên tệp spec và `git diff --check` qua. Xem lệnh Jest tại [ORCA-ASN-POLICY-001](./ORCA-ASN-POLICY-001.md).
 
+### Hồi quy timeout khi kiểm tra từ chối đổi về cùng ô, 28/11/2026
+
+Log CI xác nhận transaction ghi bằng chứng phiếu nhập trong fixture hết hạn sau 10.199 giây, trước khi gọi thao tác đổi ô. Chạy riêng ca `SS-1304 sameDestination` với PostgreSQL tạm để đối chiếu. Cấp ngân sách 15 giây cho client Prisma dùng tạo bằng chứng trong fixture của spec cất hàng. Giữ ngân sách của client kiểm tra nghiệp vụ, giới hạn chờ khóa, quyền, API và schema hiện có. Ca này phải nhận `INBOUND.PUTAWAY_CONFLICT` khi chọn lại ô hiện tại và giữ các kiểm tra không ghi phiếu đổi ô hoặc cập nhật tồn. Mô phỏng độ trễ 10,2 giây trên database tạm để so sánh trước và sau sửa. Chỉ chạy đúng ca này, không chạy CI local.
+
+PostgreSQL 16 với role `orca_app`: lượt gốc không mô phỏng độ trễ đạt 1/1. Sau khi chèn độ trễ tạm 10,2 giây vào câu khóa phiếu trong bước presign, code cũ tái hiện Prisma `P2028` ở 10.208 giây. Với bản sửa và cùng độ trễ, ca đạt 1/1, 58 ca ngoài bộ lọc. Prettier trên spec và `git diff --check` qua. Nguyên nhân gây chậm riêng trên runner CI chưa xác minh.
+
+```sh
+node_modules/.bin/jest --config packages/inventory/jest.integration.config.cts \
+  --runInBand --runTestsByPath \
+  packages/inventory/src/lib/services/putaway-confirmation.service.integration.spec.ts \
+  -t 'SS-1304 rejects sameDestination and rolls back proof/holds/stock$'
+```
+
 ## Thứ tự và bước tiếp theo
 
 1. Sau duyệt, khóa parser/DTO, sự kiện và mốc chuyển sang yêu cầu quét lô. Xác minh kho thử có Manager, Staff và hàng/lô mẫu. Ghi vai trò, bản web/app và bằng chứng trước khi thay đổi.

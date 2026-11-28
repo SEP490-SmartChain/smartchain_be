@@ -43,6 +43,7 @@ const enabled = Boolean(
   () => {
     let owner: PrismaClient,
       app: PrismaService,
+      receiptEvidenceDb: PrismaService,
       worker: PrismaService,
       principals: IntegrationPrincipals,
       planner: PutawayPlanningService;
@@ -189,7 +190,7 @@ const enabled = Boolean(
           fromBinId: undefined,
         };
       await recordReceiptSessionEvidence(
-        app,
+        receiptEvidenceDb,
         clock,
         asn.id,
         context(w.id, 'asn_evidence.create'),
@@ -323,13 +324,17 @@ const enabled = Boolean(
       owner = new PrismaClient({
         datasources: { db: { url: testUrl('INVENTORY_TEST_OWNER_URL') } },
       });
-      app = new PrismaService({
-        datasources: { db: { url: testUrl('INVENTORY_TEST_APP_URL') } },
+      const appDatasource = { db: { url: testUrl('INVENTORY_TEST_APP_URL') } };
+      app = new PrismaService({ datasources: appDatasource });
+      receiptEvidenceDb = new PrismaService({
+        datasources: appDatasource,
+        // Give receipt evidence setup headroom on CI without changing the putaway client budget.
+        transactionOptions: { timeout: 15_000 },
       });
       worker = new PrismaService({
         datasources: { db: { url: testUrl('INVENTORY_TEST_WORKER_URL') } },
       });
-      for (const client of [app, worker]) {
+      for (const client of [app, receiptEvidenceDb, worker]) {
         const [role] = await client.$queryRaw<
           { rolsuper: boolean; rolbypassrls: boolean }[]
         >`SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user`;
@@ -342,6 +347,7 @@ const enabled = Boolean(
     });
     afterAll(async () => {
       await app?.$disconnect();
+      await receiptEvidenceDb?.$disconnect();
       await worker?.$disconnect();
       await owner?.$disconnect();
     });
@@ -824,13 +830,20 @@ const enabled = Boolean(
         if (kind === 'sameDestination') input.toBinId = f.task.toBinId;
         if (kind === 'source') input.toBinId = f.task.fromBinId!;
         if (kind === 'stale') input.expectedVersion = 2;
-        await expect(
-          overrides().overrideBin(
-            f.task.id,
-            input,
-            context(f.w.id, 'putaway.update', manager),
-          ),
-        ).rejects.toThrow();
+        const override = overrides().overrideBin(
+          f.task.id,
+          input,
+          context(f.w.id, 'putaway.update', manager),
+        );
+        if (kind === 'sameDestination') {
+          await expect(override).rejects.toMatchObject({
+            code: 'INBOUND.PUTAWAY_CONFLICT',
+            message:
+              'Reload the task with units remaining and choose a different destination.',
+          });
+        } else {
+          await expect(override).rejects.toThrow();
+        }
         expect(
           await owner.putawayBinOverride.count({
             where: { taskId: f.task.id },
