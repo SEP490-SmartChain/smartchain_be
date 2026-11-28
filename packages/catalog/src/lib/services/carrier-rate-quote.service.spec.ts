@@ -462,3 +462,281 @@ describe('CarrierRateQuoteService simulator transport', () => {
     });
   });
 });
+
+describe('CarrierRateQuoteService.quoteAuthorizedSellerMaterial (0 DB calls)', () => {
+  it('prices GHN, GHTK, MOCK3PL and maps ward/temporary failures without touching PrismaService', async () => {
+    const dbNeverCalled = {
+      withOrcaContext: jest.fn(() => {
+        throw new Error(
+          'DB must not be called inside quoteAuthorizedSellerMaterial',
+        );
+      }),
+    } as unknown as PrismaService;
+
+    const httpMock = {
+      request: jest.fn(
+        async (
+          req: CarrierPingHttpRequest,
+        ): Promise<CarrierPingHttpResponse> => {
+          if (req.url.includes('/v2/shipping-order/preview')) {
+            return {
+              status: 200,
+              data: {
+                code: 200,
+                data: {
+                  total_fee: 35000,
+                  expected_delivery_time: new Date(
+                    Date.now() + 86_400_000,
+                  ).toISOString(),
+                },
+              },
+            };
+          }
+          return {
+            status: 200,
+            data: {
+              success: true,
+              fee: { fee: 32000 },
+            },
+          };
+        },
+      ),
+    };
+
+    const ghnOriginGeo = {
+      code: '79001',
+      type: 'WARD' as const,
+      name: 'Linh Xuân',
+      parent: {
+        code: '79',
+        type: 'PROVINCE' as const,
+        name: 'Thành phố Hồ Chí Minh',
+        parent: null,
+        locationMappings: [],
+      },
+      locationMappings: [],
+    };
+    const destGeo = {
+      code: '01001',
+      type: 'WARD' as const,
+      name: 'Phúc Xá',
+      parent: {
+        code: '01',
+        type: 'PROVINCE' as const,
+        name: 'Thành phố Hà Nội',
+        parent: null,
+        locationMappings: [],
+      },
+      locationMappings: [],
+    };
+
+    const carrierSvc = new CarrierRateQuoteService(
+      new ConfigService({
+        DISPATCH_CARRIER_TRANSPORT: 'CARRIER',
+        CREDENTIAL_ENCRYPTION_KEY_VERSION: 'v1',
+      }),
+      dbNeverCalled,
+      {
+        decrypt: () => ({
+          apiToken: 'token-synthetic',
+          shopId: '123456',
+          partnerCode: 'ORCA',
+        }),
+      } as unknown as CredentialCrypto,
+      { resolveBaseUrl: jest.fn() } as unknown as CarrierEndpointResolver,
+      httpMock,
+    );
+
+    const ghnOut = await carrierSvc.quoteAuthorizedSellerMaterial({
+      carrierAccount: {
+        id: 'acc-ghn',
+        carrierId: 'car-ghn',
+        carrierCode: 'GHN',
+        environment: 'SANDBOX',
+        keyVersion: 'v1',
+        encryptedCredentials: {},
+        pickupMapping: { shop_id: '123456' },
+      },
+      serviceCode: '2',
+      serviceId: 'svc-2',
+      originGeo: ghnOriginGeo,
+      destinationGeo: destGeo,
+      zoneEtaDays: 2,
+      resolvedBaseUrl: 'http://ghn.test.invalid',
+      weightG: 500,
+      lengthCm: 20,
+      widthCm: 15,
+      heightCm: 10,
+      declaredValueVnd: 200000,
+      codValueVnd: 200000,
+    });
+    expect(ghnOut.kind).toBe('PRICED');
+    if (ghnOut.kind === 'PRICED') {
+      expect(ghnOut.amountVnd).toBe('35000');
+    }
+
+    const ghtkOut = await carrierSvc.quoteAuthorizedSellerMaterial({
+      carrierAccount: {
+        id: 'acc-ghtk',
+        carrierId: 'car-ghtk',
+        carrierCode: 'GHTK',
+        environment: 'SANDBOX',
+        keyVersion: 'v1',
+        encryptedCredentials: {},
+        pickupMapping: { pick_province: 'Hồ Chí Minh', pick_ward: 'Linh Xuân' },
+      },
+      serviceCode: 'road',
+      serviceId: 'svc-road',
+      originGeo: ghnOriginGeo,
+      destinationGeo: destGeo,
+      zoneEtaDays: 3,
+      resolvedBaseUrl: 'http://ghtk.test.invalid',
+      weightG: 500,
+      lengthCm: 20,
+      widthCm: 15,
+      heightCm: 10,
+      declaredValueVnd: 200000,
+      codValueVnd: 200000,
+    });
+    expect(ghtkOut).toEqual({
+      kind: 'PRICED',
+      amountVnd: '32000',
+      deliveryDays: 3,
+    });
+
+    httpMock.request.mockResolvedValueOnce({
+      status: 400,
+      data: { code: 400, message: 'Phường/xã người nhận không tồn tại' },
+    });
+    const unmapped = await carrierSvc.quoteAuthorizedSellerMaterial({
+      carrierAccount: {
+        id: 'acc-ghn',
+        carrierId: 'car-ghn',
+        carrierCode: 'GHN',
+        environment: 'SANDBOX',
+        keyVersion: 'v1',
+        encryptedCredentials: {},
+        pickupMapping: { shop_id: '123456' },
+      },
+      serviceCode: '2',
+      serviceId: 'svc-2',
+      originGeo: ghnOriginGeo,
+      destinationGeo: destGeo,
+      zoneEtaDays: 2,
+      resolvedBaseUrl: 'http://ghn.test.invalid',
+      weightG: 500,
+      lengthCm: 20,
+      widthCm: 15,
+      heightCm: 10,
+      declaredValueVnd: 200000,
+      codValueVnd: 200000,
+    });
+    expect(unmapped).toEqual({ kind: 'FAILED', reason: 'ADDRESS_UNMAPPED' });
+
+    httpMock.request.mockResolvedValueOnce({ status: 503, data: {} });
+    const tempErr = await carrierSvc.quoteAuthorizedSellerMaterial({
+      carrierAccount: {
+        id: 'acc-ghn',
+        carrierId: 'car-ghn',
+        carrierCode: 'GHN',
+        environment: 'SANDBOX',
+        keyVersion: 'v1',
+        encryptedCredentials: {},
+        pickupMapping: { shop_id: '123456' },
+      },
+      serviceCode: '2',
+      serviceId: 'svc-2',
+      originGeo: ghnOriginGeo,
+      destinationGeo: destGeo,
+      zoneEtaDays: 2,
+      resolvedBaseUrl: 'http://ghn.test.invalid',
+      weightG: 500,
+      lengthCm: 20,
+      widthCm: 15,
+      heightCm: 10,
+      declaredValueVnd: 200000,
+      codValueVnd: 200000,
+    });
+    expect(tempErr).toEqual({ kind: 'FAILED', reason: 'TEMPORARY' });
+    expect(dbNeverCalled.withOrcaContext).not.toHaveBeenCalled();
+  });
+
+  it('handles parent SQL JSONB nodes omitting locationMappings over MOCK3PL', async () => {
+    const dbNeverCalled = {
+      withOrcaContext: jest.fn(() => {
+        throw new Error('DB must not be called');
+      }),
+    } as unknown as PrismaService;
+    const mockHttp = {
+      request: jest.fn(
+        async (): Promise<CarrierPingHttpResponse> => ({
+          status: 200,
+          data: { chargedFeeVnd: '28000', deliveryDays: 3 },
+        }),
+      ),
+    };
+    const simSvc = new CarrierRateQuoteService(
+      new ConfigService({
+        DISPATCH_CARRIER_TRANSPORT: 'MOCK3PL',
+        DISPATCH_MOCK3PL_URL: 'http://127.0.0.1:18089',
+        DISPATCH_MOCK3PL_TOKEN: 'e2e-mock-token',
+        DISPATCH_MOCK3PL_SCENARIO: 'quote',
+      }),
+      dbNeverCalled,
+      { decrypt: jest.fn() } as unknown as CredentialCrypto,
+      { resolveBaseUrl: jest.fn() } as unknown as CarrierEndpointResolver,
+      mockHttp,
+    );
+
+    const out = await simSvc.quoteAuthorizedSellerMaterial({
+      carrierAccount: {
+        id: 'acc-ghtk',
+        carrierId: 'car-ghtk',
+        carrierCode: 'GHTK',
+        environment: 'SANDBOX',
+        keyVersion: 'E2E',
+        encryptedCredentials: {},
+        pickupMapping: {},
+      },
+      serviceCode: 'road',
+      serviceId: 'svc-road',
+      originGeo: {
+        code: '79001',
+        type: 'WARD',
+        name: 'Phường Linh Xuân',
+        parent: {
+          code: '79',
+          type: 'PROVINCE',
+          name: 'Thành phố Hồ Chí Minh',
+          parent: null,
+        },
+        locationMappings: [],
+      },
+      destinationGeo: {
+        code: '01001',
+        type: 'WARD',
+        name: 'Phường Phúc Xá',
+        parent: {
+          code: '01',
+          type: 'PROVINCE',
+          name: 'Thành phố Hà Nội',
+          parent: null,
+        },
+        locationMappings: [],
+      },
+      zoneEtaDays: null,
+      weightG: 500,
+      lengthCm: 20,
+      widthCm: 15,
+      heightCm: 10,
+      declaredValueVnd: 200000,
+      codValueVnd: 200000,
+    });
+
+    expect(out).toEqual({
+      kind: 'PRICED',
+      amountVnd: '28000',
+      deliveryDays: 3,
+    });
+  });
+});

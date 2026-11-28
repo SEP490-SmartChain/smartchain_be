@@ -182,6 +182,7 @@ const DATABASE_ACTION_GRANTS: Readonly<
   'withdrawal.create': { roles: ['SELLER_OWNER'] },
   'withdrawal.update': { roles: ['SELLER_OWNER'] },
   'orders.read': { roles: ['SELLER_OWNER', 'SELLER_STAFF'] },
+  'freight_quote.read': { roles: ['SELLER_OWNER'] },
   'catalog.read': { roles: ['SELLER_OWNER'] },
   'catalog.update': { roles: ['SELLER_OWNER'] },
   // UC-46 and UC-47 further narrow this union at their respective endpoints.
@@ -443,7 +444,9 @@ export function orcaDatabaseContext(
     throw forbidden();
   if (
     actor.sellerStatus === 'SUSPENDED' &&
-    (action === 'orders.create' || action === 'asn.create')
+    (action === 'orders.create' ||
+      action === 'asn.create' ||
+      action === 'freight_quote.read')
   )
     throw accountSuspended();
   const warehouse =

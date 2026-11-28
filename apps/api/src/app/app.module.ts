@@ -97,6 +97,7 @@ import { ProductSyncController } from './catalog/product-sync.controller';
 import { ProductsController } from './catalog/products.controller';
 import { ApiKeysController } from './iam/api-keys.controller';
 import { OrderIngestController } from './orders/order-ingest.controller';
+import { SellerFreightApiModule } from './orders/seller-freight';
 import { SellerOrdersController } from './orders/seller-orders.controller';
 import { SellerWithdrawalController } from './orders/seller-withdrawal.controller';
 import { StaffAccountsController } from './iam/staff-accounts.controller';
@@ -190,6 +191,7 @@ import { createLoggerParams } from './config/logger.config';
     ReconciliationModule.withClaimsStorage(UploadModule),
     UploadModule,
     PlatformModule,
+    SellerFreightApiModule,
   ],
   controllers: [
     OperationsExceptionsController,

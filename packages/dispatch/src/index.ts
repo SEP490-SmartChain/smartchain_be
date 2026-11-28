@@ -12,3 +12,7 @@ export * from './lib/adapters/axios-carrier-booking.client';
 export * from './lib/adapters/mock3pl-carrier-booking.client';
 export { OrderCancellationService } from './lib/services/order-cancellation.service';
 export * from './lib/dto/order-cancel.dto';
+export * from './lib/seller-freight/shared';
+export * from './lib/seller-freight/pricing';
+export * from './lib/seller-freight/order-lookup';
+export * from './lib/seller-freight/runtime';
