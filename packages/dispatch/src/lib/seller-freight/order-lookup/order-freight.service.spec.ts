@@ -812,57 +812,66 @@ describe('OrderFreightService (C06 D6/A8-A10)', () => {
     }
   });
 
-  it('surfaces confirmed outbound trackingNumber and carrierCode while omitting tracking fields for unbooked parcels', async () => {
-    const order = makeOrderFreightState({
-      orderId: '00001030-0000-4000-8000-000000000055',
-      children: [
-        makeProjectedChild({
-          fulfillmentOrderId: '00001050-0000-4000-8000-000000000051',
-          outboundShipment: {
-            hasConfirmed: true,
-            hasPending: false,
-            fingerprint: 's1:CONFIRMED:1:GHN84920173',
-            trackingNumber: 'GHN84920173',
-            carrierCode: 'GHN',
-          },
-          recordedFreight: {
-            billableEventId: 'ev-51',
-            amountVnd: '35000',
-            recordedAt: '2026-11-28T03:10:00.000Z',
-          },
-        }),
-        makeProjectedChild({
-          fulfillmentOrderId: '00001050-0000-4000-8000-000000000052',
-          sequenceNo: 2,
-          outboundShipment: {
-            hasConfirmed: false,
-            hasPending: false,
-            fingerprint: '',
-            trackingNumber: null,
-            carrierCode: null,
-          },
-        }),
-      ],
-    });
-    const h = createOrderHarness({ projectSequence: [[order]] });
+  it.each([false, true])(
+    'keeps recorded P3 waybills and unbooked parcels with D11 details enabled: %s',
+    async (includeDispatchReview) => {
+      const order = makeOrderFreightState({
+        orderId: '00001030-0000-4000-8000-000000000055',
+        children: [
+          makeProjectedChild({
+            fulfillmentOrderId: '00001050-0000-4000-8000-000000000051',
+            outboundShipment: {
+              hasConfirmed: true,
+              hasPending: false,
+              fingerprint: 's1:CONFIRMED:1:GHN84920173',
+              trackingNumber: 'GHN84920173',
+              carrierCode: 'GHN',
+            },
+            recordedFreight: {
+              billableEventId: 'ev-51',
+              amountVnd: '35000',
+              recordedAt: '2026-11-28T03:10:00.000Z',
+            },
+          }),
+          makeProjectedChild({
+            fulfillmentOrderId: '00001050-0000-4000-8000-000000000052',
+            sequenceNo: 2,
+            outboundShipment: {
+              hasConfirmed: false,
+              hasPending: false,
+              fingerprint: '',
+              trackingNumber: null,
+              carrierCode: null,
+            },
+          }),
+        ],
+      });
+      const h = createOrderHarness({ projectSequence: [[order]] });
 
-    const rows = await h.service.status(makeActorScope(), [order.orderId]);
-    const row = at(rows, 0) as Extract<OrderFreightRow, { state: 'VISIBLE' }>;
-    expect(at(row.parcels, 0)).toEqual({
-      fulfillmentOrderId: '00001050-0000-4000-8000-000000000051',
-      trackingNumber: 'GHN84920173',
-      carrierCode: 'GHN',
-      freight: {
-        state: 'RECORDED',
-        amountVnd: '35000',
-        recordedAt: '2026-11-28T03:10:00.000Z',
-      },
-    });
-    expect(at(row.parcels, 1)).toEqual({
-      fulfillmentOrderId: '00001050-0000-4000-8000-000000000052',
-      freight: {
-        state: 'NOT_QUOTED',
-      },
-    });
-  });
+      const rows = await h.service.status(
+        makeActorScope(),
+        [order.orderId],
+        includeDispatchReview,
+      );
+      const row = at(rows, 0) as Extract<OrderFreightRow, { state: 'VISIBLE' }>;
+      expect(at(row.parcels, 0)).toEqual({
+        fulfillmentOrderId: '00001050-0000-4000-8000-000000000051',
+        ...(includeDispatchReview ? { parcelNumber: 1 } : {}),
+        trackingNumber: 'GHN84920173',
+        carrierCode: 'GHN',
+        freight: {
+          state: 'RECORDED',
+          amountVnd: '35000',
+          recordedAt: '2026-11-28T03:10:00.000Z',
+        },
+      });
+      expect(at(row.parcels, 1)).toEqual({
+        fulfillmentOrderId: '00001050-0000-4000-8000-000000000052',
+        ...(includeDispatchReview ? { parcelNumber: 2 } : {}),
+        freight: {
+          state: 'NOT_QUOTED',
+        },
+      });
+    },
+  );
 });

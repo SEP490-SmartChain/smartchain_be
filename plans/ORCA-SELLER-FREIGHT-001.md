@@ -665,3 +665,7 @@ Reviewer Codex độc lập đọc thay đổi API, SQL và Seller UI, kết lu�
 
 - `jest --config apps/api/jest.config.cts --runInBand --runTestsByPath apps/api/src/app/ss-1302-route-permissions.spec.ts` lọc inventory controller/handler và quyền của đúng 9 route mới ở ASN, D11 và tem kho. Đạt 23/23, gồm đối chiếu đăng ký controller, từ chối truy cập ẩn danh và kiểm bảy vai trò.
 - Tổng 33/33 test đích danh từ bốn tệp. Prettier, rà kiểu TypeScript trên bốn tệp và `git diff --check` đều qua. Reviewer độc lập kiểm thực tế bốn diff và kết luận PASS. Trong lượt sửa này không chạy bộ CI local, hook commit hoặc push.
+
+### Hợp nhất P1–P3 với P4 và D11
+
+Đối chiếu `develop` local `a6760eae` và cập nhật P1–P3 `d5730726`. Xử lý merge và ghi bằng chứng tại [ORCA-BE-MERGE-001](./ORCA-BE-MERGE-001-PLAN.md).
