@@ -113,6 +113,10 @@ BEGIN
       CONTINUE;
     END IF;
     EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON public.%I', t.table_name);
+    -- Adjustment history uses its own warehouse-scoped read policy.
+    IF t.table_name = 'asn_policy_adjustments' THEN
+      CONTINUE;
+    END IF;
     -- ORCA migrations own resource/action/seller/warehouse policies. Re-running
     -- bootstrap must not restore the legacy tenant-only permissive policy.
     IF EXISTS (
@@ -132,6 +136,19 @@ BEGIN
   END LOOP;
 END
 $$;
+
+-- Restore the migration's scoped grants for application roles created after replay.
+DO $$ DECLARE principal text; BEGIN
+ IF to_regprocedure('public.orca_create_asn_policy_adjustment(uuid,uuid,uuid,uuid,integer,text,jsonb,jsonb)') IS NOT NULL THEN
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('REVOKE INSERT, UPDATE, DELETE ON public.asn_policy_adjustments FROM %I', principal);
+    EXECUTE format('GRANT SELECT ON public.asn_policy_adjustments TO %I', principal);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_create_asn_policy_adjustment(uuid,uuid,uuid,uuid,integer,text,jsonb,jsonb), public.orca_verify_asn_adjustment_relabel(uuid,uuid,uuid,text) TO %I', principal);
+   END IF;
+  END LOOP;
+ END IF;
+END $$;
 
 
 -- 2A. Một số bảng cấu hình cho phép tenant đọc cả dòng dùng chung (tenant_id IS NULL),

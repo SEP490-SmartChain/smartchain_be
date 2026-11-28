@@ -1520,7 +1520,7 @@ const enabled = Boolean(
       ).rejects.toMatchObject({ code: 'INBOUND.PUTAWAY_CONFLICT' });
     });
     it('split tasks conserve recognized quantity and each destination posts only its own part', async () => {
-      const f = await taskFixture([400, 400]),
+      const f = await taskFixture([400, 400], false),
         tasks = await owner.putawayTask.findMany({
           where: { receivingRecordId: f.f.record.id },
           include: { orcaToBin: true },
@@ -1532,6 +1532,14 @@ const enabled = Boolean(
       });
       let remaining = 7;
       for (const t of tasks) {
+        const barcode = t.orcaToBin.barcode;
+        if (!barcode) throw new Error('Fixture bin requires a QR');
+        await service().verifyLabels(
+          t.id,
+          t.version,
+          barcode,
+          context(f.w.id, 'putaway.update', manager),
+        );
         await service().assign(
           t.id,
           { operationKey: randomUUID(), expectedVersion: 1, assigneeId: staff },

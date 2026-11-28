@@ -81,6 +81,22 @@ Kiểm tra checkout Mobile `feat/noti` đang có diff ngày 28/11/2026. Chạy `
 - `jest --config apps/api/jest.config.cts --runInBand --runTestsByPath apps/api/src/app/inbound/ss-1302-field-download-privacy.spec.ts -t 'returns seller quantities|keeps declarations visible|exposes the submitted policy source'` đạt 5/5. Bản mặc định giữ schema cũ. Bản yêu cầu phiên bản 2 trả nguồn bản chốt. Kiểm qua HTTP loopback với Prisma fixture.
 - Bảng audit route kiểm quyền Manager ở ba thao tác điều chỉnh ASN. Xem lệnh và tổng số ca ở [master plan D11](./ORCA-SELLER-FREIGHT-001.md).
 
+### Hồi quy quyền điều chỉnh ASN sau khi cấp role, 28/11/2026
+
+Trong `scripts/sql/00-rls-bootstrap.sql`, khôi phục quyền gọi hai hàm tạo điều chỉnh và xác minh tem mới cho role ứng dụng nếu được tạo sau migration. Bảo toàn kiểm tra Manager theo kho trong hàm và quyền đọc có giới hạn của bảng điều chỉnh. Bảng lịch sử chỉ được ghi qua hàm đã kiểm quyền. Giữ API và migration hiện có. Xác minh quyền của ứng dụng, worker và PUBLIC trên PostgreSQL tạm. Chạy đích danh ca Manager điều chỉnh, giữ bằng chứng và kiểm lại cùng lô. Không chạy CI local.
+
+Tái hiện ca ASN trước sửa trên PostgreSQL 16 tạm. Migration cấp quyền cho `app_user` đã có, role `orca_app` tạo sau migration thiếu `EXECUTE` trên cả hai hàm. Sau sửa, cả hai role ứng dụng gọi được hàm và chỉ có quyền đọc trực tiếp bảng lịch sử. Worker và PUBLIC không được gọi hàm, và bảng không dùng policy theo tenant chung. Ca Manager điều chỉnh, thử gọi lại cùng mã thao tác, giữ bằng chứng và kiểm lại cùng lô qua. Cùng lượt chạy, hai ca tem đích danh đều qua. Tổng 3/3, 85 ca ngoài bộ lọc được bỏ qua.
+
+Kiểm riêng từ trạng thái bootstrap cũ đã tạo policy theo tenant chung. Chạy bootstrap mới hai lần liên tiếp trên PostgreSQL tạm và kiểm lại ACL cùng policy, tất cả qua. Review độc lập cho bootstrap và spec chia tác vụ không có lỗi chặn.
+
+```sh
+node_modules/.bin/jest --config packages/inventory/jest.integration.config.cts \
+  --runInBand --runTestsByPath \
+  packages/inventory/src/lib/services/putaway-confirmation.service.integration.spec.ts \
+  packages/inventory/src/lib/services/receipt-review.service.integration.spec.ts \
+  -t 'split tasks conserve recognized quantity|keeps prior evidence and recounts the same unposted lot|requires scoped Manager label verification for the actual bin'
+```
+
 ## Rollout và bước tiếp theo
 
 1. Duyệt cách xử lý phiếu cũ, mobile và điều kiện hiệu chỉnh và thẩm quyền xử lý sau khi đã ghi tồn. Sau đó khóa kiểu dữ liệu, phiên bản projection, bảng trạng thái điều chỉnh và hiệu lực các quyền trước khi triển khai.

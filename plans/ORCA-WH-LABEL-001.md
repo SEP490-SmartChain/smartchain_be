@@ -81,6 +81,12 @@ Kiểm tra checkout Mobile `feat/noti` đang có diff ngày 28/11/2026. Chạy `
 - `jest --config packages/allocation/jest.config.cts --runInBand --runTestsByPath packages/allocation/src/lib/services/allocation-services.spec.ts -t 'PickingService.confirm without a lot scan'` đạt 4/4. Mặc định chặn thiếu mã lô. Cờ rollback chỉ chấp nhận một lô không theo dõi hạn.
 - Bảng audit route kiểm hai route tem kho chỉ dành cho Manager. Xem lệnh và tổng số ca ở [master plan D11](./ORCA-SELLER-FREIGHT-001.md).
 
+### Hồi quy ca chia tác vụ cất hàng, 28/11/2026
+
+Ca split trong `packages/inventory/src/lib/services/putaway-confirmation.service.integration.spec.ts` phải xác minh tem với Manager cho đúng từng tác vụ và ô đích trước khi Staff xác nhận. Giữ các kiểm tra số lượng, tồn kho, trạng thái phiếu và quyền trên API hiện có. Chạy đích danh ca split và ca từ chối xác nhận khi thiếu tem đúng ô trên PostgreSQL tạm với role ứng dụng hạn chế. Không chạy CI local.
+
+Kết quả PostgreSQL 16 tạm với `orca_app`: 2/2 ca tem qua, gồm chia đủ 7 đơn vị và chặn xác nhận khi chưa có đúng tem cho ô đích. Prettier trên tệp spec và `git diff --check` qua. Xem lệnh Jest tại [ORCA-ASN-POLICY-001](./ORCA-ASN-POLICY-001.md).
+
 ## Thứ tự và bước tiếp theo
 
 1. Sau duyệt, khóa parser/DTO, sự kiện và mốc chuyển sang yêu cầu quét lô. Xác minh kho thử có Manager, Staff và hàng/lô mẫu. Ghi vai trò, bản web/app và bằng chứng trước khi thay đổi.
