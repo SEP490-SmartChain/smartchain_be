@@ -43,6 +43,7 @@ import {
   ReturnPageResponseDto,
   ReturnEligiblePageResponseDto,
   ReturnBinPageResponseDto,
+  ReturnPickupDefaultResponseDto,
 } from './return-workflow-response.dto';
 class ReturnResultDto {
   @ApiProperty() id!: string;
@@ -116,6 +117,24 @@ export class ReturnWorkflowController {
     return this.service.eligible(
       this.context(actor, 'returns.create', wh),
       q.cursor,
+    );
+  }
+  @Get('eligible/:fulfillmentOrderId/pickup')
+  @RequireOrcaAction('returns.create')
+  @ApiOperation({
+    summary:
+      'Original recipient of one delivered parcel, used to prefill the return pickup',
+  })
+  @ApiOkEnvelope(ReturnPickupDefaultResponseDto)
+  pickupDefault(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' })) wh: string,
+    @Param('fulfillmentOrderId', new ParseUUIDPipe({ version: '4' }))
+    fulfillmentOrderId: string,
+  ) {
+    return this.service.pickupDefault(
+      this.context(actor, 'returns.create', wh),
+      fulfillmentOrderId,
     );
   }
   @Post()

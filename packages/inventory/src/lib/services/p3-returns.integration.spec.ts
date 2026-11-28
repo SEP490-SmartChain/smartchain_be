@@ -1216,6 +1216,47 @@ class PrivateEvidence extends EvidenceStorage {
       expect(foreignEligible.items).toHaveLength(0);
     });
 
+    it('returns the original recipient as pickup default only for a scoped parcel inside the window', async () => {
+      const parcel = await seedParcel([4]);
+
+      const pickup = await service.pickupDefault(
+        sellerContext('returns.create'),
+        parcel.fulfillmentOrderId,
+      );
+
+      expect(pickup).toEqual({
+        name: 'Synthetic Person',
+        phone: '0000000123',
+        address: 'Synthetic private address',
+        provinceCode: '01',
+        wardCode: '00001',
+      });
+      await expect(
+        service.pickupDefault(
+          await foreignSellerContext('returns.create'),
+          parcel.fulfillmentOrderId,
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.NOT_FOUND' });
+      await expect(
+        service.pickupDefault(
+          sellerContext('returns.read'),
+          parcel.fulfillmentOrderId,
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.FORBIDDEN' });
+
+      const stale = await seedParcel([4]);
+      await owner.shipment.update({
+        where: { id: stale.shipmentId },
+        data: { deliveredAt: new Date(Date.now() - 8 * 86400000) },
+      });
+      await expect(
+        service.pickupDefault(
+          sellerContext('returns.create'),
+          stale.fulfillmentOrderId,
+        ),
+      ).rejects.toMatchObject({ code: 'INVENTORY.RETURN_WINDOW_CLOSED' });
+    });
+
     it('records only the reverse booking intent, rejects stale versions and foreign scope', async () => {
       const parcel = await seedParcel([4]);
       const requested = await requestReturn(parcel, [{ index: 0, qty: 2 }]);

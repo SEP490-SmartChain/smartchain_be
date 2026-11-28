@@ -232,6 +232,7 @@ const AUDIT: readonly ControllerAudit[] = [
       ],
       bins: RECEIVERS,
       eligible: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+      pickupDefault: ['SELLER_OWNER', 'OPS_DISPATCHER'],
       request: ['SELLER_OWNER', 'OPS_DISPATCHER'],
       authorize: ['OPS_DISPATCHER'],
       cancel: OWNER,

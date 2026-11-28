@@ -71,6 +71,13 @@ export class ReturnEligiblePageResponseDto {
     | string
     | null;
 }
+export class ReturnPickupDefaultResponseDto {
+  @ApiProperty() name!: string;
+  @ApiProperty() phone!: string;
+  @ApiProperty() address!: string;
+  @ApiProperty() provinceCode!: string;
+  @ApiProperty() wardCode!: string;
+}
 export class ReturnBinResponseDto {
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty() code!: string;
