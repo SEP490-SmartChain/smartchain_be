@@ -17,6 +17,7 @@ import {
   RateCollectionTrigger,
 } from '@prisma/client';
 import { Queue, type Job } from 'bullmq';
+import { randomUUID } from 'node:crypto';
 
 import { CatalogModule, CarrierRateQuoteService } from '@orca/catalog';
 import { DbModule, PrismaService } from '@orca/db';
@@ -50,6 +51,56 @@ function sanitizedErrorCode(error: unknown): string {
   return match
     ? `RATE_COLLECTION.${match[1]}`
     : 'RATE_COLLECTION.PROVIDER_ERROR';
+}
+
+/** Reserves a single daily job under the worker's separate read and create actions. */
+export function reserveScheduledCollection(
+  db: PrismaService,
+  account: { id: string; carrierId: string },
+  idempotencyKey: string,
+  contentHash: string,
+): Promise<{ id: string; status: RateCollectionStatus }> {
+  return db.withSystemJobContext(
+    'rate_collection',
+    'carrier_purchase.read',
+    async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${idempotencyKey}, 0))`;
+      const existing = await tx.rateCollectionJob.findFirst({
+        where: {
+          carrierAccountId: account.id,
+          triggeredBy: RateCollectionTrigger.SCHEDULE,
+          idempotencyKey,
+        },
+        select: { id: true, status: true },
+      });
+      if (existing) return existing;
+      await PrismaService.applyOrcaContext(tx, {
+        actorScope: 'SYSTEM',
+        systemJob: 'rate_collection',
+        action: 'carrier_purchase.create',
+      });
+      const id = randomUUID();
+      // The create action may insert, but RLS forbids reading the inserted row via RETURNING.
+      const inserted = await tx.rateCollectionJob.createMany({
+        data: {
+          id,
+          carrierId: account.carrierId,
+          carrierAccountId: account.id,
+          source: RateCollectionSource.SANDBOX_API,
+          environment: DeploymentEnvironment.SANDBOX,
+          status: RateCollectionStatus.PENDING,
+          recordCount: 0,
+          triggeredBy: RateCollectionTrigger.SCHEDULE,
+          isSample: true,
+          idempotencyKey,
+          contentHash,
+        },
+      });
+      if (inserted.count !== 1)
+        throw new Error('RATE_COLLECTION.SCHEDULE_INSERT_FAILED');
+      return { id, status: RateCollectionStatus.PENDING };
+    },
+  );
 }
 
 @Injectable()
@@ -152,31 +203,11 @@ export class RateCollectionProcessor extends WorkerHost {
         account.id,
         scenarioIds.map((row) => row.id),
       );
-      const collection = await this.db.withSystemJobContext(
-        'rate_collection',
-        'carrier_purchase.create',
-        async (tx) => {
-          const existing = await tx.rateCollectionJob.findFirst({
-            where: { carrierAccountId: account.id, idempotencyKey },
-            select: { id: true, status: true },
-          });
-          if (existing) return existing;
-          return tx.rateCollectionJob.create({
-            data: {
-              carrierId: account.carrierId,
-              carrierAccountId: account.id,
-              source: RateCollectionSource.SANDBOX_API,
-              environment: DeploymentEnvironment.SANDBOX,
-              status: RateCollectionStatus.PENDING,
-              recordCount: 0,
-              triggeredBy: RateCollectionTrigger.SCHEDULE,
-              isSample: true,
-              idempotencyKey,
-              contentHash,
-            },
-            select: { id: true, status: true },
-          });
-        },
+      const collection = await reserveScheduledCollection(
+        this.db,
+        account,
+        idempotencyKey,
+        contentHash,
       );
       if (
         collection.status === RateCollectionStatus.PENDING ||

@@ -110,3 +110,126 @@ describe('RateCollectionProcessor.process', () => {
     );
   });
 });
+
+describe('scheduled-sweep', () => {
+  function schedule(existing: { id: string; status: string } | null = null) {
+    const add = jest.fn();
+    const findFirst = jest.fn().mockResolvedValue(existing);
+    const createMany = jest.fn().mockResolvedValue({ count: 1 });
+    const lock = jest.fn();
+    const applyContext = jest.fn();
+    const tx = {
+      carrierAccount: {
+        findMany: jest
+          .fn()
+          .mockResolvedValue([
+            { id: carrierAccountId, carrierId, warehouseId: 'w' },
+          ]),
+      },
+      rateCollectionScenario: {
+        findMany: jest.fn().mockResolvedValue([{ id: 's' }]),
+      },
+      rateCollectionJob: { findFirst, createMany },
+      $executeRaw: lock,
+      $queryRaw: applyContext,
+    };
+    const withSystemJobContext = jest.fn(
+      async (
+        _job: string,
+        _action: string,
+        run: (transaction: typeof tx) => Promise<unknown>,
+      ) => run(tx),
+    );
+    const processor = new RateCollectionProcessor(
+      { withSystemJobContext } as unknown as PrismaService,
+      {} as CarrierRateQuoteService,
+      { ensureGenerated: jest.fn() } as unknown as RateSamplePlannerService,
+      {} as RateChangeDetectionService,
+      { add } as unknown as Queue,
+    );
+    const run = () =>
+      processor.process({
+        name: 'scheduled-sweep',
+        data: {},
+        opts: {},
+        attemptsMade: 0,
+      } as Job);
+    return {
+      run,
+      add,
+      lock,
+      findFirst,
+      createMany,
+      applyContext,
+      withSystemJobContext,
+    };
+  }
+
+  it('reserves the daily ID under separate read and create actions before enqueueing', async () => {
+    const s = schedule();
+    await expect(s.run()).resolves.toEqual({ queued: 1 });
+    expect(s.withSystemJobContext.mock.calls.map((call) => call[1])).toEqual([
+      'carrier.read',
+      'carrier_purchase.read',
+      'carrier_purchase.read',
+    ]);
+    const key = s.findFirst.mock.calls[0]?.[0]?.where.idempotencyKey;
+    expect(key).toEqual(expect.stringMatching(/^schedule:/));
+    expect(s.lock).toHaveBeenCalledWith(expect.any(Array), key);
+    expect(s.applyContext.mock.calls[0]).toContain('carrier_purchase.create');
+    const order = [
+      s.lock,
+      s.findFirst,
+      s.applyContext,
+      s.createMany,
+      s.add,
+    ].map((mock) => {
+      const [position] = mock.mock.invocationCallOrder;
+      if (position === undefined) throw new Error('Expected scheduler call');
+      return position;
+    });
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    const data = s.createMany.mock.calls[0]?.[0]?.data;
+    expect(data).toMatchObject({
+      id: expect.any(String),
+      carrierAccountId,
+      idempotencyKey: key,
+      triggeredBy: 'SCHEDULE',
+      status: 'PENDING',
+    });
+    expect(s.add).toHaveBeenCalledWith(
+      'collect',
+      { collectionJobId: data.id },
+      expect.objectContaining({ jobId: 'rate-' + data.id }),
+    );
+  });
+
+  it.each(['PENDING', 'RUNNING', 'SUCCEEDED', 'PARTIAL', 'FAILED'])(
+    'reuses a %s reservation',
+    async (status) => {
+      const s = schedule({ id: collectionJobId, status });
+      const queued = ['PENDING', 'RUNNING'].includes(status) ? 1 : 0;
+      await expect(s.run()).resolves.toEqual({ queued });
+      expect(s.createMany).not.toHaveBeenCalled();
+      expect(s.add).toHaveBeenCalledTimes(queued);
+      if (queued)
+        expect(s.add).toHaveBeenCalledWith(
+          'collect',
+          { collectionJobId },
+          expect.objectContaining({ jobId: 'rate-' + collectionJobId }),
+        );
+    },
+  );
+
+  it('rejects an empty insert and propagates a database failure without enqueueing', async () => {
+    const s = schedule();
+    s.createMany
+      .mockResolvedValueOnce({ count: 0 })
+      .mockRejectedValueOnce(new Error('write failed'));
+    await expect(s.run()).rejects.toThrow(
+      'RATE_COLLECTION.SCHEDULE_INSERT_FAILED',
+    );
+    await expect(s.run()).rejects.toThrow('write failed');
+    expect(s.add).not.toHaveBeenCalled();
+  });
+});
