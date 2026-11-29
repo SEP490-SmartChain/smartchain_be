@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { ApplicationError } from '@orca/shared';
 
+import { AUTO_COD_MAX_QUOTE_CHECKS } from '../../domain/auto-cod-quote';
+import { computeParcelCod } from '../../domain/parcel-cod-freeze';
 import { packedMoney } from '../../domain/parcel-money';
 import {
   isValidEstimateInput,
@@ -95,6 +97,7 @@ function orderSnapshotSignature(order: ProjectedSellerOrder): string {
     order.toProvinceCode,
     order.toWardCode,
     order.collectionMode,
+    order.isAutoCod,
     order.codAmountVnd,
     order.customerShippingFeeVnd,
     order.shippingFeePayer,
@@ -114,6 +117,7 @@ function orderSnapshotSignature(order: ProjectedSellerOrder): string {
       child.outboundShipment.hasConfirmed,
       child.outboundShipment.hasPending,
       child.recordedFreight?.billableEventId ?? null,
+      child.sellerReviewFreight,
     ]),
   ]);
 }
@@ -184,7 +188,7 @@ function computeSubtotalGroup(
   };
 }
 
-function resolveChildMoney(
+export function resolveChildMoney(
   order: ProjectedSellerOrder,
   child: ProjectedOrderChild,
 ): { codVnd: string; declaredValueVnd: string } | null {
@@ -238,11 +242,57 @@ export class OrderFreightService implements OrderFreightPort {
     private readonly limiter: EstimateLimitPort,
   ) {}
 
+  private async quoteParcel(
+    actor: QuoteActor,
+    task: PlannedParcelQuote,
+    order: ProjectedSellerOrder,
+  ) {
+    const { input } = task;
+    let quote = await this.parcelQuote.quoteTier(
+      actor,
+      input,
+      order.deliveryTier,
+    );
+    if (!order.isAutoCod) return quote;
+
+    // Existing intents and confirmed bookings are excluded by the caller. For a read-only
+    // estimate of another AUTO parcel, recheck the displayed fee with its implied buyer COD.
+    let quotedCodVnd = input.codVnd;
+    const seen = new Set<string>();
+    for (let check = 1; check <= AUTO_COD_MAX_QUOTE_CHECKS; check++) {
+      if (quote.result.status !== 'QUOTED') return quote;
+      const nextCodVnd = computeParcelCod(input.codVnd, quote.result.amountVnd);
+      if (check > 1 && quotedCodVnd === nextCodVnd) return quote;
+      if (check === AUTO_COD_MAX_QUOTE_CHECKS || seen.has(nextCodVnd)) break;
+      seen.add(nextCodVnd);
+      await this.limiter.consume(actor, 1);
+      quotedCodVnd = nextCodVnd;
+      quote = await this.parcelQuote.quoteTier(
+        actor,
+        { ...input, codVnd: quotedCodVnd },
+        order.deliveryTier,
+      );
+    }
+    return {
+      ...quote,
+      result: {
+        tier: order.deliveryTier,
+        status: 'UNAVAILABLE',
+        reason: 'NO_QUOTE',
+      } as const,
+    };
+  }
+
   async status(
     actor: QuoteActor,
     orderIds: readonly string[],
+    includeDispatchReview = false,
   ): Promise<readonly OrderFreightRow[]> {
-    const projected = await this.projection.project(actor, orderIds);
+    const projected = await this.projection.project(
+      actor,
+      orderIds,
+      includeDispatchReview,
+    );
     const byId = new Map(projected.map((order) => [order.orderId, order]));
     const asOf = new Date().toISOString();
 
@@ -251,16 +301,27 @@ export class OrderFreightService implements OrderFreightPort {
       if (!order) {
         return { orderId, state: 'NOT_FOUND' } satisfies OrderFreightRow;
       }
-      return this.buildRow(order, asOf, undefined, new Map());
+      return this.buildRow(
+        order,
+        asOf,
+        undefined,
+        new Map(),
+        includeDispatchReview,
+      );
     });
   }
 
   async lookup(
     actor: QuoteActor,
     items: readonly OrderLookupItem[],
+    includeDispatchReview = false,
   ): Promise<readonly OrderFreightRow[]> {
     const orderIds = items.map((item) => item.orderId);
-    const initialProjected = await this.projection.project(actor, orderIds);
+    const initialProjected = await this.projection.project(
+      actor,
+      orderIds,
+      includeDispatchReview,
+    );
     const initialById = new Map(
       initialProjected.map((order) => [order.orderId, order]),
     );
@@ -376,6 +437,7 @@ export class OrderFreightService implements OrderFreightPort {
         const key = parcelKey(order.orderId, child.fulfillmentOrderId);
         if (
           child.recordedFreight ||
+          child.sellerReviewFreight ||
           child.outboundShipment.hasConfirmed ||
           child.outboundShipment.hasPending ||
           TERMINAL_ORDER_STATUSES.has(order.status) ||
@@ -525,11 +587,7 @@ export class OrderFreightService implements OrderFreightPort {
               return null;
             }
             try {
-              const tierQuoted = await this.parcelQuote.quoteTier(
-                actor,
-                task.input,
-                order.deliveryTier,
-              );
+              const tierQuoted = await this.quoteParcel(actor, task, order);
               const outcome: ParcelQuoteOutcome =
                 tierQuoted.result.status === 'QUOTED'
                   ? {
@@ -583,7 +641,11 @@ export class OrderFreightService implements OrderFreightPort {
         const quotedOrderIds = [
           ...new Set(admittedTasks.map((task) => task.orderId)),
         ];
-        const refreshed = await this.projection.project(actor, quotedOrderIds);
+        const refreshed = await this.projection.project(
+          actor,
+          quotedOrderIds,
+          includeDispatchReview,
+        );
         finalById = new Map(initialById);
         for (const id of quotedOrderIds) {
           finalById.delete(id);
@@ -615,7 +677,13 @@ export class OrderFreightService implements OrderFreightPort {
       if (!order) {
         return { orderId, state: 'NOT_FOUND' } satisfies OrderFreightRow;
       }
-      return this.buildRow(order, asOf, quoteOutcomes, preEvaluatedUnquoted);
+      return this.buildRow(
+        order,
+        asOf,
+        quoteOutcomes,
+        preEvaluatedUnquoted,
+        includeDispatchReview,
+      );
     });
   }
 
@@ -624,6 +692,7 @@ export class OrderFreightService implements OrderFreightPort {
     asOf: string,
     quoteOutcomes: ReadonlyMap<string, ParcelQuoteOutcome> | undefined,
     preEvaluated: ReadonlyMap<string, ParcelFreight>,
+    includeDispatchReview: boolean,
   ): OrderFreightRow {
     const isStatusOnly = quoteOutcomes === undefined;
 
@@ -691,6 +760,16 @@ export class OrderFreightService implements OrderFreightPort {
           amountVnd: child.recordedFreight.amountVnd,
           recordedAt: normalizeIsoTimestamp(child.recordedFreight.recordedAt),
         };
+      } else if (child.sellerReviewFreight?.state === 'APPROVED') {
+        const bookingState = child.outboundShipment.hasConfirmed
+          ? 'RECORDED_FEE_MISSING'
+          : child.outboundShipment.hasPending
+            ? 'BOOKING_PENDING'
+            : undefined;
+        freight = {
+          ...child.sellerReviewFreight,
+          ...(bookingState ? { bookingState } : {}),
+        };
       } else if (child.outboundShipment.hasConfirmed) {
         freight = { state: 'RECORDED_FEE_MISSING' };
       } else if (child.outboundShipment.hasPending) {
@@ -700,6 +779,8 @@ export class OrderFreightService implements OrderFreightPort {
         TERMINAL_ORDER_STATUSES.has(child.status)
       ) {
         freight = { state: 'NOT_APPLICABLE' };
+      } else if (child.sellerReviewFreight) {
+        freight = child.sellerReviewFreight;
       } else if (!isStatusOnly) {
         const quoted = quoteOutcomes.get(key);
         const pre = preEvaluated.get(key);
@@ -723,6 +804,7 @@ export class OrderFreightService implements OrderFreightPort {
 
       return {
         fulfillmentOrderId: child.fulfillmentOrderId,
+        ...(includeDispatchReview ? { parcelNumber: child.sequenceNo } : {}),
         ...(trackingNumber
           ? { trackingNumber, ...(carrierCode ? { carrierCode } : {}) }
           : {}),

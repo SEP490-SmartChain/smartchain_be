@@ -132,6 +132,53 @@ describe('Explicit payment snapshot', () => {
       preTierHash,
     );
   });
+  it('binds the Excel shipping policy even when the known amounts are identical', () => {
+    const noFee = {
+      ...input,
+      customerShippingFee: '0',
+      paymentBreakdown: {
+        ...input.paymentBreakdown,
+        shippingChargeAmount: '0',
+        shippingPaidAmount: '0',
+      },
+    };
+    const fixed = {
+      ...noFee,
+      excelShipPolicy: { mode: 'CUSTOMER_FIXED', agreedFeeVnd: '0' },
+    } as const;
+    const auto = {
+      ...noFee,
+      excelShipPolicy: { mode: 'CUSTOMER_CARRIER_QUOTE' },
+    } as const;
+    expect(() => validateOrderMoney(auto)).not.toThrow();
+    expect(() => validateOrderMoney(fixed)).not.toThrow();
+    expect(
+      new Set([
+        hashOrderPayload(noFee),
+        hashOrderPayload(fixed),
+        hashOrderPayload(auto),
+      ]).size,
+    ).toBe(3);
+  });
+  it('rejects Excel-only metadata from the public intake DTO', async () => {
+    const malicious = plainToInstance(IngestOrderDto, {
+      ...input,
+      excelShipPolicy: { mode: 'CUSTOMER_CARRIER_QUOTE' },
+    });
+    expect(
+      await validate(malicious, {
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      }),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          property: 'excelShipPolicy',
+          constraints: { whitelistValidation: expect.any(String) },
+        }),
+      ]),
+    );
+  });
   it.each([
     null,
     {},

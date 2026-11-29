@@ -42,6 +42,7 @@ export abstract class EstimateDirectoryPort {
   abstract eligible(
     actor: QuoteActor,
     input: EstimateInput,
+    options?: { readonly includeAllEligible?: boolean },
   ): Promise<readonly TierCandidates[]>;
 }
 
@@ -61,10 +62,12 @@ export abstract class OrderFreightPort {
   abstract status(
     actor: QuoteActor,
     orderIds: readonly string[],
+    includeDispatchReview?: boolean,
   ): Promise<readonly OrderFreightRow[]>;
   abstract lookup(
     actor: QuoteActor,
     items: readonly OrderLookupItem[],
+    includeDispatchReview?: boolean,
   ): Promise<readonly OrderFreightRow[]>;
 }
 
@@ -72,5 +75,6 @@ export abstract class OrderFreightProjectionPort {
   abstract project(
     actor: QuoteActor,
     orderIds: readonly string[],
+    includeDispatchReview?: boolean,
   ): Promise<readonly ProjectedSellerOrder[]>;
 }

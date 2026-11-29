@@ -18,6 +18,16 @@ export function hashOrderPayload(input: OrderIntakeInput): string {
         ...(input.deliveryTier !== undefined && input.deliveryTier !== 'ECONOMY'
           ? { deliveryTier: input.deliveryTier }
           : {}),
+        ...(input.excelShipPolicy
+          ? {
+              excelShipPolicy: {
+                mode: input.excelShipPolicy.mode,
+                ...(input.excelShipPolicy.mode === 'CUSTOMER_FIXED'
+                  ? { agreedFeeVnd: input.excelShipPolicy.agreedFeeVnd }
+                  : {}),
+              },
+            }
+          : {}),
         externalOrderCode: input.externalOrderCode,
         sourceChannel: input.sourceChannel,
         recipientName: input.recipientName,

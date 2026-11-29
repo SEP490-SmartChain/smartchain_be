@@ -232,7 +232,8 @@ export class AllocationService {
           .toString(),
       );
       const freight =
-        order.collectionMode === 'DIRECT'
+        order.collectionMode === 'DIRECT' ||
+        order.excelShipPolicy === 'CUSTOMER_CARRIER_QUOTE'
           ? '0'
           : order.shippingFeePayer === 'RECIPIENT'
             ? order.customerShippingFee.toString()

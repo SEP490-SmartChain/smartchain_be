@@ -21,7 +21,9 @@ import {
   OrderPolicyDto,
   OrderPolicyView,
   OrderPolicyTransitionView,
-  OrderPolicyVersionDto,
+  ConfirmOrderHoldDto,
+  SellerDispatchPolicyDto,
+  SellerDispatchPolicyView,
 } from '@orca/orders';
 import {
   ApiErrorEnvelope,
@@ -62,23 +64,47 @@ export class OrderPolicyController {
     );
   }
 
+  @Get('policy/dispatch')
+  @RequireOrcaAction('order_policy.read')
+  @ApiOkEnvelope(SellerDispatchPolicyView)
+  dispatchPolicy(@CurrentUser() actor: AuthPrincipal) {
+    return this.lifecycle.dispatchPolicy(
+      orcaDatabaseContext(actor, 'order_policy.read'),
+    );
+  }
+
+  @Put('policy/dispatch')
+  @RequireOrcaAction('order_policy.update')
+  @ApiOkEnvelope(SellerDispatchPolicyView)
+  @ApiErrorEnvelope(409, 'ORDERS.STALE_VERSION')
+  saveDispatchPolicy(
+    @CurrentUser() actor: AuthPrincipal,
+    @Body() input: SellerDispatchPolicyDto,
+  ) {
+    return this.lifecycle.saveDispatchPolicy(
+      orcaDatabaseContext(actor, 'order_policy.update'),
+      input,
+    );
+  }
+
   @Post(':id/confirm-hold')
   @HttpCode(200)
   @RequireOrcaAction('orders.update')
   @ApiOperation({
-    summary: 'UC-72: confirm a risky COD hold and queue allocation',
+    summary: 'UC-72: confirm a risky order or packed parcel COD hold',
   })
   @ApiOkEnvelope(OrderPolicyTransitionView)
   confirm(
     @CurrentUser() actor: AuthPrincipal,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
-    @Body() input: OrderPolicyVersionDto,
+    @Body() input: ConfirmOrderHoldDto,
   ) {
     return this.lifecycle.transition(
       orcaDatabaseContext(actor, 'orders.update'),
       id,
       input.expectedVersion,
       'CONFIRM_HOLD',
+      input.shipmentId,
     );
   }
 }

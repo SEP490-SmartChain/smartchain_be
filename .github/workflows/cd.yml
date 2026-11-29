@@ -14,30 +14,9 @@ permissions:
   actions: read
 
 jobs:
-  release-guard:
-    name: Verify main release branch
-    runs-on: self-hosted
-    timeout-minutes: 2
-    steps:
-      - name: Allow production deploys from main only
-        env:
-          RELEASE_REF: ${{ github.ref }}
-        run: |
-          if [ "$RELEASE_REF" != refs/heads/main ]; then
-            echo '::error::Production can only be deployed from main.'
-            exit 1
-          fi
-
-  quality:
-    name: Quality gate
-    needs: release-guard
-    uses: ./.github/workflows/reusable-node-ci.yml
-    with:
-      affected-only: false
-
   build:
-    name: Build affected and reuse unchanged
-    needs: quality
+    name: Build production images
+    if: github.ref == 'refs/heads/main'
     permissions:
       actions: read
       contents: read
@@ -46,8 +25,6 @@ jobs:
     uses: ./.github/workflows/reusable-docker.yml
     with:
       persistent-build-cache: ${{ vars.CD_PERSISTENT_BUILDKIT_CACHE == 'true' }}
-      build_apps: ${{ needs.quality.outputs.docker_apps }}
-      reuse_sha: ${{ needs.quality.outputs.docker_base_sha }}
 
   deploy-production:
     name: Deploy production

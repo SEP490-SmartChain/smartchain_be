@@ -118,6 +118,22 @@ function readVideoContentType(body: JsonObject): 'video/mp4' | 'video/webm' {
   return value;
 }
 
+function readPhysicalLots(value: unknown): SubmitMobileCountLineInput['lots'] {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 50)
+    throw invalidInput('lots must be an array with at most 50 entries.');
+  return value.map((raw) => {
+    if (!isRecord(raw))
+      throw invalidInput('Each physical lot must be an object.');
+    return {
+      lotCode: readOptionalString(raw, 'lotCode'),
+      receivedQty: readInteger(raw, 'receivedQty'),
+      manufacturedOn: readOptionalString(raw, 'manufacturedOn'),
+      expiresOn: readOptionalString(raw, 'expiresOn'),
+    };
+  });
+}
+
 function readCountLines(value: unknown): SubmitMobileCountLineInput[] {
   if (!Array.isArray(value)) {
     throw invalidInput('lines must be an array.');
@@ -134,6 +150,7 @@ function readCountLines(value: unknown): SubmitMobileCountLineInput[] {
       manufacturedOn: readOptionalString(raw, 'manufacturedOn'),
       expiresOn: readOptionalString(raw, 'expiresOn'),
       lineNote: readOptionalString(raw, 'lineNote'),
+      lots: readPhysicalLots(raw['lots']),
     });
   }
   return lines;

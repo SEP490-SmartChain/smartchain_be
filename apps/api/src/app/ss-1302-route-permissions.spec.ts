@@ -57,6 +57,7 @@ import { PlatformStaffController } from './iam/platform-staff.controller';
 import { StaffAccountsController } from './iam/staff-accounts.controller';
 import { WorkspaceSettingsController } from './iam/workspace-settings.controller';
 import { AsnController } from './inbound/asn.controller';
+import { AsnPolicyAdjustmentController } from './inbound/asn-policy-adjustment.controller';
 import { BinRelocationController } from './inbound/bin-relocation.controller';
 import { PutawayController } from './inbound/putaway.controller';
 import { PutawayBinOverrideController } from './inbound/putaway-bin-override.controller';
@@ -265,7 +266,13 @@ const AUDIT: readonly ControllerAudit[] = [
   },
   {
     controller: OrderPolicyController,
-    methods: { policy: OWNER, savePolicy: OWNER, confirm: OWNER },
+    methods: {
+      policy: OWNER,
+      savePolicy: OWNER,
+      dispatchPolicy: OWNER,
+      saveDispatchPolicy: OWNER,
+      confirm: OWNER,
+    },
   },
   {
     controller: PackingController,
@@ -615,6 +622,10 @@ const AUDIT: readonly ControllerAudit[] = [
     },
   },
   {
+    controller: AsnPolicyAdjustmentController,
+    methods: { list: MANAGER, apply: MANAGER, verifyRelabel: MANAGER },
+  },
+  {
     controller: WarehouseAsnsController,
     methods: {
       receiving: DIRECTORY,
@@ -687,6 +698,8 @@ const AUDIT: readonly ControllerAudit[] = [
       assign: RECEIVERS,
       placementOptions: STAFF,
       placementHistory: MANAGER,
+      labels: MANAGER,
+      verifyLabels: MANAGER,
       confirm: STAFF,
     },
   },
@@ -807,6 +820,8 @@ const AUDIT: readonly ControllerAudit[] = [
       services: TARIFF_STAFF,
       listPurchase: TARIFF_STAFF,
       listSeller: TARIFF_STAFF,
+      freightMarkup: ADMIN,
+      saveFreightMarkup: ADMIN,
       read: TARIFF_STAFF,
       close: TARIFF_STAFF,
     },

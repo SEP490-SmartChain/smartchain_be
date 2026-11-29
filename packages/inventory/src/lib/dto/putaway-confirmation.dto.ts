@@ -35,6 +35,20 @@ export class PutawayAssignmentDto
   @IsUUID('4', { message: i18nMessage('validation.uuid') })
   assigneeId!: string;
 }
+export class PutawayLabelVerificationDto {
+  @ApiProperty({ minimum: 1, maximum: 2147483646 })
+  @IsInt()
+  @Min(1)
+  @Max(2147483646)
+  expectedVersion!: number;
+
+  @ApiProperty({ minLength: 1, maxLength: 128 })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(128)
+  binBarcode!: string;
+}
+
 export class PutawayConfirmationDto
   extends PutawayCommandDto
   implements PutawayConfirmationInput

@@ -2,8 +2,9 @@ import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { PrismaClient } from '@prisma/client';
-import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import { type PrismaService, type OrcaRlsContext } from '@orca/db';
 import { InventoryClock } from '../adapters/inventory-clock';
+import { createInventoryIntegrationPrisma } from '../repositories/integration-prisma.fixture';
 import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
 import { AllocationSuggestionService } from './allocation-suggestion.service';
 import { SalesVelocityService } from './sales-velocity.service';
@@ -42,10 +43,10 @@ function connection(name: string): string {
       owner = new PrismaClient({
         datasources: { db: { url: connection('INVENTORY_TEST_OWNER_URL') } },
       });
-      app = new PrismaService({
+      app = createInventoryIntegrationPrisma({
         datasources: { db: { url: connection('INVENTORY_TEST_APP_URL') } },
       });
-      worker = new PrismaService({
+      worker = createInventoryIntegrationPrisma({
         datasources: { db: { url: connection('INVENTORY_TEST_WORKER_URL') } },
       });
       principals = new IntegrationPrincipals(owner);

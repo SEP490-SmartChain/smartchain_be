@@ -269,4 +269,28 @@ describe('CarrierPricingService.price', () => {
       direction: 'RETURN',
     });
   });
+
+  it('includes all active priced carriers when ignoreRuleFilter is true while keeping matched rule first', async () => {
+    const { service, engine } = setup(async (accountId) =>
+      accountId === ids.ghnAccount
+        ? { quotedPriceVnd: 32000, deliveryDays: 2 }
+        : { quotedPriceVnd: 20000, deliveryDays: null },
+    );
+    (engine.evaluate as jest.Mock).mockReturnValue({
+      ruleId: '00000000-0000-4000-8000-000000000099',
+      ruleVersion: 1,
+      action: { carrierServiceId: ids.ghnService, fallbackServiceIds: [] },
+    });
+
+    const strict = await service.price(request({ tier: 'EXPRESS' }));
+    expect(strict.candidates.map((c) => c.carrierCode)).toEqual(['GHN']);
+
+    const allActive = await service.price(
+      request({ tier: 'EXPRESS', ignoreRuleFilter: true }),
+    );
+    expect(allActive.candidates.map((c) => c.carrierCode)).toEqual([
+      'GHN',
+      'GHTK',
+    ]);
+  });
 });

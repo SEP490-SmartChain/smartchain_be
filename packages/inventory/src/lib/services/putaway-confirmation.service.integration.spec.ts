@@ -1,9 +1,10 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
-import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import { type PrismaService, type OrcaRlsContext } from '@orca/db';
 import type { RealtimeEventBusPort } from '@orca/shared';
 import { InventoryClock } from '../adapters/inventory-clock';
+import { createInventoryIntegrationPrisma } from '../repositories/integration-prisma.fixture';
 import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
 import { AsnArrivalService } from './asn-arrival.service';
 import { ReceiptCountService } from './receipt-count.service';
@@ -323,10 +324,10 @@ const enabled = Boolean(
       owner = new PrismaClient({
         datasources: { db: { url: testUrl('INVENTORY_TEST_OWNER_URL') } },
       });
-      app = new PrismaService({
+      app = createInventoryIntegrationPrisma({
         datasources: { db: { url: testUrl('INVENTORY_TEST_APP_URL') } },
       });
-      worker = new PrismaService({
+      worker = createInventoryIntegrationPrisma({
         datasources: { db: { url: testUrl('INVENTORY_TEST_WORKER_URL') } },
       });
       for (const client of [app, worker]) {
@@ -446,7 +447,10 @@ const enabled = Boolean(
         service().waiting(context(w.id, 'asn.read', ops)),
       ).rejects.toMatchObject({ code: 'INBOUND.PUTAWAY_FORBIDDEN' });
     });
-    async function taskFixture(capacities: readonly number[] = [1000]) {
+    async function taskFixture(
+      capacities: readonly number[] = [1000],
+      verifyLabels = true,
+    ) {
       const w = await warehouse(capacities),
         f = await received(w),
         planned = await planner.generate(f.record.id, f.tenantId);
@@ -471,6 +475,17 @@ const enabled = Boolean(
         lotScan: lot.lotCode,
         qty: task.qty,
       };
+      if (verifyLabels) {
+        for (const bin of w.bins) {
+          if (!bin.barcode) throw new Error('Fixture bin requires a QR');
+          await service().verifyLabels(
+            task.id,
+            task.version,
+            bin.barcode,
+            context(w.id, 'putaway.update', manager),
+          );
+        }
+      }
       return { w, f, task, input };
     }
     async function claim(
@@ -492,6 +507,62 @@ const enabled = Boolean(
       expectedVersion: version,
       toBinId: f.w.bins[1]!.id,
       reason: 'Closer safe aisle for the handling team',
+    });
+    it('requires scoped Manager label verification for the actual bin', async () => {
+      const f = await taskFixture([1000, 1000], false);
+      await claim(f);
+      const scope = context(f.w.id, 'inventory.update');
+      await expect(
+        service().confirm(f.task.id, f.input, scope),
+      ).rejects.toMatchObject({
+        code: 'INBOUND.PUTAWAY_LABELS_REQUIRED',
+      });
+      const target = f.w.bins[0]!;
+      const alternate = f.w.bins[1]!;
+      await expect(
+        service().verifyLabels(
+          f.task.id,
+          2,
+          target.barcode!,
+          context(f.w.id, 'putaway.update'),
+        ),
+      ).rejects.toMatchObject({ code: 'INBOUND.PUTAWAY_FORBIDDEN' });
+      await service().verifyLabels(
+        f.task.id,
+        2,
+        alternate.barcode!,
+        context(f.w.id, 'putaway.update', manager),
+      );
+      await expect(
+        service().confirm(f.task.id, f.input, scope),
+      ).rejects.toMatchObject({
+        code: 'INBOUND.PUTAWAY_LABELS_REQUIRED',
+      });
+      expect(
+        await owner.inventoryTransaction.count({
+          where: { refId: f.task.id, type: 'PUTAWAY' },
+        }),
+      ).toBe(0);
+      await service().verifyLabels(
+        f.task.id,
+        2,
+        target.barcode!,
+        context(f.w.id, 'putaway.update', manager),
+      );
+      await expect(
+        service().confirm(
+          f.task.id,
+          {
+            ...f.input,
+            skuScan: `ORCA:SKU:${f.f.product.id}`,
+            lotScan: `ORCA:LOT:${f.task.lotId}`,
+          },
+          scope,
+        ),
+      ).resolves.toMatchObject({
+        status: 'COMPLETED',
+        confirmedQty: f.input.qty,
+      });
     });
     it('SS-1304 retargets OPEN work with immutable Manager audit and no stock/QC effect', async () => {
       const f = await taskFixture([1000, 1000]);
@@ -754,13 +825,20 @@ const enabled = Boolean(
         if (kind === 'sameDestination') input.toBinId = f.task.toBinId;
         if (kind === 'source') input.toBinId = f.task.fromBinId!;
         if (kind === 'stale') input.expectedVersion = 2;
-        await expect(
-          overrides().overrideBin(
-            f.task.id,
-            input,
-            context(f.w.id, 'putaway.update', manager),
-          ),
-        ).rejects.toThrow();
+        const override = overrides().overrideBin(
+          f.task.id,
+          input,
+          context(f.w.id, 'putaway.update', manager),
+        );
+        if (kind === 'sameDestination') {
+          await expect(override).rejects.toMatchObject({
+            code: 'INBOUND.PUTAWAY_CONFLICT',
+            message:
+              'Reload the task with units remaining and choose a different destination.',
+          });
+        } else {
+          await expect(override).rejects.toThrow();
+        }
         expect(
           await owner.putawayBinOverride.count({
             where: { taskId: f.task.id },
@@ -1450,7 +1528,7 @@ const enabled = Boolean(
       ).rejects.toMatchObject({ code: 'INBOUND.PUTAWAY_CONFLICT' });
     });
     it('split tasks conserve recognized quantity and each destination posts only its own part', async () => {
-      const f = await taskFixture([400, 400]),
+      const f = await taskFixture([400, 400], false),
         tasks = await owner.putawayTask.findMany({
           where: { receivingRecordId: f.f.record.id },
           include: { orcaToBin: true },
@@ -1462,6 +1540,14 @@ const enabled = Boolean(
       });
       let remaining = 7;
       for (const t of tasks) {
+        const barcode = t.orcaToBin.barcode;
+        if (!barcode) throw new Error('Fixture bin requires a QR');
+        await service().verifyLabels(
+          t.id,
+          t.version,
+          barcode,
+          context(f.w.id, 'putaway.update', manager),
+        );
         await service().assign(
           t.id,
           { operationKey: randomUUID(), expectedVersion: 1, assigneeId: staff },

@@ -310,6 +310,17 @@ export interface MobileAsnLineDto {
   readonly declaredQty: number;
   readonly declaredLotCode: string | null;
   readonly declaredExpiryOn: string | null;
+  readonly receiptPolicy?: {
+    readonly source:
+      | 'SUBMITTED_SNAPSHOT'
+      | 'LEGACY_LIVE'
+      | 'APPROVED_ADJUSTMENT';
+    readonly trackLot: boolean;
+    readonly trackExpiry: boolean;
+    readonly manufactureRequired: boolean;
+    readonly shelfLifeDays: number | null;
+    readonly minInboundShelfLifePct: number;
+  };
 }
 
 export interface MobileAsnLookupResponseDto {
@@ -378,6 +389,12 @@ export interface SubmitMobileCountLineInput {
   readonly manufacturedOn?: string | null;
   readonly expiresOn?: string | null;
   readonly lineNote?: string;
+  readonly lots?: readonly {
+    readonly lotCode?: string;
+    readonly receivedQty: number;
+    readonly manufacturedOn?: string;
+    readonly expiresOn?: string;
+  }[];
 }
 
 export interface SubmitMobileCountDto {
@@ -401,6 +418,7 @@ export interface MobileCountLineResultDto {
 }
 
 export interface MobileCountSubmissionResultDto {
+  readonly requiresWarehouseReview?: boolean;
   readonly asnId: string;
   readonly receiptId: string;
   readonly receiptVersion: number;

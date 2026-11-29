@@ -10,12 +10,13 @@ import {
   TenantStatus,
 } from '@prisma/client';
 
-import { type OrcaRlsContext, PrismaService } from '@orca/db';
+import { type OrcaRlsContext, type PrismaService } from '@orca/db';
 
 import type {
   ReleaseReservationsCommand,
   ReleasedReservation,
 } from '../domain/inventory-reservation.types';
+import { createInventoryIntegrationPrisma } from './integration-prisma.fixture';
 import { IntegrationPrincipals } from './integration-principals.fixture';
 import { PrismaInventoryReservationRepository } from './prisma-inventory-reservation.repository';
 
@@ -305,7 +306,7 @@ describeIntegration(
           db: { url: requiredTestUrl('INVENTORY_TEST_OWNER_URL') },
         },
       });
-      appDb = new PrismaService({
+      appDb = createInventoryIntegrationPrisma({
         datasources: { db: { url: requiredTestUrl('INVENTORY_TEST_APP_URL') } },
       });
       repository = new PrismaInventoryReservationRepository(appDb);

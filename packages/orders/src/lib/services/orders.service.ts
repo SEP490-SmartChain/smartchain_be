@@ -34,6 +34,15 @@ export class OrdersService {
         'Supply X-Idempotency-Key (1–128 ASCII letters, digits, dot, underscore or hyphen).',
       );
     }
+    if (
+      input.excelShipPolicy &&
+      (!('actorScope' in client) || !/^excel\.[a-f0-9]{64}$/.test(key))
+    )
+      throw orderIntakeError(
+        'ORDERS.INVALID_PAYMENT_BREAKDOWN',
+        'VALIDATION',
+        'The shipping policy requires the detailed Excel intake.',
+      );
     validateOrderMoney(input);
     return this.orders.accept(client, key, input);
   }

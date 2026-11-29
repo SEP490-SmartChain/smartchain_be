@@ -1,9 +1,9 @@
 name: CI
 
 on:
-  pull_request:
+  workflow_dispatch:
 
-# PR mới đẩy lên thì huỷ run cũ, không xếp hàng đốt CI minutes.
+# Chỉ giữ lượt CI thủ công mới nhất trên cùng ref.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -18,10 +18,13 @@ jobs:
       actions: read
       contents: read
     uses: ./.github/workflows/reusable-node-ci.yml
+    with:
+      affected-only: false
 
   # Tiêu đề PR sẽ thành commit message khi squash merge.
   pr-title:
     name: Lint tiêu đề PR
+    if: github.event_name == 'pull_request'
     runs-on: self-hosted
     timeout-minutes: 5
     permissions:

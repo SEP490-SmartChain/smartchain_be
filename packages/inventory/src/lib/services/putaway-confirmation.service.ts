@@ -167,6 +167,109 @@ export class PutawayConfirmationService {
     });
   }
 
+  async labelDetails(taskId: string, context: OrcaRlsContext) {
+    this.scope(context, 'putaway.read');
+    return this.db.withOrcaContext(context, async (tx) => {
+      if (!(await this.manager(tx)))
+        throw putawayError(
+          'FORBIDDEN',
+          'Assigned Warehouse Manager access is required.',
+        );
+      const task = await this.task(tx, taskId, context);
+      return {
+        binBarcode: task.orcaToBin.barcode,
+        skuQr: `ORCA:SKU:${task.orcaLot.productId}`,
+        lotQr: `ORCA:LOT:${task.lotId}`,
+        verified: await this.labelsVerified(tx, task.id, task.toBinId),
+      };
+    });
+  }
+
+  async verifyLabels(
+    taskId: string,
+    expectedVersion: number,
+    binBarcode: string,
+    context: OrcaRlsContext,
+  ) {
+    this.scope(context, 'putaway.update');
+    return this.db.withOrcaContext(context, async (tx) => {
+      if (!(await this.manager(tx)))
+        throw putawayError(
+          'FORBIDDEN',
+          'Assigned Warehouse Manager access is required.',
+        );
+      await tx.$queryRaw`SELECT id FROM putaway_tasks WHERE id=${taskId}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
+      const task = await this.task(tx, taskId, context);
+      if (
+        task.version !== expectedVersion ||
+        !['OPEN', 'ASSIGNED'].includes(task.status)
+      )
+        throw putawayError(
+          'CONFLICT',
+          'Reload the active putaway task before verifying labels.',
+        );
+      const bins = await tx.binLocation.findMany({
+        where: {
+          warehouseId: task.warehouseId,
+          barcode: binBarcode,
+          isActive: true,
+          orcaZone: { isActive: true, zoneType: 'STORAGE' },
+        },
+        select: { id: true, code: true },
+        take: 2,
+      });
+      const [bin] = bins;
+      if (!bin || bins.length !== 1)
+        throw putawayError(
+          'CONFLICT',
+          'Scan the printed QR of an active storage bin in this warehouse.',
+        );
+      const actorId =
+        context.actorScope === 'PLATFORM' ? context.platformUserId : '';
+      await tx.$executeRaw`
+        INSERT INTO putaway_label_verifications (task_id, warehouse_id, bin_id, actor_id, lot_code, bin_barcode)
+        VALUES (${task.id}::uuid,${task.warehouseId}::uuid,${bin.id}::uuid,${actorId}::uuid,${task.orcaLot.lotCode},${binBarcode})
+        ON CONFLICT (task_id,bin_id,lot_code,bin_barcode) DO NOTHING
+      `;
+      return { binCode: bin.code, verified: true };
+    });
+  }
+
+  async assertLabelsVerified(
+    taskIds: readonly string[],
+    binId: string,
+    context: OrcaRlsContext,
+  ) {
+    this.scope(context, 'inventory.update');
+    return this.db.withOrcaContext(context, async (tx) => {
+      for (const taskId of taskIds) {
+        await this.task(tx, taskId, context);
+        if (!(await this.labelsVerified(tx, taskId, binId)))
+          this.labelsRequired();
+      }
+    });
+  }
+
+  private async labelsVerified(
+    tx: Prisma.TransactionClient,
+    taskId: string,
+    binId: string,
+  ) {
+    const [row] = await tx.$queryRaw<{ verified: boolean }[]>`
+      SELECT public.orca_putaway_labels_verified(${taskId}::uuid,${binId}::uuid) AS verified
+    `;
+    return row?.verified === true;
+  }
+
+  private labelsRequired(): never {
+    throw new ApplicationError({
+      category: 'CONFLICT',
+      code: 'INBOUND.PUTAWAY_LABELS_REQUIRED',
+      message:
+        'Manager phải xác minh đã dán tem hàng/lô và QR của ô kệ này trước khi xác nhận cất.',
+    });
+  }
+
   async placementHistory(
     taskId: string,
     context: OrcaRlsContext,
@@ -354,6 +457,11 @@ export class PutawayConfirmationService {
         const destination = confirmation
           ? await this.destination(tx, t, confirmation)
           : undefined;
+        if (
+          destination &&
+          !(await this.labelsVerified(tx, taskId, destination.id))
+        )
+          this.labelsRequired();
         const status = confirmedQty === t.qty ? 'COMPLETED' : 'ASSIGNED';
         await tx.putawayAction.create({
           data: {
@@ -371,8 +479,22 @@ export class PutawayConfirmationService {
               ? {
                   fromBinScan: confirmation.fromBinScan,
                   toBinScan: confirmation.toBinScan,
-                  skuScan: confirmation.skuScan,
-                  lotScan: confirmation.lotScan,
+                  skuScan:
+                    confirmation.skuScan === `ORCA:SKU:${t.orcaLot.productId}`
+                      ? (
+                          await tx.product.findFirstOrThrow({
+                            where: {
+                              id: t.orcaLot.productId,
+                              tenantId: t.tenantId,
+                            },
+                            select: { sku: true },
+                          })
+                        ).sku
+                      : confirmation.skuScan,
+                  lotScan:
+                    confirmation.lotScan === `ORCA:LOT:${t.lotId}`
+                      ? t.orcaLot.lotCode
+                      : confirmation.lotScan,
                   qty,
                   destinationBinId: destination.id,
                   reason: confirmation.reason,

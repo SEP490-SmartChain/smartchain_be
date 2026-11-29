@@ -6,9 +6,10 @@ import path from 'node:path';
 
 import { PrismaClient } from '@prisma/client';
 import { verify } from 'argon2';
-import { PrismaService, type OrcaRlsContext } from '@orca/db';
+import { type PrismaService, type OrcaRlsContext } from '@orca/db';
 
 import { InventoryClock } from '../adapters/inventory-clock';
+import { createInventoryIntegrationPrisma } from '../repositories/integration-prisma.fixture';
 import { IntegrationPrincipals } from '../repositories/integration-principals.fixture';
 import { PrismaAsnRepository } from '../repositories/prisma-asn.repository';
 import { AsnArrivalService } from './asn-arrival.service';
@@ -62,7 +63,9 @@ function fixtureUrl(name: string): string {
       owner = new PrismaClient({
         datasourceUrl: fixtureUrl('SS1099_OWNER_URL'),
       });
-      app = new PrismaService({ datasourceUrl: fixtureUrl('SS1099_APP_URL') });
+      app = createInventoryIntegrationPrisma({
+        datasourceUrl: fixtureUrl('SS1099_APP_URL'),
+      });
       const [role] = await app.$queryRaw<
         { rolsuper: boolean; rolbypassrls: boolean }[]
       >`SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user`;

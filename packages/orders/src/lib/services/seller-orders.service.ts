@@ -5,6 +5,8 @@ import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import { OrderAddressDirectory } from '@orca/catalog';
 import { ApplicationError } from '@orca/shared';
 
+import { readAutoCod, type AutoCodShipment } from '../domain/auto-cod-view';
+import type { AutoCodView, ExcelShipPolicy } from '../domain/excel-ship-policy';
 import { orderIntakeError } from '../domain/order-intake.errors';
 import type {
   SellerOrderDetail,
@@ -15,6 +17,7 @@ import type { OrderListQueryDto } from '../dto/order-list-query.dto';
 
 const ORDER_SELECT = {
   kind: true,
+  dispatchMode: true,
   id: true,
   externalOrderCode: true,
   sourceChannel: true,
@@ -26,6 +29,7 @@ const ORDER_SELECT = {
 } as const satisfies Prisma.OrderSelect;
 const MONEY_SELECT = {
   collectionMode: true,
+  excelShipPolicy: true,
   discountAmount: true,
   goodsPaidAmount: true,
   shippingChargeAmount: true,
@@ -38,26 +42,115 @@ const MONEY_SELECT = {
   deliveryTier: true,
 } as const satisfies Prisma.OrderSelect;
 
+const SHIPMENT_SELECT = {
+  id: true,
+  fulfillmentOrderId: true,
+  trackingNumber: true,
+  status: true,
+  bookingState: true,
+  active: true,
+  direction: true,
+} as const satisfies Prisma.ShipmentSelect;
+const SHIPMENT_COD_SELECT = {
+  autoCodHeldAt: true,
+  autoCodApprovedAt: true,
+  codAmountVnd: true,
+  dispatchSnapshot: true,
+  failureCode: true,
+  deliveredAt: true,
+} as const satisfies Prisma.ShipmentSelect;
+
+function autoCodShipment(
+  row: Prisma.ShipmentGetPayload<{
+    select: typeof SHIPMENT_SELECT & typeof SHIPMENT_COD_SELECT;
+  }>,
+): AutoCodShipment {
+  return {
+    id: row.id,
+    fulfillmentOrderId: row.fulfillmentOrderId,
+    bookingState: row.bookingState,
+    active: row.active,
+    direction: row.direction,
+    deliveredAt: row.deliveredAt,
+    failureCode: row.failureCode,
+    autoCodHeldAt: row.autoCodHeldAt,
+    autoCodApprovedAt: row.autoCodApprovedAt,
+    codVnd: row.codAmountVnd?.toString() ?? null,
+    snapshot: row.dispatchSnapshot,
+  };
+}
+
+async function loadAutoCodShipments(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  fulfillmentOrderIds: string[],
+): Promise<AutoCodShipment[]> {
+  if (!fulfillmentOrderIds.length) return [];
+  const shipments = await tx.shipment.findMany({
+    where: {
+      tenantId,
+      fulfillmentOrderId: { in: fulfillmentOrderIds },
+      direction: 'OUTBOUND',
+      OR: [{ active: true }, { deliveredAt: { not: null } }],
+    },
+    select: { ...SHIPMENT_SELECT, ...SHIPMENT_COD_SELECT },
+    orderBy: [
+      { deliveredAt: { sort: 'desc', nulls: 'last' } },
+      { createdAt: 'desc' },
+      { id: 'desc' },
+    ],
+  });
+  return shipments.map(autoCodShipment);
+}
+
 function summary(
   record: Prisma.OrderGetPayload<{
     select: typeof ORDER_SELECT & typeof MONEY_SELECT;
   }>,
   includeMoney: boolean,
+  autoCod?: AutoCodView,
 ): SellerOrderSummary {
   let paymentBreakdown: SellerOrderSummary['paymentBreakdown'] = null;
+  let excelShipPolicy: ExcelShipPolicy | undefined;
+  if (includeMoney) {
+    switch (record.excelShipPolicy) {
+      case 'SHOP_PAYS':
+      case 'CUSTOMER_CARRIER_QUOTE':
+        excelShipPolicy = { mode: record.excelShipPolicy };
+        break;
+      case 'CUSTOMER_FIXED':
+        excelShipPolicy = {
+          mode: 'CUSTOMER_FIXED',
+          agreedFeeVnd: record.customerShippingFee.toString(),
+        };
+        break;
+    }
+  }
   if (includeMoney && record.discountAmount != null) {
-    if (
-      record.goodsPaidAmount == null ||
-      record.shippingChargeAmount == null ||
-      record.shippingPaidAmount == null
-    )
+    if (record.goodsPaidAmount == null)
       throw new Error('Incomplete persisted order payment snapshot.');
-    paymentBreakdown = {
+    const amounts = {
       discountAmount: record.discountAmount.toString(),
       goodsPaidAmount: record.goodsPaidAmount.toString(),
-      shippingChargeAmount: record.shippingChargeAmount.toString(),
-      shippingPaidAmount: record.shippingPaidAmount.toString(),
     };
+    if (excelShipPolicy?.mode === 'CUSTOMER_CARRIER_QUOTE') {
+      paymentBreakdown = {
+        ...amounts,
+        shippingChargeAmount: null,
+        shippingPaidAmount: null,
+      };
+    } else {
+      if (
+        record.shippingChargeAmount == null ||
+        record.shippingPaidAmount == null
+      )
+        throw new Error('Incomplete persisted order payment snapshot.');
+      paymentBreakdown = {
+        ...amounts,
+        shippingChargeAmount: record.shippingChargeAmount.toString(),
+        shippingPaidAmount: record.shippingPaidAmount.toString(),
+      };
+    }
   }
   return {
     kind: record.kind,
@@ -84,6 +177,8 @@ function summary(
             | 'BALANCED'
             | 'EXPRESS',
           paymentBreakdown,
+          ...(excelShipPolicy ? { excelShipPolicy } : {}),
+          ...(autoCod ? { autoCod } : {}),
         }
       : {}),
   };
@@ -101,6 +196,12 @@ export class SellerOrdersService {
     query: OrderListQueryDto,
     includeMoney: boolean,
   ): Promise<SellerOrderPage> {
+    if (context.actorScope !== 'TENANT')
+      throw orderIntakeError(
+        'ORDERS.FORBIDDEN',
+        'AUTHORIZATION',
+        'Seller scope is required.',
+      );
     const from = query.from ? new Date(query.from) : undefined;
     const to = query.to ? new Date(query.to) : undefined;
     if (from && to && from > to)
@@ -143,9 +244,76 @@ export class SellerOrdersService {
         take: query.limit + 1,
         ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
       });
-      const items = records
-        .slice(0, query.limit)
-        .map((record) => summary(record, includeMoney));
+      const visible = records.slice(0, query.limit);
+      const reviewStates = await this.dispatchReviewStates(
+        tx,
+        visible,
+        includeMoney,
+      );
+      const autoOrders = includeMoney
+        ? visible.filter(
+            (order) => order.excelShipPolicy === 'CUSTOMER_CARRIER_QUOTE',
+          )
+        : [];
+      const autoCod = new Map<string, AutoCodView>();
+      if (autoOrders.length) {
+        await PrismaService.applyOrcaContext(tx, {
+          ...context,
+          action: 'execution.read',
+        });
+        const children = await tx.fulfillmentOrder.findMany({
+          where: {
+            tenantId: context.tenantId,
+            parentOrderId: { in: autoOrders.map((order) => order.id) },
+          },
+          select: {
+            id: true,
+            parentOrderId: true,
+            status: true,
+            codAmount: true,
+            orcaPackingRecordFulfillmentOrderId: {
+              select: { version: true },
+              take: 1,
+            },
+          },
+        });
+        await PrismaService.applyOrcaContext(tx, {
+          ...context,
+          action: 'shipment.read',
+        });
+        const shipmentEvidence = await loadAutoCodShipments(
+          tx,
+          context.tenantId,
+          children.map((child) => child.id),
+        );
+        const now = Date.now();
+        for (const order of autoOrders) {
+          const fulfillment = children.filter(
+            (child) => child.parentOrderId === order.id,
+          );
+          const { order: view } = readAutoCod(
+            order.codAmount.toString(),
+            order.version,
+            order.status === 'CANCELLED',
+            fulfillment.map((child) => ({
+              id: child.id,
+              status: child.status,
+              goodsDueVnd: child.codAmount.toString(),
+              packingVersion:
+                child.orcaPackingRecordFulfillmentOrderId[0]?.version ?? null,
+            })),
+            shipmentEvidence,
+            now,
+          );
+          autoCod.set(order.id, view);
+        }
+      }
+      const items = visible.map((record) => ({
+        ...summary(record, includeMoney, autoCod.get(record.id)),
+        ...(includeMoney
+          ? { dispatchReviewState: reviewStates.get(record.id) ?? null }
+          : {}),
+      }));
       const hasNext = records.length > query.limit;
       return {
         items,
@@ -163,6 +331,12 @@ export class SellerOrdersService {
     id: string,
     includeMoney: boolean,
   ): Promise<SellerOrderDetail> {
+    if (context.actorScope !== 'TENANT')
+      throw orderIntakeError(
+        'ORDERS.FORBIDDEN',
+        'AUTHORIZATION',
+        'Seller scope is required.',
+      );
     // Viewing an existing order remains available during a provider outage.
     const addressNames = includeMoney
       ? await this.addressNames()
@@ -210,6 +384,13 @@ export class SellerOrdersService {
           'NOT_FOUND',
           'The order was not found in your seller account.',
         );
+      const reviewStates = await this.dispatchReviewStates(
+        tx,
+        [order],
+        includeMoney,
+      );
+      const hasAutoCod =
+        includeMoney && order.excelShipPolicy === 'CUSTOMER_CARRIER_QUOTE';
       // A seller read model spans execution/shipment resources; each query keeps its own RLS action.
       await PrismaService.applyOrcaContext(tx, {
         ...context,
@@ -227,7 +408,11 @@ export class SellerOrdersService {
           ...(includeMoney ? { codAmount: true } : {}),
           items: { select: { productId: true, qty: true } },
           orcaPackingRecordFulfillmentOrderId: {
-            select: { id: true, actualWeightG: true },
+            select: {
+              id: true,
+              actualWeightG: true,
+              ...(hasAutoCod ? { version: true } : {}),
+            },
             take: 1,
           },
         },
@@ -241,17 +426,32 @@ export class SellerOrdersService {
           tenantId: context.tenantId,
           fulfillmentOrderId: { in: children.map((child) => child.id) },
         },
-        select: {
-          id: true,
-          fulfillmentOrderId: true,
-          trackingNumber: true,
-          status: true,
-          bookingState: true,
-          active: true,
-          direction: true,
-        },
+        select: SHIPMENT_SELECT,
         take: 300,
       });
+      // Historical label attempts share the timeline limit. Fetch the current
+      // and delivered outbound evidence separately so a past attempt cannot
+      // crowd out the authoritative COD of a parcel.
+      const autoCod = hasAutoCod
+        ? readAutoCod(
+            order.codAmount.toString(),
+            order.version,
+            order.status === 'CANCELLED',
+            children.map((child) => ({
+              id: child.id,
+              status: child.status,
+              goodsDueVnd: child.codAmount.toString(),
+              packingVersion:
+                child.orcaPackingRecordFulfillmentOrderId[0]?.version ?? null,
+            })),
+            await loadAutoCodShipments(
+              tx,
+              context.tenantId,
+              children.map((child) => child.id),
+            ),
+            Date.now(),
+          )
+        : undefined;
       const shipmentIds = shipments.map((shipment) => shipment.id);
       const latestTrackingEvents = shipmentIds.length
         ? await tx.$queryRaw<
@@ -375,7 +575,10 @@ export class SellerOrdersService {
         };
       };
       return {
-        ...summary(order, includeMoney),
+        ...summary(order, includeMoney, autoCod?.order),
+        ...(includeMoney
+          ? { dispatchReviewState: reviewStates.get(order.id) ?? null }
+          : {}),
         statusHistory: order.statusHistory,
         backorderReminder: reminder?.reminder === true,
         ...(includeMoney
@@ -411,6 +614,9 @@ export class SellerOrdersService {
             lots: allocation.find((a) => a.parcel_id === child.id)?.lots ?? [],
           },
           ...(includeMoney ? { codAmount: child.codAmount?.toString() } : {}),
+          ...(autoCod?.parcels.has(child.id)
+            ? { autoCod: autoCod.parcels.get(child.id) }
+            : {}),
           ...(includeMoney &&
           allocationCosts.some((cost) => cost.parcel_id === child.id)
             ? {
@@ -430,7 +636,9 @@ export class SellerOrdersService {
             qty: item.qty,
             ...lineNames(item.productId),
           })),
-          parcels: child.orcaPackingRecordFulfillmentOrderId,
+          parcels: child.orcaPackingRecordFulfillmentOrderId.map(
+            ({ id, actualWeightG }) => ({ id, actualWeightG }),
+          ),
           shipments: shipmentProgress.filter(
             (shipment) => shipment.fulfillmentOrderId === child.id,
           ),
@@ -438,6 +646,26 @@ export class SellerOrdersService {
       };
     });
   }
+  private async dispatchReviewStates(
+    tx: Prisma.TransactionClient,
+    orders: readonly { id: string; dispatchMode: string | null }[],
+    includeMoney: boolean,
+  ) {
+    const ids = includeMoney
+      ? orders
+          .filter((order) => order.dispatchMode === 'SELLER_REVIEW')
+          .map((order) => order.id)
+      : [];
+    const rows = ids.length
+      ? await tx.$queryRaw<
+          { id: string; state: SellerOrderSummary['dispatchReviewState'] }[]
+        >`
+          SELECT * FROM public.orca_dispatch_review_states(${ids}::uuid[])
+        `
+      : [];
+    return new Map(rows.map(({ id, state }) => [id, state]));
+  }
+
   private async addressNames(): Promise<Map<string, string>> {
     try {
       return new Map(

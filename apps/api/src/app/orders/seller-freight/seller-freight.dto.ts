@@ -4,6 +4,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -138,7 +139,19 @@ export class EstimateRequestDto {
   codVnd!: string;
 }
 
-export class OrderStatusRequestDto {
+class DispatchReviewProjectionDto {
+  @ApiPropertyOptional({
+    type: Boolean,
+    default: false,
+    description:
+      'Include the persisted Seller approval and packed review states per parcel.',
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean()
+  includeDispatchReview?: boolean;
+}
+
+export class OrderStatusRequestDto extends DispatchReviewProjectionDto {
   @ApiProperty({
     type: [String],
     minItems: 1,
@@ -186,7 +199,7 @@ export class OrderLookupItemDto {
   assumptions?: OrderLookupAssumptionDto[];
 }
 
-export class OrderLookupRequestDto {
+export class OrderLookupRequestDto extends DispatchReviewProjectionDto {
   @ApiProperty({
     type: [OrderLookupItemDto],
     minItems: 1,
@@ -237,7 +250,7 @@ export class OrderFreightRowSwaggerDto {
   @ApiPropertyOptional({
     type: [Object],
     description:
-      'Per-parcel freight projection. Parcels with confirmed/issued outbound shipments also include trackingNumber and optional carrierCode.',
+      'Per-parcel freight projection. Parcels with confirmed/issued outbound shipments also include trackingNumber and optional carrierCode. With includeDispatchReview, allocated sales parcels include their parcelNumber. APPROVED carries amountVnd and optional bookingState; REVIEW_REQUIRED carries reason, previousAmountVnd, newAmountVnd and canChoose.',
   })
   parcels?: unknown[];
 }

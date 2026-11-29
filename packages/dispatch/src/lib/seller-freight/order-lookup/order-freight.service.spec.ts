@@ -108,6 +108,112 @@ function createOrderHarness(
 }
 
 describe('OrderFreightService (C06 D6/A8-A10)', () => {
+  it('D11 reads recorded, approved and changed-price parcels without any quote or charge', async () => {
+    const approved = { state: 'APPROVED', amountVnd: '23000' } as const;
+    const changed = {
+      state: 'REVIEW_REQUIRED',
+      reason: 'PRICE_CHANGED',
+      previousAmountVnd: '23000',
+      newAmountVnd: '26000',
+      canChoose: true,
+    } as const;
+    const children = [
+      makeProjectedChild({ sellerReviewFreight: approved }),
+      makeProjectedChild({ sellerReviewFreight: changed }),
+      makeProjectedChild({
+        sellerReviewFreight: approved,
+        recordedFreight: {
+          billableEventId: 'fee',
+          amountVnd: '27000',
+          recordedAt: '2026-11-28T05:04:00.000Z',
+        },
+      }),
+    ].map((child, i) => ({
+      ...child,
+      sequenceNo: (i + 1) * 2,
+      fulfillmentOrderId: child.fulfillmentOrderId.slice(0, -1) + (i + 1),
+    }));
+    const order = makeOrderFreightState({
+      dispatchMode: 'SELLER_REVIEW',
+      children,
+    });
+    const h = createOrderHarness({ projectSequence: [[order]] });
+    const actor = makeActorScope();
+    for (const rows of [
+      await h.service.status(actor, [order.orderId], true),
+      await h.service.lookup(actor, [{ orderId: order.orderId }], true),
+    ]) {
+      expect(rows[0]).toMatchObject({
+        parcelCount: 3,
+        recorded: { count: 1, subtotalVnd: '27000' },
+        estimated: { count: 0, subtotalVnd: null },
+        parcels: [
+          { parcelNumber: 2, freight: approved },
+          { parcelNumber: 4, freight: changed },
+          { freight: { state: 'RECORDED', amountVnd: '27000' } },
+        ],
+      });
+    }
+    expect(h.projectMock).toHaveBeenCalledWith(actor, [order.orderId], true);
+    expect(h.quoteTierMock).not.toHaveBeenCalled();
+    expect(h.consumeMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [true, false, 'BOOKING_PENDING'],
+    [false, true, 'RECORDED_FEE_MISSING'],
+  ] as const)(
+    'D11 keeps the approved price and booking evidence until a fee is recorded (%s, %s)',
+    async (hasPending, hasConfirmed, bookingState) => {
+      const approved = { state: 'APPROVED', amountVnd: '23000' } as const;
+      const order = makeOrderFreightState({
+        children: [
+          makeProjectedChild({
+            sellerReviewFreight: approved,
+            outboundShipment: {
+              hasPending,
+              hasConfirmed,
+              fingerprint: 'booking',
+            },
+          }),
+        ],
+      });
+      const h = createOrderHarness({ projectSequence: [[order]] });
+      const rows = await h.service.status(
+        makeActorScope(),
+        [order.orderId],
+        true,
+      );
+      expect(rows[0]).toMatchObject({
+        parcels: [{ freight: { ...approved, bookingState } }],
+      });
+    },
+  );
+
+  it('D11 prefers the saved approval if a late lookup started before the seller confirmed', async () => {
+    const before = makeOrderFreightState({ children: [makeProjectedChild()] });
+    const approved = { state: 'APPROVED', amountVnd: '23000' } as const;
+    const after = {
+      ...before,
+      children: [makeProjectedChild({ sellerReviewFreight: approved })],
+    };
+    const h = createOrderHarness({ projectSequence: [[before], [after]] });
+    const rows = await h.service.lookup(
+      makeActorScope(),
+      [{ orderId: before.orderId }],
+      true,
+    );
+    expect(rows[0]).toMatchObject({
+      parcels: [{ freight: approved }],
+      estimated: { count: 0, subtotalVnd: null },
+    });
+    expect(h.projectMock).toHaveBeenLastCalledWith(
+      makeActorScope(),
+      [before.orderId],
+      true,
+    );
+  });
+
   it('status() reads DB projection for up to 50 orders with 0 carrier calls and 0 rate-limit charges', async () => {
     const fixture = makeMixedSelection();
     const firstOrder = at(fixture.orders, 1);
@@ -706,57 +812,66 @@ describe('OrderFreightService (C06 D6/A8-A10)', () => {
     }
   });
 
-  it('surfaces confirmed outbound trackingNumber and carrierCode while omitting tracking fields for unbooked parcels', async () => {
-    const order = makeOrderFreightState({
-      orderId: '00001030-0000-4000-8000-000000000055',
-      children: [
-        makeProjectedChild({
-          fulfillmentOrderId: '00001050-0000-4000-8000-000000000051',
-          outboundShipment: {
-            hasConfirmed: true,
-            hasPending: false,
-            fingerprint: 's1:CONFIRMED:1:GHN84920173',
-            trackingNumber: 'GHN84920173',
-            carrierCode: 'GHN',
-          },
-          recordedFreight: {
-            billableEventId: 'ev-51',
-            amountVnd: '35000',
-            recordedAt: '2026-11-28T03:10:00.000Z',
-          },
-        }),
-        makeProjectedChild({
-          fulfillmentOrderId: '00001050-0000-4000-8000-000000000052',
-          sequenceNo: 2,
-          outboundShipment: {
-            hasConfirmed: false,
-            hasPending: false,
-            fingerprint: '',
-            trackingNumber: null,
-            carrierCode: null,
-          },
-        }),
-      ],
-    });
-    const h = createOrderHarness({ projectSequence: [[order]] });
+  it.each([false, true])(
+    'keeps recorded P3 waybills and unbooked parcels with D11 details enabled: %s',
+    async (includeDispatchReview) => {
+      const order = makeOrderFreightState({
+        orderId: '00001030-0000-4000-8000-000000000055',
+        children: [
+          makeProjectedChild({
+            fulfillmentOrderId: '00001050-0000-4000-8000-000000000051',
+            outboundShipment: {
+              hasConfirmed: true,
+              hasPending: false,
+              fingerprint: 's1:CONFIRMED:1:GHN84920173',
+              trackingNumber: 'GHN84920173',
+              carrierCode: 'GHN',
+            },
+            recordedFreight: {
+              billableEventId: 'ev-51',
+              amountVnd: '35000',
+              recordedAt: '2026-11-28T03:10:00.000Z',
+            },
+          }),
+          makeProjectedChild({
+            fulfillmentOrderId: '00001050-0000-4000-8000-000000000052',
+            sequenceNo: 2,
+            outboundShipment: {
+              hasConfirmed: false,
+              hasPending: false,
+              fingerprint: '',
+              trackingNumber: null,
+              carrierCode: null,
+            },
+          }),
+        ],
+      });
+      const h = createOrderHarness({ projectSequence: [[order]] });
 
-    const rows = await h.service.status(makeActorScope(), [order.orderId]);
-    const row = at(rows, 0) as Extract<OrderFreightRow, { state: 'VISIBLE' }>;
-    expect(at(row.parcels, 0)).toEqual({
-      fulfillmentOrderId: '00001050-0000-4000-8000-000000000051',
-      trackingNumber: 'GHN84920173',
-      carrierCode: 'GHN',
-      freight: {
-        state: 'RECORDED',
-        amountVnd: '35000',
-        recordedAt: '2026-11-28T03:10:00.000Z',
-      },
-    });
-    expect(at(row.parcels, 1)).toEqual({
-      fulfillmentOrderId: '00001050-0000-4000-8000-000000000052',
-      freight: {
-        state: 'NOT_QUOTED',
-      },
-    });
-  });
+      const rows = await h.service.status(
+        makeActorScope(),
+        [order.orderId],
+        includeDispatchReview,
+      );
+      const row = at(rows, 0) as Extract<OrderFreightRow, { state: 'VISIBLE' }>;
+      expect(at(row.parcels, 0)).toEqual({
+        fulfillmentOrderId: '00001050-0000-4000-8000-000000000051',
+        ...(includeDispatchReview ? { parcelNumber: 1 } : {}),
+        trackingNumber: 'GHN84920173',
+        carrierCode: 'GHN',
+        freight: {
+          state: 'RECORDED',
+          amountVnd: '35000',
+          recordedAt: '2026-11-28T03:10:00.000Z',
+        },
+      });
+      expect(at(row.parcels, 1)).toEqual({
+        fulfillmentOrderId: '00001050-0000-4000-8000-000000000052',
+        ...(includeDispatchReview ? { parcelNumber: 2 } : {}),
+        freight: {
+          state: 'NOT_QUOTED',
+        },
+      });
+    },
+  );
 });

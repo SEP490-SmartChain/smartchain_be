@@ -12,7 +12,11 @@ import {
   matchOrderLocations,
 } from '@orca/catalog';
 
-import type { OrderSellerPrincipal } from '../domain/order-intake.types';
+import type { ExcelShipPolicy } from '../domain/excel-ship-policy';
+import type {
+  OrderIntakeInput,
+  OrderSellerPrincipal,
+} from '../domain/order-intake.types';
 import { orderIntakeError } from '../domain/order-intake.errors';
 import { validateOrderMoney } from '../domain/order-money';
 import {
@@ -29,6 +33,9 @@ import { IngestOrderDto } from '../dto/ingest-order.dto';
 import { OrdersService } from './orders.service';
 
 export interface OrderImportRowResult {
+  excelShipPolicy?: ExcelShipPolicy;
+  goodsDueVnd?: string;
+  finalOrderCodVnd?: string | null;
   existing?: boolean;
   issues?: readonly OrderImportIssue[];
   row: number;
@@ -101,10 +108,9 @@ export class OrderImportService {
       this.directory.list(context),
     ]);
     if (detailed)
-      return (sheet ? sellerSheetTemplate : friendlyOrderTemplate)({
-        products,
-        locations,
-      });
+      return sheet
+        ? sellerSheetTemplate({ products, locations })
+        : friendlyOrderTemplate({ products, locations }, true);
     return simpleOrderTemplate(
       {
         products,
@@ -201,11 +207,11 @@ export class OrderImportService {
             toWardCode: wards[0]?.code,
           };
         }
-        const input = plainToInstance(
+        const dto = plainToInstance(
           IngestOrderDto,
           await this.resolveProducts(context, payload),
         );
-        const errors = await validate(input, {
+        const errors = await validate(dto, {
           whitelist: true,
           forbidNonWhitelisted: true,
         });
@@ -221,11 +227,30 @@ export class OrderImportService {
           });
           continue;
         }
+        // The whitelisted order DTO is shared with the channel API. Append only
+        // the policy parsed from the detailed Excel columns, outside the DTO.
+        const input: OrderIntakeInput = row.excelShipPolicy
+          ? { ...dto, excelShipPolicy: row.excelShipPolicy }
+          : dto;
         validateOrderMoney(input);
+        const collection = row.excelShipPolicy
+          ? {
+              excelShipPolicy: row.excelShipPolicy,
+              goodsDueVnd: input.codAmount,
+              finalOrderCodVnd:
+                row.excelShipPolicy.mode === 'CUSTOMER_CARRIER_QUOTE'
+                  ? null
+                  : (
+                      BigInt(input.codAmount) +
+                      BigInt(input.customerShippingFee)
+                    ).toString(),
+            }
+          : {};
         if (preview) {
           const existing = await this.orders.findReplay(context, key, input);
           result.push({
             ...metadata,
+            ...collection,
             row: row.row,
             rowId: row.rowId,
             status: existing ? 'ACCEPTED' : 'READY',
@@ -236,6 +261,7 @@ export class OrderImportService {
         const accepted = await this.orders.ingest(context, key, input);
         result.push({
           ...metadata,
+          ...collection,
           row: row.row,
           rowId: row.rowId,
           status: 'ACCEPTED',

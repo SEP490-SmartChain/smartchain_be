@@ -95,6 +95,147 @@ function createHarness(
 }
 
 describe('SellerQuoteService (C03 A2 pricing matrix)', () => {
+  it('exposes all eligible carrier alternatives in dispatch review tier order', async () => {
+    const actor = makeActorScope();
+    const input = makeQuoteInput();
+    const h = createHarness();
+    const economy = await h.service.dispatchOptions(actor, input, 'ECONOMY');
+    const express = await h.service.dispatchOptions(actor, input, 'EXPRESS');
+
+    expect(economy).toMatchObject({
+      options: [
+        { carrierName: 'GHTK', purchaseVnd: '32000' },
+        { carrierName: 'GHN', purchaseVnd: '35000' },
+      ],
+    });
+    expect(express).toMatchObject({
+      options: [
+        { carrierName: 'GHN', purchaseVnd: '35000' },
+        { carrierName: 'GHTK', purchaseVnd: '32000' },
+      ],
+    });
+    expect(h.askMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('adds the Admin-configured freight markup once on estimate and quoteTier while leaving unavailable tiers untouched', async () => {
+    const actor = makeActorScope();
+    const input = makeQuoteInput();
+    const origin = makeOrigin();
+    const markupReader = {
+      forSeller: jest.fn().mockResolvedValue({ markupVnd: '5000', version: 1 }),
+    };
+    const service = new SellerQuoteService(
+      {
+        list: jest.fn().mockResolvedValue([origin]),
+        require: jest.fn().mockResolvedValue(origin),
+      },
+      { eligible: jest.fn().mockResolvedValue(makeTierCandidatesFixture()) },
+      {
+        ask: jest.fn(
+          async (_actor, _input, candidate): Promise<CarrierAnswer> =>
+            candidate.providerKey === 'acc-ghtk-road:svc-ghtk-road'
+              ? { kind: 'PRICED', amountVnd: '20000', deliveryDays: null }
+              : { kind: 'FAILED', reason: 'UNSERVICEABLE' },
+        ),
+      },
+      { consume: jest.fn().mockResolvedValue(undefined) },
+      markupReader as never,
+    );
+
+    const estimated = await service.estimate(actor, input);
+    expect(estimated.tiers[0]).toEqual({
+      tier: 'ECONOMY',
+      status: 'QUOTED',
+      amountVnd: '25000',
+      deliveryDays: null,
+    });
+    expect(estimated.tiers[1]).toEqual({
+      tier: 'BALANCED',
+      status: 'UNAVAILABLE',
+      reason: 'ETA_UNAVAILABLE',
+    });
+    expect(estimated.tiers[2]).toEqual({
+      tier: 'EXPRESS',
+      status: 'UNAVAILABLE',
+      reason: 'ETA_UNAVAILABLE',
+    });
+
+    const single = await service.quoteTier(actor, input, 'ECONOMY');
+    expect(single.result).toEqual({
+      tier: 'ECONOMY',
+      status: 'QUOTED',
+      amountVnd: '25000',
+      deliveryDays: null,
+    });
+    expect(markupReader.forSeller).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps Admin rule priority first while exposing all other active priced carriers in dispatchOptions', async () => {
+    const actor = makeActorScope();
+    const input = makeQuoteInput();
+    const ruleCandidates: readonly QuoteCandidate[] = [
+      {
+        providerKey: 'acc-ghn-2:svc-ghn-2',
+        serviceId: 'svc-ghn-2',
+        carrierId: 'carrier-ghn',
+        carrierCode: 'GHN',
+        serviceName: 'GHN Standard',
+      },
+      {
+        providerKey: 'acc-ghtk-road:svc-ghtk-road',
+        serviceId: 'svc-ghtk-road',
+        carrierId: 'carrier-ghtk',
+        carrierCode: 'GHTK',
+        serviceName: 'GHTK Road',
+      },
+    ];
+    const h = createHarness({
+      directory: [
+        {
+          tier: 'EXPRESS',
+          selection: 'ORDERED_RULE',
+          candidates: ruleCandidates,
+          preferredServiceIds: ['svc-ghn-2'],
+        },
+      ],
+      answers: {
+        'acc-ghn-2:svc-ghn-2': {
+          kind: 'PRICED',
+          amountVnd: '35000',
+          deliveryDays: 1,
+        },
+        'acc-ghtk-road:svc-ghtk-road': {
+          kind: 'PRICED',
+          amountVnd: '22000',
+          deliveryDays: null,
+        },
+      },
+    });
+
+    const result = await h.service.dispatchOptions(actor, input, 'EXPRESS');
+    expect(h.directoryPort.eligible).toHaveBeenCalledWith(actor, input, {
+      includeAllEligible: true,
+    });
+    expect(result).toEqual({
+      options: [
+        {
+          carrierId: 'carrier-ghn',
+          carrierName: 'GHN',
+          serviceId: 'svc-ghn-2',
+          serviceName: 'GHN Standard',
+          purchaseVnd: '35000',
+        },
+        {
+          carrierId: 'carrier-ghtk',
+          carrierName: 'GHTK',
+          serviceId: 'svc-ghtk-road',
+          serviceName: 'GHTK Road',
+          purchaseVnd: '22000',
+        },
+      ],
+    });
+  });
+
   it('deduplicates providerKey calls across all three tiers and preserves ECONOMY/BALANCED/EXPRESS order', async () => {
     const h = createHarness();
     const result = await h.service.estimate(makeActorScope(), makeQuoteInput());

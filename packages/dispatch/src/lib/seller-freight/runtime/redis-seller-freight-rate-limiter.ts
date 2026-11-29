@@ -140,8 +140,17 @@ export class RedisSellerFreightRateLimiter
   }
 
   async onModuleDestroy(): Promise<void> {
-    if (this.ownsRedis && this.redis) {
-      await this.redis.quit().catch(() => undefined);
+    const client = this.redis;
+    if (!this.ownsRedis || !client) return;
+    // QUIT is a command and would start a lazy connection during shutdown.
+    if (client.status !== 'ready') {
+      client.disconnect();
+      return;
+    }
+    try {
+      await client.quit();
+    } catch {
+      client.disconnect();
     }
   }
 

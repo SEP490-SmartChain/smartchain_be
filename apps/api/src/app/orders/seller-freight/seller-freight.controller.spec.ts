@@ -173,7 +173,7 @@ async function createHttpHarness() {
     }),
   );
   await app.init();
-  await app.listen(0);
+  await app.listen(0, '127.0.0.1');
   const server = app.getHttpServer() as Server;
   const address = server.address();
   const baseUrl =
@@ -203,6 +203,46 @@ describe('SellerFreightController (C04 HTTP & RBAC contract)', () => {
   afterEach(async () => {
     await h.app.close();
   });
+
+  it.each(['order-status', 'order-lookup'] as const)(
+    'D11 validates %s opt-in and applies the Owner guard before reading prices',
+    async (path) => {
+      const orderId = '00001030-0000-4000-8000-000000000001';
+      const status = path === 'order-status';
+      const body = status ? { orderIds: [orderId] } : { items: [{ orderId }] };
+      const read = status ? h.orderFreight.status : h.orderFreight.lookup;
+      const post = (role: string, extra: Record<string, unknown>) =>
+        fetch(h.baseUrl + '/' + path, {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + role,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ ...body, ...extra }),
+        });
+      expect(
+        (await post('staff', { includeDispatchReview: true })).status,
+      ).toBe(403);
+      expect(
+        (await post('owner', { includeDispatchReview: 'true' })).status,
+      ).toBe(400);
+      expect(read).not.toHaveBeenCalled();
+      expect((await post('owner', {})).status).toBe(200);
+      expect(read).toHaveBeenLastCalledWith(
+        expect.objectContaining({ tenantId: SELLER_A_OWNER.tenantId }),
+        status ? body.orderIds : body.items,
+        undefined,
+      );
+      expect(
+        (await post('owner', { includeDispatchReview: true })).status,
+      ).toBe(200);
+      expect(read).toHaveBeenLastCalledWith(
+        expect.objectContaining({ tenantId: SELLER_A_OWNER.tenantId }),
+        status ? body.orderIds : body.items,
+        true,
+      );
+    },
+  );
 
   it('serves GET origins and POST estimate matching golden wire JSON with Cache-Control: no-store', async () => {
     const originsRes = await fetch(`${h.baseUrl}/origins`, {

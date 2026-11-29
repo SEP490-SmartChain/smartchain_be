@@ -37,6 +37,7 @@ export interface SellerCarrierAccountMaterial {
 export interface SellerCarrierServiceMaterial {
   readonly id: string;
   readonly code: string;
+  readonly name?: string;
   readonly carrierId: string;
   readonly maxWeightG: number | null;
   readonly maxLengthCm: number | null;

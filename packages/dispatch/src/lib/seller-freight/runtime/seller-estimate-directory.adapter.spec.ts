@@ -268,5 +268,74 @@ describe('SellerEstimateDirectoryAdapter (A2/C11 rule & pricing parity)', () => 
         ? sellerResult.tiers[1].amountVnd
         : '',
     );
+
+    const allForReview = await directoryAdapter.eligible(
+      makeActorScope(),
+      input,
+      {
+        includeAllEligible: true,
+      },
+    );
+    const balancedReview = allForReview.find((t) => t.tier === 'BALANCED');
+    expect(balancedReview?.preferredServiceIds).toEqual([
+      material.services[0]?.id,
+      material.services[1]?.id,
+    ]);
+    expect(balancedReview?.candidates.map((c) => c.serviceId)).toEqual([
+      material.services[0]?.id,
+      material.services[1]?.id,
+    ]);
+
+    const singleServiceRuleMaterial = {
+      ...material,
+      rules: [
+        {
+          ...material.rules[0]!,
+          snapshot: {
+            definition: {
+              ...(
+                material.rules[0]!.snapshot as {
+                  definition: Record<string, unknown>;
+                }
+              ).definition,
+              action: {
+                carrierServiceId: material.services[0]!.id,
+                fallbackServiceIds: [],
+              },
+            },
+          },
+        },
+      ],
+    };
+    const singleRuleAdapter = new SellerEstimateDirectoryAdapter(
+      {
+        listOrigins: jest.fn(),
+        requireOrigin: jest.fn(),
+        loadQuoteMaterial: jest
+          .fn()
+          .mockResolvedValue(singleServiceRuleMaterial),
+        previewQuote: jest.fn(),
+      },
+      engine,
+      config,
+    );
+    const strictOnly = (
+      await singleRuleAdapter.eligible(makeActorScope(), makeQuoteInput())
+    ).find((t) => t.tier === 'BALANCED');
+    expect(strictOnly?.candidates.map((c) => c.serviceId)).toEqual([
+      material.services[0]?.id,
+    ]);
+    const expandedForSeller = (
+      await singleRuleAdapter.eligible(makeActorScope(), makeQuoteInput(), {
+        includeAllEligible: true,
+      })
+    ).find((t) => t.tier === 'BALANCED');
+    expect(expandedForSeller?.preferredServiceIds).toEqual([
+      material.services[0]?.id,
+    ]);
+    expect(expandedForSeller?.candidates.map((c) => c.serviceId)).toEqual([
+      material.services[0]?.id,
+      material.services[1]?.id,
+    ]);
   });
 });

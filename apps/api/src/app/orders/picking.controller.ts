@@ -232,12 +232,14 @@ export class PickingController {
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Query('cursor', new ParseUUIDPipe({ version: '4', optional: true }))
     cursor?: string,
+    @Query('scanContract') scanContract?: string,
   ) {
-    return this.picking.lines(
-      id,
-      orcaDatabaseContext(actor, 'execution.read', { warehouseId }),
-      cursor,
-    );
+    const context = orcaDatabaseContext(actor, 'execution.read', {
+      warehouseId,
+    });
+    return scanContract === '2'
+      ? this.picking.lines(id, context, cursor, true)
+      : this.picking.lines(id, context, cursor);
   }
   @Post('waves')
   @HttpCode(202)

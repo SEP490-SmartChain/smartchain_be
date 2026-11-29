@@ -33,6 +33,8 @@ import {
 import { SELLER_FREIGHT_PRICING_PROVIDERS } from './seller-freight/pricing';
 import { SELLER_FREIGHT_ORDER_PROVIDERS } from './seller-freight/order-lookup';
 import { SELLER_FREIGHT_RUNTIME_PROVIDERS } from './seller-freight/runtime';
+import { DispatchReviewService } from './seller-freight/dispatch-review/dispatch-review.service';
+import { DispatchReviewPort } from './seller-freight/shared/dispatch-review';
 
 /**
  * DispatchModule — public API của package `@orca/dispatch`.
@@ -66,6 +68,8 @@ import { SELLER_FREIGHT_RUNTIME_PROVIDERS } from './seller-freight/runtime';
     ...SELLER_FREIGHT_RUNTIME_PROVIDERS,
     ...SELLER_FREIGHT_PRICING_PROVIDERS,
     ...SELLER_FREIGHT_ORDER_PROVIDERS,
+    DispatchReviewService,
+    { provide: DispatchReviewPort, useExisting: DispatchReviewService },
   ],
   exports: [
     OrderCancellationService,
@@ -77,6 +81,7 @@ import { SELLER_FREIGHT_RUNTIME_PROVIDERS } from './seller-freight/runtime';
     SellerQuotePort,
     OrderParcelQuotePort,
     OrderFreightPort,
+    DispatchReviewPort,
   ],
 })
 export class DispatchModule {

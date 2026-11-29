@@ -1,6 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { ApplicationError } from '@orca/shared';
 
+import {
+  FreightMarkupReader,
+  freightSaleVnd,
+} from '../runtime/freight-markup.reader';
 import {
   SELLER_QUOTE_REFRESH_WINDOW_MS,
   TIERS,
@@ -22,14 +26,27 @@ import {
   SellerQuotePort,
 } from '../shared/ports';
 import {
+  orderQuotesByRule,
+  rankCarrierQuotes,
+} from '../../domain/carrier-quote-ranking';
+import {
   candidateMatchesParcel,
   evaluateTierCandidates,
   isValidEstimateInput,
   normalizeCarrierAnswer,
   type NormalizedCarrierAnswer,
+  type PricedCandidateQuote,
 } from './tier-quote-evaluator';
 
 const MAX_PROVIDER_CONCURRENCY = 4;
+
+interface DispatchParcelQuote {
+  readonly carrierId: string;
+  readonly carrierName: string;
+  readonly serviceId: string;
+  readonly serviceName: string;
+  readonly purchaseVnd: string;
+}
 
 async function mapWithConcurrency<T, R>(
   items: readonly T[],
@@ -64,6 +81,7 @@ export class SellerQuoteService
     private readonly directory: EstimateDirectoryPort,
     private readonly carrierPreview: CarrierPreviewPort,
     private readonly limiter: EstimateLimitPort,
+    @Optional() private readonly markup?: FreightMarkupReader,
   ) {}
 
   async estimate(
@@ -128,6 +146,7 @@ export class SellerQuoteService
     }
 
     const nowMs = Date.now();
+    const markup = (await this.markup?.forSeller(actor))?.markupVnd ?? '0';
     return {
       basis: 'ONE_PARCEL_ASSUMPTION',
       origin,
@@ -136,7 +155,11 @@ export class SellerQuoteService
       refreshAfter: new Date(
         nowMs + SELLER_QUOTE_REFRESH_WINDOW_MS,
       ).toISOString(),
-      tiers: tuple,
+      tiers: [
+        this.withMarkup(tuple[0], markup),
+        this.withMarkup(tuple[1], markup),
+        this.withMarkup(tuple[2], markup),
+      ],
     };
   }
 
@@ -165,6 +188,7 @@ export class SellerQuoteService
       input.parcel,
     );
 
+    const markup = (await this.markup?.forSeller(actor))?.markupVnd ?? '0';
     const nowMs = Date.now();
     return {
       origin,
@@ -172,8 +196,149 @@ export class SellerQuoteService
       refreshAfter: new Date(
         nowMs + SELLER_QUOTE_REFRESH_WINDOW_MS,
       ).toISOString(),
-      result: evaluated.result,
+      result: this.withMarkup(evaluated.result, markup),
     };
+  }
+
+  async dispatchOptions(
+    actor: QuoteActor,
+    input: EstimateInput,
+    tier: Tier,
+  ): Promise<
+    | { readonly options: readonly DispatchParcelQuote[] }
+    | {
+        readonly reason: Extract<
+          TierResult,
+          { status: 'UNAVAILABLE' }
+        >['reason'];
+      }
+  > {
+    this.assertValidInput(input);
+    await this.origins.require(actor, input.originWarehouseId);
+    const candidates = this.indexTierCandidates(
+      await this.directory.eligible(actor, input, {
+        includeAllEligible: true,
+      }),
+    )[tier];
+    const answers = await this.fetchDeduplicatedAnswers(actor, input, [
+      candidates,
+    ]);
+    const eligibleCandidates = candidates.candidates.filter((candidate) =>
+      candidateMatchesParcel(candidate, input.parcel),
+    );
+    const priced: PricedCandidateQuote[] = [];
+    for (const candidate of eligibleCandidates) {
+      const answer = answers.get(candidate.providerKey);
+      if (answer?.kind === 'PRICED') {
+        priced.push({
+          carrierId: candidate.carrierId,
+          serviceId: candidate.serviceId,
+          priceVnd: answer.priceVnd,
+          amountVnd: answer.amountVnd,
+          deliveryDays: answer.deliveryDays,
+        });
+      }
+    }
+    if (priced.length === 0) {
+      const evaluated = evaluateTierCandidates(
+        candidates,
+        answers,
+        input.parcel,
+      );
+      return {
+        reason:
+          evaluated.result.status === 'UNAVAILABLE'
+            ? evaluated.result.reason
+            : 'NO_QUOTE',
+      };
+    }
+
+    const preferredIds =
+      candidates.preferredServiceIds ??
+      (candidates.selection === 'ORDERED_RULE'
+        ? eligibleCandidates.map((candidate) => candidate.serviceId)
+        : []);
+    const preferredQuotes = preferredIds.length
+      ? orderQuotesByRule(priced, preferredIds, (quote) => quote.serviceId)
+      : [];
+    const seen = new Set(preferredQuotes.map((quote) => quote.serviceId));
+    const others = priced
+      .filter((quote) => !seen.has(quote.serviceId))
+      .sort(
+        (a, b) =>
+          a.carrierId.localeCompare(b.carrierId) ||
+          a.serviceId.localeCompare(b.serviceId),
+      );
+    const rankedOthers = rankCarrierQuotes(others, tier);
+    for (const quote of rankedOthers) seen.add(quote.serviceId);
+    const unrankedPriced = others
+      .filter((quote) => !seen.has(quote.serviceId))
+      .sort(
+        (a, b) =>
+          a.priceVnd - b.priceVnd ||
+          a.carrierId.localeCompare(b.carrierId) ||
+          a.serviceId.localeCompare(b.serviceId),
+      );
+    const ordered = [...preferredQuotes, ...rankedOthers, ...unrankedPriced];
+
+    const byService = new Map(
+      candidates.candidates.map((candidate) => [
+        candidate.serviceId,
+        candidate,
+      ]),
+    );
+    return {
+      options: ordered.map((option) => {
+        const candidate = byService.get(option.serviceId);
+        return {
+          carrierId: option.carrierId,
+          carrierName: candidate?.carrierCode ?? option.carrierId,
+          serviceId: option.serviceId,
+          serviceName: candidate?.serviceName ?? option.serviceId,
+          purchaseVnd: option.amountVnd,
+        };
+      }),
+    };
+  }
+
+  async recheckDispatchOption(
+    actor: QuoteActor,
+    input: EstimateInput,
+    tier: Tier,
+    serviceId: string,
+  ): Promise<DispatchParcelQuote | null> {
+    this.assertValidInput(input);
+    const candidates = this.indexTierCandidates(
+      await this.directory.eligible(actor, input, {
+        includeAllEligible: true,
+      }),
+    )[tier];
+    const target = candidates.candidates.find(
+      (candidate) =>
+        candidate.serviceId === serviceId &&
+        candidateMatchesParcel(candidate, input.parcel),
+    );
+    if (!target) return null;
+    try {
+      const raw = await this.carrierPreview.ask(actor, input, target);
+      const answer = normalizeCarrierAnswer(target, raw);
+      if (answer.kind !== 'PRICED') return null;
+      return {
+        carrierId: target.carrierId,
+        carrierName: target.carrierCode ?? target.carrierId,
+        serviceId: target.serviceId,
+        serviceName: target.serviceName ?? target.serviceId,
+        purchaseVnd: answer.amountVnd,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private withMarkup(result: TierResult, markup: string): TierResult {
+    return result.status === 'QUOTED'
+      ? { ...result, amountVnd: freightSaleVnd(result.amountVnd, markup) }
+      : result;
   }
 
   private assertValidInput(input: EstimateInput): void {

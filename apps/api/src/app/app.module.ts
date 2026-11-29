@@ -129,6 +129,7 @@ import { PlatformTenantsController } from './platform/platform-tenants.controlle
 import { UploadsController } from './uploads/uploads.controller';
 import { WarehouseAsnsController } from './inbound/warehouse-asns.controller';
 import { ReceiptDiscrepancyController } from './inbound/receipt-discrepancy.controller';
+import { AsnPolicyAdjustmentController } from './inbound/asn-policy-adjustment.controller';
 import { ReceiptReviewController } from './inbound/receipt-review.controller';
 import { ReceiptCartonController } from './inbound/receipt-carton.controller';
 import { ReceiptPackagingAiController } from './inbound/receipt-packaging-ai.controller';
@@ -273,6 +274,7 @@ import { createLoggerParams } from './config/logger.config';
     ReceiptInspectionController,
     ReceiptDiscrepancyController,
     ReceiptReviewController,
+    AsnPolicyAdjustmentController,
     ReceiptCartonController,
     ReceiptStockController,
     PutawayController,

@@ -81,6 +81,7 @@ export class SellerEstimateDirectoryAdapter
   async eligible(
     actor: QuoteActor,
     input: EstimateInput,
+    options?: { readonly includeAllEligible?: boolean },
   ): Promise<readonly TierCandidates[]> {
     const material = await this.getMaterial(actor, input);
     const parsedSnapshots = material.rules.flatMap((ruleRow) => {
@@ -134,14 +135,20 @@ export class SellerEstimateDirectoryAdapter
       const chosen = matched?.action['carrierServiceId'];
       const fallbacks = matched?.action['fallbackServiceIds'];
       const hasOrderedRule = typeof chosen === 'string';
-      const serviceIds = hasOrderedRule
+      const ruleServiceIds = hasOrderedRule
         ? [
             chosen,
             ...(Array.isArray(fallbacks)
               ? fallbacks.filter((v): v is string => typeof v === 'string')
               : []),
           ]
-        : material.services.map((service) => service.id);
+        : [];
+      const allServiceIds = material.services.map((service) => service.id);
+      const serviceIds = hasOrderedRule
+        ? options?.includeAllEligible
+          ? [...ruleServiceIds, ...allServiceIds]
+          : ruleServiceIds
+        : allServiceIds;
 
       const candidates: QuoteCandidate[] = [];
       const seenServiceIds = new Set<string>();
@@ -172,6 +179,7 @@ export class SellerEstimateDirectoryAdapter
           serviceId: service.id,
           carrierId: account.carrierId,
           carrierCode: account.carrierCode,
+          serviceName: service.name ?? service.code,
           maxWeightG: service.maxWeightG,
           maxLengthCm: service.maxLengthCm,
           maxWidthCm: service.maxWidthCm,
@@ -184,6 +192,9 @@ export class SellerEstimateDirectoryAdapter
         tier,
         selection: hasOrderedRule ? 'ORDERED_RULE' : 'RANK_BY_TIER',
         candidates,
+        ...(hasOrderedRule && options?.includeAllEligible
+          ? { preferredServiceIds: ruleServiceIds }
+          : {}),
       };
     });
   }

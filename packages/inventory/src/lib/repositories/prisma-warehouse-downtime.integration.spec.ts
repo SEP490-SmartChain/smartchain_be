@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
 import { PrismaInventoryStockRepository } from './prisma-inventory-stock.repository';
+import { createInventoryIntegrationPrisma } from './integration-prisma.fixture';
 import { IntegrationPrincipals } from './integration-principals.fixture';
 const run = process.env['ORCA_DB_TEST_APP_URL'] ? describe : describe.skip;
 run('Warehouse downtime in the existing grouped stock summary', () => {
@@ -25,7 +26,9 @@ run('Warehouse downtime in the existing grouped stock summary', () => {
       other.username !== 'postgres'
     )
       throw new Error('Only disposable loopback tests');
-    app = new PrismaService({ datasources: { db: { url: url.toString() } } });
+    app = createInventoryIntegrationPrisma({
+      datasources: { db: { url: url.toString() } },
+    });
     owner = new PrismaService({
       datasources: { db: { url: other.toString() } },
     });

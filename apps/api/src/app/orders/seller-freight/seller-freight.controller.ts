@@ -188,7 +188,11 @@ export class SellerFreightController {
     @Body() dto: OrderStatusRequestDto,
   ): Promise<{ items: readonly OrderFreightRow[] }> {
     const actor = toSellerOwnerActor(user, 'orders.read');
-    const items = await this.orderFreight.status(actor, dto.orderIds);
+    const items = await this.orderFreight.status(
+      actor,
+      dto.orderIds,
+      dto.includeDispatchReview,
+    );
     return { items };
   }
 
@@ -211,7 +215,11 @@ export class SellerFreightController {
     @Body() dto: OrderLookupRequestDto,
   ): Promise<{ items: readonly OrderFreightRow[] }> {
     const actor = toSellerOwnerActor(user, 'orders.read');
-    const items = await this.orderFreight.lookup(actor, dto.items);
+    const items = await this.orderFreight.lookup(
+      actor,
+      dto.items,
+      dto.includeDispatchReview,
+    );
     return { items };
   }
 }

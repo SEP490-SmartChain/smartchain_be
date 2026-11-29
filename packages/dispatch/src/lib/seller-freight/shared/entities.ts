@@ -83,6 +83,7 @@ export interface QuoteCandidate {
   readonly serviceId: string;
   readonly carrierId: string;
   readonly carrierCode?: 'GHN' | 'GHTK';
+  readonly serviceName?: string;
   readonly maxWeightG?: number | null;
   readonly maxLengthCm?: number | null;
   readonly maxWidthCm?: number | null;
@@ -105,6 +106,8 @@ export interface TierCandidates {
   readonly tier: Tier;
   readonly selection: 'ORDERED_RULE' | 'RANK_BY_TIER';
   readonly candidates: readonly QuoteCandidate[];
+  /** When Seller review includes all active carriers alongside a matched Admin rule, these rule service IDs keep priority order. */
+  readonly preferredServiceIds?: readonly string[];
 }
 
 export interface OrderLookupAssumption {
@@ -126,7 +129,22 @@ export type OrderParcelUnavailableReason =
   | 'ORDER_DATA_CHANGED'
   | 'ORDER_DATA_INCOMPLETE';
 
+export type SellerReviewFreight =
+  | {
+      readonly state: 'APPROVED';
+      readonly amountVnd: Vnd;
+      readonly bookingState?: 'BOOKING_PENDING' | 'RECORDED_FEE_MISSING';
+    }
+  | {
+      readonly state: 'REVIEW_REQUIRED';
+      readonly reason: 'PRICE_CHANGED' | 'SERVICE_UNAVAILABLE';
+      readonly previousAmountVnd: Vnd;
+      readonly newAmountVnd: Vnd | null;
+      readonly canChoose: boolean;
+    };
+
 export type ParcelFreight =
+  | SellerReviewFreight
   | {
       readonly state: 'RECORDED';
       readonly amountVnd: Vnd;
@@ -175,6 +193,7 @@ export type OrderFreightRow =
       readonly asOf: string;
       readonly parcels: readonly {
         readonly fulfillmentOrderId: string | null;
+        readonly parcelNumber?: number;
         readonly trackingNumber?: string | null;
         readonly carrierCode?: string | null;
         readonly freight: ParcelFreight;
@@ -196,6 +215,8 @@ export interface ProjectedOrderChild {
   readonly codVnd: Vnd;
   readonly itemQty: number;
   readonly itemValueVnd: Vnd;
+  readonly sellerReviewFreight?: SellerReviewFreight;
+  readonly estimatedParcel?: ParcelDimensions | null;
   readonly packing: {
     readonly id: string;
     readonly version: number;
@@ -230,6 +251,8 @@ export interface ProjectedSellerOrder {
   readonly toWardCode: string;
   readonly toDistrictCode: string | null;
   readonly collectionMode: string | null;
+  readonly isAutoCod?: boolean;
+  readonly dispatchMode?: 'AUTO' | 'SELLER_REVIEW' | null;
   readonly codAmountVnd: Vnd;
   readonly customerShippingFeeVnd: Vnd;
   readonly shippingFeePayer: 'SENDER' | 'RECIPIENT';

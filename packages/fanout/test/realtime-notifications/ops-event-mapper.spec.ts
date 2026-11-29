@@ -85,7 +85,7 @@ describe('OpsEventMapperService (C05 — Flows 1, 2, 3, 6, 7)', () => {
 
   it('exports OpsEventMapperService in C05_PROVIDERS and strictly identifies supported topics', () => {
     expect(C05_PROVIDERS).toEqual([OpsEventMapperService]);
-    expect(OPS_EVENT_TOPICS).toHaveLength(27);
+    expect(OPS_EVENT_TOPICS).toHaveLength(28);
 
     for (const topic of OPS_EVENT_TOPICS) {
       expect(mapper.supports(topic)).toBe(true);
@@ -107,6 +107,164 @@ describe('OpsEventMapperService (C05 — Flows 1, 2, 3, 6, 7)', () => {
         uiSyncs: [],
       });
     }
+  });
+
+  describe('seller review required after packing', () => {
+    const orderId = '30000000-0000-4000-8000-000000000001';
+    const parcelId = '30000000-0000-4000-8000-000000000002';
+    const data = {
+      orderId,
+      fulfillmentOrderId: parcelId,
+      orderCode: 'D11-001',
+      parcelNumber: 2,
+    };
+    const topic = 'shipment.seller_review_required';
+
+    it.each(['28000', '23000'])(
+      'notifies only the shop Owner of the changed price %s with service name and exact parcel link',
+      (amountVnd) => {
+        const input = makeInput({
+          topic,
+          payload: {
+            ...data,
+            reason: 'PRICE_CHANGED',
+            previousCarrierName: 'GHN',
+            previousServiceName: 'Standard',
+            previousAmountVnd: '25000',
+            amountVnd,
+            purchaseVnd: '20000',
+            markupVnd: '5000',
+            tenantId: CANONICAL_FOREIGN_TENANT_ID,
+            recipientPhone: '0900000001',
+          },
+        });
+        const result = mapper.map(input);
+        expect(result.notifications).toHaveLength(1);
+        expect(result.uiSyncs).toHaveLength(1);
+        const notice = at(result.notifications, 0);
+        expect(notice).toMatchObject({
+          targetPath: `/orders?orderId=${orderId}&parcelId=${parcelId}`,
+          titleKey: 'Notifications.events.seller_dispatch_price_changed.title',
+          bodyKey: 'Notifications.events.seller_dispatch_price_changed.body',
+          category: 'OUTBOUND',
+          severity: 'WARNING',
+          resourceType: 'order',
+          resourceId: orderId,
+        });
+        expect(notice.params).toEqual({
+          orderCode: data.orderCode,
+          parcelNumber: data.parcelNumber,
+          serviceName: 'GHN · Standard',
+          previousAmountVnd: '25000',
+          amountVnd,
+        });
+        expect(canonicalChannelKeys(notice.target)).toEqual([
+          `orca:rt:tenant:${CANONICAL_TENANT_ID}:SELLER_OWNER`,
+        ]);
+        const doc = toNotificationDoc(notice, input.occurredAt);
+        expect(
+          isNotificationVisibleToPrincipal(
+            doc,
+            makeCanonicalPrincipal('SELLER_OWNER'),
+          ),
+        ).toBe(true);
+        expect(
+          isNotificationVisibleToPrincipal(
+            doc,
+            makeCanonicalPrincipal('SELLER_STAFF'),
+          ),
+        ).toBe(false);
+        expect(
+          isNotificationVisibleToPrincipal(
+            doc,
+            makeCanonicalPrincipal('SELLER_OWNER', {
+              tenantId: CANONICAL_FOREIGN_TENANT_ID,
+            }),
+          ),
+        ).toBe(false);
+        expect(at(result.uiSyncs, 0)).toMatchObject({
+          target: notice.target,
+          uiSync: {
+            syncAreas: ['outbound.orders'],
+            resourceId: orderId,
+            status: 'PRICE_CHANGED',
+          },
+        });
+        expect(at(mapper.map(input).notifications, 0).dedupKey).toBe(
+          notice.dedupKey,
+        );
+      },
+    );
+
+    it('notifies about a replacement service independently of a price change, with service name and legacy fallback', () => {
+      const withService = mapper.map(
+        makeInput({
+          topic,
+          payload: {
+            ...data,
+            reason: 'SERVICE_UNAVAILABLE',
+            previousCarrierName: 'GHN',
+            previousServiceName: 'Express',
+            previousAmountVnd: '25000',
+          },
+        }),
+      );
+      const notice = at(withService.notifications, 0);
+      expect(notice.bodyKey).toBe(
+        'Notifications.events.seller_dispatch_service_unavailable.body',
+      );
+      expect(notice.params).toEqual({
+        orderCode: data.orderCode,
+        parcelNumber: data.parcelNumber,
+        serviceName: 'GHN · Express',
+      });
+      expect(at(withService.uiSyncs, 0).uiSync.status).toBe(
+        'SERVICE_UNAVAILABLE',
+      );
+
+      const legacyWithoutService = mapper.map(
+        makeInput({
+          topic,
+          payload: {
+            ...data,
+            reason: 'SERVICE_UNAVAILABLE',
+            previousAmountVnd: '25000',
+          },
+        }),
+      );
+      const legacyNotice = at(legacyWithoutService.notifications, 0);
+      expect(legacyNotice.bodyKey).toBe(
+        'Notifications.events.seller_dispatch_service_unavailable.bodyWithoutService',
+      );
+      expect(legacyNotice.params).toEqual({
+        orderCode: data.orderCode,
+        parcelNumber: data.parcelNumber,
+      });
+    });
+
+    it('skips events with missing persisted scope or malformed review details', () => {
+      const valid = {
+        ...data,
+        reason: 'PRICE_CHANGED',
+        previousAmountVnd: '25000',
+        amountVnd: '28000',
+      };
+      for (const input of [
+        makeInput({
+          topic,
+          tenantId: null,
+          payload: { ...valid, tenantId: CANONICAL_TENANT_ID },
+        }),
+        makeInput({
+          topic,
+          payload: { ...valid, fulfillmentOrderId: '../other' },
+        }),
+        makeInput({ topic, payload: { ...valid, amountVnd: null } }),
+        makeInput({ topic, payload: { ...valid, reason: 'BACKORDER' } }),
+      ]) {
+        expect(mapper.map(input)).toEqual({ notifications: [], uiSyncs: [] });
+      }
+    });
   });
 
   describe('Flow 1 — Inbound', () => {
@@ -336,12 +494,29 @@ describe('OpsEventMapperService (C05 — Flows 1, 2, 3, 6, 7)', () => {
     });
   });
 
+  it('does not broadcast a pick wave event with a missing recipient', () => {
+    expect(
+      mapper.map(
+        makeInput({
+          topic: 'pick.wave_ready',
+          recipientUserId: null,
+          payload: { waveId: 'pw-1' },
+        }),
+      ).notifications,
+    ).toEqual([]);
+  });
+
   describe('Flow 2 — Outbound Pipeline', () => {
     it('maps all 8 outbound pipeline topics to exact roles, severities, paths, and syncAreas', () => {
       const wave = mapper.map(
         makeInput({
           topic: 'pick.wave_ready',
-          payload: { pickWaveId: 'pw-1', waveCode: 'PW-001', orderCount: 4 },
+          recipientUserId: 'assigned-staff',
+          payload: {
+            pickWaveId: 'pw-1',
+            waveCode: 'PICK-00000000-0000-4000-8000-000000000001',
+            orderCount: 4,
+          },
         }),
       );
       expect(wave.notifications.map((n) => n.target.targetRole)).toEqual([
@@ -349,7 +524,15 @@ describe('OpsEventMapperService (C05 — Flows 1, 2, 3, 6, 7)', () => {
       ]);
       expect(at(wave.notifications, 0)).toMatchObject({
         severity: 'INFO',
-        targetPath: '/warehouse/picking',
+        target: {
+          recipientUserId: 'assigned-staff',
+          warehouseId: CANONICAL_WAREHOUSE_ID,
+        },
+        targetPath: `/warehouse/picking?warehouse=${CANONICAL_WAREHOUSE_ID}&wave=pw-1`,
+        params: {
+          waveCode: 'PICK-00000000-0000-4000-8000-000000000001',
+          orderCount: 4,
+        },
       });
       expect(at(wave.uiSyncs, 0).uiSync.syncAreas).toEqual([
         'outbound.picking',

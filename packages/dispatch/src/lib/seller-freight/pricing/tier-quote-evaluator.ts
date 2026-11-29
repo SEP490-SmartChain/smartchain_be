@@ -36,6 +36,7 @@ export interface EvaluatedTierOutcome {
   readonly result: TierResult;
   readonly attemptedCount: number;
   readonly hadNonTemporaryFailure: boolean;
+  readonly options?: readonly PricedCandidateQuote[];
 }
 
 const MONEY_STRING_REGEX = /^(0|[1-9]\d{0,11})$/;
@@ -226,32 +227,31 @@ export function evaluateTierCandidates(
     });
   }
 
-  let selected: PricedCandidateQuote | undefined;
+  let ranked: readonly PricedCandidateQuote[];
   if (tierCandidates.selection === 'ORDERED_RULE') {
-    const ordered = orderQuotesByRule(
+    ranked = orderQuotesByRule(
       pricedQuotes,
       eligibleCandidates.map((candidate) => candidate.serviceId),
       (quote) => quote.serviceId,
     );
-    selected = ordered[0];
   } else {
     const deterministicallySortedInput = [...pricedQuotes].sort(
       (a, b) =>
         a.carrierId.localeCompare(b.carrierId) ||
         a.serviceId.localeCompare(b.serviceId),
     );
-    const ranked = rankCarrierQuotes(
+    ranked = rankCarrierQuotes(
       deterministicallySortedInput,
       tierCandidates.tier,
     );
-    selected = ranked[0];
-    if (!selected && pricedQuotes.length > 0) {
+    if (ranked.length === 0 && pricedQuotes.length > 0) {
       // BALANCED / EXPRESS require a finite deliveryDays estimate when ranking without a rule.
       failureReasons.add('ETA_UNAVAILABLE');
       hadNonTemporaryFailure = true;
     }
   }
 
+  const selected = ranked[0];
   if (selected) {
     return {
       result: {
@@ -262,6 +262,7 @@ export function evaluateTierCandidates(
       },
       attemptedCount,
       hadNonTemporaryFailure,
+      options: ranked,
     };
   }
 

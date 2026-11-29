@@ -21,6 +21,7 @@ import {
   PutawayAssignmentDto,
   PutawayConfirmationDto,
   PutawayQueryDto,
+  PutawayLabelVerificationDto,
   PutawayConfirmationService,
 } from '@orca/inventory';
 import {
@@ -161,6 +162,40 @@ export class PutawayController {
       orcaDatabaseContext(actor, 'putaway.read', { warehouseId: warehouse }),
     );
   }
+  @Get(':taskId/labels')
+  @RequireRoles('WAREHOUSE_MANAGER')
+  @RequireOrcaAction('putaway.read')
+  labels(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouseId: string,
+    @Param('taskId', new ParseUUIDPipe({ version: '4' })) taskId: string,
+  ) {
+    return this.putaway.labelDetails(
+      taskId,
+      orcaDatabaseContext(actor, 'putaway.read', { warehouseId }),
+    );
+  }
+
+  @Post(':taskId/labels/verification')
+  @HttpCode(200)
+  @RequireRoles('WAREHOUSE_MANAGER')
+  @RequireOrcaAction('putaway.update')
+  verifyLabels(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouseId: string,
+    @Param('taskId', new ParseUUIDPipe({ version: '4' })) taskId: string,
+    @Body() input: PutawayLabelVerificationDto,
+  ) {
+    return this.putaway.verifyLabels(
+      taskId,
+      input.expectedVersion,
+      input.binBarcode,
+      orcaDatabaseContext(actor, 'putaway.update', { warehouseId }),
+    );
+  }
+
   @Post(':taskId/confirmation')
   @HttpCode(200)
   @RequireRoles('WAREHOUSE_STAFF')

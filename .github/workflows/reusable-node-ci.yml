@@ -250,7 +250,14 @@ jobs:
         if: steps.integration-plan.outputs.projects != ''
         env:
           PROJECTS: ${{ steps.integration-plan.outputs.projects }}
-        run: npx nx run-many -t integration --projects="$PROJECTS" --parallel=1
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          if [[ ",$PROJECTS," == *,inventory,* ]]; then
+            node scripts/collect-inventory-ci-diagnostics.mjs &
+            diagnostics_pid=$!
+            trap 'kill "$diagnostics_pid" 2>/dev/null || true; wait "$diagnostics_pid" 2>/dev/null || true' EXIT
+          fi
+          npx nx run-many -t integration --projects="$PROJECTS" --parallel=1
 
       - name: IAM integration tests (real PostgreSQL)
         if: steps.integration-plan.outputs.iam == 'true'
@@ -261,11 +268,18 @@ jobs:
       - name: Two-scope RLS acceptance (disposable PostgreSQL)
         run: npm exec nx -- run db:rls
 
+      - name: Build mock3pl for API E2E
+        run: npx nx build mock3pl
+
       - name: API E2E (affected)
+        env:
+          ORCA_E2E_START_MOCK3PL: '1'
         if: steps.integration-plan.outputs.affected == 'true'
         run: npx nx affected -t e2e --parallel=1
 
       - name: API E2E (toàn bộ)
+        env:
+          ORCA_E2E_START_MOCK3PL: '1'
         if: steps.integration-plan.outputs.affected == 'false'
         run: npx nx run-many -t e2e --parallel=1
 
