@@ -7,50 +7,6 @@ import axios, { type AxiosError } from 'axios';
 import { Workbook } from 'exceljs';
 import { PrismaClient } from '@prisma/client';
 
-import { addEventHandler } from 'jest-circus';
-import { appendFileSync, mkdirSync } from 'node:fs';
-
-if (process.env['GITHUB_ACTIONS'] === 'true') {
-  addEventHandler((event) => {
-    if (event.name !== 'test_fn_failure' && event.name !== 'hook_failure')
-      return;
-    const error = event.error as {
-      message?: string;
-      stack?: string;
-      code?: string;
-      response?: { status?: number; data?: { error?: { code?: string } } };
-      matcherResult?: { name?: string };
-    };
-    const message = String(error?.message ?? event.error);
-    const stack = String(error?.stack ?? '');
-    const reason = message.match(
-      /SMTP worker (?:did not shut down cleanly|exited before teardown) \([A-Z0-9]+\)|Exceeded timeout of [0-9]+ ms|SMTP receipt timed out|Request failed with status code [0-9]+/i,
-    )?.[0];
-    const safeCode = (v: unknown) =>
-      typeof v === 'string' && /^[A-Z0-9_.]{1,80}$/.test(v) ? v : undefined;
-    mkdirSync('coverage/api-e2e', { recursive: true });
-    appendFileSync(
-      'coverage/api-e2e/seller-freight-failures.jsonl',
-      JSON.stringify({
-        event: event.name,
-        test:
-          event.name === 'test_fn_failure' ? event.test.name : event.hook.type,
-        reason,
-        code: safeCode(error?.response?.data?.error?.code ?? error?.code),
-        status: error?.response?.status,
-        jwtAccessConfigured: Boolean(process.env['JWT_ACCESS_SECRET']),
-        jwtRefreshConfigured: Boolean(process.env['JWT_REFRESH_SECRET']),
-        matcher: error?.matcherResult?.name,
-        frames: [
-          ...stack.matchAll(
-            /(?:seller-freight|password-reset)\.spec\.ts:\d+:\d+/g,
-          ),
-        ].map((match) => match[0]),
-      }) + '\n',
-    );
-  });
-}
-
 const RUN_E2E =
   process.env['ORCA_DISPOSABLE_DB'] === '1' &&
   Boolean(process.env['DIRECT_DATABASE_URL']);

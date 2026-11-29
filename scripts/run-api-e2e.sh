@@ -15,10 +15,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if [ -z "${PASSWORD_RESET_SECRET:-}" ]; then
-  PASSWORD_RESET_SECRET="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
-  export PASSWORD_RESET_SECRET
-fi
+generate_e2e_secret() {
+  node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))'
+}
+
+PASSWORD_RESET_SECRET="${PASSWORD_RESET_SECRET:-$(generate_e2e_secret)}"
+JWT_ACCESS_SECRET="${JWT_ACCESS_SECRET:-$(generate_e2e_secret)}"
+JWT_REFRESH_SECRET="${JWT_REFRESH_SECRET:-$(generate_e2e_secret)}"
+export PASSWORD_RESET_SECRET JWT_ACCESS_SECRET JWT_REFRESH_SECRET
 
 export S3_ENDPOINT="${S3_ENDPOINT:-http://127.0.0.1:9000}"
 export S3_REGION="${S3_REGION:-us-east-1}"

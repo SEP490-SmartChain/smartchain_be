@@ -9,48 +9,6 @@ import { hash as argon2Hash } from 'argon2';
 import axios, { AxiosError } from 'axios';
 import { PrismaClient } from '@prisma/client';
 
-import { addEventHandler } from 'jest-circus';
-import { appendFileSync, mkdirSync } from 'node:fs';
-
-if (process.env['GITHUB_ACTIONS'] === 'true') {
-  addEventHandler((event) => {
-    if (event.name !== 'test_fn_failure' && event.name !== 'hook_failure')
-      return;
-    const error = event.error as {
-      message?: string;
-      stack?: string;
-      code?: string;
-      response?: { status?: number; data?: { error?: { code?: string } } };
-      matcherResult?: { name?: string };
-    };
-    const message = String(error?.message ?? event.error);
-    const stack = String(error?.stack ?? '');
-    const reason = message.match(
-      /SMTP worker (?:did not shut down cleanly|exited before teardown) \([A-Z0-9]+\)|Exceeded timeout of [0-9]+ ms|SMTP receipt timed out|Request failed with status code [0-9]+/i,
-    )?.[0];
-    const safeCode = (v: unknown) =>
-      typeof v === 'string' && /^[A-Z0-9_.]{1,80}$/.test(v) ? v : undefined;
-    mkdirSync('coverage/api-e2e', { recursive: true });
-    appendFileSync(
-      'coverage/api-e2e/password-reset-failures.jsonl',
-      JSON.stringify({
-        event: event.name,
-        test:
-          event.name === 'test_fn_failure' ? event.test.name : event.hook.type,
-        reason,
-        code: safeCode(error?.response?.data?.error?.code ?? error?.code),
-        status: error?.response?.status,
-        matcher: error?.matcherResult?.name,
-        frames: [
-          ...stack.matchAll(
-            /(?:seller-freight|password-reset)\.spec\.ts:\d+:\d+/g,
-          ),
-        ].map((match) => match[0]),
-      }) + '\n',
-    );
-  });
-}
-
 interface PasswordResetEnvelope {
   success: boolean;
   data?: {
@@ -66,39 +24,6 @@ interface PasswordResetEnvelope {
     path: string;
   };
 }
-
-// Temporary runner-only allocation trace for the two Redis sockets surviving SIGTERM.
-const redisSocketTrace = `
-import { createHook, executionAsyncId } from 'node:async_hooks';
-import { mkdirSync, writeFileSync } from 'node:fs';
-Error.stackTraceLimit = 40;
-const scheduled = new Map();
-const sockets = new Map();
-createHook({
-  init(id, type, parent, resource) {
-    if (type === 'TickObject' && String(resource.callback).includes('this.connecting')) {
-      scheduled.set(id, new Error().stack);
-    }
-    if (type === 'TCPWRAP') {
-      sockets.set(id, { handle: new WeakRef(resource), stack: scheduled.get(executionAsyncId()) || scheduled.get(parent) || new Error().stack });
-    }
-  },
-  destroy(id) { scheduled.delete(id); sockets.delete(id); }
-}).enable();
-process.prependOnceListener('SIGTERM', () => {
-  setTimeout(() => {
-    const frames = [];
-    for (const {handle, stack} of sockets.values()) {
-      const peer = {};
-      if (handle.deref()?.getpeername(peer) === 0 && peer.port === 6379) {
-        frames.push(stack.split('\\n').filter(line => line.includes('/packages/') || line.includes('/apps/') || line.includes('ioredis')).slice(0, 22).map(line => line.replace(/.*smartchain_be\\//, '')));
-      }
-    }
-    mkdirSync('coverage/api-e2e', {recursive:true});
-    writeFileSync('coverage/api-e2e/redis-socket-origins.json', JSON.stringify(frames));
-  }, 2200).unref();
-});
-`;
 
 async function stopSmtpWorker(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) {
@@ -340,33 +265,20 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
             workerUrl.username = 'orca_worker_app';
             workerUrl.password = workerPassword;
           }
-          const diagnosticArgs =
-            process.env['GITHUB_ACTIONS'] === 'true'
-              ? [
-                  '--enable-source-maps',
-                  '--import',
-                  'data:text/javascript,' +
-                    encodeURIComponent(redisSocketTrace),
-                ]
-              : [];
-          const child = spawn(
-            process.execPath,
-            [...diagnosticArgs, workerDistPath],
-            {
-              env: {
-                ...process.env,
-                WORKER_DATABASE_URL:
-                  process.env['WORKER_DATABASE_URL'] ?? workerUrl.toString(),
-                NODE_ENV: 'development',
-                SMTP_HOST: '127.0.0.1',
-                SMTP_PORT: String(smtpPort),
-                SMTP_FROM: 'noreply@orca.vn',
-                SMTP_SECURE: 'false',
-                SMTP_REQUIRE_TLS: 'false',
-              },
-              stdio: 'ignore',
+          const child = spawn(process.execPath, [workerDistPath], {
+            env: {
+              ...process.env,
+              WORKER_DATABASE_URL:
+                process.env['WORKER_DATABASE_URL'] ?? workerUrl.toString(),
+              NODE_ENV: 'development',
+              SMTP_HOST: '127.0.0.1',
+              SMTP_PORT: String(smtpPort),
+              SMTP_FROM: 'noreply@orca.vn',
+              SMTP_SECURE: 'false',
+              SMTP_REQUIRE_TLS: 'false',
             },
-          );
+            stdio: 'ignore',
+          });
           await once(child, 'spawn');
           workerProcess = child;
 
