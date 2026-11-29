@@ -7,11 +7,15 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 SERVER_PID=''
+MOCK_PID=''
 cleanup() {
-  if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" >/dev/null 2>&1; then
-    kill -TERM "$SERVER_PID" >/dev/null 2>&1 || true
-    wait "$SERVER_PID" >/dev/null 2>&1 || true
-  fi
+  local pid
+  for pid in "$SERVER_PID" "$MOCK_PID"; do
+    if [ -n "$pid" ]; then
+      kill -TERM "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+    fi
+  done
 }
 trap cleanup EXIT
 
@@ -30,13 +34,40 @@ export S3_BUCKET="${S3_BUCKET:-orca-uploads}"
 export S3_ACCESS_KEY="${S3_ACCESS_KEY:-orca}"
 export S3_SECRET_KEY="${S3_SECRET_KEY:-orca123}"
 
+if [[ ${ORCA_E2E_START_MOCK3PL:-} == 1 ]]; then
+  : "${REDIS_URL:?API E2E mock3pl requires the disposable Redis URL}"
+  mock_port=$(node -e 'const s = require("node:net").createServer(); s.listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); });')
+  DISPATCH_MOCK3PL_TOKEN=$(generate_e2e_secret)
+  DISPATCH_MOCK3PL_SCENARIO=$(node -p 'require("node:crypto").randomUUID()')
+  export DISPATCH_CARRIER_TRANSPORT=MOCK3PL DISPATCH_MOCK3PL_TOKEN DISPATCH_MOCK3PL_SCENARIO
+  export DISPATCH_MOCK3PL_URL="http://127.0.0.1:$mock_port/mock3pl"
+  MOCK_HOST=127.0.0.1 PORT="$mock_port" MOCK_REDIS_URL="$REDIS_URL" MOCK_CONTROL_TOKEN="$DISPATCH_MOCK3PL_TOKEN" \
+    node dist/apps/mock3pl/main.cjs &
+  MOCK_PID=$!
+
+  mock_ready=false
+  for _ in $(seq 30); do
+    if ! kill -0 "$MOCK_PID" 2>/dev/null; then break; fi
+    if curl -fsS --max-time 2 -H "x-mock-token: $DISPATCH_MOCK3PL_TOKEN" \
+      "$DISPATCH_MOCK3PL_URL/v1/counters?scenarioId=$DISPATCH_MOCK3PL_SCENARIO" >/dev/null 2>&1; then
+      mock_ready=true
+      break
+    fi
+    sleep 0.5
+  done
+  if [[ $mock_ready != true ]]; then
+    echo '::error::mock3pl did not become ready for API E2E.'
+    exit 1
+  fi
+fi
+
 # Keep Jest failures visible in Nx output when the API registers hundreds of routes.
 LOG_LEVEL="${LOG_LEVEL:-warn}" NODE_ENV=development node dist/apps/api/main.cjs &
 SERVER_PID=$!
 
 ready=false
 for _ in $(seq 30); do
-  if curl -fsS http://127.0.0.1:3000/api/health >/dev/null 2>&1; then
+  if curl -fsS --max-time 2 "http://127.0.0.1:${PORT:-3000}/api/health" >/dev/null 2>&1; then
     ready=true
     break
   fi

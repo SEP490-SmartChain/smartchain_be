@@ -268,11 +268,18 @@ jobs:
       - name: Two-scope RLS acceptance (disposable PostgreSQL)
         run: npm exec nx -- run db:rls
 
+      - name: Build mock3pl for API E2E
+        run: npx nx build mock3pl
+
       - name: API E2E (affected)
+        env:
+          ORCA_E2E_START_MOCK3PL: '1'
         if: steps.integration-plan.outputs.affected == 'true'
         run: npx nx affected -t e2e --parallel=1
 
       - name: API E2E (toàn bộ)
+        env:
+          ORCA_E2E_START_MOCK3PL: '1'
         if: steps.integration-plan.outputs.affected == 'false'
         run: npx nx run-many -t e2e --parallel=1
 

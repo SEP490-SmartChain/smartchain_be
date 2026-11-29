@@ -56,17 +56,56 @@ describeE2E(
     let staffAToken = '';
     let opsToken = '';
 
+    const simulatorUrl = process.env['DISPATCH_MOCK3PL_URL'];
+    const simulator =
+      process.env['DISPATCH_CARRIER_TRANSPORT'] === 'MOCK3PL' &&
+      simulatorUrl &&
+      process.env['DISPATCH_MOCK3PL_TOKEN'] &&
+      process.env['DISPATCH_MOCK3PL_SCENARIO']
+        ? axios.create({
+            baseURL: `${simulatorUrl.replace(/\/+$/, '')}/v1`,
+            headers: { 'x-mock-token': process.env['DISPATCH_MOCK3PL_TOKEN'] },
+            params: { scenarioId: process.env['DISPATCH_MOCK3PL_SCENARIO'] },
+          })
+        : undefined;
+
     async function mock3plStats(): Promise<{ quoteCalls: number }> {
-      if (!MOCK3PL_CONTROL_URL) return { quoteCalls: 0 };
-      const res = await axios.get<{ quoteCalls: number }>(
-        `${MOCK3PL_CONTROL_URL}/stats`,
+      if (MOCK3PL_CONTROL_URL) {
+        const res = await axios.get<{ quoteCalls: number }>(
+          `${MOCK3PL_CONTROL_URL}/stats`,
+        );
+        return res.data;
+      }
+      if (!simulator)
+        throw new Error(
+          'Seller freight E2E requires a configured mock3pl simulator',
+        );
+      const { data } = await simulator.get<Record<string, string>>('/counters');
+      const quoteCalls = Object.entries(data).reduce(
+        (count, [operation, value]) =>
+          count + (operation.endsWith(':quote') ? Number(value) : 0),
+        0,
       );
-      return res.data;
+      return { quoteCalls };
     }
 
     async function setMock3plMode(mode: 'ok' | 'fail'): Promise<void> {
-      if (!MOCK3PL_CONTROL_URL) return;
-      await axios.post(`${MOCK3PL_CONTROL_URL}/mode`, { mode });
+      if (MOCK3PL_CONTROL_URL) {
+        await axios.post(`${MOCK3PL_CONTROL_URL}/mode`, { mode });
+        return;
+      }
+      if (!simulator)
+        throw new Error(
+          'Seller freight E2E requires a configured mock3pl simulator',
+        );
+      for (const carrier of ['GHN', 'GHTK']) {
+        const path = `/carriers/${carrier}/profile`;
+        const profile = await simulator.get<Record<string, unknown>>(path);
+        await simulator.put(path, {
+          ...profile.data,
+          errorRate: mode === 'fail' ? 1 : 0,
+        });
+      }
     }
 
     beforeAll(async () => {
@@ -404,6 +443,10 @@ describeE2E(
       expect(
         splitLookup.data.data.items[0]?.estimated.subtotalVnd,
       ).toBeTruthy();
+
+      expect((await mock3plStats()).quoteCalls).toBeGreaterThan(
+        beforeStats.quoteCalls,
+      );
 
       // Finding #4 live DB E2E: unallocated 8-item order with customer_shipping_fee = 32000 quotes cleanly
       await prisma.$executeRawUnsafe(
