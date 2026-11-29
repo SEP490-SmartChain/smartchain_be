@@ -34,6 +34,12 @@ export S3_BUCKET="${S3_BUCKET:-orca-uploads}"
 export S3_ACCESS_KEY="${S3_ACCESS_KEY:-orca}"
 export S3_SECRET_KEY="${S3_SECRET_KEY:-orca123}"
 
+# Keep readiness probes and Axios requests on loopback, including on proxied runners.
+local_no_proxy="127.0.0.1,localhost,::1"
+if [[ -n ${no_proxy:-} ]]; then local_no_proxy+=",$no_proxy"; fi
+if [[ -n ${NO_PROXY:-} ]]; then local_no_proxy+=",$NO_PROXY"; fi
+export NO_PROXY="$local_no_proxy" no_proxy="$local_no_proxy"
+
 if [[ ${ORCA_E2E_START_MOCK3PL:-} == 1 ]]; then
   : "${REDIS_URL:?API E2E mock3pl requires the disposable Redis URL}"
   mock_port=$(node -e 'const s = require("node:net").createServer(); s.listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); });')
@@ -45,18 +51,20 @@ if [[ ${ORCA_E2E_START_MOCK3PL:-} == 1 ]]; then
     node dist/apps/mock3pl/main.cjs &
   MOCK_PID=$!
 
-  mock_ready=false
+  mock_status=000
+  mock_probe_exit=0
   for _ in $(seq 30); do
     if ! kill -0 "$MOCK_PID" 2>/dev/null; then break; fi
-    if curl -fsS --max-time 2 -H "x-mock-token: $DISPATCH_MOCK3PL_TOKEN" \
-      "$DISPATCH_MOCK3PL_URL/v1/counters?scenarioId=$DISPATCH_MOCK3PL_SCENARIO" >/dev/null 2>&1; then
-      mock_ready=true
-      break
-    fi
+    mock_probe_exit=0
+    mock_status=$(curl --disable --noproxy '*' --silent --max-time 2 \
+      --output /dev/null --write-out '%{http_code}' \
+      --header "x-mock-token: $DISPATCH_MOCK3PL_TOKEN" \
+      "$DISPATCH_MOCK3PL_URL/v1/counters?scenarioId=$DISPATCH_MOCK3PL_SCENARIO") || mock_probe_exit=$?
+    if [[ $mock_probe_exit == 0 && $mock_status == 200 ]]; then break; fi
     sleep 0.5
   done
-  if [[ $mock_ready != true ]]; then
-    echo '::error::mock3pl did not become ready for API E2E.'
+  if [[ $mock_probe_exit != 0 || $mock_status != 200 ]]; then
+    echo "::error::mock3pl readiness failed on loopback port $mock_port (HTTP $mock_status, curl exit $mock_probe_exit)."
     exit 1
   fi
 fi
@@ -67,7 +75,7 @@ SERVER_PID=$!
 
 ready=false
 for _ in $(seq 30); do
-  if curl -fsS --max-time 2 "http://127.0.0.1:${PORT:-3000}/api/health" >/dev/null 2>&1; then
+  if curl --disable --noproxy '*' -fsS --max-time 2 "http://127.0.0.1:${PORT:-3000}/api/health" >/dev/null 2>&1; then
     ready=true
     break
   fi
