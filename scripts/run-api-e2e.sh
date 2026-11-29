@@ -30,7 +30,8 @@ export S3_BUCKET="${S3_BUCKET:-orca-uploads}"
 export S3_ACCESS_KEY="${S3_ACCESS_KEY:-orca}"
 export S3_SECRET_KEY="${S3_SECRET_KEY:-orca123}"
 
-NODE_ENV=development node dist/apps/api/main.cjs &
+# Keep Jest failures visible in Nx output when the API registers hundreds of routes.
+LOG_LEVEL="${LOG_LEVEL:-warn}" NODE_ENV=development node dist/apps/api/main.cjs &
 SERVER_PID=$!
 
 ready=false
