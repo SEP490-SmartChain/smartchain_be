@@ -1656,7 +1656,10 @@ const admin = '00000300-0000-0000-0000-000000000001',
           )[key],
       } as unknown as ConfigService;
       const adapter = new RoutingCarrierBookingClient(
-        new RealCarrierBookingClient(http as CarrierBookingHttpClient),
+        new RealCarrierBookingClient(
+          http as CarrierBookingHttpClient,
+          new ConfigService(),
+        ),
         new Mock3plCarrierBookingClient(
           http as CarrierBookingHttpClient,
           config,
