@@ -2,7 +2,8 @@ import 'dotenv/config';
 import * as net from 'node:net';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
-import { fork, ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { createHash, randomUUID } from 'node:crypto';
 import { hash as argon2Hash } from 'argon2';
 import axios, { AxiosError } from 'axios';
@@ -22,6 +23,27 @@ interface PasswordResetEnvelope {
     timestamp: string;
     path: string;
   };
+}
+
+async function stopSmtpWorker(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    throw new Error(
+      `SMTP worker exited before teardown (${child.exitCode ?? child.signalCode})`,
+    );
+  }
+  const closed = once(child, 'close');
+  child.kill('SIGTERM');
+  const deadline = setTimeout(() => child.kill('SIGKILL'), 5000);
+  try {
+    const [code, signal] = await closed;
+    if (code !== 0) {
+      throw new Error(
+        `SMTP worker did not shut down cleanly (${signal ?? code})`,
+      );
+    }
+  } finally {
+    clearTimeout(deadline);
+  }
 }
 
 const validOrigin =
@@ -177,7 +199,10 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
           signalEmailReceived = resolve;
         });
 
+        const sockets = new Set<net.Socket>();
         const smtpServer = net.createServer((socket) => {
+          sockets.add(socket);
+          socket.once('close', () => sockets.delete(socket));
           // The SMTP client may reset the connection right after QUIT; without
           // this handler, that benign close crashes the whole test process.
           socket.on('error', () => undefined);
@@ -225,6 +250,7 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
 
         // 4. Start worker process pointed to our local SMTP fixture
         let workerProcess: ChildProcess | undefined;
+        let receiptTimer: NodeJS.Timeout | undefined;
         // The worker must connect as `orca_worker_app` (WORKER_DATABASE_URL is mandatory, no fallback
         // to the API role). The migration creates that role NOLOGIN, so unless the environment already
         // provides a URL, enable login for this disposable test database and restore it afterwards.
@@ -239,7 +265,7 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
             workerUrl.username = 'orca_worker_app';
             workerUrl.password = workerPassword;
           }
-          workerProcess = fork(workerDistPath, [], {
+          const child = spawn(process.execPath, [workerDistPath], {
             env: {
               ...process.env,
               WORKER_DATABASE_URL:
@@ -251,8 +277,10 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
               SMTP_SECURE: 'false',
               SMTP_REQUIRE_TLS: 'false',
             },
-            stdio: 'pipe',
+            stdio: 'ignore',
           });
+          await once(child, 'spawn');
+          workerProcess = child;
 
           // Wait brief moment for worker to subscribe to BullMQ queue
           await new Promise((resolve) => setTimeout(resolve, 2000));
@@ -273,12 +301,12 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
           expect(res.data.success).toBe(true);
 
           // Wait for worker to deliver and SMTP fixture to receive link (with deadline)
-          const timeoutPromise = new Promise((_, reject) =>
-            setTimeout(
+          const timeoutPromise = new Promise<never>((_, reject) => {
+            receiptTimer = setTimeout(
               () => reject(new Error('SMTP receipt timed out')),
               15_000,
-            ),
-          );
+            );
+          });
           await Promise.race([emailReceivedPromise, timeoutPromise]);
 
           expect(capturedEmail).toContain('token=');
@@ -306,21 +334,32 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
           const initialFirstSession = sessionsBefore[0];
           expect(firstSession?.id).toBe(initialFirstSession?.id);
         } finally {
-          // Clean up fixture, worker and seeded data
-          if (workerProcess) {
-            workerProcess.kill('SIGTERM');
+          clearTimeout(receiptTimer);
+          try {
+            if (workerProcess) await stopSmtpWorker(workerProcess);
+          } finally {
+            const closed = new Promise<void>((resolve, reject) => {
+              smtpServer.close((error) => (error ? reject(error) : resolve()));
+            });
+            for (const socket of sockets) socket.destroy();
+            try {
+              await closed;
+            } finally {
+              try {
+                if (enabledWorkerLogin) {
+                  await prisma.$executeRawUnsafe(
+                    'ALTER ROLE orca_worker_app WITH NOLOGIN PASSWORD NULL',
+                  );
+                }
+                await prisma.userToken.deleteMany({ where: { tenantId } });
+                await prisma.refreshToken.deleteMany({ where: { tenantId } });
+                await prisma.user.deleteMany({ where: { id: userId } });
+                await prisma.tenant.deleteMany({ where: { id: tenantId } });
+              } finally {
+                await prisma.$disconnect();
+              }
+            }
           }
-          smtpServer.close();
-          if (enabledWorkerLogin) {
-            await prisma.$executeRawUnsafe(
-              'ALTER ROLE orca_worker_app WITH NOLOGIN PASSWORD NULL',
-            );
-          }
-          await prisma.userToken.deleteMany({ where: { tenantId } });
-          await prisma.refreshToken.deleteMany({ where: { tenantId } });
-          await prisma.user.deleteMany({ where: { id: userId } });
-          await prisma.tenant.deleteMany({ where: { id: tenantId } });
-          await prisma.$disconnect();
         }
       },
       25_000,
