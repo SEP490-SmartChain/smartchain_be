@@ -9,6 +9,48 @@ import { hash as argon2Hash } from 'argon2';
 import axios, { AxiosError } from 'axios';
 import { PrismaClient } from '@prisma/client';
 
+import { addEventHandler } from 'jest-circus';
+import { appendFileSync, mkdirSync } from 'node:fs';
+
+if (process.env['GITHUB_ACTIONS'] === 'true') {
+  addEventHandler((event) => {
+    if (event.name !== 'test_fn_failure' && event.name !== 'hook_failure')
+      return;
+    const error = event.error as {
+      message?: string;
+      stack?: string;
+      code?: string;
+      response?: { status?: number; data?: { error?: { code?: string } } };
+      matcherResult?: { name?: string };
+    };
+    const message = String(error?.message ?? event.error);
+    const stack = String(error?.stack ?? '');
+    const reason = message.match(
+      /SMTP worker (?:did not shut down cleanly|exited before teardown) \([A-Z0-9]+\)|Exceeded timeout of [0-9]+ ms|SMTP receipt timed out|Request failed with status code [0-9]+/i,
+    )?.[0];
+    const safeCode = (v: unknown) =>
+      typeof v === 'string' && /^[A-Z0-9_.]{1,80}$/.test(v) ? v : undefined;
+    mkdirSync('coverage/api-e2e', { recursive: true });
+    appendFileSync(
+      'coverage/api-e2e/password-reset-failures.jsonl',
+      JSON.stringify({
+        event: event.name,
+        test:
+          event.name === 'test_fn_failure' ? event.test.name : event.hook.type,
+        reason,
+        code: safeCode(error?.response?.data?.error?.code ?? error?.code),
+        status: error?.response?.status,
+        matcher: error?.matcherResult?.name,
+        frames: [
+          ...stack.matchAll(
+            /(?:seller-freight|password-reset)\.spec\.ts:\d+:\d+/g,
+          ),
+        ].map((match) => match[0]),
+      }) + '\n',
+    );
+  });
+}
+
 interface PasswordResetEnvelope {
   success: boolean;
   data?: {
