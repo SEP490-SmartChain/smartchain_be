@@ -14,3 +14,7 @@ export * from './lib/domain/settlement-excel';
 export * from './lib/domain/settlement-record';
 export * from './lib/services/settlement-review.service';
 export * from './lib/domain/spreadsheet-safe-text';
+export {
+  settlementExportLanguage,
+  type SettlementExportLanguage,
+} from './lib/domain/settlement-export-labels';

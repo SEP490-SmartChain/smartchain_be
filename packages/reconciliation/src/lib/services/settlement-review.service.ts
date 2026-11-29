@@ -8,6 +8,11 @@ import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import { ApplicationError } from '@orca/shared';
 
 import { isSettlementRow } from '../domain/settlement-file';
+import {
+  SETTLEMENT_EXPORT_LABELS,
+  settlementExportLabel,
+  type SettlementExportLanguage,
+} from '../domain/settlement-export-labels';
 import { buildSettlementRecord } from '../domain/settlement-record';
 import { spreadsheetSafeText } from '../domain/spreadsheet-safe-text';
 
@@ -228,35 +233,6 @@ function toView(row: DisputeRow): DisputeView {
   };
 }
 
-const EXPORT_STATUS_LABELS: Record<string, string> = {
-  AUTO_MATCHED: 'Khớp tự động',
-  MANUALLY_MATCHED: 'Khớp thủ công',
-  NOT_FOUND: 'Không tìm thấy vận đơn',
-  AMBIGUOUS: 'Trùng mã vận đơn',
-  RETURN: 'Đơn hoàn',
-  INVALID: 'Dòng lỗi dữ liệu',
-};
-
-const EXPORT_DISCREPANCY_LABELS: Record<string, string> = {
-  NOT_FOUND: 'Không tìm thấy vận đơn',
-  AMBIGUOUS: 'Nhiều vận đơn trùng mã',
-  FREIGHT_MISMATCH: 'Lệch cước vận chuyển',
-  COD_MISMATCH: 'Lệch tiền COD',
-  COLLECTION_REMITTANCE_MISMATCH: 'Lệch COD thu hộ và chuyển về',
-  RETURN: 'Đơn hoàn hàng',
-  INVALID: 'Dòng dữ liệu không hợp lệ',
-};
-
-function exportStatusLabel(status: string): string {
-  return EXPORT_STATUS_LABELS[status] ?? status;
-}
-
-function exportDiscrepancyLabels(items: readonly string[]): string {
-  return items
-    .map((item) => EXPORT_DISCREPANCY_LABELS[item] ?? item)
-    .join(', ');
-}
-
 function exportAmount(value: string | null): number | string {
   if (value === null || value === '') return '';
   const amount = BigInt(value);
@@ -420,6 +396,7 @@ export class SettlementReviewService {
     context: OrcaDatabaseContext,
     batchId: string,
     exceptionsOnly: boolean,
+    language: SettlementExportLanguage,
     openOutput: () => Writable,
   ): Promise<void> {
     const readPage = async (afterRow: number): Promise<ExportRow[]> => {
@@ -442,20 +419,21 @@ export class SettlementReviewService {
       useStyles: false,
       useSharedStrings: false,
     });
-    const sheet = workbook.addWorksheet('Đối soát');
+    const labels = SETTLEMENT_EXPORT_LABELS[language];
+    const sheet = workbook.addWorksheet(labels.sheetName);
     sheet.columns = [
-      { header: 'Dòng', key: 'row', width: 8 },
-      { header: 'Mã vận đơn', key: 'tracking', width: 22 },
-      { header: 'Trạng thái khớp', key: 'status', width: 20 },
-      { header: 'Lý do lệch', key: 'discrepancies', width: 30 },
-      { header: 'Cước dự kiến (VND)', key: 'expectedFee', width: 22 },
-      { header: 'Cước hãng thu (VND)', key: 'actualFee', width: 22 },
-      { header: 'Chênh lệch cước (VND)', key: 'feeDifference', width: 24 },
-      { header: 'COD dự kiến (VND)', key: 'expectedCod', width: 22 },
-      { header: 'COD hãng thu (VND)', key: 'collectedCod', width: 22 },
-      { header: 'COD hãng chuyển về (VND)', key: 'remittedCod', width: 26 },
-      { header: 'Chênh lệch COD (VND)', key: 'codDifference', width: 22 },
-      { header: 'Cước hãng trừ vào COD (VND)', key: 'withheld', width: 28 },
+      { header: labels.columns.row, key: 'row', width: 8 },
+      { header: labels.columns.tracking, key: 'tracking', width: 22 },
+      { header: labels.columns.status, key: 'status', width: 20 },
+      { header: labels.columns.discrepancies, key: 'discrepancies', width: 30 },
+      { header: labels.columns.expectedFee, key: 'expectedFee', width: 22 },
+      { header: labels.columns.actualFee, key: 'actualFee', width: 22 },
+      { header: labels.columns.feeDifference, key: 'feeDifference', width: 24 },
+      { header: labels.columns.expectedCod, key: 'expectedCod', width: 22 },
+      { header: labels.columns.collectedCod, key: 'collectedCod', width: 22 },
+      { header: labels.columns.remittedCod, key: 'remittedCod', width: 26 },
+      { header: labels.columns.codDifference, key: 'codDifference', width: 22 },
+      { header: labels.columns.withheld, key: 'withheld', width: 28 },
     ];
     while (page.length > 0) {
       for (const row of page)
@@ -463,9 +441,13 @@ export class SettlementReviewService {
           .addRow({
             row: row.row_number,
             tracking: spreadsheetSafeText(row.tracking_number),
-            status: exportStatusLabel(row.match_status),
+            status: settlementExportLabel(labels.statuses, row.match_status),
             discrepancies: spreadsheetSafeText(
-              exportDiscrepancyLabels(row.discrepancies),
+              row.discrepancies
+                .map((code) =>
+                  settlementExportLabel(labels.discrepancies, code),
+                )
+                .join(', '),
             ),
             expectedFee: exportAmount(row.expected_fee_vnd),
             actualFee: exportAmount(row.actual_fee_vnd),

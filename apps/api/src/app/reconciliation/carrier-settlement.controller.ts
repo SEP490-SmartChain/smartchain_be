@@ -24,6 +24,7 @@ import {
 } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import type { Response } from 'express';
+import { I18nLang } from 'nestjs-i18n';
 import {
   IsBoolean,
   IsDateString,
@@ -49,6 +50,7 @@ import {
   MAX_SETTLEMENT_FILE_BYTES,
   SettlementBatchService,
   SettlementReviewService,
+  settlementExportLanguage,
 } from '@orca/reconciliation';
 import { ApplicationError } from '@orca/shared';
 
@@ -416,12 +418,14 @@ export class CarrierSettlementController {
     @CurrentUser() actor: AuthPrincipal,
     @Param('batchId', ParseUUIDPipe) batchId: string,
     @Query() query: SettlementExportQueryDto,
+    @I18nLang() lang: string,
     @Res() response: Response,
   ): Promise<void> {
     await this.review.exportWorkbook(
       orcaDatabaseContext(actor, 'reconciliation.read'),
       batchId,
       query.exceptionsOnly,
+      settlementExportLanguage(lang),
       () => {
         response.setHeader(
           'Content-Type',
