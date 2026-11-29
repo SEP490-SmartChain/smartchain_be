@@ -476,6 +476,7 @@ const AUDIT: readonly ControllerAudit[] = [
       remittances: ['ORCA_ACCOUNTANT'],
       linkRemittance: ['ORCA_ACCOUNTANT'],
       linkSepay: ['ORCA_ACCOUNTANT'],
+      template: ['ORCA_ACCOUNTANT'],
     },
   },
   {

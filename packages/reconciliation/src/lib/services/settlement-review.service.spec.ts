@@ -196,7 +196,7 @@ describe('SettlementReviewService', () => {
 
       const workbook = new Workbook();
       await workbook.xlsx.read(Readable.from([Buffer.concat(chunks)]));
-      const sheet = workbook.getWorksheet('Reconciliation');
+      const sheet = workbook.getWorksheet('Đối soát');
       expect(sheet?.rowCount).toBe(2002);
       expect(sheet?.getRow(2).getCell(7).value).toBe(6000);
       expect(sheet?.getRow(2002).getCell(2).value).toBe('\'=HYPERLINK("x")');
