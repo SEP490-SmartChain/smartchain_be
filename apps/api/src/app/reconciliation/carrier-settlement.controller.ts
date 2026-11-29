@@ -168,8 +168,22 @@ class SettlementExportQueryDto {
   exceptionsOnly = true;
 }
 
+function decodeOriginalFilename(raw: string): string {
+  // Multer decodes multipart Content-Disposition filenames as latin1 by default.
+  const hasHighByte = /[\u0080-\u00ff]/.test(raw);
+  if (!hasHighByte) return raw;
+  const utf8 = Buffer.from(raw, 'latin1').toString('utf8');
+  return utf8.includes('\uFFFD') ? raw : utf8;
+}
+
 function safeFileName(name: string | undefined): string {
-  const cleaned = (name ?? '').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 200);
+  const decoded = decodeOriginalFilename(name ?? '');
+  const ascii = decoded
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D');
+  const cleaned = ascii.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 200);
   return cleaned || 'settlement.csv';
 }
 
@@ -222,6 +236,29 @@ export class CarrierSettlementController {
       safeFileName(file.originalname),
       file.buffer,
     );
+  }
+
+  @Get('template')
+  @RequireOrcaAction('reconciliation.read')
+  @RawResponse()
+  @ApiOperation({
+    summary: 'Download Excel (.xlsx) template for carrier settlement upload',
+  })
+  @ApiProduces(
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  )
+  async template(@Res() response: Response): Promise<void> {
+    const buffer = await this.batches.templateWorkbook();
+    response.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    response.setHeader('Cache-Control', 'private, no-store');
+    response.setHeader(
+      'Content-Disposition',
+      'attachment; filename="orca-settlement-template.xlsx"',
+    );
+    response.send(buffer);
   }
 
   @Get()
