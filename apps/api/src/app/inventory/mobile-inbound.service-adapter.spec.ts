@@ -1,3 +1,5 @@
+import 'reflect-metadata';
+
 import { type AuthPrincipal } from '@orca/iam';
 import {
   type AsnArrivalService,
@@ -12,8 +14,10 @@ import {
   type ReceiptInspectionService,
   type ReceiptReviewService,
   type ReceiptStockService,
+  type SubmitMobileCountDto,
 } from '@orca/inventory';
 import { type PrismaService } from '@orca/db';
+import { ApplicationError } from '@orca/shared';
 
 import { MobileInboundServiceAdapter } from './mobile-inbound.service-adapter';
 
@@ -23,8 +27,15 @@ const RECEIPT_ID = '00000520-0000-4000-8000-000000000001';
 const STAFF_ID = '00000200-0000-4000-8000-000000000011';
 const LINE_ID = '00000510-0000-4000-8000-000000000001';
 const RECORD_ID = '00000560-0000-4000-8000-000000000001';
+const SECOND_LINE_ID = '00000510-0000-4000-8000-000000000002';
+const SECOND_RECORD_ID = '00000560-0000-4000-8000-000000000002';
 const BIN_ID = '00000420-0000-4000-8000-000000000001';
 const TASK_ID = '00000570-0000-4000-8000-000000000001';
+const VIDEO_ID = '00000580-0000-4000-8000-000000000001';
+const COUNT_ID = '00000590-0000-4000-8000-000000000001';
+const LOT_CODE = 'LO-A';
+type Workspace = Awaited<ReturnType<ReceiptCountService['get']>>;
+type WorkspaceCount = NonNullable<Workspace['lines'][number]['count']>;
 
 const principal: AuthPrincipal = {
   userId: STAFF_ID,
@@ -195,6 +206,507 @@ function adapterWith(
     db,
   );
 }
+
+function submitCountFixture(
+  options: {
+    declaredLotCode?: string | null;
+    trackLot?: boolean;
+    trackExpiry?: boolean;
+    manufactureRequired?: boolean;
+    verifiedVideo?: boolean;
+    quarantinedQty?: number;
+    lotStatus?: WorkspaceCount['lots'][number]['lotStatus'];
+    untrackedLineStatus?: WorkspaceCount['lots'][number]['lotStatus'];
+    nextRoundAfterCount?: boolean;
+  } = {},
+) {
+  const tracked = options.trackLot ?? true;
+  const lines = [
+    { id: LINE_ID, trackLot: tracked, recordId: RECORD_ID },
+    ...(options.untrackedLineStatus
+      ? [{ id: SECOND_LINE_ID, trackLot: false, recordId: SECOND_RECORD_ID }]
+      : []),
+  ];
+  const asn = {
+    id: ASN_ID,
+    tenantId: '00000100-0000-4000-8000-000000000001',
+    warehouseId: WAREHOUSE_ID,
+    lines: [
+      {
+        id: LINE_ID,
+        declaredLotCode:
+          options.declaredLotCode === undefined
+            ? LOT_CODE
+            : options.declaredLotCode,
+      },
+    ],
+  };
+  type CountOptions = Parameters<ReceiptCountService['record']>[1];
+  const savedCounts = new Map<string, WorkspaceCount>();
+  const savedIntents = new Map<string, string>();
+  let currentRound = 1;
+  let status: Workspace['status'] = 'RECEIVING';
+  let version = 2;
+  const reviewedAt = new Date('2026-11-29T10:00:00.000Z');
+  let review: {
+    receiptId: string;
+    receivingRound: number;
+    reviewedAt: Date;
+    reviewedByPlatformUserId: string;
+    decision: string;
+    reason: string;
+  } | null = null;
+  const posted = new Set<string>();
+
+  const getWorkspace = jest.fn(() => ({
+    receiptId: RECEIPT_ID,
+    version,
+    receivingRound: currentRound,
+    status,
+    lines: lines.map((line) => ({
+      id: line.id,
+      sku: 'SKU',
+      productName: 'Product',
+      declaredQty: 50,
+      trackLot: line.trackLot,
+      trackExpiry: options.trackExpiry ?? false,
+      manufactureRequired: options.manufactureRequired ?? false,
+      count: savedCounts.get(line.id) ?? null,
+    })),
+  }));
+  const record = jest.fn(async (_asnId: string, input: CountOptions) => {
+    const line = lines.find(({ id }) => id === input.inboundLineId);
+    if (!line) throw new Error('Unexpected fixture count line');
+    const intent = JSON.stringify([
+      input.operationKey,
+      input.inboundLineId,
+      input.receivedQty,
+      input.lots,
+    ]);
+    const prior = savedCounts.get(line.id);
+    if (prior) {
+      if (intent !== savedIntents.get(line.id))
+        throw new ApplicationError({
+          category: 'CONFLICT',
+          code: 'INBOUND.COUNT_KEY_CONFLICT',
+          message: 'Count intent changed',
+        });
+      return prior;
+    }
+    version++;
+    savedIntents.set(line.id, intent);
+    const physicalLots =
+      line.trackLot || input.receivedQty === 0
+        ? input.lots
+        : [{ receivedQty: input.receivedQty }];
+    const savedCount: WorkspaceCount = {
+      id: line.id === LINE_ID ? COUNT_ID : 'second-count',
+      receiptId: RECEIPT_ID,
+      inboundLineId: line.id,
+      receivedQty: input.receivedQty,
+      receiptVersion: version,
+      countedAt: reviewedAt,
+      lots: physicalLots.map((lot) => ({
+        recordId: line.recordId,
+        lotId: 'lot-id',
+        lotCode: lot.lotCode?.trim() || 'RCV-created',
+        lotCodeSource: lot.lotCode?.trim() ? 'PACKAGING' : 'RECEIVING',
+        receivedQty: lot.receivedQty,
+        quarantinedQty: options.quarantinedQty ?? 0,
+        qcState: 'PENDING',
+        manufacturedOn: null,
+        expiresOn: null,
+        lotStatus:
+          (line.id === LINE_ID
+            ? options.lotStatus
+            : options.untrackedLineStatus) ?? 'SELLABLE',
+      })),
+    };
+    savedCounts.set(line.id, savedCount);
+    if (options.nextRoundAfterCount) currentRound++;
+    return savedCount;
+  });
+  const inspections = new Set<string>();
+  const propose = jest.fn(
+    async (
+      ...[, , command]: Parameters<ReceiptInspectionService['propose']>
+    ) => {
+      if (inspections.has(command.operationKey)) return;
+      inspections.add(command.operationKey);
+      version++;
+    },
+  );
+  async function approve(
+    ...[, command]: Parameters<ReceiptReviewService['decide']>
+  ) {
+    if (review) return;
+    version++;
+    status = 'APPROVED';
+    review = {
+      receiptId: RECEIPT_ID,
+      receivingRound: currentRound,
+      reviewedAt,
+      reviewedByPlatformUserId: STAFF_ID,
+      decision: command.decision,
+      reason: command.reason,
+    };
+  }
+  const decide = jest.fn(approve);
+  const finalize = jest.fn(approve);
+  const post = jest.fn(
+    async (...[, recordId]: Parameters<ReceiptStockService['post']>) => {
+      posted.add(recordId);
+    },
+  );
+  const findVideo = jest
+    .fn()
+    .mockResolvedValue(
+      (options.verifiedVideo ?? true) ? { id: VIDEO_ID } : null,
+    );
+  const findReview = jest.fn(() => review);
+  const countOwned = jest.fn(() => savedCounts.size);
+  const reviewState = jest.fn().mockResolvedValue({
+    ready: true,
+    canApprove: true,
+    inspectionIds: ['inspection-id'],
+    discrepancyIds: [],
+  });
+  const tx = {
+    receiptReview: { findFirst: findReview },
+    receiptEvidence: { findFirst: findVideo },
+    receiptCount: { count: countOwned },
+  };
+  const adapter = new MobileInboundServiceAdapter(
+    { get: jest.fn().mockResolvedValue(asn) } as unknown as AsnService,
+    {} as AsnArrivalService,
+    { get: getWorkspace, record } as unknown as ReceiptCountService,
+    { propose } as unknown as ReceiptInspectionService,
+    {} as ReceiptDiscrepancyService,
+    {
+      get: reviewState,
+      decide,
+      finalize,
+    } as unknown as ReceiptReviewService,
+    {
+      get: jest.fn((_asnId: string, recordId: string) => ({
+        canPost: !posted.has(recordId),
+        acceptedQty: 50,
+        quarantinedQty: 0,
+        receiptVersion: version,
+        bins: [{ id: BIN_ID, zoneType: 'RECEIVING', primaryBlocker: null }],
+      })),
+      post,
+    } as unknown as ReceiptStockService,
+    {} as PutawayPlanningQueue,
+    {} as PutawayConfirmationService,
+    {} as PutawayBinOverrideService,
+    {} as ReceiptEvidenceService,
+    {
+      withOrcaActor: jest.fn(
+        async (_context: unknown, action: (db: typeof tx) => unknown) =>
+          action(tx),
+      ),
+    } as unknown as PrismaService,
+  );
+
+  const input: SubmitMobileCountDto = {
+    operationKey: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+    expectedReceiptVersion: 2,
+    videoEvidenceId: VIDEO_ID,
+    outcome: 'MATCHED',
+    lines: lines.map((line) => ({
+      inboundLineId: line.id,
+      actualReceivedQty: 50,
+      lots: line.trackLot ? [{ lotCode: LOT_CODE, receivedQty: 50 }] : [],
+    })),
+  };
+  return {
+    input,
+    record,
+    propose,
+    decide,
+    finalize,
+    post,
+    findVideo,
+    findReview,
+    countOwned,
+    reviewState,
+    submit: (payload = input) =>
+      adapter.submitCount(principal, WAREHOUSE_ID, ASN_ID, payload),
+    persistedReview: () => review,
+  };
+}
+
+describe('MobileInboundServiceAdapter.submitCount', () => {
+  it('finalizes the 50 counted units under Staff when the physical lot matches the declared lot', async () => {
+    const fixture = submitCountFixture({ declaredLotCode: ` ${LOT_CODE} ` });
+
+    const result = await fixture.submit();
+
+    expect(result.requiresWarehouseReview).not.toBe(true);
+    expect(result.lines).toMatchObject([
+      { receivedQty: 50, varianceQty: 0, receivingRecordId: RECORD_ID },
+    ]);
+    expect(fixture.propose).toHaveBeenCalledWith(
+      ASN_ID,
+      RECORD_ID,
+      expect.objectContaining({ acceptedQty: 50, quarantinedQty: 0 }),
+      expect.objectContaining({ warehouseId: WAREHOUSE_ID }),
+    );
+    expect(fixture.finalize).toHaveBeenCalledWith(
+      ASN_ID,
+      expect.objectContaining({ decision: 'APPROVE' }),
+      expect.objectContaining({
+        warehouseId: WAREHOUSE_ID,
+        action: 'asn_review.update',
+      }),
+    );
+    expect(fixture.post).toHaveBeenCalledTimes(1);
+    expect(fixture.findVideo).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          receiptId: RECEIPT_ID,
+          receivingRound: 1,
+          contentType: { in: ['video/mp4', 'video/webm'] },
+        }),
+      }),
+    );
+  });
+
+  it.each([
+    { declaredLotCode: null },
+    { declaredLotCode: 'LO-OTHER' },
+    { trackExpiry: true },
+    { manufactureRequired: true },
+    { quarantinedQty: 50 },
+    { lotStatus: 'RECALLED' },
+  ] as const)(
+    'keeps warehouse review for the tracked exception %j',
+    async (options) => {
+      const fixture = submitCountFixture(options);
+
+      await expect(fixture.submit()).resolves.toMatchObject({
+        receiptStatus: 'COUNTED',
+        requiresWarehouseReview: true,
+      });
+      expect(fixture.record).toHaveBeenCalledTimes(1);
+      expect(fixture.propose).not.toHaveBeenCalled();
+      expect(fixture.finalize).not.toHaveBeenCalled();
+      expect(fixture.post).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { actualReceivedQty: 50, lots: [{ receivedQty: 50 }] },
+    {
+      actualReceivedQty: 50,
+      lots: [
+        { lotCode: LOT_CODE, receivedQty: 30 },
+        { lotCode: 'LO-B', receivedQty: 20 },
+      ],
+    },
+    {
+      actualReceivedQty: 48,
+      lots: [{ lotCode: LOT_CODE, receivedQty: 48 }],
+    },
+  ])(
+    'keeps warehouse review for a generated, split or short count %j',
+    async (line) => {
+      const fixture = submitCountFixture();
+      const shortage = line.actualReceivedQty < 50;
+
+      await expect(
+        fixture.submit({
+          ...fixture.input,
+          outcome: shortage ? 'DISCREPANCY' : 'MATCHED',
+          ...(shortage ? { discrepancyNote: 'Thiếu 2 gói' } : {}),
+          lines: [{ inboundLineId: LINE_ID, ...line }],
+        }),
+      ).resolves.toMatchObject({ requiresWarehouseReview: true });
+      expect(fixture.propose).not.toHaveBeenCalled();
+      expect(fixture.finalize).not.toHaveBeenCalled();
+      expect(fixture.post).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps the previous self-review behavior for a receipt without lot tracking', async () => {
+    const fixture = submitCountFixture({ trackLot: false });
+
+    await expect(fixture.submit()).resolves.not.toMatchObject({
+      requiresWarehouseReview: true,
+    });
+    expect(fixture.decide).toHaveBeenCalledTimes(1);
+    expect(fixture.finalize).not.toHaveBeenCalled();
+    expect(fixture.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('finalizes both lines of a mixed receipt when all persisted lots are eligible', async () => {
+    const fixture = submitCountFixture({ untrackedLineStatus: 'SELLABLE' });
+
+    const result = await fixture.submit();
+
+    expect(result.lines).toHaveLength(2);
+    expect(result.requiresWarehouseReview).not.toBe(true);
+    expect(fixture.finalize).toHaveBeenCalledTimes(1);
+    expect(fixture.post.mock.calls.map(([, recordId]) => recordId)).toEqual([
+      RECORD_ID,
+      SECOND_RECORD_ID,
+    ]);
+  });
+
+  it('keeps mixed receipt review if a regular line has a blocked lot', async () => {
+    const fixture = submitCountFixture({ untrackedLineStatus: 'RECALLED' });
+
+    await expect(fixture.submit()).resolves.toMatchObject({
+      requiresWarehouseReview: true,
+    });
+    expect(fixture.finalize).not.toHaveBeenCalled();
+    expect(fixture.post).not.toHaveBeenCalled();
+  });
+
+  it('reuses count and QC operation keys after an interruption before finalization', async () => {
+    const fixture = submitCountFixture();
+    const interruption = new Error('review readiness interrupted');
+    fixture.reviewState.mockRejectedValueOnce(interruption);
+
+    await expect(fixture.submit()).rejects.toBe(interruption);
+    await expect(fixture.submit()).resolves.not.toMatchObject({
+      requiresWarehouseReview: true,
+    });
+
+    expect(fixture.record).toHaveBeenCalledTimes(2);
+    expect(fixture.propose).toHaveBeenCalledTimes(2);
+    expect(fixture.record.mock.calls[1]?.[1].operationKey).toBe(
+      fixture.record.mock.calls[0]?.[1].operationKey,
+    );
+    expect(fixture.propose.mock.calls[1]?.[2].operationKey).toBe(
+      fixture.propose.mock.calls[0]?.[2].operationKey,
+    );
+    expect(fixture.finalize).toHaveBeenCalledTimes(1);
+    expect(fixture.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses one deterministic key per effect for overlapping submissions', async () => {
+    const fixture = submitCountFixture();
+
+    const results = await Promise.all([fixture.submit(), fixture.submit()]);
+
+    expect(results.every((result) => !result.requiresWarehouseReview)).toBe(
+      true,
+    );
+    expect(
+      new Set(fixture.record.mock.calls.map(([, input]) => input.operationKey))
+        .size,
+    ).toBe(1);
+    expect(
+      new Set(
+        fixture.propose.mock.calls.map(([, , input]) => input.operationKey),
+      ).size,
+    ).toBe(1);
+    expect(
+      new Set(
+        fixture.finalize.mock.calls.map(([, input]) => input.operationKey),
+      ).size,
+    ).toBe(1);
+    expect(
+      new Set(fixture.post.mock.calls.map(([, , input]) => input.operationKey))
+        .size,
+    ).toBe(1);
+  });
+
+  it('rejects an unverified video without recording a count', async () => {
+    const fixture = submitCountFixture({ verifiedVideo: false });
+
+    await expect(fixture.submit()).rejects.toMatchObject({
+      code: 'INBOUND.VIDEO_EVIDENCE_NOT_VERIFIED',
+    });
+    expect(fixture.record).not.toHaveBeenCalled();
+  });
+
+  it('does not automatically approve a count after the receiving round changes', async () => {
+    const fixture = submitCountFixture({ nextRoundAfterCount: true });
+
+    await expect(fixture.submit()).rejects.toMatchObject({
+      code: 'INBOUND.VERSION_CONFLICT',
+    });
+    expect(fixture.finalize).not.toHaveBeenCalled();
+    expect(fixture.post).not.toHaveBeenCalled();
+  });
+
+  it('does not continue work on a count recorded by another staff member', async () => {
+    const fixture = submitCountFixture({ declaredLotCode: 'LO-OTHER' });
+    await expect(fixture.submit()).resolves.toMatchObject({
+      requiresWarehouseReview: true,
+    });
+    fixture.countOwned.mockReturnValueOnce(0);
+
+    await expect(fixture.submit()).rejects.toMatchObject({
+      code: 'INBOUND.MOBILE_STATE_CONFLICT',
+    });
+    expect(fixture.record).toHaveBeenCalledTimes(1);
+    expect(fixture.finalize).not.toHaveBeenCalled();
+  });
+
+  it('retries missing stock recognition after approval and skips stock already posted', async () => {
+    const fixture = submitCountFixture();
+    const interruption = new Error('stock write interrupted');
+    fixture.post.mockRejectedValueOnce(interruption);
+
+    await expect(fixture.submit()).rejects.toBe(interruption);
+    const recovered = await fixture.submit();
+    await expect(fixture.submit()).resolves.toEqual(recovered);
+
+    expect(fixture.propose).toHaveBeenCalledTimes(1);
+    expect(fixture.finalize).toHaveBeenCalledTimes(1);
+    expect(fixture.post).toHaveBeenCalledTimes(2);
+    expect(fixture.post.mock.calls[1]).toEqual(fixture.post.mock.calls[0]);
+  });
+
+  it('rejects a replay with a different lot before stock recognition', async () => {
+    const fixture = submitCountFixture();
+    fixture.post.mockRejectedValueOnce(new Error('stock write interrupted'));
+    await expect(fixture.submit()).rejects.toThrow('stock write interrupted');
+
+    await expect(
+      fixture.submit({
+        ...fixture.input,
+        lines: [
+          {
+            inboundLineId: LINE_ID,
+            actualReceivedQty: 50,
+            lots: [{ lotCode: 'LO-OTHER', receivedQty: 50 }],
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: 'INBOUND.COUNT_KEY_CONFLICT' });
+    expect(fixture.post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { receiptId: 'other-receipt' },
+    { receivingRound: 0 },
+    { reviewedByPlatformUserId: 'other-staff' },
+  ])(
+    'rejects operation key reuse outside the original receipt scope %j',
+    async (foreign) => {
+      const fixture = submitCountFixture();
+      fixture.post.mockRejectedValueOnce(new Error('stock write interrupted'));
+      await expect(fixture.submit()).rejects.toThrow('stock write interrupted');
+      const prior = fixture.persistedReview();
+      if (!prior) throw new Error('Expected the prior approval');
+      fixture.findReview.mockReturnValueOnce({
+        ...prior,
+        ...foreign,
+      });
+
+      await expect(fixture.submit()).rejects.toMatchObject({
+        code: 'INBOUND.MOBILE_STATE_CONFLICT',
+      });
+      expect(fixture.record).toHaveBeenCalledTimes(1);
+      expect(fixture.post).toHaveBeenCalledTimes(1);
+    },
+  );
+});
 
 describe('MobileInboundServiceAdapter.presignEvidence', () => {
   it('returns the exact headers required to upload the video', async () => {

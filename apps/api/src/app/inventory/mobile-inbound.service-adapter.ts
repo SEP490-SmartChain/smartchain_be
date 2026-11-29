@@ -210,6 +210,43 @@ function needsSeparateWarehouseReview(workspace: CountWorkspace): boolean {
   );
 }
 
+function canAutoApproveTrackedReceipt(
+  asn: AsnSummary,
+  workspace: CountWorkspace,
+  outcome: SubmitMobileCountDto['outcome'],
+): boolean {
+  if (outcome !== 'MATCHED') return false;
+  const declaredCodes = new Map(
+    asn.lines.map((line) => [line.id, line.declaredLotCode?.trim()]),
+  );
+  return workspace.lines.every((line) => {
+    const count = line.count;
+    if (
+      !count ||
+      count.receivedQty !== line.declaredQty ||
+      line.trackExpiry ||
+      line.manufactureRequired ||
+      count.lots.some(
+        (lot) =>
+          lot.quarantinedQty !== 0 ||
+          (lot.lotStatus !== 'SELLABLE' && lot.lotStatus !== 'NEAR_EXPIRY'),
+      )
+    )
+      return false;
+    if (!line.trackLot) return true;
+    const code = declaredCodes.get(line.id);
+    const [lot] = count.lots;
+    return (
+      !!code &&
+      count.lots.length === 1 &&
+      lot?.lotCode === code &&
+      lot.lotCodeSource === 'PACKAGING' &&
+      lot.receivedQty > 0 &&
+      lot.receivedQty === count.receivedQty
+    );
+  });
+}
+
 function countLots(
   workspace: CountWorkspace,
 ): readonly { readonly line: WorkspaceLine; readonly lot: WorkspaceLot }[] {
@@ -556,18 +593,22 @@ export class MobileInboundServiceAdapter {
       asn.tenantId,
       input.operationKey,
     );
+    const reviewReason =
+      (input.discrepancyNote ?? '').trim() || 'Warehouse Staff self-review';
     if (existingReview) {
-      const replayedActual = this.validateCountInput(input, workspace);
-      return this.buildCountResult(
-        asnId,
-        workspace,
-        input,
-        replayedActual,
-        existingReview.reviewedAt.toISOString(),
-        principal.userId,
-      );
-    }
-    if (workspace.status !== 'RECEIVING') {
+      if (
+        existingReview.receiptId !== workspace.receiptId ||
+        existingReview.receivingRound !== workspace.receivingRound ||
+        existingReview.reviewedByPlatformUserId !== principal.userId ||
+        existingReview.decision !== 'APPROVE' ||
+        existingReview.reason !== reviewReason ||
+        (workspace.status !== 'APPROVED' && workspace.status !== 'COMPLETED')
+      )
+        throw conflict(
+          'INBOUND.MOBILE_STATE_CONFLICT',
+          'Lần gửi lại không khớp với lần kiểm đếm đã hoàn tất.',
+        );
+    } else if (workspace.status !== 'RECEIVING') {
       throw conflict(
         'INBOUND.RECEIPT_STATE_INVALID',
         'Phiên nhận hàng không ở trạng thái kiểm đếm.',
@@ -576,12 +617,12 @@ export class MobileInboundServiceAdapter {
     await this.assertVideoEvidence(
       principal,
       warehouseId,
-      workspace.receiptId,
+      workspace,
       input.videoEvidenceId,
     );
     const actualByLine = this.validateCountInput(input, workspace);
+    const receivingRound = workspace.receivingRound;
 
-    const requiresWarehouseReview = needsSeparateWarehouseReview(workspace);
     for (const line of workspace.lines) {
       const submitted = input.lines.find(
         (item) => item.inboundLineId === line.id,
@@ -597,6 +638,7 @@ export class MobileInboundServiceAdapter {
         );
       }
     }
+    await this.assertCountOwnership(principal, asn, workspace);
     for (const line of workspace.lines) {
       const actual = actualByLine.get(line.id);
       if (actual === undefined)
@@ -619,9 +661,41 @@ export class MobileInboundServiceAdapter {
         this.context(principal, 'asn_count.create', warehouseId),
       );
       workspace = await this.requireWorkspace(principal, warehouseId, asnId);
+      if (workspace.receivingRound !== receivingRound)
+        throw conflict(
+          'INBOUND.VERSION_CONFLICT',
+          'Phiếu đã chuyển sang vòng kiểm đếm mới. Vui lòng tải lại phiếu.',
+        );
     }
+    await this.assertCountOwnership(principal, asn, workspace);
 
-    if (requiresWarehouseReview) {
+    if (existingReview) {
+      // Replaying the count operations above verifies the normalized intent
+      // before retrying stock recognition. Already posted lots are skipped.
+      if (workspace.status === 'APPROVED') {
+        await this.postReceivingStock(
+          principal,
+          warehouseId,
+          asn,
+          input.operationKey,
+          workspace,
+        );
+        workspace = await this.requireWorkspace(principal, warehouseId, asnId);
+      }
+      return this.buildCountResult(
+        asnId,
+        workspace,
+        input,
+        actualByLine,
+        existingReview.reviewedAt.toISOString(),
+        principal.userId,
+      );
+    }
+    const hasTrackedPolicy = needsSeparateWarehouseReview(workspace);
+    if (
+      hasTrackedPolicy &&
+      !canAutoApproveTrackedReceipt(asn, workspace, input.outcome)
+    ) {
       return {
         ...this.buildCountResult(
           asnId,
@@ -706,19 +780,27 @@ export class MobileInboundServiceAdapter {
           .join(', ')}`,
       );
     }
-    await this.reviews.decide(
-      asnId,
-      {
-        operationKey: operationKeyFor(input.operationKey, 'review'),
-        expectedVersion: workspace.version,
-        decision: 'APPROVE',
-        reason:
-          (input.discrepancyNote ?? '').trim() || 'Warehouse Staff self-review',
-        inspectionIds: reviewState.inspectionIds,
-        discrepancyIds: reviewState.discrepancyIds,
-      },
-      this.context(principal, 'asn_review.create', warehouseId),
-    );
+    const review = {
+      operationKey: operationKeyFor(input.operationKey, 'review'),
+      expectedVersion: workspace.version,
+      decision: 'APPROVE' as const,
+      reason: reviewReason,
+      inspectionIds: reviewState.inspectionIds,
+      discrepancyIds: reviewState.discrepancyIds,
+    };
+    if (hasTrackedPolicy) {
+      await this.reviews.finalize(
+        asnId,
+        review,
+        this.context(principal, 'asn_review.update', warehouseId),
+      );
+    } else {
+      await this.reviews.decide(
+        asnId,
+        review,
+        this.context(principal, 'asn_review.create', warehouseId),
+      );
+    }
     workspace = await this.requireWorkspace(principal, warehouseId, asnId);
 
     await this.postReceivingStock(
@@ -788,7 +870,7 @@ export class MobileInboundServiceAdapter {
     warehouseId: string,
     tenantId: string,
     requestKey: string,
-  ): Promise<{ readonly reviewedAt: Date } | null> {
+  ) {
     return this.db.withOrcaActor(
       this.context(principal, 'asn_review.read', warehouseId),
       (tx) =>
@@ -797,7 +879,14 @@ export class MobileInboundServiceAdapter {
             tenantId,
             operationKey: operationKeyFor(requestKey, 'review'),
           },
-          select: { reviewedAt: true },
+          select: {
+            receiptId: true,
+            receivingRound: true,
+            reviewedAt: true,
+            reviewedByPlatformUserId: true,
+            decision: true,
+            reason: true,
+          },
         }),
     );
   }
@@ -1363,7 +1452,7 @@ export class MobileInboundServiceAdapter {
   private async assertVideoEvidence(
     principal: AuthPrincipal,
     warehouseId: string,
-    receiptId: string,
+    workspace: CountWorkspace,
     evidenceId: string,
   ): Promise<void> {
     const row = await this.db.withOrcaActor(
@@ -1372,8 +1461,10 @@ export class MobileInboundServiceAdapter {
         tx.receiptEvidence.findFirst({
           where: {
             id: evidenceId,
-            receiptId,
+            receiptId: workspace.receiptId,
+            receivingRound: workspace.receivingRound,
             receivingRecordId: null,
+            contentType: { in: ['video/mp4', 'video/webm'] },
             verifiedAt: { not: null },
             deletedAt: null,
           },
@@ -1386,6 +1477,36 @@ export class MobileInboundServiceAdapter {
         'Video bằng chứng chưa được xác nhận.',
       );
     }
+  }
+
+  private async assertCountOwnership(
+    principal: AuthPrincipal,
+    asn: AsnSummary,
+    workspace: CountWorkspace,
+  ): Promise<void> {
+    const countIds = workspace.lines.flatMap((line) =>
+      line.count ? [line.count.id] : [],
+    );
+    if (countIds.length === 0) return;
+    const ownedCount = await this.db.withOrcaActor(
+      this.context(principal, 'asn.read', asn.warehouseId),
+      (tx) =>
+        tx.receiptCount.count({
+          where: {
+            id: { in: countIds },
+            receiptId: workspace.receiptId,
+            receivingRound: workspace.receivingRound,
+            tenantId: asn.tenantId,
+            warehouseId: asn.warehouseId,
+            countedByPlatformUserId: principal.userId,
+          },
+        }),
+    );
+    if (ownedCount !== countIds.length)
+      throw conflict(
+        'INBOUND.MOBILE_STATE_CONFLICT',
+        'Biên bản kiểm đếm hiện tại thuộc về nhân viên khác.',
+      );
   }
 
   private validateCountInput(
