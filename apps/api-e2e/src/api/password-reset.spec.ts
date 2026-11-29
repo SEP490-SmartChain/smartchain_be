@@ -67,6 +67,39 @@ interface PasswordResetEnvelope {
   };
 }
 
+// Temporary runner-only allocation trace for the two Redis sockets surviving SIGTERM.
+const redisSocketTrace = `
+import { createHook, executionAsyncId } from 'node:async_hooks';
+import { mkdirSync, writeFileSync } from 'node:fs';
+Error.stackTraceLimit = 40;
+const scheduled = new Map();
+const sockets = new Map();
+createHook({
+  init(id, type, parent, resource) {
+    if (type === 'TickObject' && String(resource.callback).includes('this.connecting')) {
+      scheduled.set(id, new Error().stack);
+    }
+    if (type === 'TCPWRAP') {
+      sockets.set(id, { handle: new WeakRef(resource), stack: scheduled.get(executionAsyncId()) || scheduled.get(parent) || new Error().stack });
+    }
+  },
+  destroy(id) { scheduled.delete(id); sockets.delete(id); }
+}).enable();
+process.prependOnceListener('SIGTERM', () => {
+  setTimeout(() => {
+    const frames = [];
+    for (const {handle, stack} of sockets.values()) {
+      const peer = {};
+      if (handle.deref()?.getpeername(peer) === 0 && peer.port === 6379) {
+        frames.push(stack.split('\\n').filter(line => line.includes('/packages/') || line.includes('/apps/') || line.includes('ioredis')).slice(0, 22).map(line => line.replace(/.*smartchain_be\\//, '')));
+      }
+    }
+    mkdirSync('coverage/api-e2e', {recursive:true});
+    writeFileSync('coverage/api-e2e/redis-socket-origins.json', JSON.stringify(frames));
+  }, 2200).unref();
+});
+`;
+
 async function stopSmtpWorker(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) {
     throw new Error(
@@ -307,20 +340,33 @@ describe('POST /api/v1/auth/password-reset-requests (E2E)', () => {
             workerUrl.username = 'orca_worker_app';
             workerUrl.password = workerPassword;
           }
-          const child = spawn(process.execPath, [workerDistPath], {
-            env: {
-              ...process.env,
-              WORKER_DATABASE_URL:
-                process.env['WORKER_DATABASE_URL'] ?? workerUrl.toString(),
-              NODE_ENV: 'development',
-              SMTP_HOST: '127.0.0.1',
-              SMTP_PORT: String(smtpPort),
-              SMTP_FROM: 'noreply@orca.vn',
-              SMTP_SECURE: 'false',
-              SMTP_REQUIRE_TLS: 'false',
+          const diagnosticArgs =
+            process.env['GITHUB_ACTIONS'] === 'true'
+              ? [
+                  '--enable-source-maps',
+                  '--import',
+                  'data:text/javascript,' +
+                    encodeURIComponent(redisSocketTrace),
+                ]
+              : [];
+          const child = spawn(
+            process.execPath,
+            [...diagnosticArgs, workerDistPath],
+            {
+              env: {
+                ...process.env,
+                WORKER_DATABASE_URL:
+                  process.env['WORKER_DATABASE_URL'] ?? workerUrl.toString(),
+                NODE_ENV: 'development',
+                SMTP_HOST: '127.0.0.1',
+                SMTP_PORT: String(smtpPort),
+                SMTP_FROM: 'noreply@orca.vn',
+                SMTP_SECURE: 'false',
+                SMTP_REQUIRE_TLS: 'false',
+              },
+              stdio: 'ignore',
             },
-            stdio: 'ignore',
-          });
+          );
           await once(child, 'spawn');
           workerProcess = child;
 

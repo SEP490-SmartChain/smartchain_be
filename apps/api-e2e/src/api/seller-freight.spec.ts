@@ -38,6 +38,8 @@ if (process.env['GITHUB_ACTIONS'] === 'true') {
         reason,
         code: safeCode(error?.response?.data?.error?.code ?? error?.code),
         status: error?.response?.status,
+        jwtAccessConfigured: Boolean(process.env['JWT_ACCESS_SECRET']),
+        jwtRefreshConfigured: Boolean(process.env['JWT_REFRESH_SECRET']),
         matcher: error?.matcherResult?.name,
         frames: [
           ...stack.matchAll(
