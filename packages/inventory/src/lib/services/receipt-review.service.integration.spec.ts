@@ -96,6 +96,7 @@ const edgeTicketKey = 'synthetic-wf05-test-server-ticket-key-only';
       lotQuantities = [receivedQty],
       withMedia = true,
       extraProduct?: { id: string; quantity: number },
+      declaredLotCode?: string,
     ) {
       const asn = await owner.inboundShipment.create({
         data: {
@@ -116,6 +117,7 @@ const edgeTicketKey = 'synthetic-wf05-test-server-ticket-key-only';
           productId: shortLife ? expiryProduct : productId,
           lineNo: 1,
           declaredQty: 10,
+          declaredLotCode,
         },
       });
       const extraLine = extraProduct
@@ -165,7 +167,7 @@ const edgeTicketKey = 'synthetic-wf05-test-server-ticket-key-only';
           lots:
             receivedQty > 0
               ? lotQuantities.map((qty) => ({
-                  lotCode: `QC-${randomUUID()}`,
+                  lotCode: declaredLotCode ?? `QC-${randomUUID()}`,
                   receivedQty: qty,
                   ...(shortLife
                     ? {
@@ -1612,6 +1614,63 @@ const edgeTicketKey = 'synthetic-wf05-test-server-ticket-key-only';
         ).toBe(0);
       },
     );
+    it('lets assigned Staff approve one matching packaging lot and records one decision on concurrent replay', async () => {
+      const lotCode = `MATCH-${randomUUID()}`;
+      const f = await fixture(false, 10, [10], false, undefined, lotCode);
+      const lot = f.lots[0];
+      if (!lot) throw new Error('Expected a physical lot');
+      expect(lot).toMatchObject({
+        lotCode,
+        lotCodeSource: 'PACKAGING',
+        lotStatus: 'SELLABLE',
+        receivedQty: 10,
+      });
+
+      const { evidence: video } = await evidence.presign(
+        f.asnId,
+        null,
+        {
+          operationKey: randomUUID(),
+          expectedRound: 1,
+          contentType: 'video/mp4',
+          fileSizeBytes: 1024,
+          sha256: 'b'.repeat(64),
+        },
+        context(staff, warehouseId, 'asn_evidence.create'),
+      );
+      await evidence.confirm(
+        f.asnId,
+        null,
+        video.id,
+        context(staff, warehouseId, 'asn_evidence.update'),
+      );
+      await inspections.propose(
+        f.asnId,
+        lot.recordId,
+        { ...input(), acceptedQty: 10 },
+        context(staff, warehouseId, 'asn_qc.create'),
+      );
+      const current = await command(f);
+      const finalize = context(staff, warehouseId, 'asn_review.update');
+      const [decision, replay] = await Promise.all([
+        reviews.finalize(f.asnId, current, finalize),
+        reviews.finalize(f.asnId, current, finalize),
+      ]);
+
+      expect(replay).toEqual(decision);
+      expect(await reviews.get(f.asnId, read(manager))).toMatchObject({
+        asnStatus: 'READY_FOR_PUTAWAY',
+        status: 'APPROVED',
+        items: [decision],
+      });
+      expect(
+        await owner.receiptReview.findMany({
+          where: { receiptId: f.receiptId },
+          select: { reviewedByPlatformUserId: true },
+        }),
+      ).toEqual([{ reviewedByPlatformUserId: staff }]);
+    });
+
     it('finalizes two counted SKUs with one verified video shared by the receipt', async () => {
       const shipment = await fixture(false, 10, [10], false, {
         id: expiryProduct,

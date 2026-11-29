@@ -128,6 +128,12 @@ decision API remains available for compatibility. The immutable evidence and sel
 intent commit with either decision route. Putaway accepts an unambiguous barcode of the task
 product as well as its SKU.
 
+In mobile receiving, a matched receipt can proceed directly to putaway preparation if each
+lot-tracked line has one eligible physical lot with the declared packaging code. The mobile
+API records QC, the decision and receiving stock under the assigned Staff actor. A tracked
+receipt with quantity or lot differences, required dates or ineligible stock uses warehouse
+review. Putaway confirmation still requires verified labels for the actual destination bin.
+
 SS-1072 reviewed actual-stock recognition through the P3 facade is documented in
 [RECEIPT-STOCK.md](RECEIPT-STOCK.md). Received positions remain non-sellable until putaway.
 
