@@ -24,6 +24,7 @@ import {
 } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import type { Response } from 'express';
+import { I18nLang } from 'nestjs-i18n';
 import {
   IsBoolean,
   IsDateString,
@@ -49,6 +50,7 @@ import {
   MAX_SETTLEMENT_FILE_BYTES,
   SettlementBatchService,
   SettlementReviewService,
+  settlementExportLanguage,
 } from '@orca/reconciliation';
 import { ApplicationError } from '@orca/shared';
 
@@ -168,8 +170,22 @@ class SettlementExportQueryDto {
   exceptionsOnly = true;
 }
 
+function decodeOriginalFilename(raw: string): string {
+  // Multer decodes multipart Content-Disposition filenames as latin1 by default.
+  const hasHighByte = /[\u0080-\u00ff]/.test(raw);
+  if (!hasHighByte) return raw;
+  const utf8 = Buffer.from(raw, 'latin1').toString('utf8');
+  return utf8.includes('\uFFFD') ? raw : utf8;
+}
+
 function safeFileName(name: string | undefined): string {
-  const cleaned = (name ?? '').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 200);
+  const decoded = decodeOriginalFilename(name ?? '');
+  const ascii = decoded
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D');
+  const cleaned = ascii.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 200);
   return cleaned || 'settlement.csv';
 }
 
@@ -222,6 +238,29 @@ export class CarrierSettlementController {
       safeFileName(file.originalname),
       file.buffer,
     );
+  }
+
+  @Get('template')
+  @RequireOrcaAction('reconciliation.read')
+  @RawResponse()
+  @ApiOperation({
+    summary: 'Download Excel (.xlsx) template for carrier settlement upload',
+  })
+  @ApiProduces(
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  )
+  async template(@Res() response: Response): Promise<void> {
+    const buffer = await this.batches.templateWorkbook();
+    response.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    response.setHeader('Cache-Control', 'private, no-store');
+    response.setHeader(
+      'Content-Disposition',
+      'attachment; filename="orca-settlement-template.xlsx"',
+    );
+    response.send(buffer);
   }
 
   @Get()
@@ -379,12 +418,14 @@ export class CarrierSettlementController {
     @CurrentUser() actor: AuthPrincipal,
     @Param('batchId', ParseUUIDPipe) batchId: string,
     @Query() query: SettlementExportQueryDto,
+    @I18nLang() lang: string,
     @Res() response: Response,
   ): Promise<void> {
     await this.review.exportWorkbook(
       orcaDatabaseContext(actor, 'reconciliation.read'),
       batchId,
       query.exceptionsOnly,
+      settlementExportLanguage(lang),
       () => {
         response.setHeader(
           'Content-Type',

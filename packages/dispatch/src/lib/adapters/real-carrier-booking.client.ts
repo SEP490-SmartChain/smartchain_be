@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ApplicationError } from '@orca/shared';
 import { fetchPdfLabel, record } from './carrier-http.util';
 import type { CarrierResolution } from '../domain/dispatch-state';
@@ -84,7 +85,10 @@ function rejectionSummary(body: unknown): {
 @Injectable()
 export class RealCarrierBookingClient extends CarrierBookingClient {
   private readonly logger = new Logger(RealCarrierBookingClient.name);
-  constructor(private readonly http: CarrierBookingHttpClient) {
+  constructor(
+    private readonly http: CarrierBookingHttpClient,
+    private readonly config: ConfigService,
+  ) {
     super();
   }
   /** Normalizes a definitive carrier refusal while keeping the carrier's reason in the worker log. */
@@ -453,8 +457,11 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
     } else if (account.carrier === 'GHTK') {
       if (!['road', 'fly'].includes(parcel.serviceCode))
         throw bookingError('INVALID_SERVICE_MAPPING', 'VALIDATION');
+      // GHTK Express refuses a zero value (seen on GHTK sandbox, 2026-11-29), so an order without
+      // a declared value is sent as 1 VND. Only the carrier payload changes, never the stored order.
+      const goodsValue = declared || 1;
       // Refuse before the HTTP call so dispatch fails over to the next candidate carrier.
-      if (cod + declared >= GHTK_EXPRESS_VALUE_LIMIT_VND)
+      if (cod + goodsValue >= GHTK_EXPRESS_VALUE_LIMIT_VND)
         throw bookingError('CARRIER_VALUE_LIMIT_EXCEEDED');
       const from = parcel.sender,
         to = parcel.recipient;
@@ -501,7 +508,7 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
           is_freeship: 1,
           ...(parcel.deliveryNote ? { note: parcel.deliveryNote } : {}),
           pick_money: cod,
-          value: declared,
+          value: goodsValue,
           transport: parcel.serviceCode,
           weight_option: 'kilogram',
           total_weight: weightKg,
@@ -584,7 +591,9 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
       const result = record(body['data']);
       return {
         ...this.waybill(result?.['order_code'], parcel.reference, true),
-        ...this.bookingFee([result?.['total_fee']]),
+        ...(this.keepsPrebookFee(account)
+          ? {}
+          : this.bookingFee([result?.['total_fee']])),
       };
     }
     if (typeof body['success'] !== 'boolean')
@@ -600,7 +609,9 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
     // GHTK Create Order returns shipping (`fee`) and declared-value (`insurance_fee`) separately.
     return {
       ...this.waybill(result['label'], parcel.reference, true),
-      ...this.bookingFee([result['fee'], result['insurance_fee'] ?? 0]),
+      ...(this.keepsPrebookFee(account)
+        ? {}
+        : this.bookingFee([result['fee'], result['insurance_fee'] ?? 0])),
     };
   }
   /**
@@ -621,6 +632,19 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
       total += BigInt(amount);
     }
     return total > 0n ? { chargedFeeVnd: total.toString() } : {};
+  }
+  /**
+   * A SANDBOX account priced by a production quote API (GHN_QUOTE_* / GHTK_QUOTE_*) must not be
+   * re-billed with the sandbox waybill fee, so none is reported and the prebooking quote stays billed.
+   */
+  private keepsPrebookFee(account: CarrierBookingAccount): boolean {
+    return (
+      (account.carrier === 'GHN' || account.carrier === 'GHTK') &&
+      account.environment === 'SANDBOX' &&
+      ['BASE_URL', 'TOKEN'].some((key) =>
+        this.config.get<string>(`${account.carrier}_QUOTE_${key}`)?.trim(),
+      )
+    );
   }
   /** GHTK order status: `ship_money` + `insurance` + every `ext_fees[].amount` surcharge. */
   private ghtkLookupFee(result: Record<string, unknown>): unknown[] {
@@ -689,11 +713,13 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
         result[account.carrier === 'GHN' ? 'order_code' : 'label_id'],
         ref,
       ),
-      ...this.bookingFee(
-        account.carrier === 'GHN'
-          ? [result['total_fee']]
-          : this.ghtkLookupFee(result),
-      ),
+      ...(this.keepsPrebookFee(account)
+        ? {}
+        : this.bookingFee(
+            account.carrier === 'GHN'
+              ? [result['total_fee']]
+              : this.ghtkLookupFee(result),
+          )),
     };
   }
   override async cancel(
