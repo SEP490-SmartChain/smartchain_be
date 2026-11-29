@@ -31,10 +31,6 @@ const IDS = {
   svcTariff: '00009912-0000-4000-8000-000000000001',
   frtTariff: '00009913-0000-4000-8000-000000000001',
   contractA: '00009914-0000-4000-8000-000000000001',
-  carrierGhn: '00009920-0000-4000-8000-000000000001',
-  carrierGhtk: '00009920-0000-4000-8000-000000000002',
-  svcGhn2: '00009921-0000-4000-8000-000000000001',
-  svcGhtkRoad: '00009921-0000-4000-8000-000000000002',
   accGhnHcm: '00009922-0000-4000-8000-000000000001',
   accGhtkHn: '00009922-0000-4000-8000-000000000002',
   productA: '00009930-0000-4000-8000-000000000001',
@@ -54,21 +50,62 @@ describeE2E(
   'Seller Freight E2E (disposable Postgres + Redis + mock3pl + live API)',
   () => {
     let prisma: PrismaClient;
+    let ghnId: string;
+    let ghtkId: string;
     let ownerAToken = '';
     let staffAToken = '';
     let opsToken = '';
 
+    const simulatorUrl = process.env['DISPATCH_MOCK3PL_URL'];
+    const simulator =
+      process.env['DISPATCH_CARRIER_TRANSPORT'] === 'MOCK3PL' &&
+      simulatorUrl &&
+      process.env['DISPATCH_MOCK3PL_TOKEN'] &&
+      process.env['DISPATCH_MOCK3PL_SCENARIO']
+        ? axios.create({
+            baseURL: `${simulatorUrl.replace(/\/+$/, '')}/v1`,
+            headers: { 'x-mock-token': process.env['DISPATCH_MOCK3PL_TOKEN'] },
+            params: { scenarioId: process.env['DISPATCH_MOCK3PL_SCENARIO'] },
+          })
+        : undefined;
+
     async function mock3plStats(): Promise<{ quoteCalls: number }> {
-      if (!MOCK3PL_CONTROL_URL) return { quoteCalls: 0 };
-      const res = await axios.get<{ quoteCalls: number }>(
-        `${MOCK3PL_CONTROL_URL}/stats`,
+      if (MOCK3PL_CONTROL_URL) {
+        const res = await axios.get<{ quoteCalls: number }>(
+          `${MOCK3PL_CONTROL_URL}/stats`,
+        );
+        return res.data;
+      }
+      if (!simulator)
+        throw new Error(
+          'Seller freight E2E requires a configured mock3pl simulator',
+        );
+      const { data } = await simulator.get<Record<string, string>>('/counters');
+      const quoteCalls = Object.entries(data).reduce(
+        (count, [operation, value]) =>
+          count + (operation.endsWith(':quote') ? Number(value) : 0),
+        0,
       );
-      return res.data;
+      return { quoteCalls };
     }
 
     async function setMock3plMode(mode: 'ok' | 'fail'): Promise<void> {
-      if (!MOCK3PL_CONTROL_URL) return;
-      await axios.post(`${MOCK3PL_CONTROL_URL}/mode`, { mode });
+      if (MOCK3PL_CONTROL_URL) {
+        await axios.post(`${MOCK3PL_CONTROL_URL}/mode`, { mode });
+        return;
+      }
+      if (!simulator)
+        throw new Error(
+          'Seller freight E2E requires a configured mock3pl simulator',
+        );
+      for (const carrier of ['GHN', 'GHTK']) {
+        const path = `/carriers/${carrier}/profile`;
+        const profile = await simulator.get<Record<string, unknown>>(path);
+        await simulator.put(path, {
+          ...profile.data,
+          errorRate: mode === 'fail' ? 1 : 0,
+        });
+      }
     }
 
     beforeAll(async () => {
@@ -79,6 +116,38 @@ describeE2E(
 
       const pwHash = await argon2Hash('OrcaE2ePass#1');
       const businessToday = new Date().toISOString().slice(0, 10);
+
+      // Integration fixtures can already own these codes under different UUIDs.
+      const carrier = (code: string) =>
+        prisma.carrier.upsert({
+          where: { code },
+          update: {},
+          create: { code, name: `${code} E2E` },
+          select: { id: true },
+        });
+      ghnId = (await carrier('GHN')).id;
+      ghtkId = (await carrier('GHTK')).id;
+
+      const service = (
+        carrierId: string,
+        code: string,
+        name: string,
+        volumetricDivisor: number,
+      ) =>
+        prisma.carrierService.upsert({
+          where: { carrierId_code: { carrierId, code } },
+          update: {},
+          create: {
+            carrierId,
+            code,
+            name,
+            volumetricDivisor,
+            transportMode: 'ROAD',
+          },
+          select: { id: true },
+        });
+      const ghnService = await service(ghnId, '2', 'Standard', 5000);
+      await service(ghtkId, 'ROAD', 'Road', 6000);
 
       const seedStatements = [
         `INSERT INTO admin_divisions (code, type, parent_code, name, name_normalized, updated_at) VALUES
@@ -139,17 +208,9 @@ describeE2E(
          '{"version":1,"warehouseIds":["${IDS.whSelectedStocked}","${IDS.whSelectedZeroStock}"]}'::jsonb, 1, now())
       ON CONFLICT DO NOTHING`,
         `UPDATE tenants SET current_contract_id = '${IDS.contractA}', service_status = 'ACTIVE' WHERE id = '${IDS.tenantA}'`,
-        `INSERT INTO carriers (id, code, name, is_active, updated_at) VALUES
-        ('${IDS.carrierGhn}', 'GHN', 'GHN E2E', true, now()),
-        ('${IDS.carrierGhtk}', 'GHTK', 'GHTK E2E', true, now())
-      ON CONFLICT DO NOTHING`,
-        `INSERT INTO carrier_services (id, carrier_id, code, name, volumetric_divisor, transport_mode, is_active, updated_at) VALUES
-        ('${IDS.svcGhn2}', '${IDS.carrierGhn}', '2', 'Standard', 5000, 'ROAD', true, now()),
-        ('${IDS.svcGhtkRoad}', '${IDS.carrierGhtk}', 'ROAD', 'Road', 6000, 'ROAD', true, now())
-      ON CONFLICT DO NOTHING`,
         `INSERT INTO carrier_accounts (id, warehouse_id, carrier_id, environment, auth_type, status, encrypted_credentials, masked_preview, pickup_mapping, key_version, updated_at) VALUES
-        ('${IDS.accGhnHcm}', '${IDS.whSelectedStocked}', '${IDS.carrierGhn}', 'SANDBOX', 'API_TOKEN', 'CONNECTED', '{}', 'e2e-ghn', '{}', 'E2E', now()),
-        ('${IDS.accGhtkHn}', '${IDS.whSelectedZeroStock}', '${IDS.carrierGhtk}', 'SANDBOX', 'API_TOKEN', 'CONNECTED', '{}', 'e2e-ghtk', '{}', 'E2E', now())
+        ('${IDS.accGhnHcm}', '${IDS.whSelectedStocked}', '${ghnId}', 'SANDBOX', 'API_TOKEN', 'CONNECTED', '{}', 'e2e-ghn', '{}', 'E2E', now()),
+        ('${IDS.accGhtkHn}', '${IDS.whSelectedZeroStock}', '${ghtkId}', 'SANDBOX', 'API_TOKEN', 'CONNECTED', '{}', 'e2e-ghtk', '{}', 'E2E', now())
       ON CONFLICT DO NOTHING`,
         `INSERT INTO products (id, tenant_id, sku, name, weight_g, length_cm, width_cm, height_cm, declared_value, is_active, updated_at) VALUES
         ('${IDS.productA}', '${IDS.tenantA}', 'E2E-SKU-1', 'SP E2E 1', 500, 20, 15, 10, 200000, true, now())
@@ -181,8 +242,8 @@ describeE2E(
         ('${IDS.packSplit2}', '${IDS.tenantA}', '${IDS.foSplit2}', now(), 500, 20, 15, 10, '${IDS.opsUser}', now(), '${IDS.whSelectedStocked}', now())
       ON CONFLICT DO NOTHING`,
         `INSERT INTO shipments (id, tenant_id, fulfillment_order_id, warehouse_id, packing_record_id, carrier_id, service_id, carrier_account_id, chargeable_weight_g, shipping_fee, status, tracking_number, booking_ref, booking_state, active, cod_amount_vnd, rating_snapshot, dispatch_snapshot, purchase_expected_fee_vnd, seller_freight_snapshot_vnd, updated_at) VALUES
-        ('00009970-0000-4000-8000-000000000001', '${IDS.tenantA}', '${IDS.foRecorded}', '${IDS.whSelectedStocked}', '${IDS.packRecorded}', '${IDS.carrierGhn}', '${IDS.svcGhn2}', '${IDS.accGhnHcm}', 500, 35000, 'DELIVERED', 'TRK-REC-01', 'ref-rec-01', 'CONFIRMED', true, 200000, '{"v":2}', '{"version":2,"sellerFeeVnd":"35000"}', 35000, 35000, now()),
-        ('00009970-0000-4000-8000-000000000002', '${IDS.tenantA}', '${IDS.foSplit1}', '${IDS.whSelectedStocked}', '${IDS.packSplit1}', '${IDS.carrierGhn}', '${IDS.svcGhn2}', '${IDS.accGhnHcm}', 500, 20000, 'DELIVERED', 'TRK-SPL-01', 'ref-spl-01', 'CONFIRMED', true, 150000, '{"v":2}', '{"version":2,"sellerFeeVnd":"20000"}', 20000, 20000, now())
+        ('00009970-0000-4000-8000-000000000001', '${IDS.tenantA}', '${IDS.foRecorded}', '${IDS.whSelectedStocked}', '${IDS.packRecorded}', '${ghnId}', '${ghnService.id}', '${IDS.accGhnHcm}', 500, 35000, 'DELIVERED', 'TRK-REC-01', 'ref-rec-01', 'CONFIRMED', true, 200000, '{"v":2}', '{"version":2,"sellerFeeVnd":"35000"}', 35000, 35000, now()),
+        ('00009970-0000-4000-8000-000000000002', '${IDS.tenantA}', '${IDS.foSplit1}', '${IDS.whSelectedStocked}', '${IDS.packSplit1}', '${ghnId}', '${ghnService.id}', '${IDS.accGhnHcm}', 500, 20000, 'DELIVERED', 'TRK-SPL-01', 'ref-spl-01', 'CONFIRMED', true, 150000, '{"v":2}', '{"version":2,"sellerFeeVnd":"20000"}', 20000, 20000, now())
       ON CONFLICT DO NOTHING`,
         `INSERT INTO billable_events (id, tenant_id, fee_type, ref_type, ref_id, component_key, event_at, tariff_version_ref, quantity, unit, unit_price_vnd, amount_vnd, calculation_snapshot, freight_tariff_version_id) VALUES
         ('00009980-0000-4000-8000-000000000001', '${IDS.tenantA}', 'FREIGHT', 'PACKING_RECORD', '${IDS.packRecorded}', 'outbound-freight', '2026-11-28T01:00:00Z', '${IDS.frtTariff}', 1, 'PARCEL', 35000, 35000, '{}', '${IDS.frtTariff}'),
@@ -383,6 +444,10 @@ describeE2E(
         splitLookup.data.data.items[0]?.estimated.subtotalVnd,
       ).toBeTruthy();
 
+      expect((await mock3plStats()).quoteCalls).toBeGreaterThan(
+        beforeStats.quoteCalls,
+      );
+
       // Finding #4 live DB E2E: unallocated 8-item order with customer_shipping_fee = 32000 quotes cleanly
       await prisma.$executeRawUnsafe(
         `UPDATE orders SET cod_amount = 200000, customer_shipping_fee = 32000, shipping_fee_payer = 'RECIPIENT', collection_mode = NULL, total_amount = 232000 WHERE id = '${IDS.orderUnallocated}'`,
@@ -563,7 +628,7 @@ describeE2E(
         await prisma.carrierAccount.updateMany({
           where: {
             warehouseId: IDS.whSelectedZeroStock,
-            carrierId: IDS.carrierGhtk,
+            carrierId: ghtkId,
           },
           data: { status: 'REVOKED' },
         });
@@ -574,7 +639,7 @@ describeE2E(
         await prisma.carrierAccount.create({
           data: {
             warehouseId: IDS.whSelectedZeroStock,
-            carrierId: IDS.carrierGhn,
+            carrierId: ghnId,
             environment: 'SANDBOX',
             authType: 'API_TOKEN',
             status: 'CONNECTED',
@@ -1260,7 +1325,7 @@ describeE2E(
             },
           });
         const primary = await until(
-          () => heldBy(IDS.carrierGhn),
+          () => heldBy(ghnId),
           (row) => row !== null,
           'primary GHN quote',
         );
@@ -1272,7 +1337,7 @@ describeE2E(
         });
         await approve(fallbackId, primary.id);
         const fallback = await until(
-          () => heldBy(IDS.carrierGhtk),
+          () => heldBy(ghtkId),
           (row) => row !== null,
           'fresh GHTK quote and approval',
         );
