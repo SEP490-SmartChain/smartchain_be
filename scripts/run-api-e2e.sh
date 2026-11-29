@@ -42,7 +42,7 @@ export NO_PROXY="$local_no_proxy" no_proxy="$local_no_proxy"
 
 if [[ ${ORCA_E2E_START_MOCK3PL:-} == 1 ]]; then
   : "${REDIS_URL:?API E2E mock3pl requires the disposable Redis URL}"
-  mock_port=$(node -e 'const s = require("node:net").createServer(); s.listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); });')
+  mock_port=$(node -e 'const s = require("node:net").createServer(); s.listen(0, "127.0.0.1", () => { process.stdout.write(String(s.address().port)); s.close(); });')
   DISPATCH_MOCK3PL_TOKEN=$(generate_e2e_secret)
   DISPATCH_MOCK3PL_SCENARIO=$(node -p 'require("node:crypto").randomUUID()')
   export DISPATCH_CARRIER_TRANSPORT=MOCK3PL DISPATCH_MOCK3PL_TOKEN DISPATCH_MOCK3PL_SCENARIO
