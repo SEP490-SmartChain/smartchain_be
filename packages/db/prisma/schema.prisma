@@ -3613,6 +3613,7 @@ model PickWave {
   id                               String               @id @default(uuid()) @db.Uuid
   warehouseId                      String               @map("warehouse_id") @db.Uuid
   waveCode                         String               @map("wave_code")
+  displayCode                      String?              @unique @map("display_code")
   cutoffAt                         DateTime             @map("cutoff_at") @db.Timestamptz(6)
   status                           PickWaveStatus
   assignedToPlatformUserId         String?              @map("assigned_to_platform_user_id") @db.Uuid
@@ -3628,6 +3629,15 @@ model PickWave {
   @@unique([id, warehouseId])
   @@unique([warehouseId, waveCode])
   @@map("pick_waves")
+}
+
+model PickWaveDailyCounter {
+  warehouseCode String   @map("warehouse_code")
+  waveDate      DateTime @map("wave_date") @db.Date
+  lastNumber    BigInt   @map("last_number")
+
+  @@id([warehouseCode, waveDate])
+  @@map("pick_wave_daily_counters")
 }
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.

@@ -183,7 +183,11 @@ export class PickingService {
     return this.evidenceStorage.signDownload(key);
   }
 
-  async list(context: OrcaRlsContext, cursor?: string) {
+  async list(
+    context: OrcaRlsContext,
+    cursor?: string,
+    includeDisplayCode = false,
+  ) {
     this.scope(context, 'execution.read');
     return this.db.withOrcaContext(context, async (tx) => {
       const manager = await this.role(tx, context, false);
@@ -198,6 +202,7 @@ export class PickingService {
         select: {
           id: true,
           waveCode: true,
+          displayCode: true,
           cutoffAt: true,
           status: true,
           assignedToPlatformUserId: true,
@@ -207,7 +212,10 @@ export class PickingService {
         take: 51,
       });
       return {
-        items: waves.slice(0, 50),
+        items: waves.slice(0, 50).map(({ displayCode, ...wave }) => ({
+          ...wave,
+          ...(includeDisplayCode && displayCode ? { displayCode } : {}),
+        })),
         nextCursor: waves.length > 50 ? (waves[49]?.id ?? null) : null,
       };
     });
@@ -372,6 +380,7 @@ export class PickingService {
     context: OrcaRlsContext,
     cursor?: string,
     scanContract = false,
+    includeDisplayCode = false,
   ) {
     this.scope(context, 'execution.read');
     return this.db.withOrcaContext(context, async (tx) => {
@@ -474,6 +483,9 @@ export class PickingService {
       return {
         id: wave.id,
         waveCode: wave.waveCode,
+        ...(includeDisplayCode && wave.displayCode
+          ? { displayCode: wave.displayCode }
+          : {}),
         status: wave.status,
         assigneeId: wave.assignedToPlatformUserId,
         nextCursor: page.length > 500 ? (rows[499]?.id ?? null) : null,

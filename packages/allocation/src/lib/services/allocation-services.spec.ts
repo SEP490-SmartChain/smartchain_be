@@ -687,6 +687,41 @@ describe('picking use-case authorization, evidence and idempotency', () => {
       }),
     );
   });
+  it('adds the persisted wave display code only to opted-in list and detail responses', async () => {
+    const f = fixture();
+    const read = context('execution.read');
+    const row = {
+      id: 'wave',
+      waveCode: 'PICK-00000000-0000-4000-8000-000000000001',
+      displayCode: 'PICK-HN-BD-20261130-003',
+      status: 'ASSIGNED',
+      assignedToPlatformUserId: actor,
+    };
+    f.pickWave.findMany.mockResolvedValue([
+      row,
+      { ...row, id: 'old', displayCode: null },
+    ]);
+    f.pickWave.findFirst.mockResolvedValue(row);
+
+    const { items } = await f.picking.list(read, undefined, true);
+    expect(items[0]).toMatchObject({
+      waveCode: row.waveCode,
+      displayCode: row.displayCode,
+    });
+    expect(items[1]).not.toHaveProperty('displayCode');
+    expect((await f.picking.list(read)).items[0]).not.toHaveProperty(
+      'displayCode',
+    );
+    expect(
+      await f.picking.lines(row.id, read, undefined, false, true),
+    ).toMatchObject({
+      waveCode: row.waveCode,
+      displayCode: row.displayCode,
+    });
+    expect(await f.picking.lines(row.id, read)).not.toHaveProperty(
+      'displayCode',
+    );
+  });
   it('previews an unassigned pick backlog as a bounded read-only page', async () => {
     const f = fixture();
     f.fulfillmentItemLot.findMany.mockResolvedValue([

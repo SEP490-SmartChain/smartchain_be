@@ -1,5 +1,12 @@
 # Physical handover evidence — SS-1193 / UC-88–89 / BR-24
 
+`GET /v1/warehouse/fulfillment/handover` with `displayContract=2` includes the
+carrier name, account environment, ORCA order code and parcel sequence for ready
+shipments in the assigned warehouse. The UI groups shipments by carrier account
+ID and uses the full carrier tracking number for label matching. Apply the
+handover display migration before updating the API. Requests without the opt-in
+parameter retain the legacy response shape.
+
 New drafts receive a server-generated `BG-YYYYMMDD-<12 random hex>` code using
 Asia/Ho_Chi_Minh. Existing manifest codes and signed records are unchanged.
 

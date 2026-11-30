@@ -1,5 +1,20 @@
 # Sprint 5 — allocation và picking
 
+## Picking wave display reference
+
+`GET /v1/warehouse-ops/waves` and `GET /v1/warehouse-ops/waves/:id` expose
+`displayCode` when the caller sends `displayContract=2` and the wave has a stored
+reference. The format is `PICK-{WAREHOUSE_CODE}-{YYYYMMDD}-{ordinal}`. The date
+comes from wave creation in `Asia/Ho_Chi_Minh`. Ordinals start at `001` and grow
+beyond three digits. The warehouse code is captured at creation and remains on the
+wave. A reused warehouse code continues that code's sequence for the same day.
+
+Apply `20261130230000_pick_wave_display_code` before deploying the regenerated
+Prisma client. The worker assigns the reference in the same transaction as wave
+creation. Older waves continue to display the legacy shortened reference. The wave
+UUID, `waveCode` (`PICK-<requestId>`), and QR scan payload formats keep their
+existing contracts.
+
 ## Bằng chứng PICK_SHORT — cập nhật UAT 22/10/2026
 
 Ba POST endpoint mới dưới `/v1/warehouse-ops/pick-lines/:id/evidence`, có query `warehouseId`:
