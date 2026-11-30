@@ -34,6 +34,7 @@ SRS: `Report3_Software Requirement Specification.docx` trong thư mục Document
 - Staff chỉ xem dữ liệu vận hành và quét đợt được giao. Manager tạo đợt/duyệt thay thế; thu hồi phân công có hiệu lực trên request và transaction mới. Không trả tiền, người nhận, giá hay `expectedQty` kiểm kê cho Staff.
 - Báo thiếu tạo cycle count mù; nguồn đang chờ kiểm kê bị loại khỏi allocation/pick bằng gate P3, không tự tăng/giảm tồn quan sát. Thay thế giữ lượng đã pick, giải phóng đúng phần chưa pick và giữ bằng chứng phê duyệt.
 - Tạo đợt trả 202 PROCESSING với `requestId`; chỉ báo COMPLETED khi worker đã commit. Hết retry tạo trạng thái FAILED; lỗi allocation tạo exception và MANUAL_REVIEW. Đợt giới hạn 500 dòng, tối đa 50 kiện.
+- Sau khi lưu yêu cầu tạo đợt, API gửi tín hiệu Redis `pick_wave` để worker đọc và đưa yêu cầu vào `q.pick.wave` ngay. Worker vẫn quét yêu cầu định kỳ mỗi 5 giây để xử lý tín hiệu bị lỡ.
 - Hoàn thành pick phát bằng chứng vật lý bền vững; worker tạo `billing.service_requested`, worker billing hiện có gọi `BillingFacade.record`. Một parent SALES tính một allowance dù có nhiều kiện; WITHDRAWAL không dùng sales allowance.
 - BACKORDER chỉ được retry qua luồng allocation sau kiểm tra lại điều kiện. Hold COD hiện hành được tôn trọng; tính toán/giải phóng hold rủi ro thuộc chức năng quản lý COD. Reminder được lưu bền vững và hiện trong chi tiết đơn của Seller khi đơn vẫn BACKORDER; thông báo hết hiển thị sau khi phân bổ. Reminder không hủy đơn và không giữ tồn.
 

@@ -6,9 +6,11 @@ import {
   OnWorkerEvent,
 } from '@nestjs/bullmq';
 import {
+  Inject,
   Injectable,
   Logger,
   Module,
+  Optional,
   type DynamicModule,
   type ModuleMetadata,
   type OnApplicationBootstrap,
@@ -17,7 +19,7 @@ import {
 import { Job, Queue, UnrecoverableError } from 'bullmq';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService, DbModule } from '@orca/db';
-import { ApplicationError } from '@orca/shared';
+import { ApplicationError, RealtimeEventBusPort } from '@orca/shared';
 import { AllocationModule } from './allocation.module';
 import { AllocationService } from './services/allocation.service';
 import { PickWaveRequestService } from './services/pick-wave-request.service';
@@ -98,6 +100,8 @@ export class AllocationRelay
   implements OnApplicationBootstrap, OnApplicationShutdown
 {
   private timer: NodeJS.Timeout | null = null;
+  private unsubscribeWaveWakeup?: () => void;
+  private waveRelayInFlight: Promise<void> | null = null;
   private running = false;
   private readonly logger = new Logger(AllocationRelay.name);
   constructor(
@@ -107,10 +111,19 @@ export class AllocationRelay
     private readonly waves: Queue<{ requestId: string }>,
     private readonly requests: PickWaveRequestService,
     private readonly config: ConfigService,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
   onApplicationBootstrap(): void {
     if (process.env['NODE_ENV'] === 'test' || process.env['JEST_WORKER_ID'])
       return;
+    this.unsubscribeWaveWakeup = this.realtime?.subscribeWakeup(
+      'pick_wave',
+      () => {
+        void this.wakeWaveRelay();
+      },
+    );
     this.timer = setInterval(() => {
       void this.tick();
     }, 5000);
@@ -118,6 +131,7 @@ export class AllocationRelay
   }
   onApplicationShutdown(): void {
     if (this.timer) clearInterval(this.timer);
+    this.unsubscribeWaveWakeup?.();
   }
   async relay(): Promise<void> {
     await this.db.withSystemJobContext(
@@ -130,28 +144,7 @@ export class AllocationRelay
       'outbox.read',
       (tx) => tx.$executeRaw`SELECT public.orca_pick_billing_relay()`,
     );
-    for (const request of await this.requests.pending()) {
-      const existing = await this.waves.getJob(request.id);
-      if (existing) {
-        const state = await existing.getState();
-        // A terminal callback may have lost its DB connection. Reconcile from
-        // durable queue evidence before attempting another delivery with this ID.
-        if (state === 'failed' || state === 'completed')
-          await this.requests.fail(request.id);
-        continue;
-      }
-      await this.waves.add(
-        'create-wave',
-        { requestId: request.id },
-        {
-          jobId: request.id,
-          attempts: 5,
-          backoff: { type: 'exponential', delay: 1000 },
-          removeOnComplete: 1000,
-          removeOnFail: false,
-        },
-      );
-    }
+    await this.relayWaves();
     const events = await this.db.withSystemJobContext(
       'allocation_relay',
       'outbox.read',
@@ -196,6 +189,52 @@ export class AllocationRelay
         tx.$executeRaw`SELECT public.orca_backorder_reminders(${this.reminderDays()}::integer)`,
     );
   }
+
+  private relayWaves(): Promise<void> {
+    this.waveRelayInFlight ??= this.enqueuePendingWaves().finally(() => {
+      this.waveRelayInFlight = null;
+    });
+    return this.waveRelayInFlight;
+  }
+
+  private async wakeWaveRelay(): Promise<void> {
+    try {
+      // A request may have committed after the current scan read its snapshot.
+      await this.waveRelayInFlight;
+      await this.relayWaves();
+    } catch {
+      this.logger.error({
+        event: 'pick_wave_relay_failed',
+        code: 'PICK.QUEUE_UNAVAILABLE',
+      });
+    }
+  }
+
+  private async enqueuePendingWaves(): Promise<void> {
+    for (const request of await this.requests.pending()) {
+      const existing = await this.waves.getJob(request.id);
+      if (existing) {
+        const state = await existing.getState();
+        // A terminal callback may have lost its DB connection. Reconcile from
+        // durable queue evidence before attempting another delivery with this ID.
+        if (state === 'failed' || state === 'completed')
+          await this.requests.fail(request.id);
+        continue;
+      }
+      await this.waves.add(
+        'create-wave',
+        { requestId: request.id },
+        {
+          jobId: request.id,
+          attempts: 5,
+          backoff: { type: 'exponential', delay: 1000 },
+          removeOnComplete: 1000,
+          removeOnFail: false,
+        },
+      );
+    }
+  }
+
   private async tick(): Promise<void> {
     if (this.running) return;
     this.running = true;

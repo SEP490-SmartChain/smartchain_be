@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import type { Queue } from 'bullmq';
 import { Prisma } from '@prisma/client';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
@@ -7,7 +8,12 @@ import {
   AllocationStockReader,
   PickShortageInventoryService,
 } from '@orca/inventory';
-import { AllocationPolicyPort, ApplicationError } from '@orca/shared';
+import {
+  AllocationPolicyPort,
+  ApplicationError,
+  type RealtimeEventBusPort,
+} from '@orca/shared';
+import { AllocationRelay } from '../allocation-worker.module';
 import { newPickEvidence } from '../domain/pick-evidence';
 import { AllocationService } from './allocation.service';
 import { PickingService } from './picking.service';
@@ -75,7 +81,7 @@ const expired = {
   qty: 1,
   orcaFulfillmentItemLot: { fulfillmentItemId: 'item' },
 };
-function fixture() {
+function fixture(realtime?: RealtimeEventBusPort) {
   const tables = {
     order: { findFirst: jest.fn(), update: jest.fn() },
     warehouse: {
@@ -246,6 +252,7 @@ function fixture() {
   const requests = new PickWaveRequestService(
     db as unknown as PrismaService,
     picking,
+    realtime,
   );
   const order = {
     id: 'order',
@@ -1421,6 +1428,53 @@ describe('picking use-case authorization, evidence and idempotency', () => {
 });
 
 describe('durable wave request outcomes', () => {
+  it('signals the wave relay only after the request is committed', async () => {
+    const publishWakeup = jest.fn().mockResolvedValue(undefined);
+    const f = fixture({ publishWakeup } as unknown as RealtimeEventBusPort);
+    const row = {
+      requestId: tenantId,
+      status: 'PROCESSING',
+      waveId: null,
+      errorCode: null,
+    };
+    let finishCommit: () => void = () => {
+      throw new Error('Request has not started');
+    };
+    f.db.withOrcaContext.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishCommit = () => resolve(row);
+        }),
+    );
+    const request = f.requests.request(input, context('execution.create'));
+    expect(publishWakeup).not.toHaveBeenCalled();
+    finishCommit();
+    await expect(request).resolves.toEqual(row);
+    expect(publishWakeup).toHaveBeenCalledWith('pick_wave');
+  });
+
+  it('leaves an accepted request available for polling when the wakeup fails', async () => {
+    const publishWakeup = jest
+      .fn()
+      .mockRejectedValue(new Error('Redis unavailable'));
+    const f = fixture({ publishWakeup } as unknown as RealtimeEventBusPort);
+    f.raw.mockResolvedValue([
+      {
+        requestId: tenantId,
+        status: 'PROCESSING',
+        waveId: null,
+        errorCode: null,
+      },
+    ]);
+
+    await expect(
+      f.requests.request(input, context('execution.create')),
+    ).resolves.toMatchObject({
+      status: 'PROCESSING',
+    });
+    expect(publishWakeup).toHaveBeenCalledWith('pick_wave');
+  });
+
   it('requires Manager warehouse context before persisting a request', async () => {
     const f = fixture();
     await expect(
@@ -1541,5 +1595,67 @@ describe('durable wave request outcomes', () => {
       expect.any(Function),
       { jobId: tenantId },
     );
+  });
+});
+
+describe('pick wave relay wakeups', () => {
+  it('queues pending waves on wakeup and still discovers work when a signal is missed', async () => {
+    jest.replaceProperty(process, 'env', {
+      ...process.env,
+      NODE_ENV: 'development',
+      JEST_WORKER_ID: '',
+    });
+    const f = fixture();
+    const wakeups: Array<() => void> = [];
+    const unsubscribe = jest.fn();
+    const realtime = {
+      subscribeWakeup: jest.fn((_topic: string, callback: () => void) => {
+        wakeups.push(callback);
+        return unsubscribe;
+      }),
+    };
+    const waveQueue = {
+      getJob: jest.fn().mockResolvedValue(undefined),
+      add: jest.fn().mockResolvedValue(undefined),
+    };
+    const pending = jest.spyOn(f.requests, 'pending');
+    pending
+      .mockResolvedValueOnce([{ id: tenantId }])
+      .mockResolvedValueOnce([{ id: warehouseId }]);
+    f.raw.mockResolvedValue([]);
+    const relay = new AllocationRelay(
+      f.db as unknown as PrismaService,
+      {} as Queue,
+      waveQueue as unknown as Queue<{ requestId: string }>,
+      f.requests,
+      f.config,
+      realtime as unknown as RealtimeEventBusPort,
+    );
+    relay.onApplicationBootstrap();
+
+    try {
+      expect(realtime.subscribeWakeup).toHaveBeenCalledWith(
+        'pick_wave',
+        expect.any(Function),
+      );
+      wakeups[0]?.();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(waveQueue.add).toHaveBeenCalledWith(
+        'create-wave',
+        { requestId: tenantId },
+        expect.objectContaining({ jobId: tenantId }),
+      );
+      expect(f.db.withSystemJobContext).not.toHaveBeenCalled();
+
+      await jest.advanceTimersByTimeAsync(5000);
+      expect(waveQueue.add).toHaveBeenLastCalledWith(
+        'create-wave',
+        { requestId: warehouseId },
+        expect.objectContaining({ jobId: warehouseId }),
+      );
+    } finally {
+      relay.onApplicationShutdown();
+    }
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
 });
