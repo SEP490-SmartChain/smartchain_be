@@ -26,6 +26,7 @@ export type RealtimeWakeupTopic =
   | 'asn_receipt_notification'
   | 'commercial_signnow'
   | 'commercial_activation'
+  | 'pick_wave'
   | 'outbox_realtime';
 
 export type RealtimePrimitive = string | number | boolean | null;
