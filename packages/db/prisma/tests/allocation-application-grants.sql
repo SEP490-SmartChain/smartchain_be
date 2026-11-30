@@ -12,6 +12,7 @@ DO $$ DECLARE principal text; helper text; BEGIN
    'public.orca_pick_billing_intent(uuid)',
    'public.orca_pick_wave_request_create(uuid,uuid,uuid,uuid,timestamptz,text)',
    'public.orca_pick_wave_request_status(uuid)',
+   'public.orca_handover_display(uuid[])',
    'public.orca_count_warehouse_staff(uuid)',
    'public.orca_count_movement_valid(uuid,uuid,uuid,uuid,text,text,integer,integer)'
   ] LOOP
@@ -44,6 +45,10 @@ DO $$ DECLARE principal text; helper text; BEGIN
   IF EXISTS(SELECT 1 FROM public.orca_count_warehouse_staff(
    '00000000-0000-0000-0000-000000000001')) THEN
    RAISE EXCEPTION 'Missing context exposed count staff to %',principal;
+  END IF;
+  IF EXISTS(SELECT 1 FROM public.orca_handover_display(
+   ARRAY['00000000-0000-0000-0000-000000000001'::uuid])) THEN
+   RAISE EXCEPTION 'Missing context exposed handover metadata to %',principal;
   END IF;
   EXECUTE 'RESET ROLE';
  END LOOP;

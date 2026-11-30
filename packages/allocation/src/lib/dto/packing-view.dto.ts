@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 class ParcelQueueItemView {
   @ApiProperty({ format: 'uuid' }) id!: string;
@@ -56,6 +56,14 @@ class HandoverWaybillView extends ManifestWaybillView {
     | string
     | null;
   @ApiProperty() fulfillmentOrderId!: string;
+  @ApiPropertyOptional({ type: String, nullable: true })
+  carrierName?: string | null;
+  @ApiPropertyOptional({ enum: ['PRODUCTION', 'SANDBOX'], nullable: true })
+  accountEnvironment?: 'PRODUCTION' | 'SANDBOX' | null;
+  @ApiPropertyOptional({ type: String, nullable: true })
+  orderCode?: string | null;
+  @ApiPropertyOptional({ type: Number, nullable: true })
+  sequenceNo?: number | null;
 }
 class ManifestView {
   @ApiProperty() id!: string;

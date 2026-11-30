@@ -194,6 +194,34 @@ describe('PickingController HTTP authorization and retry contract', () => {
       id,
       expect.objectContaining({ action: 'execution.read', warehouseId }),
       id,
+      false,
+      false,
+    );
+  });
+  it('scopes display contract opt-in to picking list and detail reads', async () => {
+    const headers = { authorization: 'Bearer synthetic' };
+    const context = expect.objectContaining({
+      action: 'execution.read',
+      warehouseId,
+    });
+    picking.list.mockResolvedValue({ items: [], nextCursor: null });
+    picking.lines.mockResolvedValue({ id, lines: [], nextCursor: null });
+    const query = `warehouseId=${warehouseId}&displayContract=2`;
+
+    expect((await fetch(`${base}/waves?${query}`, { headers })).status).toBe(
+      200,
+    );
+    expect(
+      (await fetch(`${base}/waves/${id}?${query}&scanContract=2`, { headers }))
+        .status,
+    ).toBe(200);
+    expect(picking.list).toHaveBeenCalledWith(context, undefined, true);
+    expect(picking.lines).toHaveBeenCalledWith(
+      id,
+      context,
+      undefined,
+      true,
+      true,
     );
   });
   it.each([
