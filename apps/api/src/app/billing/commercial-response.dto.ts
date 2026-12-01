@@ -114,10 +114,18 @@ export class SigningStateDto extends CommercialIdDto {
   @ApiProperty({ required: false }) canSignAsOrcaAdmin?: boolean;
   @ApiProperty({ required: false }) canRestartSigning?: boolean;
 }
+export class RegisteredBusinessProfileDto {
+  @ApiProperty() legalName!: string;
+  @ApiProperty({ nullable: true }) phone!: string | null;
+  @ApiProperty({ nullable: true }) registrationNumber!: string | null;
+}
+
 export class ContractsResponseDto extends ServiceStateDto {
   @ApiProperty({ nullable: true }) currentContractId!: string | null;
   @ApiProperty({ type: [ContractViewDto] }) contracts!: ContractViewDto[];
   @ApiProperty({ type: [SigningStateDto] }) signingRequests!: SigningStateDto[];
+  @ApiProperty({ type: RegisteredBusinessProfileDto, required: false })
+  registeredBusinessProfile?: RegisteredBusinessProfileDto;
 }
 export class InvoiceObligationDto extends CommercialIdDto {
   @ApiProperty() purpose!: string;

@@ -785,6 +785,11 @@ export class SellerContractService {
     serviceStatus: string;
     serviceVersion: number;
     currentContractId: string | null;
+    registeredBusinessProfile: {
+      legalName: string;
+      phone: string | null;
+      registrationNumber: string | null;
+    };
   }> {
     const tenantId = actor.tenantId ?? targetTenantId;
     if (!tenantId)
@@ -799,6 +804,7 @@ export class SellerContractService {
         const tenant = await tx.tenant.findUnique({
           where: { id: tenantId },
           select: {
+            name: true,
             serviceStatus: true,
             serviceVersion: true,
             currentContractId: true,
@@ -810,6 +816,10 @@ export class SellerContractService {
             'Seller not found.',
             'NOT_FOUND',
           );
+        const contacts = await TenantManagementService.readRegisteredContacts(
+          tx,
+          tenantId,
+        );
         const contracts = await tx.sellerContract.findMany({
           where: { tenantId },
           orderBy: { createdAt: 'desc' },
@@ -933,6 +943,11 @@ export class SellerContractService {
           serviceStatus: tenant.serviceStatus,
           serviceVersion: tenant.serviceVersion,
           currentContractId: tenant.currentContractId,
+          registeredBusinessProfile: {
+            legalName: tenant.name,
+            phone: contacts.phone,
+            registrationNumber: contacts.taxId,
+          },
         };
       },
     );
