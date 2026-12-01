@@ -129,6 +129,13 @@ export class PackingController {
   }
   @Get('handover')
   @ApiOkEnvelope(HandoverOptionsView)
+  @ApiQuery({
+    name: 'displayContract',
+    required: false,
+    enum: ['2'],
+    description:
+      'Include carrier, account environment, order and parcel labels on ready waybills.',
+  })
   @RequireRoles('WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF')
   @RequireOrcaAction('handover.read')
   @ApiOperation({
@@ -149,11 +156,13 @@ export class PackingController {
       new ParseUUIDPipe({ version: '4', optional: true }),
     )
     manifestCursor?: string,
+    @Query('displayContract') displayContract?: string,
   ) {
     return this.packing.handoverOptions(
       orcaDatabaseContext(actor, 'handover.read', { warehouseId }),
       shipmentCursor,
       manifestCursor,
+      displayContract === '2',
     );
   }
   @Post('manifests')

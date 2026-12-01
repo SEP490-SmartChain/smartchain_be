@@ -5,6 +5,11 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import { ApplicationError, SettlementFileStorage } from '@orca/shared';
 
+import {
+  buildSettlementTemplateBuffer,
+  isXlsxFile,
+  xlsxBytesToSettlementCsvBytes,
+} from '../domain/settlement-excel';
 import { inspectSettlementFile } from '../domain/settlement-file';
 import { settlementSchedule } from '../domain/settlement-calendar';
 
@@ -133,8 +138,11 @@ export class SettlementBatchService {
     fileName: string,
     bytes: Uint8Array,
   ): Promise<{ batchId: string; duplicate: boolean; totalRows: number }> {
-    const summary = inspectSettlementFile(bytes);
-    const checksum = createHash('sha256').update(bytes).digest('hex');
+    const normalizedBytes = isXlsxFile(fileName, bytes)
+      ? await xlsxBytesToSettlementCsvBytes(bytes)
+      : bytes;
+    const summary = inspectSettlementFile(normalizedBytes);
+    const checksum = createHash('sha256').update(normalizedBytes).digest('hex');
     const createContext = {
       ...context,
       action: 'reconciliation.create' as const,
@@ -164,7 +172,7 @@ export class SettlementBatchService {
       // The batch becomes claimable only after its object exists; a retried upload of the same
       // bytes finishes an earlier interrupted store instead of creating a second batch.
       if (!created.fileReady) {
-        await this.files.put(created.fileKey, bytes);
+        await this.files.put(created.fileKey, normalizedBytes);
         await this.prisma.withOrcaActor(
           createContext,
           (tx) =>
@@ -180,6 +188,10 @@ export class SettlementBatchService {
       if (error instanceof ApplicationError) throw error;
       return mapDatabaseError(error);
     }
+  }
+
+  templateWorkbook(): Promise<Buffer> {
+    return buildSettlementTemplateBuffer();
   }
 
   async list(

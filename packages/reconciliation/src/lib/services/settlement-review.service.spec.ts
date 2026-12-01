@@ -190,13 +190,13 @@ describe('SettlementReviewService', () => {
       const chunks: Buffer[] = [];
       output.on('data', (chunk: Buffer) => chunks.push(chunk));
 
-      await service.exportWorkbook(context, batchId, true, () => output);
+      await service.exportWorkbook(context, batchId, true, 'vi', () => output);
       if (!output.readableEnded)
         await new Promise((resolve) => output.on('end', resolve));
 
       const workbook = new Workbook();
       await workbook.xlsx.read(Readable.from([Buffer.concat(chunks)]));
-      const sheet = workbook.getWorksheet('Reconciliation');
+      const sheet = workbook.getWorksheet('Đối soát');
       expect(sheet?.rowCount).toBe(2002);
       expect(sheet?.getRow(2).getCell(7).value).toBe(6000);
       expect(sheet?.getRow(2002).getCell(2).value).toBe('\'=HYPERLINK("x")');
@@ -208,12 +208,58 @@ describe('SettlementReviewService', () => {
       ]);
     });
 
+    it.each([
+      {
+        language: 'vi' as const,
+        sheetName: 'Đối soát',
+        tracking: 'Mã vận đơn',
+        status: 'Khớp tự động',
+        discrepancy: 'Lệch tiền COD, UNKNOWN_CODE',
+      },
+      {
+        language: 'en' as const,
+        sheetName: 'Reconciliation',
+        tracking: 'Tracking number',
+        status: 'Matched automatically',
+        discrepancy: 'COD mismatch, UNKNOWN_CODE',
+      },
+    ])('writes the workbook wording in $language', async (expected) => {
+      queryRaw.mockResolvedValueOnce([
+        {
+          ...exportRow(1),
+          match_status: 'AUTO_MATCHED',
+          discrepancies: ['COD_MISMATCH', 'UNKNOWN_CODE'],
+        },
+      ]);
+      const output = new PassThrough();
+      const chunks: Buffer[] = [];
+      output.on('data', (chunk: Buffer) => chunks.push(chunk));
+
+      await service.exportWorkbook(
+        context,
+        batchId,
+        false,
+        expected.language,
+        () => output,
+      );
+      if (!output.readableEnded)
+        await new Promise((resolve) => output.on('end', resolve));
+
+      const workbook = new Workbook();
+      await workbook.xlsx.read(Readable.from([Buffer.concat(chunks)]));
+      const sheet = workbook.getWorksheet(expected.sheetName);
+      expect(sheet?.getRow(1).getCell(2).value).toBe(expected.tracking);
+      expect(sheet?.getRow(2).getCell(3).value).toBe(expected.status);
+      expect(sheet?.getRow(2).getCell(4).value).toBe(expected.discrepancy);
+      expect(sheet?.getRow(2).getCell(7).value).toBe(6000);
+    });
+
     it('does not open the download when the batch is not readable', async () => {
       queryRaw.mockRejectedValueOnce(new Error('ERROR: BATCH_NOT_FOUND'));
       const open = jest.fn();
 
       await expect(
-        service.exportWorkbook(context, batchId, false, open),
+        service.exportWorkbook(context, batchId, false, 'vi', open),
       ).rejects.toMatchObject({ code: 'RECONCILIATION.BATCH_NOT_FOUND' });
 
       expect(open).not.toHaveBeenCalled();

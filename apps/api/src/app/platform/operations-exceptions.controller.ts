@@ -49,7 +49,7 @@ export class OperationsExceptionsController {
   })
   correctionSource(
     @CurrentUser() actor: AuthPrincipal,
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     return this.exceptions.correctionSource(
       orcaDatabaseContext(actor, 'exception.update'),
@@ -71,7 +71,7 @@ export class OperationsExceptionsController {
   })
   correct(
     @CurrentUser() actor: AuthPrincipal,
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() input: ExceptionCorrectionDto,
   ) {
     return this.exceptions.command(
@@ -116,7 +116,7 @@ export class OperationsExceptionsController {
   })
   detail(
     @CurrentUser() actor: AuthPrincipal,
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     return this.exceptions.detail(
       orcaDatabaseContext(actor, 'exception.read'),
@@ -138,7 +138,7 @@ export class OperationsExceptionsController {
   })
   command(
     @CurrentUser() actor: AuthPrincipal,
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() command: ExceptionCommandDto,
   ) {
     return this.exceptions.command(

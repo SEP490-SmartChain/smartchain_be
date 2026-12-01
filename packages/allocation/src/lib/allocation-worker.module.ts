@@ -105,8 +105,8 @@ export class AllocationRelay
   private hotTimer: NodeJS.Timeout | null = null;
   private maintenanceTimer: NodeJS.Timeout | null = null;
   private yieldTimer: NodeJS.Immediate | null = null;
-  private unsubscribeAllocationWakeup?: () => void;
   private unsubscribeWaveWakeup?: () => void;
+  private unsubscribeAllocationWakeup?: () => void;
   private activeTick: Promise<void> | null = null;
   private pendingWaves = false;
   private pendingAllocations = false;
@@ -128,16 +128,16 @@ export class AllocationRelay
     if (process.env['NODE_ENV'] === 'test' || process.env['JEST_WORKER_ID'])
       return;
     this.shuttingDown = false;
-    this.unsubscribeAllocationWakeup = this.realtime?.subscribeWakeup(
-      'allocation_relay',
-      () => {
-        void this.scheduleRun({ allocations: true });
-      },
-    );
     this.unsubscribeWaveWakeup = this.realtime?.subscribeWakeup(
       'pick_wave',
       () => {
         void this.scheduleRun({ waves: true });
+      },
+    );
+    this.unsubscribeAllocationWakeup = this.realtime?.subscribeWakeup(
+      'allocation_relay',
+      () => {
+        void this.scheduleRun({ allocations: true });
       },
     );
     this.hotTimer = setInterval(() => {
@@ -148,7 +148,6 @@ export class AllocationRelay
       void this.scheduleRun({ maintenance: true });
     }, MAINTENANCE_POLL_MS);
     this.maintenanceTimer.unref();
-    void this.scheduleRun({ maintenance: true });
   }
   async onApplicationShutdown(): Promise<void> {
     this.shuttingDown = true;
@@ -158,10 +157,10 @@ export class AllocationRelay
     this.hotTimer = null;
     this.maintenanceTimer = null;
     this.yieldTimer = null;
-    this.unsubscribeAllocationWakeup?.();
     this.unsubscribeWaveWakeup?.();
-    this.unsubscribeAllocationWakeup = undefined;
+    this.unsubscribeAllocationWakeup?.();
     this.unsubscribeWaveWakeup = undefined;
+    this.unsubscribeAllocationWakeup = undefined;
     await this.activeTick;
   }
   async relay(): Promise<void> {

@@ -28,6 +28,7 @@ import {
   ReturnCancelDto,
   ReturnArrivalDto,
   ReturnInspectDto,
+  ReturnPickupDto,
   ReturnRequestDto,
   ReturnReviewDto,
 } from '../dto/return-workflow.dto';
@@ -322,6 +323,63 @@ export class ReturnWorkflowService {
               ),
           })),
           nextCursor: rows.length > 50 ? rows[49]?.id : null,
+        };
+      },
+    );
+  }
+  /**
+   * BR-47: the buyer usually hands the return over where the parcel was delivered, so
+   * the request form starts from the original recipient. Served one parcel at a time,
+   * only inside the open return window, never in the eligible list.
+   */
+  async pickupDefault(
+    context: OrcaRlsContext,
+    fulfillmentOrderId: string,
+  ): Promise<ReturnPickupDto> {
+    return this.run(
+      context,
+      'returns.create',
+      ['SELLER_OWNER', 'OPS_DISPATCHER'],
+      async (tx) => {
+        const child = await tx.fulfillmentOrder.findFirst({
+          where: {
+            id: fulfillmentOrderId,
+            warehouseId: context.warehouseId,
+            ...(context.actorScope === 'TENANT'
+              ? { tenantId: context.tenantId }
+              : {}),
+          },
+          select: {
+            shipments: {
+              where: { direction: 'OUTBOUND', deliveredAt: { not: null } },
+              orderBy: { deliveredAt: 'desc' },
+              take: 1,
+              select: { deliveredAt: true },
+            },
+            parentOrder: {
+              select: {
+                recipientName: true,
+                recipientPhone: true,
+                recipientAddress: true,
+                toProvinceCode: true,
+                toWardCode: true,
+              },
+            },
+          },
+        });
+        if (!child)
+          throw inventoryError('NOT_FOUND', 'Original parcel unavailable.');
+        assertReturnWindow(
+          child.shipments[0]?.deliveredAt ?? null,
+          this.clock.now(),
+        );
+        const o = child.parentOrder;
+        return {
+          name: o.recipientName,
+          phone: o.recipientPhone,
+          address: o.recipientAddress,
+          provinceCode: o.toProvinceCode,
+          wardCode: o.toWardCode,
         };
       },
     );

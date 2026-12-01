@@ -8,6 +8,11 @@ import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import { ApplicationError } from '@orca/shared';
 
 import { isSettlementRow } from '../domain/settlement-file';
+import {
+  SETTLEMENT_EXPORT_LABELS,
+  settlementExportLabel,
+  type SettlementExportLanguage,
+} from '../domain/settlement-export-labels';
 import { buildSettlementRecord } from '../domain/settlement-record';
 import { spreadsheetSafeText } from '../domain/spreadsheet-safe-text';
 
@@ -391,6 +396,7 @@ export class SettlementReviewService {
     context: OrcaDatabaseContext,
     batchId: string,
     exceptionsOnly: boolean,
+    language: SettlementExportLanguage,
     openOutput: () => Writable,
   ): Promise<void> {
     const readPage = async (afterRow: number): Promise<ExportRow[]> => {
@@ -413,20 +419,21 @@ export class SettlementReviewService {
       useStyles: false,
       useSharedStrings: false,
     });
-    const sheet = workbook.addWorksheet('Reconciliation');
+    const labels = SETTLEMENT_EXPORT_LABELS[language];
+    const sheet = workbook.addWorksheet(labels.sheetName);
     sheet.columns = [
-      { header: 'Row', key: 'row', width: 8 },
-      { header: 'Tracking number', key: 'tracking', width: 22 },
-      { header: 'Match status', key: 'status', width: 18 },
-      { header: 'Discrepancies', key: 'discrepancies', width: 30 },
-      { header: 'Expected freight (VND)', key: 'expectedFee', width: 20 },
-      { header: 'Actual freight (VND)', key: 'actualFee', width: 20 },
-      { header: 'Freight difference (VND)', key: 'feeDifference', width: 22 },
-      { header: 'Expected COD (VND)', key: 'expectedCod', width: 20 },
-      { header: 'Collected COD (VND)', key: 'collectedCod', width: 20 },
-      { header: 'Remitted COD (VND)', key: 'remittedCod', width: 20 },
-      { header: 'COD difference (VND)', key: 'codDifference', width: 20 },
-      { header: 'Freight withheld (VND)', key: 'withheld', width: 20 },
+      { header: labels.columns.row, key: 'row', width: 8 },
+      { header: labels.columns.tracking, key: 'tracking', width: 22 },
+      { header: labels.columns.status, key: 'status', width: 20 },
+      { header: labels.columns.discrepancies, key: 'discrepancies', width: 30 },
+      { header: labels.columns.expectedFee, key: 'expectedFee', width: 22 },
+      { header: labels.columns.actualFee, key: 'actualFee', width: 22 },
+      { header: labels.columns.feeDifference, key: 'feeDifference', width: 24 },
+      { header: labels.columns.expectedCod, key: 'expectedCod', width: 22 },
+      { header: labels.columns.collectedCod, key: 'collectedCod', width: 22 },
+      { header: labels.columns.remittedCod, key: 'remittedCod', width: 26 },
+      { header: labels.columns.codDifference, key: 'codDifference', width: 22 },
+      { header: labels.columns.withheld, key: 'withheld', width: 28 },
     ];
     while (page.length > 0) {
       for (const row of page)
@@ -434,8 +441,14 @@ export class SettlementReviewService {
           .addRow({
             row: row.row_number,
             tracking: spreadsheetSafeText(row.tracking_number),
-            status: row.match_status,
-            discrepancies: spreadsheetSafeText(row.discrepancies.join(', ')),
+            status: settlementExportLabel(labels.statuses, row.match_status),
+            discrepancies: spreadsheetSafeText(
+              row.discrepancies
+                .map((code) =>
+                  settlementExportLabel(labels.discrepancies, code),
+                )
+                .join(', '),
+            ),
             expectedFee: exportAmount(row.expected_fee_vnd),
             actualFee: exportAmount(row.actual_fee_vnd),
             feeDifference: exportAmount(row.fee_difference_vnd),

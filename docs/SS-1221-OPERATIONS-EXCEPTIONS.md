@@ -11,6 +11,7 @@ Source: Jira SS-1221/SS-1222/SS-1223/SS-1224/SS-1226, current Drive SRS UC-112/1
 - `POST /v1/operations/exceptions/:id/correction`: same operation reference/version/note plus `expectedOrderVersion`, `recipientAddress`, `toProvinceCode`, `toWardCode`. Only blocked SALES orders without child execution are editable; WITHDRAWAL retains its registered seller destination. No recipient name, phone or monetary field is accepted. Old/new values are immutable private correction evidence; public history exposes only a CORRECT action label. Resubmit validation of the same order and reference atomically with the audit/outbox.
 - Ops Dispatcher mutates. Admin and assigned Warehouse Manager read. Other roles are denied. JWT grants are advisory: every read, mutation and idempotent replay uses live DB role/assignment gates. Parent/parcel work requires all related child warehouses. Unattributed intake failures and opaque global queue metadata are available only to assigned Ops or Admin-read.
 - Assignees must be active Ops with current resource assignments. Investigation notes require 1–2,000 trimmed characters. The client supplies no seller, queue name, job payload, booking reference, stock movement or financial value.
+- Exception path IDs and pagination cursors use the PostgreSQL UUID text format, which includes deterministic IDs stored by system producers. Client operation IDs use UUID v4.
 
 ## Atomic recovery
 

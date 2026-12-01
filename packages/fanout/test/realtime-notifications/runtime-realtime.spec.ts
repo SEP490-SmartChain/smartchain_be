@@ -286,6 +286,11 @@ describe('Wave 3 Realtime Notifications Runtime (C11)', () => {
         activationWakeups += 1;
       },
     );
+    const pickWaveWakeup = jest.fn();
+    const unsubPickWave = workerNode.subscribeWakeup(
+      'pick_wave',
+      pickWaveWakeup,
+    );
 
     await apiNode.emitDomainSignal({
       dedupKey: 'payment-posted-1',
@@ -298,8 +303,10 @@ describe('Wave 3 Realtime Notifications Runtime (C11)', () => {
       },
     });
     await apiNode.publishWakeup('commercial_activation');
+    await apiNode.publishWakeup('pick_wave');
 
     expect(activationWakeups).toBe(1);
+    expect(pickWaveWakeup).toHaveBeenCalledTimes(1);
     expect(
       received.some(
         (m) =>
@@ -310,6 +317,7 @@ describe('Wave 3 Realtime Notifications Runtime (C11)', () => {
 
     unsubEvents();
     unsubWakeup();
+    unsubPickWave();
     await apiNode.onModuleDestroy();
     await workerNode.onModuleDestroy();
     expect(REDIS_EVENTS_CHANNEL).toBe('orca:realtime:events');

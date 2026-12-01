@@ -58,10 +58,10 @@ const VALID_WAKEUPS: ReadonlySet<string> = new Set<RealtimeWakeupTopic>([
   'asn_receipt_notification',
   'commercial_signnow',
   'commercial_activation',
+  'pick_wave',
   'outbox_realtime',
   'order_outbox',
   'allocation_relay',
-  'pick_wave',
   'dispatch_relay',
 ]);
 

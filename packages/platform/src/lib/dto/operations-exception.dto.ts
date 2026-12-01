@@ -31,7 +31,8 @@ export class ExceptionQueryDto {
     description: 'Exclusive ID cursor; page size is bounded at 50.',
   })
   @IsOptional()
-  @IsUUID('4')
+  // The cursor can be a digest stored in a PostgreSQL UUID column.
+  @IsUUID('loose')
   afterId?: string;
 }
 export class ExceptionCommandDto {

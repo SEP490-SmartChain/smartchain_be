@@ -1322,6 +1322,50 @@ const admin = '00000300-0000-0000-0000-000000000001',
         ),
       ).rejects.toMatchObject({ code: 'PACK.MANIFEST_CHANGED' });
     });
+    it('projects ready handover references only for assigned warehouse shipments', async () => {
+      const f = await bookedFixture();
+      const outside = await bookedFixture();
+      const context = f.context(staff, 'handover.read');
+      const legacy = await f.packing.handoverOptions(context);
+      expect(legacy.shipments).toEqual([
+        {
+          id: f.shipment.id,
+          trackingNumber: f.shipment.trackingNumber,
+          fulfillmentOrderId: f.parcel.id,
+          carrierAccountId: f.account.id,
+        },
+      ]);
+      const enhanced = await f.packing.handoverOptions(
+        context,
+        undefined,
+        undefined,
+        true,
+      );
+      expect(enhanced.shipments).toEqual([
+        {
+          ...legacy.shipments[0],
+          carrierName: f.carrier.name,
+          accountEnvironment: f.account.environment,
+          orderCode: f.order.externalOrderCode,
+          sequenceNo: f.parcel.sequenceNo,
+        },
+      ]);
+      await expect(
+        app.withOrcaActor(
+          context,
+          (tx) =>
+            tx.$queryRaw`SELECT "shipmentId" FROM public.orca_handover_display(ARRAY[${outside.shipment.id}::uuid])`,
+        ),
+      ).resolves.toEqual([]);
+      await expect(
+        app.withOrcaActor(
+          f.context(staff, 'packing.read'),
+          (tx) =>
+            tx.$queryRaw`SELECT "shipmentId" FROM public.orca_handover_display(ARRAY[${f.shipment.id}::uuid])`,
+        ),
+      ).resolves.toEqual([]);
+    });
+
     it('QA removes an unhanded parcel from a draft and rejects old membership evidence', async () => {
       const f = await bookedFixture();
       const manifest = (await f.packing.manifest(
@@ -1656,7 +1700,10 @@ const admin = '00000300-0000-0000-0000-000000000001',
           )[key],
       } as unknown as ConfigService;
       const adapter = new RoutingCarrierBookingClient(
-        new RealCarrierBookingClient(http as CarrierBookingHttpClient),
+        new RealCarrierBookingClient(
+          http as CarrierBookingHttpClient,
+          new ConfigService(),
+        ),
         new Mock3plCarrierBookingClient(
           http as CarrierBookingHttpClient,
           config,
@@ -4736,15 +4783,106 @@ const admin = '00000300-0000-0000-0000-000000000001',
         workerWaves.process(accepted.requestId),
         workerWaves.process(accepted.requestId),
       ]);
+      const completed = await waveRequests.status(
+        accepted.requestId,
+        f.context(manager, 'execution.read'),
+      );
+      expect(completed).toMatchObject({
+        status: 'COMPLETED',
+        waveId: expect.any(String),
+      });
+      const persisted = await owner.pickWave.findMany({
+        where: { warehouseId: f.warehouse.id },
+      });
+      const wave = persisted[0];
+      expect(persisted).toHaveLength(1);
+      if (!wave) throw new Error('Missing persisted pick wave');
+      const localDate = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Ho_Chi_Minh',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      })
+        .format(wave.createdAt)
+        .replaceAll('-', '');
+      const displayCode = `PICK-${f.warehouse.code.toUpperCase()}-${localDate}-001`;
+      expect(wave).toMatchObject({
+        id: completed.waveId,
+        waveCode: `PICK-${accepted.requestId}`,
+        displayCode,
+      });
+      const read = f.context(staff, 'execution.read');
       expect(
-        await waveRequests.status(
-          accepted.requestId,
-          f.context(manager, 'execution.read'),
-        ),
-      ).toMatchObject({ status: 'COMPLETED', waveId: expect.any(String) });
-      expect(
-        await owner.pickWave.count({ where: { warehouseId: f.warehouse.id } }),
-      ).toBe(1);
+        (await picking.list(read, undefined, true)).items[0],
+      ).toMatchObject({
+        id: wave.id,
+        displayCode,
+      });
+      await expect(
+        picking.lines(wave.id, read, undefined, true, true),
+      ).resolves.toMatchObject({ id: wave.id, displayCode });
+      expect((await picking.list(read)).items[0]).not.toHaveProperty(
+        'displayCode',
+      );
+    });
+    it('allocates wave references by local creation day under concurrent inserts and past 999', async () => {
+      const f = await fixture();
+      const cutoffAt = await databaseNow();
+      const create = async (createdAt: string) => {
+        const request = await waveRequests.request(
+          {
+            clientScanId: randomUUID(),
+            assigneeId: staff,
+            cutoffAt: cutoffAt.toISOString(),
+          },
+          f.context(manager, 'execution.create'),
+        );
+        return worker.withSystemJobContext(
+          'pick_wave',
+          'execution.create',
+          async (tx) => {
+            const wave = await tx.pickWave.create({
+              data: {
+                warehouseId: f.warehouse.id,
+                waveCode: `PICK-${request.requestId}`,
+                cutoffAt,
+                createdAt: new Date(createdAt),
+                status: 'ASSIGNED',
+                assignedToPlatformUserId: staff,
+                createdByPlatformUserId: manager,
+              },
+            });
+            await tx.$executeRaw`SELECT public.orca_pick_wave_finish(${request.requestId}::uuid,${wave.id}::uuid,NULL::text)`;
+            return wave.displayCode;
+          },
+          { jobId: request.requestId },
+        );
+      };
+      const warehouseCode = f.warehouse.code.toUpperCase();
+
+      expect(await create('2026-11-29T16:59:59.000Z')).toBe(
+        `PICK-${warehouseCode}-20261129-001`,
+      );
+      const concurrent = await Promise.all([
+        create('2026-11-29T17:00:00.000Z'),
+        create('2026-11-29T17:00:00.000Z'),
+      ]);
+      expect(concurrent.sort()).toEqual([
+        `PICK-${warehouseCode}-20261130-001`,
+        `PICK-${warehouseCode}-20261130-002`,
+      ]);
+      await owner.pickWaveDailyCounter.update({
+        where: {
+          warehouseCode_waveDate: {
+            warehouseCode,
+            waveDate: new Date('2026-11-30'),
+          },
+        },
+        data: { lastNumber: 999n },
+      });
+      expect(await create('2026-11-29T17:00:01.000Z')).toBe(
+        `PICK-${warehouseCode}-20261130-1000`,
+      );
     });
     it('rechecks committed restock events, preserves cancelled orders and reminds without cancelling', async () => {
       const f = await fixture(0),

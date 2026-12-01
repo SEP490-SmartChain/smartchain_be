@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { DeploymentEnvironment } from '@prisma/client';
 import { CARRIER_DEFAULT_ENDPOINTS } from '@orca/catalog';
 import { RealCarrierBookingClient } from './real-carrier-booking.client';
@@ -51,9 +52,13 @@ function account(
     shopId: '123',
   };
 }
-function harness() {
+function harness(env: Record<string, string> = {}) {
   const http: jest.Mocked<CarrierBookingHttpClient> = { request: jest.fn() };
-  return { http, client: new RealCarrierBookingClient(http) };
+  // An explicit lookup keeps a developer's process.env GHTK_QUOTE_* out of these contracts.
+  const config = {
+    get: (key: string) => env[key],
+  } as unknown as ConfigService;
+  return { http, client: new RealCarrierBookingClient(http, config) };
 }
 describe('Real carrier booking contract', () => {
   it('preserves fractional centimetres for GHTK instead of rejecting measured parcel data', async () => {
@@ -243,7 +248,7 @@ describe('Real carrier booking contract', () => {
               total_weight: 1.234,
               is_freeship: 1,
               pick_money: 20000,
-              value: 0,
+              value: 1,
               id: parcel.reference,
             }),
           },
@@ -275,6 +280,115 @@ describe('Real carrier booking contract', () => {
       );
     },
   );
+  describe('GHTK production quote override', () => {
+    const quoteEnv = {
+      GHTK_QUOTE_BASE_URL: 'https://services.giaohangtietkiem.vn',
+      GHTK_QUOTE_TOKEN: 'test-only-quote',
+    };
+    const created = {
+      success: true,
+      order: { partner_id: parcel.reference, label: 'TEST123', fee: 20000 },
+    };
+    const found = {
+      success: true,
+      order: {
+        partner_id: parcel.reference,
+        label_id: 'TEST123',
+        ship_money: 20000,
+      },
+    };
+
+    it.each([
+      { name: 'override on, sandbox', env: quoteEnv, mode: 'SANDBOX', fee: {} },
+      {
+        name: 'override off, sandbox',
+        env: {},
+        mode: 'SANDBOX',
+        fee: { chargedFeeVnd: '20000' },
+      },
+      {
+        name: 'override on, production account',
+        env: quoteEnv,
+        mode: 'PRODUCTION',
+        fee: { chargedFeeVnd: '20000' },
+      },
+    ] as const)(
+      'reports the create and lookup fee correctly: $name',
+      async ({ env, mode, fee }) => {
+        const { http, client } = harness(env);
+        const ghtk = account('GHTK', mode);
+        const expected = {
+          trackingNumber: 'TEST123',
+          reference: parcel.reference,
+          ...fee,
+        };
+
+        http.request.mockResolvedValueOnce({ status: 200, data: created });
+        await expect(
+          client.create(ghtk, { ...parcel, serviceCode: 'road' }),
+        ).resolves.toEqual(expected);
+
+        http.request.mockResolvedValueOnce({ status: 200, data: found });
+        await expect(client.lookup(ghtk, parcel.reference)).resolves.toEqual(
+          expected,
+        );
+        // Booking keeps the account's own endpoint and token in every mode.
+        for (const [request] of http.request.mock.calls) {
+          expect(request.url.startsWith(`${ghtk.baseUrl}/`)).toBe(true);
+          expect(request.headers).toMatchObject({ Token: 'test-only' });
+        }
+      },
+    );
+  });
+
+  describe('GHN production quote override', () => {
+    it.each([
+      {
+        name: 'on',
+        env: {
+          GHN_QUOTE_BASE_URL: 'https://online-gateway.ghn.vn/shiip/public-api',
+          GHN_QUOTE_TOKEN: 'test-only-quote',
+        },
+        fee: {},
+      },
+      { name: 'off', env: {}, fee: { chargedFeeVnd: '20000' } },
+      {
+        name: 'on for GHTK only',
+        env: { GHTK_QUOTE_TOKEN: 'test-only-quote' },
+        fee: { chargedFeeVnd: '20000' },
+      },
+    ])(
+      'reports the GHN create and lookup fee correctly: override $name',
+      async ({ env, fee }) => {
+        const { http, client } = harness(env as Record<string, string>);
+        const ghn = account('GHN');
+        const expected = {
+          trackingNumber: 'TEST123',
+          reference: parcel.reference,
+          ...fee,
+        };
+        const order = {
+          order_code: 'TEST123',
+          client_order_code: parcel.reference,
+          total_fee: 20000,
+        };
+        http.request.mockResolvedValue({
+          status: 200,
+          data: { code: 200, data: order },
+        });
+
+        await expect(client.create(ghn, parcel)).resolves.toEqual(expected);
+        await expect(client.lookup(ghn, parcel.reference)).resolves.toEqual(
+          expected,
+        );
+        for (const [request] of http.request.mock.calls) {
+          expect(request.url.startsWith(`${ghn.baseUrl}/`)).toBe(true);
+          expect(request.headers).toMatchObject({ Token: 'test-only' });
+        }
+      },
+    );
+  });
+
   describe('GHTK Express value limit', () => {
     const ghtkParcel = { ...parcel, serviceCode: 'road' };
     it('accepts GHTK declared values above the GHN five-million cap', async () => {
@@ -312,6 +426,39 @@ describe('Real carrier booking contract', () => {
       ).rejects.toMatchObject({ code: 'DISPATCH.INVALID_PROVIDER_AMOUNT' });
       expect(http.request).not.toHaveBeenCalled();
     });
+    it.each([
+      { declaredValueVnd: '0', sent: 1 },
+      { declaredValueVnd: '1', sent: 1 },
+      { declaredValueVnd: '100000', sent: 100000 },
+    ])(
+      'sends GHTK goods value $sent when the order declares $declaredValueVnd',
+      async ({ declaredValueVnd, sent }) => {
+        const { http, client } = harness();
+        http.request.mockResolvedValue({
+          status: 200,
+          data: {
+            success: true,
+            order: { partner_id: parcel.reference, label: 'TEST123' },
+          },
+        });
+        const input = { ...ghtkParcel, declaredValueVnd };
+
+        await client.create(account('GHTK'), input);
+
+        expect(http.request).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              order: expect.objectContaining({
+                value: sent,
+                pick_money: 20000,
+              }),
+            }),
+          }),
+        );
+        expect(input.declaredValueVnd).toBe(declaredValueVnd);
+      },
+    );
+
     it('rejects with DISPATCH.CARRIER_VALUE_LIMIT_EXCEEDED before calling GHTK when declared value + COD reaches 20,000,000', async () => {
       const { http, client } = harness();
 

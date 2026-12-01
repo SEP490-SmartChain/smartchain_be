@@ -13,6 +13,7 @@ import {
   ApiOperation,
   ApiPropertyOptional,
   ApiProperty,
+  ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
 import {
@@ -82,6 +83,11 @@ class PickRequestResultDto {
 class PickWaveViewDto {
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty() waveCode!: string;
+  @ApiPropertyOptional({
+    description: 'Warehouse wave reference for displayContract=2',
+    example: 'PICK-HN-BD-20261130-003',
+  })
+  displayCode?: string;
   @ApiProperty({ format: 'date-time' }) cutoffAt!: string;
   @ApiProperty({
     enum: ['PLANNED', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED', 'EXCEPTION'],
@@ -146,6 +152,11 @@ class PickDetailDto {
   @ApiProperty({ nullable: true, format: 'uuid' }) nextCursor!: string | null;
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty() waveCode!: string;
+  @ApiPropertyOptional({
+    description: 'Warehouse wave reference for displayContract=2',
+    example: 'PICK-HN-BD-20261130-003',
+  })
+  displayCode?: string;
   @ApiProperty() status!: string;
   @ApiProperty({ format: 'uuid', nullable: true }) assigneeId!: string | null;
   @ApiProperty({ type: [PickLineViewDto] }) lines!: PickLineViewDto[];
@@ -164,6 +175,7 @@ export class PickingController {
   @RequireRoles('WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF')
   @RequireOrcaAction('execution.read')
   @ApiOperation({ summary: 'UC-80/81: scoped pick waves; no monetary fields' })
+  @ApiQuery({ name: 'displayContract', required: false, enum: ['2'] })
   @ApiOkEnvelope(PickWaveListDto)
   list(
     @CurrentUser() actor: AuthPrincipal,
@@ -171,10 +183,12 @@ export class PickingController {
     warehouseId: string,
     @Query('cursor', new ParseUUIDPipe({ version: '4', optional: true }))
     cursor?: string,
+    @Query('displayContract') displayContract?: string,
   ) {
     return this.picking.list(
       orcaDatabaseContext(actor, 'execution.read', { warehouseId }),
       cursor,
+      displayContract === '2',
     );
   }
   @Post('waves/preview')
@@ -224,6 +238,7 @@ export class PickingController {
     summary:
       'UC-81/82: bin-ordered operational pick list for the assigned picker',
   })
+  @ApiQuery({ name: 'displayContract', required: false, enum: ['2'] })
   @ApiOkEnvelope(PickDetailDto)
   lines(
     @CurrentUser() actor: AuthPrincipal,
@@ -233,13 +248,18 @@ export class PickingController {
     @Query('cursor', new ParseUUIDPipe({ version: '4', optional: true }))
     cursor?: string,
     @Query('scanContract') scanContract?: string,
+    @Query('displayContract') displayContract?: string,
   ) {
     const context = orcaDatabaseContext(actor, 'execution.read', {
       warehouseId,
     });
-    return scanContract === '2'
-      ? this.picking.lines(id, context, cursor, true)
-      : this.picking.lines(id, context, cursor);
+    return this.picking.lines(
+      id,
+      context,
+      cursor,
+      scanContract === '2',
+      displayContract === '2',
+    );
   }
   @Post('waves')
   @HttpCode(202)

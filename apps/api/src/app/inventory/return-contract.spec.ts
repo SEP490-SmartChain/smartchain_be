@@ -31,6 +31,7 @@ const returnRoles = {
     'WAREHOUSE_STAFF',
   ],
   eligible: ['SELLER_OWNER', 'OPS_DISPATCHER'],
+  pickupDefault: ['SELLER_OWNER', 'OPS_DISPATCHER'],
   request: ['SELLER_OWNER', 'OPS_DISPATCHER'],
   authorize: ['OPS_DISPATCHER'],
   arrive: ['WAREHOUSE_STAFF'],

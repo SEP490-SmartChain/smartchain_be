@@ -104,7 +104,11 @@ configures an active HTTPS endpoint subscribed to the new topics in Settings.
 The return list, eligible-source and trace APIs use ascending UUID cursors and
 50-row pages. Bin options are bounded at 500 and disclose truncation. Response
 envelopes follow the existing API decorators. Return responses exclude pickup
-contacts, order money, billing amounts, object keys and provider secrets. DTOs and
+contacts, order money, billing amounts, object keys and provider secrets.
+`GET returns/eligible/:fulfillmentOrderId/pickup` (Seller Owner/Ops, `returns.create`)
+returns the original order recipient for one parcel inside the open return window, so the
+request form starts from the delivery address; the seller may still change it. Recipient
+contacts never appear in the eligible list itself. DTOs and
 Swagger describe the new request/return response fields. Evidence upload bytes
 go directly to the signed URL without the application bearer token.
 

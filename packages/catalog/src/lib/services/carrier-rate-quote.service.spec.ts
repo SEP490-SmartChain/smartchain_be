@@ -14,6 +14,11 @@ import type {
 
 import { CarrierRateQuoteService } from './carrier-rate-quote.service';
 
+/** Explicit config only: a real ConfigService would also read the developer's process.env. */
+function isolatedConfig(env: Record<string, string>): ConfigService {
+  return { get: (key: string) => env[key] } as unknown as ConfigService;
+}
+
 describe('CarrierRateQuoteService return pickup', () => {
   it.each([false, true])(
     'uses the requested pickup when useAccountPickup is %s',
@@ -60,7 +65,7 @@ describe('CarrierRateQuoteService return pickup', () => {
         ) => work(tx),
       };
       const service = new CarrierRateQuoteService(
-        new ConfigService({ DISPATCH_CARRIER_TRANSPORT: 'CARRIER' }),
+        isolatedConfig({ DISPATCH_CARRIER_TRANSPORT: 'CARRIER' }),
         db as unknown as PrismaService,
         {
           decrypt: () => ({ apiToken: 'test-only' }),
@@ -174,7 +179,7 @@ describe('CarrierRateQuoteService GHN preview', () => {
   function setup(response: CarrierPingHttpResponse) {
     const calls: CarrierPingHttpRequest[] = [];
     const service = new CarrierRateQuoteService(
-      new ConfigService({ DISPATCH_CARRIER_TRANSPORT: 'CARRIER' }),
+      isolatedConfig({ DISPATCH_CARRIER_TRANSPORT: 'CARRIER' }),
       {} as PrismaService,
       {} as CredentialCrypto,
       {} as CarrierEndpointResolver,
@@ -290,7 +295,7 @@ describe('CarrierRateQuoteService account access', () => {
       },
     };
     const service = new CarrierRateQuoteService(
-      new ConfigService({ DISPATCH_CARRIER_TRANSPORT: 'CARRIER' }),
+      isolatedConfig({ DISPATCH_CARRIER_TRANSPORT: 'CARRIER' }),
       db as unknown as PrismaService,
       { decrypt: () => ({}) } as unknown as CredentialCrypto,
       {} as CarrierEndpointResolver,
@@ -738,5 +743,240 @@ describe('CarrierRateQuoteService.quoteAuthorizedSellerMaterial (0 DB calls)', (
       amountVnd: '28000',
       deliveryDays: 3,
     });
+  });
+});
+
+describe('CarrierRateQuoteService GHTK production quote override', () => {
+  const production = 'https://services.giaohangtietkiem.vn';
+  const sandbox = 'https://services-staging.ghtklab.com';
+  const override = {
+    GHTK_QUOTE_BASE_URL: production,
+    GHTK_QUOTE_TOKEN: 'test-only-quote',
+  };
+  const ward = {
+    code: 'ward',
+    type: 'WARD',
+    name: 'Phường Thử',
+    parent: {
+      code: '01',
+      type: 'PROVINCE',
+      name: 'Tỉnh Thử',
+      parent: null,
+      locationMappings: [],
+    },
+    locationMappings: [],
+  };
+
+  function setup(env: Record<string, string>) {
+    const calls: CarrierPingHttpRequest[] = [];
+    const service = new CarrierRateQuoteService(
+      isolatedConfig({ DISPATCH_CARRIER_TRANSPORT: 'CARRIER', ...env }),
+      {} as unknown as PrismaService,
+      {
+        decrypt: () => ({
+          apiToken: 'test-only-account',
+          partnerCode: 'account-partner',
+        }),
+      } as unknown as CredentialCrypto,
+      {} as unknown as CarrierEndpointResolver,
+      {
+        request: async (input) => {
+          calls.push(input);
+          return {
+            status: 200,
+            data: { success: true, fee: { fee: 32000 } },
+          };
+        },
+      },
+    );
+    const run = (environment: 'SANDBOX' | 'PRODUCTION') =>
+      service.quoteAuthorizedSellerMaterial({
+        serviceId: 'road',
+        serviceCode: 'ROAD',
+        originGeo: ward,
+        destinationGeo: ward,
+        weightG: 1000,
+        lengthCm: 10,
+        widthCm: 10,
+        heightCm: 10,
+        declaredValueVnd: 0,
+        codValueVnd: 0,
+        zoneEtaDays: null,
+        resolvedBaseUrl: environment === 'SANDBOX' ? sandbox : production,
+        carrierAccount: {
+          carrierCode: 'GHTK',
+          environment,
+          encryptedCredentials: 'sealed',
+          keyVersion: process.env['CREDENTIAL_ENCRYPTION_KEY_VERSION'],
+          pickupMapping: { pick_address_id: '123' },
+        },
+      } as unknown as Parameters<
+        CarrierRateQuoteService['quoteAuthorizedSellerMaterial']
+      >[0]);
+    return { calls, run };
+  }
+
+  it('prices a sandbox account with the production fee token and no sandbox identifiers', async () => {
+    const { calls, run } = setup(override);
+
+    await expect(run('SANDBOX')).resolves.toMatchObject({ kind: 'PRICED' });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      method: 'GET',
+      url: `${production}/services/shipment/fee`,
+      headers: { Token: 'test-only-quote' },
+    });
+    expect(calls[0]?.headers).not.toHaveProperty('X-Client-Source');
+    expect(calls[0]?.params).not.toHaveProperty('pick_address_id');
+  });
+
+  it.each([
+    {
+      name: 'no override is set',
+      env: {},
+      mode: 'SANDBOX' as const,
+      url: sandbox,
+    },
+    {
+      name: 'the account is PRODUCTION',
+      env: override,
+      mode: 'PRODUCTION' as const,
+      url: production,
+    },
+  ])('keeps the account credentials when $name', async ({ env, mode, url }) => {
+    const { calls, run } = setup(env as Record<string, string>);
+
+    await run(mode);
+
+    expect(calls[0]).toMatchObject({
+      url: `${url}/services/shipment/fee`,
+      headers: {
+        Token: 'test-only-account',
+        'X-Client-Source': 'account-partner',
+      },
+      params: { pick_address_id: '123' },
+    });
+  });
+
+  it.each([
+    { GHTK_QUOTE_BASE_URL: production },
+    { GHTK_QUOTE_TOKEN: 'test-only-quote' },
+    { ...override, GHTK_QUOTE_BASE_URL: 'https://untrusted.example' },
+  ])('makes no call when the override is invalid: %o', async (env) => {
+    const { calls, run } = setup(env as Record<string, string>);
+
+    await expect(run('SANDBOX')).resolves.toEqual({
+      kind: 'FAILED',
+      reason: 'NO_QUOTE',
+    });
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe('CarrierRateQuoteService GHN production quote override', () => {
+  const production = 'https://online-gateway.ghn.vn/shiip/public-api';
+  const sandbox = 'https://dev-online-gateway.ghn.vn/shiip/public-api';
+  const override = {
+    GHN_QUOTE_BASE_URL: production,
+    GHN_QUOTE_TOKEN: 'test-only-quote',
+    GHN_QUOTE_SHOP_ID: '999',
+  };
+  const ward = {
+    code: 'ward',
+    type: 'WARD',
+    name: 'Phường Thử',
+    parent: {
+      code: '01',
+      type: 'PROVINCE',
+      name: 'Tỉnh Thử',
+      parent: null,
+      locationMappings: [],
+    },
+    locationMappings: [],
+  };
+
+  function setup(env: Record<string, string>) {
+    const calls: CarrierPingHttpRequest[] = [];
+    const service = new CarrierRateQuoteService(
+      isolatedConfig({ DISPATCH_CARRIER_TRANSPORT: 'CARRIER', ...env }),
+      {} as unknown as PrismaService,
+      {
+        decrypt: () => ({ apiToken: 'test-only-account', shopId: '123' }),
+      } as unknown as CredentialCrypto,
+      {} as unknown as CarrierEndpointResolver,
+      {
+        request: async (input) => {
+          calls.push(input);
+          return {
+            status: 200,
+            data: { code: 200, data: { total_fee: 29001 } },
+          };
+        },
+      },
+    );
+    const run = () =>
+      service.quoteAuthorizedSellerMaterial({
+        serviceId: 'light',
+        serviceCode: '2',
+        originGeo: ward,
+        destinationGeo: ward,
+        weightG: 500,
+        lengthCm: 10,
+        widthCm: 10,
+        heightCm: 10,
+        declaredValueVnd: 0,
+        codValueVnd: 0,
+        zoneEtaDays: null,
+        resolvedBaseUrl: sandbox,
+        carrierAccount: {
+          carrierCode: 'GHN',
+          environment: 'SANDBOX',
+          encryptedCredentials: 'sealed',
+          pickupMapping: null,
+        },
+      } as unknown as Parameters<
+        CarrierRateQuoteService['quoteAuthorizedSellerMaterial']
+      >[0]);
+    return { calls, run };
+  }
+
+  it.each([
+    {
+      name: 'production quote credentials when configured',
+      env: override,
+      url: production,
+      headers: { Token: 'test-only-quote', ShopId: '999' },
+    },
+    {
+      name: 'the account credentials without an override',
+      env: {},
+      url: sandbox,
+      headers: { Token: 'test-only-account', ShopId: '123' },
+    },
+  ])('previews with $name', async ({ env, url, headers }) => {
+    const { calls, run } = setup(env as Record<string, string>);
+
+    await expect(run()).resolves.toMatchObject({ kind: 'PRICED' });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      url: `${url}/v2/shipping-order/preview`,
+      headers,
+    });
+  });
+
+  it.each([
+    { ...override, GHN_QUOTE_SHOP_ID: '' },
+    { ...override, GHN_QUOTE_TOKEN: '' },
+    { ...override, GHN_QUOTE_BASE_URL: 'https://untrusted.example' },
+  ])('makes no call when the override is invalid: %o', async (env) => {
+    const { calls, run } = setup(env);
+
+    await expect(run()).resolves.toEqual({
+      kind: 'FAILED',
+      reason: 'NO_QUOTE',
+    });
+    expect(calls).toHaveLength(0);
   });
 });

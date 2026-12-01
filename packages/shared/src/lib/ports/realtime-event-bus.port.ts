@@ -26,10 +26,10 @@ export type RealtimeWakeupTopic =
   | 'asn_receipt_notification'
   | 'commercial_signnow'
   | 'commercial_activation'
+  | 'pick_wave'
   | 'outbox_realtime'
   | 'order_outbox'
   | 'allocation_relay'
-  | 'pick_wave'
   | 'dispatch_relay';
 
 export type RealtimePrimitive = string | number | boolean | null;

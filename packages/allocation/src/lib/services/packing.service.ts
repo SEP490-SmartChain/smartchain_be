@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, type DeploymentEnvironment } from '@prisma/client';
 
 import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
 import {
@@ -57,6 +57,13 @@ interface ParentView {
 interface PackingDispatchHoldRow {
   fulfillmentOrderId: string;
   dispatchHold: PackingDispatchHold | null;
+}
+interface HandoverDisplayRow {
+  shipmentId: string;
+  carrierName: string;
+  accountEnvironment: DeploymentEnvironment | null;
+  orderCode: string;
+  sequenceNo: number;
 }
 
 @Injectable()
@@ -437,6 +444,7 @@ export class PackingService {
     context: OrcaDatabaseContext,
     shipmentCursor?: string,
     manifestCursor?: string,
+    includeDisplay = false,
   ) {
     return this.db.withOrcaActor(context, async (tx) => {
       await this.authorize(tx, context);
@@ -493,8 +501,29 @@ export class PackingService {
         orderBy: { id: 'asc' },
         take: 101,
       });
+      const readyShipments = shipments.slice(0, 100);
+      const display =
+        includeDisplay && readyShipments.length
+          ? await tx.$queryRaw<
+              HandoverDisplayRow[]
+            >`SELECT * FROM public.orca_handover_display(${readyShipments.map((row) => row.id)}::uuid[])`
+          : [];
+      const displayByShipment = new Map(
+        display.map((row) => [row.shipmentId, row]),
+      );
       return {
-        shipments: shipments.slice(0, 100),
+        shipments: includeDisplay
+          ? readyShipments.map((row) => {
+              const labels = displayByShipment.get(row.id);
+              return {
+                ...row,
+                carrierName: labels?.carrierName ?? null,
+                accountEnvironment: labels?.accountEnvironment ?? null,
+                orderCode: labels?.orderCode ?? null,
+                sequenceNo: labels?.sequenceNo ?? null,
+              };
+            })
+          : readyShipments,
         manifests: manifests
           .slice(0, 100)
           .map(({ orcaManifestShipmentManifestId, evidenceKey, ...m }) => ({

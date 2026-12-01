@@ -11,6 +11,7 @@ import { ApplicationError } from '@orca/shared';
 
 import { CarrierEndpointResolver } from '../adapters/carrier-endpoint.resolver';
 import { CredentialCrypto } from '../adapters/credential-crypto';
+import { CARRIER_DEFAULT_ENDPOINTS } from '../config/carrier-endpoint.config';
 import { CarrierPingHttpClient } from '../ports/carrier-ping-http.client';
 import type {
   SellerGeoNode,
@@ -246,6 +247,7 @@ export class CarrierRateQuoteService {
         scenario,
         originGeo,
         destinationGeo,
+        account.environment,
       );
     if (account.orcaCarrier.code === 'GHTK') {
       const zoneEtaDays = await this.carrierZoneEtaDays(
@@ -264,6 +266,7 @@ export class CarrierRateQuoteService {
         originGeo,
         destinationGeo,
         zoneEtaDays,
+        account.environment,
       );
     }
     throw quoteError('CARRIER_NOT_SUPPORTED');
@@ -351,9 +354,13 @@ export class CarrierRateQuoteService {
     scenario: CarrierQuoteScenario,
     origin: GeoNode,
     destination: GeoNode,
+    environment: DeploymentEnvironment,
   ): Promise<CarrierQuoteResult> {
-    const shopId = String(credentials['shopId'] ?? '').trim();
-    const token = String(credentials['apiToken'] ?? '').trim();
+    const override = this.ghnQuoteOverride(environment);
+    const shopId =
+      override?.shopId ?? String(credentials['shopId'] ?? '').trim();
+    const token =
+      override?.token ?? String(credentials['apiToken'] ?? '').trim();
     const serviceTypeId = Number(serviceCode);
     const fromProvince = provinceOf(origin);
     const toProvince = provinceOf(destination);
@@ -412,7 +419,7 @@ export class CarrierRateQuoteService {
     };
     const response = await this.http.request({
       method: 'POST',
-      url: `${baseUrl}/v2/shipping-order/preview`,
+      url: `${override?.baseUrl ?? baseUrl}/v2/shipping-order/preview`,
       headers,
       data: request,
       timeoutMs: 8000,
@@ -454,6 +461,7 @@ export class CarrierRateQuoteService {
         pickupStation: amount(fee?.station_pu) ?? 0,
         deliveryStation: amount(fee?.station_do) ?? 0,
         return: amount(fee?.return) ?? 0,
+        ...(override ? { priceSource: 'GHN_PRODUCTION_API' } : {}),
       },
     };
   }
@@ -471,14 +479,17 @@ export class CarrierRateQuoteService {
     origin: GeoNode,
     destination: GeoNode,
     zoneEtaDays: number | null,
+    environment: DeploymentEnvironment,
   ): Promise<CarrierQuoteResult> {
+    const override = this.ghtkQuoteOverride(environment);
     const pickup =
       pickupValue &&
       typeof pickupValue === 'object' &&
       !Array.isArray(pickupValue)
         ? (pickupValue as Record<string, unknown>)
         : {};
-    const token = String(credentials['apiToken'] ?? '').trim();
+    const token =
+      override?.token ?? String(credentials['apiToken'] ?? '').trim();
     const province = provinceOf(destination)?.name;
     if (!token || !province || !destination.name)
       throw quoteError('GHTK_MAPPING_OR_CREDENTIAL_INVALID');
@@ -504,15 +515,19 @@ export class CarrierRateQuoteService {
       throw quoteError('GHTK_PICKUP_MAPPING_REQUIRED');
     params['pick_province'] = pickProvince;
     params['pick_ward'] = pickWard;
-    const pickAddressId = mapped('pick_address_id');
+    // A pickup ID belongs to the GHTK account that registered it, so a sandbox ID is not sent to
+    // the production quote account; the pickup names above identify the origin instead.
+    const pickAddressId = override ? null : mapped('pick_address_id');
     if (pickAddressId) params['pick_address_id'] = pickAddressId;
     // The district is optional in GHTK's fee API and absent from two-level addresses.
     const pickDistrict = mapped('pick_district');
     if (pickDistrict) params['pick_district'] = pickDistrict;
-    const partner = String(credentials['partnerCode'] ?? '').trim();
+    const partner = override
+      ? override.partnerCode
+      : String(credentials['partnerCode'] ?? '').trim();
     const response = await this.http.request({
       method: 'GET',
-      url: `${baseUrl}/services/shipment/fee`,
+      url: `${override?.baseUrl ?? baseUrl}/services/shipment/fee`,
       headers: {
         Token: token,
         ...(partner ? { 'X-Client-Source': partner } : {}),
@@ -550,8 +565,55 @@ export class CarrierRateQuoteService {
         fee,
         insurance: amount(body.fee.insurance_fee) ?? 0,
         extraFeeCount: extraFees,
+        ...(override ? { priceSource: 'GHTK_PRODUCTION_API' } : {}),
       },
     };
+  }
+
+  /**
+   * Opt-in exception to environment separation: SANDBOX accounts may be priced with production
+   * quote credentials. Only the price-only calls (GHTK fee, GHN Preview Order) use them; booking,
+   * cancellation and tracking never send them. A half or wrong configuration fails instead of
+   * mixing price sources.
+   */
+  private ghnQuoteOverride(
+    environment: DeploymentEnvironment,
+  ): { baseUrl: string; token: string; shopId: string } | null {
+    if (environment !== DeploymentEnvironment.SANDBOX) return null;
+    const read = (key: string): string =>
+      this.config.get<string>(key)?.trim() ?? '';
+    const baseUrl = read('GHN_QUOTE_BASE_URL').replace(/\/+$/, '');
+    const token = read('GHN_QUOTE_TOKEN');
+    const shopId = read('GHN_QUOTE_SHOP_ID');
+    if (!baseUrl && !token && !shopId) return null;
+    if (
+      baseUrl !==
+        CARRIER_DEFAULT_ENDPOINTS['GHN']?.[DeploymentEnvironment.PRODUCTION] ||
+      !token ||
+      /[\r\n]/.test(token) ||
+      !/^\d{1,12}$/.test(shopId)
+    )
+      throw quoteError('GHN_QUOTE_OVERRIDE_INVALID');
+    return { baseUrl, token, shopId };
+  }
+
+  private ghtkQuoteOverride(
+    environment: DeploymentEnvironment,
+  ): { baseUrl: string; token: string; partnerCode: string } | null {
+    if (environment !== DeploymentEnvironment.SANDBOX) return null;
+    const read = (key: string): string =>
+      this.config.get<string>(key)?.trim() ?? '';
+    const baseUrl = read('GHTK_QUOTE_BASE_URL').replace(/\/+$/, '');
+    const token = read('GHTK_QUOTE_TOKEN');
+    if (!baseUrl && !token) return null;
+    if (
+      baseUrl !==
+        CARRIER_DEFAULT_ENDPOINTS['GHTK']?.[DeploymentEnvironment.PRODUCTION] ||
+      !token ||
+      /[\r\n]/.test(token)
+    )
+      throw quoteError('GHTK_QUOTE_OVERRIDE_INVALID');
+    return { baseUrl, token, partnerCode: read('GHTK_QUOTE_PARTNER_CODE') };
   }
 
   /** Route estimate from the platform's carrier_zones table; null when the route has no row. */
@@ -676,6 +738,7 @@ export class CarrierRateQuoteService {
             carrierScenario,
             originGeo,
             destinationGeo,
+            scenario.carrierAccount.environment,
           );
         } else if (scenario.carrierAccount.carrierCode === 'GHTK') {
           quoteResult = await this.quoteGhtk(
@@ -687,6 +750,7 @@ export class CarrierRateQuoteService {
             originGeo,
             destinationGeo,
             scenario.zoneEtaDays,
+            scenario.carrierAccount.environment,
           );
         } else {
           return { kind: 'FAILED', reason: 'NO_QUOTE' };

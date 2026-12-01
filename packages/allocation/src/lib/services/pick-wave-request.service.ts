@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
 import {
   ApplicationError,
@@ -19,6 +19,8 @@ interface WaveRequest {
 }
 @Injectable()
 export class PickWaveRequestService {
+  private readonly logger = new Logger(PickWaveRequestService.name);
+
   async recoverException(tx: Prisma.TransactionClient, exceptionId: string) {
     const [result] = await tx.$queryRaw<
       { data: unknown }[]
@@ -71,8 +73,13 @@ export class PickWaveRequestService {
         return row;
       })
       .then((row) => {
-        if (row.status === 'PENDING') {
-          void this.realtime?.publishWakeup('pick_wave').catch(() => undefined);
+        if (row.status === 'PROCESSING') {
+          void this.realtime?.publishWakeup('pick_wave').catch(() =>
+            this.logger.warn({
+              event: 'pick_wave_wakeup_failed',
+              requestId: row.requestId,
+            }),
+          );
         }
         return row;
       })
