@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '@orca/db';
 
 import { DispatchRepository } from './dispatch.repository';
@@ -97,6 +98,96 @@ describe('DispatchRepository.list', () => {
       limit: 2,
       hasNext: true,
       nextCursor: rows[1]?.id,
+    });
+  });
+
+  it('projects shop, warehouse, COD and carrier-charged shipping fee when includeAmounts is true', async () => {
+    const row = {
+      ...shipmentRow(
+        '11110000-0000-4000-8000-000000000006',
+        '2026-11-11T15:00:00Z',
+      ),
+      direction: 'OUTBOUND' as const,
+      chargeableWeightG: 850,
+      tenant: { name: 'Shop Minh Anh', slug: 'shop-minh-anh' },
+      orcaWarehouse: { code: 'WH-HCM-01', name: 'Kho Thủ Đức' },
+      fulfillmentOrder: {
+        sequenceNo: 2,
+        codAmount: new Prisma.Decimal('250000'),
+      },
+      codAmountVnd: new Prisma.Decimal('350000'),
+      carrierChargedFeeVnd: new Prisma.Decimal('24500'),
+      sellerFreightSnapshotVnd: new Prisma.Decimal('22000'),
+    };
+    const { repository, findMany } = fixture([row]);
+
+    const page = await repository.list(
+      context,
+      { limit: 10 },
+      { includeAmounts: true },
+    );
+
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          codAmountVnd: true,
+          carrierChargedFeeVnd: true,
+          sellerFreightSnapshotVnd: true,
+        }),
+      }),
+    );
+    expect(page.items[0]).toMatchObject({
+      tenantName: 'Shop Minh Anh',
+      tenantSlug: 'shop-minh-anh',
+      warehouseCode: 'WH-HCM-01',
+      warehouseName: 'Kho Thủ Đức',
+      parcelNo: 2,
+      chargeableWeightG: 850,
+      codAmountVnd: '350000',
+      shippingFeeVnd: '24500',
+      shippingFeeSource: 'CARRIER_CHARGED',
+    });
+  });
+
+  it('omits COD and shipping fees when includeAmounts is false', async () => {
+    const row = {
+      ...shipmentRow(
+        '11110000-0000-4000-8000-000000000007',
+        '2026-11-11T16:00:00Z',
+      ),
+      tenant: { name: 'Shop Minh Anh', slug: 'shop-minh-anh' },
+      codAmountVnd: new Prisma.Decimal('350000'),
+      carrierChargedFeeVnd: new Prisma.Decimal('24500'),
+      sellerFreightSnapshotVnd: new Prisma.Decimal('22000'),
+    };
+    const { repository, findMany } = fixture([row]);
+
+    const page = await repository.list(
+      context,
+      { limit: 10 },
+      { includeAmounts: false },
+    );
+
+    expect(findMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({ codAmountVnd: true }),
+      }),
+    );
+    expect(findMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({ carrierChargedFeeVnd: true }),
+      }),
+    );
+    expect(findMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({ sellerFreightSnapshotVnd: true }),
+      }),
+    );
+    expect(page.items[0]).toMatchObject({
+      tenantName: 'Shop Minh Anh',
+      codAmountVnd: null,
+      shippingFeeVnd: null,
+      shippingFeeSource: null,
     });
   });
 });

@@ -225,7 +225,7 @@ export class InvoiceQueryService {
         'BUSINESS_RULE',
       );
     const bankTransfer =
-      invoice.documentType === 'ONBOARDING'
+      invoice.documentType === 'ONBOARDING' || invoice.documentType === 'PLAN'
         ? bankTransferQr(
             {
               bankCode: this.config?.get<string>('SEPAY_BANK_CODE'),

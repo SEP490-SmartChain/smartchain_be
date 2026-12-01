@@ -140,4 +140,20 @@ SELECT orca_test_assert((SELECT bool_and(status::text='SATISFIED') FROM payment_
 SELECT orca_test_assert((SELECT sum(signed_amount_vnd)=800 FROM seller_ledger_entries WHERE source_type='SEPAY_RECEIPT' AND source_id IN (SELECT payment_transaction_id FROM payment_notifications WHERE external_notification_ref IN ('post-short','post-over'))),'SS-1318 manual matches post the full received amounts to the ledger');
 SELECT orca_test_assert((SELECT verified_by_platform_user_id='00000300-0000-0000-0000-000000000005' FROM payment_transactions WHERE provider_transaction_id='post-short'),'SS-1318 manual match records the Accountant');
 SELECT orca_test_assert((SELECT count(*)=4 FROM payment_notifications WHERE provider='SEPAY' AND processing_state='VERIFIED' AND payment_transaction_id IS NULL),'SS-1318 matched evidence leaves the UNMATCHED queue');
+-- Monthly subscription (PLAN, "SUB-") invoices are auto-matched like ONBOARDING; SERVICE ("FUL-") is not.
+INSERT INTO invoices(id,tenant_id,contract_id,invoice_no,period_key,due_on,total_vnd,updated_at,document_type,status) VALUES
+ ('00006200-0000-4000-8000-000000000004','00000100-0000-0000-0000-000000000001','00006200-0000-4000-8000-000000000001','SUB-2099-01-S6SEPAY','2099-01',current_date+7,250,now(),'PLAN','DRAFT'),
+ ('00006200-0000-4000-8000-000000000005','00000100-0000-0000-0000-000000000001','00006200-0000-4000-8000-000000000001','FUL-2099-01-S6SEPAY','2099-01',current_date+7,250,now(),'SERVICE','DRAFT');
+INSERT INTO payment_obligations(id,tenant_id,contract_id,invoice_id,period_key,amount_due_vnd,due_on,source_reference,updated_at,purpose,status) VALUES
+ ('00006200-0000-4000-8000-000000000015','00000100-0000-0000-0000-000000000001','00006200-0000-4000-8000-000000000001','00006200-0000-4000-8000-000000000004','2099-01',250,current_date+7,'S6-SUB-FEE',now(),'PLAN_FEE','OPEN');
+UPDATE invoices SET status='ISSUED',issued_at=now() WHERE id IN ('00006200-0000-4000-8000-000000000004','00006200-0000-4000-8000-000000000005');
+SET SESSION AUTHORIZATION app_user;
+SELECT set_config('app.actor_scope','SEPAY_WEBHOOK',true),set_config('app.orca_action','sepay_webhook.create',true),
+ set_config('app.sepay_environment','SANDBOX',true),set_config('app.sepay_merchant','ACC-TEST',true),
+ set_config('app.seller_user','',true),set_config('app.platform_user','',true),set_config('app.current_tenant','',true);
+SELECT orca_test_assert(pg_temp.tmp_sepay('post-ful','250','ORCA FUL-2099-01-S6SEPAY')='UNMATCHED','SS-1318 SePay never auto-matches a SERVICE statement');
+SELECT orca_test_assert(pg_temp.tmp_sepay('post-sub','250','ORCASUB209901S6SEPAY')='POSTED','SS-1318 SePay auto-matches a PLAN subscription invoice');
+RESET SESSION AUTHORIZATION;
+SELECT orca_test_assert((SELECT status::text='SATISFIED' FROM payment_obligations WHERE id='00006200-0000-4000-8000-000000000015'),'SS-1318 SePay satisfies the PLAN_FEE obligation');
+SELECT orca_test_assert((SELECT count(*)=1 AND sum(signed_amount_vnd)=250 AND bool_and(account_kind::text='OPERATING') FROM seller_ledger_entries WHERE source_type='SEPAY_RECEIPT' AND source_id=(SELECT payment_transaction_id FROM payment_notifications WHERE external_notification_ref='post-sub')),'SS-1318 PLAN receipt credits OPERATING only');
 ROLLBACK;

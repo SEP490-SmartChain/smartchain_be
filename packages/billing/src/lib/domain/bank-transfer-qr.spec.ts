@@ -43,6 +43,15 @@ describe('invoice bank transfer QR', () => {
       expect(bankTransferQr(bank, reference, '750')).toBeUndefined();
     },
   );
+  it('encodes subscription (SUB-) invoices into a valid VietQR payload', () => {
+    const qr = bankTransferQr(
+      bank,
+      'SUB-2026-12-10e4fc08-6068-47c7-bf97-5937568f5336',
+      '4000000',
+    );
+    expect(qr?.content).toBe('ORCASUB20261210E4FC08606847C7BF975937568F5336');
+    expect(qr?.qrPayload).toContain('54074000000');
+  });
   it('preserves a maximum 13-digit amount as a string', () => {
     expect(
       bankTransferQr(bank, 'ONB-synthetic-1', '9999999999999')?.qrPayload,

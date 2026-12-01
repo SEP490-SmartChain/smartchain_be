@@ -37,7 +37,7 @@ export function bankTransferQr(
     !/^\d{6}$/.test(bankBin) ||
     !accountNumber ||
     !/^[A-Za-z0-9]{1,19}$/.test(accountNumber) ||
-    !/^ONB-[A-Za-z0-9-]{1,80}$/.test(invoiceNo) ||
+    !/^(?:ONB|SUB)-[A-Za-z0-9-]{1,80}$/.test(invoiceNo) ||
     content.length > 50 ||
     !/^[1-9]\d{0,12}$/.test(amountVnd) ||
     (accountName !== undefined && accountName.length > 100)

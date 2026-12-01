@@ -256,7 +256,8 @@ const DATABASE_ACTION_GRANTS: Readonly<
     requiresWarehouse: true,
   },
   // UC-99–101 shipment metadata: sellers see their own; warehouse/ops by assignment.
-  // Prices, credentials and recipient PII are projected out by the dispatch read model.
+  // Purchase cost, credentials and recipient PII are always projected out by the dispatch read
+  // model; COD and seller freight are projected only for SHIPMENT_AMOUNT_ROLES.
   'shipment.read': {
     roles: [
       'SELLER_OWNER',
@@ -388,6 +389,23 @@ const DATABASE_ACTION_GRANTS: Readonly<
     ],
   },
 };
+
+/**
+ * Field projection inside `shipment.read`: roles that may see shipment COD and seller freight.
+ * Seller Staff (no finance) and warehouse roles (no COD, UC boundary) never receive the amounts.
+ * Every role here must also hold `shipment.read`; the FE mirrors this list in accessPolicy.ts.
+ */
+export const SHIPMENT_AMOUNT_ROLES: readonly AuthRole[] = [
+  'ORCA_ADMIN',
+  'OPS_DISPATCHER',
+  'SELLER_OWNER',
+];
+
+export function canReadShipmentAmounts(
+  actor: Pick<AuthzPrincipal, 'roles'>,
+): boolean {
+  return actor.roles.some((role) => SHIPMENT_AMOUNT_ROLES.includes(role));
+}
 
 export function decideOrcaDatabaseAction(
   actor: AuthzPrincipal & { readonly sellerStatus?: 'ACTIVE' | 'SUSPENDED' },
