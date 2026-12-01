@@ -1096,15 +1096,6 @@ export class MobileInboundServiceAdapter {
       );
     }
 
-    if (hasPendingTasks) {
-      await this.putaways.assertLabelsVerified(
-        taskStates
-          .filter((task) => task.status !== 'COMPLETED')
-          .map((task) => task.id),
-        bin.id,
-        this.context(principal, 'inventory.update', warehouseId),
-      );
-    }
     for (const initial of taskStates) {
       if (initial.status !== 'COMPLETED') {
         let task = await this.requireTask(principal, warehouseId, initial.id);

@@ -61,7 +61,6 @@ function adapterWith(
     planRequest?: PutawayPlanningQueue['request'];
     overrideMobileDestination?: PutawayBinOverrideService['overrideMobileDestination'];
     presign?: ReceiptEvidenceService['presign'];
-    assertLabelsVerified?: PutawayConfirmationService['assertLabelsVerified'];
     receiptStatus?: 'RECEIVING' | 'APPROVED';
     countedLines?: readonly boolean[];
     trackLot?: boolean;
@@ -189,8 +188,6 @@ function adapterWith(
     {} as unknown as ReceiptStockService,
     { request: options.planRequest } as unknown as PutawayPlanningQueue,
     {
-      assertLabelsVerified:
-        options.assertLabelsVerified ?? jest.fn().mockResolvedValue(undefined),
       waitingForAsn: jest
         .fn()
         .mockResolvedValue(
@@ -852,37 +849,6 @@ describe('MobileInboundServiceAdapter.confirmPutaway version guard', () => {
       code: 'INBOUND.VERSION_CONFLICT',
       category: 'CONFLICT',
     });
-  });
-
-  it('rejects putaway before any bin override when labels are unverified at the scanned shelf', async () => {
-    const labelsRequired = new Error(
-      'Manager must verify labels for the scanned shelf',
-    );
-    const assertLabelsVerified = jest.fn().mockRejectedValue(labelsRequired);
-    const overrideMobileDestination = jest.fn();
-    const adapter = adapterWith(2, 'OPEN', {
-      taskBinId: '00000420-0000-4000-8000-000000000003',
-      assertLabelsVerified,
-      overrideMobileDestination,
-    });
-
-    await expect(
-      adapter.confirmPutaway(principal, WAREHOUSE_ID, ASN_ID, {
-        operationKey: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
-        expectedReceiptVersion: 2,
-        scannedBinCode: 'QR-BIN-A-01-02',
-      }),
-    ).rejects.toBe(labelsRequired);
-    expect(assertLabelsVerified).toHaveBeenCalledWith(
-      [TASK_ID],
-      BIN_ID,
-      expect.objectContaining({
-        platformUserId: STAFF_ID,
-        warehouseId: WAREHOUSE_ID,
-        action: 'inventory.update',
-      }),
-    );
-    expect(overrideMobileDestination).not.toHaveBeenCalled();
   });
 
   it('uses the Staff destination operation when the scanned bin differs', async () => {

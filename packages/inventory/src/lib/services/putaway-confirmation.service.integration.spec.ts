@@ -508,17 +508,11 @@ const enabled = Boolean(
       toBinId: f.w.bins[1]!.id,
       reason: 'Closer safe aisle for the handling team',
     });
-    it('requires scoped Manager label verification for the actual bin', async () => {
+    it('allows Staff putaway confirmation directly while keeping Manager label verification optional', async () => {
       const f = await taskFixture([1000, 1000], false);
       await claim(f);
       const scope = context(f.w.id, 'inventory.update');
-      await expect(
-        service().confirm(f.task.id, f.input, scope),
-      ).rejects.toMatchObject({
-        code: 'INBOUND.PUTAWAY_LABELS_REQUIRED',
-      });
       const target = f.w.bins[0]!;
-      const alternate = f.w.bins[1]!;
       await expect(
         service().verifyLabels(
           f.task.id,
@@ -527,28 +521,6 @@ const enabled = Boolean(
           context(f.w.id, 'putaway.update'),
         ),
       ).rejects.toMatchObject({ code: 'INBOUND.PUTAWAY_FORBIDDEN' });
-      await service().verifyLabels(
-        f.task.id,
-        2,
-        alternate.barcode!,
-        context(f.w.id, 'putaway.update', manager),
-      );
-      await expect(
-        service().confirm(f.task.id, f.input, scope),
-      ).rejects.toMatchObject({
-        code: 'INBOUND.PUTAWAY_LABELS_REQUIRED',
-      });
-      expect(
-        await owner.inventoryTransaction.count({
-          where: { refId: f.task.id, type: 'PUTAWAY' },
-        }),
-      ).toBe(0);
-      await service().verifyLabels(
-        f.task.id,
-        2,
-        target.barcode!,
-        context(f.w.id, 'putaway.update', manager),
-      );
       await expect(
         service().confirm(
           f.task.id,

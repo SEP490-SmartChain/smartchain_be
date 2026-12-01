@@ -235,21 +235,6 @@ export class PutawayConfirmationService {
     });
   }
 
-  async assertLabelsVerified(
-    taskIds: readonly string[],
-    binId: string,
-    context: OrcaRlsContext,
-  ) {
-    this.scope(context, 'inventory.update');
-    return this.db.withOrcaContext(context, async (tx) => {
-      for (const taskId of taskIds) {
-        await this.task(tx, taskId, context);
-        if (!(await this.labelsVerified(tx, taskId, binId)))
-          this.labelsRequired();
-      }
-    });
-  }
-
   private async labelsVerified(
     tx: Prisma.TransactionClient,
     taskId: string,
@@ -259,15 +244,6 @@ export class PutawayConfirmationService {
       SELECT public.orca_putaway_labels_verified(${taskId}::uuid,${binId}::uuid) AS verified
     `;
     return row?.verified === true;
-  }
-
-  private labelsRequired(): never {
-    throw new ApplicationError({
-      category: 'CONFLICT',
-      code: 'INBOUND.PUTAWAY_LABELS_REQUIRED',
-      message:
-        'Manager phải xác minh đã dán tem hàng/lô và QR của ô kệ này trước khi xác nhận cất.',
-    });
   }
 
   async placementHistory(
@@ -457,11 +433,6 @@ export class PutawayConfirmationService {
         const destination = confirmation
           ? await this.destination(tx, t, confirmation)
           : undefined;
-        if (
-          destination &&
-          !(await this.labelsVerified(tx, taskId, destination.id))
-        )
-          this.labelsRequired();
         const status = confirmedQty === t.qty ? 'COMPLETED' : 'ASSIGNED';
         await tx.putawayAction.create({
           data: {
