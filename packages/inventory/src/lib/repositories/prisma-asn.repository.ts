@@ -259,16 +259,38 @@ export class PrismaAsnRepository extends AsnRepository {
         ? filter.search.toUpperCase()
         : null;
     return this.db.withOrcaContext(context, async (tx) => {
+      let cursorWhere: Prisma.InboundShipmentWhereInput = {};
+      if (filter.cursor) {
+        const anchor = await tx.inboundShipment.findFirst({
+          where: { id: filter.cursor, AND: [this.scope(context)] },
+          select: { id: true, updatedAt: true },
+        });
+        if (!anchor) {
+          return {
+            items: [],
+            pagination: {
+              limit: filter.limit,
+              hasNext: false,
+              nextCursor: null,
+            },
+          };
+        }
+        cursorWhere = {
+          OR: [
+            { updatedAt: { lt: anchor.updatedAt } },
+            { updatedAt: anchor.updatedAt, id: { lt: anchor.id } },
+          ],
+        };
+      }
       const rows = await tx.inboundShipment.findMany({
         where: {
-          AND: [this.scope(context)],
+          AND: [this.scope(context), cursorWhere],
           ...(filter.warehouseId ? { warehouseId: filter.warehouseId } : {}),
           ...(filter.status
             ? { status: filter.status }
             : context.actorScope === 'PLATFORM'
               ? { status: { not: editable } }
               : {}),
-          ...(filter.cursor ? { id: { gt: filter.cursor } } : {}),
           ...(cartonLabel
             ? { cartonLabelRefs: { array_contains: [cartonLabel] } }
             : filter.search
@@ -312,7 +334,7 @@ export class PrismaAsnRepository extends AsnRepository {
               : {}),
         },
         include: asnInclude,
-        orderBy: { id: 'asc' },
+        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
         take: filter.limit + 1,
       });
       const hasNext = rows.length > filter.limit;
