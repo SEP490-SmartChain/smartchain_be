@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { OrderAddressDirectory } from '@orca/catalog';
 import { PrismaService, type OrcaDatabaseContext } from '@orca/db';
+import { RealtimeEventBusPort } from '@orca/shared';
 import { orderIntakeError } from '../domain/order-intake.errors';
 import type {
   OrderPolicyDto,
@@ -17,6 +18,9 @@ export class OrderPolicyService {
   constructor(
     private readonly db: PrismaService,
     private readonly directory: OrderAddressDirectory,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   async policy(context: OrcaDatabaseContext): Promise<OrderPolicyView> {
@@ -65,7 +69,7 @@ export class OrderPolicyService {
         'AUTHORIZATION',
         'Seller Owner scope is required.',
       );
-    return this.db.withOrcaActor(context, async (tx) => {
+    const transition = await this.db.withOrcaActor(context, async (tx) => {
       await tx.$queryRaw`SELECT id FROM orders WHERE id=${id}::uuid AND tenant_id=${context.tenantId}::uuid FOR UPDATE`;
       const order = await tx.order.findFirst({
         where: { id, tenantId: context.tenantId },
@@ -142,6 +146,10 @@ export class OrderPolicyService {
       await this.event(tx, context.tenantId, id, 'order.validated');
       return { id, status, version: order.version + 1 };
     });
+    void this.realtime
+      ?.publishWakeup(shipmentId ? 'dispatch_relay' : 'allocation_relay')
+      .catch(() => undefined);
+    return transition;
   }
 
   async dispatchPolicy(

@@ -1689,8 +1689,8 @@ describe('pick wave relay wakeups', () => {
         expect.objectContaining({ jobId: warehouseId }),
       );
     } finally {
-      relay.onApplicationShutdown();
+      await relay.onApplicationShutdown();
     }
-    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(unsubscribe).toHaveBeenCalledTimes(2);
   });
 });

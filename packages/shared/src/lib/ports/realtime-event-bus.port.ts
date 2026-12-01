@@ -27,7 +27,10 @@ export type RealtimeWakeupTopic =
   | 'commercial_signnow'
   | 'commercial_activation'
   | 'pick_wave'
-  | 'outbox_realtime';
+  | 'outbox_realtime'
+  | 'order_outbox'
+  | 'allocation_relay'
+  | 'dispatch_relay';
 
 export type RealtimePrimitive = string | number | boolean | null;
 export type RealtimeParams = Readonly<Record<string, RealtimePrimitive>>;

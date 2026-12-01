@@ -54,6 +54,12 @@ function amount(value: string, maximum: bigint): number {
 const GHTK_EXPRESS_VALUE_LIMIT_VND = 20_000_000;
 const REJECTION_TEXT_MAX = 200;
 /**
+ * GHTK order creation routinely takes 7-12s; cutting it off at 8s forces an uncertain
+ * outcome and a verification round-trip. Keep lookup/cancel/GHN on the default 8s timeout.
+ */
+const GHTK_CREATE_TIMEOUT_MS = 20_000;
+const GHTK_LABEL_TIMEOUT_MS = 15_000;
+/**
  * Bounded operator hint from a carrier rejection body, for logs only (never returned to clients).
  * Long digit runs are masked because carriers echo phone numbers back in validation messages.
  */
@@ -190,6 +196,9 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
         account.carrier === 'GHTK' ? headers : { Accept: 'application/pdf' },
       maxBytes: 4 * 1024 * 1024,
       acceptHtml: account.carrier === 'GHN',
+      ...(account.carrier === 'GHTK'
+        ? { timeoutMs: GHTK_LABEL_TIMEOUT_MS }
+        : {}),
     });
   }
 
@@ -571,7 +580,15 @@ export class RealCarrierBookingClient extends CarrierBookingClient {
       path = '/v2/order/createOrderNlp';
     }
     const body = await this.call(
-      { method: 'POST', url: base + path, headers, data },
+      {
+        method: 'POST',
+        url: base + path,
+        headers,
+        data,
+        ...(account.carrier === 'GHTK'
+          ? { timeoutMs: GHTK_CREATE_TIMEOUT_MS }
+          : {}),
+      },
       true,
     );
     if (account.carrier === 'VIETTEL_POST') {

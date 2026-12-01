@@ -230,6 +230,7 @@ export class OrderLifecycleService {
       void this.realtime
         ?.publishWakeup('outbox_realtime')
         .catch(() => undefined);
+      void this.realtime?.publishWakeup('order_outbox').catch(() => undefined);
     }
     return result;
   }

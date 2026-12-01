@@ -162,8 +162,11 @@ describe('Dispatch crash recovery orchestration', () => {
       h.lease,
       'LOOKUP_UNAVAILABLE',
       true,
-      30000,
+      expect.any(Number),
     );
+    const delayMs = h.repository.defer.mock.calls[0]?.[4] as number;
+    expect(delayMs).toBeGreaterThanOrEqual(8000);
+    expect(delayMs).toBeLessThan(9600);
     expect(h.client.create).not.toHaveBeenCalled();
     expect(h.repository.failure).not.toHaveBeenCalled();
     expect(h.labels.put).not.toHaveBeenCalled();

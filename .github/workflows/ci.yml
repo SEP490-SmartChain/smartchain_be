@@ -25,7 +25,7 @@ jobs:
   pr-title:
     name: Lint tiêu đề PR
     if: github.event_name == 'pull_request'
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       pull-requests: read
@@ -48,7 +48,7 @@ jobs:
 
   dependency-audit:
     name: Audit dependency production
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
@@ -65,7 +65,7 @@ jobs:
 
   zizmor:
     name: Zizmor workflow lint
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
@@ -79,7 +79,7 @@ jobs:
 
   trivy-fs:
     name: Trivy filesystem scan
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       actions: read
@@ -116,7 +116,7 @@ jobs:
 
   codeql:
     name: CodeQL
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       # Total evaluator budget, not Java heap size. Keep headroom for other job processes.
@@ -174,7 +174,7 @@ jobs:
 
   workflow-syntax:
     name: Shell · Compose
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read

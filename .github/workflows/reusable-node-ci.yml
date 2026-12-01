@@ -26,7 +26,7 @@ permissions:
 jobs:
   quality:
     name: Lint · Typecheck · Test · Build
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       actions: read

@@ -52,7 +52,7 @@ describe('PutawayPlanningSchedule', () => {
     await scheduler.onModuleInit();
     expect(upsertJobScheduler).toHaveBeenCalledWith(
       'inbound-putaway-minute',
-      { every: 60000 },
+      { every: 15000 },
       {
         name: 'plan',
         data: {},

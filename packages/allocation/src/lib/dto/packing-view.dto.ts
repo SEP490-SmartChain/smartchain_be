@@ -1,11 +1,20 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
+export type PackingDispatchHold =
+  | 'SELLER_FREIGHT_REVIEW'
+  | 'SELLER_COD_APPROVAL';
+
 class ParcelQueueItemView {
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty() status!: string;
   @ApiProperty() version!: number;
   @ApiProperty() sequenceNo!: number;
   @ApiProperty() orderCode!: string;
+  @ApiPropertyOptional({
+    enum: ['SELLER_FREIGHT_REVIEW', 'SELLER_COD_APPROVAL'],
+    nullable: true,
+  })
+  dispatchHold?: PackingDispatchHold | null;
 }
 export class PackingQueueView {
   @ApiProperty({ type: [ParcelQueueItemView] }) items!: ParcelQueueItemView[];

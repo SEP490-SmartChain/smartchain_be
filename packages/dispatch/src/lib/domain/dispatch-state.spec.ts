@@ -4,6 +4,7 @@ import {
   reconcileBooking,
   retryDelayMs,
   stableBookingReference,
+  verificationDelayMs,
 } from './dispatch-state';
 
 describe('Dispatch safety state', () => {
@@ -66,5 +67,21 @@ describe('Dispatch safety state', () => {
       2500, 4500, 8500,
     ]);
     expect(() => retryDelayMs(3, 0)).toThrow('INVALID_RETRY_POLICY');
+  });
+  it('uses short progressive verification delays capped at 30s with bounded jitter', () => {
+    expect(verificationDelayMs(0, 'DISPATCH.CARRIER_REFERENCE_EXISTS')).toBe(
+      2000,
+    );
+    expect([0, 1, 2, 3, 4].map((step) => verificationDelayMs(step))).toEqual([
+      3000, 8000, 15000, 30000, 30000,
+    ]);
+    expect(
+      verificationDelayMs(0, 'DISPATCH.CARRIER_REFERENCE_EXISTS', 0.5),
+    ).toBe(2200);
+    expect(verificationDelayMs(1, undefined, 0.5)).toBe(8800);
+    expect(verificationDelayMs(3, undefined, 0.5)).toBe(27750);
+    expect(() => verificationDelayMs(0, undefined, 1)).toThrow(
+      'INVALID_RETRY_POLICY',
+    );
   });
 });

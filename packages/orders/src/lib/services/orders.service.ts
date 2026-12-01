@@ -1,4 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+
+import { RealtimeEventBusPort } from '@orca/shared';
 
 import { orderIntakeError } from '../domain/order-intake.errors';
 import { validateOrderMoney } from '../domain/order-money';
@@ -12,7 +14,12 @@ import { OrderIntakeRepository } from '../repositories/order-intake.repository';
 
 @Injectable()
 export class OrdersService {
-  constructor(private readonly orders: OrderIntakeRepository) {}
+  constructor(
+    private readonly orders: OrderIntakeRepository,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
+  ) {}
 
   findReplay(
     client: OrderSellerPrincipal,
@@ -44,6 +51,8 @@ export class OrdersService {
         'The shipping policy requires the detailed Excel intake.',
       );
     validateOrderMoney(input);
-    return this.orders.accept(client, key, input);
+    const accepted = await this.orders.accept(client, key, input);
+    void this.realtime?.publishWakeup('order_outbox').catch(() => undefined);
+    return accepted;
   }
 }

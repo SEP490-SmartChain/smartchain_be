@@ -109,6 +109,226 @@ describe('RateCollectionProcessor.process', () => {
       'RATE_COLLECTION.JOB_INVALID',
     );
   });
+
+  it('quotes scenarios in a sliding concurrency window of 5 without head-of-line blocking', async () => {
+    const scenarios = Array.from({ length: 8 }, (_, index) => ({
+      id: `00000000-0000-4000-8000-00000000020${index + 1}`,
+      serviceId: `svc-${index + 1}`,
+      originDivisionCode: '01',
+      destinationDivisionCode: `0${index + 2}`,
+      weightG: 500,
+      lengthCm: 10,
+      widthCm: 10,
+      heightCm: 10,
+      declaredValueVnd: 100000,
+      codValueVnd: 0,
+      isSample: true,
+    }));
+    const createMany = jest.fn().mockResolvedValue({ count: scenarios.length });
+    const update = jest.fn().mockResolvedValue(undefined);
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let firstCompleted = false;
+    let sixthStartedBeforeFirstCompleted = false;
+    const quotes = {
+      quote: jest.fn(
+        async (_ctx: unknown, _acc: string, req: { serviceId: string }) => {
+          if (req.serviceId === 'svc-6' && !firstCompleted) {
+            sixthStartedBeforeFirstCompleted = true;
+          }
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          await new Promise((resolve) =>
+            setTimeout(resolve, req.serviceId === 'svc-1' ? 50 : 5),
+          );
+          if (req.serviceId === 'svc-1') firstCompleted = true;
+          inFlight -= 1;
+          return {
+            quotedPriceVnd: Number(req.serviceId.replace('svc-', '')) * 1000,
+            deliveryDays: 2,
+            feeBreakdown: {},
+            isDeliverable: true,
+          };
+        },
+      ),
+    };
+    const db = {
+      withSystemJobContext: jest.fn(
+        async (
+          _scope: string,
+          action: string,
+          run: (tx: unknown) => Promise<unknown>,
+        ) =>
+          run({
+            rateCollectionJob: {
+              findFirst: async () => ({
+                id: collectionJobId,
+                carrierId,
+                carrierAccountId,
+                source: 'SANDBOX_API',
+                environment: 'SANDBOX',
+                status: 'PENDING',
+              }),
+              update,
+            },
+            carrierAccount: {
+              findFirst: async () =>
+                action === 'carrier.read'
+                  ? {
+                      warehouseId: '00000000-0000-4000-8000-000000000104',
+                      environment: 'SANDBOX',
+                      status: 'CONNECTED',
+                    }
+                  : null,
+            },
+            rateCollectionScenario: {
+              findMany: async () => scenarios,
+            },
+            rateQuoteObservation: { createMany },
+          }),
+      ),
+    };
+    const detect = jest.fn().mockResolvedValue(undefined);
+    const processor = new RateCollectionProcessor(
+      db as unknown as PrismaService,
+      quotes as unknown as CarrierRateQuoteService,
+      {
+        ensureGenerated: jest.fn().mockResolvedValue(undefined),
+      } as unknown as RateSamplePlannerService,
+      { detect } as unknown as RateChangeDetectionService,
+      {} as Queue,
+    );
+
+    const result = await processor.process({
+      name: 'collect',
+      data: { collectionJobId },
+      opts: { attempts: 3 },
+      attemptsMade: 0,
+    } as unknown as Job);
+
+    expect(result).toEqual({ status: 'SUCCEEDED', recordCount: 8 });
+    expect(maxInFlight).toBe(5);
+    expect(sixthStartedBeforeFirstCompleted).toBe(true);
+    const stored = createMany.mock.calls[0]?.[0]?.data as {
+      scenarioId: string;
+      quotedPriceVnd: number | null;
+    }[];
+    expect(stored.map((row) => row.scenarioId)).toEqual(
+      scenarios.map((s) => s.id),
+    );
+    expect(stored.map((row) => row.quotedPriceVnd)).toEqual([
+      1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000,
+    ]);
+    expect(detect).toHaveBeenCalledWith(collectionJobId);
+  });
+
+  it('opens the circuit immediately after 3 consecutive failures without starting remaining scenarios', async () => {
+    const scenarios = Array.from({ length: 10 }, (_, index) => ({
+      id: `00000000-0000-4000-8000-0000000003${String(index + 1).padStart(2, '0')}`,
+      serviceId: `svc-${index + 1}`,
+      originDivisionCode: '01',
+      destinationDivisionCode: `0${index + 2}`,
+      weightG: 500,
+      lengthCm: 10,
+      widthCm: 10,
+      heightCm: 10,
+      declaredValueVnd: 100000,
+      codValueVnd: 0,
+      isSample: true,
+    }));
+    const createMany = jest.fn().mockResolvedValue({ count: scenarios.length });
+    const update = jest.fn().mockResolvedValue(undefined);
+    const quotes = {
+      quote: jest.fn(
+        async (_ctx: unknown, _acc: string, req: { serviceId: string }) => {
+          if (req.serviceId === 'svc-1' || req.serviceId === 'svc-2') {
+            await new Promise((resolve) => setTimeout(resolve, 25));
+            return {
+              quotedPriceVnd: 20000,
+              deliveryDays: 2,
+              feeBreakdown: {},
+              isDeliverable: true,
+            };
+          }
+          throw new Error('RATE_QUOTE.TIMEOUT');
+        },
+      ),
+    };
+    const db = {
+      withSystemJobContext: jest.fn(
+        async (
+          _scope: string,
+          action: string,
+          run: (tx: unknown) => Promise<unknown>,
+        ) =>
+          run({
+            rateCollectionJob: {
+              findFirst: async () => ({
+                id: collectionJobId,
+                carrierId,
+                carrierAccountId,
+                source: 'SANDBOX_API',
+                environment: 'SANDBOX',
+                status: 'PENDING',
+              }),
+              update,
+            },
+            carrierAccount: {
+              findFirst: async () =>
+                action === 'carrier.read'
+                  ? {
+                      warehouseId: '00000000-0000-4000-8000-000000000104',
+                      environment: 'SANDBOX',
+                      status: 'CONNECTED',
+                    }
+                  : null,
+            },
+            rateCollectionScenario: {
+              findMany: async () => scenarios,
+            },
+            rateQuoteObservation: { createMany },
+          }),
+      ),
+    };
+    const processor = new RateCollectionProcessor(
+      db as unknown as PrismaService,
+      quotes as unknown as CarrierRateQuoteService,
+      {
+        ensureGenerated: jest.fn().mockResolvedValue(undefined),
+      } as unknown as RateSamplePlannerService,
+      {
+        detect: jest.fn().mockResolvedValue(undefined),
+      } as unknown as RateChangeDetectionService,
+      {} as Queue,
+    );
+
+    const result = await processor.process({
+      name: 'collect',
+      data: { collectionJobId },
+      opts: { attempts: 3 },
+      attemptsMade: 0,
+    } as unknown as Job);
+
+    expect(result).toEqual({ status: 'PARTIAL', recordCount: 10 });
+    // Concurrency 5 starts svc-1..5; failures #1 and #2 release 2 slots for svc-6..7;
+    // failure #3 trips the circuit before svc-8..10 are ever quoted.
+    expect(quotes.quote).toHaveBeenCalledTimes(7);
+    const stored = createMany.mock.calls[0]?.[0]?.data as {
+      errorCode: string | null;
+    }[];
+    expect(stored.map((row) => row.errorCode)).toEqual([
+      null,
+      null,
+      'RATE_COLLECTION.TIMEOUT',
+      'RATE_COLLECTION.TIMEOUT',
+      'RATE_COLLECTION.TIMEOUT',
+      'RATE_COLLECTION.TIMEOUT',
+      'RATE_COLLECTION.TIMEOUT',
+      'RATE_COLLECTION.CIRCUIT_OPEN',
+      'RATE_COLLECTION.CIRCUIT_OPEN',
+      'RATE_COLLECTION.CIRCUIT_OPEN',
+    ]);
+  });
 });
 
 describe('scheduled-sweep', () => {

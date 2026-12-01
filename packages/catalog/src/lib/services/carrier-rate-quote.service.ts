@@ -533,7 +533,7 @@ export class CarrierRateQuoteService {
         ...(partner ? { 'X-Client-Source': partner } : {}),
       },
       params,
-      timeoutMs: 8000,
+      timeoutMs: 12000,
     });
     assertQuoteAvailable(response.status);
     const body = response.data as GhtkFeeResponse | null;

@@ -18,7 +18,7 @@ export class PutawayPlanningSchedule implements OnModuleInit {
   async onModuleInit(): Promise<void> {
     await this.queue.upsertJobScheduler(
       'inbound-putaway-minute',
-      { every: 60_000 },
+      { every: 15_000 },
       {
         name: 'plan',
         data: {},

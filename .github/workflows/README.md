@@ -20,8 +20,8 @@ as a force-rebuild path.
 | `reusable-vps-deploy.yml` | Verify artifacts, sync files, backup, deploy, and rollback         |
 | `bootstrap-vps.yml`       | One-time `/srv/orca` and Docker-network bootstrap                  |
 
-All jobs use runners registered for the project with the `self-hosted` label. See
-[self-hosted runners](https://docs.github.com/en/actions/concepts/runners/self-hosted-runners).
+All jobs use runners registered for the project with the `ubuntu-latest` label. See
+[ubuntu-latest runners](https://docs.github.com/en/actions/concepts/runners/ubuntu-latest-runners).
 Nx uses one parallel task, CodeQL uses one thread with a 3 GiB total memory budget, and Docker
 builds one image at a time. The quality gate still generates the native Prisma client and verifies
 engine loading from the built API/worker paths. Deployment and bootstrap connect to the VPS over
@@ -74,7 +74,7 @@ artifacts:
 publish or deploy it. Traefik routes `production-api` and the long-lived n8n service; it has no
 Docker socket access.
 
-### Build cache on self-hosted runners
+### Build cache on ubuntu-latest runners
 
 The quality job and Docker builds use `npm ci --prefer-offline` with the lockfile.
 npm reads available packages from its cache and fetches missing entries. BuildKit

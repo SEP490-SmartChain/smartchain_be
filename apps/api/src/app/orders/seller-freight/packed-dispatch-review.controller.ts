@@ -3,6 +3,8 @@ import {
   Controller,
   Get,
   HttpCode,
+  Inject,
+  Optional,
   Param,
   ParseUUIDPipe,
   Post,
@@ -16,7 +18,7 @@ import {
   orcaDatabaseContext,
   type AuthPrincipal,
 } from '@orca/iam';
-import { ApplicationError } from '@orca/shared';
+import { ApplicationError, RealtimeEventBusPort } from '@orca/shared';
 import { IsUUID } from 'class-validator';
 
 class PackedConfirmationDto {
@@ -34,7 +36,12 @@ class PackedConfirmationDto {
 @RequireRoles('SELLER_OWNER')
 @Controller('v1/seller/dispatch-review/orders')
 export class PackedDispatchReviewController {
-  constructor(private readonly db: PrismaService) {}
+  constructor(
+    private readonly db: PrismaService,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
+  ) {}
 
   @Get(':orderId')
   @RequireOrcaAction('orders.read')
@@ -95,6 +102,7 @@ export class PackedDispatchReviewController {
         message: 'Reload the parcel to see the current shipping terms.',
       });
     }
+    void this.realtime?.publishWakeup('dispatch_relay').catch(() => undefined);
     return { accepted: true };
   }
 }

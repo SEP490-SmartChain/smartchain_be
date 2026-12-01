@@ -25,7 +25,11 @@ import {
   type DispatchJobData,
   type DispatchLease,
 } from '../repositories/dispatch.repository';
-import { dispatchFailure, retryDelayMs } from '../domain/dispatch-state';
+import {
+  dispatchFailure,
+  retryDelayMs,
+  verificationDelayMs,
+} from '../domain/dispatch-state';
 import {
   parseDispatchSnapshot,
   type DispatchSnapshot,
@@ -587,7 +591,17 @@ export class DispatchService {
       if (lease.recover) {
         const result = await this.client.resolve(account, row.bookingRef);
         if (result.kind === 'UNRESOLVED') {
-          await this.repository.defer(job, lease, result.reason, true, 30000);
+          await this.repository.defer(
+            job,
+            lease,
+            result.reason,
+            true,
+            verificationDelayMs(
+              (row.verifyCount ?? 0) + 1,
+              undefined,
+              Math.random(),
+            ),
+          );
           return;
         }
         if (result.kind === 'ABSENT') {
@@ -761,7 +775,11 @@ export class DispatchService {
               lease,
               error.code,
               true,
-              30000,
+              verificationDelayMs(
+                row.verifyCount ?? 0,
+                error.code,
+                Math.random(),
+              ),
               attemptId,
             );
             try {

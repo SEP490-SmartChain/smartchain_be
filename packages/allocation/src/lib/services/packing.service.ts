@@ -23,7 +23,10 @@ import type {
   SignManifestDto,
   RemoveManifestShipmentDto,
 } from '../dto/packing.dto';
-import type { PackingQueueView } from '../dto/packing-view.dto';
+import type {
+  PackingDispatchHold,
+  PackingQueueView,
+} from '../dto/packing-view.dto';
 
 function failure(
   code: string,
@@ -50,6 +53,10 @@ interface ParentView {
   recipientName: string;
   recipientPhone: string;
   recipientAddress: string;
+}
+interface PackingDispatchHoldRow {
+  fulfillmentOrderId: string;
+  dispatchHold: PackingDispatchHold | null;
 }
 interface HandoverDisplayRow {
   shipmentId: string;
@@ -163,6 +170,7 @@ export class PackingService {
   async list(
     context: OrcaDatabaseContext,
     cursor?: string,
+    includeDisplay = false,
   ): Promise<PackingQueueView> {
     return this.db.withOrcaActor(context, async (tx) => {
       await this.authorize(tx, context);
@@ -185,8 +193,15 @@ export class PackingService {
         orderBy: { id: 'asc' },
         take: 51,
       });
+      const visible = rows.slice(0, 50);
+      const holds = includeDisplay
+        ? await this.dispatchHolds(
+            tx,
+            visible.map((row) => row.id),
+          )
+        : null;
       const items: PackingQueueView['items'] = [];
-      for (const row of rows.slice(0, 50)) {
+      for (const row of visible) {
         const parent = await this.parent(tx, row.id, false);
         items.push({
           id: row.id,
@@ -194,6 +209,7 @@ export class PackingService {
           version: row.version,
           sequenceNo: row.sequenceNo,
           orderCode: parent.code,
+          ...(holds ? { dispatchHold: holds.get(row.id) ?? null } : {}),
         });
       }
       return {
@@ -203,7 +219,11 @@ export class PackingService {
     });
   }
 
-  async detail(context: OrcaDatabaseContext, id: string) {
+  async detail(
+    context: OrcaDatabaseContext,
+    id: string,
+    includeDisplay = false,
+  ) {
     return this.db.withOrcaActor(context, async (tx) => {
       await this.authorize(tx, context);
       const parent = await this.parent(tx, id, false);
@@ -249,12 +269,16 @@ export class PackingService {
         where: { id: { in: parcel.items.map((i) => i.productId) } },
         select: { id: true, sku: true, name: true },
       });
+      const holds = includeDisplay
+        ? await this.dispatchHolds(tx, [parcel.id])
+        : null;
       return {
         id: parcel.id,
         status: parcel.status,
         version: parcel.version,
         sequenceNo: parcel.sequenceNo,
         orderCode: parent.code,
+        ...(holds ? { dispatchHold: holds.get(parcel.id) ?? null } : {}),
         recipientName: parent.recipientName,
         recipientPhone: parent.recipientPhone,
         recipientAddress: parent.recipientAddress,
@@ -284,129 +308,136 @@ export class PackingService {
     id: string,
     input: PackParcelDto,
   ): Promise<Prisma.JsonValue> {
-    return this.db.withOrcaActor(context, async (tx) => {
-      await this.authorize(tx, context);
-      return this.operation(
-        tx,
-        context,
-        input.operationId,
-        'PACK',
-        { id, ...input },
-        async () => {
-          const parent = await this.parent(tx, id, true);
-          if (!parent.ready)
-            throw failure(
-              'ORDER_BLOCKED',
-              'The parent order is cancelled, held or awaiting cancellation.',
-            );
-          await tx.$queryRaw`SELECT id FROM fulfillment_orders WHERE id=${id}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
-          const parcel = await tx.fulfillmentOrder.findFirst({
-            where: { id, warehouseId: context.warehouseId },
-            select: {
-              id: true,
-              tenantId: true,
-              status: true,
-              version: true,
-              items: {
-                select: {
-                  id: true,
-                  qty: true,
-                  orcaFulfillmentItemLotFulfillmentItemId: {
-                    select: { pickedQty: true },
+    return this.db
+      .withOrcaActor(context, async (tx) => {
+        await this.authorize(tx, context);
+        return this.operation(
+          tx,
+          context,
+          input.operationId,
+          'PACK',
+          { id, ...input },
+          async () => {
+            const parent = await this.parent(tx, id, true);
+            if (!parent.ready)
+              throw failure(
+                'ORDER_BLOCKED',
+                'The parent order is cancelled, held or awaiting cancellation.',
+              );
+            await tx.$queryRaw`SELECT id FROM fulfillment_orders WHERE id=${id}::uuid AND warehouse_id=${context.warehouseId}::uuid FOR UPDATE`;
+            const parcel = await tx.fulfillmentOrder.findFirst({
+              where: { id, warehouseId: context.warehouseId },
+              select: {
+                id: true,
+                tenantId: true,
+                status: true,
+                version: true,
+                items: {
+                  select: {
+                    id: true,
+                    qty: true,
+                    orcaFulfillmentItemLotFulfillmentItemId: {
+                      select: { pickedQty: true },
+                    },
                   },
                 },
               },
-            },
-          });
-          if (
-            !parcel ||
-            parcel.status !== 'PICKED' ||
-            parcel.version !== input.expectedVersion
-          )
-            throw failure(
-              'STALE_VERSION',
-              'Reload the picked parcel before packing.',
-            );
-          verifyPackedContents(
-            parcel.items.map((i) => ({
-              id: i.id,
-              qty: i.qty,
-              pickedQty: i.orcaFulfillmentItemLotFulfillmentItemId.reduce(
-                (n, l) => n + l.pickedQty,
-                0,
-              ),
-            })),
-            input.contents,
-          );
-          const packageId = randomUUID(),
-            now = new Date();
-          if (context.actorScope !== 'PLATFORM' || !context.warehouseId)
-            throw failure(
-              'FORBIDDEN',
-              'Warehouse actor required.',
-              'AUTHORIZATION',
-            );
-          await tx.packingRecord.create({
-            data: {
-              id: packageId,
-              tenantId: parcel.tenantId,
-              fulfillmentOrderId: id,
-              warehouseId: context.warehouseId,
-              packedByPlatformUserId: context.platformUserId,
-              contentVerifiedAt: now,
-              packedAt: now,
-              actualWeightG: input.actualWeightG,
-              actualLengthCm: input.actualLengthCm,
-              actualWidthCm: input.actualWidthCm,
-              actualHeightCm: input.actualHeightCm,
-            },
-          });
-          if (input.materials.length)
-            await tx.packingMaterialUsage.createMany({
-              data: input.materials.map((m) => ({
-                id: randomUUID(),
-                tenantId: parcel.tenantId,
-                packingRecordId: packageId,
-                warehouseId: context.warehouseId ?? '',
-                materialCode: m.materialCode,
-                qty: m.qty,
-                unit: m.unit,
-                operationKey: `${input.operationId}:${m.materialCode}`,
-              })),
             });
-          await tx.fulfillmentOrder.update({
-            where: { id },
-            data: {
-              status: 'PACKED',
-              packedAt: now,
-              version: { increment: 1 },
-            },
-          });
-          await tx.outboxEvent.createMany({
-            data: [
-              {
-                id: randomUUID(),
+            if (
+              !parcel ||
+              parcel.status !== 'PICKED' ||
+              parcel.version !== input.expectedVersion
+            )
+              throw failure(
+                'STALE_VERSION',
+                'Reload the picked parcel before packing.',
+              );
+            verifyPackedContents(
+              parcel.items.map((i) => ({
+                id: i.id,
+                qty: i.qty,
+                pickedQty: i.orcaFulfillmentItemLotFulfillmentItemId.reduce(
+                  (n, l) => n + l.pickedQty,
+                  0,
+                ),
+              })),
+              input.contents,
+            );
+            const packageId = randomUUID(),
+              now = new Date();
+            if (context.actorScope !== 'PLATFORM' || !context.warehouseId)
+              throw failure(
+                'FORBIDDEN',
+                'Warehouse actor required.',
+                'AUTHORIZATION',
+              );
+            await tx.packingRecord.create({
+              data: {
+                id: packageId,
                 tenantId: parcel.tenantId,
+                fulfillmentOrderId: id,
                 warehouseId: context.warehouseId,
-                aggregateType: 'package',
-                aggregateId: packageId,
-                type: 'package.packed',
-                payload: {
-                  version: 1,
-                  packageId,
-                  tenantId: parcel.tenantId,
-                  fulfillmentOrderId: id,
-                  contents: input.contents.map((i) => ({ ...i })),
-                  materials: input.materials.map((m) => ({ ...m })),
-                },
+                packedByPlatformUserId: context.platformUserId,
+                contentVerifiedAt: now,
+                packedAt: now,
+                actualWeightG: input.actualWeightG,
+                actualLengthCm: input.actualLengthCm,
+                actualWidthCm: input.actualWidthCm,
+                actualHeightCm: input.actualHeightCm,
               },
-            ],
-          });
-          await tx.$executeRaw`SELECT public.orca_pack_billing_intent(${packageId}::uuid)`;
-          return { id: packageId, status: 'PACKED' };
-        },
-      );
-    });
+            });
+            if (input.materials.length)
+              await tx.packingMaterialUsage.createMany({
+                data: input.materials.map((m) => ({
+                  id: randomUUID(),
+                  tenantId: parcel.tenantId,
+                  packingRecordId: packageId,
+                  warehouseId: context.warehouseId ?? '',
+                  materialCode: m.materialCode,
+                  qty: m.qty,
+                  unit: m.unit,
+                  operationKey: `${input.operationId}:${m.materialCode}`,
+                })),
+              });
+            await tx.fulfillmentOrder.update({
+              where: { id },
+              data: {
+                status: 'PACKED',
+                packedAt: now,
+                version: { increment: 1 },
+              },
+            });
+            await tx.outboxEvent.createMany({
+              data: [
+                {
+                  id: randomUUID(),
+                  tenantId: parcel.tenantId,
+                  warehouseId: context.warehouseId,
+                  aggregateType: 'package',
+                  aggregateId: packageId,
+                  type: 'package.packed',
+                  payload: {
+                    version: 1,
+                    packageId,
+                    tenantId: parcel.tenantId,
+                    fulfillmentOrderId: id,
+                    contents: input.contents.map((i) => ({ ...i })),
+                    materials: input.materials.map((m) => ({ ...m })),
+                  },
+                },
+              ],
+            });
+            await tx.$executeRaw`SELECT public.orca_pack_billing_intent(${packageId}::uuid)`;
+            return { id: packageId, status: 'PACKED' };
+          },
+        );
+      })
+      .then((res) => {
+        void this.realtime
+          ?.publishWakeup('dispatch_relay')
+          .catch(() => undefined);
+        return res;
+      });
   }
 
   async handoverOptions(
@@ -864,6 +895,19 @@ export class PackingService {
         },
       );
     });
+  }
+
+  private async dispatchHolds(
+    tx: Prisma.TransactionClient,
+    parcelIds: string[],
+  ): Promise<Map<string, PackingDispatchHold | null>> {
+    if (!parcelIds.length) return new Map();
+    const rows = await tx.$queryRaw<
+      PackingDispatchHoldRow[]
+    >`SELECT * FROM public.orca_packing_dispatch_holds(${parcelIds}::uuid[])`;
+    return new Map(
+      rows.map((row) => [row.fulfillmentOrderId, row.dispatchHold ?? null]),
+    );
   }
 
   private async parent(

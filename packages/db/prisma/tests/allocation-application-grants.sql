@@ -14,7 +14,8 @@ DO $$ DECLARE principal text; helper text; BEGIN
    'public.orca_pick_wave_request_status(uuid)',
    'public.orca_handover_display(uuid[])',
    'public.orca_count_warehouse_staff(uuid)',
-   'public.orca_count_movement_valid(uuid,uuid,uuid,uuid,text,text,integer,integer)'
+   'public.orca_count_movement_valid(uuid,uuid,uuid,uuid,text,text,integer,integer)',
+   'public.orca_packing_dispatch_holds(uuid[])'
   ] LOOP
    IF NOT has_function_privilege(principal,helper,'EXECUTE') THEN
     RAISE EXCEPTION 'Missing application grant: % / %',principal,helper;

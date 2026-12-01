@@ -545,6 +545,11 @@ export class ReturnWorkflowService {
       },
     );
     void this.realtime?.publishWakeup('outbox_realtime').catch(() => undefined);
+    if (res.status === 'AUTHORIZED') {
+      void this.realtime
+        ?.publishWakeup('dispatch_relay')
+        .catch(() => undefined);
+    }
     return res;
   }
   /** Declared reverse-parcel measurements from the packed original or catalog units. */
@@ -660,6 +665,7 @@ export class ReturnWorkflowService {
       },
     );
     void this.realtime?.publishWakeup('outbox_realtime').catch(() => undefined);
+    void this.realtime?.publishWakeup('dispatch_relay').catch(() => undefined);
     return res;
   }
   /**

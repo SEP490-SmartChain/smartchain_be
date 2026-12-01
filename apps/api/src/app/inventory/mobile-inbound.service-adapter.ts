@@ -210,39 +210,14 @@ function needsSeparateWarehouseReview(workspace: CountWorkspace): boolean {
   );
 }
 
-function canAutoApproveTrackedReceipt(
-  asn: AsnSummary,
-  workspace: CountWorkspace,
-  outcome: SubmitMobileCountDto['outcome'],
-): boolean {
-  if (outcome !== 'MATCHED') return false;
-  const declaredCodes = new Map(
-    asn.lines.map((line) => [line.id, line.declaredLotCode?.trim()]),
-  );
+function canAutoApproveTrackedReceipt(workspace: CountWorkspace): boolean {
   return workspace.lines.every((line) => {
     const count = line.count;
-    if (
-      !count ||
-      count.receivedQty !== line.declaredQty ||
-      line.trackExpiry ||
-      line.manufactureRequired ||
-      count.lots.some(
-        (lot) =>
-          lot.quarantinedQty !== 0 ||
-          (lot.lotStatus !== 'SELLABLE' && lot.lotStatus !== 'NEAR_EXPIRY'),
-      )
-    )
-      return false;
-    if (!line.trackLot) return true;
-    const code = declaredCodes.get(line.id);
-    const [lot] = count.lots;
-    return (
-      !!code &&
-      count.lots.length === 1 &&
-      lot?.lotCode === code &&
-      lot.lotCodeSource === 'PACKAGING' &&
-      lot.receivedQty > 0 &&
-      lot.receivedQty === count.receivedQty
+    if (!count) return false;
+    return count.lots.every(
+      (lot) =>
+        lot.quarantinedQty === 0 &&
+        (lot.lotStatus === 'SELLABLE' || lot.lotStatus === 'NEAR_EXPIRY'),
     );
   });
 }
@@ -692,10 +667,7 @@ export class MobileInboundServiceAdapter {
       );
     }
     const hasTrackedPolicy = needsSeparateWarehouseReview(workspace);
-    if (
-      hasTrackedPolicy &&
-      !canAutoApproveTrackedReceipt(asn, workspace, input.outcome)
-    ) {
+    if (hasTrackedPolicy && !canAutoApproveTrackedReceipt(workspace)) {
       return {
         ...this.buildCountResult(
           asnId,
