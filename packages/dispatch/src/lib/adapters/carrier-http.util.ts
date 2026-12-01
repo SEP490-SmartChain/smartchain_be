@@ -22,6 +22,7 @@ export async function fetchPdfLabel(
     maxBytes: number;
     /** GHN serves its A5 label as a printable HTML page; only carriers that do so opt in. */
     acceptHtml?: boolean;
+    timeoutMs?: number;
   },
 ): Promise<Uint8Array> {
   try {
@@ -29,7 +30,7 @@ export async function fetchPdfLabel(
       headers: options.headers,
       params: options.params,
       responseType: 'arraybuffer',
-      timeout: 8000,
+      timeout: options.timeoutMs ?? 8000,
       maxRedirects: 0,
       maxContentLength: options.maxBytes,
       validateStatus: () => true,

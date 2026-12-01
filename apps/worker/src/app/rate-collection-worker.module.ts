@@ -31,6 +31,8 @@ import {
 interface RateCollectionJobData {
   collectionJobId: string;
 }
+const RATE_COLLECTION_CONCURRENCY = 5;
+const RATE_COLLECTION_CIRCUIT_THRESHOLD = 3;
 type QueueJob = Pick<
   Job<RateCollectionJobData>,
   'name' | 'data' | 'attemptsMade' | 'opts'
@@ -130,7 +132,7 @@ export class RateCollectionSchedule implements OnModuleInit {
   }
 }
 
-@Processor(RATE_COLLECTION_QUEUE, { concurrency: 2 })
+@Processor(RATE_COLLECTION_QUEUE, { concurrency: 2, lockDuration: 60_000 })
 export class RateCollectionProcessor extends WorkerHost {
   private readonly logger = new Logger(RateCollectionProcessor.name);
   constructor(
@@ -327,65 +329,97 @@ export class RateCollectionProcessor extends WorkerHost {
       if (scenarios.length > 500)
         throw new Error('RATE_COLLECTION.SCENARIO_SET_INVALID');
 
-      const observations: Prisma.RateQuoteObservationCreateManyInput[] = [];
+      const observations =
+        new Array<Prisma.RateQuoteObservationCreateManyInput>(scenarios.length);
+      let nextIndex = 0;
       let consecutiveFailures = 0;
-      for (const scenario of scenarios) {
-        try {
-          if (consecutiveFailures >= 3)
-            throw new Error('RATE_QUOTE.CIRCUIT_OPEN');
-          const result = await this.quotes.quote(
-            {
-              actorScope: 'SYSTEM',
-              systemJob: scope,
-              jobId: collectionJobId,
-              action: 'carrier.read',
-            },
-            carrierAccountId,
-            {
+      let circuitOpen = false;
+      const workerCount = Math.min(
+        RATE_COLLECTION_CONCURRENCY,
+        scenarios.length,
+      );
+      const runWorker = async (): Promise<void> => {
+        while (true) {
+          const index = nextIndex;
+          if (index >= scenarios.length) return;
+          nextIndex += 1;
+          const scenario = scenarios[index];
+          if (!scenario) return;
+          if (circuitOpen) {
+            observations[index] = {
+              collectionJobId,
+              scenarioId: scenario.id,
+              carrierId: job.carrierId,
               serviceId: scenario.serviceId,
-              originDivisionCode: scenario.originDivisionCode,
-              destinationDivisionCode: scenario.destinationDivisionCode,
-              weightG: scenario.weightG,
-              lengthCm: scenario.lengthCm,
-              widthCm: scenario.widthCm,
-              heightCm: scenario.heightCm,
-              declaredValueVnd: Number(scenario.declaredValueVnd),
-              codValueVnd: Number(scenario.codValueVnd),
-            },
-          );
-          consecutiveFailures = 0;
-          observations.push({
-            collectionJobId,
-            scenarioId: scenario.id,
-            carrierId: job.carrierId,
-            serviceId: scenario.serviceId,
-            quotedPriceVnd: result.quotedPriceVnd,
-            deliveryDays: result.deliveryDays,
-            feeBreakdown: result.feeBreakdown,
-            isDeliverable: result.isDeliverable,
-            errorCode: null,
-            isSample: scenario.isSample,
-          });
-        } catch (error) {
-          consecutiveFailures += 1;
-          if (sanitizedErrorCode(error) === 'RATE_COLLECTION.PROVIDER_ERROR')
-            this.logger.warn(
-              `Quote call failed: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown error'}`,
+              quotedPriceVnd: null,
+              deliveryDays: null,
+              feeBreakdown: {},
+              isDeliverable: false,
+              errorCode: 'RATE_COLLECTION.CIRCUIT_OPEN',
+              isSample: scenario.isSample,
+            };
+            continue;
+          }
+          try {
+            const result = await this.quotes.quote(
+              {
+                actorScope: 'SYSTEM',
+                systemJob: scope,
+                jobId: collectionJobId,
+                action: 'carrier.read',
+              },
+              carrierAccountId,
+              {
+                serviceId: scenario.serviceId,
+                originDivisionCode: scenario.originDivisionCode,
+                destinationDivisionCode: scenario.destinationDivisionCode,
+                weightG: scenario.weightG,
+                lengthCm: scenario.lengthCm,
+                widthCm: scenario.widthCm,
+                heightCm: scenario.heightCm,
+                declaredValueVnd: Number(scenario.declaredValueVnd),
+                codValueVnd: Number(scenario.codValueVnd),
+              },
             );
-          observations.push({
-            collectionJobId,
-            scenarioId: scenario.id,
-            carrierId: job.carrierId,
-            serviceId: scenario.serviceId,
-            quotedPriceVnd: null,
-            deliveryDays: null,
-            feeBreakdown: {},
-            isDeliverable: false,
-            errorCode: sanitizedErrorCode(error),
-            isSample: scenario.isSample,
-          });
+            if (!circuitOpen) consecutiveFailures = 0;
+            observations[index] = {
+              collectionJobId,
+              scenarioId: scenario.id,
+              carrierId: job.carrierId,
+              serviceId: scenario.serviceId,
+              quotedPriceVnd: result.quotedPriceVnd,
+              deliveryDays: result.deliveryDays,
+              feeBreakdown: result.feeBreakdown,
+              isDeliverable: result.isDeliverable,
+              errorCode: null,
+              isSample: scenario.isSample,
+            };
+          } catch (error) {
+            consecutiveFailures += 1;
+            if (consecutiveFailures >= RATE_COLLECTION_CIRCUIT_THRESHOLD) {
+              circuitOpen = true;
+            }
+            const errorCode = sanitizedErrorCode(error);
+            if (errorCode === 'RATE_COLLECTION.PROVIDER_ERROR')
+              this.logger.warn(
+                `Quote call failed: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown error'}`,
+              );
+            observations[index] = {
+              collectionJobId,
+              scenarioId: scenario.id,
+              carrierId: job.carrierId,
+              serviceId: scenario.serviceId,
+              quotedPriceVnd: null,
+              deliveryDays: null,
+              feeBreakdown: {},
+              isDeliverable: false,
+              errorCode,
+              isSample: scenario.isSample,
+            };
+          }
         }
-      }
+      };
+      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
       await this.db.withSystemJobContext(
         scope,
         'carrier_purchase.create',

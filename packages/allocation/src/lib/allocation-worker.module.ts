@@ -6,9 +6,11 @@ import {
   OnWorkerEvent,
 } from '@nestjs/bullmq';
 import {
+  Inject,
   Injectable,
   Logger,
   Module,
+  Optional,
   type DynamicModule,
   type ModuleMetadata,
   type OnApplicationBootstrap,
@@ -17,14 +19,17 @@ import {
 import { Job, Queue, UnrecoverableError } from 'bullmq';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService, DbModule } from '@orca/db';
-import { ApplicationError } from '@orca/shared';
+import { ApplicationError, RealtimeEventBusPort } from '@orca/shared';
 import { AllocationModule } from './allocation.module';
 import { AllocationService } from './services/allocation.service';
 import { PickWaveRequestService } from './services/pick-wave-request.service';
 
 const QUEUE = 'q.order.allocate';
 const WAVE_QUEUE = 'q.pick.wave';
-@Processor(WAVE_QUEUE, { concurrency: 1 })
+const HOT_FALLBACK_POLL_MS = 2_000;
+const MAINTENANCE_POLL_MS = 30_000;
+const MAX_WAKEUP_DRAIN_CYCLES = 8;
+@Processor(WAVE_QUEUE, { concurrency: 2 })
 export class PickWaveProcessor extends WorkerHost {
   constructor(private readonly requests: PickWaveRequestService) {
     super();
@@ -54,7 +59,7 @@ interface AllocateJob {
   tenantId: string;
   orderId: string;
 }
-@Processor(QUEUE, { concurrency: 1 })
+@Processor(QUEUE, { concurrency: 3 })
 export class AllocationProcessor extends WorkerHost {
   constructor(private readonly allocation: AllocationService) {
     super();
@@ -97,8 +102,16 @@ export class AllocationProcessor extends WorkerHost {
 export class AllocationRelay
   implements OnApplicationBootstrap, OnApplicationShutdown
 {
-  private timer: NodeJS.Timeout | null = null;
-  private running = false;
+  private hotTimer: NodeJS.Timeout | null = null;
+  private maintenanceTimer: NodeJS.Timeout | null = null;
+  private yieldTimer: NodeJS.Immediate | null = null;
+  private unsubscribeAllocationWakeup?: () => void;
+  private unsubscribeWaveWakeup?: () => void;
+  private activeTick: Promise<void> | null = null;
+  private pendingWaves = false;
+  private pendingAllocations = false;
+  private pendingMaintenance = false;
+  private shuttingDown = false;
   private readonly logger = new Logger(AllocationRelay.name);
   constructor(
     private readonly db: PrismaService,
@@ -107,29 +120,56 @@ export class AllocationRelay
     private readonly waves: Queue<{ requestId: string }>,
     private readonly requests: PickWaveRequestService,
     private readonly config: ConfigService,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
   onApplicationBootstrap(): void {
     if (process.env['NODE_ENV'] === 'test' || process.env['JEST_WORKER_ID'])
       return;
-    this.timer = setInterval(() => {
-      void this.tick();
-    }, 5000);
-    this.timer.unref();
+    this.shuttingDown = false;
+    this.unsubscribeAllocationWakeup = this.realtime?.subscribeWakeup(
+      'allocation_relay',
+      () => {
+        void this.scheduleRun({ allocations: true });
+      },
+    );
+    this.unsubscribeWaveWakeup = this.realtime?.subscribeWakeup(
+      'pick_wave',
+      () => {
+        void this.scheduleRun({ waves: true });
+      },
+    );
+    this.hotTimer = setInterval(() => {
+      void this.scheduleRun({ waves: true, allocations: true });
+    }, HOT_FALLBACK_POLL_MS);
+    this.hotTimer.unref();
+    this.maintenanceTimer = setInterval(() => {
+      void this.scheduleRun({ maintenance: true });
+    }, MAINTENANCE_POLL_MS);
+    this.maintenanceTimer.unref();
+    void this.scheduleRun({ maintenance: true });
   }
-  onApplicationShutdown(): void {
-    if (this.timer) clearInterval(this.timer);
+  async onApplicationShutdown(): Promise<void> {
+    this.shuttingDown = true;
+    if (this.hotTimer) clearInterval(this.hotTimer);
+    if (this.maintenanceTimer) clearInterval(this.maintenanceTimer);
+    if (this.yieldTimer) clearImmediate(this.yieldTimer);
+    this.hotTimer = null;
+    this.maintenanceTimer = null;
+    this.yieldTimer = null;
+    this.unsubscribeAllocationWakeup?.();
+    this.unsubscribeWaveWakeup?.();
+    this.unsubscribeAllocationWakeup = undefined;
+    this.unsubscribeWaveWakeup = undefined;
+    await this.activeTick;
   }
   async relay(): Promise<void> {
-    await this.db.withSystemJobContext(
-      'allocation_relay',
-      'outbox.read',
-      (tx) => tx.$executeRaw`SELECT public.orca_pack_billing_relay()`,
-    );
-    await this.db.withSystemJobContext(
-      'allocation_relay',
-      'outbox.read',
-      (tx) => tx.$executeRaw`SELECT public.orca_pick_billing_relay()`,
-    );
+    await this.relayMaintenance();
+    await this.relayPickWaves();
+    await this.relayAllocations();
+  }
+  async relayPickWaves(): Promise<void> {
     for (const request of await this.requests.pending()) {
       const existing = await this.waves.getJob(request.id);
       if (existing) {
@@ -152,6 +192,8 @@ export class AllocationRelay
         },
       );
     }
+  }
+  async relayAllocations(): Promise<void> {
     const events = await this.db.withSystemJobContext(
       'allocation_relay',
       'outbox.read',
@@ -189,6 +231,18 @@ export class AllocationRelay
           (tx) =>
             tx.$executeRaw`SELECT public.orca_allocation_ack(${id}::uuid)`,
         );
+  }
+  async relayMaintenance(): Promise<void> {
+    await this.db.withSystemJobContext(
+      'allocation_relay',
+      'outbox.read',
+      (tx) => tx.$executeRaw`SELECT public.orca_pack_billing_relay()`,
+    );
+    await this.db.withSystemJobContext(
+      'allocation_relay',
+      'outbox.read',
+      (tx) => tx.$executeRaw`SELECT public.orca_pick_billing_relay()`,
+    );
     await this.db.withSystemJobContext(
       'allocation_relay',
       'outbox.read',
@@ -196,18 +250,59 @@ export class AllocationRelay
         tx.$executeRaw`SELECT public.orca_backorder_reminders(${this.reminderDays()}::integer)`,
     );
   }
-  private async tick(): Promise<void> {
-    if (this.running) return;
-    this.running = true;
+  private scheduleRun(scope: {
+    waves?: boolean;
+    allocations?: boolean;
+    maintenance?: boolean;
+  }): Promise<void> {
+    if (this.shuttingDown) return Promise.resolve();
+    if (scope.waves) this.pendingWaves = true;
+    if (scope.allocations) this.pendingAllocations = true;
+    if (scope.maintenance) this.pendingMaintenance = true;
+    if (this.activeTick) return this.activeTick;
+    const run = this.drain().finally(() => {
+      if (this.activeTick === run) this.activeTick = null;
+      if (
+        !this.shuttingDown &&
+        (this.pendingWaves ||
+          this.pendingAllocations ||
+          this.pendingMaintenance)
+      ) {
+        this.yieldTimer = setImmediate(() => {
+          this.yieldTimer = null;
+          void this.scheduleRun({});
+        });
+      }
+    });
+    this.activeTick = run;
+    return run;
+  }
+  private async drain(): Promise<void> {
+    let cycles = 0;
     try {
-      await this.relay();
+      while (
+        !this.shuttingDown &&
+        cycles < MAX_WAKEUP_DRAIN_CYCLES &&
+        (this.pendingWaves ||
+          this.pendingAllocations ||
+          this.pendingMaintenance)
+      ) {
+        cycles += 1;
+        const runWaves = this.pendingWaves;
+        const runAllocations = this.pendingAllocations;
+        const runMaintenance = this.pendingMaintenance;
+        this.pendingWaves = false;
+        this.pendingAllocations = false;
+        this.pendingMaintenance = false;
+        if (runWaves) await this.relayPickWaves();
+        if (runAllocations) await this.relayAllocations();
+        if (runMaintenance) await this.relayMaintenance();
+      }
     } catch {
       this.logger.error({
         event: 'allocation_relay_failed',
         code: 'ALLOCATION.RELAY_UNAVAILABLE',
       });
-    } finally {
-      this.running = false;
     }
   }
   private reminderDays(): number {

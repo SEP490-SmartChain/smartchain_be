@@ -70,6 +70,12 @@ export class PickWaveRequestService {
           );
         return row;
       })
+      .then((row) => {
+        if (row.status === 'PENDING') {
+          void this.realtime?.publishWakeup('pick_wave').catch(() => undefined);
+        }
+        return row;
+      })
       .catch((error: unknown) => {
         if (
           error instanceof Prisma.PrismaClientKnownRequestError &&

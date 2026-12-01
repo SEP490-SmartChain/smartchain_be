@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Queue } from 'bullmq';
+import type { RealtimeEventBusPort, RealtimeWakeupTopic } from '@orca/shared';
 
 import { dispatchFailure, dispatchQueueJobId } from './domain/dispatch-state';
 import { DispatchRelay } from './dispatch-worker.module';
@@ -240,5 +241,57 @@ describe('DispatchRelay', () => {
       blocked.aggregateId,
       ready.aggregateId,
     ]);
+  });
+
+  it('runs only the hot outbox scan on dispatch_relay wakeup and awaits in-flight ticks on shutdown', async () => {
+    let listener: (() => void) | undefined;
+    const unsubscribe = jest.fn();
+    let releasePending!: () => void;
+    const pendingGate = new Promise<void>((resolve) => {
+      releasePending = resolve;
+    });
+    const repository = {
+      pendingEvents: jest.fn(async () => {
+        await pendingGate;
+        return [];
+      }),
+      deferEvent: jest.fn().mockResolvedValue(undefined),
+      due: jest.fn().mockResolvedValue([]),
+      preparationFailed: jest.fn().mockResolvedValue(undefined),
+      markEnqueued: jest.fn().mockResolvedValue({ count: 1 }),
+    };
+    const cancellations = { sweep: jest.fn().mockResolvedValue(undefined) };
+    const realtime = {
+      subscribeWakeup: jest.fn((topic: RealtimeWakeupTopic, fn: () => void) => {
+        if (topic === 'dispatch_relay') listener = fn;
+        return unsubscribe;
+      }),
+    } as unknown as RealtimeEventBusPort;
+    const relay = new DispatchRelay(
+      repository as unknown as DispatchRepository,
+      { prepare: jest.fn() } as unknown as DispatchService,
+      new ConfigService({ DISPATCH_ENABLED: 'true' }),
+      { add: jest.fn() } as unknown as Queue<DispatchJobData>,
+      cancellations as unknown as OrderCancellationService,
+      realtime,
+    );
+
+    relay.onModuleInit();
+    listener?.();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(repository.pendingEvents).toHaveBeenCalledTimes(1);
+    expect(cancellations.sweep).not.toHaveBeenCalled();
+    expect(repository.due).not.toHaveBeenCalled();
+
+    let shutdownDone = false;
+    const shutdownPromise = relay.onModuleDestroy().then(() => {
+      shutdownDone = true;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(shutdownDone).toBe(false);
+    releasePending();
+    await shutdownPromise;
+    expect(shutdownDone).toBe(true);
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
 });

@@ -76,6 +76,7 @@ describe('Real carrier booking contract', () => {
 
     expect(http.request).toHaveBeenCalledWith(
       expect.objectContaining({
+        timeoutMs: 20000,
         data: expect.objectContaining({
           products: [
             expect.objectContaining({

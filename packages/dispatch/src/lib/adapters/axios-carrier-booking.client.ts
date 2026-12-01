@@ -18,7 +18,7 @@ export class AxiosCarrierBookingHttpClient extends CarrierBookingHttpClient {
         headers: input.headers,
         params: input.params,
         data: input.data,
-        timeout: 8000,
+        timeout: input.timeoutMs ?? 8000,
         maxRedirects: 0,
         maxBodyLength: 65536,
         maxContentLength: 262144,

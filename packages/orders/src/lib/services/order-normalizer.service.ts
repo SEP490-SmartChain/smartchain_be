@@ -25,6 +25,7 @@ export class OrderNormalizerService {
     // Dependency failures must retry the job, never mark a valid address FAILED.
     // Fetch before acquiring the transaction/order lock.
     const divisions = await this.directory.get();
+    let validated = false;
     await this.db.withSystemJobContext(
       ORDER_NORMALIZE_JOB,
       'orders.update',
@@ -60,6 +61,7 @@ export class OrderNormalizerService {
           : [];
         const held = risk?.held === true;
         const status = !isValid ? 'FAILED' : held ? 'ON_HOLD' : 'VALIDATED';
+        validated = status === 'VALIDATED';
         const now = new Date();
         await tx.order.updateMany({
           where: { id: order.id, tenantId: job.tenantId, status: 'RECEIVED' },
@@ -123,5 +125,10 @@ export class OrderNormalizerService {
       { tenantId: job.tenantId, jobId: job.orderId },
     );
     void this.realtime?.publishWakeup('outbox_realtime').catch(() => undefined);
+    if (validated) {
+      void this.realtime
+        ?.publishWakeup('allocation_relay')
+        .catch(() => undefined);
+    }
   }
 }

@@ -306,9 +306,9 @@ function submitCountFixture(
       receivedQty: input.receivedQty,
       receiptVersion: version,
       countedAt: reviewedAt,
-      lots: physicalLots.map((lot) => ({
-        recordId: line.recordId,
-        lotId: 'lot-id',
+      lots: physicalLots.map((lot, idx) => ({
+        recordId: idx === 0 ? line.recordId : `${line.recordId}-${idx}`,
+        lotId: idx === 0 ? 'lot-id' : `lot-id-${idx}`,
         lotCode: lot.lotCode?.trim() || 'RCV-created',
         lotCodeSource: lot.lotCode?.trim() ? 'PACKAGING' : 'RECEIVING',
         receivedQty: lot.receivedQty,
@@ -371,17 +371,25 @@ function submitCountFixture(
     inspectionIds: ['inspection-id'],
     discrepancyIds: [],
   });
+  const reportDiscrepancy = jest.fn(async () => {
+    version++;
+    return { id: 'discrepancy-id' };
+  });
   const tx = {
     receiptReview: { findFirst: findReview },
     receiptEvidence: { findFirst: findVideo },
     receiptCount: { count: countOwned },
+    tenant: {
+      findUnique: jest.fn().mockResolvedValue({ name: 'Seller Test' }),
+    },
+    outboxEvent: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
   };
   const adapter = new MobileInboundServiceAdapter(
     { get: jest.fn().mockResolvedValue(asn) } as unknown as AsnService,
     {} as AsnArrivalService,
     { get: getWorkspace, record } as unknown as ReceiptCountService,
     { propose } as unknown as ReceiptInspectionService,
-    {} as ReceiptDiscrepancyService,
+    { report: reportDiscrepancy } as unknown as ReceiptDiscrepancyService,
     {
       get: reviewState,
       decide,
@@ -473,15 +481,63 @@ describe('MobileInboundServiceAdapter.submitCount', () => {
     );
   });
 
+  it('finalizes under Staff when no lot code was declared and ORCA generates one eligible lot', async () => {
+    const fixture = submitCountFixture({ declaredLotCode: null });
+
+    const result = await fixture.submit({
+      ...fixture.input,
+      lines: [
+        {
+          inboundLineId: LINE_ID,
+          actualReceivedQty: 50,
+          lots: [{ receivedQty: 50 }],
+        },
+      ],
+    });
+
+    expect(result.requiresWarehouseReview).not.toBe(true);
+    expect(fixture.propose).toHaveBeenCalledTimes(1);
+    expect(fixture.finalize).toHaveBeenCalledWith(
+      ASN_ID,
+      expect.objectContaining({ decision: 'APPROVE' }),
+      expect.objectContaining({
+        warehouseId: WAREHOUSE_ID,
+        action: 'asn_review.update',
+      }),
+    );
+    expect(fixture.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('finalizes under Staff when no lot code was declared and Staff scans one packaging lot', async () => {
+    const fixture = submitCountFixture({ declaredLotCode: null });
+
+    const result = await fixture.submit();
+
+    expect(result.requiresWarehouseReview).not.toBe(true);
+    expect(fixture.finalize).toHaveBeenCalledTimes(1);
+    expect(fixture.post).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
-    { declaredLotCode: null },
     { declaredLotCode: 'LO-OTHER' },
     { trackExpiry: true },
     { manufactureRequired: true },
-    { quarantinedQty: 50 },
-    { lotStatus: 'RECALLED' },
   ] as const)(
-    'keeps warehouse review for the tracked exception %j',
+    'finalizes under Staff directly to putaway for eligible sellable tracked receipt %j',
+    async (options) => {
+      const fixture = submitCountFixture(options);
+
+      await expect(fixture.submit()).resolves.not.toMatchObject({
+        requiresWarehouseReview: true,
+      });
+      expect(fixture.propose).toHaveBeenCalledTimes(1);
+      expect(fixture.finalize).toHaveBeenCalledTimes(1);
+      expect(fixture.post).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([{ quarantinedQty: 50 }, { lotStatus: 'RECALLED' }] as const)(
+    'keeps warehouse review when a tracked lot is quarantined or blocked %j',
     async (options) => {
       const fixture = submitCountFixture(options);
 
@@ -510,7 +566,7 @@ describe('MobileInboundServiceAdapter.submitCount', () => {
       lots: [{ lotCode: LOT_CODE, receivedQty: 48 }],
     },
   ])(
-    'keeps warehouse review for a generated, split or short count %j',
+    'finalizes directly to putaway for generated, split, or discrepancy sellable count %j',
     async (line) => {
       const fixture = submitCountFixture();
       const shortage = line.actualReceivedQty < 50;
@@ -522,10 +578,10 @@ describe('MobileInboundServiceAdapter.submitCount', () => {
           ...(shortage ? { discrepancyNote: 'Thiếu 2 gói' } : {}),
           lines: [{ inboundLineId: LINE_ID, ...line }],
         }),
-      ).resolves.toMatchObject({ requiresWarehouseReview: true });
-      expect(fixture.propose).not.toHaveBeenCalled();
-      expect(fixture.finalize).not.toHaveBeenCalled();
-      expect(fixture.post).not.toHaveBeenCalled();
+      ).resolves.not.toMatchObject({ requiresWarehouseReview: true });
+      expect(fixture.propose).toHaveBeenCalledTimes(line.lots.length);
+      expect(fixture.finalize).toHaveBeenCalledTimes(1);
+      expect(fixture.post).toHaveBeenCalledTimes(line.lots.length);
     },
   );
 
@@ -634,7 +690,7 @@ describe('MobileInboundServiceAdapter.submitCount', () => {
   });
 
   it('does not continue work on a count recorded by another staff member', async () => {
-    const fixture = submitCountFixture({ declaredLotCode: 'LO-OTHER' });
+    const fixture = submitCountFixture({ quarantinedQty: 50 });
     await expect(fixture.submit()).resolves.toMatchObject({
       requiresWarehouseReview: true,
     });

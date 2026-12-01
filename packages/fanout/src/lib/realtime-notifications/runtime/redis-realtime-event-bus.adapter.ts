@@ -59,6 +59,10 @@ const VALID_WAKEUPS: ReadonlySet<string> = new Set<RealtimeWakeupTopic>([
   'commercial_signnow',
   'commercial_activation',
   'outbox_realtime',
+  'order_outbox',
+  'allocation_relay',
+  'pick_wave',
+  'dispatch_relay',
 ]);
 
 function isWakeupTopic(raw: string): raw is RealtimeWakeupTopic {

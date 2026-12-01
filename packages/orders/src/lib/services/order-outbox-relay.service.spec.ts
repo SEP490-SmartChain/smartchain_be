@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import type { Queue } from 'bullmq';
 import type { PrismaService } from '@orca/db';
+import type { RealtimeEventBusPort, RealtimeWakeupTopic } from '@orca/shared';
 import type { NormalizeOrderJob } from '../domain/order-intake.types';
 import { OrderOutboxRelayService } from './order-outbox-relay.service';
 
@@ -59,5 +60,39 @@ describe('Order outbox relay durability', () => {
     expect(queue.add.mock.invocationCallOrder[0] ?? Infinity).toBeLessThan(
       outboxEvent.updateMany.mock.invocationCallOrder[0] ?? -Infinity,
     );
+  });
+
+  it('triggers an immediate relay when an order_outbox wakeup arrives', async () => {
+    let listener: (() => void) | undefined;
+    const unsubscribe = jest.fn();
+    const realtime = {
+      subscribeWakeup: jest.fn((topic: RealtimeWakeupTopic, fn: () => void) => {
+        if (topic === 'order_outbox') listener = fn;
+        return unsubscribe;
+      }),
+    } as unknown as RealtimeEventBusPort;
+    const wakeupRelay = new OrderOutboxRelayService(
+      db as unknown as PrismaService,
+      queue as unknown as Queue<NormalizeOrderJob>,
+      realtime,
+    );
+    const prevNodeEnv = process.env['NODE_ENV'];
+    const prevJestWorkerId = process.env['JEST_WORKER_ID'];
+    try {
+      delete process.env['NODE_ENV'];
+      delete process.env['JEST_WORKER_ID'];
+      wakeupRelay.onApplicationBootstrap();
+      expect(listener).toBeDefined();
+
+      listener?.();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(queue.add).toHaveBeenCalledTimes(1);
+    } finally {
+      await wakeupRelay.onApplicationShutdown();
+      if (prevNodeEnv !== undefined) process.env['NODE_ENV'] = prevNodeEnv;
+      if (prevJestWorkerId !== undefined)
+        process.env['JEST_WORKER_ID'] = prevJestWorkerId;
+    }
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
 });

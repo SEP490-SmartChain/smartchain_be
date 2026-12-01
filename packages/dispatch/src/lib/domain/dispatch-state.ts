@@ -54,6 +54,30 @@ export function retryDelayMs(retryIndex: number, jitter: number): number {
     throw dispatchFailure('INVALID_RETRY_POLICY');
   return 2000 * 2 ** retryIndex + Math.floor(jitter * 1000);
 }
+/**
+ * Progressive backoff for verifying an uncertain booking by partner reference:
+ * fast on the first check (2s when the carrier already reported ORDER_ID_EXIST,
+ * 3s right after a create timeout), then 8s -> 15s -> 30s cap, with bounded
+ * jitter to prevent thundering-herd retries when a carrier recovers.
+ */
+export function verificationDelayMs(
+  verifyCount: number,
+  reason?: string,
+  jitter = 0,
+): number {
+  if (!Number.isFinite(jitter) || jitter < 0 || jitter >= 1)
+    throw dispatchFailure('INVALID_RETRY_POLICY');
+  const step =
+    Number.isInteger(verifyCount) && verifyCount > 0 ? verifyCount : 0;
+  const schedule = [3000, 8000, 15000, 30000] as const;
+  const base =
+    reason === 'DISPATCH.CARRIER_REFERENCE_EXISTS' && step === 0
+      ? 2000
+      : (schedule[Math.min(step, schedule.length - 1)] ?? 30000);
+  if (jitter === 0) return base;
+  if (base >= 30_000) return 30_000 - Math.floor(4500 * jitter);
+  return Math.min(30_000, base + Math.floor(base * 0.2 * jitter));
+}
 /** Only verified absence may return an uncertain booking to CREATE. */
 export function reconcileBooking(
   progress: BookingProgress,

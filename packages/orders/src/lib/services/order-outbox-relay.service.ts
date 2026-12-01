@@ -1,13 +1,16 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import {
+  Inject,
   Injectable,
   Logger,
+  Optional,
   type OnApplicationBootstrap,
   type OnApplicationShutdown,
 } from '@nestjs/common';
 import { Queue } from 'bullmq';
 
 import { PrismaService } from '@orca/db';
+import { RealtimeEventBusPort } from '@orca/shared';
 
 import {
   ORDER_NORMALIZE_JOB,
@@ -16,6 +19,9 @@ import {
   type NormalizeOrderJob,
 } from '../domain/order-intake.types';
 
+const ORDER_OUTBOX_FALLBACK_POLL_MS = 2_000;
+const MAX_WAKEUP_DRAIN_CYCLES = 8;
+
 /** The DB is the durable queue source. Redis outages keep events pending for replay. */
 @Injectable()
 export class OrderOutboxRelayService
@@ -23,37 +29,80 @@ export class OrderOutboxRelayService
 {
   private readonly logger = new Logger(OrderOutboxRelayService.name);
   private timer: NodeJS.Timeout | null = null;
-  private isRunning = false;
+  private yieldTimer: NodeJS.Immediate | null = null;
+  private unsubscribeWakeup?: () => void;
+  private activeTick: Promise<void> | null = null;
+  private wakeupQueued = false;
+  private shuttingDown = false;
   constructor(
     private readonly db: PrismaService,
     @InjectQueue(ORDER_NORMALIZE_QUEUE)
     private readonly queue: Queue<NormalizeOrderJob>,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
 
   onApplicationBootstrap(): void {
     if (process.env['NODE_ENV'] === 'test' || process.env['JEST_WORKER_ID'])
       return;
+    this.shuttingDown = false;
+    this.unsubscribeWakeup = this.realtime?.subscribeWakeup(
+      'order_outbox',
+      () => {
+        void this.tick();
+      },
+    );
     this.timer = setInterval(() => {
       void this.tick();
-    }, 5000);
+    }, ORDER_OUTBOX_FALLBACK_POLL_MS);
     this.timer.unref();
   }
-  onApplicationShutdown(): void {
+  async onApplicationShutdown(): Promise<void> {
+    this.shuttingDown = true;
     if (this.timer) clearInterval(this.timer);
+    if (this.yieldTimer) clearImmediate(this.yieldTimer);
+    this.timer = null;
+    this.yieldTimer = null;
+    this.unsubscribeWakeup?.();
+    this.unsubscribeWakeup = undefined;
+    await this.activeTick;
   }
 
-  private async tick(): Promise<void> {
-    if (this.isRunning) return;
-    this.isRunning = true;
+  private tick(): Promise<void> {
+    if (this.shuttingDown) return Promise.resolve();
+    this.wakeupQueued = true;
+    if (this.activeTick) return this.activeTick;
+    const run = this.drain().finally(() => {
+      if (this.activeTick === run) this.activeTick = null;
+      if (!this.shuttingDown && this.wakeupQueued) {
+        this.yieldTimer = setImmediate(() => {
+          this.yieldTimer = null;
+          void this.tick();
+        });
+      }
+    });
+    this.activeTick = run;
+    return run;
+  }
+
+  private async drain(): Promise<void> {
+    let cycles = 0;
     try {
-      await this.relay();
+      while (
+        !this.shuttingDown &&
+        this.wakeupQueued &&
+        cycles < MAX_WAKEUP_DRAIN_CYCLES
+      ) {
+        cycles += 1;
+        this.wakeupQueued = false;
+        await this.relay();
+      }
     } catch {
       this.logger.error({
         event: 'order_outbox_relay_failed',
         code: 'ORDERS.RELAY_UNAVAILABLE',
       });
-    } finally {
-      this.isRunning = false;
     }
   }
 

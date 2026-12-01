@@ -418,6 +418,9 @@ export class SellerWithdrawalService {
             },
           })
           .catch(() => undefined);
+        void this.realtime
+          ?.publishWakeup('allocation_relay')
+          .catch(() => undefined);
         return res;
       });
   }

@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   Logger,
+  Optional,
   type DynamicModule,
   type ModuleMetadata,
   type OnModuleInit,
@@ -12,7 +13,11 @@ import {
 } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { Queue, type Job } from 'bullmq';
-import { ApplicationError, parseRedisConnection } from '@orca/shared';
+import {
+  ApplicationError,
+  RealtimeEventBusPort,
+  parseRedisConnection,
+} from '@orca/shared';
 import { DispatchModule } from './dispatch.module';
 import { DispatchService } from './services/dispatch.service';
 import { OrderCancellationService } from './services/order-cancellation.service';
@@ -28,6 +33,10 @@ import {
 } from './domain/dispatch-state';
 
 const DISPATCH_PAGE_SIZE = 25;
+const DISPATCH_RELAY_CONCURRENCY = 4;
+const DISPATCH_HOT_POLL_MS = 1_000;
+const DISPATCH_CANCELLATION_POLL_MS = 5_000;
+const MAX_WAKEUP_DRAIN_CYCLES = 8;
 const DISPATCH_RELAY_UNAVAILABLE = 'DISPATCH.RELAY_UNAVAILABLE';
 type PendingDispatchEvent = Awaited<
   ReturnType<DispatchRepository['pendingEvents']>
@@ -71,7 +80,11 @@ export class DispatchRelayQueue
   }
 }
 
-@Processor(DISPATCH_QUEUE, { autorun: false, concurrency: 4 })
+@Processor(DISPATCH_QUEUE, {
+  autorun: false,
+  concurrency: 4,
+  lockDuration: 60_000,
+})
 @Injectable()
 export class DispatchProcessor
   extends WorkerHost
@@ -102,8 +115,15 @@ export class DispatchProcessor
 @Injectable()
 export class DispatchRelay implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(DispatchRelay.name);
-  private timer: ReturnType<typeof setInterval> | undefined;
-  private running = false;
+  private hotTimer: ReturnType<typeof setInterval> | undefined;
+  private cancellationTimer: ReturnType<typeof setInterval> | undefined;
+  private yieldTimer: ReturnType<typeof setImmediate> | undefined;
+  private unsubscribeWakeup: (() => void) | undefined;
+  private activeTick: Promise<void> | null = null;
+  private pendingOutbox = false;
+  private pendingDue = false;
+  private pendingCancellations = false;
+  private shuttingDown = false;
   private pendingScan: DispatchEventScan | undefined;
   constructor(
     private readonly repository: DispatchRepository,
@@ -111,13 +131,40 @@ export class DispatchRelay implements OnModuleInit, OnModuleDestroy {
     private readonly config: ConfigService,
     @Inject(DispatchRelayQueue) private readonly queue: Queue<DispatchJobData>,
     private readonly cancellations: OrderCancellationService,
+    @Optional()
+    @Inject(RealtimeEventBusPort)
+    private readonly realtime?: RealtimeEventBusPort,
   ) {}
   onModuleInit(): void {
-    this.timer = setInterval(() => void this.tick(), 1000);
-    this.timer.unref();
+    this.shuttingDown = false;
+    this.unsubscribeWakeup = this.realtime?.subscribeWakeup(
+      'dispatch_relay',
+      () => {
+        void this.scheduleRun({ outbox: true });
+      },
+    );
+    this.hotTimer = setInterval(
+      () => void this.scheduleRun({ outbox: true, due: true }),
+      DISPATCH_HOT_POLL_MS,
+    );
+    this.hotTimer.unref();
+    this.cancellationTimer = setInterval(
+      () => void this.scheduleRun({ cancellations: true }),
+      DISPATCH_CANCELLATION_POLL_MS,
+    );
+    this.cancellationTimer.unref();
   }
-  onModuleDestroy(): void {
-    if (this.timer) clearInterval(this.timer);
+  async onModuleDestroy(): Promise<void> {
+    this.shuttingDown = true;
+    if (this.hotTimer) clearInterval(this.hotTimer);
+    if (this.cancellationTimer) clearInterval(this.cancellationTimer);
+    if (this.yieldTimer) clearImmediate(this.yieldTimer);
+    this.hotTimer = undefined;
+    this.cancellationTimer = undefined;
+    this.yieldTimer = undefined;
+    this.unsubscribeWakeup?.();
+    this.unsubscribeWakeup = undefined;
+    await this.activeTick;
   }
   private async enqueue(job: DispatchJobData, version: number): Promise<void> {
     await this.queue.add('label', job, {
@@ -206,7 +253,17 @@ export class DispatchRelay implements OnModuleInit, OnModuleDestroy {
       DISPATCH_PAGE_SIZE,
       scan,
     );
-    for (const event of events) await this.publishEvent(event);
+    for (
+      let index = 0;
+      index < events.length;
+      index += DISPATCH_RELAY_CONCURRENCY
+    ) {
+      await Promise.all(
+        events
+          .slice(index, index + DISPATCH_RELAY_CONCURRENCY)
+          .map((event) => this.publishEvent(event)),
+      );
+    }
     const last = events.at(-1);
     // Finish a bounded scan before coming back to rows still eligible at its head.
     this.pendingScan =
@@ -244,19 +301,67 @@ export class DispatchRelay implements OnModuleInit, OnModuleDestroy {
   }
 
   async tick(): Promise<void> {
-    if (this.running) return;
-    this.running = true;
-    try {
-      await this.cancellations
-        .sweep()
-        .catch(() => this.phaseUnavailable('cancellations'));
-      if (this.config.get<string>('DISPATCH_ENABLED') !== 'true') return;
-      await this.scanPendingEvents().catch(() =>
-        this.phaseUnavailable('outbox'),
-      );
-      await this.scanDueShipments().catch(() => this.phaseUnavailable('due'));
-    } finally {
-      this.running = false;
+    await this.scheduleRun({
+      cancellations: true,
+      outbox: true,
+      due: true,
+    });
+  }
+
+  private scheduleRun(scope: {
+    cancellations?: boolean;
+    outbox?: boolean;
+    due?: boolean;
+  }): Promise<void> {
+    if (this.shuttingDown) return Promise.resolve();
+    if (scope.cancellations) this.pendingCancellations = true;
+    if (scope.outbox) this.pendingOutbox = true;
+    if (scope.due) this.pendingDue = true;
+    if (this.activeTick) return this.activeTick;
+    const run = this.drain().finally(() => {
+      if (this.activeTick === run) this.activeTick = null;
+      if (
+        !this.shuttingDown &&
+        (this.pendingCancellations || this.pendingOutbox || this.pendingDue)
+      ) {
+        this.yieldTimer = setImmediate(() => {
+          this.yieldTimer = undefined;
+          void this.scheduleRun({});
+        });
+      }
+    });
+    this.activeTick = run;
+    return run;
+  }
+
+  private async drain(): Promise<void> {
+    let cycles = 0;
+    while (
+      !this.shuttingDown &&
+      cycles < MAX_WAKEUP_DRAIN_CYCLES &&
+      (this.pendingCancellations || this.pendingOutbox || this.pendingDue)
+    ) {
+      cycles += 1;
+      const runCancellations = this.pendingCancellations;
+      const runOutbox = this.pendingOutbox;
+      const runDue = this.pendingDue;
+      this.pendingCancellations = false;
+      this.pendingOutbox = false;
+      this.pendingDue = false;
+      if (runCancellations) {
+        await this.cancellations
+          .sweep()
+          .catch(() => this.phaseUnavailable('cancellations'));
+      }
+      if (this.config.get<string>('DISPATCH_ENABLED') !== 'true') continue;
+      if (runOutbox) {
+        await this.scanPendingEvents().catch(() =>
+          this.phaseUnavailable('outbox'),
+        );
+      }
+      if (runDue) {
+        await this.scanDueShipments().catch(() => this.phaseUnavailable('due'));
+      }
     }
   }
 }

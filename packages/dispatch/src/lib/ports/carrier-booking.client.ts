@@ -90,6 +90,7 @@ export interface BookingHttpRequest {
   readonly headers: Readonly<Record<string, string>>;
   readonly params?: Readonly<Record<string, string>>;
   readonly data?: unknown;
+  readonly timeoutMs?: number;
 }
 export abstract class CarrierBookingHttpClient {
   abstract request(
