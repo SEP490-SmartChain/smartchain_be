@@ -37,7 +37,7 @@ function pressure(resource) {
     };
     return { someAvg10: average('some'), fullAvg10: average('full') };
   } catch {
-    // Linux pressure metrics are optional on self-hosted runners.
+    // Linux pressure metrics are optional on ubuntu-latest runners.
     return null;
   }
 }

@@ -56,6 +56,9 @@ const statements = [
     IF to_regprocedure('public.orca_dispatch_freight_ledger_write(uuid,uuid,text,text,numeric,text,uuid,text,text,uuid,timestamptz,timestamptz)') IS NOT NULL THEN
       GRANT EXECUTE ON FUNCTION public.orca_dispatch_freight_ledger_write(uuid,uuid,text,text,numeric,text,uuid,text,text,uuid,timestamptz,timestamptz) TO ${APP_ROLE};
     END IF;
+    IF to_regprocedure('public.orca_packing_dispatch_holds(uuid[])') IS NOT NULL THEN
+      GRANT EXECUTE ON FUNCTION public.orca_packing_dispatch_holds(uuid[]) TO ${APP_ROLE};
+    END IF;
   END $$;`,
   // Migrations own this role's scoped grants and RLS. Do not grant worker blanket access.
   `DO $$ BEGIN

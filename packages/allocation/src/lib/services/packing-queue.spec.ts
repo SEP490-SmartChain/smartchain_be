@@ -21,9 +21,12 @@ const parcel = {
 
 function fixture(rows = [parcel], allowed = true) {
   const findMany = jest.fn().mockResolvedValue(rows);
+  const findFirst = jest.fn();
+  const productFindMany = jest.fn().mockResolvedValue([]);
   const raw = jest.fn().mockResolvedValue([{ allowed }]);
   const tx = {
-    fulfillmentOrder: { findMany },
+    fulfillmentOrder: { findMany, findFirst },
+    product: { findMany: productFindMany },
     $queryRaw: raw,
   } as unknown as Prisma.TransactionClient;
   const db = {
@@ -34,7 +37,7 @@ function fixture(rows = [parcel], allowed = true) {
       ) => run(tx),
     ),
   } as unknown as PrismaService;
-  return { service: new PackingService(db), findMany, raw };
+  return { service: new PackingService(db), findMany, findFirst, raw };
 }
 
 describe('PackingService.list', () => {
@@ -113,5 +116,107 @@ describe('PackingService.list', () => {
     await expect(f.service.list(context)).rejects.toMatchObject({
       code: 'PACK.NOT_FOUND',
     });
+  });
+
+  it('includes non-financial dispatchHold metadata when includeDisplay is enabled', async () => {
+    const second = {
+      ...parcel,
+      id: '00000000-0000-4000-8000-000000000004',
+      status: 'PACKED',
+    };
+    const third = {
+      ...parcel,
+      id: '00000000-0000-4000-8000-000000000006',
+      status: 'PACKED',
+    };
+    const f = fixture([parcel, second, third]);
+    const parent = {
+      id: '00000000-0000-4000-8000-000000000005',
+      status: 'ALLOCATED',
+      ready: true,
+      recipientName: 'Synthetic recipient',
+      recipientPhone: '0900000000',
+      recipientAddress: 'Synthetic address',
+    };
+    f.raw
+      .mockResolvedValueOnce([{ allowed: true }])
+      .mockResolvedValueOnce([
+        {
+          fulfillmentOrderId: second.id,
+          dispatchHold: 'SELLER_FREIGHT_REVIEW',
+        },
+        {
+          fulfillmentOrderId: third.id,
+          dispatchHold: 'SELLER_COD_APPROVAL',
+        },
+      ])
+      .mockResolvedValueOnce([{ ...parent, code: 'ORDER-A' }])
+      .mockResolvedValueOnce([{ ...parent, code: 'ORDER-B' }])
+      .mockResolvedValueOnce([{ ...parent, code: 'ORDER-C' }]);
+
+    const result = await f.service.list(context, undefined, true);
+
+    expect(result).toEqual({
+      items: [
+        { ...parcel, orderCode: 'ORDER-A', dispatchHold: null },
+        {
+          ...second,
+          orderCode: 'ORDER-B',
+          dispatchHold: 'SELLER_FREIGHT_REVIEW',
+        },
+        {
+          ...third,
+          orderCode: 'ORDER-C',
+          dispatchHold: 'SELLER_COD_APPROVAL',
+        },
+      ],
+      nextCursor: null,
+    });
+    expect(f.raw.mock.calls[1]?.slice(1)).toEqual([
+      [parcel.id, second.id, third.id],
+    ]);
+  });
+});
+
+describe('PackingService.detail', () => {
+  it('omits dispatchHold by default and includes it when includeDisplay is enabled', async () => {
+    const parent = {
+      id: '00000000-0000-4000-8000-000000000005',
+      status: 'ALLOCATED',
+      ready: true,
+      code: 'ORCA-HOLD-01',
+      recipientName: 'Synthetic recipient',
+      recipientPhone: '0900000000',
+      recipientAddress: 'Synthetic address',
+    };
+    const row = {
+      ...parcel,
+      status: 'PACKED',
+      items: [],
+      orcaPackingRecordFulfillmentOrderId: [],
+      shipments: [],
+    };
+
+    const legacy = fixture();
+    legacy.findFirst.mockResolvedValueOnce(row);
+    legacy.raw
+      .mockResolvedValueOnce([{ allowed: true }])
+      .mockResolvedValueOnce([parent]);
+    const legacyDetail = await legacy.service.detail(context, parcel.id);
+    expect('dispatchHold' in legacyDetail).toBe(false);
+
+    const v2 = fixture();
+    v2.findFirst.mockResolvedValueOnce(row);
+    v2.raw
+      .mockResolvedValueOnce([{ allowed: true }])
+      .mockResolvedValueOnce([parent])
+      .mockResolvedValueOnce([
+        {
+          fulfillmentOrderId: parcel.id,
+          dispatchHold: 'SELLER_FREIGHT_REVIEW',
+        },
+      ]);
+    const v2Detail = await v2.service.detail(context, parcel.id, true);
+    expect(v2Detail.dispatchHold).toBe('SELLER_FREIGHT_REVIEW');
   });
 });

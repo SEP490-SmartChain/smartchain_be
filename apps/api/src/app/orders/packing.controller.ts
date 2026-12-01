@@ -8,7 +8,12 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiQuery,
+  ApiTags,
+} from '@nestjs/swagger';
 
 import {
   PackingService,
@@ -46,6 +51,13 @@ export class PackingController {
 
   @Get('parcels')
   @ApiOkEnvelope(PackingQueueView)
+  @ApiQuery({
+    name: 'displayContract',
+    required: false,
+    enum: ['2'],
+    description:
+      'Include non-financial dispatch hold status (e.g. awaiting seller freight or COD approval).',
+  })
   @RequireRoles('WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF')
   @RequireOrcaAction('packing.read')
   @ApiOperation({
@@ -57,14 +69,23 @@ export class PackingController {
     warehouseId: string,
     @Query('cursor', new ParseUUIDPipe({ version: '4', optional: true }))
     cursor?: string,
+    @Query('displayContract') displayContract?: string,
   ) {
     return this.packing.list(
       orcaDatabaseContext(actor, 'packing.read', { warehouseId }),
       cursor,
+      displayContract === '2',
     );
   }
   @Get('parcels/:id')
   @ApiOkEnvelope(PackingDetailView)
+  @ApiQuery({
+    name: 'displayContract',
+    required: false,
+    enum: ['2'],
+    description:
+      'Include non-financial dispatch hold status (e.g. awaiting seller freight or COD approval).',
+  })
   @RequireRoles('WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF')
   @RequireOrcaAction('packing.read')
   @ApiOperation({
@@ -76,10 +97,12 @@ export class PackingController {
     @Query('warehouseId', new ParseUUIDPipe({ version: '4' }))
     warehouseId: string,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Query('displayContract') displayContract?: string,
   ) {
     return this.packing.detail(
       orcaDatabaseContext(actor, 'packing.read', { warehouseId }),
       id,
+      displayContract === '2',
     );
   }
   @Post('parcels/:id/pack')

@@ -23,7 +23,10 @@ import type {
   SignManifestDto,
   RemoveManifestShipmentDto,
 } from '../dto/packing.dto';
-import type { PackingQueueView } from '../dto/packing-view.dto';
+import type {
+  PackingDispatchHold,
+  PackingQueueView,
+} from '../dto/packing-view.dto';
 
 function failure(
   code: string,
@@ -50,6 +53,10 @@ interface ParentView {
   recipientName: string;
   recipientPhone: string;
   recipientAddress: string;
+}
+interface PackingDispatchHoldRow {
+  fulfillmentOrderId: string;
+  dispatchHold: PackingDispatchHold | null;
 }
 
 @Injectable()
@@ -156,6 +163,7 @@ export class PackingService {
   async list(
     context: OrcaDatabaseContext,
     cursor?: string,
+    includeDisplay = false,
   ): Promise<PackingQueueView> {
     return this.db.withOrcaActor(context, async (tx) => {
       await this.authorize(tx, context);
@@ -178,8 +186,15 @@ export class PackingService {
         orderBy: { id: 'asc' },
         take: 51,
       });
+      const visible = rows.slice(0, 50);
+      const holds = includeDisplay
+        ? await this.dispatchHolds(
+            tx,
+            visible.map((row) => row.id),
+          )
+        : null;
       const items: PackingQueueView['items'] = [];
-      for (const row of rows.slice(0, 50)) {
+      for (const row of visible) {
         const parent = await this.parent(tx, row.id, false);
         items.push({
           id: row.id,
@@ -187,6 +202,7 @@ export class PackingService {
           version: row.version,
           sequenceNo: row.sequenceNo,
           orderCode: parent.code,
+          ...(holds ? { dispatchHold: holds.get(row.id) ?? null } : {}),
         });
       }
       return {
@@ -196,7 +212,11 @@ export class PackingService {
     });
   }
 
-  async detail(context: OrcaDatabaseContext, id: string) {
+  async detail(
+    context: OrcaDatabaseContext,
+    id: string,
+    includeDisplay = false,
+  ) {
     return this.db.withOrcaActor(context, async (tx) => {
       await this.authorize(tx, context);
       const parent = await this.parent(tx, id, false);
@@ -242,12 +262,16 @@ export class PackingService {
         where: { id: { in: parcel.items.map((i) => i.productId) } },
         select: { id: true, sku: true, name: true },
       });
+      const holds = includeDisplay
+        ? await this.dispatchHolds(tx, [parcel.id])
+        : null;
       return {
         id: parcel.id,
         status: parcel.status,
         version: parcel.version,
         sequenceNo: parcel.sequenceNo,
         orderCode: parent.code,
+        ...(holds ? { dispatchHold: holds.get(parcel.id) ?? null } : {}),
         recipientName: parent.recipientName,
         recipientPhone: parent.recipientPhone,
         recipientAddress: parent.recipientAddress,
@@ -835,6 +859,19 @@ export class PackingService {
         },
       );
     });
+  }
+
+  private async dispatchHolds(
+    tx: Prisma.TransactionClient,
+    parcelIds: string[],
+  ): Promise<Map<string, PackingDispatchHold | null>> {
+    if (!parcelIds.length) return new Map();
+    const rows = await tx.$queryRaw<
+      PackingDispatchHoldRow[]
+    >`SELECT * FROM public.orca_packing_dispatch_holds(${parcelIds}::uuid[])`;
+    return new Map(
+      rows.map((row) => [row.fulfillmentOrderId, row.dispatchHold ?? null]),
+    );
   }
 
   private async parent(

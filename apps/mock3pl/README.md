@@ -103,7 +103,7 @@ Manual event options come from the server's current `allowedEvents`, not a secon
 The CSV v1 download is enabled only when a delivered/returned parcel is loaded. This console
 redesign does not add SSE, public buyer tracking or the remaining financial workflows.
 
-Archivo 400/500/600/700 is self-hosted in Latin/Latin-ext/Vietnamese subsets. The font files are
+Archivo 400/500/600/700 is ubuntu-latest in Latin/Latin-ext/Vietnamese subsets. The font files are
 copied from the frontend's existing `@fontsource/archivo` 5.2.8 installation without modification;
 SIL Open Font License is retained at `src/assets/fonts/LICENSE-Archivo.txt`. The build copies these
 files to `dist/apps/mock3pl/assets/fonts`; only allowlisted font/license names are served publicly.
