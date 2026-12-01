@@ -1959,7 +1959,9 @@ export class DispatchRepository {
   async list(
     context: OrcaDatabaseContext,
     query: { limit: number; cursor?: string; warehouseId?: string },
+    options?: { readonly includeAmounts?: boolean },
   ) {
+    const includeAmounts = options?.includeAmounts === true;
     return this.db.withOrcaActor(
       {
         ...context,
@@ -1983,6 +1985,8 @@ export class DispatchRepository {
             carrierId: true,
             serviceId: true,
             trackingNumber: true,
+            direction: true,
+            chargeableWeightG: true,
             bookingState: true,
             status: true,
             labelUrl: true,
@@ -1991,6 +1995,21 @@ export class DispatchRepository {
             version: true,
             failureCode: true,
             createdAt: true,
+            tenant: { select: { name: true, slug: true } },
+            orcaWarehouse: { select: { code: true, name: true } },
+            fulfillmentOrder: {
+              select: {
+                sequenceNo: true,
+                ...(includeAmounts ? { codAmount: true } : {}),
+              },
+            },
+            ...(includeAmounts
+              ? {
+                  codAmountVnd: true,
+                  carrierChargedFeeVnd: true,
+                  sellerFreightSnapshotVnd: true,
+                }
+              : {}),
           },
           // Shipment ids are random UUIDs, so newest-first needs createdAt with id as tie-break.
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -2000,11 +2019,7 @@ export class DispatchRepository {
         return {
           items: items
             .slice(0, query.limit)
-            .map(({ labelUrl, dispatchSnapshot, candidateIndex, ...r }) => ({
-              ...r,
-              carrierCode: this.carrierCode(dispatchSnapshot, candidateIndex),
-              labelAvailable: !!labelUrl,
-            })),
+            .map((row) => this.toShipmentView(row, includeAmounts)),
           pagination: {
             limit: query.limit,
             hasNext: items.length > query.limit,
@@ -2032,7 +2047,12 @@ export class DispatchRepository {
         >`SELECT * FROM orca_dispatch_health_directory()`,
     );
   }
-  async detail(context: OrcaDatabaseContext, id: string) {
+  async detail(
+    context: OrcaDatabaseContext,
+    id: string,
+    options?: { readonly includeAmounts?: boolean },
+  ) {
+    const includeAmounts = options?.includeAmounts === true;
     return this.db.withOrcaActor(
       { ...context, action: 'shipment.read' },
       async (tx) => {
@@ -2052,6 +2072,8 @@ export class DispatchRepository {
             carrierId: true,
             serviceId: true,
             trackingNumber: true,
+            direction: true,
+            chargeableWeightG: true,
             bookingState: true,
             status: true,
             labelUrl: true,
@@ -2060,20 +2082,113 @@ export class DispatchRepository {
             version: true,
             failureCode: true,
             createdAt: true,
+            tenant: { select: { name: true, slug: true } },
+            orcaWarehouse: { select: { code: true, name: true } },
+            fulfillmentOrder: {
+              select: {
+                sequenceNo: true,
+                ...(includeAmounts ? { codAmount: true } : {}),
+              },
+            },
+            ...(includeAmounts
+              ? {
+                  codAmountVnd: true,
+                  carrierChargedFeeVnd: true,
+                  sellerFreightSnapshotVnd: true,
+                }
+              : {}),
           },
         });
         if (!row) throw dispatchFailure('SHIPMENT_NOT_FOUND');
-        const { labelUrl, dispatchSnapshot, candidateIndex, ...view } = row;
         return {
-          view: {
-            ...view,
-            carrierCode: this.carrierCode(dispatchSnapshot, candidateIndex),
-            labelAvailable: !!labelUrl,
-          },
-          labelKey: labelUrl,
+          view: this.toShipmentView(row, includeAmounts),
+          labelKey: row.labelUrl,
         };
       },
     );
+  }
+  private toShipmentView(
+    row: {
+      readonly id: string;
+      readonly tenantId: string;
+      readonly warehouseId: string | null;
+      readonly fulfillmentOrderId: string;
+      readonly packingRecordId: string | null;
+      readonly carrierId: string;
+      readonly serviceId: string;
+      readonly trackingNumber: string | null;
+      readonly direction?: 'OUTBOUND' | 'RETURN';
+      readonly chargeableWeightG?: number | null;
+      readonly bookingState: string;
+      readonly status: string;
+      readonly labelUrl: string | null;
+      readonly dispatchSnapshot: unknown;
+      readonly candidateIndex: number;
+      readonly version: number;
+      readonly failureCode: string | null;
+      readonly createdAt: Date;
+      readonly tenant?: { readonly name: string; readonly slug: string } | null;
+      readonly orcaWarehouse?: {
+        readonly code: string;
+        readonly name: string;
+      } | null;
+      readonly fulfillmentOrder?: {
+        readonly sequenceNo: number;
+        readonly codAmount?: Prisma.Decimal | null;
+      } | null;
+      readonly codAmountVnd?: Prisma.Decimal | null;
+      readonly carrierChargedFeeVnd?: Prisma.Decimal | null;
+      readonly sellerFreightSnapshotVnd?: Prisma.Decimal | null;
+    },
+    includeAmounts: boolean,
+  ) {
+    const direction = row.direction ?? 'OUTBOUND';
+    const codAmountVnd = includeAmounts
+      ? (row.codAmountVnd?.toFixed(0) ??
+        (direction === 'RETURN'
+          ? '0'
+          : (row.fulfillmentOrder?.codAmount?.toFixed(0) ?? null)))
+      : null;
+    const carrierFee = includeAmounts
+      ? (row.carrierChargedFeeVnd?.toFixed(0) ?? null)
+      : null;
+    const sellerSnapshotFee = includeAmounts
+      ? (row.sellerFreightSnapshotVnd?.toFixed(0) ?? null)
+      : null;
+    const shippingFeeVnd = carrierFee ?? sellerSnapshotFee;
+    const shippingFeeSource: 'CARRIER_CHARGED' | 'ESTIMATED' | null =
+      carrierFee !== null
+        ? 'CARRIER_CHARGED'
+        : sellerSnapshotFee !== null
+          ? 'ESTIMATED'
+          : null;
+    return {
+      id: row.id,
+      tenantId: row.tenantId,
+      tenantName: row.tenant?.name ?? null,
+      tenantSlug: row.tenant?.slug ?? null,
+      warehouseId: row.warehouseId,
+      warehouseCode: row.orcaWarehouse?.code ?? null,
+      warehouseName: row.orcaWarehouse?.name ?? null,
+      fulfillmentOrderId: row.fulfillmentOrderId,
+      parcelNo: row.fulfillmentOrder?.sequenceNo ?? null,
+      packingRecordId: row.packingRecordId,
+      carrierId: row.carrierId,
+      serviceId: row.serviceId,
+      trackingNumber: row.trackingNumber,
+      direction,
+      chargeableWeightG: row.chargeableWeightG ?? null,
+      bookingState: row.bookingState,
+      status: row.status,
+      version: row.version,
+      failureCode: row.failureCode,
+      createdAt: row.createdAt,
+      carrierCode: this.carrierCode(row.dispatchSnapshot, row.candidateIndex),
+      labelAvailable: !!row.labelUrl,
+      codAmountVnd,
+      shippingFeeVnd,
+      shippingFeeSource,
+    };
   }
   private carrierCode(snapshot: unknown, index: number): string | null {
     if (

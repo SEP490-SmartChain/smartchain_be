@@ -229,20 +229,31 @@ describe('InvoiceQueryService.paymentInstructions', () => {
       await f.module.close();
     }
   });
-  it.each(['PLAN', 'ADJUSTMENT'])(
-    'preserves manual instructions without automatic SePay QR for %s',
-    async (kind) => {
-      const f = await fixture(1, 'ISSUED', receiving);
-      try {
-        f.tx.invoice.findFirst.mockResolvedValue(payable(kind));
-        expect(
-          (await f.service.paymentInstructions(actor, id)).bankTransfer,
-        ).toBeUndefined();
-      } finally {
-        await f.module.close();
-      }
-    },
-  );
+  it('preserves manual instructions without automatic SePay QR for ADJUSTMENT', async () => {
+    const f = await fixture(1, 'ISSUED', receiving);
+    try {
+      f.tx.invoice.findFirst.mockResolvedValue(payable('ADJUSTMENT'));
+      expect(
+        (await f.service.paymentInstructions(actor, id)).bankTransfer,
+      ).toBeUndefined();
+    } finally {
+      await f.module.close();
+    }
+  });
+  it('returns SePay QR instructions for PLAN subscription invoices', async () => {
+    const f = await fixture(1, 'ISSUED', receiving);
+    try {
+      f.tx.invoice.findFirst.mockResolvedValue({
+        ...payable('PLAN'),
+        invoiceNo: `SUB-2026-12-${id}`,
+      });
+      const result = await f.service.paymentInstructions(actor, id);
+      expect(result.bankTransfer?.content).toMatch(/^ORCASUB202612/);
+      expect(result.bankTransfer?.qrPayload).toContain('5403750');
+    } finally {
+      await f.module.close();
+    }
+  });
   it('keeps legacy instructions when bank setup is missing', async () => {
     const f = await fixture(1);
     try {

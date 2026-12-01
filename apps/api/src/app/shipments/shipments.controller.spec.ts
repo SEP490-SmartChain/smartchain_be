@@ -221,7 +221,7 @@ describe('Shipment HTTP authorization and binary contract', () => {
       expect((await get(path)).status).toBe(400);
     expect(repository.list).not.toHaveBeenCalled();
   });
-  it('seller list receives authenticated own-tenant context', async () => {
+  it('seller list receives authenticated own-tenant context and hides amounts for SELLER_STAFF', async () => {
     iam.authenticate.mockResolvedValue({
       ...actor,
       actorScope: 'TENANT',
@@ -233,6 +233,53 @@ describe('Shipment HTTP authorization and binary contract', () => {
       actorScope: 'TENANT',
       tenantId,
       action: 'shipment.read',
+    });
+    expect(repository.list.mock.calls[0]?.[2]).toEqual({
+      includeAmounts: false,
+    });
+  });
+  it('enables shipment amount projection for ORCA_ADMIN, OPS_DISPATCHER and SELLER_OWNER while hiding it for WAREHOUSE_MANAGER', async () => {
+    expect((await get('/v1/shipments')).status).toBe(200);
+    expect(repository.list.mock.calls[0]?.[2]).toEqual({
+      includeAmounts: true,
+    });
+
+    repository.list.mockClear();
+    iam.authenticate.mockResolvedValue({
+      ...actor,
+      actorScope: 'PLATFORM',
+      tenantId: null,
+      roles: ['OPS_DISPATCHER'],
+      warehouseIds: [randomUUID()],
+    });
+    expect((await get('/v1/shipments')).status).toBe(200);
+    expect(repository.list.mock.calls[0]?.[2]).toEqual({
+      includeAmounts: true,
+    });
+
+    repository.list.mockClear();
+    iam.authenticate.mockResolvedValue({
+      ...actor,
+      actorScope: 'TENANT',
+      tenantId,
+      roles: ['SELLER_OWNER'],
+    });
+    expect((await get('/v1/shipments')).status).toBe(200);
+    expect(repository.list.mock.calls[0]?.[2]).toEqual({
+      includeAmounts: true,
+    });
+
+    repository.list.mockClear();
+    iam.authenticate.mockResolvedValue({
+      ...actor,
+      actorScope: 'PLATFORM',
+      tenantId: null,
+      roles: ['WAREHOUSE_MANAGER'],
+      warehouseIds: [randomUUID()],
+    });
+    expect((await get('/v1/shipments')).status).toBe(200);
+    expect(repository.list.mock.calls[0]?.[2]).toEqual({
+      includeAmounts: false,
     });
   });
   it('passes the authenticated scope to timeline and rejects invalid pagination', async () => {

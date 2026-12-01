@@ -147,10 +147,11 @@ class RemittanceDto {
   @IsDateString({ strict: true })
   @Matches(/T.*(?:Z|[+-]\d{2}:\d{2})$/)
   receivedAt!: string;
-  @ApiProperty({ minLength: 3, maxLength: 500 })
+  @ApiPropertyOptional({ maxLength: 500 })
+  @IsOptional()
   @IsString()
-  @Length(3, 500)
-  evidenceRef!: string;
+  @Length(0, 500)
+  evidenceRef?: string;
 }
 
 class SepayRemittanceDto {
@@ -343,10 +344,18 @@ export class CarrierSettlementController {
     @Param('batchId', ParseUUIDPipe) batchId: string,
     @Body() body: RemittanceDto,
   ) {
+    const trimmedEvidence = body.evidenceRef?.trim() ?? '';
+    const trimmedRef = body.bankReference.trim();
+    const evidenceRef =
+      trimmedEvidence.length >= 3
+        ? trimmedEvidence
+        : trimmedEvidence
+          ? `${trimmedEvidence} (${trimmedRef})`.slice(0, 500)
+          : `REF:${trimmedRef}`.slice(0, 500);
     return this.batches.linkRemittance(
       orcaDatabaseContext(actor, 'reconciliation.update'),
       batchId,
-      body,
+      { ...body, evidenceRef },
     );
   }
 

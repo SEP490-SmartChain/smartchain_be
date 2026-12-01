@@ -1,5 +1,9 @@
 import 'reflect-metadata';
-import { decideOrcaDatabaseAction } from './orca-database-access';
+import {
+  SHIPMENT_AMOUNT_ROLES,
+  canReadShipmentAmounts,
+  decideOrcaDatabaseAction,
+} from './orca-database-access';
 import type { AuthzPrincipal } from './authz';
 
 const warehouseId = '00000000-0000-4000-8000-000000000003';
@@ -49,6 +53,29 @@ describe('Sprint 5 shipment and integration-health grants', () => {
         decideOrcaDatabaseAction(platform(role, [warehouseId]), 'shipment.read')
           .allowed,
       ).toBe(false);
+  });
+  it('projects shipment COD and freight only to Admin, Ops Dispatcher and Seller Owner', () => {
+    expect([...SHIPMENT_AMOUNT_ROLES].sort()).toEqual(
+      ['OPS_DISPATCHER', 'ORCA_ADMIN', 'SELLER_OWNER'].sort(),
+    );
+    for (const actor of [
+      seller('SELLER_OWNER'),
+      platform('ORCA_ADMIN'),
+      platform('OPS_DISPATCHER', [warehouseId]),
+    ]) {
+      expect(canReadShipmentAmounts(actor)).toBe(true);
+      // Every amount role must already be able to read shipments at all.
+      expect(decideOrcaDatabaseAction(actor, 'shipment.read').allowed).toBe(
+        true,
+      );
+    }
+    for (const actor of [
+      seller('SELLER_STAFF'),
+      platform('WAREHOUSE_MANAGER', [warehouseId]),
+      platform('WAREHOUSE_STAFF', [warehouseId]),
+      platform('ORCA_ACCOUNTANT'),
+    ])
+      expect(canReadShipmentAmounts(actor)).toBe(false);
   });
   it('keeps carrier breaker health to platform operators', () => {
     expect(

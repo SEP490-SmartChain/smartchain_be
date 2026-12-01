@@ -84,6 +84,9 @@ affect OPERATING when the original billable event is posted. Do not collect the
 same fees a second time from this statement. PLAN creates one PLAN_FEE obligation
 and one subscription FEE debit. Existing Accountant verified-bank endpoints also
 accept PLAN; receipt/allocations and the operating PAYMENT credit remain atomic.
+PLAN payment instructions carry a SePay VietQR (`ORCA` + compact `SUB-` invoice no) and
+`orca_sepay_post_receipt` auto-matches ISSUED ONBOARDING and PLAN invoices (migration
+`20261201090000_sepay_plan_invoice_match`); SERVICE statements are never auto-matched.
 ONBOARDING behavior is retained. Payment projection excludes cancelled obligations.
 S16 owns deposit offset/settlement evidence and its invoice allocation contract;
 S53 owns SePay initiation/verification; S19 owns email PDF delivery. These are not

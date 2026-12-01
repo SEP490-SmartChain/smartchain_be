@@ -19,6 +19,7 @@ import {
   CurrentUser,
   RequireOrcaAction,
   RequireRoles,
+  canReadShipmentAmounts,
   orcaDatabaseContext,
   type AuthPrincipal,
 } from '@orca/iam';
@@ -46,12 +47,13 @@ export class ShipmentsController {
   @Get()
   @ApiOperation({
     summary:
-      'List scoped shipment metadata without prices, credentials or recipient PII',
+      'List scoped shipments with shop metadata and role-gated COD/seller freight (never purchase cost, credentials, or recipient PII)',
   })
   list(@CurrentUser() actor: AuthPrincipal, @Query() query: ShipmentQueryDto) {
     return this.repository.list(
       orcaDatabaseContext(actor, 'shipment.read'),
       query,
+      { includeAmounts: canReadShipmentAmounts(actor) },
     );
   }
   @Post(':id/cancel')
@@ -84,6 +86,7 @@ export class ShipmentsController {
       await this.repository.detail(
         orcaDatabaseContext(actor, 'shipment.read'),
         id,
+        { includeAmounts: canReadShipmentAmounts(actor) },
       )
     ).view;
   }
