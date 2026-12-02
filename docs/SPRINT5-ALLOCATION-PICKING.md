@@ -15,6 +15,12 @@ creation. Older waves continue to display the legacy shortened reference. The wa
 UUID, `waveCode` (`PICK-<requestId>`), and QR scan payload formats keep their
 existing contracts.
 
+`GET /v1/warehouse-ops/waves` accepts `view=active` for all statuses except
+`COMPLETED`, and `view=completed` for completed waves. The status filter runs
+before cursor pagination. Use the returned cursor with the same view. Omitting
+`view` keeps the unfiltered list. Warehouse and Staff assignment scope still
+apply to both views.
+
 ## Bằng chứng PICK_SHORT — cập nhật UAT 22/10/2026
 
 Ba POST endpoint mới dưới `/v1/warehouse-ops/pick-lines/:id/evidence`, có query `warehouseId`:

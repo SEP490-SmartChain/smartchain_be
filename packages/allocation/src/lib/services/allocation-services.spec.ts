@@ -15,6 +15,7 @@ import {
 } from '@orca/shared';
 import { AllocationRelay } from '../allocation-worker.module';
 import { newPickEvidence } from '../domain/pick-evidence';
+import { PickWaveView } from '../dto/picking.dto';
 import { AllocationService } from './allocation.service';
 import { PickingService } from './picking.service';
 import { PickWaveRequestService } from './pick-wave-request.service';
@@ -687,6 +688,34 @@ describe('picking use-case authorization, evidence and idempotency', () => {
       }),
     );
   });
+  it.each([
+    [PickWaveView.Active, { not: 'COMPLETED' }],
+    [PickWaveView.Completed, 'COMPLETED'],
+  ])(
+    'applies the %s status filter before paginating within Staff scope',
+    async (view, status) => {
+      const f = fixture();
+      f.raw.mockResolvedValue([
+        { manager: false, staff: true, warehouse: true },
+      ]);
+      f.pickWave.findMany.mockResolvedValue([]);
+
+      await f.picking.list(context('execution.read'), 'cursor', true, view);
+
+      expect(f.pickWave.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            warehouseId,
+            assignedToPlatformUserId: actor,
+            id: { gt: 'cursor' },
+            status,
+          },
+          orderBy: { id: 'asc' },
+          take: 51,
+        }),
+      );
+    },
+  );
   it('adds the persisted wave display code only to opted-in list and detail responses', async () => {
     const f = fixture();
     const read = context('execution.read');

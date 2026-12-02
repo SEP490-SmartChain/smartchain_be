@@ -14,12 +14,13 @@ import {
 import { InventoryFacade, PickShortageInventoryService } from '@orca/inventory';
 import { pickError, validatePickScan } from '../domain/pick-scan';
 import { newPickEvidence, pickEvidenceObject } from '../domain/pick-evidence';
-import type {
-  PickWaveDto,
-  PickWavePreviewDto,
-  PickScanDto,
-  PickShortDto,
-  PickReplacementDto,
+import {
+  PickWaveView,
+  type PickWaveDto,
+  type PickWavePreviewDto,
+  type PickScanDto,
+  type PickShortDto,
+  type PickReplacementDto,
 } from '../dto/picking.dto';
 import {
   boundedWaveParcelLimit,
@@ -187,8 +188,15 @@ export class PickingService {
     context: OrcaRlsContext,
     cursor?: string,
     includeDisplayCode = false,
+    view?: PickWaveView,
   ) {
     this.scope(context, 'execution.read');
+    const status: Prisma.PickWaveWhereInput['status'] =
+      view === PickWaveView.Active
+        ? { not: 'COMPLETED' }
+        : view === PickWaveView.Completed
+          ? 'COMPLETED'
+          : undefined;
     return this.db.withOrcaContext(context, async (tx) => {
       const manager = await this.role(tx, context, false);
       const waves = await tx.pickWave.findMany({
@@ -198,6 +206,7 @@ export class PickingService {
             ? { assignedToPlatformUserId: context.platformUserId }
             : {}),
           ...(cursor ? { id: { gt: cursor } } : {}),
+          ...(status === undefined ? {} : { status }),
         },
         select: {
           id: true,

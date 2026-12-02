@@ -13,6 +13,11 @@ import {
 } from 'class-validator';
 import { i18nMessage } from '@orca/shared';
 
+export enum PickWaveView {
+  Active = 'active',
+  Completed = 'completed',
+}
+
 export class PickEvidenceUploadDto {
   @ApiProperty({ enum: ['image/png', 'image/jpeg', 'image/webp'] })
   @IsIn(['image/png', 'image/jpeg', 'image/webp'], {

@@ -156,6 +156,39 @@ describe('PickingController HTTP authorization and retry contract', () => {
       lotScan: 'LOT',
       qty: 1,
     };
+  it('filters the wave list within the assigned warehouse and rejects an unknown view', async () => {
+    const url = `${base}/waves?warehouseId=${warehouseId}&displayContract=2`;
+    const options = { headers: { authorization: 'Bearer synthetic' } };
+    picking.list.mockResolvedValue({ items: [], nextCursor: null });
+
+    const completed = await fetch(
+      `${url}&view=completed&cursor=${id}`,
+      options,
+    );
+    expect(completed.status).toBe(200);
+    expect(await completed.json()).toMatchObject({
+      success: true,
+      data: { items: [], nextCursor: null },
+    });
+    expect(picking.list).toHaveBeenCalledWith(
+      expect.objectContaining({
+        platformUserId: id,
+        warehouseId,
+        action: 'execution.read',
+      }),
+      id,
+      true,
+      'completed',
+    );
+
+    const invalid = await fetch(`${url}&view=unknown`, options);
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toMatchObject({
+      success: false,
+      error: { statusCode: 400 },
+    });
+    expect(picking.list).toHaveBeenCalledTimes(1);
+  });
   it('returns 202 with a durable processing reference and server-derived warehouse context', async () => {
     const response = await send('waves', wave);
     expect(response.status).toBe(202);
@@ -215,7 +248,12 @@ describe('PickingController HTTP authorization and retry contract', () => {
       (await fetch(`${base}/waves/${id}?${query}&scanContract=2`, { headers }))
         .status,
     ).toBe(200);
-    expect(picking.list).toHaveBeenCalledWith(context, undefined, true);
+    expect(picking.list).toHaveBeenCalledWith(
+      context,
+      undefined,
+      true,
+      undefined,
+    );
     expect(picking.lines).toHaveBeenCalledWith(
       id,
       context,

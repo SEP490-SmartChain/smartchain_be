@@ -4,6 +4,7 @@ import {
   Get,
   HttpCode,
   Param,
+  ParseEnumPipe,
   ParseUUIDPipe,
   Post,
   Query,
@@ -28,6 +29,7 @@ import {
   PickingService,
   PickWaveRequestService,
   PickWaveDto,
+  PickWaveView,
   PickWavePreviewDto,
   PickScanDto,
   PickShortDto,
@@ -176,6 +178,7 @@ export class PickingController {
   @RequireOrcaAction('execution.read')
   @ApiOperation({ summary: 'UC-80/81: scoped pick waves; no monetary fields' })
   @ApiQuery({ name: 'displayContract', required: false, enum: ['2'] })
+  @ApiQuery({ name: 'view', required: false, enum: PickWaveView })
   @ApiOkEnvelope(PickWaveListDto)
   list(
     @CurrentUser() actor: AuthPrincipal,
@@ -184,11 +187,14 @@ export class PickingController {
     @Query('cursor', new ParseUUIDPipe({ version: '4', optional: true }))
     cursor?: string,
     @Query('displayContract') displayContract?: string,
+    @Query('view', new ParseEnumPipe(PickWaveView, { optional: true }))
+    view?: PickWaveView,
   ) {
     return this.picking.list(
       orcaDatabaseContext(actor, 'execution.read', { warehouseId }),
       cursor,
       displayContract === '2',
+      view,
     );
   }
   @Post('waves/preview')
