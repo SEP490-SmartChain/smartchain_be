@@ -234,10 +234,15 @@ export class PrismaOrderIntakeRepository extends OrderIntakeRepository {
               (product) => product.id === item.productId,
             );
             if (!product) throw new Error('Validated order product missing.');
+            const declaredCostSnapshotVnd =
+              product.declaredValue.isInteger() && product.declaredValue.gt(0)
+                ? product.declaredValue.toFixed(0)
+                : null;
             return {
               ...item,
               skuSnapshot: product.sku,
               productNameSnapshot: product.name,
+              declaredCostSnapshotVnd,
               orderId: id,
               tenantId: client.tenantId,
             };

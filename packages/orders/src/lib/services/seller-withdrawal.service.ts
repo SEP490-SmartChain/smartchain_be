@@ -636,6 +636,9 @@ export class SellerWithdrawalService {
               unitPrice: product.declaredValue,
               skuSnapshot: choice.sku,
               productNameSnapshot: choice.productName,
+              declaredCostSnapshotVnd: product.declaredValue.gt(0)
+                ? product.declaredValue.toFixed(0)
+                : null,
             },
           ],
         });

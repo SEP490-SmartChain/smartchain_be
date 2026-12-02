@@ -138,4 +138,19 @@ describe('matchesReturnParcelScan', () => {
     expect(matchesReturnParcelScan('   ', target())).toBe(false);
     expect(matchesReturnParcelScan('\r\n\t\u200B', target())).toBe(false);
   });
+
+  it('rejects off-by-one GHTK numbers, non-GHTK GHN suffixes, and empty waybill lists', () => {
+    expect(matchesReturnParcelScan('1250057843', target())).toBe(false);
+
+    const ghn = target({ reverseTrackingNumbers: ['LBK7XN.12345'] });
+    expect(matchesReturnParcelScan('12345', ghn)).toBe(false);
+    expect(matchesReturnParcelScan('LBK7XN.12345', ghn)).toBe(true);
+
+    expect(
+      matchesReturnParcelScan(
+        '1250057842',
+        target({ reverseTrackingNumbers: [] }),
+      ),
+    ).toBe(false);
+  });
 });
