@@ -47,7 +47,9 @@ return authorization nor QC approval increases stock.
    `shipment.returned` events whose current outbound shipment is
    RETURNING/RETURNED and has no delivery timestamp. It creates one expected return
    per original shipment, across duplicate events. Physical arrival remains null.
-4. Assigned Staff scans the return reference or matching waybill. Server arrival
+4. Assigned Staff scans the return reference (bare or as the `orca-r-<id>` customer
+   order code on the label) or matching waybill; for GHTK, the number encoded in the
+   label barcode (`<number>` of `S<shop>.<route>.<number>`) also matches. Server arrival
    starts the 48-hour inspection deadline. A late inspection remains possible;
    the worker records a durable `RETURN_QC_OVERDUE` exception.
 5. Staff records actual positive quantity up to requested quantity, one classification
