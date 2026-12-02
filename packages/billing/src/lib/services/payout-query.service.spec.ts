@@ -4,6 +4,7 @@ import type { AuthPrincipal } from '@orca/iam';
 import { PayoutQueryService } from './payout-query.service';
 import { payoutPdfText } from '../../../testing/pdf-text';
 const id = '10120001-0000-4000-8000-000000000001',
+  feeId = '10120001-0000-4000-8000-000000000002',
   now = new Date('2026-11-02T02:00:00Z');
 const actor: AuthPrincipal = {
   actorScope: 'TENANT',
@@ -55,6 +56,7 @@ function fixture() {
           entryType: 'COD_CREDIT',
           sourceType: 'SYNTHETIC',
           sourceId: id,
+          componentKey: 'COD',
           postedAt: now,
           evidenceRef: 'private-marker',
         },
@@ -77,6 +79,9 @@ function fixture() {
       findMany: jest.fn(async () => [row, row]),
     },
     payoutLine: { findMany: lines },
+    billableEvent: {
+      findMany: jest.fn(async () => [{ id: feeId, feeType: 'FREIGHT' }]),
+    },
     payoutDispute: {
       findMany: jest
         .fn()
@@ -106,6 +111,7 @@ function fixture() {
     row,
     detail,
     lines,
+    billableEvents: tx.billableEvent.findMany,
     db,
     lock: tx.$executeRaw,
   };
@@ -211,6 +217,35 @@ describe('PayoutQueryService', () => {
     });
     expect(result.pagination.hasNext).toBe(false);
     expect(JSON.stringify(result)).not.toContain('private-marker');
+  });
+  it('returns the billable fee type so a freight line is not shown as a generic service fee', async () => {
+    const f = fixture();
+    const [base] = await f.lines();
+    if (!base) throw new Error('fixture line missing');
+    f.lines.mockResolvedValueOnce([
+      base,
+      {
+        ...base,
+        id: feeId,
+        orcaLedgerEntry: {
+          ...base.orcaLedgerEntry,
+          entryType: 'FEE',
+          sourceType: 'BILLABLE_EVENT',
+          sourceId: feeId,
+          componentKey: 'freight-fee-v1',
+        },
+        orcaPayoutDisputePayoutLineId: [],
+      },
+    ]);
+
+    const result = await f.service.lines(actor, id, { limit: 20 });
+
+    expect(result.items.map((line) => line.feeType)).toEqual([null, 'FREIGHT']);
+    expect(result.items[1]?.componentKey).toBe('freight-fee-v1');
+    expect(f.billableEvents).toHaveBeenCalledWith({
+      where: { tenantId: id, id: { in: [feeId] } },
+      select: { id: true, feeType: true },
+    });
   });
   it('rejects missing seller-scoped statements before querying their lines', async () => {
     const f = fixture();

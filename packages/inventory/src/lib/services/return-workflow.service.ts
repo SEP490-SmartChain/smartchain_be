@@ -5,6 +5,7 @@ import { PrismaService, type OrcaRlsContext } from '@orca/db';
 import { EvidenceStorage, RealtimeEventBusPort } from '@orca/shared';
 import { InventoryClock } from '../adapters/inventory-clock';
 import { inventoryError } from '../domain/inventory-operation.errors';
+import { matchesReturnParcelScan } from '../domain/return-parcel-scan';
 import {
   assertReturnQuantity,
   assertReturnWindow,
@@ -733,8 +734,7 @@ export class ReturnWorkflowService {
               orderBy: { createdAt: 'desc' },
               select: { trackingNumber: true },
             });
-            const scans = [
-              r.id,
+            const waybills = [
               ...r.orcaShipmentReturnOrderId.flatMap((s) =>
                 s.trackingNumber ? [s.trackingNumber] : [],
               ),
@@ -742,7 +742,12 @@ export class ReturnWorkflowService {
                 ? [original.trackingNumber]
                 : []),
             ];
-            if (!scans.includes(input.parcelScan))
+            if (
+              !matchesReturnParcelScan(input.parcelScan, {
+                returnOrderId: r.id,
+                waybills,
+              })
+            )
               throw inventoryError(
                 'SCAN_MISMATCH',
                 'Scan the expected return reference or waybill.',

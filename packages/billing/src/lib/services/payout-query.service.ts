@@ -315,6 +315,7 @@ export class PayoutQueryService {
                 entryType: true,
                 sourceType: true,
                 sourceId: true,
+                componentKey: true,
                 postedAt: true,
               },
             },
@@ -331,6 +332,24 @@ export class PayoutQueryService {
           },
         });
         const items = rows.slice(0, query.limit);
+        const feeIds = [
+          ...new Set(
+            items
+              .filter(
+                (row) =>
+                  row.orcaLedgerEntry.entryType === 'FEE' &&
+                  row.orcaLedgerEntry.sourceType === 'BILLABLE_EVENT',
+              )
+              .map((row) => row.orcaLedgerEntry.sourceId),
+          ),
+        ];
+        const fees = feeIds.length
+          ? await tx.billableEvent.findMany({
+              where: { tenantId, id: { in: feeIds } },
+              select: { id: true, feeType: true },
+            })
+          : [];
+        const feeTypeById = new Map(fees.map((fee) => [fee.id, fee.feeType]));
         return {
           items: items.map((row) => ({
             id: row.id,
@@ -345,6 +364,8 @@ export class PayoutQueryService {
             entryType: row.orcaLedgerEntry.entryType,
             sourceType: row.orcaLedgerEntry.sourceType,
             sourceId: row.orcaLedgerEntry.sourceId,
+            componentKey: row.orcaLedgerEntry.componentKey,
+            feeType: feeTypeById.get(row.orcaLedgerEntry.sourceId) ?? null,
             postedAt: row.orcaLedgerEntry.postedAt.toISOString(),
             disputes: row.orcaPayoutDisputePayoutLineId.map((d) => ({
               id: d.id,

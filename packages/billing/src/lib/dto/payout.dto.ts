@@ -167,6 +167,9 @@ export class PayoutLineViewDto {
   @ApiProperty() entryType!: string;
   @ApiProperty() sourceType!: string;
   @ApiProperty() sourceId!: string;
+  @ApiProperty() componentKey!: string;
+  /** Billable fee kind (FREIGHT, PICK_PACK_ORDER, ...) so a fee line is not shown as a generic service fee. */
+  @ApiProperty({ nullable: true, type: String }) feeType!: string | null;
   @ApiProperty() postedAt!: string;
   @ApiProperty({ type: [PayoutDisputeViewDto] })
   disputes!: PayoutDisputeViewDto[];
