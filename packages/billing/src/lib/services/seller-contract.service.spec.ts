@@ -564,6 +564,11 @@ describe('SellerContractService.startSigning', () => {
     expect(ownerView.contracts[0]?.selectedWarehouses).toEqual([
       { id: wh1, code: 'WH-HN', name: 'Ha Noi', isActive: true },
     ]);
+    expect(ownerView.registeredBusinessProfile).toEqual({
+      legalName: businessProfile.legalName,
+      phone: businessProfile.phone,
+      registrationNumber: null,
+    });
 
     f.tx.warehouse.findMany.mockClear();
     const accountant: AuthPrincipal = {
