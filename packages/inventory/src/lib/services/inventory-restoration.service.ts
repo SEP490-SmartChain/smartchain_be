@@ -118,6 +118,22 @@ export class InventoryRestorationService extends PrismaInventoryFacade {
         original.unitWeightG,
         original.unitVolumeM3,
       );
+      await client.putawayTask.update({
+        where: { id: task.id },
+        data: {
+          status: 'COMPLETED',
+          confirmedQty: task.qty,
+          version: { increment: 1 },
+        },
+      });
+      await this.assertBinSpace(
+        client,
+        task.warehouseId,
+        task.toBinId,
+        task.qty,
+        target.unitWeightG,
+        target.unitVolumeM3,
+      );
       const after = await client.inventoryStock.update({
         where: { id: target.id },
         data: { onHandQty: { increment: task.qty }, version: { increment: 1 } },
@@ -141,14 +157,6 @@ export class InventoryRestorationService extends PrismaInventoryFacade {
         task.id,
         'restore',
       );
-      await client.putawayTask.update({
-        where: { id: task.id },
-        data: {
-          status: 'COMPLETED',
-          confirmedQty: task.qty,
-          version: { increment: 1 },
-        },
-      });
       return [
         {
           stockId: after.id,

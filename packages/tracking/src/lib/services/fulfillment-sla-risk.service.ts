@@ -482,7 +482,8 @@ export class FulfillmentSlaRiskService {
               ${query.limit}::integer,
               ${ttlSeconds}::integer,
               ${effectiveMode}::text,
-              ${JSON.stringify(approvedReleases)}::jsonb
+              ${JSON.stringify(approvedReleases)}::jsonb,
+              ${query.sellerId ?? null}::uuid
             ) AS result
           `),
       );
@@ -730,6 +731,7 @@ export class FulfillmentSlaRiskService {
     const latest = await this.readRisksRaw(context, {
       warehouseId: query.warehouseId,
       limit: EXPLANATION_SCOPE_LIMIT,
+      sellerId: query.sellerId,
     });
     const nowMs = Date.now();
     const resolved = this.resolveActiveParcelForExplanation(

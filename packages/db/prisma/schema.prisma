@@ -743,6 +743,9 @@ enum AISuggestionStatus {
 }
 
 model Tenant {
+  debtPayments                   SellerDebtPayment[]
+  debtPaymentOperations          SellerDebtPaymentOperation[]
+  pickWaveRequests               PickWaveRequest[]
   fulfillmentSlaRiskObservations FulfillmentSlaRiskObservation[]
   demandForecastRuns             DemandForecastRun[]
   claimEvidence                  ClaimEvidence[]
@@ -3278,7 +3281,7 @@ model BinLocation {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model BinOccupancy {
-  binId         String      @id @map("bin_id") @db.Uuid
+  binId         String      @map("bin_id") @db.Uuid
   tenantId      String      @map("tenant_id") @db.Uuid
   claimedAt     DateTime    @map("claimed_at") @db.Timestamptz(6)
   version       Int         @default(1)
@@ -3289,6 +3292,7 @@ model BinOccupancy {
   createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  @@id([binId, tenantId])
   @@index([tenantId, createdAt])
   @@map("bin_occupancies")
 }
@@ -3490,6 +3494,7 @@ model PutawayTask {
   toBinId                    String                     @map("to_bin_id") @db.Uuid
   qty                        Int
   confirmedQty               Int                        @map("confirmed_qty")
+  capacityReserved           Boolean                    @default(true) @map("capacity_reserved")
   status                     PutawayTaskStatus
   assignedToPlatformUserId   String?                    @map("assigned_to_platform_user_id") @db.Uuid
   operationKey               String                     @map("operation_key")
@@ -3582,6 +3587,7 @@ model PickWaveRequest {
   warehouseId String       @map("warehouse_id") @db.Uuid
   actorId     String       @map("actor_id") @db.Uuid
   assigneeId  String       @map("assignee_id") @db.Uuid
+  sellerId    String?      @map("seller_id") @db.Uuid
   cutoffAt    DateTime     @map("cutoff_at") @db.Timestamptz(6)
   requestHash String       @map("request_hash")
   status      String       @default("PENDING")
@@ -3591,6 +3597,7 @@ model PickWaveRequest {
   warehouse   Warehouse    @relation(fields: [warehouseId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   actor       PlatformUser @relation("PickWaveRequestActor", fields: [actorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   assignee    PlatformUser @relation("PickWaveRequestAssignee", fields: [assigneeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  seller      Tenant?      @relation(fields: [sellerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   wave        PickWave?    @relation(fields: [waveId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@map("pick_wave_requests")
@@ -4269,6 +4276,7 @@ model PaymentObligation {
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
 model PaymentTransaction {
+  debtPayment                                 SellerDebtPayment?
   id                                          String                @id @default(uuid()) @db.Uuid
   tenantId                                    String                @map("tenant_id") @db.Uuid
   provider                                    String
@@ -4297,6 +4305,42 @@ model PaymentTransaction {
   @@unique([provider, environment, merchantRef, internalReference])
   @@index([tenantId, createdAt])
   @@map("payment_transactions")
+}
+
+/// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
+model SellerDebtPayment {
+  id              String                       @id @db.Uuid
+  tenantId        String                       @map("tenant_id") @db.Uuid
+  reference       String                       @unique
+  amountVnd       Decimal                      @map("amount_vnd") @db.Decimal(20, 0)
+  lines           Json                         @db.JsonB
+  status          String                       @default("PENDING")
+  receiptId       String?                      @map("receipt_id") @db.Uuid
+  sourcePaymentId String?                      @map("source_payment_id") @db.Uuid
+  postedAmountVnd Decimal?                     @map("posted_amount_vnd") @db.Decimal(20, 0)
+  postedLines     Json?                        @map("posted_lines") @db.JsonB
+  createdAt       DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant          Tenant                       @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  receipt         PaymentTransaction?          @relation(fields: [tenantId, receiptId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  operations      SellerDebtPaymentOperation[]
+  sourcePayment   SellerDebtPayment?           @relation("DebtPaymentAdditionalReceipts", fields: [tenantId, sourcePaymentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  extraReceipts   SellerDebtPayment[]          @relation("DebtPaymentAdditionalReceipts")
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, receiptId])
+  @@index([tenantId, createdAt(sort: Desc), id], map: "seller_debt_payments_tenant_time_idx")
+  @@map("seller_debt_payments")
+}
+
+model SellerDebtPaymentOperation {
+  tenantId    String             @map("tenant_id") @db.Uuid
+  operationId String             @map("operation_id") @db.Uuid
+  paymentId   String?            @map("payment_id") @db.Uuid
+  tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  payment     SellerDebtPayment? @relation(fields: [tenantId, paymentId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([tenantId, operationId])
+  @@map("seller_debt_payment_operations")
 }
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.

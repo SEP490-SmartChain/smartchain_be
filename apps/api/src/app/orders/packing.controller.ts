@@ -58,6 +58,7 @@ export class PackingController {
     description:
       'Include non-financial dispatch hold status (e.g. awaiting seller freight or COD approval).',
   })
+  @ApiQuery({ name: 'sellerId', required: false, type: String })
   @RequireRoles('WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF')
   @RequireOrcaAction('packing.read')
   @ApiOperation({
@@ -70,11 +71,14 @@ export class PackingController {
     @Query('cursor', new ParseUUIDPipe({ version: '4', optional: true }))
     cursor?: string,
     @Query('displayContract') displayContract?: string,
+    @Query('sellerId', new ParseUUIDPipe({ version: '4', optional: true }))
+    sellerId?: string,
   ) {
     return this.packing.list(
       orcaDatabaseContext(actor, 'packing.read', { warehouseId }),
       cursor,
       displayContract === '2',
+      sellerId,
     );
   }
   @Get('parcels/:id')
@@ -86,6 +90,7 @@ export class PackingController {
     description:
       'Include non-financial dispatch hold status (e.g. awaiting seller freight or COD approval).',
   })
+  @ApiQuery({ name: 'sellerId', required: false, type: String })
   @RequireRoles('WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF')
   @RequireOrcaAction('packing.read')
   @ApiOperation({
@@ -98,11 +103,14 @@ export class PackingController {
     warehouseId: string,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Query('displayContract') displayContract?: string,
+    @Query('sellerId', new ParseUUIDPipe({ version: '4', optional: true }))
+    sellerId?: string,
   ) {
     return this.packing.detail(
       orcaDatabaseContext(actor, 'packing.read', { warehouseId }),
       id,
       displayContract === '2',
+      sellerId,
     );
   }
   @Post('parcels/:id/pack')
@@ -136,6 +144,7 @@ export class PackingController {
     description:
       'Include carrier, account environment, order and parcel labels on ready waybills.',
   })
+  @ApiQuery({ name: 'sellerId', required: false, type: String })
   @RequireRoles('WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF')
   @RequireOrcaAction('handover.read')
   @ApiOperation({
@@ -157,12 +166,15 @@ export class PackingController {
     )
     manifestCursor?: string,
     @Query('displayContract') displayContract?: string,
+    @Query('sellerId', new ParseUUIDPipe({ version: '4', optional: true }))
+    sellerId?: string,
   ) {
     return this.packing.handoverOptions(
       orcaDatabaseContext(actor, 'handover.read', { warehouseId }),
       shipmentCursor,
       manifestCursor,
       displayContract === '2',
+      sellerId,
     );
   }
   @Post('manifests')
@@ -179,10 +191,13 @@ export class PackingController {
     @Query('warehouseId', new ParseUUIDPipe({ version: '4' }))
     warehouseId: string,
     @Body() input: CreateManifestDto,
+    @Query('sellerId', new ParseUUIDPipe({ version: '4', optional: true }))
+    sellerId?: string,
   ) {
     return this.packing.manifest(
       orcaDatabaseContext(actor, 'handover.create', { warehouseId }),
       input,
+      sellerId,
     );
   }
   @Post('manifests/:id/sign')
@@ -200,11 +215,14 @@ export class PackingController {
     warehouseId: string,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Body() input: SignManifestDto,
+    @Query('sellerId', new ParseUUIDPipe({ version: '4', optional: true }))
+    sellerId?: string,
   ) {
     return this.packing.sign(
       orcaDatabaseContext(actor, 'handover.update', { warehouseId }),
       id,
       input,
+      sellerId,
     );
   }
   @Post('manifests/:id/remove-parcel')
@@ -222,11 +240,14 @@ export class PackingController {
     warehouseId: string,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Body() input: RemoveManifestShipmentDto,
+    @Query('sellerId', new ParseUUIDPipe({ version: '4', optional: true }))
+    sellerId?: string,
   ) {
     return this.packing.removeDraftShipment(
       orcaDatabaseContext(actor, 'handover.create', { warehouseId }),
       id,
       input,
+      sellerId,
     );
   }
   @Post('manifests/:id/evidence/presign')
@@ -243,11 +264,14 @@ export class PackingController {
     warehouseId: string,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Body() input: PickEvidenceUploadDto,
+    @Query('sellerId', new ParseUUIDPipe({ version: '4', optional: true }))
+    sellerId?: string,
   ) {
     return this.packing.presignEvidence(
       orcaDatabaseContext(actor, 'handover.update', { warehouseId }),
       id,
       input,
+      sellerId,
     );
   }
   @Post('manifests/:id/evidence/confirm')
@@ -265,11 +289,14 @@ export class PackingController {
     warehouseId: string,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @Body() input: PickEvidenceKeyDto,
+    @Query('sellerId', new ParseUUIDPipe({ version: '4', optional: true }))
+    sellerId?: string,
   ) {
     return this.packing.confirmEvidence(
       orcaDatabaseContext(actor, 'handover.update', { warehouseId }),
       id,
       input.evidenceKey,
+      sellerId,
     );
   }
   @Post('manifests/:id/evidence/download')

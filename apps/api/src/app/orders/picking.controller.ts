@@ -148,6 +148,10 @@ class PickLineViewDto {
   })
   shortage!: Record<string, unknown> | null;
 }
+class OutboundSellerViewDto {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty() name!: string;
+}
 class PickDetailDto {
   @ApiProperty({ nullable: true, format: 'uuid' }) nextCursor!: string | null;
   @ApiProperty({ format: 'uuid' }) id!: string;
@@ -171,11 +175,29 @@ export class PickingController {
     private readonly picking: PickingService,
     private readonly requests: PickWaveRequestService,
   ) {}
+  @Get('sellers')
+  @RequireRoles('WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF')
+  @RequireOrcaAction('execution.read')
+  @ApiOperation({
+    summary:
+      'Active outbound/inventory sellers in the assigned warehouse (id and name only)',
+  })
+  @ApiOkEnvelope(OutboundSellerViewDto, { isArray: true })
+  sellers(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query('warehouseId', new ParseUUIDPipe({ version: '4' }))
+    warehouseId: string,
+  ) {
+    return this.picking.sellers(
+      orcaDatabaseContext(actor, 'execution.read', { warehouseId }),
+    );
+  }
   @Get('waves')
   @RequireRoles('WAREHOUSE_MANAGER', 'WAREHOUSE_STAFF')
   @RequireOrcaAction('execution.read')
   @ApiOperation({ summary: 'UC-80/81: scoped pick waves; no monetary fields' })
   @ApiQuery({ name: 'displayContract', required: false, enum: ['2'] })
+  @ApiQuery({ name: 'sellerId', required: false, type: String })
   @ApiOkEnvelope(PickWaveListDto)
   list(
     @CurrentUser() actor: AuthPrincipal,
@@ -184,11 +206,14 @@ export class PickingController {
     @Query('cursor', new ParseUUIDPipe({ version: '4', optional: true }))
     cursor?: string,
     @Query('displayContract') displayContract?: string,
+    @Query('sellerId', new ParseUUIDPipe({ version: '4', optional: true }))
+    sellerId?: string,
   ) {
     return this.picking.list(
       orcaDatabaseContext(actor, 'execution.read', { warehouseId }),
       cursor,
       displayContract === '2',
+      sellerId,
     );
   }
   @Post('waves/preview')
@@ -218,6 +243,7 @@ export class PickingController {
     summary:
       'Read-only paginated pick backlog; no reservation or assignment side effects',
   })
+  @ApiQuery({ name: 'sellerId', required: false, type: String })
   @ApiOkEnvelope(PickBacklogDto)
   backlog(
     @CurrentUser() actor: AuthPrincipal,
@@ -225,10 +251,13 @@ export class PickingController {
     warehouseId: string,
     @Query('cursor', new ParseUUIDPipe({ version: '4', optional: true }))
     cursor?: string,
+    @Query('sellerId', new ParseUUIDPipe({ version: '4', optional: true }))
+    sellerId?: string,
   ) {
     return this.picking.backlog(
       orcaDatabaseContext(actor, 'execution.read', { warehouseId }),
       cursor,
+      sellerId,
     );
   }
   @Get('waves/:id')
@@ -239,6 +268,7 @@ export class PickingController {
       'UC-81/82: bin-ordered operational pick list for the assigned picker',
   })
   @ApiQuery({ name: 'displayContract', required: false, enum: ['2'] })
+  @ApiQuery({ name: 'sellerId', required: false, type: String })
   @ApiOkEnvelope(PickDetailDto)
   lines(
     @CurrentUser() actor: AuthPrincipal,
@@ -249,6 +279,8 @@ export class PickingController {
     cursor?: string,
     @Query('scanContract') scanContract?: string,
     @Query('displayContract') displayContract?: string,
+    @Query('sellerId', new ParseUUIDPipe({ version: '4', optional: true }))
+    sellerId?: string,
   ) {
     const context = orcaDatabaseContext(actor, 'execution.read', {
       warehouseId,
@@ -259,6 +291,7 @@ export class PickingController {
       cursor,
       scanContract === '2',
       displayContract === '2',
+      sellerId,
     );
   }
   @Post('waves')

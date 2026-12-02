@@ -142,6 +142,7 @@ describe('SlaMonitorService', () => {
         null,
         null,
         null,
+        null,
       ]);
     });
 
@@ -176,6 +177,7 @@ describe('SlaMonitorService', () => {
         warehouseId,
         'SLA.HANDOVER_OVERDUE',
         cursorId,
+        null,
       ]);
     });
 
@@ -244,6 +246,7 @@ describe('SlaMonitorService', () => {
         null,
         null,
         null,
+        null,
       ]);
 
       await expect(
@@ -297,6 +300,32 @@ describe('SlaMonitorService', () => {
       ).rejects.toMatchObject({ code: 'SLA.INVALID_CURSOR' });
 
       expect(queryRaw).not.toHaveBeenCalled();
+    });
+
+    it('forwards optional sellerId filter as the 7th parameter to orca_sla_exceptions', async () => {
+      const warehouseId = '00000000-0000-4000-8000-000000000300';
+      const sellerId = '00000000-0000-4000-8000-000000000400';
+      queryRaw.mockResolvedValueOnce([]);
+
+      await service.list(
+        context,
+        true,
+        20,
+        undefined,
+        warehouseId,
+        'SLA.HANDOVER_OVERDUE',
+        sellerId,
+      );
+
+      expect(queryRaw.mock.calls[0]?.slice(1)).toEqual([
+        true,
+        21,
+        null,
+        warehouseId,
+        'SLA.HANDOVER_OVERDUE',
+        null,
+        sellerId,
+      ]);
     });
   });
 

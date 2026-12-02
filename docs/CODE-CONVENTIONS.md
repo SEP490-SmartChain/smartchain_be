@@ -282,7 +282,7 @@ Nhờ discriminator và shape cố định, frontend chỉ cần một response/
 - Stock position target là seller × SKU × lot × bin; FK phải bảo đảm SKU/lot/order/stock cùng
   seller và warehouse nhất quán. RLS không thay composite FK. Bin occupancy/capacity là invariant
   nhiều row: khóa bin và dùng transaction/constraint trigger phù hợp, không giả định row CHECK
-  hoặc unique `(bin_id, tenant_id)` bảo vệ một bin chỉ một seller.
+  với khóa `(bin_id, tenant_id)`. Khu STORAGE và RECEIVING dùng chung sức chứa giữa các seller theo ORCA-SHARED-BIN-001. Khu độc quyền giữ guard theo ô.
 - Lot expiry là date-only; physical available khác allocatable. FEFO/FIFO phải lọc lot block,
   stock quarantine, min shelf life và warehouse eligibility trước khi reserve.
 - Raw SQL phải parameterized, có lý do Prisma không đáp ứng, tuân thủ tenant/RLS và có test.

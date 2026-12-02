@@ -1,5 +1,7 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import {
+  IsBoolean,
   IsInt,
   IsOptional,
   IsString,
@@ -15,6 +17,22 @@ export class WithdrawalOptionsQueryDto {
   @IsString()
   @Length(110, 110)
   cursor?: string;
+
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      'Opt-in flag to include suggestedAddress while preserving compatibility with strict older FE bundles.',
+  })
+  @IsOptional()
+  @Transform(({ value }) =>
+    value === true || value === 'true'
+      ? true
+      : value === false || value === 'false'
+        ? false
+        : value,
+  )
+  @IsBoolean()
+  includeSuggestedAddress?: boolean;
 }
 
 export class WithdrawalAddressDto {

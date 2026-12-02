@@ -165,3 +165,7 @@ Không đưa ra con số “sửa 20% code” hoặc số ngày migration khi ch
 - `docs/ORCA-SRS-VERIFICATION.md`: kết quả kiểm tra coverage, source preservation và phạm vi thay đổi.
 
 Các bảng/field và guard DB đã có trong schema/migration working tree từ 03/10. Nhóm tiếp tục sửa service/DTO/API/UI, hoàn tất worker/RLS context, cutover dữ liệu và acceptance/NFR theo [bàn giao DB](ORCA-DB-IMPLEMENTATION-HANDOFF.md). Kiểm thử SQL không thay nghiệm thu toàn bộ sản phẩm.
+
+## ORCA-SHARED-BIN-001 · Điều chỉnh BR-03 ngày 02/12/2026
+
+Khu nhận hàng thường và khu lưu trữ thường được dùng chung theo tải trọng và thể tích còn lại của từng ô. Mỗi dòng tồn, lô, giao dịch và lệnh giữ chỗ vẫn thuộc tenant đã ghi. Khu cách ly và đóng gói tiếp tục dùng một seller mỗi ô. Xem [quyết định và tiêu chí nghiệm thu](../plans/ORCA-SHARED-BIN-001.md).

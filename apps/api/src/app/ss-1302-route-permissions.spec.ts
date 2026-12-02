@@ -27,7 +27,10 @@ import {
 } from '@orca/iam';
 
 import { InventoryWorkflowController } from './inventory/inventory-workflow.controller';
-import { ReturnWorkflowController } from './inventory/return-workflow.controller';
+import {
+  ReturnWorkflowController,
+  ReturnWarehousesController,
+} from './inventory/return-workflow.controller';
 import { LotTraceController } from './inventory/lot-trace.controller';
 import { WebhookReportsController } from './platform/webhook-reports.controller';
 import { AuthController } from './auth/auth.controller';
@@ -48,6 +51,7 @@ import {
 } from './tracking/carrier-webhook.controller';
 import { ServiceTariffsController } from './billing/service-tariffs.controller';
 import { InvoicesController } from './billing/invoices.controller';
+import { DebtPaymentsController } from './billing/debt-payments.controller';
 import { LedgerPayoutController } from './billing/ledger-payout.controller';
 import { ProductsController } from './catalog/products.controller';
 import { ProductSyncController } from './catalog/product-sync.controller';
@@ -100,6 +104,7 @@ import { AdminDivisionsController } from './warehouse/admin-divisions.controller
 import { PlatformDashboardController } from './platform/platform-dashboard.controller';
 import { ReportsController } from './platform/reports.controller';
 import { OperationsExceptionsController } from './platform/operations-exceptions.controller';
+import { OperationsExceptionWorklistController } from './platform/operations-exception-worklist.controller';
 import { PlatformTenantsController } from './platform/platform-tenants.controller';
 import { RulesController } from './rules/rules.controller';
 import { UploadsController } from './uploads/uploads.controller';
@@ -198,6 +203,12 @@ const AUDIT: readonly ControllerAudit[] = [
     },
   },
   {
+    controller: OperationsExceptionWorklistController,
+    methods: {
+      list: ['ORCA_ADMIN', 'OPS_DISPATCHER', 'WAREHOUSE_MANAGER'],
+    },
+  },
+  {
     controller: ClaimsController,
     methods: {
       list: ['SELLER_OWNER', 'OPS_DISPATCHER', 'ORCA_ACCOUNTANT', 'ORCA_ADMIN'],
@@ -220,6 +231,10 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: ClaimEvidenceTasksController,
     methods: { list: MANAGER, presign: MANAGER, confirm: MANAGER },
+  },
+  {
+    controller: ReturnWarehousesController,
+    methods: { warehouses: OWNER },
   },
   {
     controller: ReturnWorkflowController,
@@ -304,6 +319,7 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: PickingController,
     methods: {
+      sellers: RECEIVERS,
       list: RECEIVERS,
       backlog: MANAGER,
       preview: MANAGER,
@@ -382,6 +398,10 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: ReceiptPackagingAiController,
     methods: { availability: STAFF, request: STAFF, get: STAFF, accept: STAFF },
+  },
+  {
+    controller: DebtPaymentsController,
+    methods: { create: OWNER, latest: OWNER, get: OWNER },
   },
   {
     controller: LedgerPayoutController,
@@ -505,7 +525,11 @@ const AUDIT: readonly ControllerAudit[] = [
   },
   {
     controller: SepayUnmatchedController,
-    methods: { list: ['ORCA_ACCOUNTANT'], match: ['ORCA_ACCOUNTANT'] },
+    methods: {
+      list: ['ORCA_ACCOUNTANT'],
+      match: ['ORCA_ACCOUNTANT'],
+      matchDebt: ['ORCA_ACCOUNTANT'],
+    },
   },
   { controller: CarrierWebhookController, methods: { receive: 'public' } },
   { controller: SimulatorWebhookController, methods: { receive: 'public' } },

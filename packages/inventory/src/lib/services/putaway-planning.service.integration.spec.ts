@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, type Prisma } from '@prisma/client';
 import { type PrismaService, type OrcaRlsContext } from '@orca/db';
 import { InventoryClock } from '../adapters/inventory-clock';
 import { createInventoryIntegrationPrisma } from '../repositories/integration-prisma.fixture';
@@ -287,7 +287,7 @@ const enabled = process.env['ORCA_DISPOSABLE_DB'] === '1';
       }
     });
 
-    it('creates source-bound OPEN tasks and exclusive occupancy without changing physical stock/evidence', async () => {
+    it('creates source-bound OPEN tasks and seller occupancy without changing physical stock/evidence', async () => {
       const w = await warehouse(),
         f = await received(w);
       const stocks = await owner.inventoryStock.findMany({
@@ -317,7 +317,7 @@ const enabled = process.env['ORCA_DISPOSABLE_DB'] === '1';
         sourceRefId: f.record.id,
       });
       expect(
-        await owner.binOccupancy.findUnique({ where: { binId: task.toBinId } }),
+        await owner.binOccupancy.findFirst({ where: { binId: task.toBinId } }),
       ).toMatchObject({ tenantId: f.tenantId, warehouseId: w.id });
       expect(
         await owner.inventoryStock.findMany({ where: { warehouseId: w.id } }),
@@ -449,7 +449,7 @@ const enabled = process.env['ORCA_DISPOSABLE_DB'] === '1';
         f = await received(w);
       await owner.binLocation.update({
         where: { id: w.bins[0]?.id },
-        data: { maxVolumeM3: '0.006', version: { increment: 1 } },
+        data: { maxVolumeM3: '0.006999', version: { increment: 1 } },
       });
       expect((await planner.generate(f.record.id, f.tenantId)).status).toBe(
         'CAPACITY_REQUIRED',
@@ -482,7 +482,83 @@ const enabled = process.env['ORCA_DISPOSABLE_DB'] === '1';
         }),
       ).toBe(1);
     });
-    it('allows only one seller to claim a contested bin and preserves the losing receipt stock', async () => {
+    it('denies exact bin-capacity reads across warehouse and actor scopes', async () => {
+      const w = await warehouse();
+      const seller = randomUUID();
+      await owner.tenant.create({
+        data: { id: seller, name: 'Capacity reviewer fixture', slug: seller },
+      });
+      const sellerUserId = await principals.sellerUser(seller, 'SELLER_OWNER');
+      const bin = w.bins[0]!;
+      const queryCapacity = (tx: Prisma.TransactionClient) => tx.$queryRaw<
+        { free_weight: Prisma.Decimal }[]
+      >`
+        SELECT free_weight FROM public.orca_operational_bin_space(${w.id}::uuid,${bin.id}::uuid)
+      `;
+
+      const ownWarehouse = await app.withOrcaContext(
+        context(w.id, 'putaway.read'),
+        queryCapacity,
+      );
+      expect(ownWarehouse[0]?.free_weight.toNumber()).toBe(1000);
+      expect(
+        await app.withOrcaContext(
+          context(randomUUID(), 'putaway.read'),
+          queryCapacity,
+        ),
+      ).toEqual([]);
+      expect(
+        await app.withOrcaContext(
+          {
+            actorScope: 'TENANT',
+            tenantId: seller,
+            sellerUserId,
+            action: 'asn.read',
+          },
+          queryCapacity,
+        ),
+      ).toEqual([]);
+      expect(
+        await app.withOrcaContext(context(w.id, 'putaway.read'), async (tx) => {
+          await tx.$queryRaw`SELECT set_config('app.actor_scope','SYSTEM',true),
+          set_config('app.system_job','inbound_putaway',true),
+          set_config('app.orca_action','execution.create',true)`;
+          return queryCapacity(tx);
+        }),
+      ).toEqual([]);
+    });
+    it('lets two sellers reserve the same storage bin at exact capacity', async () => {
+      const w = await warehouse([1400]);
+      const a = await received(w);
+      const b = await received(w);
+      const results = await Promise.all([
+        planner.generate(a.record.id, a.tenantId),
+        planner.generate(b.record.id, b.tenantId),
+      ]);
+      expect(results.map((result) => result.status)).toEqual([
+        'PLANNED',
+        'PLANNED',
+      ]);
+      expect(
+        await owner.putawayTask.count({
+          where: { toBinId: w.bins[0]?.id, status: 'OPEN' },
+        }),
+      ).toBe(2);
+      const claims = await owner.binOccupancy.findMany({
+        where: { binId: w.bins[0]?.id },
+      });
+      expect(claims.map((claim) => claim.tenantId).sort()).toEqual(
+        [a.tenantId, b.tenantId].sort(),
+      );
+      const [space] = await owner.$queryRaw<
+        { free_weight: Prisma.Decimal; free_volume: Prisma.Decimal }[]
+      >`
+        SELECT * FROM public.orca_operational_bin_space(${w.id}::uuid,${w.bins[0]?.id}::uuid)
+      `;
+      expect(space?.free_weight.toNumber()).toBe(0);
+      expect(space?.free_volume.toNumber()).toBeCloseTo(9.986);
+    });
+    it('allows only one seller to reserve a bin with room for one receipt and preserves the losing receipt stock', async () => {
       const w = await warehouse([1000]),
         a = await received(w),
         b = await received(w);
@@ -499,7 +575,7 @@ const enabled = process.env['ORCA_DISPOSABLE_DB'] === '1';
       });
       expect(tasks).toHaveLength(1);
       expect(
-        await owner.binOccupancy.findUnique({
+        await owner.binOccupancy.findFirst({
           where: { binId: w.bins[0]?.id },
         }),
       ).toMatchObject({ tenantId: tasks[0]?.tenantId });
@@ -682,7 +758,7 @@ const enabled = process.env['ORCA_DISPOSABLE_DB'] === '1';
         ),
       ).rejects.toThrow(/physical task/);
       expect(
-        await owner.binOccupancy.findUnique({ where: { binId: bin.id } }),
+        await owner.binOccupancy.findFirst({ where: { binId: bin.id } }),
       ).toBeNull();
       expect(
         await owner.putawayTask.count({

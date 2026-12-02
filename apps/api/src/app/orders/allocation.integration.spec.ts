@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { Queue, QueueEvents, RedisConnection, Worker } from 'bullmq';
@@ -32,7 +32,11 @@ import {
 } from '@orca/tracking';
 import { RulesModule } from '@orca/rules';
 import { RatingModule } from '@orca/rating';
-import { BillingFacade } from '@orca/billing';
+import {
+  BillingFacade,
+  DebtPaymentService,
+  SepayWebhookService,
+} from '@orca/billing';
 import {
   AllocationStockReader,
   InventoryFacade,
@@ -6948,7 +6952,7 @@ const admin = '00000300-0000-0000-0000-000000000001',
         expect(holds).toHaveLength(1);
         expect(holds[0]?.orcaStock?.lotId).toBe(f.lot.id);
         expect(holds[0]?.qty).toBe(2);
-        const debt = await owner.sellerLedgerEntry.create({
+        await owner.sellerLedgerEntry.create({
           data: {
             id: randomUUID(),
             tenantId,
@@ -6963,31 +6967,77 @@ const admin = '00000300-0000-0000-0000-000000000001',
             evidenceRef: 'synthetic-only',
           },
         });
-        try {
-          await expect(
-            service.create(context, {
-              ...input,
-              clientRequestId: randomUUID(),
-              qty: 1,
-            }),
-          ).rejects.toMatchObject({ code: 'ORDERS.WITHDRAWAL_BLOCKED' });
-        } finally {
-          await owner.sellerLedgerEntry.create({
-            data: {
-              id: randomUUID(),
-              tenantId,
-              accountKind: 'OPERATING',
-              entryType: 'ADJUST',
-              signedAmountVnd: '1',
-              sourceType: 'SYNTHETIC_TEST',
-              sourceId: debt.sourceId,
-              componentKey: 'withdrawal-cleared',
-              effectiveAt: await databaseNow(),
-              postedAt: await databaseNow(),
-              evidenceRef: 'synthetic-only',
-            },
-          });
-        }
+        const withdrawalAfterPayment = {
+          ...input,
+          clientRequestId: randomUUID(),
+          qty: 1,
+        };
+        await expect(
+          service.create(context, withdrawalAfterPayment),
+        ).rejects.toMatchObject({ code: 'ORDERS.WITHDRAWAL_BLOCKED' });
+        const principal: AuthPrincipal = {
+          actorScope: 'TENANT',
+          tenantId,
+          userId: sellerOwner,
+          sessionId: randomUUID(),
+          email: 'synthetic@example.test',
+          fullName: 'Synthetic Owner',
+          phone: null,
+          avatarUrl: null,
+          roles: ['SELLER_OWNER'],
+          permissions: [],
+        };
+        const secret = 'synthetic-debt-payment-webhook';
+        const accountNumber = '123456789';
+        const config = new ConfigService({
+          NODE_ENV: 'test',
+          SEPAY_WEBHOOK_SECRET: secret,
+          SEPAY_BANK_CODE: 'TEST',
+          SEPAY_BANK_BIN: '970001',
+          SEPAY_ACCOUNT_NUMBER: accountNumber,
+        });
+        const payments = new DebtPaymentService(app, config);
+        const bill = await payments.create(principal, randomUUID());
+        expect(bill).toMatchObject({ status: 'PENDING', amountVnd: '1' });
+        if (!bill.id || !bill.bankTransfer)
+          throw new Error('Expected payment instructions');
+        await expect(
+          service.create(context, withdrawalAfterPayment),
+        ).rejects.toMatchObject({ code: 'ORDERS.WITHDRAWAL_BLOCKED' });
+        const rawBody = Buffer.from(
+          JSON.stringify({
+            id: randomBytes(6).readUIntBE(0, 6).toString(),
+            transferType: 'in',
+            transferAmount: 1,
+            accountNumber,
+            transactionDate: (await databaseNow()).toISOString(),
+            content: bill.bankTransfer.content,
+          }),
+        );
+        const timestamp = Math.floor(Date.now() / 1000).toString();
+        const signature = createHmac('sha256', secret)
+          .update(`${timestamp}.`)
+          .update(rawBody)
+          .digest('hex');
+        const webhook = new SepayWebhookService(app, config);
+        const notice = { rawBody, timestamp, signature: `sha256=${signature}` };
+        await expect(webhook.receive(notice)).resolves.toMatchObject({
+          match: 'POSTED',
+        });
+        await expect(webhook.receive(notice)).resolves.toMatchObject({
+          match: 'POSTED',
+        });
+        await expect(payments.get(principal, bill.id)).resolves.toMatchObject({
+          status: 'POSTED',
+          amountVnd: '1',
+          currentDebtVnd: '0',
+        });
+        await expect(
+          service.create(context, withdrawalAfterPayment),
+        ).resolves.toMatchObject({
+          status: 'VALIDATED',
+          replayed: false,
+        });
         await owner.user.update({
           where: { id: sellerOwner },
           data: { status: 'LOCKED' },

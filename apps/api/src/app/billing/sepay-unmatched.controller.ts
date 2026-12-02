@@ -25,13 +25,18 @@ import {
   Min,
 } from 'class-validator';
 
-import { SepayReconciliationService } from '@orca/billing';
+import {
+  DebtPaymentMatchResultDto,
+  SepayReconciliationService,
+} from '@orca/billing';
 import {
   CurrentUser,
   RequireOrcaAction,
   RequireRoles,
   type AuthPrincipal,
 } from '@orca/iam';
+
+import { ApiCreatedEnvelope } from '../common/openapi/api-envelope.decorator';
 
 class UnmatchedSepayQueryDto {
   @ApiPropertyOptional({ minimum: 1, maximum: 50, default: 20 })
@@ -54,6 +59,16 @@ class MatchSepayTransferDto {
   @IsString()
   @Matches(/^[A-Za-z0-9-]{3,64}$/)
   invoiceNo!: string;
+}
+
+class MatchDebtTransferDto {
+  @ApiProperty({
+    description: 'Debt bill reference reviewed by the Accountant',
+    pattern: '^DBT-[0-9A-F]{32}$',
+  })
+  @IsString()
+  @Matches(/^DBT-[0-9A-F]{32}$/)
+  reference!: string;
 }
 
 @ApiTags('commercial')
@@ -88,5 +103,20 @@ export class SepayUnmatchedController {
     @Body() body: MatchSepayTransferDto,
   ) {
     return this.reconciliation.match(actor, notificationId, body.invoiceNo);
+  }
+
+  @Post(':notificationId/match-debt')
+  @RequireOrcaAction('finance.create')
+  @ApiCreatedEnvelope(DebtPaymentMatchResultDto)
+  @ApiOperation({
+    summary:
+      'Post verified bank evidence against an operating debt bill, using the amount received',
+  })
+  matchDebt(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('notificationId', ParseUUIDPipe) notificationId: string,
+    @Body() body: MatchDebtTransferDto,
+  ) {
+    return this.reconciliation.matchDebt(actor, notificationId, body.reference);
   }
 }

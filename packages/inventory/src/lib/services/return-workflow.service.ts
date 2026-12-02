@@ -121,6 +121,58 @@ export class ReturnWorkflowService {
       ],
     });
   }
+  async sellerWarehouses(context: OrcaRlsContext): Promise<{
+    items: Array<{ id: string; code: string; name: string }>;
+  }> {
+    if (context.actorScope !== 'TENANT' || !context.tenantId) {
+      throw inventoryError('FORBIDDEN', 'A seller scope is required.');
+    }
+    const tenantId = context.tenantId;
+    return this.run(context, 'returns.read', ['SELLER_OWNER'], async (tx) => {
+      const now = this.clock.now();
+      const windowStart = new Date(now.getTime() - 7 * 86400000);
+      const [returnOrigins, eligibleOrigins] = await Promise.all([
+        tx.returnOrder.findMany({
+          where: { tenantId },
+          select: { originWarehouseId: true },
+          distinct: ['originWarehouseId'],
+        }),
+        tx.fulfillmentOrder.findMany({
+          where: {
+            tenantId,
+            shipments: {
+              some: {
+                tenantId,
+                direction: 'OUTBOUND',
+                deliveredAt: { gte: windowStart, lte: now },
+              },
+            },
+          },
+          select: { warehouseId: true },
+          distinct: ['warehouseId'],
+        }),
+      ]);
+      const ids = Array.from(
+        new Set([
+          ...returnOrigins.map((r) => r.originWarehouseId),
+          ...eligibleOrigins.map((r) => r.warehouseId),
+        ]),
+      );
+      if (ids.length === 0) {
+        return { items: [] };
+      }
+      const items = await tx.warehouse.findMany({
+        where: {
+          id: { in: ids },
+          ownershipScope: 'PLATFORM',
+          deletedAt: null,
+        },
+        select: { id: true, code: true, name: true },
+        orderBy: [{ code: 'asc' }, { id: 'asc' }],
+      });
+      return { items };
+    });
+  }
   async list(context: OrcaRlsContext, cursor?: string) {
     return this.run(
       context,
@@ -734,18 +786,15 @@ export class ReturnWorkflowService {
               orderBy: { createdAt: 'desc' },
               select: { trackingNumber: true },
             });
-            const waybills = [
-              ...r.orcaShipmentReturnOrderId.flatMap((s) =>
-                s.trackingNumber ? [s.trackingNumber] : [],
-              ),
-              ...(r.returnKind === 'FAILED_DELIVERY' && original?.trackingNumber
-                ? [original.trackingNumber]
-                : []),
-            ];
+            const reverseTrackingNumbers = r.orcaShipmentReturnOrderId.flatMap(
+              (s) => (s.trackingNumber ? [s.trackingNumber] : []),
+            );
             if (
               !matchesReturnParcelScan(input.parcelScan, {
                 returnOrderId: r.id,
-                waybills,
+                reverseTrackingNumbers,
+                originalTrackingNumber: original?.trackingNumber ?? null,
+                isFailedDelivery: r.returnKind === 'FAILED_DELIVERY',
               })
             )
               throw inventoryError(

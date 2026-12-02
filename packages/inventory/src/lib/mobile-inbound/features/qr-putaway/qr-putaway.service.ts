@@ -1,4 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 
 import {
   CONTENT_PERSISTENCE_TOKEN,
@@ -31,12 +32,6 @@ import {
   type MobileInboundRepository,
 } from '../../runtime/mobile-inbound.repository';
 
-/**
- * Volume m³ được tính bằng đơn vị nguyên 10^-6 m³ (micro-m³) để tránh sai số
- * dấu phẩy động khi cộng nhiều dòng và khi so sánh sức chứa của kệ.
- */
-const VOLUME_MICRO_UNITS_PER_M3 = 1_000_000;
-
 const READY_FOR_PUTAWAY_STATUSES: ReadonlySet<InboundReceiptDoc['status']> =
   new Set(['COUNTED', 'AWAITING_SELLER_CONFIRMATION']);
 
@@ -47,12 +42,12 @@ interface PutawayLinePlan {
   readonly qty: number;
   readonly stockState: PutawayStockState;
   readonly unitWeightG: number;
-  readonly unitVolumeMicros: number;
+  readonly unitVolumeM3: Prisma.Decimal;
 }
 
 interface CapacityTotals {
-  readonly totalWeightG: number;
-  readonly totalVolumeMicros: number;
+  readonly totalWeightG: Prisma.Decimal;
+  readonly totalVolumeM3: Prisma.Decimal;
 }
 
 function invalidInput(message: string): MobileInboundDomainError {
@@ -94,14 +89,6 @@ function idempotencyConflict(operationKey: string): MobileInboundDomainError {
     'operationKey đã được dùng cho một phiếu nhận hàng khác.',
     { operationKey },
   );
-}
-
-function volumeToMicroUnits(value: string): number {
-  return Math.round(Number(value) * VOLUME_MICRO_UNITS_PER_M3);
-}
-
-function microUnitsToVolume(value: number): string {
-  return (value / VOLUME_MICRO_UNITS_PER_M3).toFixed(6);
 }
 
 function compareText(left: string, right: string): number {
@@ -265,24 +252,21 @@ export class QrPutawayService {
     }
 
     const plans = await this.buildLinePlans(this.repository, records);
-    const totals = this.assertCapacity(bin, plans);
     const now = this.clock.nowIso();
 
     return this.repository.runInTransaction(async (repository) => {
-      await repository.updateBin(bin.id, (current) => ({
-        ...current,
-        availableWeightG: Math.max(
-          0,
-          current.availableWeightG - totals.totalWeightG,
-        ),
-        availableVolumeM3: microUnitsToVolume(
-          Math.max(
-            0,
-            volumeToMicroUnits(current.availableVolumeM3) -
-              totals.totalVolumeMicros,
-          ),
-        ),
-      }));
+      await repository.updateBin(bin.id, (current) => {
+        const totals = this.assertCapacity(current, plans);
+        return {
+          ...current,
+          availableWeightG: new Prisma.Decimal(current.availableWeightG)
+            .minus(totals.totalWeightG)
+            .toNumber(),
+          availableVolumeM3: new Prisma.Decimal(current.availableVolumeM3)
+            .minus(totals.totalVolumeM3)
+            .toFixed(6),
+        };
+      });
 
       const effects: MobilePutawayLineEffectDto[] = [];
       for (const plan of plans) {
@@ -406,7 +390,7 @@ export class QrPutawayService {
         qty: record.acceptedQty + record.quarantinedQty,
         stockState: record.qcState === 'APPROVED' ? 'SELLABLE' : 'QUARANTINE',
         unitWeightG: line.unitWeightG,
-        unitVolumeMicros: volumeToMicroUnits(line.unitVolumeM3),
+        unitVolumeM3: new Prisma.Decimal(line.unitVolumeM3),
       });
     }
 
@@ -420,36 +404,42 @@ export class QrPutawayService {
     bin: BinLocationDoc,
     plans: readonly PutawayLinePlan[],
   ): CapacityTotals {
-    let totalWeightG = 0;
-    let totalVolumeMicros = 0;
+    let totalWeightG = new Prisma.Decimal(0);
+    let totalVolumeM3 = new Prisma.Decimal(0);
     for (const plan of plans) {
-      totalWeightG += plan.qty * plan.unitWeightG;
-      totalVolumeMicros += plan.qty * plan.unitVolumeMicros;
+      totalWeightG = totalWeightG.plus(
+        new Prisma.Decimal(plan.unitWeightG).mul(plan.qty),
+      );
+      totalVolumeM3 = totalVolumeM3.plus(plan.unitVolumeM3.mul(plan.qty));
     }
 
-    const availableVolumeMicros = volumeToMicroUnits(bin.availableVolumeM3);
+    const availableVolumeM3 = new Prisma.Decimal(bin.availableVolumeM3);
     if (
-      totalWeightG > bin.availableWeightG ||
-      totalVolumeMicros > availableVolumeMicros
+      totalWeightG.gt(bin.availableWeightG) ||
+      totalVolumeM3.gt(availableVolumeM3)
     ) {
       throw new MobileInboundDomainError(
         422,
         'INBOUND.BIN_CAPACITY_EXCEEDED',
         'Vị trí kệ kho không đủ sức chứa cho lô hàng này.',
         {
-          requestedWeightG: totalWeightG,
-          requestedVolumeM3: microUnitsToVolume(totalVolumeMicros),
+          requestedWeightG: totalWeightG.toNumber(),
+          requestedVolumeM3: totalVolumeM3.toFixed(6),
           availableWeightG: bin.availableWeightG,
-          availableVolumeM3: microUnitsToVolume(availableVolumeMicros),
-          shortWeightG: Math.max(0, totalWeightG - bin.availableWeightG),
-          shortVolumeM3: microUnitsToVolume(
-            Math.max(0, totalVolumeMicros - availableVolumeMicros),
-          ),
+          availableVolumeM3: availableVolumeM3.toFixed(6),
+          shortWeightG: Prisma.Decimal.max(
+            0,
+            totalWeightG.minus(bin.availableWeightG),
+          ).toNumber(),
+          shortVolumeM3: Prisma.Decimal.max(
+            0,
+            totalVolumeM3.minus(availableVolumeM3),
+          ).toFixed(6),
         },
       );
     }
 
-    return { totalWeightG, totalVolumeMicros };
+    return { totalWeightG, totalVolumeM3 };
   }
 
   private assertReceiptReady(receipt: InboundReceiptDoc): void {

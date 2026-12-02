@@ -469,7 +469,7 @@ const enabled = Boolean(
         stock.post(randomUUID(), f.recordId, f.input, receiving()),
       ).rejects.toMatchObject({ code: 'INBOUND.STOCK_NOT_FOUND' });
     });
-    it('rolls back wrong bin types, capacity and cross-Seller occupancy without journaling an operation', async () => {
+    it('rejects wrong bin types and insufficient capacity and permits another seller in a receiving bin', async () => {
       const f = await approved(),
         wrong = await bins('STORAGE'),
         small = await bins('RECEIVING', 1n);
@@ -524,20 +524,21 @@ const enabled = Boolean(
       );
       expect(
         locations.bins.find((bin) => bin.id === occupied.id),
-      ).toMatchObject({ primaryBlocker: 'OWNER' });
-      await expect(
-        stock.post(
-          another.asnId,
-          another.recordId,
-          { ...another.input, binId: occupied.id },
-          receiving(),
-        ),
-      ).rejects.toMatchObject({ code: 'INBOUND.STOCK_CONFLICT' });
+      ).toMatchObject({ primaryBlocker: null });
+      await stock.post(
+        another.asnId,
+        another.recordId,
+        { ...another.input, binId: occupied.id },
+        receiving(),
+      );
+      expect(
+        await owner.binOccupancy.count({ where: { binId: occupied.id } }),
+      ).toBe(2);
       expect(
         await owner.inventoryTransaction.count({
           where: { refId: another.recordId, type: 'RECEIVE' },
         }),
-      ).toBe(0);
+      ).toBeGreaterThan(0);
     });
     it('projects SKU dimensions, total limits and remaining capacity while disabling weight, volume and occupied bins', async () => {
       const f = await approved();

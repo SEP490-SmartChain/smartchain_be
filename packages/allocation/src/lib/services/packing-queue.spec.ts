@@ -220,3 +220,276 @@ describe('PackingService.detail', () => {
     expect(v2Detail.dispatchHold).toBe('SELLER_FREIGHT_REVIEW');
   });
 });
+
+describe('PackingService sellerId filtering', () => {
+  const sellerId = '00000000-0000-4000-8000-000000000077';
+
+  it('applies tenantId filter on list and detail when sellerId is provided', async () => {
+    const f = fixture([]);
+    await f.service.list(context, undefined, false, sellerId);
+    expect(f.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ warehouseId, tenantId: sellerId }),
+      }),
+    );
+
+    f.findFirst.mockResolvedValueOnce({
+      ...parcel,
+      status: 'PICKED',
+      items: [],
+      orcaPackingRecordFulfillmentOrderId: [],
+      shipments: [],
+    });
+    f.raw.mockResolvedValueOnce([{ allowed: true }]).mockResolvedValueOnce([
+      {
+        id: '00000000-0000-4000-8000-000000000005',
+        status: 'ALLOCATED',
+        ready: true,
+        code: 'ORCA-SELLER-01',
+        recipientName: 'Synthetic recipient',
+        recipientPhone: '0900000000',
+        recipientAddress: 'Synthetic address',
+      },
+    ]);
+    await f.service.detail(context, parcel.id, false, sellerId);
+    expect(f.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: parcel.id,
+          warehouseId,
+          tenantId: sellerId,
+        }),
+      }),
+    );
+  });
+
+  it('filters handover shipments and manifests by sellerId when supplied and omits filter when undefined', async () => {
+    const shipmentFindMany = jest.fn().mockResolvedValue([]);
+    const manifestFindMany = jest.fn().mockResolvedValue([]);
+    const raw = jest.fn().mockResolvedValue([{ allowed: true }]);
+    const tx = {
+      shipment: { findMany: shipmentFindMany },
+      manifest: { findMany: manifestFindMany },
+      $queryRaw: raw,
+    } as unknown as Prisma.TransactionClient;
+    const db = {
+      withOrcaActor: jest.fn(
+        (
+          _ctx: OrcaDatabaseContext,
+          run: (client: Prisma.TransactionClient) => Promise<unknown>,
+        ) => run(tx),
+      ),
+    } as unknown as PrismaService;
+    const service = new PackingService(db);
+
+    await service.handoverOptions(
+      { ...context, action: 'handover.read' },
+      undefined,
+      undefined,
+      false,
+      sellerId,
+    );
+    expect(shipmentFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ warehouseId, tenantId: sellerId }),
+      }),
+    );
+    expect(manifestFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          warehouseId,
+          orcaManifestShipmentManifestId: { some: { tenantId: sellerId } },
+        }),
+      }),
+    );
+
+    shipmentFindMany.mockClear();
+    manifestFindMany.mockClear();
+
+    await service.handoverOptions(
+      { ...context, action: 'handover.read' },
+      undefined,
+      undefined,
+      false,
+    );
+    const shipmentWhere = shipmentFindMany.mock.calls[0]?.[0]?.where;
+    const manifestWhere = manifestFindMany.mock.calls[0]?.[0]?.where;
+    expect('tenantId' in shipmentWhere).toBe(false);
+    expect('orcaManifestShipmentManifestId' in manifestWhere).toBe(false);
+  });
+
+  it('P2-3: filters manifest shipments to sellerId, sets hasOtherSellerParcels, and blocks mixed-seller sign/evidence/create/remove', async () => {
+    const sellerB = '00000000-0000-4000-8000-000000000099';
+    const manifestId = '00000000-0000-4000-8000-000000000501';
+    const shipmentA = '00000000-0000-4000-8000-000000000601';
+    const shipmentB = '00000000-0000-4000-8000-000000000602';
+    const mixedManifestRow = {
+      id: manifestId,
+      manifestCode: 'M-MIXED-01',
+      status: 'DRAFT',
+      parcelCount: 2,
+      carrierAccountId: '00000000-0000-4000-8000-000000000701',
+      carrierAckRef: null,
+      carrierSignerName: null,
+      signedAt: null,
+      evidenceKey: null,
+      orcaManifestShipmentManifestId: [
+        {
+          tenantId: sellerId,
+          orcaShipment: {
+            id: shipmentA,
+            trackingNumber: 'TRK-A',
+            status: 'LABEL_CREATED',
+            pickedUpAt: null,
+          },
+        },
+        {
+          tenantId: sellerB,
+          orcaShipment: {
+            id: shipmentB,
+            trackingNumber: 'TRK-B',
+            status: 'LABEL_CREATED',
+            pickedUpAt: null,
+          },
+        },
+      ],
+    };
+
+    const shipmentFindMany = jest.fn().mockResolvedValue([
+      {
+        id: shipmentB,
+        tenantId: sellerB,
+        fulfillmentOrderId: 'fo-b',
+        carrierAccountId: '00000000-0000-4000-8000-000000000701',
+        trackingNumber: 'TRK-B',
+        bookingState: 'CONFIRMED',
+        active: true,
+        direction: 'OUTBOUND',
+      },
+    ]);
+    const manifestFindMany = jest.fn().mockResolvedValue([mixedManifestRow]);
+    const manifestFindFirst = jest
+      .fn()
+      .mockResolvedValue({ status: 'DRAFT', evidenceKey: null });
+    const manifestShipmentFindMany = jest.fn().mockResolvedValue([
+      { shipmentId: shipmentA, tenantId: sellerId },
+      { shipmentId: shipmentB, tenantId: sellerB },
+    ]);
+    const manifestShipmentFindFirst = jest.fn().mockResolvedValue({
+      tenantId: sellerB,
+      orcaShipment: { fulfillmentOrderId: 'fo-b' },
+    });
+    const raw = jest
+      .fn()
+      .mockImplementation((strings: TemplateStringsArray) => {
+        const sql = Array.isArray(strings) ? strings.join('') : String(strings);
+        if (sql.includes('fulfillment_operations')) return Promise.resolve([]);
+        return Promise.resolve([{ allowed: true }]);
+      });
+    const tx = {
+      shipment: { findMany: shipmentFindMany },
+      manifest: { findMany: manifestFindMany, findFirst: manifestFindFirst },
+      manifestShipment: {
+        findMany: manifestShipmentFindMany,
+        findFirst: manifestShipmentFindFirst,
+      },
+      inventoryOperationRecord: {
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+      $queryRaw: raw,
+      $executeRaw: jest.fn().mockResolvedValue(1),
+    } as unknown as Prisma.TransactionClient;
+    const db = {
+      withOrcaActor: jest.fn(
+        (
+          _ctx: OrcaDatabaseContext,
+          run: (client: Prisma.TransactionClient) => Promise<unknown>,
+        ) => run(tx),
+      ),
+    } as unknown as PrismaService;
+    const service = new PackingService(db);
+
+    const scopedOpts = await service.handoverOptions(
+      { ...context, action: 'handover.read' },
+      undefined,
+      undefined,
+      false,
+      sellerId,
+    );
+    expect(scopedOpts.manifests[0]?.hasOtherSellerParcels).toBe(true);
+    expect(scopedOpts.manifests[0]?.shipments).toHaveLength(1);
+    expect(scopedOpts.manifests[0]?.shipments[0]?.id).toBe(shipmentA);
+    expect(scopedOpts.manifests[0]?.parcelCount).toBe(2);
+
+    const unscopedOpts = await service.handoverOptions(
+      { ...context, action: 'handover.read' },
+      undefined,
+      undefined,
+      false,
+    );
+    expect('hasOtherSellerParcels' in (unscopedOpts.manifests[0] ?? {})).toBe(
+      false,
+    );
+    expect(unscopedOpts.manifests[0]?.shipments).toHaveLength(2);
+
+    await expect(
+      service.presignEvidence(
+        { ...context, action: 'handover.update' },
+        manifestId,
+        {
+          contentType: 'image/jpeg',
+          fileSizeBytes: 100,
+          sha256: 'a'.repeat(64),
+        },
+        sellerId,
+      ),
+    ).rejects.toMatchObject({ code: 'PACK.MIXED_SELLER_MANIFEST' });
+
+    await expect(
+      service.confirmEvidence(
+        { ...context, action: 'handover.update' },
+        manifestId,
+        'warehouses/w/manifests/m/photo.jpg',
+        sellerId,
+      ),
+    ).rejects.toMatchObject({ code: 'PACK.MIXED_SELLER_MANIFEST' });
+
+    await expect(
+      service.sign(
+        { ...context, action: 'handover.update' },
+        manifestId,
+        {
+          operationId: '00000000-0000-4000-8000-000000000801',
+          confirmedParcelCount: 2,
+          carrierSignerName: 'Shipper',
+          carrierAckRef: 'ACK-1',
+          evidenceKey: 'warehouses/w/manifests/m/photo.jpg',
+        },
+        sellerId,
+      ),
+    ).rejects.toMatchObject({ code: 'PACK.MIXED_SELLER_MANIFEST' });
+
+    await expect(
+      service.manifest(
+        { ...context, action: 'handover.create' },
+        {
+          operationId: '00000000-0000-4000-8000-000000000802',
+          shipmentIds: [shipmentB],
+        },
+        sellerId,
+      ),
+    ).rejects.toMatchObject({ code: 'PACK.SELLER_SCOPE_MISMATCH' });
+
+    await expect(
+      service.removeDraftShipment(
+        { ...context, action: 'handover.create' },
+        manifestId,
+        {
+          operationId: '00000000-0000-4000-8000-000000000803',
+          shipmentId: shipmentB,
+        },
+        sellerId,
+      ),
+    ).rejects.toMatchObject({ code: 'PACK.SELLER_SCOPE_MISMATCH' });
+  });
+});

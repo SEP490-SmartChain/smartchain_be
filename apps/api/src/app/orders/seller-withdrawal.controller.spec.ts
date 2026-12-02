@@ -164,4 +164,48 @@ describe('SellerWithdrawalController HTTP contract', () => {
     ).toBe(403);
     expect(service.registerAddress).not.toHaveBeenCalled();
   });
+  it('defaults includeSuggestedAddress to false and forwards explicit opt-in true', async () => {
+    service.options.mockResolvedValue({
+      address: null,
+      items: [],
+      nextCursor: null,
+    });
+    const legacyRes = await fetch(`${base}/options`, {
+      headers: { authorization: 'Bearer synthetic' },
+    });
+    expect(legacyRes.status).toBe(200);
+    expect(service.options).toHaveBeenLastCalledWith(
+      {
+        actorScope: 'TENANT',
+        sellerUserId: id,
+        tenantId: id,
+        action: 'withdrawal.create',
+      },
+      undefined,
+      false,
+    );
+
+    const optInRes = await fetch(
+      `${base}/options?includeSuggestedAddress=true`,
+      {
+        headers: { authorization: 'Bearer synthetic' },
+      },
+    );
+    expect(optInRes.status).toBe(200);
+    expect(service.options).toHaveBeenLastCalledWith(
+      {
+        actorScope: 'TENANT',
+        sellerUserId: id,
+        tenantId: id,
+        action: 'withdrawal.create',
+      },
+      undefined,
+      true,
+    );
+
+    const badRes = await fetch(`${base}/options?includeSuggestedAddress=yes`, {
+      headers: { authorization: 'Bearer synthetic' },
+    });
+    expect(badRes.status).toBe(400);
+  });
 });

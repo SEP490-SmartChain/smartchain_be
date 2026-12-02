@@ -33,8 +33,8 @@ export interface SepayWebhookResult {
 
 /**
  * An authenticated inbound transfer becomes immutable evidence. Money is posted only when the
- * transfer content names exactly one ISSUED onboarding invoice and the amount equals its
- * outstanding obligations; anything else is left UNMATCHED and posts nothing (BR-61).
+ * bank evidence matches an eligible invoice or debt bill with the expected amount.
+ * Transfers requiring reconciliation remain available to the Accountant.
  */
 @Injectable()
 export class SepayWebhookService {
@@ -187,8 +187,8 @@ export class SepayWebhookService {
           'SEPAY_WEBHOOK_REPLAY_CONFLICT',
           'The transaction reference has conflicting content.',
         );
-      // One SQL function matches "ORCA <invoice no>" + exact outstanding amount and posts the
-      // receipt, allocations, ledger and outbox event atomically and at most once per SePay id.
+      // The database checks scoped evidence, matches the payment reference, and commits the receipt,
+      // allocations, ledger and outbox together, at most once per SePay transaction.
       const result = await tx.$queryRaw<
         { status: SepayMatchStatus }[]
       >`SELECT orca_sepay_post_receipt(${stored.id}::uuid) AS status`;
@@ -205,18 +205,14 @@ export class SepayWebhookService {
         readonly receiptId: string;
       } | null = null;
       if (status === 'POSTED' && this.realtime) {
-        try {
-          const ctxRows = await tx.$queryRaw<
-            Array<{
-              readonly tenantId: string;
-              readonly invoiceId: string | null;
-              readonly receiptId: string;
-            }>
-          >`SELECT "tenantId", "invoiceId", "receiptId" FROM public.orca_sepay_posted_context(${stored.id}::uuid)`;
-          postedContext = ctxRows[0] ?? null;
-        } catch {
-          postedContext = null;
-        }
+        const ctxRows = await tx.$queryRaw<
+          Array<{
+            readonly tenantId: string;
+            readonly invoiceId: string | null;
+            readonly receiptId: string;
+          }>
+        >`SELECT "tenantId", "invoiceId", "receiptId" FROM public.orca_sepay_posted_context(${stored.id}::uuid)`;
+        postedContext = ctxRows[0] ?? null;
       }
       return {
         status,

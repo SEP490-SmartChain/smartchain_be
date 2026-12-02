@@ -68,15 +68,12 @@ export class PutawayBinOverrideService {
       const bins = await tx.$queryRaw<{ id: string; code: string }[]>`
         SELECT b.id,b.code FROM bin_locations b JOIN warehouse_zones z ON z.id=b.zone_id AND z.warehouse_id=b.warehouse_id
         JOIN inventory_stocks source ON source.tenant_id=${task.tenantId}::uuid AND source.lot_id=${task.lotId}::uuid AND source.bin_id=${task.fromBinId}::uuid AND source.stock_state='RECEIVING'
-        LEFT JOIN bin_occupancies o ON o.bin_id=b.id
-        LEFT JOIN LATERAL (SELECT coalesce(sum(i.on_hand_qty::numeric*i.unit_weight_g),0) weight,coalesce(sum(i.on_hand_qty::numeric*i.unit_volume_m3),0) volume FROM inventory_stocks i WHERE i.bin_id=b.id) used ON true
-        LEFT JOIN LATERAL (SELECT coalesce(sum((t.qty-t.confirmed_qty)::numeric*i.unit_weight_g),0) weight,coalesce(sum((t.qty-t.confirmed_qty)::numeric*i.unit_volume_m3),0) volume
-         FROM putaway_tasks t JOIN inventory_stocks i ON i.tenant_id=t.tenant_id AND i.lot_id=t.lot_id AND i.bin_id=t.from_bin_id AND i.stock_state='RECEIVING'
-         WHERE t.to_bin_id=b.id AND t.task_kind='INBOUND' AND t.status IN ('OPEN','ASSIGNED') AND t.id<>${task.id}::uuid) held ON true
-        WHERE b.warehouse_id=${task.warehouseId}::uuid AND b.id<>${task.toBinId}::uuid AND b.is_active AND z.is_active AND z.zone_type='STORAGE'
-        AND (o.tenant_id IS NULL OR o.tenant_id=${task.tenantId}::uuid) AND (b.code ILIKE ${pattern} OR b.barcode=${search.trim()})
-        AND used.weight+held.weight+${task.qty - task.confirmedQty}::numeric*source.unit_weight_g<=b.max_weight_g
-        AND used.volume+held.volume+${task.qty - task.confirmedQty}::numeric*source.unit_volume_m3<=b.max_volume_m3
+        CROSS JOIN LATERAL public.orca_operational_bin_space(b.warehouse_id,b.id) capacity
+        WHERE b.warehouse_id=${task.warehouseId}::uuid AND b.id<>${task.toBinId}::uuid
+          AND b.is_active AND z.is_active AND z.zone_type='STORAGE'
+          AND (b.code ILIKE ${pattern} OR b.barcode=${search.trim()})
+          AND ${task.qty - task.confirmedQty}::numeric*source.unit_weight_g<=capacity.free_weight
+          AND ${task.qty - task.confirmedQty}::numeric*source.unit_volume_m3<=capacity.free_volume
         ORDER BY b.code,b.id LIMIT 101`;
       return {
         taskId: task.id,
@@ -230,8 +227,8 @@ export class PutawayBinOverrideService {
             skipDuplicates: true,
           });
           await tx.$executeRaw`DELETE FROM bin_occupancies o WHERE o.bin_id=${task.toBinId}::uuid AND o.tenant_id=${task.tenantId}::uuid AND o.warehouse_id=${task.warehouseId}::uuid
-          AND NOT EXISTS(SELECT 1 FROM inventory_stocks i WHERE i.bin_id=o.bin_id AND (i.on_hand_qty>0 OR i.reserved_qty>0))
-          AND NOT EXISTS(SELECT 1 FROM putaway_tasks t WHERE t.to_bin_id=o.bin_id AND t.status IN ('OPEN','ASSIGNED') AND t.confirmed_qty<t.qty)`;
+          AND NOT EXISTS(SELECT 1 FROM inventory_stocks i WHERE i.bin_id=o.bin_id AND i.tenant_id=o.tenant_id AND (i.on_hand_qty>0 OR i.reserved_qty>0))
+          AND NOT EXISTS(SELECT 1 FROM putaway_tasks t WHERE t.to_bin_id=o.bin_id AND t.tenant_id=o.tenant_id AND t.status IN ('OPEN','ASSIGNED') AND t.confirmed_qty<t.qty)`;
           return this.result(proof);
         })
         .then((res) => {

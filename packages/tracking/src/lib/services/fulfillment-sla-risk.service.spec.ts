@@ -275,6 +275,9 @@ describe('FulfillmentSlaRiskService', () => {
           releaseDecisionDigest: DECISION_DIGEST_BASELINE,
         },
       ]);
+      expect(
+        (queryRaw.mock.calls[0]?.[0] as { values?: unknown[] })?.values?.[5],
+      ).toBeNull();
 
       // When both approvals are revoked -> passes [] so SQL fails closed to MODEL_UNAVAILABLE!
       verifyArtifact
@@ -311,6 +314,56 @@ describe('FulfillmentSlaRiskService', () => {
         ),
       );
       expect(revokedJson).toEqual([]);
+
+      verifyArtifact
+        .mockResolvedValueOnce({
+          valid: true,
+          artifactDigest: DIGEST_PRIMARY,
+          releaseDecisionDigest: DECISION_DIGEST_PRIMARY,
+        })
+        .mockResolvedValueOnce({ valid: false, reason: 'NOT_PRESENT' });
+      queryRaw.mockResolvedValueOnce([
+        {
+          result: {
+            state: 'READY',
+            warehouseId: WAREHOUSE_A,
+            warehouseTimeZone: 'Asia/Ho_Chi_Minh',
+            asOf: '2026-11-22T09:00:00.000Z',
+            validUntil: '2026-11-22T09:10:00.000Z',
+            source: 'CALIBRATED_LOGISTIC',
+            modelVersion: 'logit-v1',
+            coverage: {
+              eligible: 0,
+              scored: 0,
+              missingCalendar: 0,
+              unsupported: 0,
+              blocked: 0,
+              insufficientData: 0,
+              activeOver30Days: 0,
+              invalidatedSinceAsOf: 0,
+            },
+            summary: {
+              validTotal: 0,
+              highCount: 0,
+              mediumCount: 0,
+              lowCount: 0,
+              topHighStage: null,
+              topHighStageCount: 0,
+            },
+            hasMore: false,
+            risks: [],
+          },
+        },
+      ]);
+      const sellerDto = Object.assign(new FulfillmentSlaRiskQueryDto(), {
+        warehouseId: WAREHOUSE_A,
+        limit: 20,
+        sellerId: '00000000-0000-4000-8000-000000000999',
+      });
+      await service.readRisks(managerContext, sellerDto);
+      expect(
+        (queryRaw.mock.calls[2]?.[0] as { values?: unknown[] })?.values?.[5],
+      ).toBe('00000000-0000-4000-8000-000000000999');
     });
 
     it('maps PostgreSQL 42501 authorization error to AUTH.FORBIDDEN', async () => {

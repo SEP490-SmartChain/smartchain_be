@@ -114,7 +114,7 @@ BEGIN
     END IF;
     EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON public.%I', t.table_name);
     -- Adjustment history uses its own warehouse-scoped read policy.
-    IF t.table_name = 'asn_policy_adjustments' THEN
+    IF t.table_name IN ('asn_policy_adjustments','seller_debt_payments','seller_debt_payment_operations') THEN
       CONTINUE;
     END IF;
     -- ORCA migrations own resource/action/seller/warehouse policies. Re-running
@@ -145,6 +145,24 @@ DO $$ DECLARE principal text; BEGIN
     EXECUTE format('REVOKE INSERT, UPDATE, DELETE ON public.asn_policy_adjustments FROM %I', principal);
     EXECUTE format('GRANT SELECT ON public.asn_policy_adjustments TO %I', principal);
     EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_create_asn_policy_adjustment(uuid,uuid,uuid,uuid,integer,text,jsonb,jsonb), public.orca_verify_asn_adjustment_relabel(uuid,uuid,uuid,text) TO %I', principal);
+   END IF;
+  END LOOP;
+ END IF;
+END $$;
+
+-- Debt payment requests have owner-only reads. Only scoped functions can write.
+DO $$ DECLARE principal text; BEGIN
+ IF to_regprocedure('public.orca_create_debt_payment(uuid,uuid)') IS NOT NULL THEN
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app','orca_worker_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('REVOKE ALL ON public.seller_debt_payments,public.seller_debt_payment_operations FROM %I',principal);
+    IF principal IN ('app_user','orca_app') THEN
+     EXECUTE format('GRANT SELECT ON public.seller_debt_payments TO %I',principal);
+     EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_debt_payment_owner(uuid),public.orca_create_debt_payment(uuid,uuid),public.orca_debt_payment_current(uuid) TO %I',principal);
+     IF to_regprocedure('public.orca_sepay_match_debt(uuid,text)') IS NOT NULL THEN
+      EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_sepay_match_debt(uuid,text),public.orca_sepay_post_receipt(uuid),public.orca_sepay_manual_match(uuid,text),public.orca_sepay_posted_context(uuid) TO %I',principal);
+     END IF;
+    END IF;
    END IF;
   END LOOP;
  END IF;
@@ -622,11 +640,56 @@ DO $$ DECLARE principal text; tbl text; BEGIN
   END LOOP;
  END IF;
 
+ IF to_regprocedure('public.orca_operational_bin_space(uuid,uuid)') IS NOT NULL THEN
+  REVOKE ALL ON FUNCTION public.orca_operational_bin_space(uuid,uuid) FROM PUBLIC;
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app','orca_worker_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_operational_bin_space(uuid,uuid) TO %I', principal);
+   END IF;
+  END LOOP;
+ END IF;
+
  IF to_regprocedure('public.orca_sla_exceptions(boolean,integer,timestamptz,uuid,text,uuid)') IS NOT NULL THEN
   REVOKE ALL ON FUNCTION public.orca_sla_exceptions(boolean,integer,timestamptz,uuid,text,uuid) FROM PUBLIC;
   FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
    IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
     EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_sla_exceptions(boolean,integer,timestamptz,uuid,text,uuid) TO %I', principal);
+   END IF;
+  END LOOP;
+ END IF;
+
+ IF to_regprocedure('public.orca_sla_exceptions(boolean,integer,timestamptz,uuid,text,uuid,uuid)') IS NOT NULL THEN
+  REVOKE ALL ON FUNCTION public.orca_sla_exceptions(boolean,integer,timestamptz,uuid,text,uuid,uuid) FROM PUBLIC;
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_sla_exceptions(boolean,integer,timestamptz,uuid,text,uuid,uuid) TO %I', principal);
+   END IF;
+  END LOOP;
+ END IF;
+
+ IF to_regprocedure('public.orca_sla_risk_read_latest(uuid,integer,integer,text,jsonb)') IS NOT NULL THEN
+  REVOKE ALL ON FUNCTION public.orca_sla_risk_read_latest(uuid,integer,integer,text,jsonb) FROM PUBLIC;
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_sla_risk_read_latest(uuid,integer,integer,text,jsonb) TO %I', principal);
+   END IF;
+  END LOOP;
+ END IF;
+
+ IF to_regprocedure('public.orca_sla_risk_read_latest(uuid,integer,integer,text,jsonb,uuid)') IS NOT NULL THEN
+  REVOKE ALL ON FUNCTION public.orca_sla_risk_read_latest(uuid,integer,integer,text,jsonb,uuid) FROM PUBLIC;
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_sla_risk_read_latest(uuid,integer,integer,text,jsonb,uuid) TO %I', principal);
+   END IF;
+  END LOOP;
+ END IF;
+
+ IF to_regprocedure('public.orca_exception_worklist(text,text,uuid,text,text,text,uuid,integer,text,integer,timestamptz,timestamptz,timestamptz,uuid)') IS NOT NULL THEN
+  REVOKE ALL ON FUNCTION public.orca_exception_worklist(text,text,uuid,text,text,text,uuid,integer,text,integer,timestamptz,timestamptz,timestamptz,uuid) FROM PUBLIC;
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_exception_worklist(text,text,uuid,text,text,text,uuid,integer,text,integer,timestamptz,timestamptz,timestamptz,uuid) TO %I', principal);
    END IF;
   END LOOP;
  END IF;

@@ -91,3 +91,12 @@ export class ReturnBinPageResponseDto {
   })
   truncated!: boolean;
 }
+export class ReturnOriginWarehouseDto {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty() code!: string;
+  @ApiProperty() name!: string;
+}
+export class ReturnOriginWarehousesViewDto {
+  @ApiProperty({ type: [ReturnOriginWarehouseDto] })
+  items!: ReturnOriginWarehouseDto[];
+}

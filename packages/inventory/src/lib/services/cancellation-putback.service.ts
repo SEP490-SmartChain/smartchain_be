@@ -18,12 +18,13 @@ export class CancellationPutbackService extends PrismaInventoryFacade {
     super(db, putbackClock);
   }
 
-  async list(context: OrcaDatabaseContext, cursor?: string) {
+  async list(context: OrcaDatabaseContext, cursor?: string, sellerId?: string) {
     return this.db.withOrcaActor(context, async (tx) => {
       await this.authorize(tx, context);
       const tasks = await tx.putawayTask.findMany({
         where: {
           warehouseId: context.warehouseId,
+          ...(sellerId ? { tenantId: sellerId } : {}),
           taskKind: 'PUTBACK',
           status: { in: ['OPEN', 'ASSIGNED'] },
           ...(cursor ? { id: { gt: cursor } } : {}),
@@ -207,19 +208,27 @@ export class CancellationPutbackService extends PrismaInventoryFacade {
           source.unitWeightG,
           source.unitVolumeM3,
         );
-        const after = await client.inventoryStock.update({
-          where: { id: target.id },
-          data: {
-            onHandQty: { increment: input.qty },
-            version: { increment: 1 },
-          },
-        });
         await client.putawayTask.update({
           where: { id },
           data: {
             status: 'COMPLETED',
             confirmedQty: input.qty,
             toBinId: destination.id,
+            version: { increment: 1 },
+          },
+        });
+        await this.assertBinSpace(
+          client,
+          task.warehouseId,
+          destination.id,
+          input.qty,
+          target.unitWeightG,
+          target.unitVolumeM3,
+        );
+        const after = await client.inventoryStock.update({
+          where: { id: target.id },
+          data: {
+            onHandQty: { increment: input.qty },
             version: { increment: 1 },
           },
         });

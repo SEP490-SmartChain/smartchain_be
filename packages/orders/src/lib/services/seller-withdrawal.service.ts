@@ -21,6 +21,166 @@ export interface WithdrawalChoice {
   lotCode: string;
   availableQty: number;
 }
+export interface WithdrawalSuggestedAddress {
+  recipientName: string;
+  recipientPhone: string;
+  address: string;
+  provinceCode: string;
+  wardCode: string;
+}
+
+type AdminLocation = {
+  code: string;
+  name: string;
+  type: string;
+  parentCode: string | null;
+};
+
+type ContractProfileFields = {
+  representativeName?: string;
+  legalName?: string;
+  phone?: string;
+  address?: string;
+};
+
+const PROVINCE_ALIASES: Record<string, string> = {
+  hcm: 'ho chi minh',
+  tphcm: 'ho chi minh',
+  'tp hcm': 'ho chi minh',
+  hn: 'ha noi',
+  dn: 'da nang',
+};
+
+function normalizeVnPhone(raw: string | null | undefined): string {
+  if (!raw) return '';
+  let digits = raw.trim().replace(/[ ()-]/g, '');
+  if (/^\+84\d{9}$/.test(digits)) digits = '0' + digits.slice(3);
+  else if (/^84\d{9}$/.test(digits)) digits = '0' + digits.slice(2);
+  return /^0[0-9]{9}$/.test(digits) ? digits : '';
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function extractContractBusinessProfile(
+  snapshot: unknown,
+): ContractProfileFields | null {
+  if (!isPlainObject(snapshot)) return null;
+  const profile = snapshot['businessProfile'];
+  if (!isPlainObject(profile)) return null;
+  const readStr = (key: string) =>
+    typeof profile[key] === 'string' && profile[key].trim()
+      ? profile[key].trim()
+      : undefined;
+  return {
+    representativeName: readStr('representativeName'),
+    legalName: readStr('legalName'),
+    phone: readStr('phone'),
+    address: readStr('address'),
+  };
+}
+
+function normalizeAdminText(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripAdminPrefix(
+  normalized: string,
+  type: 'PROVINCE' | 'WARD',
+): string {
+  const prefix =
+    type === 'PROVINCE'
+      ? /^(?:thanh pho|tp|tinh)\s+/
+      : /^(?:phuong|p|xa|thi tran|tt)\s+/;
+  const stripped = normalized.replace(prefix, '').trim();
+  if (type === 'PROVINCE' && PROVINCE_ALIASES[stripped]) {
+    return PROVINCE_ALIASES[stripped];
+  }
+  return stripped;
+}
+
+function findUniqueAdminMatch(
+  segment: string,
+  candidates: AdminLocation[],
+  type: 'PROVINCE' | 'WARD',
+): AdminLocation | null {
+  const normSeg = stripAdminPrefix(normalizeAdminText(segment), type);
+  if (!normSeg) return null;
+  const matches = candidates.filter(
+    (loc) => stripAdminPrefix(normalizeAdminText(loc.name), type) === normSeg,
+  );
+  return matches.length === 1 ? (matches[0] ?? null) : null;
+}
+
+function matchVietnameseAdminCodes(
+  rawAddress: string,
+  locations: AdminLocation[],
+): { address: string; provinceCode: string; wardCode: string } {
+  const trimmedFull = rawAddress.trim().slice(0, 500);
+  if (!trimmedFull || locations.length === 0) {
+    return { address: trimmedFull, provinceCode: '', wardCode: '' };
+  }
+  const segments = trimmedFull
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (segments.length === 0) {
+    return { address: trimmedFull, provinceCode: '', wardCode: '' };
+  }
+
+  const provinces = locations.filter((l) => l.type === 'PROVINCE');
+  let province: AdminLocation | null = null;
+  let provIdx = -1;
+  const minProvIdx = Math.max(0, segments.length - 2);
+  for (let i = segments.length - 1; i >= minProvIdx; i--) {
+    const seg = segments[i];
+    if (!seg) continue;
+    const matched = findUniqueAdminMatch(seg, provinces, 'PROVINCE');
+    if (matched) {
+      province = matched;
+      provIdx = i;
+      break;
+    }
+  }
+
+  if (!province) {
+    return { address: trimmedFull, provinceCode: '', wardCode: '' };
+  }
+
+  const wardsInProvince = locations.filter(
+    (l) => l.type === 'WARD' && l.parentCode === province.code,
+  );
+  let ward: AdminLocation | null = null;
+  let wardIdx = -1;
+  for (let i = provIdx - 1; i >= 0; i--) {
+    const seg = segments[i];
+    if (!seg) continue;
+    const matched = findUniqueAdminMatch(seg, wardsInProvince, 'WARD');
+    if (matched) {
+      ward = matched;
+      wardIdx = i;
+      break;
+    }
+  }
+
+  const cutIdx = wardIdx >= 0 ? wardIdx : provIdx;
+  const streetPrefix = segments.slice(0, cutIdx).join(', ').trim();
+  const resolvedAddress = streetPrefix.length >= 5 ? streetPrefix : trimmedFull;
+
+  return {
+    address: resolvedAddress.slice(0, 500),
+    provinceCode: province.code,
+    wardCode: ward?.code ?? '',
+  };
+}
 @Injectable()
 export class SellerWithdrawalService {
   constructor(
@@ -60,7 +220,11 @@ export class SellerWithdrawalService {
     );
     return this.directory.get();
   }
-  async options(context: OrcaDatabaseContext, after?: string) {
+  async options(
+    context: OrcaDatabaseContext,
+    after?: string,
+    includeSuggestedAddress = false,
+  ) {
     const scope = this.scope(context);
     let cursor: string[] | null = null;
     if (after) {
@@ -81,7 +245,7 @@ export class SellerWithdrawalService {
         );
       cursor = values;
     }
-    return this.db.withOrcaContext(scope, async (tx) => {
+    const base = await this.db.withOrcaContext(scope, async (tx) => {
       await this.authorize(tx, scope.tenantId);
       const address = await tx.sellerWithdrawalAddress.findUnique({
         where: { tenantId: scope.tenantId },
@@ -98,8 +262,49 @@ export class SellerWithdrawalService {
       const hasNext = choices.length > 200,
         items = choices.slice(0, 200),
         last = items.at(-1);
+
+      let shopFallback: {
+        tenantName: string | null;
+        companyPhone: string | null;
+        ownerName: string | null;
+        ownerPhone: string | null;
+      } | null = null;
+      if (!address && !cursor && includeSuggestedAddress) {
+        const [tenant, companyPhoneSetting, ownerUser] = await Promise.all([
+          tx.tenant?.findFirst?.({
+            where: { id: scope.tenantId, deletedAt: null },
+            select: { name: true },
+          }) ?? null,
+          tx.tenantSetting?.findFirst?.({
+            where: {
+              tenantId: scope.tenantId,
+              key: 'COMPANY_PHONE',
+              deletedAt: null,
+            },
+            select: { value: true },
+          }) ?? null,
+          scope.sellerUserId
+            ? (tx.user?.findFirst?.({
+                where: {
+                  id: scope.sellerUserId,
+                  tenantId: scope.tenantId,
+                  deletedAt: null,
+                },
+                select: { fullName: true, phone: true },
+              }) ?? null)
+            : null,
+        ]);
+        shopFallback = {
+          tenantName: tenant?.name ?? null,
+          companyPhone: companyPhoneSetting?.value ?? null,
+          ownerName: ownerUser?.fullName ?? null,
+          ownerPhone: ownerUser?.phone ?? null,
+        };
+      }
+
       return {
         address,
+        shopFallback,
         items,
         nextCursor:
           hasNext && last
@@ -107,6 +312,76 @@ export class SellerWithdrawalService {
             : null,
       };
     });
+
+    let suggestedAddress: WithdrawalSuggestedAddress | null = null;
+    if (!base.address && !cursor && includeSuggestedAddress) {
+      let contractProfile: ContractProfileFields | null = null;
+      try {
+        contractProfile = await this.db.withOrcaContext(
+          { ...scope, action: 'contract.read' },
+          async (tx) => {
+            const latest = await tx.contractSigningRequest?.findFirst?.({
+              where: { tenantId: scope.tenantId },
+              orderBy: { createdAt: 'desc' },
+              select: { snapshot: true },
+            });
+            return extractContractBusinessProfile(latest?.snapshot);
+          },
+        );
+      } catch {
+        contractProfile = null;
+      }
+
+      const recipientName = (
+        [
+          contractProfile?.representativeName,
+          base.shopFallback?.ownerName,
+          contractProfile?.legalName,
+          base.shopFallback?.tenantName,
+        ].find((v) => typeof v === 'string' && v.trim().length > 0) ?? ''
+      )
+        .trim()
+        .slice(0, 150);
+
+      const recipientPhone =
+        [
+          normalizeVnPhone(contractProfile?.phone),
+          normalizeVnPhone(base.shopFallback?.companyPhone),
+          normalizeVnPhone(base.shopFallback?.ownerPhone),
+        ].find((v) => v.length > 0) ?? '';
+
+      let resolvedAddress = { address: '', provinceCode: '', wardCode: '' };
+      if (contractProfile?.address) {
+        const locations = await this.directory.get().catch(() => []);
+        resolvedAddress = matchVietnameseAdminCodes(
+          contractProfile.address,
+          locations,
+        );
+      }
+
+      if (
+        recipientName ||
+        recipientPhone ||
+        resolvedAddress.address ||
+        resolvedAddress.provinceCode ||
+        resolvedAddress.wardCode
+      ) {
+        suggestedAddress = {
+          recipientName,
+          recipientPhone,
+          address: resolvedAddress.address,
+          provinceCode: resolvedAddress.provinceCode,
+          wardCode: resolvedAddress.wardCode,
+        };
+      }
+    }
+
+    return {
+      address: base.address,
+      ...(includeSuggestedAddress ? { suggestedAddress } : {}),
+      items: base.items,
+      nextCursor: base.nextCursor,
+    };
   }
   async registerAddress(
     context: OrcaDatabaseContext,

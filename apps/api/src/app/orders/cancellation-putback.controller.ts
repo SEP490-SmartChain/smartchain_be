@@ -8,7 +8,12 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiQuery,
+  ApiTags,
+} from '@nestjs/swagger';
 
 import {
   CurrentUser,
@@ -34,6 +39,7 @@ export class CancellationPutbackController {
   constructor(private readonly putback: CancellationPutbackService) {}
   @Get()
   @ApiOkEnvelope(CancellationPutbackPageView)
+  @ApiQuery({ name: 'sellerId', required: false, type: String })
   @RequireRoles('WAREHOUSE_STAFF', 'WAREHOUSE_MANAGER')
   @RequireOrcaAction('execution.read')
   @ApiOperation({
@@ -46,10 +52,13 @@ export class CancellationPutbackController {
     warehouseId: string,
     @Query('cursor', new ParseUUIDPipe({ version: '4', optional: true }))
     cursor?: string,
+    @Query('sellerId', new ParseUUIDPipe({ version: '4', optional: true }))
+    sellerId?: string,
   ) {
     return this.putback.list(
       orcaDatabaseContext(actor, 'execution.read', { warehouseId }),
       cursor,
+      sellerId,
     );
   }
   @Post(':id/confirm')

@@ -57,9 +57,21 @@ export class BinRelocationService {
       await this.role(tx);
       const source = await this.source(tx, stockId, context);
       const pattern = `%${search.trim().replace(/[\\%_]/g, '\\$&')}%`;
-      const bins = await tx.$queryRaw<
-        { id: string; code: string }[]
-      >`SELECT b.id,b.code FROM bin_locations b JOIN warehouse_zones z ON z.id=b.zone_id LEFT JOIN bin_occupancies o ON o.bin_id=b.id WHERE b.warehouse_id=${context.warehouseId}::uuid AND b.id<>${source.binId}::uuid AND b.is_active AND z.is_active AND z.zone_type::text=${source.stockState === 'SELLABLE' ? 'STORAGE' : 'QUARANTINE'} AND (o.tenant_id IS NULL OR o.tenant_id=${source.tenantId}::uuid) AND (b.code ILIKE ${pattern} OR b.barcode=${search.trim()}) ORDER BY b.code,b.id LIMIT 501`;
+      const bins = await tx.$queryRaw<{ id: string; code: string }[]>`
+        SELECT b.id,b.code
+        FROM bin_locations b
+        JOIN warehouse_zones z ON z.id=b.zone_id AND z.warehouse_id=b.warehouse_id
+        CROSS JOIN LATERAL public.orca_operational_bin_space(b.warehouse_id,b.id) capacity
+        WHERE b.warehouse_id=${context.warehouseId}::uuid
+          AND b.id<>${source.binId}::uuid AND b.is_active AND z.is_active
+          AND z.zone_type::text=${source.stockState === 'SELLABLE' ? 'STORAGE' : 'QUARANTINE'}
+          AND capacity.free_weight>=${source.unitWeightG}::numeric
+          AND capacity.free_volume>=${source.unitVolumeM3}::numeric
+          AND (z.zone_type='STORAGE' OR NOT EXISTS (
+            SELECT 1 FROM bin_occupancies o WHERE o.bin_id=b.id AND o.tenant_id<>${source.tenantId}::uuid
+          ))
+          AND (b.code ILIKE ${pattern} OR b.barcode=${search.trim()})
+        ORDER BY b.code,b.id LIMIT 501`;
       return { bins: bins.slice(0, 500), moreBins: bins.length > 500 };
     });
   }

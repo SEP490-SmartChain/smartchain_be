@@ -34,8 +34,14 @@ for db in orca_fresh orca_upgrade; do
     version=${version##*/}
     version=${version%%_*}
     [ "$version" -ge 20261000000000 ] || continue
+    if [ "$db" = orca_upgrade ] && [ "$version" = 20261202210000 ]; then
+      psql -X -v ON_ERROR_STOP=1 -v seed_shared_bin_upgrade=true -q -d "$db" -f "$repo/packages/db/prisma/tests/shared-bin-upgrade.sql"
+    fi
     psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$migration" >/tmp/orca-migration.log 2>&1 || { echo "$migration"; cat /tmp/orca-migration.log; exit 1; }
   done
+  if [ "$db" = orca_upgrade ]; then
+    psql -X -v ON_ERROR_STOP=1 -v seed_shared_bin_upgrade=false -q -d "$db" -f "$repo/packages/db/prisma/tests/shared-bin-upgrade.sql"
+  fi
   echo "PASS: migration replay $db"
   psql -X -v ON_ERROR_STOP=1 -q -d "$db" -c "SELECT to_regprocedure('public.orca_seller_freight_origins()') IS NOT NULL AND to_regprocedure('public.orca_seller_order_freight_projection(uuid[])') IS NOT NULL" >/dev/null
   psql -X -v ON_ERROR_STOP=1 -q -d "$db" -f "$repo/packages/db/prisma/tests/on-demand-payout-operation.sql"
@@ -88,6 +94,8 @@ if [ -f "$repo/packages/db/prisma/tests/orca-invariants.sql" ]; then
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-ss-1266-tracking.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/ss-1318-sepay-webhook.sql" >/tmp/orca-ss-1318-sepay.log 2>&1 || { cat /tmp/orca-ss-1318-sepay.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-ss-1318-sepay.log
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/debt-payment-posting.sql" >/tmp/orca-debt-payment.log 2>&1 || { cat /tmp/orca-debt-payment.log; exit 1; }
+  sed -n '/NOTICE:  PASS:/p' /tmp/orca-debt-payment.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/ss-1315-waybill-cancel.sql" >/tmp/orca-ss-1315-cancel.log 2>&1 || { cat /tmp/orca-ss-1315-cancel.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-ss-1315-cancel.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/ss-1307-reverse-waybill-cancel.sql" >/tmp/orca-ss-1307-cancel.log 2>&1 || { cat /tmp/orca-ss-1307-cancel.log; exit 1; }
@@ -102,6 +110,8 @@ if [ -f "$repo/packages/db/prisma/tests/orca-invariants.sql" ]; then
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-recon-funding.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/ss-1319-sla-exceptions.sql" >/tmp/orca-ss-1319-sla.log 2>&1 || { cat /tmp/orca-ss-1319-sla.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-ss-1319-sla.log
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/orca-exception-worklist.sql" >/tmp/orca-exception-worklist.log 2>&1 || { cat /tmp/orca-exception-worklist.log; exit 1; }
+  sed -n '/NOTICE:  PASS:/p' /tmp/orca-exception-worklist.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/ss-1317-channel-available-stock.sql" >/tmp/orca-ss-1317-stock.log 2>&1 || { cat /tmp/orca-ss-1317-stock.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-ss-1317-stock.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/ss-1266-simulator-tracking.sql" >/tmp/orca-ss-1266-simulator.log 2>&1 || { cat /tmp/orca-ss-1266-simulator.log; exit 1; }

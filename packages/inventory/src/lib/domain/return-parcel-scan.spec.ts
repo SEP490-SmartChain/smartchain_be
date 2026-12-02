@@ -1,68 +1,156 @@
 import {
+  extractGhtkOrderNumber,
   matchesReturnParcelScan,
+  normalizeReturnParcelScan,
   type ReturnParcelScanTarget,
 } from './return-parcel-scan';
 
 const RETURN_ID = 'b12147d3-df2e-495f-b409-465676eb95a9';
+const OTHER_RETURN_ID = 'c23258e4-ef3f-4a60-9510-576787fc06ba';
 
 function target(
   overrides: Partial<ReturnParcelScanTarget> = {},
 ): ReturnParcelScanTarget {
   return {
     returnOrderId: RETURN_ID,
-    waybills: ['S22439161.BO.1250057842'],
+    reverseTrackingNumbers: ['S22439161.BO.1250057842'],
+    originalTrackingNumber: 'S22439161.MN1.B12-03.9988776655',
+    isFailedDelivery: false,
     ...overrides,
   };
 }
 
+describe('normalizeReturnParcelScan', () => {
+  it('strips control and zero-width characters and trims whitespace', () => {
+    expect(
+      normalizeReturnParcelScan(' \r\n\t\u200B1250057842\uFEFF\u007F '),
+    ).toBe('1250057842');
+  });
+});
+
+describe('extractGhtkOrderNumber', () => {
+  it('extracts order number from standard and multi-segment GHTK waybills', () => {
+    expect(extractGhtkOrderNumber('S22439161.BO.1250057842')).toBe(
+      '1250057842',
+    );
+    expect(extractGhtkOrderNumber('s22439161.mn1.b12-03.1250057842')).toBe(
+      '1250057842',
+    );
+  });
+
+  it('returns null for non-GHTK or partial waybills', () => {
+    expect(extractGhtkOrderNumber('GHN.BO.1250057842')).toBeNull();
+    expect(extractGhtkOrderNumber('TRACK-1250057842')).toBeNull();
+    expect(extractGhtkOrderNumber('S22439161.1250057842')).toBeNull();
+    expect(extractGhtkOrderNumber('S12345.123.1250057842')).toBeNull();
+    expect(extractGhtkOrderNumber('S22439161.BO.12345')).toBeNull();
+  });
+});
+
 describe('matchesReturnParcelScan', () => {
-  it('returns true when the full GHTK waybill is scanned', () => {
+  it('accepts full reverseTrackingNumber case-insensitively and with control whitespace', () => {
     expect(matchesReturnParcelScan('S22439161.BO.1250057842', target())).toBe(
+      true,
+    );
+    expect(
+      matchesReturnParcelScan(' \r\ns22439161.bo.1250057842\t ', target()),
+    ).toBe(true);
+  });
+
+  it('accepts GHTK order number for standard and multi-segment GHTK reverse tracking', () => {
+    expect(matchesReturnParcelScan('1250057842', target())).toBe(true);
+    expect(
+      matchesReturnParcelScan(
+        '1250057842',
+        target({
+          reverseTrackingNumbers: ['s22439161.mn1.b12-03.1250057842'],
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it('accepts orca-r-<returnOrderId> in lowercase or uppercase', () => {
+    expect(matchesReturnParcelScan(`orca-r-${RETURN_ID}`, target())).toBe(true);
+    expect(
+      matchesReturnParcelScan(`ORCA-R-${RETURN_ID.toUpperCase()}`, target()),
+    ).toBe(true);
+  });
+
+  it('accepts returnOrderId in lowercase or uppercase', () => {
+    expect(matchesReturnParcelScan(RETURN_ID, target())).toBe(true);
+    expect(matchesReturnParcelScan(RETURN_ID.toUpperCase(), target())).toBe(
       true,
     );
   });
 
-  it('returns true when the number encoded in the GHTK label barcode is scanned', () => {
-    expect(matchesReturnParcelScan('1250057842', target())).toBe(true);
-  });
-
-  it('returns true when the bare return reference is scanned', () => {
-    expect(matchesReturnParcelScan(RETURN_ID, target())).toBe(true);
-  });
-
-  it('returns true when the orca-r- customer order code from the label is scanned', () => {
-    expect(matchesReturnParcelScan(`orca-r-${RETURN_ID}`, target())).toBe(true);
-  });
-
-  it('returns true when the scanner adds surrounding whitespace or changes case', () => {
+  it('accepts outbound originalTrackingNumber and its GHTK order number only for FAILED_DELIVERY', () => {
+    const failedTarget = target({ isFailedDelivery: true });
     expect(
-      matchesReturnParcelScan(' s22439161.bo.1250057842\r\n', target()),
+      matchesReturnParcelScan('S22439161.MN1.B12-03.9988776655', failedTarget),
     ).toBe(true);
+    expect(matchesReturnParcelScan('9988776655', failedTarget)).toBe(true);
+
+    expect(
+      matchesReturnParcelScan('S22439161.MN1.B12-03.9988776655', target()),
+    ).toBe(false);
+    expect(matchesReturnParcelScan('9988776655', target())).toBe(false);
   });
 
-  it('returns false when the GHTK number belongs to another waybill', () => {
-    expect(matchesReturnParcelScan('1250057843', target())).toBe(false);
-  });
-
-  it('returns false when only a fragment of the GHTK waybill is scanned', () => {
+  it('rejects partial GHTK segments', () => {
     expect(matchesReturnParcelScan('S22439161', target())).toBe(false);
     expect(matchesReturnParcelScan('BO.1250057842', target())).toBe(false);
+    expect(matchesReturnParcelScan('250057842', target())).toBe(false);
   });
 
-  it('returns false when a numeric suffix is scanned for a non-GHTK waybill', () => {
-    const ghn = target({ waybills: ['LBK7XN.12345'] });
+  it('rejects trailing digits of non-GHTK tracking numbers', () => {
+    for (const nonGhtk of [
+      'GHN.BO.1250057842',
+      'TRACK-1250057842',
+      'S22439161.1250057842',
+      'S12345.123.1250057842',
+      'S22439161.BO.12345',
+    ]) {
+      expect(
+        matchesReturnParcelScan(
+          '1250057842',
+          target({ reverseTrackingNumbers: [nonGhtk] }),
+        ),
+      ).toBe(false);
+      expect(
+        matchesReturnParcelScan(
+          '12345',
+          target({ reverseTrackingNumbers: [nonGhtk] }),
+        ),
+      ).toBe(false);
+    }
+  });
 
+  it('rejects identifiers belonging to another return order', () => {
+    expect(matchesReturnParcelScan(OTHER_RETURN_ID, target())).toBe(false);
+    expect(matchesReturnParcelScan(`orca-r-${OTHER_RETURN_ID}`, target())).toBe(
+      false,
+    );
+    expect(matchesReturnParcelScan('9999999999', target())).toBe(false);
+  });
+
+  it('rejects empty, whitespace-only, or control-only scans', () => {
+    expect(matchesReturnParcelScan('', target())).toBe(false);
+    expect(matchesReturnParcelScan('   ', target())).toBe(false);
+    expect(matchesReturnParcelScan('\r\n\t\u200B', target())).toBe(false);
+  });
+
+  it('rejects off-by-one GHTK numbers, non-GHTK GHN suffixes, and empty waybill lists', () => {
+    expect(matchesReturnParcelScan('1250057843', target())).toBe(false);
+
+    const ghn = target({ reverseTrackingNumbers: ['LBK7XN.12345'] });
     expect(matchesReturnParcelScan('12345', ghn)).toBe(false);
     expect(matchesReturnParcelScan('LBK7XN.12345', ghn)).toBe(true);
-  });
 
-  it('returns false when the scan is blank', () => {
-    expect(matchesReturnParcelScan('   ', target())).toBe(false);
-  });
-
-  it('returns false when the return has no waybill and a number is scanned', () => {
     expect(
-      matchesReturnParcelScan('1250057842', target({ waybills: [] })),
+      matchesReturnParcelScan(
+        '1250057842',
+        target({ reverseTrackingNumbers: [] }),
+      ),
     ).toBe(false);
   });
 });

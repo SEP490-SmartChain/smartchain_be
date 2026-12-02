@@ -25,6 +25,7 @@ import { ServiceTariffService } from './services/service-tariff.service';
 import { BillingClock } from './services/billing-clock';
 import { InvoiceQueryService } from './services/invoice-query.service';
 import { MonthlyInvoiceService } from './services/monthly-invoice.service';
+import { DebtPaymentService } from './services/debt-payment.service';
 import { LedgerQueryService } from './services/ledger-query.service';
 import { PayoutQueryService } from './services/payout-query.service';
 import { OnDemandPayoutService } from './services/on-demand-payout.service';
@@ -36,6 +37,7 @@ import { CloseoutSettlementService } from './services/closeout-settlement.servic
   providers: [
     BillingNotificationSource,
     LedgerQueryService,
+    DebtPaymentService,
     PayoutQueryService,
     PayoutCommandService,
     OnDemandPayoutService,
@@ -64,6 +66,7 @@ import { CloseoutSettlementService } from './services/closeout-settlement.servic
     BillingNotificationSource,
     CloseoutSettlementService,
     LedgerQueryService,
+    DebtPaymentService,
     PayoutQueryService,
     PayoutCommandService,
     OnDemandPayoutService,

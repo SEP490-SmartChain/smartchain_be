@@ -21,14 +21,14 @@ function field(tag: string, value: string): string {
 /** NAPAS account transfer (QRIBFTTA), encoded locally; contains no webhook credential. */
 export function bankTransferQr(
   bank: ReceivingBank,
-  invoiceNo: string,
+  reference: string,
   amountVnd: string,
 ): BankTransferQr | undefined {
   const bankCode = bank.bankCode?.trim();
   const bankBin = bank.bankBin?.trim();
   const accountNumber = bank.accountNumber?.trim();
   const accountName = bank.accountName?.trim();
-  const content = `ORCA${invoiceNo.replace(/[^a-zA-Z0-9]/g, '').toUpperCase()}`;
+  const content = `ORCA${reference.replace(/[^a-zA-Z0-9]/g, '').toUpperCase()}`;
   // Invalid/partial configuration has no QR; legacy manual instructions remain available.
   if (
     !bankCode ||
@@ -37,7 +37,7 @@ export function bankTransferQr(
     !/^\d{6}$/.test(bankBin) ||
     !accountNumber ||
     !/^[A-Za-z0-9]{1,19}$/.test(accountNumber) ||
-    !/^(?:ONB|SUB)-[A-Za-z0-9-]{1,80}$/.test(invoiceNo) ||
+    !/^(?:(?:ONB|SUB)-[A-Za-z0-9-]{1,80}|DBT-[0-9A-F]{32})$/.test(reference) ||
     content.length > 50 ||
     !/^[1-9]\d{0,12}$/.test(amountVnd) ||
     (accountName !== undefined && accountName.length > 100)

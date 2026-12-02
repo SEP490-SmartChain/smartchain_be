@@ -2030,6 +2030,13 @@ class PrivateEvidence extends EvidenceStorage {
     }
     it('restores partial cancelled picks once, preserving picked quantity and bounded cumulative tasks', async () => {
       const f = await pickedSource();
+      await owner.binLocation.update({
+        where: { id: f.bin.id },
+        data: {
+          maxWeightG: BigInt(f.stock.unitWeightG!) * 9n,
+          maxVolumeM3: f.stock.unitVolumeM3!.mul(9),
+        },
+      });
       const request = {
         operationId: randomUUID(),
         pickConfirmationId: f.proof.id,
@@ -2042,6 +2049,11 @@ class PrivateEvidence extends EvidenceStorage {
         request,
         platform('execution.create', true),
       );
+      const [space] = await owner.$queryRaw<{ exact: boolean }[]>`
+        SELECT (free_weight=0 AND free_volume=0) AS exact
+        FROM public.orca_operational_bin_space(${warehouseId}::uuid,${f.bin.id}::uuid)
+      `;
+      expect(space?.exact).toBe(true);
       const input = {
         operationId: randomUUID(),
         expectedVersion: 1,

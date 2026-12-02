@@ -61,6 +61,10 @@ export class PickWaveDto {
   @Min(1, { message: i18nMessage('validation.minimum', { min: 1 }) })
   @Max(50, { message: i18nMessage('validation.maximum', { max: 50 }) })
   maxParcels?: number;
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID('4', { message: i18nMessage('validation.uuid') })
+  sellerId?: string;
 }
 export class PickWavePreviewDto {
   @ApiProperty()
@@ -72,6 +76,10 @@ export class PickWavePreviewDto {
   @Min(1, { message: i18nMessage('validation.minimum', { min: 1 }) })
   @Max(50, { message: i18nMessage('validation.maximum', { max: 50 }) })
   maxParcels?: number;
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID('4', { message: i18nMessage('validation.uuid') })
+  sellerId?: string;
 }
 export class PickScanDto {
   @ApiProperty()
