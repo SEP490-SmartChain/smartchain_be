@@ -1,7 +1,10 @@
 import { InventoryWorkflowController } from './inventory/inventory-workflow.controller';
 import { MobileInboundController } from './inventory/mobile-inbound.controller';
 import { MobileInboundServiceAdapter } from './inventory/mobile-inbound.service-adapter';
-import { ReturnWorkflowController } from './inventory/return-workflow.controller';
+import {
+  ReturnWorkflowController,
+  ReturnWarehousesController,
+} from './inventory/return-workflow.controller';
 import { LotTraceController } from './inventory/lot-trace.controller';
 import { OrderLifecycleController } from './orders/order-lifecycle.controller';
 import { OrderPolicyController } from './orders/order-policy.controller';
@@ -33,6 +36,7 @@ import {
 } from '@orca/billing';
 import { ServiceTariffsController } from './billing/service-tariffs.controller';
 import { InvoicesController } from './billing/invoices.controller';
+import { DebtPaymentsController } from './billing/debt-payments.controller';
 import { LedgerPayoutController } from './billing/ledger-payout.controller';
 import { CatalogModule } from '@orca/catalog';
 import { DbModule, PrismaService } from '@orca/db';
@@ -66,6 +70,7 @@ import {
 import { OperationsRecoveryPort, OperationsCorrectionPort } from '@orca/shared';
 import { OperationsRecoveryAdapter } from './platform/operations-recovery.adapter';
 import { OperationsExceptionsController } from './platform/operations-exceptions.controller';
+import { OperationsExceptionWorklistController } from './platform/operations-exception-worklist.controller';
 import { RatingModule } from '@orca/rating';
 import { ReconciliationModule } from '@orca/reconciliation';
 import { RulesModule } from '@orca/rules';
@@ -196,10 +201,12 @@ import { createLoggerParams } from './config/logger.config';
   ],
   controllers: [
     OperationsExceptionsController,
+    OperationsExceptionWorklistController,
     ClaimEvidenceTasksController,
     ClaimsController,
     InventoryWorkflowController,
     ReturnWorkflowController,
+    ReturnWarehousesController,
     LotTraceController,
     OrderLifecycleController,
     OrderPolicyController,
@@ -215,6 +222,7 @@ import { createLoggerParams } from './config/logger.config';
     ReceiptPackagingAiController,
     InvoicesController,
     LedgerPayoutController,
+    DebtPaymentsController,
     ServiceTariffsController,
     CommercialController,
     CommercialAdminController,

@@ -80,6 +80,14 @@ class SlaExceptionQueryDto {
   @IsOptional()
   @IsIn(SLA_REASON_CODES)
   reasonCode?: SlaReason;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Optional seller filter applied before SQL pagination',
+  })
+  @IsOptional()
+  @IsUUID()
+  sellerId?: string;
 }
 
 /**
@@ -110,6 +118,7 @@ export class SlaExceptionsController {
       query.before,
       query.warehouseId,
       query.reasonCode,
+      query.sellerId,
     );
   }
 

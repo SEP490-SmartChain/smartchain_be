@@ -4,6 +4,7 @@ import { PrismaService } from '@orca/db';
 import { orcaDatabaseContext, type AuthPrincipal } from '@orca/iam';
 import { RealtimeEventBusPort } from '@orca/shared';
 
+import type { DebtPaymentMatchResultDto } from '../dto/debt-payment.dto';
 import { commercialError } from '../domain/commercial.errors';
 
 export interface UnmatchedSepayTransfer {
@@ -57,6 +58,47 @@ function accountant(actor: AuthPrincipal): void {
       'Only an Accountant may review unmatched bank transfers.',
       'AUTHORIZATION',
     );
+}
+
+function matchError(error: unknown): unknown {
+  const message = error instanceof Error ? error.message : '';
+  if (message.includes('PAYMENT_EVIDENCE_NOT_FOUND'))
+    return commercialError(
+      'PAYMENT_EVIDENCE_NOT_FOUND',
+      'The bank transfer is unavailable.',
+      'NOT_FOUND',
+    );
+  if (message.includes('PAYMENT_EVIDENCE_ALREADY_POSTED'))
+    return commercialError(
+      'PAYMENT_EVIDENCE_ALREADY_POSTED',
+      'This bank transfer has already been posted.',
+    );
+  if (message.includes('PAYMENT_EVIDENCE_NOT_VERIFIED'))
+    return commercialError(
+      'PAYMENT_EVIDENCE_NOT_VERIFIED',
+      'Only verified bank transfers can be matched.',
+      'BUSINESS_RULE',
+    );
+  if (message.includes('INVOICE_NOT_FOUND'))
+    return commercialError(
+      'INVOICE_NOT_FOUND',
+      'Select an issued invoice.',
+      'NOT_FOUND',
+    );
+
+  if (message.includes('DEBT_PAYMENT_NOT_FOUND'))
+    return commercialError(
+      'DEBT_PAYMENT_NOT_FOUND',
+      'The debt payment reference is unavailable.',
+      'NOT_FOUND',
+    );
+  if (message.includes('DEBT_PAYMENT_REFERENCE_CONFLICT'))
+    return commercialError(
+      'DEBT_PAYMENT_REFERENCE_CONFLICT',
+      'The verified bank evidence cannot be matched to the selected debt payment.',
+      'BUSINESS_RULE',
+    );
+  return error;
 }
 
 /**
@@ -116,6 +158,48 @@ export class SepayReconciliationService {
     };
   }
 
+  async matchDebt(
+    actor: AuthPrincipal,
+    notificationId: string,
+    reference: string,
+  ): Promise<DebtPaymentMatchResultDto> {
+    accountant(actor);
+    let result: DebtPaymentMatchResultDto | undefined;
+    try {
+      const rows = await this.prisma.withOrcaActor(
+        orcaDatabaseContext(actor, 'finance.create'),
+        (tx) =>
+          tx.$queryRaw<
+            { result: DebtPaymentMatchResultDto }[]
+          >`SELECT public.orca_sepay_match_debt(${notificationId}::uuid, ${reference}) AS result`,
+      );
+      result = rows[0]?.result;
+    } catch (error) {
+      throw matchError(error);
+    }
+    if (!result)
+      throw commercialError(
+        'SEPAY_MATCH_FAILED',
+        'The transfer could not be matched.',
+        'DEPENDENCY_UNAVAILABLE',
+      );
+    void this.realtime
+      ?.emitDomainSignal({
+        dedupKey: `sepay-manual-match:${result.receiptId}`,
+        topic: 'commercial.payment_posted',
+        tenantId: result.tenantId,
+        payload: {
+          tenantId: result.tenantId,
+          debtPaymentId: result.debtPaymentId,
+          receiptId: result.receiptId,
+          amountVnd: result.amountVnd,
+        },
+      })
+      .catch(() => undefined);
+    void this.realtime?.publishWakeup('outbox_realtime').catch(() => undefined);
+    return result;
+  }
+
   async match(
     actor: AuthPrincipal,
     notificationId: string,
@@ -159,31 +243,7 @@ export class SepayReconciliationService {
         .catch(() => undefined);
       return result;
     } catch (error) {
-      const message = error instanceof Error ? error.message : '';
-      if (message.includes('PAYMENT_EVIDENCE_NOT_FOUND'))
-        throw commercialError(
-          'PAYMENT_EVIDENCE_NOT_FOUND',
-          'The bank transfer is unavailable.',
-          'NOT_FOUND',
-        );
-      if (message.includes('PAYMENT_EVIDENCE_ALREADY_POSTED'))
-        throw commercialError(
-          'PAYMENT_EVIDENCE_ALREADY_POSTED',
-          'This bank transfer has already been posted.',
-        );
-      if (message.includes('PAYMENT_EVIDENCE_NOT_VERIFIED'))
-        throw commercialError(
-          'PAYMENT_EVIDENCE_NOT_VERIFIED',
-          'Only verified bank transfers can be matched.',
-          'BUSINESS_RULE',
-        );
-      if (message.includes('INVOICE_NOT_FOUND'))
-        throw commercialError(
-          'INVOICE_NOT_FOUND',
-          'Select an issued invoice.',
-          'NOT_FOUND',
-        );
-      throw error;
+      throw matchError(error);
     }
   }
 }

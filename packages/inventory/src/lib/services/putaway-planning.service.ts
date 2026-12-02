@@ -123,6 +123,14 @@ export class PutawayPlanningService {
               .filter((t) => t.status !== 'CANCELLED')
               .reduce((n, t) => n + t.qty, 0);
           if (remaining <= 0) return { status: 'NO_WORK', taskIds: [] };
+          const [sourceHolds] = await tx.$queryRaw<[{ qty: number }]>`
+            SELECT coalesce(sum(qty-confirmed_qty),0)::integer qty
+            FROM putaway_tasks WHERE tenant_id=${tenantId}::uuid
+              AND warehouse_id=${record.warehouseId}::uuid AND from_bin_id=${ledger.binId}::uuid
+              AND lot_id=${record.lotId}::uuid AND task_kind='INBOUND' AND status IN ('OPEN','ASSIGNED')
+          `;
+          if (source.availableQty - sourceHolds.qty < remaining)
+            return { status: 'NO_WORK', taskIds: [] };
           const candidates = await readPutawayCandidates(
             tx,
             {
@@ -135,10 +143,7 @@ export class PutawayPlanningService {
             },
             remaining,
           );
-          const parts =
-            source.availableQty >= remaining
-              ? planPutaway(remaining, candidates)
-              : null;
+          const parts = planPutaway(remaining, candidates);
           if (!parts) {
             await this.event(
               tx,

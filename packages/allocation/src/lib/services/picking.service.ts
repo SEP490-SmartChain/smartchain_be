@@ -183,10 +183,23 @@ export class PickingService {
     return this.evidenceStorage.signDownload(key);
   }
 
+  async sellers(
+    context: OrcaRlsContext,
+  ): Promise<{ id: string; name: string }[]> {
+    this.scope(context, 'execution.read');
+    return this.db.withOrcaContext(context, async (tx) => {
+      await this.role(tx, context, false);
+      return tx.$queryRaw<
+        { id: string; name: string }[]
+      >`SELECT * FROM public.orca_outbound_sellers(${context.warehouseId}::uuid)`;
+    });
+  }
+
   async list(
     context: OrcaRlsContext,
     cursor?: string,
     includeDisplayCode = false,
+    sellerId?: string,
   ) {
     this.scope(context, 'execution.read');
     return this.db.withOrcaContext(context, async (tx) => {
@@ -196,6 +209,13 @@ export class PickingService {
           warehouseId: context.warehouseId,
           ...(!manager
             ? { assignedToPlatformUserId: context.platformUserId }
+            : {}),
+          ...(sellerId
+            ? {
+                orcaFulfillmentItemLotPickWaveId: {
+                  some: { tenantId: sellerId },
+                },
+              }
             : {}),
           ...(cursor ? { id: { gt: cursor } } : {}),
         },
@@ -221,7 +241,7 @@ export class PickingService {
     });
   }
   /** Read-only, warehouse-scoped view of unassigned pick lines. It never reserves stock. */
-  async backlog(context: OrcaRlsContext, cursor?: string) {
+  async backlog(context: OrcaRlsContext, cursor?: string, sellerId?: string) {
     this.scope(context, 'execution.read');
     return this.db.withOrcaContext(context, async (tx) => {
       // Backlog planning is a manager responsibility; Staff should only see assigned waves.
@@ -230,6 +250,7 @@ export class PickingService {
       const rows = await tx.fulfillmentItemLot.findMany({
         where: {
           warehouseId: context.warehouseId,
+          ...(sellerId ? { tenantId: sellerId } : {}),
           pickWaveId: null,
           ...(cursor ? { id: { gt: cursor } } : {}),
           allocatedQty: { gt: 0 },
@@ -381,6 +402,7 @@ export class PickingService {
     cursor?: string,
     scanContract = false,
     includeDisplayCode = false,
+    sellerId?: string,
   ) {
     this.scope(context, 'execution.read');
     return this.db.withOrcaContext(context, async (tx) => {
@@ -406,6 +428,7 @@ export class PickingService {
               id: cursor,
               pickWaveId: wave.id,
               warehouseId: context.warehouseId,
+              ...(sellerId ? { tenantId: sellerId } : {}),
             },
             select: { id: true, orcaBin: { select: { code: true } } },
           })
@@ -420,6 +443,7 @@ export class PickingService {
         where: {
           pickWaveId: wave.id,
           warehouseId: context.warehouseId,
+          ...(sellerId ? { tenantId: sellerId } : {}),
           ...(anchor
             ? {
                 OR: [
@@ -542,6 +566,7 @@ export class PickingService {
         const candidates = await tx.fulfillmentOrder.findMany({
           where: {
             warehouseId: context.warehouseId,
+            ...(input.sellerId ? { tenantId: input.sellerId } : {}),
             status: 'STOCK_RESERVED',
             createdAt: { lte: cutoff },
             ...(after
@@ -697,6 +722,7 @@ export class PickingService {
             const parcels = await tx.fulfillmentOrder.findMany({
               where: {
                 warehouseId: context.warehouseId,
+                ...(input.sellerId ? { tenantId: input.sellerId } : {}),
                 status: 'STOCK_RESERVED',
                 createdAt: { lte: cutoff },
                 ...(after

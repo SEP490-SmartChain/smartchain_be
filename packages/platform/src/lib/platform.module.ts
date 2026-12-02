@@ -13,6 +13,7 @@ import { PlatformService } from './services/platform.service';
 import { AiGatewayModule } from './ai/ai-gateway.module';
 import { RateIntelligenceService } from './services/rate-intelligence.service';
 import { RateProposalService } from './services/rate-proposal.service';
+import { OperationsExceptionWorklistService } from './services/operations-exception-worklist.service';
 import {
   RateCollectionQueueService,
   RATE_COLLECTION_QUEUE,
@@ -41,6 +42,7 @@ import {
     RateIntelligenceService,
     RateCollectionQueueService,
     RateProposalService,
+    OperationsExceptionWorklistService,
   ],
   exports: [
     PlatformService,
@@ -53,6 +55,7 @@ import {
     RateIntelligenceService,
     RateCollectionQueueService,
     RateProposalService,
+    OperationsExceptionWorklistService,
   ],
 })
 export class PlatformModule {}

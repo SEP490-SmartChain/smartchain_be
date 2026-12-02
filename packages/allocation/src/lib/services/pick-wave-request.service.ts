@@ -56,14 +56,19 @@ export class PickWaveRequestService {
           input.assigneeId,
           context.platformUserId,
           context.warehouseId,
+          ...(input.sellerId ? [input.sellerId] : []),
         ]),
       )
       .digest('hex');
     return this.db
       .withOrcaContext(context, async (tx) => {
-        const [row] = await tx.$queryRaw<
-          WaveRequest[]
-        >`SELECT * FROM public.orca_pick_wave_request_create(${input.clientScanId}::uuid,${context.warehouseId}::uuid,${context.platformUserId}::uuid,${input.assigneeId}::uuid,${new Date(input.cutoffAt)}::timestamptz,${hash})`;
+        const [row] = input.sellerId
+          ? await tx.$queryRaw<
+              WaveRequest[]
+            >`SELECT * FROM public.orca_pick_wave_request_create(${input.clientScanId}::uuid,${context.warehouseId}::uuid,${context.platformUserId}::uuid,${input.assigneeId}::uuid,${new Date(input.cutoffAt)}::timestamptz,${hash},${input.sellerId}::uuid)`
+          : await tx.$queryRaw<
+              WaveRequest[]
+            >`SELECT * FROM public.orca_pick_wave_request_create(${input.clientScanId}::uuid,${context.warehouseId}::uuid,${context.platformUserId}::uuid,${input.assigneeId}::uuid,${new Date(input.cutoffAt)}::timestamptz,${hash})`;
         if (!row)
           throw pickError(
             'FORBIDDEN',
@@ -156,6 +161,7 @@ export class PickWaveRequestService {
               actorId: string;
               assigneeId: string;
               cutoffAt: Date;
+              sellerId: string | null;
             }[]
           >`SELECT * FROM public.orca_pick_wave_job(${id}::uuid)`;
           if (!request) return;
@@ -164,6 +170,7 @@ export class PickWaveRequestService {
               clientScanId: request.id,
               assigneeId: request.assigneeId,
               cutoffAt: request.cutoffAt.toISOString(),
+              ...(request.sellerId ? { sellerId: request.sellerId } : {}),
             },
             {
               actorScope: 'PLATFORM',

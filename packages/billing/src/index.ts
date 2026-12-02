@@ -26,6 +26,8 @@ export { SepayReconciliationService } from './lib/services/sepay-reconciliation.
 export { SigningReconciliationService } from './lib/services/signing-reconciliation.service';
 
 export { MockOnboardingPaymentService } from './lib/services/mock-onboarding-payment.service';
+export { DebtPaymentService } from './lib/services/debt-payment.service';
+export * from './lib/dto/debt-payment.dto';
 export { LedgerQueryService } from './lib/services/ledger-query.service';
 export { PayoutQueryService } from './lib/services/payout-query.service';
 export { PayoutCommandService } from './lib/services/payout-command.service';

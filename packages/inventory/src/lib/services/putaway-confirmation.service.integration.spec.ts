@@ -117,6 +117,7 @@ const enabled = Boolean(
       sellerId?: string,
       quarantineQty = 0,
       recognize = true,
+      sharedReceivingBinId?: string,
     ) {
       const tenantId = sellerId ?? randomUUID();
       if (!sellerId)
@@ -250,25 +251,29 @@ const enabled = Boolean(
           stockId: undefined,
           fromBinId: undefined,
         };
-      const z = await owner.warehouseZone.create({
-        data: {
-          warehouseId: w.id,
-          code: randomUUID(),
-          zoneType: 'RECEIVING',
-          isActive: true,
-        },
-      });
-      const bin = await owner.binLocation.create({
-        data: {
-          warehouseId: w.id,
-          zoneId: z.id,
-          code: randomUUID(),
-          barcode: randomUUID(),
-          maxWeightG: 1000000n,
-          maxVolumeM3: '10',
-          isActive: true,
-        },
-      });
+      let receivingBinId = sharedReceivingBinId;
+      if (!receivingBinId) {
+        const z = await owner.warehouseZone.create({
+          data: {
+            warehouseId: w.id,
+            code: randomUUID(),
+            zoneType: 'RECEIVING',
+            isActive: true,
+          },
+        });
+        const bin = await owner.binLocation.create({
+          data: {
+            warehouseId: w.id,
+            zoneId: z.id,
+            code: randomUUID(),
+            barcode: randomUUID(),
+            maxWeightG: 1000000n,
+            maxVolumeM3: '10',
+            isActive: true,
+          },
+        });
+        receivingBinId = bin.id;
+      }
       let quarantineBinId: string | undefined;
       if (quarantineQty) {
         const zone = await owner.warehouseZone.create({
@@ -303,7 +308,10 @@ const enabled = Boolean(
         {
           operationKey: randomUUID(),
           expectedVersion: current.receiptVersion,
-          binId: quarantineQty === qty ? (quarantineBinId ?? bin.id) : bin.id,
+          binId:
+            quarantineQty === qty
+              ? (quarantineBinId ?? receivingBinId)
+              : receivingBinId,
           ...(quarantineBinId && quarantineQty < qty
             ? { quarantineBinId }
             : {}),
@@ -317,7 +325,7 @@ const enabled = Boolean(
         }),
         product,
         stockId: posted.items[0]?.stockId,
-        fromBinId: bin.id,
+        fromBinId: receivingBinId,
       };
     }
     beforeAll(async () => {
@@ -451,9 +459,16 @@ const enabled = Boolean(
       capacities: readonly number[] = [1000],
       verifyLabels = true,
     ) {
-      const w = await warehouse(capacities),
-        f = await received(w),
-        planned = await planner.generate(f.record.id, f.tenantId);
+      const w = await warehouse(capacities);
+      return planReceipt(w, await received(w), verifyLabels);
+    }
+    async function planReceipt(
+      w: Awaited<ReturnType<typeof warehouse>>,
+      f: Awaited<ReturnType<typeof received>>,
+      verifyLabels = false,
+    ) {
+      const planned = await planner.generate(f.record.id, f.tenantId);
+      expect(planned.status).toBe('PLANNED');
       const task = await owner.putawayTask.findUniqueOrThrow({
         where: { id: planned.taskIds[0] },
       });
@@ -508,6 +523,91 @@ const enabled = Boolean(
       toBinId: f.w.bins[1]!.id,
       reason: 'Closer safe aisle for the handling team',
     });
+    it('receives and confirms two sellers in the same bins through exact weight and volume capacity', async () => {
+      const w = await warehouse([1400]);
+      const storage = w.bins[0]!;
+      await owner.binLocation.update({
+        where: { id: storage.id },
+        data: { maxVolumeM3: '0.014000' },
+      });
+      const first = await received(w);
+      expect(first.fromBinId).toBeDefined();
+      const second = await received(
+        w,
+        7,
+        true,
+        undefined,
+        0,
+        true,
+        first.fromBinId,
+      );
+      expect(second.fromBinId).toBe(first.fromBinId);
+
+      const a = await planReceipt(w, first);
+      await claim(a);
+      const scope = context(w.id, 'inventory.update');
+      const partial = { ...a.input, qty: 3 };
+      await expect(
+        service().confirm(a.task.id, partial, scope),
+      ).resolves.toMatchObject({
+        status: 'ASSIGNED',
+        confirmedQty: 3,
+        version: 3,
+      });
+
+      const b = await planReceipt(w, second);
+      expect(b.task.toBinId).toBe(storage.id);
+      await claim(b);
+      await expect(
+        service().confirm(b.task.id, b.input, scope),
+      ).resolves.toMatchObject({
+        status: 'COMPLETED',
+        confirmedQty: 7,
+      });
+      await expect(
+        service().confirm(
+          a.task.id,
+          {
+            ...a.input,
+            qty: 4,
+            expectedVersion: 3,
+            operationKey: randomUUID(),
+          },
+          scope,
+        ),
+      ).resolves.toMatchObject({ status: 'COMPLETED', confirmedQty: 7 });
+
+      const positions = await owner.inventoryStock.findMany({
+        where: { binId: storage.id, onHandQty: { gt: 0 } },
+        select: { tenantId: true, lotId: true, onHandQty: true },
+      });
+      expect(positions).toHaveLength(2);
+      expect(positions).toEqual(
+        expect.arrayContaining([
+          { tenantId: first.tenantId, lotId: first.record.lotId, onHandQty: 7 },
+          {
+            tenantId: second.tenantId,
+            lotId: second.record.lotId,
+            onHandQty: 7,
+          },
+        ]),
+      );
+      for (const item of [a, b]) {
+        const effects = await owner.inventoryTransaction.findMany({
+          where: { refId: item.task.id, type: 'PUTAWAY' },
+          select: { tenantId: true, onHandDelta: true, binId: true },
+        });
+        expect(new Set(effects.map((row) => row.tenantId))).toEqual(
+          new Set([item.f.tenantId]),
+        );
+        expect(
+          effects
+            .filter((row) => row.binId === storage.id)
+            .reduce((total, row) => total + row.onHandDelta, 0),
+        ).toBe(7);
+      }
+    });
+
     it('allows Staff putaway confirmation directly while keeping Manager label verification optional', async () => {
       const f = await taskFixture([1000, 1000], false);
       await claim(f);
@@ -582,12 +682,12 @@ const enabled = Boolean(
         version: 2,
       });
       expect(
-        await owner.binOccupancy.findUnique({
+        await owner.binOccupancy.findFirst({
           where: { binId: f.task.toBinId },
         }),
       ).toBeNull();
       expect(
-        await owner.binOccupancy.findUniqueOrThrow({
+        await owner.binOccupancy.findFirstOrThrow({
           where: { binId: input.toBinId },
         }),
       ).toMatchObject({ tenantId: f.f.tenantId });

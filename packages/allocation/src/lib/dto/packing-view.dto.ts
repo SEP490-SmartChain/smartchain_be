@@ -79,6 +79,7 @@ class ManifestView {
   @ApiProperty() manifestCode!: string;
   @ApiProperty() status!: string;
   @ApiProperty() parcelCount!: number;
+  @ApiPropertyOptional() hasOtherSellerParcels?: boolean;
   @ApiProperty() carrierAccountId!: string;
   @ApiProperty({ type: String, nullable: true }) carrierAckRef!: string | null;
   @ApiProperty({ type: String, nullable: true, format: 'date-time' })

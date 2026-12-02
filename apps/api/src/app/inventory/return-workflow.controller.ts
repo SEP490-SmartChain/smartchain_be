@@ -44,6 +44,7 @@ import {
   ReturnEligiblePageResponseDto,
   ReturnBinPageResponseDto,
   ReturnPickupDefaultResponseDto,
+  ReturnOriginWarehousesViewDto,
 } from './return-workflow-response.dto';
 class ReturnResultDto {
   @ApiProperty() id!: string;
@@ -318,6 +319,27 @@ export class ReturnWorkflowController {
       id,
       body,
       this.context(actor, 'inventory.update', wh),
+    );
+  }
+}
+
+@ApiTags('returns')
+@ApiBearerAuth()
+@Controller('v1/returns')
+export class ReturnWarehousesController {
+  constructor(private readonly service: ReturnWorkflowService) {}
+
+  @Get('warehouses')
+  @RequireOrcaAction('returns.read')
+  @RequireRoles('SELLER_OWNER')
+  @ApiOperation({
+    summary:
+      'List warehouses where the seller has existing returns or eligible delivered parcels',
+  })
+  @ApiOkEnvelope(ReturnOriginWarehousesViewDto)
+  warehouses(@CurrentUser() actor: AuthPrincipal) {
+    return this.service.sellerWarehouses(
+      orcaDatabaseContext(actor, 'returns.read'),
     );
   }
 }

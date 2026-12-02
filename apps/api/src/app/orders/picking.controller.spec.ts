@@ -35,8 +35,11 @@ describe('PickingController HTTP authorization and retry contract', () => {
   let app: INestApplication, base: string;
   const iam = { authenticate: jest.fn() },
     picking = {
+      sellers: jest.fn(),
       confirm: jest.fn(),
       list: jest.fn(),
+      backlog: jest.fn(),
+      previewWave: jest.fn(),
       lines: jest.fn(),
       short: jest.fn(),
       replace: jest.fn(),
@@ -196,6 +199,7 @@ describe('PickingController HTTP authorization and retry contract', () => {
       id,
       false,
       false,
+      undefined,
     );
   });
   it('scopes display contract opt-in to picking list and detail reads', async () => {
@@ -215,13 +219,19 @@ describe('PickingController HTTP authorization and retry contract', () => {
       (await fetch(`${base}/waves/${id}?${query}&scanContract=2`, { headers }))
         .status,
     ).toBe(200);
-    expect(picking.list).toHaveBeenCalledWith(context, undefined, true);
+    expect(picking.list).toHaveBeenCalledWith(
+      context,
+      undefined,
+      true,
+      undefined,
+    );
     expect(picking.lines).toHaveBeenCalledWith(
       id,
       context,
       undefined,
       true,
       true,
+      undefined,
     );
   });
   it.each([
@@ -282,5 +292,162 @@ describe('PickingController HTTP authorization and retry contract', () => {
       success: false,
       error: { code: 'PICK.WRONG_LOT' },
     });
+  });
+  it('returns active warehouse sellers only to assigned Manager or Staff and validates warehouseId', async () => {
+    const headers = { authorization: 'Bearer synthetic' };
+    const sellerList = [
+      { id: '00000000-0000-4000-8000-000000000099', name: 'Shop A' },
+    ];
+    picking.sellers.mockResolvedValue(sellerList);
+
+    expect(
+      (await fetch(`${base}/sellers?warehouseId=bad`, { headers })).status,
+    ).toBe(403);
+    expect(picking.sellers).not.toHaveBeenCalled();
+
+    const managerRes = await fetch(
+      `${base}/sellers?warehouseId=${warehouseId}`,
+      { headers },
+    );
+    expect(managerRes.status).toBe(200);
+    expect(await managerRes.json()).toMatchObject({
+      success: true,
+      data: sellerList,
+    });
+
+    iam.authenticate.mockResolvedValue({
+      ...manager,
+      roles: ['WAREHOUSE_STAFF'],
+    });
+    expect(
+      (await fetch(`${base}/sellers?warehouseId=${warehouseId}`, { headers }))
+        .status,
+    ).toBe(200);
+
+    for (const role of ['OPS_DISPATCHER', 'SELLER_OWNER']) {
+      iam.authenticate.mockResolvedValue({
+        ...manager,
+        roles: [role],
+        ...(role.startsWith('SELLER')
+          ? { actorScope: 'TENANT', tenantId: id }
+          : {}),
+      });
+      expect(
+        (await fetch(`${base}/sellers?warehouseId=${warehouseId}`, { headers }))
+          .status,
+      ).toBe(403);
+    }
+  });
+  it('validates and forwards sellerId across waves, backlog, lines, preview, and wave creation', async () => {
+    const headers = { authorization: 'Bearer synthetic' };
+    const sellerId = '00000000-0000-4000-8000-000000000088';
+    const readContext = expect.objectContaining({
+      action: 'execution.read',
+      warehouseId,
+    });
+    picking.list.mockResolvedValue({ items: [], nextCursor: null });
+    picking.backlog.mockResolvedValue({
+      lines: [],
+      nextCursor: null,
+      pageTotals: { lines: 0, readyLines: 0, blockedLines: 0 },
+    });
+    picking.lines.mockResolvedValue({ id, lines: [], nextCursor: null });
+    picking.previewWave.mockResolvedValue({
+      parcelLimit: 20,
+      proposedParcels: 1,
+      proposedOrders: 1,
+      proposedLines: 1,
+      firstParcelTooLarge: false,
+      candidateScanLimitReached: false,
+    });
+
+    expect(
+      (
+        await fetch(`${base}/waves?warehouseId=${warehouseId}&sellerId=bad`, {
+          headers,
+        })
+      ).status,
+    ).toBe(400);
+
+    expect(
+      (
+        await fetch(
+          `${base}/waves?warehouseId=${warehouseId}&sellerId=${sellerId}`,
+          { headers },
+        )
+      ).status,
+    ).toBe(200);
+    expect(picking.list).toHaveBeenCalledWith(
+      readContext,
+      undefined,
+      false,
+      sellerId,
+    );
+
+    expect(
+      (
+        await fetch(
+          `${base}/backlog?warehouseId=${warehouseId}&sellerId=${sellerId}`,
+          { headers },
+        )
+      ).status,
+    ).toBe(200);
+    expect(picking.backlog).toHaveBeenCalledWith(
+      readContext,
+      undefined,
+      sellerId,
+    );
+
+    expect(
+      (
+        await fetch(
+          `${base}/waves/${id}?warehouseId=${warehouseId}&sellerId=${sellerId}`,
+          { headers },
+        )
+      ).status,
+    ).toBe(200);
+    expect(picking.lines).toHaveBeenCalledWith(
+      id,
+      readContext,
+      undefined,
+      false,
+      false,
+      sellerId,
+    );
+
+    expect(
+      (
+        await send('waves/preview', {
+          cutoffAt: wave.cutoffAt,
+          maxParcels: 20,
+          sellerId: 'bad',
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await send('waves/preview', {
+          cutoffAt: wave.cutoffAt,
+          maxParcels: 20,
+          sellerId,
+        })
+      ).status,
+    ).toBe(200);
+    expect(picking.previewWave).toHaveBeenCalledWith(
+      { cutoffAt: wave.cutoffAt, maxParcels: 20, sellerId },
+      readContext,
+    );
+
+    expect((await send('waves', { ...wave, sellerId: 'bad' })).status).toBe(
+      400,
+    );
+    expect((await send('waves', { ...wave, sellerId })).status).toBe(202);
+    expect(requests.request).toHaveBeenCalledWith(
+      { ...wave, sellerId },
+      expect.objectContaining({
+        action: 'execution.create',
+        warehouseId,
+      }),
+    );
   });
 });

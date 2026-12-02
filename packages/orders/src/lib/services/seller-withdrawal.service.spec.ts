@@ -256,4 +256,98 @@ describe('SellerWithdrawalService', () => {
     });
     expect(f.directory.get).toHaveBeenCalledTimes(1);
   });
+  it('suggests shop address from contract profile and matches admin codes when no address is saved', async () => {
+    const f = fixture();
+    f.tx.sellerWithdrawalAddress.findUnique.mockResolvedValue(null);
+    f.directory.get.mockResolvedValue([
+      {
+        type: 'PROVINCE',
+        code: '79',
+        name: 'Thành phố Hồ Chí Minh',
+        parentCode: null,
+      },
+      {
+        type: 'WARD',
+        code: '26734',
+        name: 'Phường Bến Nghé',
+        parentCode: '79',
+      },
+    ]);
+    Object.assign(f.tx, {
+      tenant: { findFirst: jest.fn().mockResolvedValue({ name: 'Shop Co' }) },
+      tenantSetting: {
+        findFirst: jest.fn().mockResolvedValue({ value: '0901111222' }),
+      },
+      user: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValue({ fullName: 'Owner Name', phone: '0903333444' }),
+      },
+      contractSigningRequest: {
+        findFirst: jest.fn().mockResolvedValue({
+          snapshot: {
+            businessProfile: {
+              representativeName: 'Nguyễn Văn Shop',
+              legalName: 'Shop Co',
+              phone: '+84909998888',
+              address: '12 Lê Lợi, Phường Bến Nghé, TP. Hồ Chí Minh',
+            },
+          },
+        }),
+      },
+    });
+    const legacyDefault = await f.service.options(context);
+    expect('suggestedAddress' in legacyDefault).toBe(false);
+    expect(legacyDefault.address).toBeNull();
+
+    const res = await f.service.options(context, undefined, true);
+    expect(res.address).toBeNull();
+    expect(res.suggestedAddress).toEqual({
+      recipientName: 'Nguyễn Văn Shop',
+      recipientPhone: '0909998888',
+      address: '12 Lê Lợi',
+      provinceCode: '79',
+      wardCode: '26734',
+    });
+  });
+  it('falls back to tenant/owner contacts when contract signing snapshot is unavailable', async () => {
+    const f = fixture();
+    f.tx.sellerWithdrawalAddress.findUnique.mockResolvedValue(null);
+    Object.assign(f.tx, {
+      tenant: { findFirst: jest.fn().mockResolvedValue({ name: 'Shop Co' }) },
+      tenantSetting: {
+        findFirst: jest.fn().mockResolvedValue({ value: '0901111222' }),
+      },
+      user: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValue({ fullName: 'Owner Name', phone: '0903333444' }),
+      },
+      contractSigningRequest: {
+        findFirst: jest.fn().mockRejectedValue(new Error('rls')),
+      },
+    });
+    const res = await f.service.options(context, undefined, true);
+    expect(res.suggestedAddress).toEqual({
+      recipientName: 'Owner Name',
+      recipientPhone: '0901111222',
+      address: '',
+      provinceCode: '',
+      wardCode: '',
+    });
+  });
+  it('returns null suggestedAddress when requested with an address already registered or a cursor, and omits the key by default', async () => {
+    const f = fixture();
+    const defaultSaved = await f.service.options(context);
+    expect('suggestedAddress' in defaultSaved).toBe(false);
+    const withSaved = await f.service.options(context, undefined, true);
+    expect(withSaved.suggestedAddress).toBeNull();
+    f.tx.sellerWithdrawalAddress.findUnique.mockResolvedValue(null);
+    const withCursor = await f.service.options(
+      context,
+      `${id}_${id}_${id}`,
+      true,
+    );
+    expect(withCursor.suggestedAddress).toBeNull();
+  });
 });

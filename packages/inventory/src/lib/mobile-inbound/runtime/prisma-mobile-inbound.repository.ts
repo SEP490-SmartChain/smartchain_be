@@ -961,7 +961,7 @@ export class PrismaMobileInboundRepository implements MobileInboundRepository {
           { binId: id },
         );
       }
-      // Capacity is derived from InventoryStock rows; there is no writable
+      // Capacity is derived from stock and open destination reservations; there is no writable
       // available_* column. Apply the updater for the response shape only.
       return updater(await this.toBin(tx, row));
     });
@@ -1468,26 +1468,11 @@ export class PrismaMobileInboundRepository implements MobileInboundRepository {
     tx: Prisma.TransactionClient,
     row: BinRow,
   ): Promise<BinLocationDoc> {
-    const stocks = await tx.inventoryStock.findMany({
-      where: { warehouseId: row.warehouseId, binId: row.id },
-      select: {
-        onHandQty: true,
-        unitWeightG: true,
-        unitVolumeM3: true,
-      },
-    });
-    let usedWeightG = 0;
-    let usedVolumeMicros = 0;
-    for (const stock of stocks) {
-      const weight = stock.unitWeightG ?? 0;
-      const volumeMicros = stock.unitVolumeM3
-        ? Math.round(Number(stock.unitVolumeM3) * 1_000_000)
-        : 0;
-      usedWeightG += stock.onHandQty * weight;
-      usedVolumeMicros += stock.onHandQty * volumeMicros;
-    }
+    const [capacity] = await tx.$queryRaw<{ weight: string; volume: string }[]>`
+      SELECT free_weight::text AS weight,free_volume::text AS volume
+      FROM public.orca_operational_bin_space(${row.warehouseId}::uuid,${row.id}::uuid)
+    `;
     const maxWeightG = Number(row.maxWeightG);
-    const maxVolumeMicros = Math.round(Number(row.maxVolumeM3) * 1_000_000);
     return {
       id: row.id,
       warehouseId: row.warehouseId,
@@ -1498,11 +1483,9 @@ export class PrismaMobileInboundRepository implements MobileInboundRepository {
       barcode: row.barcode,
       isActive: row.isActive,
       maxWeightG,
-      maxVolumeM3: (maxVolumeMicros / 1_000_000).toFixed(6),
-      availableWeightG: Math.max(0, maxWeightG - usedWeightG),
-      availableVolumeM3: (
-        Math.max(0, maxVolumeMicros - usedVolumeMicros) / 1_000_000
-      ).toFixed(6),
+      maxVolumeM3: row.maxVolumeM3.toFixed(6),
+      availableWeightG: Number(capacity?.weight ?? 0),
+      availableVolumeM3: new Prisma.Decimal(capacity?.volume ?? 0).toFixed(6),
     };
   }
 

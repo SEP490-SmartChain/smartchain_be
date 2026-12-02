@@ -21,6 +21,8 @@ export * from './lib/services/rate-change-detection.service';
 export * from './lib/services/rate-proposal.service';
 export * from './lib/services/operations-exception.service';
 export * from './lib/dto/operations-exception.dto';
+export * from './lib/services/operations-exception-worklist.service';
+export * from './lib/dto/operations-exception-worklist.dto';
 export * from './lib/operations-worker.module';
 export * from './lib/services/operations-queue-reader.service';
 export * from './lib/ai/ai-gateway.module';

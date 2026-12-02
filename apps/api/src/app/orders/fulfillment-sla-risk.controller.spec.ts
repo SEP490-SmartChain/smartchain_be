@@ -214,7 +214,7 @@ describe('FulfillmentSlaRiskController HTTP contract & authorization', () => {
     slaRisk.readRisks.mockResolvedValueOnce(readyPayload(WAREHOUSE_A));
 
     const res = await fetch(
-      `${baseUrl}?warehouseId=${WAREHOUSE_A}&limit=10&includeTargets=true`,
+      `${baseUrl}?warehouseId=${WAREHOUSE_A}&limit=10&includeTargets=true&sellerId=${TENANT_A}`,
       {
         headers: { authorization: 'Bearer synthetic' },
       },
@@ -262,15 +262,16 @@ describe('FulfillmentSlaRiskController HTTP contract & authorization', () => {
         warehouseId: WAREHOUSE_A,
         limit: 10,
         includeTargets: true,
+        sellerId: TENANT_A,
       }),
     );
   });
 
-  it('rejects out-of-range limit and extra query fields with 400', async () => {
+  it('rejects out-of-range limit, invalid sellerId, and extra query fields with 400', async () => {
     for (const qs of [
       `warehouseId=${WAREHOUSE_A}&limit=0`,
       `warehouseId=${WAREHOUSE_A}&limit=51`,
-      `warehouseId=${WAREHOUSE_A}&sellerId=${TENANT_A}`,
+      `warehouseId=${WAREHOUSE_A}&sellerId=not-a-uuid`,
       `warehouseId=${WAREHOUSE_A}&threshold=0.5`,
     ]) {
       iam.authenticate.mockResolvedValueOnce(

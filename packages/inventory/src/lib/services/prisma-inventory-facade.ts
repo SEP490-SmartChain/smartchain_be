@@ -1512,6 +1512,28 @@ export class PrismaInventoryFacade extends InventoryFacade {
     );
   }
 
+  /** Check available capacity after acquiring the destination lock and converting any hold. */
+  protected async assertBinSpace(
+    tx: Prisma.TransactionClient,
+    warehouseId: string,
+    binId: string,
+    qty: number,
+    weight: number | null,
+    volume: Prisma.Decimal | null,
+  ): Promise<void> {
+    const [result] = await tx.$queryRaw<{ fits: boolean | null }[]>`
+      SELECT free_weight>=${qty}::numeric*${weight}::numeric
+         AND free_volume>=${qty}::numeric*${volume}::numeric AS fits
+      FROM public.orca_operational_bin_space(${warehouseId}::uuid,${binId}::uuid)
+    `;
+    if (!result?.fits) {
+      throw inventoryError(
+        'BIN_CAPACITY_EXCEEDED',
+        'The destination bin does not have enough weight and volume capacity.',
+      );
+    }
+  }
+
   protected async position(
     tx: Prisma.TransactionClient,
     command: InventoryOperation,

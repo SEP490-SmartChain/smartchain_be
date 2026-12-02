@@ -39,6 +39,13 @@ class AddressView extends OmitType(WithdrawalAddressDto, [
 ] as const) {
   @ApiProperty() version!: number;
 }
+class SuggestedAddressView {
+  @ApiProperty() recipientName!: string;
+  @ApiProperty() recipientPhone!: string;
+  @ApiProperty() address!: string;
+  @ApiProperty() provinceCode!: string;
+  @ApiProperty() wardCode!: string;
+}
 class ChoiceView {
   @ApiProperty() warehouseId!: string;
   @ApiProperty() warehouseName!: string;
@@ -52,6 +59,8 @@ class ChoiceView {
 class OptionsView {
   @ApiProperty({ type: AddressView, nullable: true })
   address!: AddressView | null;
+  @ApiPropertyOptional({ type: SuggestedAddressView, nullable: true })
+  suggestedAddress?: SuggestedAddressView | null;
   @ApiProperty({ type: [ChoiceView] }) items!: ChoiceView[];
   @ApiProperty({ type: String, nullable: true }) nextCursor!: string | null;
 }
@@ -93,6 +102,7 @@ export class SellerWithdrawalController {
     return this.withdrawals.options(
       orcaDatabaseContext(actor, 'withdrawal.create'),
       query.cursor,
+      query.includeSuggestedAddress === true,
     );
   }
   @Get('locations')

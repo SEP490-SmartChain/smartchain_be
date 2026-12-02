@@ -93,7 +93,7 @@ export class BinRelocationController {
   @RequireOrcaAction('putaway.read')
   @ApiOperation({
     summary:
-      'UC-44: Search active same-state bins belonging to the same Seller or unclaimed bins',
+      'UC-44: Search compatible active bins that can fit at least one unit',
   })
   @ApiOkEnvelope(RelocationBinsDto)
   bins(

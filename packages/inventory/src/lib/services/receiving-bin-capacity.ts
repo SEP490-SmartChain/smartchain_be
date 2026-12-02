@@ -24,17 +24,14 @@ export async function readReceivingBins(
   return tx.$queryRaw<ReceivingBinCapacity[]>(Prisma.sql`
     SELECT b.id,b.code,b.zone_id AS "zoneId",z.zone_type::text AS "zoneType",
       b.max_weight_g::text AS "maxWeightG",b.max_volume_m3::text AS "maxVolumeM3",
-      greatest(b.max_weight_g-coalesce(used.weight,0),0)::text AS "availableWeightG",
-      greatest(b.max_volume_m3-coalesce(used.volume,0),0)::text AS "availableVolumeM3",
-      (o.tenant_id IS NULL OR o.tenant_id=${sellerId}::uuid) AS "sellerAllowed"
+      capacity.free_weight::text AS "availableWeightG",
+      capacity.free_volume::text AS "availableVolumeM3",
+      (z.zone_type='RECEIVING' OR NOT EXISTS (
+        SELECT 1 FROM bin_occupancies o WHERE o.bin_id=b.id AND o.tenant_id<>${sellerId}::uuid
+      )) AS "sellerAllowed"
     FROM bin_locations b
     JOIN warehouse_zones z ON z.id=b.zone_id AND z.warehouse_id=b.warehouse_id
-    LEFT JOIN bin_occupancies o ON o.bin_id=b.id AND o.warehouse_id=b.warehouse_id
-    LEFT JOIN LATERAL (
-      SELECT sum(s.on_hand_qty::numeric*s.unit_weight_g) AS weight,
-        sum(s.on_hand_qty::numeric*s.unit_volume_m3) AS volume
-      FROM inventory_stocks s WHERE s.bin_id=b.id AND s.warehouse_id=b.warehouse_id
-    ) used ON true
+    CROSS JOIN LATERAL public.orca_operational_bin_space(b.warehouse_id,b.id) capacity
     WHERE b.warehouse_id=${warehouseId}::uuid AND b.is_active AND z.is_active
       AND z.zone_type IN ('RECEIVING','QUARANTINE') ${filter}
     ORDER BY b.code,b.id LIMIT 501

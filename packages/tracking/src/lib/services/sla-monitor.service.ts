@@ -205,6 +205,7 @@ export class SlaMonitorService {
     before: string | undefined,
     warehouseId?: string,
     reasonCode?: SlaReason,
+    sellerId?: string,
   ): Promise<{
     items: SlaExceptionView[];
     pagination: { limit: number; hasNext: boolean; nextCursor: string | null };
@@ -215,7 +216,7 @@ export class SlaMonitorService {
       (tx) =>
         tx.$queryRaw<
           ExceptionRow[]
-        >`SELECT e.*, to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_iso_us FROM orca_sla_exceptions(${isOpenOnly}, ${limit + 1}::integer, ${cursorTsIso}::timestamptz, ${warehouseId ?? null}::uuid, ${reasonCode ?? null}::text, ${cursorId}::uuid) AS e`,
+        >`SELECT e.*, to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_iso_us FROM orca_sla_exceptions(${isOpenOnly}, ${limit + 1}::integer, ${cursorTsIso}::timestamptz, ${warehouseId ?? null}::uuid, ${reasonCode ?? null}::text, ${cursorId}::uuid, ${sellerId ?? null}::uuid) AS e`,
     );
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];

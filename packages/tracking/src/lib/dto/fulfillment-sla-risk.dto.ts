@@ -84,6 +84,11 @@ export class FulfillmentSlaRiskQueryDto {
   )
   @IsBoolean()
   includeTargets?: boolean;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID('4', { message: i18nMessage('validation.uuid') })
+  sellerId?: string;
 }
 
 export class FulfillmentSlaRiskCoverageViewDto {
@@ -164,6 +169,11 @@ export class FulfillmentSlaRiskExplanationQueryDto {
   @ApiProperty({ format: 'uuid' })
   @IsUUID('4', { message: i18nMessage('validation.uuid') })
   warehouseId!: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID('4', { message: i18nMessage('validation.uuid') })
+  sellerId?: string;
 }
 
 export class FulfillmentSlaRiskExplanationRequestDto {

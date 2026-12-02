@@ -172,32 +172,32 @@ export class ReturnStockService extends PrismaInventoryFacade {
               );
               const [capacity] = await client.$queryRaw<
                 {
-                  owner: string | null;
-                  weight: string;
-                  volume: string;
-                  maxWeight: string;
-                  maxVolume: string;
+                  sellerAllowed: boolean;
+                  freeWeightG: string;
+                  freeVolumeM3: string;
                 }[]
-              >`SELECT o.tenant_id::text AS owner,coalesce((SELECT sum(s.on_hand_qty::numeric*s.unit_weight_g) FROM inventory_stocks s WHERE s.bin_id=b.id),0)::text AS weight,coalesce((SELECT sum(s.on_hand_qty::numeric*s.unit_volume_m3) FROM inventory_stocks s WHERE s.bin_id=b.id),0)::text AS volume,b.max_weight_g::text AS "maxWeight",b.max_volume_m3::text AS "maxVolume" FROM bin_locations b LEFT JOIN bin_occupancies o ON o.bin_id=b.id WHERE b.id=${bin.id}::uuid`;
+              >`SELECT (z.zone_type='STORAGE' OR NOT EXISTS (
+                      SELECT 1 FROM bin_occupancies o WHERE o.bin_id=b.id AND o.tenant_id<>${r.tenantId}::uuid
+                    )) AS "sellerAllowed",
+                    capacity.free_weight::text AS "freeWeightG",capacity.free_volume::text AS "freeVolumeM3"
+                  FROM bin_locations b
+                  JOIN warehouse_zones z ON z.id=b.zone_id AND z.warehouse_id=b.warehouse_id
+                  CROSS JOIN LATERAL public.orca_operational_bin_space(b.warehouse_id,b.id) capacity
+                  WHERE b.id=${bin.id}::uuid AND b.warehouse_id=${r.originWarehouseId}::uuid`;
               if (
-                !capacity ||
-                (capacity.owner && capacity.owner !== r.tenantId) ||
+                !capacity?.sellerAllowed ||
                 source.orcaStock.unitWeightG === null ||
                 source.orcaStock.unitVolumeM3 === null ||
-                new Prisma.Decimal(capacity.weight)
-                  .plus(
-                    new Prisma.Decimal(source.orcaStock.unitWeightG).mul(
-                      l.receivedQty,
-                    ),
-                  )
-                  .gt(capacity.maxWeight) ||
-                new Prisma.Decimal(capacity.volume)
-                  .plus(source.orcaStock.unitVolumeM3.mul(l.receivedQty))
-                  .gt(capacity.maxVolume)
+                new Prisma.Decimal(source.orcaStock.unitWeightG)
+                  .mul(l.receivedQty)
+                  .gt(capacity.freeWeightG) ||
+                source.orcaStock.unitVolumeM3
+                  .mul(l.receivedQty)
+                  .gt(capacity.freeVolumeM3)
               )
                 throw inventoryError(
                   'BIN_CAPACITY_EXCEEDED',
-                  'Choose a compatible same-seller bin with enough physical capacity.',
+                  'Choose an eligible bin with enough weight and volume capacity.',
                 );
               const after = await client.inventoryStock.update({
                 where: { id: target.id },

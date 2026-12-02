@@ -255,7 +255,7 @@ describe('PrismaMobileInboundRepository', () => {
     });
   });
 
-  it('derives bin capacity from stored stock rows', async () => {
+  it('uses scoped aggregate bin capacity for the mobile response', async () => {
     const binFindFirst = jest.fn().mockResolvedValue({
       id: CANONICAL_IDS.BIN_STORAGE_ID,
       warehouseId: WAREHOUSE_ID,
@@ -267,27 +267,28 @@ describe('PrismaMobileInboundRepository', () => {
       maxVolumeM3: new Prisma.Decimal('5.000000'),
       orcaZone: { code: 'ZONE-A', zoneType: 'STORAGE' },
     });
-    const stockFindMany = jest.fn().mockResolvedValue([
-      {
-        onHandQty: 800,
-        unitWeightG: 200,
-        unitVolumeM3: new Prisma.Decimal('0.000500'),
-      },
-    ]);
+    const queryRaw = jest
+      .fn()
+      .mockResolvedValue([{ weight: '340000', volume: '4.600001' }]);
     const repository = fakeRepository({
       binLocation: { findFirst: binFindFirst },
-      inventoryStock: { findMany: stockFindMany },
+      $queryRaw: queryRaw,
     });
 
     const bin = await runWithMobileInboundPrismaScope(scope(), () =>
       repository.findBinByCode(WAREHOUSE_ID, 'QR-BIN-A01-R02-S01'),
     );
 
+    expect(queryRaw).toHaveBeenCalledWith(
+      expect.anything(),
+      WAREHOUSE_ID,
+      CANONICAL_IDS.BIN_STORAGE_ID,
+    );
     expect(bin).toMatchObject({
       id: CANONICAL_IDS.BIN_STORAGE_ID,
       zoneCode: 'ZONE-A',
       availableWeightG: 340_000,
-      availableVolumeM3: '4.600000',
+      availableVolumeM3: '4.600001',
     });
   });
 });

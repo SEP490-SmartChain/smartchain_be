@@ -81,6 +81,7 @@ export class PackingService {
     context: OrcaDatabaseContext,
     id: string,
     read = false,
+    sellerId?: string,
   ) {
     return this.db.withOrcaActor(context, async (tx) => {
       await this.authorize(tx, context);
@@ -107,9 +108,18 @@ export class PackingService {
         );
       const members = await tx.manifestShipment.findMany({
         where: { manifestId: id, warehouseId: context.warehouseId },
-        select: { shipmentId: true },
+        select: { shipmentId: true, tenantId: true },
         orderBy: { shipmentId: 'asc' },
       });
+      if (
+        !read &&
+        sellerId &&
+        (!members.length || members.some((m) => m.tenantId !== sellerId))
+      )
+        throw failure(
+          'MIXED_SELLER_MANIFEST',
+          'This manifest contains parcels from other sellers and cannot be signed from a single-seller view.',
+        );
       const membershipHash = createHash('sha256')
         .update(members.map((m) => m.shipmentId).join(','))
         .digest('hex');
@@ -126,8 +136,9 @@ export class PackingService {
     context: OrcaDatabaseContext,
     id: string,
     input: { contentType: string; fileSizeBytes: number; sha256: string },
+    sellerId?: string,
   ) {
-    const scope = await this.evidenceScope(context, id);
+    const scope = await this.evidenceScope(context, id, false, sellerId);
     if (!this.evidenceStorage || !this.evidenceLimiter)
       throw failure('EVIDENCE_UNAVAILABLE', 'Evidence storage is unavailable.');
     const object = newHandoverEvidence(scope, input);
@@ -140,15 +151,20 @@ export class PackingService {
         'Wait before uploading another image.',
       );
     const upload = await this.evidenceStorage.signUpload(object);
-    await this.evidenceScope(context, id);
+    await this.evidenceScope(context, id, false, sellerId);
     return { evidenceKey: object.objectKey, upload };
   }
-  async confirmEvidence(context: OrcaDatabaseContext, id: string, key: string) {
-    const scope = await this.evidenceScope(context, id);
+  async confirmEvidence(
+    context: OrcaDatabaseContext,
+    id: string,
+    key: string,
+    sellerId?: string,
+  ) {
+    const scope = await this.evidenceScope(context, id, false, sellerId);
     if (!this.evidenceStorage)
       throw failure('EVIDENCE_UNAVAILABLE', 'Evidence storage is unavailable.');
     await this.evidenceStorage.verify(handoverEvidenceObject(key, scope));
-    await this.evidenceScope(context, id);
+    await this.evidenceScope(context, id, false, sellerId);
     return { evidenceKey: key, verified: true };
   }
   async downloadEvidence(context: OrcaDatabaseContext, id: string) {
@@ -171,12 +187,14 @@ export class PackingService {
     context: OrcaDatabaseContext,
     cursor?: string,
     includeDisplay = false,
+    sellerId?: string,
   ): Promise<PackingQueueView> {
     return this.db.withOrcaActor(context, async (tx) => {
       await this.authorize(tx, context);
       const rows = await tx.fulfillmentOrder.findMany({
         where: {
           warehouseId: context.warehouseId,
+          ...(sellerId ? { tenantId: sellerId } : {}),
           status: {
             in: [
               'PICKED',
@@ -223,12 +241,17 @@ export class PackingService {
     context: OrcaDatabaseContext,
     id: string,
     includeDisplay = false,
+    sellerId?: string,
   ) {
     return this.db.withOrcaActor(context, async (tx) => {
       await this.authorize(tx, context);
       const parent = await this.parent(tx, id, false);
       const parcel = await tx.fulfillmentOrder.findFirst({
-        where: { id, warehouseId: context.warehouseId },
+        where: {
+          id,
+          warehouseId: context.warehouseId,
+          ...(sellerId ? { tenantId: sellerId } : {}),
+        },
         select: {
           id: true,
           status: true,
@@ -445,12 +468,14 @@ export class PackingService {
     shipmentCursor?: string,
     manifestCursor?: string,
     includeDisplay = false,
+    sellerId?: string,
   ) {
     return this.db.withOrcaActor(context, async (tx) => {
       await this.authorize(tx, context);
       const shipments = await tx.shipment.findMany({
         where: {
           warehouseId: context.warehouseId,
+          ...(sellerId ? { tenantId: sellerId } : {}),
           active: true,
           bookingState: 'CONFIRMED',
           direction: 'OUTBOUND',
@@ -473,6 +498,13 @@ export class PackingService {
         where: {
           warehouseId: context.warehouseId,
           parcelCount: { gt: 0 },
+          ...(sellerId
+            ? {
+                orcaManifestShipmentManifestId: {
+                  some: { tenantId: sellerId },
+                },
+              }
+            : {}),
           ...(manifestCursor ? { id: { gt: manifestCursor } } : {}),
         },
         select: {
@@ -487,6 +519,7 @@ export class PackingService {
           evidenceKey: true,
           orcaManifestShipmentManifestId: {
             select: {
+              tenantId: true,
               orcaShipment: {
                 select: {
                   id: true,
@@ -531,9 +564,19 @@ export class PackingService {
             hasHandoverPhoto: !!evidenceKey?.startsWith(
               `warehouses/${context.warehouseId}/manifests/${m.id}/`,
             ),
-            shipments: orcaManifestShipmentManifestId.map(
-              (s) => s.orcaShipment,
-            ),
+            ...(sellerId
+              ? {
+                  hasOtherSellerParcels: orcaManifestShipmentManifestId.some(
+                    (s) => s.tenantId !== sellerId,
+                  ),
+                }
+              : {}),
+            shipments: (sellerId
+              ? orcaManifestShipmentManifestId.filter(
+                  (s) => s.tenantId === sellerId,
+                )
+              : orcaManifestShipmentManifestId
+            ).map((s) => s.orcaShipment),
           })),
         nextShipmentCursor:
           shipments.length > 100 ? (shipments[99]?.id ?? null) : null,
@@ -546,6 +589,7 @@ export class PackingService {
   async manifest(
     context: OrcaDatabaseContext,
     input: CreateManifestDto,
+    sellerId?: string,
   ): Promise<Prisma.JsonValue> {
     return this.db.withOrcaActor(context, async (tx) => {
       await this.authorize(tx, context);
@@ -581,6 +625,11 @@ export class PackingService {
             throw failure(
               'MANIFEST_MISMATCH',
               'Select confirmed parcels from one warehouse and carrier account.',
+            );
+          if (sellerId && shipments.some((s) => s.tenantId !== sellerId))
+            throw failure(
+              'SELLER_SCOPE_MISMATCH',
+              'All parcels in a seller-scoped manifest must belong to the selected seller.',
             );
           // Lock parent orders in UUID order before parcel/shipment/manifest locks.
           const parcels = await tx.fulfillmentOrder.findMany({
@@ -648,12 +697,13 @@ export class PackingService {
     context: OrcaDatabaseContext,
     id: string,
     input: SignManifestDto,
+    sellerId?: string,
   ): Promise<Prisma.JsonValue> {
     // Network I/O precedes row locks. Existing exact retries remain readable even if storage is down.
     const prior = await this.handoverReplay(context, id, input);
     if (prior !== undefined) return prior;
     try {
-      await this.confirmEvidence(context, id, input.evidenceKey);
+      await this.confirmEvidence(context, id, input.evidenceKey, sellerId);
     } catch (error: unknown) {
       // Another exact request may have committed while the photo was being verified.
       const committed = await this.handoverReplay(context, id, input);
@@ -685,6 +735,11 @@ export class PackingService {
             });
             if (!membership.length)
               throw failure('NOT_FOUND', 'Manifest not found.', 'NOT_FOUND');
+            if (sellerId && membership.some((m) => m.tenantId !== sellerId))
+              throw failure(
+                'MIXED_SELLER_MANIFEST',
+                'This manifest contains parcels from other sellers and cannot be signed from a single-seller view.',
+              );
             for (const m of [...membership].sort((a, b) =>
               a.orcaShipment.fulfillmentOrder.parentOrderId.localeCompare(
                 b.orcaShipment.fulfillmentOrder.parentOrderId,
@@ -716,8 +771,13 @@ export class PackingService {
             });
             const liveMembership = await tx.manifestShipment.findMany({
               where: { manifestId: id, warehouseId: context.warehouseId },
-              select: { shipmentId: true },
+              select: { shipmentId: true, tenantId: true },
             });
+            if (sellerId && liveMembership.some((m) => m.tenantId !== sellerId))
+              throw failure(
+                'MIXED_SELLER_MANIFEST',
+                'This manifest contains parcels from other sellers and cannot be signed from a single-seller view.',
+              );
             if (
               !manifest ||
               manifest.status !== 'DRAFT' ||
@@ -854,6 +914,7 @@ export class PackingService {
     context: OrcaDatabaseContext,
     id: string,
     input: RemoveManifestShipmentDto,
+    sellerId?: string,
   ): Promise<Prisma.JsonValue> {
     return this.db.withOrcaActor(context, async (tx) => {
       await this.authorize(tx, context);
@@ -876,10 +937,18 @@ export class PackingService {
               shipmentId: input.shipmentId,
               warehouseId: context.warehouseId,
             },
-            select: { orcaShipment: { select: { fulfillmentOrderId: true } } },
+            select: {
+              tenantId: true,
+              orcaShipment: { select: { fulfillmentOrderId: true } },
+            },
           });
           if (!member)
             throw failure('NOT_FOUND', 'Draft parcel not found.', 'NOT_FOUND');
+          if (sellerId && member.tenantId !== sellerId)
+            throw failure(
+              'SELLER_SCOPE_MISMATCH',
+              'Only parcels belonging to the selected seller can be removed in this view.',
+            );
           await this.parent(tx, member.orcaShipment.fulfillmentOrderId, true);
           await tx.$queryRaw`SELECT id FROM fulfillment_orders WHERE id=${member.orcaShipment.fulfillmentOrderId}::uuid FOR UPDATE`;
           await tx.$queryRaw`SELECT id FROM shipments WHERE id=${input.shipmentId}::uuid FOR UPDATE`;

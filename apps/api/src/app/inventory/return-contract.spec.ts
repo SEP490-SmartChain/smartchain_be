@@ -9,7 +9,10 @@ import {
   ReturnInspectDto,
   ReturnStockDto,
 } from '@orca/inventory';
-import { ReturnWorkflowController } from './return-workflow.controller';
+import {
+  ReturnWorkflowController,
+  ReturnWarehousesController,
+} from './return-workflow.controller';
 import { LotTraceController } from './lot-trace.controller';
 
 const id = '00000000-0000-4000-8000-000000000001',
@@ -212,4 +215,17 @@ describe('P3 API validation and live action metadata', () => {
       ),
     ).rejects.toMatchObject({ status: 400 });
   });
+
+  for (const role of roles) {
+    it(`warehouses ${role === 'SELLER_OWNER' ? 'allows' : 'denies'} ${role}`, () => {
+      const handler = ReturnWarehousesController.prototype.warehouses;
+      if (role === 'SELLER_OWNER') {
+        expect(check(handler, ReturnWarehousesController, role)).toBe(true);
+      } else {
+        expect(() =>
+          check(handler, ReturnWarehousesController, role),
+        ).toThrow();
+      }
+    });
+  }
 });
