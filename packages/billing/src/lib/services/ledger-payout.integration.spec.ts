@@ -15,6 +15,7 @@ import { LedgerFacade } from './ledger-facade.service';
 import { CloseoutSettlementService } from './closeout-settlement.service';
 import { CommercialLifecycleService } from './commercial-lifecycle.service';
 import { OnDemandPayoutService } from './on-demand-payout.service';
+import { CashWithdrawalService } from './cash-withdrawal.service';
 
 const enabled = Boolean(process.env['BILLING_TEST_WORKER_URL']);
 function url(name: string): string {
@@ -53,7 +54,8 @@ const accountant: AuthPrincipal = {
     };
     let commands: PayoutCommandService,
       weekly: WeeklyPayoutService,
-      closeout: CloseoutSettlementService;
+      closeout: CloseoutSettlementService,
+      cash: CashWithdrawalService;
     beforeAll(async () => {
       ownerDb = new PrismaClient({
         datasources: { db: { url: url('BILLING_TEST_OWNER_URL') } },
@@ -69,6 +71,7 @@ const accountant: AuthPrincipal = {
         providers: [
           PayoutCommandService,
           CloseoutSettlementService,
+          CashWithdrawalService,
           { provide: PrismaService, useValue: app },
           { provide: BillingClock, useValue: clock },
           { provide: PrivateArtifactStorage, useValue: artifacts },
@@ -76,6 +79,7 @@ const accountant: AuthPrincipal = {
       }).compile();
       commands = module.get(PayoutCommandService);
       closeout = module.get(CloseoutSettlementService);
+      cash = module.get(CashWithdrawalService);
     });
     afterAll(async () => {
       await Promise.all([
@@ -148,7 +152,32 @@ const accountant: AuthPrincipal = {
       ).toMatchObject({ status: 'SENT', version: 2, sentAt: monday });
       return { ...f, id };
     }
-    it('pays an on-demand statement with the real clock once and excludes its sources from weekly capture', async () => {
+    async function verifiedBank(f: Awaited<ReturnType<typeof fixture>>) {
+      const bank = await cash.register(f.actor, {
+        operationKey: randomUUID(),
+        bankName: 'Synthetic bank',
+        accountHolder: 'Synthetic owner',
+        accountNumber: '00123456',
+      });
+      expect(bank.status).toBe('PENDING');
+      expect(bank).not.toHaveProperty('accountNumber');
+      await cash.decideAccount(accountant, bank.id, f.tenantId, {
+        decision: 'VERIFY',
+      });
+      return bank.id;
+    }
+    function transferCommand(
+      tenantId: string,
+      id: string,
+      transferredAt: Date,
+    ) {
+      return {
+        bankReference: randomUUID(),
+        evidenceKey: `tenants/${tenantId}/contracts/${randomUUID()}/withdrawal-${id}-${randomUUID()}.pdf`,
+        transferredAt: transferredAt.toISOString(),
+      };
+    }
+    it('keeps reviewed on-demand proceeds available to request without recapturing the same statement sources', async () => {
       const f = await fixture();
       const realClock = new BillingClock();
       const onDemand = new OnDemandPayoutService(app, realClock);
@@ -190,33 +219,21 @@ const accountant: AuthPrincipal = {
         operationKey: randomUUID(),
         version: 2,
       });
-      await liveCommands.approve(accountant, created.statementId, f.tenantId, {
-        operationKey: randomUUID(),
-        version: 3,
-      });
-      const transfer = {
-        operationKey: randomUUID(),
-        version: 4,
-        amountVnd: '900',
-        bankReference: randomUUID(),
-        evidenceKey: `tenants/${f.tenantId}/contracts/${randomUUID()}/payout-${created.statementId}-${randomUUID()}.pdf`,
-        transferredAt: realClock.now().toISOString(),
-      };
-      const paid = await liveCommands.pay(
-        accountant,
-        created.statementId,
-        f.tenantId,
-        transfer,
-      );
-      expect(paid.status).toBe('PAID');
       await expect(
-        liveCommands.pay(accountant, created.statementId, f.tenantId, transfer),
-      ).resolves.toEqual(paid);
+        liveCommands.approve(accountant, created.statementId, f.tenantId, {
+          operationKey: randomUUID(),
+          version: 3,
+        }),
+      ).rejects.toThrow();
       expect(
         await ownerDb.sellerLedgerEntry.count({
           where: { tenantId: f.tenantId, entryType: 'PAYOUT' },
         }),
-      ).toBe(1);
+      ).toBe(0);
+      expect(await cash.workspace(f.actor)).toMatchObject({
+        availableVnd: '900',
+        heldVnd: '0',
+      });
       await expect(
         onDemand.create(accountant, f.tenantId, {
           ...command,
@@ -233,35 +250,39 @@ const accountant: AuthPrincipal = {
         }),
       ).toBe(0);
     });
-    it('commits one reviewed payout under restricted actors and replays without another money effect', async () => {
-      const f = await sent();
-      await commands.confirm(f.actor, f.id, undefined, {
+    it('commits one seller withdrawal under restricted actors and replays without another debit', async () => {
+      const f = await fixture();
+      const bankAccountId = await verifiedBank(f);
+      const command = {
         operationKey: randomUUID(),
-        version: 2,
+        bankAccountId,
+        amountVnd: '900',
+      };
+      const request = await cash.request(f.actor, command);
+      await expect(cash.request(f.actor, command)).resolves.toEqual(request);
+      expect(await cash.workspace(f.actor)).toMatchObject({
+        availableVnd: '0',
+        heldVnd: '900',
       });
       clock.now.mockReturnValue(wednesday);
-      await commands.approve(accountant, f.id, f.tenantId, {
-        operationKey: randomUUID(),
-        version: 3,
+      await cash.decide(accountant, request.id, f.tenantId, {
+        decision: 'APPROVE',
       });
       expect(
         await ownerDb.sellerLedgerEntry.count({
           where: { tenantId: f.tenantId, entryType: 'PAYOUT' },
         }),
       ).toBe(0);
-      const payload = {
-        operationKey: randomUUID(),
-        version: 4,
-        amountVnd: '900',
-        bankReference: randomUUID(),
-        evidenceKey: `tenants/${f.tenantId}/contracts/${randomUUID()}/payout-${f.id}-${randomUUID()}.pdf`,
-        transferredAt: wednesday.toISOString(),
-      };
-
-      const paid = await commands.pay(accountant, f.id, f.tenantId, payload);
+      const payload = transferCommand(f.tenantId, request.id, wednesday);
+      const paid = await cash.record(
+        accountant,
+        request.id,
+        f.tenantId,
+        payload,
+      );
       expect(paid.status).toBe('PAID');
       await expect(
-        commands.pay(accountant, f.id, f.tenantId, payload),
+        cash.record(accountant, request.id, f.tenantId, payload),
       ).resolves.toEqual(paid);
       expect(
         await ownerDb.sellerLedgerEntry.count({
@@ -272,7 +293,7 @@ const accountant: AuthPrincipal = {
         await ownerDb.payoutTransfer.count({
           where: { tenantId: f.tenantId, status: 'CONFIRMED' },
         }),
-      ).toBe(1);
+      ).toBe(0);
       expect(
         (
           await ownerDb.sellerLedgerEntry.aggregate({
@@ -282,22 +303,17 @@ const accountant: AuthPrincipal = {
         )._sum.signedAmountVnd?.toFixed(0),
       ).toBe('0');
       expect(artifacts.evidenceHash).toHaveBeenCalledTimes(1);
-      const detail = await new PayoutQueryService(app).detail(f.actor, f.id);
-      expect(detail).toMatchObject({
+      expect(paid).toMatchObject({
         status: 'PAID',
-        review: {
-          openDisputeCount: 0,
-          disputedCreditsVnd: '0',
-          disputedDebitsVnd: '0',
-        },
-        transfer: {
-          id: paid.transferId,
-          bankReference: payload.bankReference,
-          amountVnd: '900',
-          confirmedAt: wednesday.toISOString(),
-        },
+        bankReference: payload.bankReference.toUpperCase(),
+        amountVnd: '900',
+        transferredAt: wednesday.toISOString(),
       });
-      expect(JSON.stringify(detail)).not.toContain(payload.evidenceKey);
+      expect(JSON.stringify(paid)).not.toContain(payload.evidenceKey);
+      expect(await cash.workspace(f.actor)).toMatchObject({
+        availableVnd: '0',
+        heldVnd: '0',
+      });
     });
     it('isolates another seller and enforces Owner-only review with actual RLS', async () => {
       const f = await sent(),
@@ -319,49 +335,74 @@ const accountant: AuthPrincipal = {
       });
       expect(before.status).toBe('SENT');
     });
-    it('rolls back a failed transfer including receipt, lines, header and ledger', async () => {
-      const f = await sent();
-      await commands.confirm(f.actor, f.id, undefined, {
+    it('serializes two different withdrawal requests for the same remaining funds', async () => {
+      const f = await fixture();
+      const bankAccountId = await verifiedBank(f);
+      const results = await Promise.allSettled(
+        Array.from({ length: 2 }, () =>
+          cash.request(f.actor, {
+            operationKey: randomUUID(),
+            bankAccountId,
+            amountVnd: '900',
+          }),
+        ),
+      );
+      expect(results).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ status: 'fulfilled' }),
+          expect.objectContaining({
+            status: 'rejected',
+            reason: expect.objectContaining({
+              code: 'COMMERCIAL.CASH_WITHDRAWAL_BALANCE',
+            }),
+          }),
+        ]),
+      );
+      expect(await cash.workspace(f.actor)).toMatchObject({
+        availableVnd: '0',
+        heldVnd: '900',
+        requests: [expect.objectContaining({ status: 'REQUESTED' })],
+      });
+    });
+    it('preserves the hold on an invalid transfer timestamp and releases it after a confirmed failure', async () => {
+      const f = await fixture();
+      const request = await cash.request(f.actor, {
         operationKey: randomUUID(),
-        version: 2,
+        bankAccountId: await verifiedBank(f),
+        amountVnd: '900',
       });
       clock.now.mockReturnValue(wednesday);
-      await commands.approve(accountant, f.id, f.tenantId, {
-        operationKey: randomUUID(),
-        version: 3,
+      await cash.decide(accountant, request.id, f.tenantId, {
+        decision: 'APPROVE',
       });
-      const operationKey = randomUUID();
 
       await expect(
-        commands.pay(accountant, f.id, f.tenantId, {
-          operationKey,
-          version: 4,
-          amountVnd: '899',
-          bankReference: randomUUID(),
-          evidenceKey: `tenants/${f.tenantId}/contracts/${randomUUID()}/payout-${f.id}-${randomUUID()}.pdf`,
-          transferredAt: wednesday.toISOString(),
-        }),
-      ).rejects.toMatchObject({ code: 'COMMERCIAL.PAYOUT_TRANSFER_INVALID' });
-      expect(
-        await ownerDb.payoutOperation.count({
-          where: { tenantId: f.tenantId, reference: operationKey },
-        }),
-      ).toBe(0);
-      expect(
-        await ownerDb.payoutTransfer.count({ where: { tenantId: f.tenantId } }),
-      ).toBe(0);
+        cash.record(
+          accountant,
+          request.id,
+          f.tenantId,
+          transferCommand(f.tenantId, request.id, monday),
+        ),
+      ).rejects.toMatchObject({
+        code: 'COMMERCIAL.CASH_WITHDRAWAL_TRANSFER_INVALID',
+      });
+      expect(await cash.workspace(f.actor)).toMatchObject({
+        availableVnd: '0',
+        heldVnd: '900',
+      });
+      await cash.decide(accountant, request.id, f.tenantId, {
+        decision: 'FAIL',
+        reason: 'Bank rejected transfer',
+      });
       expect(
         await ownerDb.sellerLedgerEntry.count({
           where: { tenantId: f.tenantId, entryType: 'PAYOUT' },
         }),
       ).toBe(0);
-      expect(
-        (
-          await ownerDb.payoutStatement.findUniqueOrThrow({
-            where: { id: f.id },
-          })
-        ).status,
-      ).toBe('APPROVED');
+      expect(await cash.workspace(f.actor)).toMatchObject({
+        availableVnd: '900',
+        heldVnd: '0',
+      });
     });
     it('keeps frozen amounts immutable and worker ledger UPDATE privileges revoked', async () => {
       const f = await sent();
@@ -391,7 +432,7 @@ const accountant: AuthPrincipal = {
       expect(privilege?.allowed).toBe(false);
     });
 
-    it('defers an open disputed fee, pays undisputed proceeds and carries the resolved source without rewriting it', async () => {
+    it('resolves a disputed fee after seller confirmation and carries the source without rewriting it', async () => {
       const f = await sent();
       const fee = await ownerDb.payoutLine.findFirstOrThrow({
         where: { statementId: f.id, includedAmountVnd: { lt: 0 } },
@@ -419,28 +460,16 @@ const accountant: AuthPrincipal = {
         version: 3,
       });
       clock.now.mockReturnValue(wednesday);
-      await commands.approve(accountant, f.id, f.tenantId, {
+      await commands.resolve(accountant, f.id, disputed.disputeId, f.tenantId, {
         operationKey: randomUUID(),
         version: 4,
-      });
-      await commands.pay(accountant, f.id, f.tenantId, {
-        operationKey: randomUUID(),
-        version: 5,
-        amountVnd: '900',
-        bankReference: randomUUID(),
-        evidenceKey: `tenants/${f.tenantId}/contracts/${randomUUID()}/payout-${f.id}-${randomUUID()}.pdf`,
-        transferredAt: wednesday.toISOString(),
+        adjustmentVnd: '100',
+        reason: 'Evidenced fee correction accepted',
       });
       expect(
         (await ownerDb.payoutLine.findUniqueOrThrow({ where: { id: fee.id } }))
           .lineStatus,
       ).toBe('DEFERRED');
-      await commands.resolve(accountant, f.id, disputed.disputeId, f.tenantId, {
-        operationKey: randomUUID(),
-        version: 6,
-        adjustmentVnd: '100',
-        reason: 'Evidenced fee correction accepted',
-      });
       expect(
         (
           await ownerDb.payoutLine.findUniqueOrThrow({ where: { id: fee.id } })
@@ -465,7 +494,7 @@ const accountant: AuthPrincipal = {
         }),
       ).toBe(1);
     });
-    it('reserves disputed COD while paying the eligible undisputed remainder', async () => {
+    it('reserves disputed COD while paying the eligible withdrawal once', async () => {
       const f = await fixture();
       for (const [entryType, amount] of [
         ['COD_CREDIT', '100'],
@@ -546,29 +575,31 @@ const accountant: AuthPrincipal = {
           .filter((l) => l.id !== disputedLine.id)
           .every((l) => l.lineStatus === 'CONFIRMED'),
       ).toBe(true);
-      await commands.approve(accountant, id, f.tenantId, {
-        operationKey: randomUUID(),
-        version: 4,
+      expect(await cash.workspace(f.actor)).toMatchObject({
+        availableVnd: '100',
       });
-      const approved = await ownerDb.payoutStatement.findUniqueOrThrow({
-        where: { id },
-      });
-      expect(approved.approvedAmountVnd?.toFixed(0)).toBe('100');
-      const command = {
+      const request = await cash.request(f.actor, {
         operationKey: randomUUID(),
-        version: 5,
+        bankAccountId: await verifiedBank(f),
         amountVnd: '100',
-        bankReference: randomUUID(),
-        evidenceKey: `tenants/${f.tenantId}/contracts/${randomUUID()}/payout-${id}-${randomUUID()}.pdf`,
-        transferredAt: wednesday.toISOString(),
-      };
+      });
+      await cash.decide(accountant, request.id, f.tenantId, {
+        decision: 'APPROVE',
+      });
+      const command = transferCommand(f.tenantId, request.id, wednesday);
       const results = await Promise.all([
-        commands.pay(accountant, id, f.tenantId, command),
-        commands.pay(accountant, id, f.tenantId, command),
+        cash.record(accountant, request.id, f.tenantId, command),
+        cash.record(accountant, request.id, f.tenantId, command),
       ]);
       expect(results[0]).toEqual(results[1]);
       expect(
-        await ownerDb.payoutTransfer.count({ where: { statementId: id } }),
+        await ownerDb.sellerLedgerEntry.count({
+          where: {
+            tenantId: f.tenantId,
+            sourceType: 'CASH_WITHDRAWAL',
+            sourceId: request.id,
+          },
+        }),
       ).toBe(1);
       const before = await ownerDb.payoutStatement.findUniqueOrThrow({
         where: { id },
@@ -597,7 +628,7 @@ const accountant: AuthPrincipal = {
         await ownerDb.payoutStatement.findUniqueOrThrow({ where: { id } }),
       ).toEqual(before);
     });
-    it('cannot spend an earlier unresolved credit on a later statement, and releases it only after evidenced resolution', async () => {
+    it('blocks an earlier disputed credit from cash withdrawal until evidenced resolution', async () => {
       const f = await sent();
       const credit = await ownerDb.payoutLine.findFirstOrThrow({
         where: { statementId: f.id, includedAmountVnd: { gt: 0 } },
@@ -615,10 +646,6 @@ const accountant: AuthPrincipal = {
       );
       clock.now.mockReturnValue(wednesday);
       await weekly.review(f.tenantId);
-      await commands.approve(accountant, f.id, f.tenantId, {
-        operationKey: randomUUID(),
-        version: 4,
-      });
       for (const [entryType, amount] of [
         ['COD_CREDIT', '1000'],
         ['FEE', '-900'],
@@ -647,18 +674,17 @@ const accountant: AuthPrincipal = {
         version: 2,
       });
       clock.now.mockReturnValue(new Date('2026-11-11T02:00:00Z'));
-      await commands.approve(accountant, id, f.tenantId, {
-        operationKey: randomUUID(),
-        version: 3,
+      expect(await cash.workspace(f.actor)).toMatchObject({
+        availableVnd: '0',
       });
-      const closed = await ownerDb.payoutStatement.findUniqueOrThrow({
-        where: { id },
-      });
-      expect(closed.status).toBe('CLOSED');
-      expect(closed.approvedAmountVnd?.toFixed(0)).toBe('0');
-      expect(
-        await ownerDb.payoutTransfer.count({ where: { tenantId: f.tenantId } }),
-      ).toBe(0);
+      const bankAccountId = await verifiedBank(f);
+      await expect(
+        cash.request(f.actor, {
+          operationKey: randomUUID(),
+          bankAccountId,
+          amountVnd: '1',
+        }),
+      ).rejects.toMatchObject({ code: 'COMMERCIAL.CASH_WITHDRAWAL_BALANCE' });
       clock.now.mockReturnValue(new Date('2026-11-12T02:00:00Z'));
       await commands.resolve(
         accountant,
@@ -667,31 +693,20 @@ const accountant: AuthPrincipal = {
         f.tenantId,
         {
           operationKey: randomUUID(),
-          version: 5,
+          version: 4,
           adjustmentVnd: '-100',
           reason: 'Evidenced correction releases remaining COD',
         },
       );
-      clock.now.mockReturnValue(new Date('2026-11-15T23:00:00Z'));
-      const released = await weekly.generate(f.tenantId);
-      const releasedId = released?.statementId ?? '';
-
-      await commands.confirm(f.actor, releasedId, undefined, {
-        operationKey: randomUUID(),
-        version: 2,
+      expect(await cash.workspace(f.actor)).toMatchObject({
+        availableVnd: '900',
       });
-      clock.now.mockReturnValue(new Date('2026-11-18T02:00:00Z'));
-      await commands.approve(accountant, releasedId, f.tenantId, {
+      const request = await cash.request(f.actor, {
         operationKey: randomUUID(),
-        version: 3,
+        bankAccountId,
+        amountVnd: '900',
       });
-      expect(
-        (
-          await ownerDb.payoutStatement.findUniqueOrThrow({
-            where: { id: releasedId },
-          })
-        ).approvedAmountVnd?.toFixed(0),
-      ).toBe('900');
+      expect(request.status).toBe('REQUESTED');
     });
     it('carries a resolved source with its correction only after the resolution cutoff', async () => {
       const f = await sent();
@@ -711,17 +726,6 @@ const accountant: AuthPrincipal = {
       );
       clock.now.mockReturnValue(wednesday);
       await weekly.review(f.tenantId);
-      await commands.approve(accountant, f.id, f.tenantId, {
-        operationKey: randomUUID(),
-        version: 4,
-      });
-      expect(
-        (
-          await ownerDb.payoutStatement.findUniqueOrThrow({
-            where: { id: f.id },
-          })
-        ).status,
-      ).toBe('CLOSED');
       clock.now.mockReturnValue(new Date('2026-11-09T02:00:00Z'));
       await commands.resolve(
         accountant,
@@ -730,7 +734,7 @@ const accountant: AuthPrincipal = {
         f.tenantId,
         {
           operationKey: randomUUID(),
-          version: 5,
+          version: 4,
           adjustmentVnd: '-100',
           reason: 'Verified COD correction after cutoff',
         },

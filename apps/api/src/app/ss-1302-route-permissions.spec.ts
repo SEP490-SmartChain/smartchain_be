@@ -52,6 +52,7 @@ import {
 import { ServiceTariffsController } from './billing/service-tariffs.controller';
 import { InvoicesController } from './billing/invoices.controller';
 import { DebtPaymentsController } from './billing/debt-payments.controller';
+import { CashWithdrawalController } from './billing/cash-withdrawal.controller';
 import { LedgerPayoutController } from './billing/ledger-payout.controller';
 import { ProductsController } from './catalog/products.controller';
 import { ProductSyncController } from './catalog/product-sync.controller';
@@ -402,6 +403,20 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: DebtPaymentsController,
     methods: { create: OWNER, latest: OWNER, get: OWNER },
+  },
+  {
+    controller: CashWithdrawalController,
+    methods: {
+      workspace: OWNER,
+      queue: ['ORCA_ACCOUNTANT'],
+      account: ['ORCA_ACCOUNTANT'],
+      register: OWNER,
+      decideAccount: ['ORCA_ACCOUNTANT'],
+      request: OWNER,
+      decide: ['ORCA_ACCOUNTANT'],
+      evidence: ['ORCA_ACCOUNTANT'],
+      transfer: ['ORCA_ACCOUNTANT'],
+    },
   },
   {
     controller: LedgerPayoutController,

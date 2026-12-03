@@ -764,16 +764,27 @@ const monday = new Date('2026-11-02T00:00:00Z'),
         }),
       ).toBe(0);
     });
-    it('projects approval without paying and exports only scoped statement evidence', async () => {
+    it('projects historical approval without a transfer and exports only scoped statement evidence', async () => {
       const f = await sent();
       await commands.confirm(f.actor, f.id, undefined, {
         operationKey: randomUUID(),
         version: 2,
       });
       time = wednesday;
-      await commands.approve(accountant, f.id, f.tenantId, {
-        operationKey: randomUUID(),
-        version: 3,
+      // Seed an approval that predates the withdrawal cutover, using the migration role.
+      await owner.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT set_config('app.actor_scope', 'PLATFORM', true),
+          set_config('app.platform_user', ${accountant.userId}, true)`;
+        await tx.payoutStatement.update({
+          where: { id: f.id },
+          data: {
+            status: 'APPROVED',
+            approvedAmountVnd: '1000',
+            approvedAt: time,
+            approvedByPlatformUserId: accountant.userId,
+            version: { increment: 1 },
+          },
+        });
       });
       await service.refresh(context(f.actor, 'create'), 'BILLING');
       const pending = await service.pending(

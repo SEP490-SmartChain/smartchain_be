@@ -131,6 +131,7 @@ const RESOURCE: Readonly<
   'seller_notification.update': ['SELLER_OWNER'],
   'statement_review.update': ['SELLER_OWNER'],
   'payout_review.create': ['SELLER_OWNER'],
+  'cash_withdrawal.create': ['SELLER_OWNER'],
   'catalog.read': ['SELLER_OWNER'],
   'catalog.update': ['SELLER_OWNER'],
   'inventory.read': [

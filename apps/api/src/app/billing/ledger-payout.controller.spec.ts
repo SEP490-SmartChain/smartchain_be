@@ -6,6 +6,7 @@ import { Test } from '@nestjs/testing';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 
 import {
+  CashWithdrawalService,
   LedgerQueryService,
   CloseoutSettlementService,
   PayoutQueryService,
@@ -21,6 +22,7 @@ import {
 import { ApplicationError } from '@orca/shared';
 
 import { LedgerPayoutController } from './ledger-payout.controller';
+import { CashWithdrawalController } from './cash-withdrawal.controller';
 import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
 import { I18nMessageService } from '../common/i18n/i18n-message.service';
@@ -45,6 +47,11 @@ function actor(role: AuthRole): AuthPrincipal {
 describe('LedgerPayoutController HTTP contract', () => {
   let app: INestApplication, base: string;
   const iam = { authenticate: jest.fn() };
+  const withdrawals = {
+    request: jest.fn(),
+    decide: jest.fn(),
+    record: jest.fn(),
+  };
   const ledger = { summary: jest.fn(), entries: jest.fn() };
   const payouts = { list: jest.fn(), detail: jest.fn(), lines: jest.fn() };
   const closeout = {
@@ -77,8 +84,9 @@ describe('LedgerPayoutController HTTP contract', () => {
     });
   beforeAll(async () => {
     const module = await Test.createTestingModule({
-      controllers: [LedgerPayoutController],
+      controllers: [LedgerPayoutController, CashWithdrawalController],
       providers: [
+        { provide: CashWithdrawalService, useValue: withdrawals },
         { provide: IamService, useValue: iam },
         { provide: LedgerQueryService, useValue: ledger },
         { provide: PayoutQueryService, useValue: payouts },
@@ -348,33 +356,71 @@ describe('LedgerPayoutController HTTP contract', () => {
       error: { code: 'COMMERCIAL.PAYOUT_VERSION_CONFLICT', statusCode: 409 },
     });
   });
-  it('requires transfer evidence, actual timestamp and an exact integer amount', async () => {
+  it('requires evidence and an actual timestamp to record a cash withdrawal transfer', async () => {
     iam.authenticate.mockResolvedValue(actor('ORCA_ACCOUNTANT'));
+    expect(
+      (
+        await post(`/cash-withdrawals/${id}/transfer?tenantId=${other}`, {
+          bankReference: 'SYNTHETIC',
+        })
+      ).status,
+    ).toBe(400);
+    expect(withdrawals.record).not.toHaveBeenCalled();
+  });
+  it('retires direct statement approval and transfer for Accountant', async () => {
+    iam.authenticate.mockResolvedValue(actor('ORCA_ACCOUNTANT'));
+    expect((await post(`/statements/${id}/approve`)).status).toBe(410);
     expect(
       (
         await post(`/statements/${id}/transfers`, {
           operationKey: id,
           version: 1,
-          amountVnd: '1.5',
+          amountVnd: '900',
+          bankReference: 'SYNTHETIC',
+          evidenceKey: 'synthetic-key',
+          transferredAt: '2026-11-04T02:00:00+07:00',
         })
       ).status,
-    ).toBe(400);
+    ).toBe(410);
+    expect(commands.approve).not.toHaveBeenCalled();
     expect(commands.pay).not.toHaveBeenCalled();
+  });
+  it('accepts an integer withdrawal from the Owner and refuses Accountant creation', async () => {
+    const payload = {
+      operationKey: id,
+      bankAccountId: other,
+      amountVnd: '798000',
+    };
+    iam.authenticate.mockResolvedValue(actor('ORCA_ACCOUNTANT'));
+    expect((await post('/cash-withdrawals', payload)).status).toBe(403);
+    expect(withdrawals.request).not.toHaveBeenCalled();
+    iam.authenticate.mockResolvedValue(actor('SELLER_OWNER'));
+    expect(
+      (await post('/cash-withdrawals', { ...payload, amountVnd: '1.5' }))
+        .status,
+    ).toBe(400);
+    expect(withdrawals.request).not.toHaveBeenCalled();
+    withdrawals.request.mockResolvedValue({ id, status: 'REQUESTED' });
+    expect((await post('/cash-withdrawals', payload)).status).toBe(201);
+    expect(withdrawals.request).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: id }),
+      expect.objectContaining(payload),
+    );
   });
   it.each(['2026-11-04', '2026-11-04T02:00:00', 'invalid'])(
     'rejects an ambiguous transfer timestamp %s before its use case',
     async (transferredAt) => {
       iam.authenticate.mockResolvedValue(actor('ORCA_ACCOUNTANT'));
-      const response = await post(`/statements/${id}/transfers`, {
-        operationKey: id,
-        version: 1,
-        amountVnd: '900',
-        bankReference: 'SYNTHETIC',
-        evidenceKey: 'synthetic-key',
-        transferredAt,
-      });
+      const response = await post(
+        `/cash-withdrawals/${id}/transfer?tenantId=${other}`,
+        {
+          bankReference: 'SYNTHETIC',
+          evidenceKey: 'synthetic-key',
+          transferredAt,
+        },
+      );
       expect(response.status).toBe(400);
-      expect(commands.pay).not.toHaveBeenCalled();
+      expect(withdrawals.record).not.toHaveBeenCalled();
     },
   );
   it('documents mutations and restricts target query parameters in Swagger', () => {

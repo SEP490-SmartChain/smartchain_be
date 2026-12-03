@@ -96,6 +96,8 @@ if [ -f "$repo/packages/db/prisma/tests/orca-invariants.sql" ]; then
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-ss-1318-sepay.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/debt-payment-posting.sql" >/tmp/orca-debt-payment.log 2>&1 || { cat /tmp/orca-debt-payment.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-debt-payment.log
+  psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/seller-cash-withdrawal.sql" >/tmp/orca-cash-withdrawal.log 2>&1 || { cat /tmp/orca-cash-withdrawal.log; exit 1; }
+  sed -n '/NOTICE:  PASS:/p' /tmp/orca-cash-withdrawal.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/ss-1315-waybill-cancel.sql" >/tmp/orca-ss-1315-cancel.log 2>&1 || { cat /tmp/orca-ss-1315-cancel.log; exit 1; }
   sed -n '/NOTICE:  PASS:/p' /tmp/orca-ss-1315-cancel.log
   psql -X -v ON_ERROR_STOP=1 -q -d orca_fresh -f "$repo/packages/db/prisma/tests/ss-1307-reverse-waybill-cancel.sql" >/tmp/orca-ss-1307-cancel.log 2>&1 || { cat /tmp/orca-ss-1307-cancel.log; exit 1; }

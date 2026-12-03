@@ -14,11 +14,13 @@ import {
   BankReceiptService,
   BillingClock,
   BillingFacade,
+  CashWithdrawalService,
   CloseoutSettlementService,
   InvoiceQueryService,
   LedgerFacade,
   LedgerQueryService,
   MonthlyInvoiceService,
+  OnDemandPayoutService,
   PayoutCommandService,
   PayoutQueryService,
   ServiceBillingOutboxService,
@@ -43,6 +45,7 @@ import { HttpExceptionFilter } from '../common/http/http-exception.filter';
 import { TransformInterceptor } from '../common/http/transform.interceptor';
 import { I18nMessageService } from '../common/i18n/i18n-message.service';
 import { ReportsController } from '../platform/reports.controller';
+import { CashWithdrawalController } from './cash-withdrawal.controller';
 import { InvoicesController } from './invoices.controller';
 import { LedgerPayoutController } from './ledger-payout.controller';
 import {
@@ -108,7 +111,6 @@ function disposableUrl(name: string): string {
     let billing: BillingFacade,
       weekly: WeeklyPayoutService,
       ledger: LedgerQueryService,
-      commands: PayoutCommandService,
       invoices: InvoiceQueryService,
       monthly: MonthlyInvoiceService,
       bank: BankReceiptService,
@@ -187,6 +189,7 @@ function disposableUrl(name: string): string {
       const module = await Test.createTestingModule({
         controllers: [
           LedgerPayoutController,
+          CashWithdrawalController,
           InvoicesController,
           ReportsController,
           ...(process.env['SS1041_PREVIEW'] === '1'
@@ -203,6 +206,8 @@ function disposableUrl(name: string): string {
             },
           },
           PayoutCommandService,
+          OnDemandPayoutService,
+          CashWithdrawalService,
           CloseoutSettlementService,
           BankReceiptService,
           { provide: PrismaService, useValue: appDb },
@@ -252,7 +257,6 @@ function disposableUrl(name: string): string {
           { provide: APP_INTERCEPTOR, useClass: TransformInterceptor },
         ],
       }).compile();
-      commands = module.get(PayoutCommandService);
       bank = module.get(BankReceiptService);
       http = module.createNestApplication();
       http.setGlobalPrefix('api');
@@ -339,7 +343,7 @@ function disposableUrl(name: string): string {
       instant = dates.monday;
     });
 
-    it('rehearses 210 - 34 - 1.3 - 2.7 = 172 million, invoices, verified receipt and one Wednesday payout', async () => {
+    it('rehearses 210 - 34 - 1.3 - 2.7 = 172 million, invoices, verified receipt and one seller-requested withdrawal', async () => {
       const f = await seedFinanceSeller(owner, 'SS1041 Seller X');
       instant = new Date('2026-09-01');
       previewAccounts.set('seller-x@ss1041.example.test', f.seller);
@@ -539,49 +543,106 @@ function disposableUrl(name: string): string {
           { operationKey: randomUUID(), version: 3 },
         ),
       ).toMatchObject({
-        status: 409,
-        payload: { error: { code: 'COMMERCIAL.PAYOUT_APPROVAL_NOT_DUE' } },
+        status: 410,
       });
       instant = dates.wednesday;
+      const cashPath = '/billing/cash-withdrawals';
+      const bankAccount = await request(f.seller, `${cashPath}/accounts`, {
+        operationKey: randomUUID(),
+        bankName: 'Synthetic bank',
+        accountHolder: 'Synthetic seller',
+        accountNumber: '00123456',
+      });
+      expect(bankAccount).toMatchObject({
+        status: 201,
+        payload: { data: { status: 'PENDING', accountLast4: '3456' } },
+      });
+      const accountData = businessData(bankAccount.payload) as { id: string };
+      expect(accountData).not.toHaveProperty('accountNumber');
+      const withdrawalCommand = {
+        operationKey: randomUUID(),
+        bankAccountId: accountData.id,
+        amountVnd: money.net,
+      };
+      expect(
+        await request(f.seller, cashPath, withdrawalCommand),
+      ).toMatchObject({
+        status: 422,
+        payload: {
+          error: { code: 'COMMERCIAL.CASH_WITHDRAWAL_ACCOUNT_REQUIRED' },
+        },
+      });
       expect(
         await request(
           accountant,
-          `/billing/statements/${id}/approve?tenantId=${f.tenantId}`,
-          { operationKey: randomUUID(), version: 3 },
+          `${cashPath}/accounts/${accountData.id}/decision?tenantId=${f.tenantId}`,
+          { decision: 'VERIFY' },
         ),
       ).toMatchObject({
         status: 201,
-        payload: { data: { status: 'APPROVED', version: 4 } },
+        payload: { data: { status: 'VERIFIED' } },
+      });
+      const withdrawal = await request(f.seller, cashPath, withdrawalCommand);
+      expect(withdrawal).toMatchObject({
+        status: 201,
+        payload: { data: { status: 'REQUESTED', amountVnd: money.net } },
+      });
+      const withdrawalData = businessData(withdrawal.payload) as { id: string };
+      const withdrawalPath = `${cashPath}/${withdrawalData.id}`;
+      expect(await request(f.seller, cashPath)).toMatchObject({
+        status: 200,
+        payload: { data: { availableVnd: '0', heldVnd: money.net } },
       });
       expect(
-        await owner.payoutTransfer.count({ where: { tenantId: f.tenantId } }),
+        await request(
+          accountant,
+          `${withdrawalPath}/decision?tenantId=${f.tenantId}`,
+          { decision: 'APPROVE' },
+        ),
+      ).toMatchObject({
+        status: 201,
+        payload: { data: { status: 'APPROVED' } },
+      });
+      expect(
+        await owner.sellerLedgerEntry.count({
+          where: { tenantId: f.tenantId, entryType: 'PAYOUT' },
+        }),
       ).toBe(0);
-      const uploaded = await commands.uploadEvidence(
-        accountant,
-        id,
-        f.tenantId,
-        pdfBytes,
+      const form = new FormData();
+      form.set(
+        'file',
+        new Blob([Uint8Array.from(pdfBytes)], { type: 'application/pdf' }),
+        'synthetic-transfer-proof.pdf',
       );
+      const upload = await fetch(
+        `${base}${withdrawalPath}/evidence?tenantId=${f.tenantId}`,
+        {
+          method: 'POST',
+          headers: { authorization: `Bearer ${tokenFor(accountant)}` },
+          body: form,
+        },
+      );
+      expect(upload.status).toBe(201);
+      const uploaded = businessData(await upload.json()) as {
+        evidenceKey: string;
+      };
       const pay = {
-        operationKey: randomUUID(),
-        version: 4,
-        amountVnd: money.net,
         bankReference: `SS1041-SIMULATED-TRANSFER-${randomUUID()}`,
         evidenceKey: uploaded.evidenceKey,
         transferredAt: dates.wednesday.toISOString(),
       };
       const paid = await request(
         accountant,
-        `/billing/statements/${id}/transfers?tenantId=${f.tenantId}`,
+        `${withdrawalPath}/transfer?tenantId=${f.tenantId}`,
         pay,
       );
       expect(paid).toMatchObject({
         status: 201,
-        payload: { data: { status: 'PAID', version: 5 } },
+        payload: { data: { status: 'PAID', amountVnd: money.net } },
       });
       const payReplay = await request(
         accountant,
-        `/billing/statements/${id}/transfers?tenantId=${f.tenantId}`,
+        `${withdrawalPath}/transfer?tenantId=${f.tenantId}`,
         pay,
       );
       expect(payReplay.status).toBe(paid.status);
@@ -592,7 +653,7 @@ function disposableUrl(name: string): string {
         await owner.payoutTransfer.count({
           where: { tenantId: f.tenantId, status: 'CONFIRMED' },
         }),
-      ).toBe(1);
+      ).toBe(0);
       expect(
         await owner.sellerLedgerEntry.count({
           where: { tenantId: f.tenantId, entryType: 'PAYOUT' },
@@ -630,10 +691,11 @@ function disposableUrl(name: string): string {
         payload: { data: { views: ['seller', 'inventory'] } },
       });
       const detail = await new PayoutQueryService(appDb).detail(f.seller, id);
-      expect(JSON.stringify(detail)).not.toContain(pay.evidenceKey);
+      expect(JSON.stringify(paid.payload)).not.toContain(pay.evidenceKey);
       snapshots['sellerX'] = {
         tenantId: f.tenantId,
         statement: detail,
+        withdrawal: businessData(paid.payload),
         ledgerBefore: beforeClose,
         ledgerAfter: await ledger.summary(f.seller),
         serviceInvoice,

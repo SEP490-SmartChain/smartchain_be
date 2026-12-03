@@ -158,6 +158,7 @@ const DATABASE_ACTION_GRANTS: Readonly<
   'seller_notification.update': { roles: ['SELLER_OWNER'] },
   'statement_review.update': { roles: ['SELLER_OWNER'] },
   'payout_review.create': { roles: ['SELLER_OWNER'] },
+  'cash_withdrawal.create': { roles: ['SELLER_OWNER'] },
   // UC-66/67: Owner intake; seller screen read is scoped and field-projected.
   'orders.create': { roles: ['SELLER_OWNER'] },
   'orders.update': { roles: ['SELLER_OWNER'] },
