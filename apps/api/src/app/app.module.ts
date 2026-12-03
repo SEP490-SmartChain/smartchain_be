@@ -38,6 +38,7 @@ import { ServiceTariffsController } from './billing/service-tariffs.controller';
 import { InvoicesController } from './billing/invoices.controller';
 import { DebtPaymentsController } from './billing/debt-payments.controller';
 import { LedgerPayoutController } from './billing/ledger-payout.controller';
+import { CashWithdrawalController } from './billing/cash-withdrawal.controller';
 import { CatalogModule } from '@orca/catalog';
 import { DbModule, PrismaService } from '@orca/db';
 import { DispatchModule } from '@orca/dispatch';
@@ -222,6 +223,7 @@ import { createLoggerParams } from './config/logger.config';
     ReceiptPackagingAiController,
     InvoicesController,
     LedgerPayoutController,
+    CashWithdrawalController,
     DebtPaymentsController,
     ServiceTariffsController,
     CommercialController,

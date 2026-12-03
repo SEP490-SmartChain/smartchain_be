@@ -1,5 +1,22 @@
 # Bàn giao DB ORCA cho nhóm phát triển
 
+## Chuyển sang yêu cầu rút tiền của seller
+
+Migration `20261203000300_seller_cash_withdrawals` thêm tài khoản ngân hàng do seller đăng ký và yêu cầu rút tiền. Kế toán xác minh tài khoản. Kế toán duyệt yêu cầu là người phụ trách chuyển khoản. Khi ghi chứng từ thành công, hệ thống ghi một bút toán chi và đánh dấu yêu cầu đã trả trong cùng giao dịch. Bảng kê tuần và ngoài kỳ tiếp tục dùng để đối soát.
+
+Trước khi triển khai, kế toán tạm dừng duyệt chi theo luồng cũ và dùng truy vấn chỉ đọc sau để lập danh sách khoản đang giữ.
+
+```sql
+SELECT tenant_id, id, approved_amount_vnd, approved_at
+FROM payout_statements
+WHERE status = 'APPROVED'
+ORDER BY approved_at, id;
+```
+
+Đối chiếu từng dòng với sao kê ngân hàng. Ghi mã giao dịch, người đối chiếu, ngày và kết luận trong hồ sơ bàn giao. Với khoản đã chuyển, hoàn tất ghi nhận trên bản cũ khi có chứng từ và tài khoản nhận khớp. Với khoản chưa chuyển, làm thủ tục hủy lệnh chi cũ có biên bản và ghi rõ số tiền được giải phóng. Hoãn chuyển phiên bản nếu còn dòng chưa rõ đã chuyển hay chưa hoặc chưa có cách giải phóng khoản giữ được kế toán phê duyệt. Truy vấn phải trả về rỗng trước khi đổi phiên bản. Migration giữ lịch sử `PAID` và tiếp tục giữ tiền của mọi bản ghi `APPROVED` còn sót để tránh chi hai lần.
+
+Với yêu cầu rút mới, nếu kế toán đã duyệt mất quyền truy cập, khoản tiền vẫn được giữ. Đối chiếu sao kê và ghi kết quả vào hồ sơ xử lý trước khi bàn giao. Phiên bản này cần xử lý ngoại lệ đó qua quy trình đối soát của đội tài chính vì giao diện chưa có thao tác chuyển người phụ trách.
+
 ## Return auto-authorization — 25 November 2026
 
 Migration `20261125090000_return_auto_authorization` adds nullable

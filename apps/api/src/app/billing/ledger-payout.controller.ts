@@ -6,6 +6,7 @@ import {
   Body,
   Controller,
   Get,
+  GoneException,
   Param,
   ParseUUIDPipe,
   Post,
@@ -61,6 +62,11 @@ import {
   ApiPaginatedEnvelope,
 } from '../common/openapi/api-envelope.decorator';
 import { BankEvidenceResponseDto } from './commercial-response.dto';
+
+const statementPayoutRetired = () =>
+  new GoneException(
+    'Seller must submit a cash withdrawal request before payment.',
+  );
 
 @Controller('v1/billing')
 @ApiTags('seller-ledger-payouts')
@@ -253,7 +259,7 @@ export class LedgerPayoutController {
   @RequireOrcaAction('finance.create')
   @ApiOperation({
     summary:
-      'Freeze and send a statement for an Accountant-chosen period without waiting for the weekly cutoff; review, approval and transfer then use the statement commands',
+      'Freeze and send a reconciliation statement for an Accountant-chosen period without waiting for the weekly cutoff',
   })
   @ApiCreatedEnvelope(PayoutMutationDto)
   @ApiErrorEnvelope(400, 'Period ends in the future or spans more than 92 days')
@@ -326,24 +332,16 @@ export class LedgerPayoutController {
   @Post('statements/:id/approve')
   @RequireRoles('ORCA_ACCOUNTANT')
   @RequireOrcaAction('finance.create')
-  @ApiCreatedEnvelope(PayoutMutationDto)
-  approve(
-    @CurrentUser() actor: AuthPrincipal,
-    @Param('id', ParseUUIDPipe) id: string,
-    @Query() query: InvoiceTargetQueryDto,
-    @Body() command: PayoutCommandDto,
-  ) {
-    return this.commands.approve(actor, id, query.tenantId, command);
+  @ApiOperation({ deprecated: true })
+  @ApiBody({ type: PayoutCommandDto })
+  @ApiErrorEnvelope(410, 'Cash withdrawal requests replace statement payments')
+  approve() {
+    throw statementPayoutRetired();
   }
 
   @Post('statements/:id/transfer-evidence')
   @RequireRoles('ORCA_ACCOUNTANT')
   @RequireOrcaAction('finance.create')
-  @UseInterceptors(
-    FileInterceptor('file', {
-      limits: { fileSize: 20 * 1024 * 1024, files: 1, fields: 0 },
-    }),
-  )
   @ApiConsumes('multipart/form-data')
   @ApiBody({
     schema: {
@@ -352,35 +350,22 @@ export class LedgerPayoutController {
       properties: { file: { type: 'string', format: 'binary' } },
     },
   })
-  @ApiCreatedEnvelope(BankEvidenceResponseDto)
-  evidence(
-    @CurrentUser() actor: AuthPrincipal,
-    @Param('id', ParseUUIDPipe) id: string,
-    @Query() query: InvoiceTargetQueryDto,
-    @UploadedFile() file: { buffer: Uint8Array } | undefined,
-  ) {
-    return this.commands.uploadEvidence(
-      actor,
-      id,
-      query.tenantId,
-      file?.buffer ?? new Uint8Array(),
-    );
+  @ApiOperation({ deprecated: true })
+  @ApiErrorEnvelope(410, 'Cash withdrawal requests replace statement payments')
+  evidence() {
+    throw statementPayoutRetired();
   }
 
   @Post('statements/:id/transfers')
   @RequireRoles('ORCA_ACCOUNTANT')
   @RequireOrcaAction('finance.create')
-  @ApiCreatedEnvelope(PayoutMutationDto)
+  @ApiBody({ type: PayoutTransferCommandDto })
+  @ApiErrorEnvelope(410, 'Cash withdrawal requests replace statement payments')
   @ApiOperation({
-    summary:
-      'Record actual evidenced manual transfer, one payout debit and PAID atomically; approval alone never posts money',
+    deprecated: true,
+    summary: 'Retired statement transfer route',
   })
-  pay(
-    @CurrentUser() actor: AuthPrincipal,
-    @Param('id', ParseUUIDPipe) id: string,
-    @Query() query: InvoiceTargetQueryDto,
-    @Body() command: PayoutTransferCommandDto,
-  ) {
-    return this.commands.pay(actor, id, query.tenantId, command);
+  pay() {
+    throw statementPayoutRetired();
   }
 }

@@ -52,6 +52,7 @@ const ORCA_RESOURCES = [
   'finance',
   'demo_payment',
   'payout_review',
+  'cash_withdrawal',
   'statement_review',
   'tariff',
   'carrier',

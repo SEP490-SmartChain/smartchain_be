@@ -31,6 +31,8 @@ export * from './lib/dto/debt-payment.dto';
 export { LedgerQueryService } from './lib/services/ledger-query.service';
 export { PayoutQueryService } from './lib/services/payout-query.service';
 export { PayoutCommandService } from './lib/services/payout-command.service';
+export { CashWithdrawalService } from './lib/services/cash-withdrawal.service';
+export * from './lib/dto/cash-withdrawal.dto';
 export { OnDemandPayoutService } from './lib/services/on-demand-payout.service';
 export { LedgerFacade } from './lib/services/ledger-facade.service';
 export * from './lib/dto/ledger-query.dto';

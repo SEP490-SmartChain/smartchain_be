@@ -150,6 +150,21 @@ DO $$ DECLARE principal text; BEGIN
  END IF;
 END $$;
 
+-- Cash withdrawal requests use row policies and a private bank reference registry.
+DO $$ DECLARE principal text; BEGIN
+ IF to_regclass('public.seller_cash_withdrawals') IS NOT NULL THEN
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app','orca_worker_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('REVOKE ALL ON public.seller_payout_accounts,public.seller_cash_withdrawals,public.manual_outgoing_transfer_references FROM %I',principal);
+    IF principal IN ('app_user','orca_app') THEN
+     EXECUTE format('GRANT SELECT,INSERT,UPDATE ON public.seller_payout_accounts,public.seller_cash_withdrawals TO %I',principal);
+     EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_cash_withdrawal_lock_tenant(uuid) TO %I',principal);
+    END IF;
+   END IF;
+  END LOOP;
+ END IF;
+END $$;
+
 -- Debt payment requests have owner-only reads. Only scoped functions can write.
 DO $$ DECLARE principal text; BEGIN
  IF to_regprocedure('public.orca_create_debt_payment(uuid,uuid)') IS NOT NULL THEN

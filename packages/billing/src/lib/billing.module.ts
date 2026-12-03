@@ -31,10 +31,12 @@ import { PayoutQueryService } from './services/payout-query.service';
 import { OnDemandPayoutService } from './services/on-demand-payout.service';
 import { PayoutCommandService } from './services/payout-command.service';
 import { CloseoutSettlementService } from './services/closeout-settlement.service';
+import { CashWithdrawalService } from './services/cash-withdrawal.service';
 
 @Module({
   imports: [ConfigModule, DbModule, IamModule, UploadModule],
   providers: [
+    CashWithdrawalService,
     BillingNotificationSource,
     LedgerQueryService,
     DebtPaymentService,
@@ -63,6 +65,7 @@ import { CloseoutSettlementService } from './services/closeout-settlement.servic
     SigningReconciliationService,
   ],
   exports: [
+    CashWithdrawalService,
     BillingNotificationSource,
     CloseoutSettlementService,
     LedgerQueryService,

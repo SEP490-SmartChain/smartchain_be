@@ -384,10 +384,19 @@ export class PayoutCommandService {
             'PAYOUT_DISPUTE_NOT_OPEN',
             'The dispute is unavailable or already resolved.',
           );
-        if (row.status !== 'PAID' && row.status !== 'CLOSED')
+        if (
+          ![
+            'CONFIRMED',
+            'AUTO_CONFIRMED',
+            'APPROVED',
+            'PAID',
+            'CLOSED',
+          ].includes(row.status) &&
+          !(row.status === 'SENT' && now >= row.reviewDeadlineAt)
+        )
           throw commercialError(
             'PAYOUT_DISPUTE_DEFER_FIRST',
-            'Complete the undisputed statement first; resolve the deferred line for a later period.',
+            'Resolve disputed lines after statement confirmation or the review deadline.',
           );
         if (
           !adjustment.isInteger() ||
@@ -428,6 +437,15 @@ export class PayoutCommandService {
             resolutionReason: reason,
           },
         });
+        if (
+          !['PAID', 'CLOSED'].includes(row.status) &&
+          ['ELIGIBLE', 'DISPUTED'].includes(dispute.orcaPayoutLine.lineStatus)
+        ) {
+          await tx.payoutLine.update({
+            where: { id: dispute.payoutLineId },
+            data: { lineStatus: 'DEFERRED' },
+          });
+        }
         return {
           statementId: id,
           status: row.status,

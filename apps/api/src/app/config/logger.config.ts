@@ -16,6 +16,8 @@ const REDACTED_PATHS = [
   'req.body.meta.access_token',
   'req.body.signingUrl',
   'req.body.bankReference',
+  'req.body.accountNumber',
+  'req.body.accountHolder',
   'req.body.evidenceKey',
   'req.rawBody',
   'req.body.content',

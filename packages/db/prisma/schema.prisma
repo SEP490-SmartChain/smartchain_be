@@ -724,6 +724,20 @@ enum PayoutTransferStatus {
   FAILED
 }
 
+enum SellerPayoutAccountStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum SellerCashWithdrawalStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  FAILED
+  PAID
+}
+
 enum RemittanceBasis {
   GROSS
   NET_OF_FREIGHT
@@ -743,6 +757,8 @@ enum AISuggestionStatus {
 }
 
 model Tenant {
+  payoutAccounts                 SellerPayoutAccount[]
+  cashWithdrawals                SellerCashWithdrawal[]
   debtPayments                   SellerDebtPayment[]
   debtPaymentOperations          SellerDebtPaymentOperation[]
   pickWaveRequests               PickWaveRequest[]
@@ -929,6 +945,8 @@ model TenantUsageCounter {
 }
 
 model User {
+  payoutAccounts            SellerPayoutAccount[]
+  cashWithdrawals           SellerCashWithdrawal[]
   claimsOpened              Claim[]                       @relation("ClaimOpenedBySeller")
   sellerNotificationClaims  SellerNotification[]          @relation("SellerNotificationClaimant")
   withdrawalAddresses       SellerWithdrawalAddress[]
@@ -973,6 +991,9 @@ model User {
 }
 
 model PlatformUser {
+  decidedPayoutAccounts            SellerPayoutAccount[]
+  approvedCashWithdrawals          SellerCashWithdrawal[] @relation("SellerCashWithdrawalApprovedBy")
+  decidedCashWithdrawals           SellerCashWithdrawal[] @relation("SellerCashWithdrawalDecidedBy")
   asnPolicyAdjustments             AsnPolicyAdjustment[]
   putawayLabelVerifications        PutawayLabelVerification[]
   reconRemittances                 ReconciliationBatchRemittance[]
@@ -4483,6 +4504,67 @@ model PayoutDispute {
   @@unique([tenantId, id])
   @@index([tenantId, createdAt])
   @@map("payout_disputes")
+}
+
+model SellerPayoutAccount {
+  id                      String                    @id @default(uuid()) @db.Uuid
+  tenantId                String                    @map("tenant_id") @db.Uuid
+  createdByUserId         String                    @map("created_by_user_id") @db.Uuid
+  operationKey            String                    @map("operation_key") @db.Uuid
+  bankName                String                    @map("bank_name")
+  accountHolder           String                    @map("account_holder")
+  accountNumber           String                    @map("account_number")
+  status                  SellerPayoutAccountStatus @default(PENDING)
+  decidedByPlatformUserId String?                   @map("decided_by_platform_user_id") @db.Uuid
+  decidedAt               DateTime?                 @map("decided_at") @db.Timestamptz(6)
+  createdAt               DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant                  Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy               User                      @relation(fields: [tenantId, createdByUserId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  decidedBy               PlatformUser?             @relation(fields: [decidedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  withdrawals             SellerCashWithdrawal[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, operationKey])
+  @@index([tenantId, createdAt, id])
+  @@index([status, createdAt, id])
+  @@map("seller_payout_accounts")
+}
+
+model SellerCashWithdrawal {
+  id                       String                     @id @default(uuid()) @db.Uuid
+  tenantId                 String                     @map("tenant_id") @db.Uuid
+  bankAccountId            String                     @map("bank_account_id") @db.Uuid
+  createdByUserId          String                     @map("created_by_user_id") @db.Uuid
+  operationKey             String                     @map("operation_key") @db.Uuid
+  amountVnd                Decimal                    @map("amount_vnd") @db.Decimal(20, 0)
+  status                   SellerCashWithdrawalStatus @default(REQUESTED)
+  approvedAt               DateTime?                  @map("approved_at") @db.Timestamptz(6)
+  approvedByPlatformUserId String?                    @map("approved_by_platform_user_id") @db.Uuid
+  decidedByPlatformUserId  String?                    @map("decided_by_platform_user_id") @db.Uuid
+  decidedAt                DateTime?                  @map("decided_at") @db.Timestamptz(6)
+  reason                   String?
+  bankReference            String?                    @unique @map("bank_reference")
+  transferredAt            DateTime?                  @map("transferred_at") @db.Timestamptz(6)
+  evidenceKey              String?                    @map("evidence_key")
+  createdAt                DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant                   Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  bankAccount              SellerPayoutAccount        @relation(fields: [tenantId, bankAccountId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy                User                       @relation(fields: [tenantId, createdByUserId], references: [tenantId, id], onDelete: Restrict, onUpdate: Restrict)
+  approvedBy               PlatformUser?              @relation("SellerCashWithdrawalApprovedBy", fields: [approvedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  decidedBy                PlatformUser?              @relation("SellerCashWithdrawalDecidedBy", fields: [decidedByPlatformUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, operationKey])
+  @@index([tenantId, createdAt, id])
+  @@index([status, createdAt, id])
+  @@map("seller_cash_withdrawals")
+}
+
+// Internal reference registry shared by cash withdrawals and recorded manual bank transfers.
+model ManualOutgoingTransferReference {
+  bankReference String @id @map("bank_reference")
+
+  @@map("manual_outgoing_transfer_references")
 }
 
 /// ORCA SRS baseline 2026-10-02; SQL constraints/RLS in ORCA migrations.
