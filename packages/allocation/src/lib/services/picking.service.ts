@@ -924,20 +924,22 @@ export class PickingService {
               line.orcaInventoryReservationFulfillmentItemLotId.find(
                 (r) => r.status === 'PICK_ASSIGNED',
               );
+            const lotScan = input.lotScan?.trim() ?? '';
             const scopedSku = input.skuScan === `ORCA:SKU:${line.productId}`;
+            const scopedLot = lotScan === `ORCA:LOT:${line.lotId}`;
             const nativeSku =
               input.skuScan === line.orcaProduct.sku ||
               input.skuScan === line.orcaProduct.barcode;
             const [native] =
               !scopedSku && nativeSku
                 ? await tx.$queryRaw<{ allowed: boolean }[]>`
-                  SELECT public.orca_pick_native_barcode_allowed(${line.id}::uuid,${input.skuScan}) AS allowed
+                  SELECT public.orca_pick_native_barcode_allowed(${line.id}::uuid,${input.skuScan},${lotScan || null}) AS allowed
                 `
                 : [];
             // This rollback applies the previous single-lot exception only.
             const isLotImplied =
               process.env.ORCA_PICK_REQUIRE_LOT_SCAN === 'false' &&
-              !input.lotScan?.trim() &&
+              !lotScan &&
               !line.orcaProduct.trackExpiry &&
               (
                 await tx.inventoryStock.groupBy({
@@ -971,10 +973,7 @@ export class PickingService {
                     : input.binScan,
                 skuScan:
                   scopedSku || native?.allowed ? line.orcaProduct.sku : '',
-                lotScan:
-                  input.lotScan === `ORCA:LOT:${line.lotId}`
-                    ? line.orcaLot.lotCode
-                    : input.lotScan,
+                lotScan: scopedLot ? line.orcaLot.lotCode : input.lotScan,
               },
             );
             if (!reservation)

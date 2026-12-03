@@ -15,7 +15,9 @@ DO $$ DECLARE principal text; helper text; BEGIN
    'public.orca_handover_display(uuid[])',
    'public.orca_count_warehouse_staff(uuid)',
    'public.orca_count_movement_valid(uuid,uuid,uuid,uuid,text,text,integer,integer)',
-   'public.orca_packing_dispatch_holds(uuid[])'
+   'public.orca_packing_dispatch_holds(uuid[])',
+   'public.orca_pick_native_barcode_allowed(uuid,text)',
+   'public.orca_pick_native_barcode_allowed(uuid,text,text)'
   ] LOOP
    IF NOT has_function_privilege(principal,helper,'EXECUTE') THEN
     RAISE EXCEPTION 'Missing application grant: % / %',principal,helper;
@@ -50,6 +52,12 @@ DO $$ DECLARE principal text; helper text; BEGIN
   IF EXISTS(SELECT 1 FROM public.orca_handover_display(
    ARRAY['00000000-0000-0000-0000-000000000001'::uuid])) THEN
    RAISE EXCEPTION 'Missing context exposed handover metadata to %',principal;
+  END IF;
+  IF public.orca_pick_native_barcode_allowed(
+   '00000000-0000-0000-0000-000000000001'::uuid,
+   'TEST-SKU',
+   'TEST-LOT') THEN
+   RAISE EXCEPTION 'Missing context allowed native pick barcode for %',principal;
   END IF;
   EXECUTE 'RESET ROLE';
  END LOOP;

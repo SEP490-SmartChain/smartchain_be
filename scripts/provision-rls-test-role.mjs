@@ -62,6 +62,12 @@ const statements = [
     IF to_regprocedure('public.orca_packing_dispatch_holds(uuid[])') IS NOT NULL THEN
       GRANT EXECUTE ON FUNCTION public.orca_packing_dispatch_holds(uuid[]) TO ${APP_ROLE};
     END IF;
+    IF to_regprocedure('public.orca_pick_native_barcode_allowed(uuid,text)') IS NOT NULL THEN
+      GRANT EXECUTE ON FUNCTION public.orca_pick_native_barcode_allowed(uuid,text) TO ${APP_ROLE};
+    END IF;
+    IF to_regprocedure('public.orca_pick_native_barcode_allowed(uuid,text,text)') IS NOT NULL THEN
+      GRANT EXECUTE ON FUNCTION public.orca_pick_native_barcode_allowed(uuid,text,text) TO ${APP_ROLE};
+    END IF;
   END $$;`,
   // Migrations own this role's scoped grants and RLS. Do not grant worker blanket access.
   `DO $$ BEGIN

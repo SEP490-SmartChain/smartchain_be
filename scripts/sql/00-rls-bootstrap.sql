@@ -708,4 +708,22 @@ DO $$ DECLARE principal text; tbl text; BEGIN
    END IF;
   END LOOP;
  END IF;
+
+ IF to_regprocedure('public.orca_pick_native_barcode_allowed(uuid,text)') IS NOT NULL THEN
+  REVOKE ALL ON FUNCTION public.orca_pick_native_barcode_allowed(uuid,text) FROM PUBLIC;
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_pick_native_barcode_allowed(uuid,text) TO %I', principal);
+   END IF;
+  END LOOP;
+ END IF;
+
+ IF to_regprocedure('public.orca_pick_native_barcode_allowed(uuid,text,text)') IS NOT NULL THEN
+  REVOKE ALL ON FUNCTION public.orca_pick_native_barcode_allowed(uuid,text,text) FROM PUBLIC;
+  FOREACH principal IN ARRAY ARRAY['app_user','orca_app'] LOOP
+   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=principal) THEN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.orca_pick_native_barcode_allowed(uuid,text,text) TO %I', principal);
+   END IF;
+  END LOOP;
+ END IF;
 END $$;

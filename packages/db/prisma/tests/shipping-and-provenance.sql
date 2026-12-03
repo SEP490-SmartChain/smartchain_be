@@ -66,4 +66,30 @@ INSERT INTO outbox_events (id, tenant_id, aggregate_type, aggregate_id, type, pa
 SELECT orca_test_error('INSERT INTO outbox_events (id, tenant_id, aggregate_type, aggregate_id, type, payload, updated_at, warehouse_id, owner_scope) VALUES (''00001190-0000-0000-0000-000000000003'', ''00000100-0000-0000-0000-000000000002'', ''INVENTORY'', ''00000700-0000-0000-0000-000000000001'', ''TestInventoryChanged'', ''{}'', now(), ''00000400-0000-0000-0000-000000000002'', ''TENANT'');','42501','Warehouse event producer cannot write an unassigned warehouse event');
 RESET ROLE;
 SELECT orca_test_assert(((SELECT count(*)=1 FROM outbox_events WHERE id='00001190-0000-0000-0000-000000000002')),'Warehouse transaction can emit an event for its assigned resource');
+SAVEPOINT shared_bin_pick;
+SELECT set_config('app.actor_scope','',true),set_config('app.platform_user','',true),
+ set_config('app.current_tenant','',true),set_config('app.warehouse','',true),set_config('app.orca_action','',true);
+INSERT INTO pick_waves (id, warehouse_id, wave_code, cutoff_at, status, assigned_to_platform_user_id, created_by_platform_user_id, updated_at)
+VALUES ('00001195-0000-0000-0000-000000000001', '00000400-0000-0000-0000-000000000001', 'PICK-SHARED-BIN-TEST', now(), 'ASSIGNED', '00000300-0000-0000-0000-000000000004', '00000300-0000-0000-0000-000000000003', now());
+UPDATE fulfillment_item_lots SET pick_wave_id='00001195-0000-0000-0000-000000000001' WHERE id='00001070-0000-0000-0000-000000000001';
+INSERT INTO product_lots (id, tenant_id, product_id, lot_code, first_received_at, updated_at, status)
+VALUES ('00000600-0000-0000-0000-000000000099', '00000100-0000-0000-0000-000000000002', '00000500-0000-0000-0000-000000000002', 'RCV-SELLER-B-DISTINCT', '2026-10-02T00:00:00Z', now(), 'SELLABLE');
+INSERT INTO inventory_stocks (id, tenant_id, warehouse_id, product_id, on_hand_qty, updated_at, lot_id, bin_id, unit_weight_g, unit_volume_m3, stock_state)
+VALUES ('00000700-0000-0000-0000-000000000099', '00000100-0000-0000-0000-000000000002', '00000400-0000-0000-0000-000000000001', '00000500-0000-0000-0000-000000000002', 3, now(), '00000600-0000-0000-0000-000000000099', '00000420-0000-0000-0000-000000000001', 10, 0.001, 'SELLABLE');
+SET LOCAL ROLE app_user;
+SELECT set_config('app.actor_scope','PLATFORM',true),set_config('app.seller_user','',true),set_config('app.platform_user','00000300-0000-0000-0000-000000000004',true),set_config('app.current_tenant','',true),set_config('app.warehouse','00000400-0000-0000-0000-000000000001',true),set_config('app.orca_action','inventory.update',true),set_config('app.is_platform_admin','false',true);
+SELECT orca_test_assert(public.orca_pick_native_barcode_allowed('00001070-0000-0000-0000-000000000001','TEST-SKU','TEST-LOT'),'Shared bin allows native SKU scan when scanned lot uniquely identifies the seller stock');
+SELECT orca_test_assert(NOT public.orca_pick_native_barcode_allowed('00001070-0000-0000-0000-000000000001','TEST-SKU',NULL),'Shared bin rejects native SKU scan without a lot scan when another seller shares the SKU in the bin');
+RESET ROLE;
+SELECT set_config('app.actor_scope','',true),set_config('app.platform_user','',true),
+ set_config('app.current_tenant','',true),set_config('app.warehouse','',true),set_config('app.orca_action','',true);
+INSERT INTO inventory_stocks (id, tenant_id, warehouse_id, product_id, on_hand_qty, updated_at, lot_id, bin_id, unit_weight_g, unit_volume_m3, stock_state)
+VALUES ('00000700-0000-0000-0000-000000000098', '00000100-0000-0000-0000-000000000002', '00000400-0000-0000-0000-000000000001', '00000500-0000-0000-0000-000000000002', 2, now(), '00000600-0000-0000-0000-000000000002', '00000420-0000-0000-0000-000000000001', 10, 0.001, 'SELLABLE');
+SET LOCAL ROLE app_user;
+SELECT set_config('app.actor_scope','PLATFORM',true),set_config('app.seller_user','',true),set_config('app.platform_user','00000300-0000-0000-0000-000000000004',true),set_config('app.current_tenant','',true),set_config('app.warehouse','00000400-0000-0000-0000-000000000001',true),set_config('app.orca_action','inventory.update',true),set_config('app.is_platform_admin','false',true);
+SELECT orca_test_assert(NOT public.orca_pick_native_barcode_allowed('00001070-0000-0000-0000-000000000001','TEST-SKU','TEST-LOT'),'Shared bin rejects native SKU scan when another seller in the bin shares both SKU and lot code');
+SELECT orca_test_assert(public.orca_pick_native_barcode_allowed('00001070-0000-0000-0000-000000000001','TEST-SKU','ORCA:LOT:00000600-0000-0000-0000-000000000001'),'Shared bin allows native SKU scan when paired with an ORCA-scoped lot QR');
+RESET ROLE;
+ROLLBACK TO SAVEPOINT shared_bin_pick;
+RELEASE SAVEPOINT shared_bin_pick;
 COMMIT;
