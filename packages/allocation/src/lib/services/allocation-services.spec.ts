@@ -1214,6 +1214,93 @@ describe('picking use-case authorization, evidence and idempotency', () => {
       expect(f.inventory.consume).not.toHaveBeenCalled();
     },
   );
+  it('passes trimmed lotScan to native barcode disambiguation for shared bins and confirms when distinct', async () => {
+    const f = fixture();
+    f.fulfillmentItemLot.findFirst.mockResolvedValue({
+      ...line,
+      lotId: 'lot-uuid-1',
+      orcaBin: { code: 'HCM-STORAGE-1', barcode: 'BIN-QR-1' },
+      orcaProduct: {
+        sku: 'DCT-8677751',
+        name: 'Trail Shorts',
+        barcode: '8930008677751',
+        trackExpiry: false,
+      },
+      orcaLot: { lotCode: 'RCV-317f0b23-b0f7-4b4f-9dc0-51be35646f1e-L1' },
+    });
+
+    const result = await f.picking.confirm(
+      'line',
+      {
+        ...scan,
+        binScan: 'HCM-STORAGE-1',
+        skuScan: 'DCT-8677751',
+        lotScan: ' RCV-317f0b23-b0f7-4b4f-9dc0-51be35646f1e-L1 ',
+      },
+      context('inventory.update'),
+    );
+
+    expect(result).toMatchObject({ pickedQty: 1, remainingQty: 1 });
+    expect(f.raw).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.stringContaining('orca_pick_native_barcode_allowed'),
+      ]),
+      'line',
+      'DCT-8677751',
+      'RCV-317f0b23-b0f7-4b4f-9dc0-51be35646f1e-L1',
+    );
+    expect(f.inventory.consume).toHaveBeenCalledTimes(1);
+  });
+  it('rejects with PICK.WRONG_SKU when native SKU/lot remains ambiguous in a shared bin', async () => {
+    const f = fixture();
+    f.raw.mockImplementation(async (strings: TemplateStringsArray) =>
+      String(strings).includes('orca_pick_native_barcode_allowed')
+        ? [{ allowed: false }]
+        : [
+            {
+              allowed: true,
+              eligible: true,
+              manager: false,
+              staff: true,
+              warehouse: true,
+              parentOrderId: 'order',
+              externalOrderCode: 'ORDER-1',
+            },
+          ],
+    );
+
+    await expect(
+      f.picking.confirm('line', scan, context('inventory.update')),
+    ).rejects.toMatchObject({ code: 'PICK.WRONG_SKU' });
+    expect(f.pickConfirmation.create).not.toHaveBeenCalled();
+    expect(f.inventory.consume).not.toHaveBeenCalled();
+  });
+  it('accepts scoped ORCA SKU and lot QR codes without querying native barcode ambiguity', async () => {
+    const f = fixture();
+    f.fulfillmentItemLot.findFirst.mockResolvedValue({
+      ...line,
+      lotId: 'lot-uuid-1',
+    });
+
+    await expect(
+      f.picking.confirm(
+        'line',
+        {
+          ...scan,
+          skuScan: 'ORCA:SKU:product',
+          lotScan: ' ORCA:LOT:lot-uuid-1 ',
+        },
+        context('inventory.update'),
+      ),
+    ).resolves.toMatchObject({ pickedQty: 1, remainingQty: 1 });
+
+    expect(
+      f.raw.mock.calls.some(([strings]) =>
+        String(strings).includes('orca_pick_native_barcode_allowed'),
+      ),
+    ).toBe(false);
+    expect(f.inventory.consume).toHaveBeenCalledTimes(1);
+  });
   it('blocks scanning an open shortage', async () => {
     const f = fixture();
     f.operationalException.count.mockResolvedValue(1);
