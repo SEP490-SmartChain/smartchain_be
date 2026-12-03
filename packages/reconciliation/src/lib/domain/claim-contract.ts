@@ -59,6 +59,9 @@ export interface ClaimDocument {
   readonly decisionNote: string | null;
   readonly carrierDisputeId: string | null;
   readonly carrierDisputeStatus: string | null;
+  readonly hasConfirmedShipment?: boolean;
+  readonly shipmentTrackingNumber?: string | null;
+  readonly carrierName?: string | null;
   readonly creditState: ClaimCreditState;
   readonly createdAt: string;
   readonly updatedAt: string;

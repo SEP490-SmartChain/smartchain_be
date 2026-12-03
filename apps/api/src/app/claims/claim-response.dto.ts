@@ -108,6 +108,11 @@ export class ClaimDetailResponseDto extends ClaimCommandResponseDto {
   @ApiProperty({ type: String, nullable: true }) carrierDisputeStatus!:
     | string
     | null;
+  @ApiPropertyOptional() hasConfirmedShipment?: boolean;
+  @ApiPropertyOptional({ type: String, nullable: true })
+  shipmentTrackingNumber?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true })
+  carrierName?: string | null;
   @ApiProperty({ format: 'date-time' }) createdAt!: string;
   @ApiProperty({ format: 'date-time' }) updatedAt!: string;
   @ApiProperty() canAddEvidence!: boolean;

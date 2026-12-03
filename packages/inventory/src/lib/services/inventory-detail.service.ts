@@ -8,6 +8,7 @@ import type {
   InventoryDetailQuery,
   InventoryMovement,
   InventoryPosition,
+  InventoryWarehouseShop,
 } from '../domain/inventory-detail.types';
 import { inventoryError } from '../domain/inventory-operation.errors';
 
@@ -28,6 +29,11 @@ export class InventoryDetailService {
         'FORBIDDEN',
         'An authorized inventory reader is required.',
       );
+    if (context.actorScope === 'TENANT' && query.tenantId)
+      throw inventoryError(
+        'FORBIDDEN',
+        'Seller scope cannot filter by tenantId.',
+      );
     if (context.actorScope === 'PLATFORM' && !query.warehouseId)
       throw inventoryError(
         'WAREHOUSE_REQUIRED',
@@ -46,10 +52,37 @@ export class InventoryDetailService {
   private filters(query: InventoryDetailQuery): Prisma.Sql {
     return Prisma.sql`
       ${query.warehouseId ? Prisma.sql`AND s.warehouse_id=${query.warehouseId}::uuid` : Prisma.empty}
+      ${query.tenantId ? Prisma.sql`AND s.tenant_id=${query.tenantId}::uuid` : Prisma.empty}
       ${query.search ? Prisma.sql`AND (p.sku ILIKE ${pattern(query.search)} OR p.name ILIKE ${pattern(query.search)})` : Prisma.empty}
       ${query.lotCode ? Prisma.sql`AND l.lot_code ILIKE ${pattern(query.lotCode)}` : Prisma.empty}
       ${query.binCode ? Prisma.sql`AND b.code ILIKE ${pattern(query.binCode)}` : Prisma.empty}
     `;
+  }
+
+  async shops(
+    warehouseId: string,
+    context: OrcaRlsContext,
+  ): Promise<InventoryWarehouseShop[]> {
+    if (
+      context.actorScope !== 'PLATFORM' ||
+      context.action !== 'inventory.read' ||
+      !warehouseId ||
+      context.warehouseId !== warehouseId
+    )
+      throw inventoryError(
+        'FORBIDDEN',
+        'An assigned warehouse scope is required.',
+      );
+    return this.db.withOrcaContext(context, (tx) =>
+      tx.$queryRaw<InventoryWarehouseShop[]>(Prisma.sql`
+        SELECT DISTINCT t.id, t.name
+        FROM inventory_stocks s
+        JOIN tenants t ON t.id = s.tenant_id
+        WHERE s.warehouse_id = ${warehouseId}::uuid AND t.deleted_at IS NULL
+        ORDER BY t.name ASC, t.id ASC
+        LIMIT 500
+      `),
+    );
   }
 
   async positions(
@@ -61,7 +94,8 @@ export class InventoryDetailService {
       // Pin product metadata lookup to already-scoped stock identities. Flattening this join
       // can scan the entire product RLS dependency model before applying a narrow SKU search.
       const rows = await tx.$queryRaw<InventoryPosition[]>(Prisma.sql`
-        SELECT s.id,p.sku,p.name AS "productName",w.code AS "warehouseCode",
+        SELECT s.id,s.tenant_id AS "tenantId",t.name AS "tenantName",
+          p.sku,p.name AS "productName",w.code AS "warehouseCode",
           l.lot_code AS "lotCode",b.code AS "binCode",l.expires_on::text AS "expiresOn",
           l.status::text AS "lotStatus",s.stock_state::text AS "stockState",s.position_kind::text AS "positionKind",
           s.on_hand_qty AS "onHandQty",s.reserved_qty AS "reservedQty",s.available_qty AS "availableQty",
@@ -72,6 +106,7 @@ export class InventoryDetailService {
             WHEN p.track_expiry AND (l.expires_on IS NULL OR l.expires_on<(CURRENT_TIMESTAMP AT TIME ZONE w.time_zone)::date+p.min_outbound_days) THEN 'SHELF_LIFE'
             ELSE 'ELIGIBLE' END AS "eligibilityReason"
         FROM inventory_stocks s
+        JOIN tenants t ON t.id=s.tenant_id
         JOIN LATERAL (
           SELECT p.sku,p.name,p.deleted_at,p.is_active,p.track_expiry,p.min_outbound_days
           FROM products p WHERE p.id=s.product_id AND p.tenant_id=s.tenant_id OFFSET 0
@@ -98,10 +133,12 @@ export class InventoryDetailService {
     return this.db.withOrcaContext(context, async (tx) => {
       // Preserve the same RLS checks/projection while avoiding a global product dependency scan.
       const rows = await tx.$queryRaw<InventoryMovement[]>(Prisma.sql`
-        SELECT s.id,p.sku,w.code AS "warehouseCode",l.lot_code AS "lotCode",b.code AS "binCode",s.type::text AS type,
+        SELECT s.id,s.tenant_id AS "tenantId",t.name AS "tenantName",
+          p.sku,w.code AS "warehouseCode",l.lot_code AS "lotCode",b.code AS "binCode",s.type::text AS type,
           s.on_hand_delta AS "onHandDelta",s.reserved_delta AS "reservedDelta",s.on_hand_after AS "onHandAfter",s.reserved_after AS "reservedAfter",
           s.ref_type AS "refType",s.ref_id AS "refId",COALESCE(s.actor_platform_user_id::text,s.actor_user_id::text,s.system_reference,'LEGACY') AS "actorReference",s.created_at AS "createdAt"
         FROM inventory_transactions s
+        JOIN tenants t ON t.id=s.tenant_id
         JOIN LATERAL (
           SELECT p.sku,p.name FROM products p
           WHERE p.id=s.product_id AND p.tenant_id=s.tenant_id OFFSET 0

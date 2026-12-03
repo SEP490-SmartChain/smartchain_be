@@ -1,4 +1,4 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Query } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -9,24 +9,35 @@ import {
 import {
   CurrentUser,
   RequireOrcaAction,
+  RequireRoles,
   orcaDatabaseContext,
   type AuthPrincipal,
 } from '@orca/iam';
 import {
   InventoryDetailQueryDto,
   InventoryDetailService,
+  InventoryWarehouseShopsQueryDto,
   type InventoryMovement,
   type InventoryPosition,
+  type InventoryWarehouseShop,
 } from '@orca/inventory';
 import { ApplicationError, type CursorPaginatedData } from '@orca/shared';
 
 import {
   ApiErrorEnvelope,
+  ApiOkEnvelope,
   ApiPaginatedEnvelope,
 } from '../common/openapi/api-envelope.decorator';
 
+class InventoryWarehouseShopDto implements InventoryWarehouseShop {
+  @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty() name!: string;
+}
+
 class InventoryPositionDto implements InventoryPosition {
   @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty({ format: 'uuid' }) tenantId!: string;
+  @ApiProperty() tenantName!: string;
   @ApiProperty() sku!: string;
   @ApiProperty() productName!: string;
   @ApiProperty() warehouseCode!: string;
@@ -56,6 +67,8 @@ class InventoryPositionDto implements InventoryPosition {
 }
 class InventoryMovementDto implements InventoryMovement {
   @ApiProperty({ format: 'uuid' }) id!: string;
+  @ApiProperty({ format: 'uuid' }) tenantId!: string;
+  @ApiProperty() tenantName!: string;
   @ApiProperty() sku!: string;
   @ApiProperty() warehouseCode!: string;
   @ApiProperty({ nullable: true }) lotCode!: string | null;
@@ -84,6 +97,30 @@ class InventoryMovementDto implements InventoryMovement {
 export class InventoryDetailController {
   constructor(private readonly inventory: InventoryDetailService) {}
 
+  @Get('shops')
+  @RequireRoles('WAREHOUSE_MANAGER', 'OPS_DISPATCHER')
+  @RequireOrcaAction('inventory.read')
+  @ApiOperation({
+    summary: 'List shops with inventory in an assigned warehouse',
+  })
+  @ApiOkEnvelope(InventoryWarehouseShopDto, {
+    isArray: true,
+    description: 'Shops present in the assigned warehouse',
+  })
+  @ApiErrorEnvelope(400, 'Invalid warehouseId')
+  shops(
+    @CurrentUser() actor: AuthPrincipal,
+    @Query() query: InventoryWarehouseShopsQueryDto,
+  ): Promise<InventoryWarehouseShop[]> {
+    this.requireReader(actor, ['WAREHOUSE_MANAGER', 'OPS_DISPATCHER']);
+    return this.inventory.shops(
+      query.warehouseId,
+      orcaDatabaseContext(actor, 'inventory.read', {
+        warehouseId: query.warehouseId,
+      }),
+    );
+  }
+
   @Get('positions')
   @RequireOrcaAction('inventory.read')
   @ApiOperation({
@@ -103,6 +140,9 @@ export class InventoryDetailController {
       'SELLER_STAFF',
       'WAREHOUSE_MANAGER',
     ]);
+    if (actor.actorScope === 'TENANT' && query.tenantId) {
+      throw new BadRequestException('Seller scope cannot filter by tenantId.');
+    }
     return this.inventory.positions(
       query,
       orcaDatabaseContext(actor, 'inventory.read', {
@@ -131,6 +171,9 @@ export class InventoryDetailController {
       'OPS_DISPATCHER',
       'WAREHOUSE_MANAGER',
     ]);
+    if (actor.actorScope === 'TENANT' && query.tenantId) {
+      throw new BadRequestException('Seller scope cannot filter by tenantId.');
+    }
     return this.inventory.ledger(
       query,
       orcaDatabaseContext(actor, 'inventory.read', {

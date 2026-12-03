@@ -32,7 +32,11 @@ describe('InventoryDetailController HTTP authorization and filters', () => {
   let app: INestApplication;
   let base: string;
   const iam = { authenticate: jest.fn() };
-  const inventory = { positions: jest.fn(), ledger: jest.fn() };
+  const inventory = {
+    positions: jest.fn(),
+    ledger: jest.fn(),
+    shops: jest.fn(),
+  };
   beforeAll(async () => {
     const module = await Test.createTestingModule({
       controllers: [InventoryDetailController],
@@ -69,6 +73,7 @@ describe('InventoryDetailController HTTP authorization and filters', () => {
     };
     inventory.positions.mockResolvedValue(page);
     inventory.ledger.mockResolvedValue(page);
+    inventory.shops.mockResolvedValue([]);
   });
   const get = (path: string) =>
     fetch(base + path, {
@@ -174,11 +179,59 @@ describe('InventoryDetailController HTTP authorization and filters', () => {
       expect.anything(),
     );
   });
-  it('documents both read contracts in Swagger', () => {
+  it('allows platform warehouse managers to filter by tenantId and rejects invalid tenantId', async () => {
+    const shopId = '00000000-0000-4000-8000-000000000099';
+    iam.authenticate.mockResolvedValue({
+      ...principal,
+      actorScope: 'PLATFORM',
+      tenantId: null,
+      roles: ['WAREHOUSE_MANAGER'],
+      warehouseIds: [id],
+    });
+    expect(
+      (await get(`/positions?warehouseId=${id}&tenantId=${shopId}`)).status,
+    ).toBe(200);
+    expect(inventory.positions).toHaveBeenCalledWith(
+      expect.objectContaining({ warehouseId: id, tenantId: shopId }),
+      expect.anything(),
+    );
+    expect(
+      (await get(`/ledger?warehouseId=${id}&tenantId=${shopId}`)).status,
+    ).toBe(200);
+    expect(inventory.ledger).toHaveBeenCalledWith(
+      expect.objectContaining({ warehouseId: id, tenantId: shopId }),
+      expect.anything(),
+    );
+    expect(
+      (await get(`/positions?warehouseId=${id}&tenantId=bad`)).status,
+    ).toBe(400);
+  });
+  it.each([
+    'ORCA_ADMIN',
+    'OPS_DISPATCHER',
+    'WAREHOUSE_MANAGER',
+    'WAREHOUSE_STAFF',
+    'ORCA_ACCOUNTANT',
+    'SELLER_OWNER',
+    'SELLER_STAFF',
+  ])('enforces warehouse shop list access for %s', async (role) => {
+    iam.authenticate.mockResolvedValue({
+      ...principal,
+      actorScope: role.startsWith('SELLER') ? 'TENANT' : 'PLATFORM',
+      tenantId: role.startsWith('SELLER') ? id : null,
+      roles: [role],
+      warehouseIds: [id],
+    });
+    expect((await get(`/shops?warehouseId=${id}`)).status).toBe(
+      ['WAREHOUSE_MANAGER', 'OPS_DISPATCHER'].includes(role) ? 200 : 403,
+    );
+  });
+  it('documents both read contracts and shops in Swagger', () => {
     const swagger = SwaggerModule.createDocument(
       app,
       new DocumentBuilder().build(),
     );
+    expect(swagger.paths['/api/v1/inventory/shops']?.get).toBeDefined();
     expect(swagger.paths['/api/v1/inventory/positions']?.get).toBeDefined();
     expect(swagger.paths['/api/v1/inventory/ledger']?.get).toBeDefined();
   });
