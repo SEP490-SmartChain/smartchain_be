@@ -754,6 +754,7 @@ const AUDIT: readonly ControllerAudit[] = [
   {
     controller: InventoryDetailController,
     methods: {
+      shops: ['OPS_DISPATCHER', 'WAREHOUSE_MANAGER'],
       positions: [
         'SELLER_OWNER',
         'SELLER_STAFF',

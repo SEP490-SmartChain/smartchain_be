@@ -3,6 +3,7 @@ export interface InventoryDetailQuery {
   readonly cursor?: string;
   readonly search?: string;
   readonly warehouseId?: string;
+  readonly tenantId?: string;
   readonly lotCode?: string;
   readonly binCode?: string;
   readonly expiresAfter?: string;
@@ -13,8 +14,14 @@ export interface InventoryDetailQuery {
   readonly stockState?: string;
   readonly lotStatus?: string;
 }
+export interface InventoryWarehouseShop {
+  readonly id: string;
+  readonly name: string;
+}
 export interface InventoryPosition {
   readonly id: string;
+  readonly tenantId: string;
+  readonly tenantName: string;
   readonly sku: string;
   readonly productName: string;
   readonly warehouseCode: string;
@@ -31,6 +38,8 @@ export interface InventoryPosition {
 }
 export interface InventoryMovement {
   readonly id: string;
+  readonly tenantId: string;
+  readonly tenantName: string;
   readonly sku: string;
   readonly warehouseCode: string;
   readonly lotCode: string | null;

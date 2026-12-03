@@ -1,4 +1,4 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   IsDateString,
@@ -19,6 +19,15 @@ import {
 
 import { i18nMessage } from '@orca/shared';
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export class InventoryWarehouseShopsQueryDto {
+  @ApiProperty({ format: 'uuid' })
+  @Matches(UUID_PATTERN)
+  warehouseId!: string;
+}
+
 export class InventoryDetailQueryDto {
   @ApiPropertyOptional({ default: 50, maximum: 100 })
   @IsOptional()
@@ -29,12 +38,16 @@ export class InventoryDetailQueryDto {
   limit = 50;
   @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()
-  @Matches(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
+  @Matches(UUID_PATTERN)
   cursor?: string;
   @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()
-  @Matches(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
+  @Matches(UUID_PATTERN)
   warehouseId?: string;
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @Matches(UUID_PATTERN)
+  tenantId?: string;
   @ApiPropertyOptional()
   @IsOptional()
   @Transform(({ value }: { value: unknown }) =>
