@@ -150,6 +150,7 @@ function fixture() {
     events,
     ledgerCredits,
     tx,
+    db,
   };
 }
 describe('MonthlyInvoiceService ledger compatibility for weekly payouts', () => {
@@ -314,6 +315,27 @@ describe('MonthlyInvoiceService ledger compatibility for weekly payouts', () => 
     });
     expect(f.invoice).not.toHaveBeenCalled();
     expect(f.tx.billableEvent.findMany).not.toHaveBeenCalled();
+  });
+  it('previews uninvoiced fees in the seller-scoped Accountant context used by close', async () => {
+    const f = fixture();
+
+    const preview = await f.service.preview(tenantId, '2026-10', actor);
+
+    expect(preview).toMatchObject({
+      month: '2026-10',
+      alreadyClosed: false,
+      billableEventCount: 1,
+      billableTotalVnd: '100',
+    });
+    expect(f.db.withOrcaActor).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorScope: 'PLATFORM',
+        action: 'finance.read',
+        tenantId,
+      }),
+      expect.any(Function),
+    );
+    expect(f.db.withSystemJobContext).not.toHaveBeenCalled();
   });
   it('blocks period close while an upstream financial effect is pending', async () => {
     const f = fixture();

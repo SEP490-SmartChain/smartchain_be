@@ -10,7 +10,10 @@ import { commercialError } from '../domain/commercial.errors';
 import { allocationState } from '../domain/commercial.rules';
 import { billingDate } from '../domain/billing-calendar';
 import { bankTransferQr } from '../domain/bank-transfer-qr';
-import { invoicePdf } from '../domain/invoice-pdf';
+import {
+  invoicePdf,
+  type InvoicePdfLedgerPosition,
+} from '../domain/invoice-pdf';
 import type {
   InvoiceQueryDto,
   InvoiceSummaryDto,
@@ -265,7 +268,7 @@ export class InvoiceQueryService {
     id: string,
   ): Promise<Buffer> {
     const tenantId = context.tenantId;
-    const { invoice, rows } = await this.db.withOrcaActor(
+    const { invoice, rows, ledger } = await this.db.withOrcaActor(
       context,
       async (tx) => {
         const row = await tx.invoice.findFirst({
@@ -296,18 +299,45 @@ export class InvoiceQueryService {
             'This invoice exceeds the reviewed export limit.',
             'BUSINESS_RULE',
           );
+        const invoice = this.summary(row);
+        // A ledger-settled invoice is not itself payable; the copy shows what the seller owes now.
+        let ledger: InvoicePdfLedgerPosition | undefined;
+        if (invoice.paymentStatus === 'LEDGER') {
+          const asOf = this.clock.now();
+          const operating = await tx.sellerLedgerEntry.aggregate({
+            where: {
+              tenantId,
+              accountKind: 'OPERATING',
+              postedAt: { lte: asOf },
+            },
+            _sum: { signedAmountVnd: true },
+          });
+          const balance =
+            operating._sum.signedAmountVnd ?? new Prisma.Decimal(0);
+          ledger = {
+            balanceVnd: balance.toFixed(0),
+            debtVnd: Prisma.Decimal.max(0, balance.negated()).toFixed(0),
+            asOf: asOf.toISOString(),
+          };
+        }
         return {
-          invoice: this.summary(row),
+          invoice,
           rows: lines.map((line) => this.line(line)),
+          ledger,
         };
       },
     );
     // Rendering does not need to hold a database connection or RLS transaction.
-    const bytes = invoicePdf(invoice, rows, {
-      bankCode: this.config?.get<string>('SEPAY_BANK_CODE'),
-      accountNumber: this.config?.get<string>('SEPAY_ACCOUNT_NUMBER'),
-      accountName: this.config?.get<string>('SEPAY_ACCOUNT_NAME'),
-    });
+    const bytes = invoicePdf(
+      invoice,
+      rows,
+      {
+        bankCode: this.config?.get<string>('SEPAY_BANK_CODE'),
+        accountNumber: this.config?.get<string>('SEPAY_ACCOUNT_NUMBER'),
+        accountName: this.config?.get<string>('SEPAY_ACCOUNT_NAME'),
+      },
+      ledger,
+    );
     if (bytes.length > 4 * 1024 * 1024)
       throw commercialError(
         'INVOICE_EXPORT_LIMIT',

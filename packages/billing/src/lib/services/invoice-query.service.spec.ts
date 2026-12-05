@@ -46,6 +46,11 @@ async function fixture(
     },
   }));
   const tx = {
+    sellerLedgerEntry: {
+      aggregate: jest.fn().mockResolvedValue({
+        _sum: { signedAmountVnd: new Prisma.Decimal(-522345) },
+      }),
+    },
     invoice: {
       findFirst: jest.fn().mockResolvedValue({
         id,
@@ -114,11 +119,23 @@ describe('InvoiceQueryService.pdf', () => {
           select: expect.objectContaining({ amountVnd: true }),
         }),
       );
-      expect(pdf.toString()).toContain('101. Storage day 101');
-      expect(pdf.toString()).toContain(
-        'Qty 1.234567 m3-day x 1000 VND = 1235 VND',
-      );
-      expect(pdf.toString()).toContain('Tariff: FROZEN-1');
+      expect(pdf.toString()).toContain('(101) Tj');
+      expect(pdf.toString()).toContain('(Luu kho hang hoa - 01/10) Tj');
+      expect(pdf.toString()).toContain('(1.234567 m3-day) Tj');
+      expect(pdf.toString()).toContain('(1,235 d) Tj');
+      expect(pdf.toString()).toContain('Ma bang gia ap dung: FROZEN-1');
+      expect(pdf.toString()).not.toContain('Tariff:');
+      expect(pdf.toString()).toContain('SO TIEN SHOP CAN THANH TOAN:');
+      expect(pdf.toString()).toContain('(522,345 VND) Tj');
+      expect(pdf.toString()).toContain('So du so tien ngay 01/11/2026:');
+      expect(f.tx.sellerLedgerEntry.aggregate).toHaveBeenCalledWith({
+        where: {
+          tenantId: id,
+          accountKind: 'OPERATING',
+          postedAt: { lte: new Date('2026-11-01') },
+        },
+        _sum: { signedAmountVnd: true },
+      });
       expect(await f.service.pdf(actor, id)).toEqual(pdf);
     } finally {
       await f.module.close();
@@ -143,7 +160,7 @@ describe('InvoiceQueryService.pdf', () => {
     try {
       const pdf = await f.service.pdf(actor, id);
 
-      expect(pdf.toString()).toContain('10000. Storage day 10000');
+      expect(pdf.toString()).toContain('(10000) Tj');
       expect(pdf.length).toBeLessThanOrEqual(4 * 1024 * 1024);
       expect(f.db.withOrcaActor).toHaveBeenCalledTimes(1);
     } finally {
