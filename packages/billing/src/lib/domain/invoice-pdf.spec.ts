@@ -97,7 +97,7 @@ describe('invoicePdf', () => {
   it('explains ledger settlement for a service invoice instead of asking for a transfer', () => {
     const pdf = invoicePdf(invoiceBuilder(), [lineBuilder()]).toString();
 
-    expect(pdf).toContain('(Da tru vao so tien) Tj');
+    expect(pdf).toContain('(Da tru vao so du) Tj');
     expect(pdf).toContain('CACH THANH TOAN');
     expect(pdf).toContain('TONG PHI TRONG KY:');
     expect(pdf).not.toContain('HUONG DAN THANH TOAN');
@@ -126,7 +126,7 @@ describe('invoicePdf', () => {
     }).toString();
 
     expect(settled).toContain('(0 VND) Tj');
-    expect(settled).toContain('So tien du, khong can thanh toan');
+    expect(settled).toContain('So du duong, khong can thanh toan');
     expect(settled).toContain('Khong co cong no \\(tinh den 05/12/2026\\)');
   });
 

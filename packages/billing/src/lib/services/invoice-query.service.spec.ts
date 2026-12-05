@@ -127,7 +127,7 @@ describe('InvoiceQueryService.pdf', () => {
       expect(pdf.toString()).not.toContain('Tariff:');
       expect(pdf.toString()).toContain('SO TIEN SHOP CAN THANH TOAN:');
       expect(pdf.toString()).toContain('(522,345 VND) Tj');
-      expect(pdf.toString()).toContain('So du so tien ngay 01/11/2026:');
+      expect(pdf.toString()).toContain('So du cua shop ngay 01/11/2026:');
       expect(f.tx.sellerLedgerEntry.aggregate).toHaveBeenCalledWith({
         where: {
           tenantId: id,
