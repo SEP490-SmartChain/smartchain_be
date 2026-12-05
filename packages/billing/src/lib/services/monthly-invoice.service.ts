@@ -389,9 +389,10 @@ export class MonthlyInvoiceService {
         'Only the Accountant may preview a seller statement.',
         'AUTHORIZATION',
       );
-    return this.db.withSystemJobContext(
-      'billing_monthly_preview',
-      'finance.read',
+    // Read as the Accountant scoped to this seller, like close(); an unscoped SYSTEM context
+    // sees no seller-scoped rows under RLS and previewed every month as empty.
+    return this.db.withOrcaActor(
+      orcaDatabaseContext(actor, 'finance.read', { tenantId }),
       async (tx) => {
         const closure = await tx.billingPeriodClosure.findUnique({
           where: { tenantId_periodKey: { tenantId, periodKey: month } },

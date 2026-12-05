@@ -13,14 +13,32 @@ function printable(value: unknown): string {
     .replace(/[\\()]/g, '\\$&');
 }
 
+// The built-in PDF fonts are ASCII-only, so labels are Vietnamese without diacritics.
 const LINE_LABELS: Record<string, string> = {
   PLAN_FEE: 'Phi goi dich vu',
   DEPOSIT: 'Tien dat coc',
+  PICK_PACK_ORDER: 'Soan va dong goi don hang',
+  INBOUND_CARTON: 'Tiep nhan hang nhap kho',
+  STORAGE_M3_DAY: 'Luu kho hang hoa',
+  RETURN_HANDLING: 'Xu ly hang hoan',
+  PACKING_MATERIAL: 'Vat tu dong goi',
+  COMBO: 'Dong goi combo',
+  DISPOSAL: 'Tieu huy hang hoa',
+  FREIGHT: 'Phi van chuyen',
+  CLAIM_CREDIT: 'Boi thuong khieu nai',
 };
 
 const UNIT_LABELS: Record<string, string> = {
   MONTH: 'thang',
   DEPOSIT: 'khoan',
+  ORDER: 'don',
+  CARTON: 'thung',
+  M3_DAY: 'm3 x ngay',
+  PARCEL: 'kien',
+  UNIT: 'cai',
+  COMBO: 'combo',
+  CLAIM: 'khoan',
+  ADJUST: 'khoan',
 };
 
 const PAYMENT_LABELS: Record<string, string> = {
@@ -28,19 +46,63 @@ const PAYMENT_LABELS: Record<string, string> = {
   PARTIAL: 'Thanh toan mot phan',
   UNPAID: 'Chua thanh toan',
   EXPIRED: 'Het han',
-  LEDGER: 'Da ghi so',
+  LEDGER: 'Da tru vao so tien',
 };
 
-function lineLabel(description: string): string {
-  return LINE_LABELS[description] ?? description;
+const DESCRIPTION_MAX_CHARS = 58;
+
+/** A seller-readable line name: fee codes become words, freight says its direction. */
+function lineLabel(line: InvoiceLineViewDto): string {
+  const code = line.feeType ?? line.description;
+  if (code === 'FREIGHT')
+    return line.refType === 'RETURN_ORDER'
+      ? 'Phi van chuyen hoan hang'
+      : 'Phi van chuyen don hang';
+  if (code.startsWith('ADJUST ')) return 'Dieu chinh so tien';
+  return LINE_LABELS[code] ?? line.description;
+}
+
+/** Line name with its service date and, for a zero fee covered by the plan, that reason. */
+function lineDescription(line: InvoiceLineViewDto): string {
+  const date = line.eventAt ? ` - ${dateVi(line.eventAt).slice(0, 5)}` : '';
+  const included =
+    Number(line.amountVnd) === 0 && line.billableEventId ? ' (trong goi)' : '';
+  const text = `${lineLabel(line)}${date}${included}`;
+  return text.length > DESCRIPTION_MAX_CHARS
+    ? `${text.slice(0, DESCRIPTION_MAX_CHARS - 3)}...`
+    : text;
 }
 
 function unitLabel(unit: string): string {
   return UNIT_LABELS[unit] ?? unit;
 }
 
+/** Decimal quantities are stored with six places; print 1 rather than 1.000000. */
+function quantityLabel(quantity: string): string {
+  return quantity.includes('.')
+    ? quantity.replace(/0+$/, '').replace(/\.$/, '')
+    : quantity;
+}
+
 function paymentLabel(status: string | undefined): string {
   return PAYMENT_LABELS[status ?? ''] ?? status ?? '';
+}
+
+// Helvetica advance widths (1/1000 em) of the characters money amounts use, to right-align them.
+const HELVETICA_WIDTHS: Record<string, number> = {
+  ',': 278,
+  '.': 278,
+  ' ': 278,
+  '-': 333,
+  V: 667,
+  N: 722,
+  D: 722,
+};
+
+function helveticaWidth(text: string, size: number): number {
+  let units = 0;
+  for (const char of text) units += HELVETICA_WIDTHS[char] ?? 556;
+  return (units * size) / 1000;
 }
 
 function periodLabel(invoice: InvoiceSummaryDto): string {
@@ -63,8 +125,10 @@ function dateVi(value: string | null | undefined): string {
 }
 
 function moneyFormat(value: unknown): string {
-  const str = String(value ?? '').replace(/\D/g, '');
-  return str.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const raw = String(value ?? '').trim();
+  const str = raw.replace(/\D/g, '');
+  // Claim credits and adjustments are negative lines; keep their sign.
+  return `${raw.startsWith('-') ? '-' : ''}${str.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`;
 }
 
 export interface InvoicePdfBankDetails {
@@ -73,11 +137,22 @@ export interface InvoicePdfBankDetails {
   readonly accountName?: string;
 }
 
-/** A deterministic invoice copy. Payment information remains a separate live projection. */
+/** The seller's money ledger when the copy is rendered; what a ledger-settled invoice leaves to pay. */
+export interface InvoicePdfLedgerPosition {
+  readonly balanceVnd: string;
+  readonly debtVnd: string;
+  readonly asOf: string;
+}
+
+/**
+ * An invoice copy. The frozen lines are deterministic; for a ledger-settled service invoice the
+ * optional ledger position adds the amount actually owed, dated as of rendering.
+ */
 export function invoicePdf(
   invoice: InvoiceSummaryDto,
   lines: readonly InvoiceLineViewDto[],
   bank?: InvoicePdfBankDetails,
+  ledger?: InvoicePdfLedgerPosition,
 ): Buffer {
   const pageWidth = 595;
   const pageHeight = 842;
@@ -86,7 +161,18 @@ export function invoicePdf(
   const contentWidth = 515;
 
   const isBulk = lines.length > 25;
-  const noAmountDue = Number(invoice.totalVnd) === 0;
+  // Service fees were already debited to the seller ledger when they happened; the invoice
+  // documents them and is settled through ledger debt, never by a transfer for this invoice.
+  const isLedger = invoice.paymentStatus === 'LEDGER';
+  const noAmountDue = Number(invoice.totalVnd) === 0 || isLedger;
+  const ledgerDebtPositive = /^[1-9]\d*$/.test(ledger?.debtVnd ?? '');
+  const tariffRefs = [
+    ...new Set(
+      lines.flatMap((line) =>
+        line.tariffVersionRef ? [line.tariffVersionRef] : [],
+      ),
+    ),
+  ];
   const rowHeight = isBulk ? 15 : 40;
   const firstPageMax = isBulk ? 32 : 7;
   const otherPageMax = isBulk ? 44 : 14;
@@ -159,7 +245,7 @@ export function invoicePdf(
 
       // 2. METADATA CARDS
       const cardTop = 732;
-      const cardHeight = 56;
+      const cardHeight = 66;
       const cardWidth = 248;
 
       // Left Card: Invoice Info
@@ -184,7 +270,7 @@ export function invoicePdf(
         `0.45 0.48 0.52 rg BT /F1 7.2 Tf ${rightCardX + 8} ${cardTop - 42} Td (Han thanh toan:) Tj ET`,
         `${noAmountDue ? '0.45 0.48 0.52' : '0.80 0.15 0.15'} rg BT /F1 7.5 Tf ${rightCardX + 68} ${cardTop - 42} Td (${noAmountDue ? '-' : dateVi(invoice.dueOn)}) Tj ET`,
         `0.45 0.48 0.52 rg BT /F1 7.2 Tf ${rightCardX + 8} ${cardTop - 56} Td (Trang thai:) Tj ET`,
-        `0.059 0.463 0.431 rg BT /F1 7.5 Tf ${rightCardX + 68} ${cardTop - 56} Td (${printable(noAmountDue ? 'Khong co khoan phai tra' : paymentLabel(invoice.paymentStatus))}) Tj ET`,
+        `0.059 0.463 0.431 rg BT /F1 7.5 Tf ${rightCardX + 68} ${cardTop - 56} Td (${printable(isLedger ? paymentLabel(invoice.paymentStatus) : noAmountDue ? 'Khong co khoan phai tra' : paymentLabel(invoice.paymentStatus))}) Tj ET`,
       );
 
       currentY = cardTop - cardHeight - 14;
@@ -219,18 +305,21 @@ export function invoicePdf(
           `${bg} rg ${left} ${currentY - rowHeight} ${contentWidth} ${rowHeight} re f`,
           `0.88 0.90 0.92 RG 0.5 w ${left} ${currentY - rowHeight} m ${right} ${currentY - rowHeight} l S`,
           `0.25 0.30 0.35 rg BT /F1 8 Tf ${left + 10} ${currentY - 13} Td (${line.lineNo}) Tj ET`,
-          `0.10 0.15 0.20 rg BT /F1 8.5 Tf ${left + 48} ${currentY - 13} Td (${printable(lineLabel(line.description))}) Tj ET`,
-          `0.20 0.25 0.30 rg BT /F2 8 Tf ${left + 305} ${currentY - 13} Td (${printable(line.quantity)} ${printable(unitLabel(line.unit))}) Tj ET`,
+          `0.10 0.15 0.20 rg BT /F1 8.5 Tf ${left + 48} ${currentY - 13} Td (${printable(lineDescription(line))}) Tj ET`,
+          `0.20 0.25 0.30 rg BT /F2 8 Tf ${left + 305} ${currentY - 13} Td (${printable(quantityLabel(line.quantity))} ${printable(unitLabel(line.unit))}) Tj ET`,
           `BT /F2 8 Tf ${left + 370} ${currentY - 13} Td (${moneyFormat(line.unitPriceVnd)} VND) Tj ET`,
           `0.059 0.463 0.431 rg BT /F1 8.5 Tf ${left + 435} ${currentY - 13} Td (${moneyFormat(line.amountVnd)} VND) Tj ET`,
         );
       } else {
-        // Compact single-line row for bulk files to stay safely within 4MB
+        // Compact single-line row for bulk files to stay safely within 4MB; columns follow the header.
         stream.push(
           `${bg} rg ${left} ${currentY - rowHeight} ${contentWidth} ${rowHeight} re f`,
           `0.92 0.93 0.94 RG 0.5 w ${left} ${currentY - rowHeight} m ${right} ${currentY - rowHeight} l S`,
-          `0.10 0.15 0.20 rg BT /F1 6.5 Tf ${left + 6} ${currentY - 10} Td (${line.lineNo}. ${printable(line.description)}) Tj 70 0 Td (Qty ${printable(line.quantity)} ${printable(line.unit)} x ${printable(line.unitPriceVnd)} VND = ${printable(line.amountVnd)} VND) Tj 170 0 Td (Tariff: ${printable(line.tariffVersionRef ?? '')}) Tj ET`,
-          `0.059 0.463 0.431 rg BT /F1 7 Tf ${left + 450} ${currentY - 10} Td (${moneyFormat(line.amountVnd)} d) Tj ET`,
+          `0.25 0.30 0.35 rg BT /F2 6.5 Tf ${left + 8} ${currentY - 10} Td (${line.lineNo}) Tj ET`,
+          `0.10 0.15 0.20 rg BT /F1 6.5 Tf ${left + 48} ${currentY - 10} Td (${printable(lineDescription(line))}) Tj ET`,
+          `0.20 0.25 0.30 rg BT /F2 6.5 Tf ${left + 303} ${currentY - 10} Td (${printable(quantityLabel(line.quantity))} ${printable(unitLabel(line.unit))}) Tj ET`,
+          `BT /F2 6.5 Tf ${left + 368} ${currentY - 10} Td (${moneyFormat(line.unitPriceVnd)} d) Tj ET`,
+          `0.059 0.463 0.431 rg BT /F1 7 Tf ${left + 433} ${currentY - 10} Td (${moneyFormat(line.amountVnd)} d) Tj ET`,
         );
       }
 
@@ -257,7 +346,15 @@ export function invoicePdf(
       const accountNumber = bank?.accountNumber?.trim() || '2580199929999';
       const transferContent = `ORCA${invoice.invoiceNo.replace(/[^a-zA-Z0-9]/g, '').toUpperCase()}`;
 
-      if (!noAmountDue)
+      if (isLedger)
+        stream.push(
+          `0.965 0.975 0.975 rg 0.059 0.463 0.431 RG 0.8 w ${left} ${summaryTop - payHeight} ${payWidth} ${payHeight} re B`,
+          `0.059 0.463 0.431 rg BT /F1 8 Tf ${left + 10} ${summaryTop - 16} Td (CACH THANH TOAN / HOW TO PAY) Tj ET`,
+          `0.30 0.33 0.36 rg BT /F2 7 Tf ${left + 10} ${summaryTop - 32} Td (Cac phi tren da duoc tru vao so tien cua shop ngay) Tj 0 -11 Td (khi phat sinh, ORCA khong thu them tong phi nay.) Tj 0 -11 Td (So can thanh toan la phan so tien dang am, da tinh) Tj 0 -11 Td (ca tien COD, khoan da tra va so du cu.) Tj ET`,
+          `0.80 0.15 0.15 rg BT /F1 7 Tf ${left + 10} ${summaryTop - 83} Td (${ledger ? (ledgerDebtPositive ? `Can thanh toan: ${moneyFormat(ledger.debtVnd)} VND \\(tinh den ${dateVi(ledger.asOf)}\\)` : `Khong co cong no \\(tinh den ${dateVi(ledger.asOf)}\\)`) : 'Shop chi tra phan so tien bi am \\(cong no\\), neu co.'}) Tj ET`,
+          `0.45 0.48 0.52 rg BT /F3 6.5 Tf ${left + 10} ${summaryTop - 97} Td (* Tra cong no tai Seller Portal: Bang ke & so tien >) Tj 0 -10 Td (  Thanh toan toan bo cong no \\(VietQR\\).) Tj ET`,
+        );
+      else if (!noAmountDue)
         stream.push(
           `0.965 0.975 0.975 rg 0.059 0.463 0.431 RG 0.8 w ${left} ${summaryTop - payHeight} ${payWidth} ${payHeight} re B`,
           `0.059 0.463 0.431 rg BT /F1 8 Tf ${left + 10} ${summaryTop - 16} Td (HUONG DAN THANH TOAN / BANK TRANSFER) Tj ET`,
@@ -269,16 +366,40 @@ export function invoicePdf(
       const totalX = left + payWidth + 15;
       const totalWidth = contentWidth - payWidth - 15;
       const totalHeight = 115;
-      stream.push(
-        `0.965 0.975 0.985 rg 0.82 0.86 0.90 RG 0.8 w ${totalX} ${summaryTop - totalHeight} ${totalWidth} ${totalHeight} re B`,
-        `0.45 0.48 0.52 rg BT /F2 7.5 Tf ${totalX + 10} ${summaryTop - 20} Td (Tam tinh / Subtotal:) Tj ET 0.15 0.20 0.25 rg BT /F2 7.5 Tf ${totalX + 130} ${summaryTop - 20} Td (${moneyFormat(invoice.totalVnd)} VND) Tj ET`,
-        `0.45 0.48 0.52 rg BT /F2 7.5 Tf ${totalX + 10} ${summaryTop - 34} Td (Thue GTGT / VAT \\(0%\\):) Tj ET 0.15 0.20 0.25 rg BT /F2 7.5 Tf ${totalX + 175} ${summaryTop - 34} Td (0 VND) Tj ET`,
-        `0.82 0.86 0.90 RG 0.5 w ${totalX + 8} ${summaryTop - 42} m ${right - 8} ${summaryTop - 42} l S`,
-        `0.059 0.463 0.431 rg ${totalX + 6} ${summaryTop - 105} ${totalWidth - 12} 55 re f`,
-        `1 1 1 rg BT /F1 8 Tf ${totalX + 12} ${summaryTop - 56} Td (${noAmountDue ? 'TONG CONG:' : 'TONG CONG CAN THANH TOAN:'}) Tj ET`,
-        `BT /F1 14 Tf ${totalX + 12} ${summaryTop - 74} Td (${moneyFormat(invoice.totalVnd)} VND) Tj ET`,
-        `BT /F3 6.2 Tf ${totalX + 12} ${summaryTop - 98} Td (Da bao gom tat ca cac dong phi va phu phi hop le) Tj ET`,
-      );
+      const totalText = `${moneyFormat(invoice.totalVnd)} VND`;
+      const amountRight = right - 12;
+      const rightText = (text: string, y: number) =>
+        `${amountRight - helveticaWidth(text, 7.5)} ${y} Td (${text}) Tj ET`;
+      if (isLedger && ledger) {
+        // The fee total was already deducted; the headline is what the seller still owes.
+        const balanceText = `${moneyFormat(ledger.balanceVnd)} VND`;
+        const debtText = `${moneyFormat(ledger.debtVnd)} VND`;
+        stream.push(
+          `0.965 0.975 0.985 rg 0.82 0.86 0.90 RG 0.8 w ${totalX} ${summaryTop - totalHeight} ${totalWidth} ${totalHeight} re B`,
+          `0.45 0.48 0.52 rg BT /F2 7.5 Tf ${totalX + 10} ${summaryTop - 20} Td (Tong phi trong ky \\(da tru\\):) Tj ET 0.15 0.20 0.25 rg BT /F2 7.5 Tf ${rightText(totalText, summaryTop - 20)}`,
+          `0.45 0.48 0.52 rg BT /F2 7.5 Tf ${totalX + 10} ${summaryTop - 34} Td (So du so tien ngay ${dateVi(ledger.asOf)}:) Tj ET 0.15 0.20 0.25 rg BT /F2 7.5 Tf ${rightText(balanceText, summaryTop - 34)}`,
+          `0.82 0.86 0.90 RG 0.5 w ${totalX + 8} ${summaryTop - 42} m ${right - 8} ${summaryTop - 42} l S`,
+          `0.059 0.463 0.431 rg ${totalX + 6} ${summaryTop - 105} ${totalWidth - 12} 55 re f`,
+          `1 1 1 rg BT /F1 8 Tf ${totalX + 12} ${summaryTop - 63} Td (SO TIEN SHOP CAN THANH TOAN:) Tj ET`,
+          `BT /F1 14 Tf ${totalX + 12} ${summaryTop - 82} Td (${debtText}) Tj ET`,
+          `BT /F3 6.2 Tf ${totalX + 12} ${summaryTop - 98} Td (${ledgerDebtPositive ? `Phan so tien dang am, tinh den ${dateVi(ledger.asOf)}` : 'So tien du, khong can thanh toan'}) Tj ET`,
+        );
+      } else
+        stream.push(
+          `0.965 0.975 0.985 rg 0.82 0.86 0.90 RG 0.8 w ${totalX} ${summaryTop - totalHeight} ${totalWidth} ${totalHeight} re B`,
+          `0.45 0.48 0.52 rg BT /F2 7.5 Tf ${totalX + 10} ${summaryTop - 20} Td (Tam tinh / Subtotal:) Tj ET 0.15 0.20 0.25 rg BT /F2 7.5 Tf ${rightText(totalText, summaryTop - 20)}`,
+          `0.45 0.48 0.52 rg BT /F2 7.5 Tf ${totalX + 10} ${summaryTop - 34} Td (Thue GTGT / VAT \\(0%\\):) Tj ET 0.15 0.20 0.25 rg BT /F2 7.5 Tf ${rightText('0 VND', summaryTop - 34)}`,
+          `0.82 0.86 0.90 RG 0.5 w ${totalX + 8} ${summaryTop - 42} m ${right - 8} ${summaryTop - 42} l S`,
+          `0.059 0.463 0.431 rg ${totalX + 6} ${summaryTop - 105} ${totalWidth - 12} 55 re f`,
+          `1 1 1 rg BT /F1 8 Tf ${totalX + 12} ${summaryTop - 63} Td (${isLedger ? 'TONG PHI TRONG KY:' : noAmountDue ? 'TONG CONG:' : 'TONG CONG CAN THANH TOAN:'}) Tj ET`,
+          `BT /F1 14 Tf ${totalX + 12} ${summaryTop - 82} Td (${totalText}) Tj ET`,
+          `BT /F3 6.2 Tf ${totalX + 12} ${summaryTop - 98} Td (${isLedger ? 'Da tru vao so tien, khong cong them vao cong no' : 'Da bao gom tat ca cac dong phi va phu phi hop le'}) Tj ET`,
+        );
+      // Frozen tariff versions stay on the document for audit, once instead of on every line.
+      if (tariffRefs.length > 0)
+        stream.push(
+          `0.45 0.48 0.52 rg BT /F2 6 Tf ${left} ${summaryTop - totalHeight - 12} Td (Ma bang gia ap dung: ${printable(tariffRefs.slice(0, 3).join(', '))}${tariffRefs.length > 3 ? ', ...' : ''}) Tj ET`,
+        );
     }
 
     // 6. FOOTER
