@@ -46,7 +46,7 @@ const PAYMENT_LABELS: Record<string, string> = {
   PARTIAL: 'Thanh toan mot phan',
   UNPAID: 'Chua thanh toan',
   EXPIRED: 'Het han',
-  LEDGER: 'Da tru vao so tien',
+  LEDGER: 'Da tru vao so du',
 };
 
 const DESCRIPTION_MAX_CHARS = 58;
@@ -350,8 +350,8 @@ export function invoicePdf(
         stream.push(
           `0.965 0.975 0.975 rg 0.059 0.463 0.431 RG 0.8 w ${left} ${summaryTop - payHeight} ${payWidth} ${payHeight} re B`,
           `0.059 0.463 0.431 rg BT /F1 8 Tf ${left + 10} ${summaryTop - 16} Td (CACH THANH TOAN / HOW TO PAY) Tj ET`,
-          `0.30 0.33 0.36 rg BT /F2 7 Tf ${left + 10} ${summaryTop - 32} Td (Cac phi tren da duoc tru vao so tien cua shop ngay) Tj 0 -11 Td (khi phat sinh, ORCA khong thu them tong phi nay.) Tj 0 -11 Td (So can thanh toan la phan so tien dang am, da tinh) Tj 0 -11 Td (ca tien COD, khoan da tra va so du cu.) Tj ET`,
-          `0.80 0.15 0.15 rg BT /F1 7 Tf ${left + 10} ${summaryTop - 83} Td (${ledger ? (ledgerDebtPositive ? `Can thanh toan: ${moneyFormat(ledger.debtVnd)} VND \\(tinh den ${dateVi(ledger.asOf)}\\)` : `Khong co cong no \\(tinh den ${dateVi(ledger.asOf)}\\)`) : 'Shop chi tra phan so tien bi am \\(cong no\\), neu co.'}) Tj ET`,
+          `0.30 0.33 0.36 rg BT /F2 7 Tf ${left + 10} ${summaryTop - 32} Td (Cac phi tren da duoc tru vao so du cua shop ngay) Tj 0 -11 Td (khi phat sinh, ORCA khong thu them tong phi nay.) Tj 0 -11 Td (So can thanh toan la phan so du dang am, da tinh) Tj 0 -11 Td (ca tien COD, khoan da tra va so du cu.) Tj ET`,
+          `0.80 0.15 0.15 rg BT /F1 7 Tf ${left + 10} ${summaryTop - 83} Td (${ledger ? (ledgerDebtPositive ? `Can thanh toan: ${moneyFormat(ledger.debtVnd)} VND \\(tinh den ${dateVi(ledger.asOf)}\\)` : `Khong co cong no \\(tinh den ${dateVi(ledger.asOf)}\\)`) : 'Shop chi tra phan so du bi am \\(cong no\\), neu co.'}) Tj ET`,
           `0.45 0.48 0.52 rg BT /F3 6.5 Tf ${left + 10} ${summaryTop - 97} Td (* Tra cong no tai Seller Portal: Bang ke & so tien >) Tj 0 -10 Td (  Thanh toan toan bo cong no \\(VietQR\\).) Tj ET`,
         );
       else if (!noAmountDue)
@@ -377,12 +377,12 @@ export function invoicePdf(
         stream.push(
           `0.965 0.975 0.985 rg 0.82 0.86 0.90 RG 0.8 w ${totalX} ${summaryTop - totalHeight} ${totalWidth} ${totalHeight} re B`,
           `0.45 0.48 0.52 rg BT /F2 7.5 Tf ${totalX + 10} ${summaryTop - 20} Td (Tong phi trong ky \\(da tru\\):) Tj ET 0.15 0.20 0.25 rg BT /F2 7.5 Tf ${rightText(totalText, summaryTop - 20)}`,
-          `0.45 0.48 0.52 rg BT /F2 7.5 Tf ${totalX + 10} ${summaryTop - 34} Td (So du so tien ngay ${dateVi(ledger.asOf)}:) Tj ET 0.15 0.20 0.25 rg BT /F2 7.5 Tf ${rightText(balanceText, summaryTop - 34)}`,
+          `0.45 0.48 0.52 rg BT /F2 7.5 Tf ${totalX + 10} ${summaryTop - 34} Td (So du cua shop ngay ${dateVi(ledger.asOf)}:) Tj ET 0.15 0.20 0.25 rg BT /F2 7.5 Tf ${rightText(balanceText, summaryTop - 34)}`,
           `0.82 0.86 0.90 RG 0.5 w ${totalX + 8} ${summaryTop - 42} m ${right - 8} ${summaryTop - 42} l S`,
           `0.059 0.463 0.431 rg ${totalX + 6} ${summaryTop - 105} ${totalWidth - 12} 55 re f`,
           `1 1 1 rg BT /F1 8 Tf ${totalX + 12} ${summaryTop - 63} Td (SO TIEN SHOP CAN THANH TOAN:) Tj ET`,
           `BT /F1 14 Tf ${totalX + 12} ${summaryTop - 82} Td (${debtText}) Tj ET`,
-          `BT /F3 6.2 Tf ${totalX + 12} ${summaryTop - 98} Td (${ledgerDebtPositive ? `Phan so tien dang am, tinh den ${dateVi(ledger.asOf)}` : 'So tien du, khong can thanh toan'}) Tj ET`,
+          `BT /F3 6.2 Tf ${totalX + 12} ${summaryTop - 98} Td (${ledgerDebtPositive ? `Phan so du dang am, tinh den ${dateVi(ledger.asOf)}` : 'So du duong, khong can thanh toan'}) Tj ET`,
         );
       } else
         stream.push(
@@ -393,7 +393,7 @@ export function invoicePdf(
           `0.059 0.463 0.431 rg ${totalX + 6} ${summaryTop - 105} ${totalWidth - 12} 55 re f`,
           `1 1 1 rg BT /F1 8 Tf ${totalX + 12} ${summaryTop - 63} Td (${isLedger ? 'TONG PHI TRONG KY:' : noAmountDue ? 'TONG CONG:' : 'TONG CONG CAN THANH TOAN:'}) Tj ET`,
           `BT /F1 14 Tf ${totalX + 12} ${summaryTop - 82} Td (${totalText}) Tj ET`,
-          `BT /F3 6.2 Tf ${totalX + 12} ${summaryTop - 98} Td (${isLedger ? 'Da tru vao so tien, khong cong them vao cong no' : 'Da bao gom tat ca cac dong phi va phu phi hop le'}) Tj ET`,
+          `BT /F3 6.2 Tf ${totalX + 12} ${summaryTop - 98} Td (${isLedger ? 'Da tru vao so du, khong cong them vao cong no' : 'Da bao gom tat ca cac dong phi va phu phi hop le'}) Tj ET`,
         );
       // Frozen tariff versions stay on the document for audit, once instead of on every line.
       if (tariffRefs.length > 0)
