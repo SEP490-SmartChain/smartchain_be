@@ -22,6 +22,10 @@ export interface SettlementBatchView {
   readonly processedRows: number;
   readonly matchedRows: number;
   readonly exceptionRows: number;
+  /** Sums of every row of the file as the carrier reported it, in whole VND. */
+  readonly collectedCodVnd: string;
+  readonly feeVnd: string;
+  readonly remittedVnd: string;
   readonly createdAt: string;
   readonly completedAt: string | null;
   readonly dueForWeek: string;
@@ -59,6 +63,9 @@ interface BatchRow {
   readonly exceptions: number;
   readonly created_at: Date;
   readonly completed_at: Date | null;
+  readonly collected_cod_vnd: string;
+  readonly fee_vnd: string;
+  readonly remitted_vnd: string;
 }
 
 interface RecordRow {
@@ -230,6 +237,9 @@ export class SettlementBatchService {
           processedRows: row.processed_rows,
           matchedRows: row.matched,
           exceptionRows: row.exceptions,
+          collectedCodVnd: row.collected_cod_vnd,
+          feeVnd: row.fee_vnd,
+          remittedVnd: row.remitted_vnd,
           createdAt: row.created_at.toISOString(),
           completedAt: row.completed_at?.toISOString() ?? null,
           ...settlementSchedule(row.created_at, row.completed_at, now),

@@ -152,3 +152,46 @@ describe('SettlementBatchService.upload', () => {
     expect(queryRaw.mock.calls[0]?.slice(1)).toEqual([batchId, batchId]);
   });
 });
+
+describe('SettlementBatchService.list', () => {
+  it('returns the money totals of each file as whole VND strings', async () => {
+    const queryRaw = jest.fn().mockResolvedValue([
+      {
+        id: batchId,
+        carrier_code: 'GHTK',
+        file_name: 'bien-ban-ghtk.xlsx',
+        status: 'READY',
+        total_rows: 3,
+        processed_rows: 3,
+        matched: 2,
+        exceptions: 1,
+        created_at: new Date('2026-12-07T02:00:00.000Z'),
+        completed_at: null,
+        collected_cod_vnd: '1250000',
+        fee_vnd: '96000',
+        remitted_vnd: '1154000',
+      },
+    ]);
+    const prisma = {
+      withOrcaActor: async (
+        _context: unknown,
+        work: (tx: { $queryRaw: typeof queryRaw }) => Promise<unknown>,
+      ) => work({ $queryRaw: queryRaw }),
+    } as unknown as PrismaService;
+    const service = new SettlementBatchService(
+      prisma,
+      {} as unknown as SettlementFileStorage,
+    );
+
+    const page = await service.list(context, 20, undefined);
+
+    expect(page.items[0]).toMatchObject({
+      id: batchId,
+      matchedRows: 2,
+      exceptionRows: 1,
+      collectedCodVnd: '1250000',
+      feeVnd: '96000',
+      remittedVnd: '1154000',
+    });
+  });
+});
