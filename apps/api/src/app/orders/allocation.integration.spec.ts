@@ -8056,5 +8056,329 @@ const admin = '00000300-0000-0000-0000-000000000001',
         },
       ]);
     });
+
+    it('exposes bookingFailed=true only on PACKED_AWAITING_LABEL parcels with latest FAILED outbound shipment under packing.read RLS', async () => {
+      const f = await fixture(20);
+      const foreign = await fixture(4);
+      const carrier = await owner.carrier.create({
+        data: { code: randomUUID(), name: 'Synthetic carrier' },
+      });
+      const service = await owner.carrierService.create({
+        data: {
+          carrierId: carrier.id,
+          code: 'ROAD',
+          name: 'Synthetic road',
+          transportMode: 'ROAD',
+          volumetricDivisor: 6000,
+        },
+      });
+      const account = await owner.carrierAccount.create({
+        data: {
+          warehouseId: f.warehouse.id,
+          carrierId: carrier.id,
+          environment: 'SANDBOX',
+          authType: 'API_TOKEN',
+          encryptedCredentials: { synthetic: true },
+          maskedPreview: 'synthetic',
+          pickupMapping: {},
+          status: 'CONNECTED',
+          keyVersion: 'synthetic',
+        },
+      });
+      await owner.standardShipmentStatus.upsert({
+        where: { code: 'CREATED' },
+        create: { code: 'CREATED', name: 'Created' },
+        update: {},
+      });
+
+      const failedOrder = await f.order(2);
+      const retryOrder = await f.order(2);
+      const verifyingOrder = await f.order(2);
+      const confirmedAfterFailOrder = await f.order(2);
+      const cancelledOrder = await f.order(2);
+      const returnOrder = await f.order(2);
+
+      for (const order of [
+        failedOrder,
+        retryOrder,
+        verifyingOrder,
+        confirmedAfterFailOrder,
+        cancelledOrder,
+        returnOrder,
+      ]) {
+        await allocation.allocate(order.tenantId, order.id);
+      }
+
+      const wave = await picking.createWave(
+        {
+          clientScanId: randomUUID(),
+          assigneeId: staff,
+          cutoffAt: (await databaseNow()).toISOString(),
+        },
+        f.context(manager, 'execution.create'),
+      );
+      if (
+        !wave ||
+        typeof wave !== 'object' ||
+        Array.isArray(wave) ||
+        typeof wave['waveId'] !== 'string'
+      )
+        throw new Error('Wave missing');
+      const waveId = wave['waveId'];
+
+      const initialDetail = await picking.lines(
+        waveId,
+        f.context(staff, 'execution.read'),
+      );
+      expect(initialDetail.lines).toHaveLength(6);
+      for (const line of initialDetail.lines) {
+        expect(line).not.toHaveProperty('bookingFailed');
+        await picking.confirm(
+          line.id,
+          {
+            clientScanId: randomUUID(),
+            expectedVersion: line.version,
+            binScan: line.binCode,
+            skuScan: line.sku,
+            lotScan: line.lotCode,
+            qty: line.remainingQty,
+          },
+          f.context(staff, 'inventory.update'),
+        );
+      }
+
+      const packing = appModule.get(PackingService);
+      const packOrder = async (orderId: string) => {
+        const parcel = await owner.fulfillmentOrder.findFirstOrThrow({
+          where: { parentOrderId: orderId },
+        });
+        const packDetail = await packing.detail(
+          f.context(staff, 'packing.read'),
+          parcel.id,
+        );
+        const packed = (await packing.pack(
+          f.context(staff, 'packing.create'),
+          parcel.id,
+          {
+            operationId: randomUUID(),
+            expectedVersion: parcel.version,
+            actualWeightG: 100,
+            actualLengthCm: '10',
+            actualWidthCm: '8',
+            actualHeightCm: '5',
+            contents: packDetail.items.map((i) => ({
+              itemId: i.id,
+              qty: i.qty,
+            })),
+            materials: [],
+          },
+        )) as { id: string };
+        return { parcel, packingId: packed.id };
+      };
+
+      const failedPack = await packOrder(failedOrder.id);
+      const retryPack = await packOrder(retryOrder.id);
+      const verifyingPack = await packOrder(verifyingOrder.id);
+      const confirmedPack = await packOrder(confirmedAfterFailOrder.id);
+      const cancelledPack = await packOrder(cancelledOrder.id);
+      const returnPack = await packOrder(returnOrder.id);
+
+      const baseShipmentData = (
+        parcelId: string,
+        packingRecordId: string,
+        overrides: Partial<Prisma.ShipmentUncheckedCreateInput>,
+      ): Prisma.ShipmentUncheckedCreateInput => ({
+        tenantId,
+        warehouseId: f.warehouse.id,
+        fulfillmentOrderId: parcelId,
+        packingRecordId,
+        carrierId: carrier.id,
+        serviceId: service.id,
+        carrierAccountId: account.id,
+        chargeableWeightG: 100,
+        shippingFee: '10000',
+        status: 'CREATED',
+        direction: 'OUTBOUND',
+        bookingState: 'FAILED',
+        active: false,
+        bookingRef: randomUUID(),
+        ratingSnapshot: { synthetic: true },
+        dispatchSnapshot: { version: 1, packingVersion: 1 },
+        ...overrides,
+      });
+
+      // 1) Confirmed booking failure: PACKED_AWAITING_LABEL + latest FAILED + no active outbound
+      await owner.fulfillmentOrder.update({
+        where: { id: failedPack.parcel.id },
+        data: { status: 'PACKED_AWAITING_LABEL' },
+      });
+      await owner.shipment.create({
+        data: baseShipmentData(failedPack.parcel.id, failedPack.packingId, {
+          bookingState: 'FAILED',
+          active: false,
+        }),
+      });
+
+      // 2) Active retry after previous FAILED: must NOT show warning
+      await owner.fulfillmentOrder.update({
+        where: { id: retryPack.parcel.id },
+        data: { status: 'PACKED_AWAITING_LABEL' },
+      });
+      await owner.shipment.create({
+        data: baseShipmentData(retryPack.parcel.id, retryPack.packingId, {
+          bookingState: 'FAILED',
+          active: false,
+          createdAt: new Date('2026-12-06T06:00:00Z'),
+        }),
+      });
+      await owner.shipment.create({
+        data: baseShipmentData(retryPack.parcel.id, retryPack.packingId, {
+          bookingState: 'INTENT',
+          active: true,
+          createdAt: new Date('2026-12-06T06:05:00Z'),
+        }),
+      });
+
+      // 3) Carrier verification in flight (LABEL_VERIFYING / UNKNOWN): must NOT show warning
+      await owner.fulfillmentOrder.update({
+        where: { id: verifyingPack.parcel.id },
+        data: { status: 'LABEL_VERIFYING' },
+      });
+      await owner.shipment.create({
+        data: baseShipmentData(
+          verifyingPack.parcel.id,
+          verifyingPack.packingId,
+          {
+            bookingState: 'UNKNOWN',
+            active: true,
+          },
+        ),
+      });
+
+      // 4) Historical FAILED superseded by active CONFIRMED booking: must NOT show warning
+      await owner.fulfillmentOrder.update({
+        where: { id: confirmedPack.parcel.id },
+        data: { status: 'LABEL_CREATED' },
+      });
+      await owner.shipment.create({
+        data: baseShipmentData(
+          confirmedPack.parcel.id,
+          confirmedPack.packingId,
+          {
+            bookingState: 'FAILED',
+            active: false,
+            createdAt: new Date('2026-12-06T06:00:00Z'),
+          },
+        ),
+      });
+      await owner.shipment.create({
+        data: baseShipmentData(
+          confirmedPack.parcel.id,
+          confirmedPack.packingId,
+          {
+            bookingState: 'CONFIRMED',
+            active: true,
+            trackingNumber: `GHN-${randomUUID().replaceAll('-', '').slice(0, 16)}`,
+            createdAt: new Date('2026-12-06T06:05:00Z'),
+          },
+        ),
+      });
+
+      // 5) Cancelled parcel/shipment: must NOT show warning
+      await owner.fulfillmentOrder.update({
+        where: { id: cancelledPack.parcel.id },
+        data: { status: 'CANCELLED' },
+      });
+      await owner.shipment.create({
+        data: baseShipmentData(
+          cancelledPack.parcel.id,
+          cancelledPack.packingId,
+          {
+            bookingState: 'CANCELLED',
+            active: false,
+          },
+        ),
+      });
+
+      // 6) RETURN direction FAILED shipment on PACKED_AWAITING_LABEL parcel: must NOT show warning
+      await owner.fulfillmentOrder.update({
+        where: { id: returnPack.parcel.id },
+        data: { status: 'PACKED_AWAITING_LABEL' },
+      });
+      await owner.shipment.create({
+        data: baseShipmentData(returnPack.parcel.id, returnPack.packingId, {
+          direction: 'RETURN',
+          bookingState: 'FAILED',
+          active: false,
+        }),
+      });
+
+      // Legacy read (includeBookingFailure = false) omits bookingFailed
+      const legacy = await picking.lines(
+        waveId,
+        f.context(staff, 'execution.read'),
+      );
+      for (const l of legacy.lines) {
+        expect(l).not.toHaveProperty('bookingFailed');
+      }
+
+      // Enriched read by assigned staff & warehouse manager
+      for (const actorId of [staff, manager]) {
+        const enriched = await picking.lines(
+          waveId,
+          f.context(actorId, 'execution.read'),
+          undefined,
+          false,
+          false,
+          undefined,
+          true,
+        );
+        const byParcel = new Map(
+          enriched.lines.map((l) => [l.fulfillmentOrderId, l]),
+        );
+        expect(byParcel.get(failedPack.parcel.id)).toMatchObject({
+          bookingFailed: true,
+        });
+        expect(byParcel.get(failedPack.parcel.id)).not.toHaveProperty(
+          'tenantId',
+        );
+        for (const otherParcelId of [
+          retryPack.parcel.id,
+          verifyingPack.parcel.id,
+          confirmedPack.parcel.id,
+          cancelledPack.parcel.id,
+          returnPack.parcel.id,
+        ]) {
+          expect(byParcel.get(otherParcelId)).not.toHaveProperty(
+            'bookingFailed',
+          );
+        }
+      }
+
+      // Cross-warehouse isolation: foreign warehouse context must reject
+      await expect(
+        picking.lines(
+          waveId,
+          foreign.context(staff, 'execution.read'),
+          undefined,
+          false,
+          false,
+          undefined,
+          true,
+        ),
+      ).rejects.toMatchObject({ code: 'PICK.NOT_FOUND' });
+
+      // Cross-seller filter: unrelated seller returns empty lines cleanly
+      const otherSeller = await picking.lines(
+        waveId,
+        f.context(staff, 'execution.read'),
+        undefined,
+        false,
+        false,
+        randomUUID(),
+        true,
+      );
+      expect(otherSeller.lines).toEqual([]);
+    });
   },
 );

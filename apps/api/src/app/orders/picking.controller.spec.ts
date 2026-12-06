@@ -200,6 +200,7 @@ describe('PickingController HTTP authorization and retry contract', () => {
       false,
       false,
       undefined,
+      false,
     );
   });
   it('scopes display contract opt-in to picking list and detail reads', async () => {
@@ -232,6 +233,7 @@ describe('PickingController HTTP authorization and retry contract', () => {
       true,
       true,
       undefined,
+      false,
     );
   });
   it.each([
@@ -413,6 +415,7 @@ describe('PickingController HTTP authorization and retry contract', () => {
       false,
       false,
       sellerId,
+      false,
     );
 
     expect(
@@ -449,5 +452,114 @@ describe('PickingController HTTP authorization and retry contract', () => {
         warehouseId,
       }),
     );
+  });
+  it('forwards includeBookingFailure=1 only when explicitly requested and preserves role boundaries', async () => {
+    const headers = { authorization: 'Bearer synthetic' };
+    const readContext = expect.objectContaining({
+      action: 'execution.read',
+      warehouseId,
+    });
+    picking.lines.mockResolvedValue({
+      id,
+      lines: [
+        {
+          id,
+          version: 1,
+          fulfillmentOrderId: id,
+          orderCode: 'ORCA-1',
+          parcelNo: 2,
+          sku: 'SKU-1',
+          productName: 'Item 1',
+          binCode: 'BIN-1',
+          lotCode: 'LOT-1',
+          pickedQty: 100,
+          remainingQty: 0,
+          shortage: null,
+          bookingFailed: true,
+        },
+      ],
+      nextCursor: null,
+    });
+
+    const managerRes = await fetch(
+      `${base}/waves/${id}?warehouseId=${warehouseId}&includeBookingFailure=1`,
+      { headers },
+    );
+    expect(managerRes.status).toBe(200);
+    expect(await managerRes.json()).toMatchObject({
+      success: true,
+      data: {
+        lines: [{ fulfillmentOrderId: id, bookingFailed: true }],
+      },
+    });
+    expect(picking.lines).toHaveBeenLastCalledWith(
+      id,
+      readContext,
+      undefined,
+      false,
+      false,
+      undefined,
+      true,
+    );
+
+    iam.authenticate.mockResolvedValue({
+      ...manager,
+      roles: ['WAREHOUSE_STAFF'],
+    });
+    expect(
+      (
+        await fetch(
+          `${base}/waves/${id}?warehouseId=${warehouseId}&includeBookingFailure=1`,
+          { headers },
+        )
+      ).status,
+    ).toBe(200);
+    expect(picking.lines).toHaveBeenLastCalledWith(
+      id,
+      readContext,
+      undefined,
+      false,
+      false,
+      undefined,
+      true,
+    );
+
+    for (const rawFlag of ['0', 'true', 'invalid']) {
+      expect(
+        (
+          await fetch(
+            `${base}/waves/${id}?warehouseId=${warehouseId}&includeBookingFailure=${rawFlag}`,
+            { headers },
+          )
+        ).status,
+      ).toBe(200);
+      expect(picking.lines).toHaveBeenLastCalledWith(
+        id,
+        readContext,
+        undefined,
+        false,
+        false,
+        undefined,
+        false,
+      );
+    }
+
+    for (const role of ['OPS_DISPATCHER', 'SELLER_OWNER']) {
+      iam.authenticate.mockResolvedValue({
+        ...manager,
+        roles: [role],
+        ...(role.startsWith('SELLER')
+          ? { actorScope: 'TENANT', tenantId: id }
+          : {}),
+      });
+      expect(
+        (
+          await fetch(
+            `${base}/waves/${id}?warehouseId=${warehouseId}&includeBookingFailure=1`,
+            { headers },
+          )
+        ).status,
+      ).toBe(403);
+    }
   });
 });

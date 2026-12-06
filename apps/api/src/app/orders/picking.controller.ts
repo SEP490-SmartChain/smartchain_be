@@ -131,6 +131,7 @@ class PickBacklogDto {
 class PickLineViewDto {
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty() version!: number;
+  @ApiProperty({ format: 'uuid' }) fulfillmentOrderId!: string;
   @ApiProperty() orderCode!: string;
   @ApiProperty({ minimum: 1 }) parcelNo!: number;
   @ApiProperty() sku!: string;
@@ -147,6 +148,11 @@ class PickLineViewDto {
       'Open PICK_SHORT id, aggregateId and observed evidence; no blind expected quantity',
   })
   shortage!: Record<string, unknown> | null;
+  @ApiPropertyOptional({
+    description:
+      'Present and true only when includeBookingFailure=1 and the parcel is PACKED_AWAITING_LABEL with a latest FAILED outbound booking and no active outbound shipment',
+  })
+  bookingFailed?: boolean;
 }
 class OutboundSellerViewDto {
   @ApiProperty({ format: 'uuid' }) id!: string;
@@ -269,6 +275,7 @@ export class PickingController {
   })
   @ApiQuery({ name: 'displayContract', required: false, enum: ['2'] })
   @ApiQuery({ name: 'sellerId', required: false, type: String })
+  @ApiQuery({ name: 'includeBookingFailure', required: false, enum: ['1'] })
   @ApiOkEnvelope(PickDetailDto)
   lines(
     @CurrentUser() actor: AuthPrincipal,
@@ -281,6 +288,7 @@ export class PickingController {
     @Query('displayContract') displayContract?: string,
     @Query('sellerId', new ParseUUIDPipe({ version: '4', optional: true }))
     sellerId?: string,
+    @Query('includeBookingFailure') includeBookingFailure?: string,
   ) {
     const context = orcaDatabaseContext(actor, 'execution.read', {
       warehouseId,
@@ -292,6 +300,7 @@ export class PickingController {
       scanContract === '2',
       displayContract === '2',
       sellerId,
+      includeBookingFailure === '1',
     );
   }
   @Post('waves')
