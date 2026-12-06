@@ -110,6 +110,81 @@ describe('RateCollectionProcessor.process', () => {
     );
   });
 
+  it.each([
+    { attemptsMade: 2, expectedCode: 'RATE_COLLECTION.NO_SAMPLE_POINTS' },
+    { attemptsMade: 0, expectedCode: undefined },
+  ])(
+    'records $expectedCode on the job when no scenario exists (attemptsMade=$attemptsMade of 3)',
+    async ({ attemptsMade, expectedCode }) => {
+      const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+      const db = {
+        withSystemJobContext: jest.fn(
+          async (
+            _scope: string,
+            action: string,
+            run: (tx: unknown) => Promise<unknown>,
+          ) =>
+            run({
+              rateCollectionJob: {
+                findFirst: async () => ({
+                  id: collectionJobId,
+                  carrierId,
+                  carrierAccountId,
+                  source: 'SANDBOX_API',
+                  environment: 'SANDBOX',
+                  status: 'PENDING',
+                }),
+                update: async () => undefined,
+                updateMany,
+              },
+              carrierAccount: {
+                findFirst: async () =>
+                  action === 'carrier.read'
+                    ? {
+                        warehouseId: '00000000-0000-4000-8000-000000000104',
+                        environment: 'SANDBOX',
+                        status: 'CONNECTED',
+                      }
+                    : null,
+              },
+              rateCollectionScenario: { findMany: async () => [] },
+            }),
+        ),
+      };
+      const processor = new RateCollectionProcessor(
+        db as unknown as PrismaService,
+        {} as CarrierRateQuoteService,
+        {
+          ensureGenerated: jest.fn().mockResolvedValue(undefined),
+        } as unknown as RateSamplePlannerService,
+        {} as RateChangeDetectionService,
+        {} as Queue,
+      );
+
+      await expect(
+        processor.process({
+          name: 'collect',
+          data: { collectionJobId },
+          opts: { attempts: 3 },
+          attemptsMade,
+        } as unknown as Job),
+      ).rejects.toThrow('RATE_COLLECTION.NO_SAMPLE_POINTS');
+
+      if (expectedCode === undefined) {
+        expect(updateMany).not.toHaveBeenCalled();
+      } else {
+        expect(updateMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              status: 'FAILED',
+              errorCode: expectedCode,
+            }),
+          }),
+        );
+      }
+    },
+  );
+
   it('quotes scenarios in a sliding concurrency window of 5 without head-of-line blocking', async () => {
     const scenarios = Array.from({ length: 8 }, (_, index) => ({
       id: `00000000-0000-4000-8000-00000000020${index + 1}`,
