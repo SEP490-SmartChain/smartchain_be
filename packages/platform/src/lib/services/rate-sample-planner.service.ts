@@ -164,12 +164,9 @@ export class RateSamplePlannerService {
               environment: 'SANDBOX',
               status: 'CONNECTED',
               orcaCarrier: { isActive: true, deletedAt: null },
-              orcaWarehouse: {
-                tenantId: null,
-                ownershipScope: 'PLATFORM',
-                status: 'ACTIVE',
-                deletedAt: null,
-              },
+              // No orcaWarehouse relation filter: under carrier.read the SYSTEM principal cannot
+              // see warehouses, so the join hides every account. Accounts are matched against
+              // the warehouses read under warehouse.read instead.
             },
             select: { carrierId: true, warehouseId: true },
             orderBy: [{ carrierId: 'asc' }, { warehouseId: 'asc' }],
@@ -363,9 +360,9 @@ export class RateSamplePlannerService {
     // prices are collected from carrier APIs, not derived from manual rate cards.
 
     const connectedWarehouseCarrierPairs = new Set(
-      connectedAccounts.map(
-        (account) => `${account.warehouseId}|${account.carrierId}`,
-      ),
+      connectedAccounts
+        .filter((account) => warehouseIds.has(account.warehouseId))
+        .map((account) => `${account.warehouseId}|${account.carrierId}`),
     );
     const planned = planRateSamples({
       warehouses: platformWarehouses.map((row) => ({

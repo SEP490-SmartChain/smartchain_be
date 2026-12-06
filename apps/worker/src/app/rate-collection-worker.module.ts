@@ -55,6 +55,18 @@ function sanitizedErrorCode(error: unknown): string {
     : 'RATE_COLLECTION.PROVIDER_ERROR';
 }
 
+/** Collection outcomes the seller can act on keep their own code instead of WORKER_FAILED. */
+const REPORTED_JOB_ERROR_CODES: ReadonlySet<string> = new Set([
+  'RATE_COLLECTION.NO_SAMPLE_POINTS',
+  'RATE_COLLECTION.SCENARIO_SET_INVALID',
+]);
+
+function failedJobErrorCode(error: unknown): string {
+  return error instanceof Error && REPORTED_JOB_ERROR_CODES.has(error.message)
+    ? error.message
+    : 'RATE_COLLECTION.WORKER_FAILED';
+}
+
 /** Reserves a single daily job under the worker's separate read and create actions. */
 export function reserveScheduledCollection(
   db: PrismaService,
@@ -500,7 +512,7 @@ export class RateCollectionProcessor extends WorkerHost {
               data: {
                 status: RateCollectionStatus.FAILED,
                 finishedAt: new Date(),
-                errorCode: 'RATE_COLLECTION.WORKER_FAILED',
+                errorCode: failedJobErrorCode(error),
               },
             }),
           )
