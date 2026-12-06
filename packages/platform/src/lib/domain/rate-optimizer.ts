@@ -88,9 +88,13 @@ export interface ProposedCarrierRule {
     provinceCodes: readonly string[];
     weightMinExclusiveG: number;
     weightMaxG: number;
+    /** True only for a COD-only rule; false when the rule also covers COD orders or is prepaid-only. */
     isCod: boolean;
   };
 }
+
+/** Whether a rule applies to COD orders only, prepaid orders only, or both. */
+type CodScope = 'COD' | 'PREPAID' | 'ANY';
 
 const MAX_PROVINCES_PER_RULE = 50;
 export const DEFAULT_PRICE_TIE_TOLERANCE_PCT = 2;
@@ -241,6 +245,7 @@ function conditionFor(
   provinceCodes: readonly string[],
   sample: RateOptimizationScenario,
   objective: RateOptimizationObjective,
+  codScope: CodScope,
 ): RuleCondition {
   return {
     kind: 'ALL',
@@ -278,14 +283,60 @@ function conditionFor(
         operator: 'LTE',
         value: sample.weightMaxG,
       },
-      {
-        kind: 'PREDICATE',
-        field: 'isCod',
-        operator: 'EQ',
-        value: sample.isCod,
-      },
+      ...(codScope === 'ANY'
+        ? []
+        : [
+            {
+              kind: 'PREDICATE',
+              field: 'isCod',
+              operator: 'EQ',
+              value: codScope === 'COD',
+            } as const,
+          ]),
     ],
   };
+}
+
+function slotKey(scenario: RateOptimizationScenario): string {
+  return [
+    scenario.warehouseId,
+    scenario.weightMinExclusiveG,
+    scenario.weightMaxG,
+    scenario.destinationProvinceCode,
+  ].join('|');
+}
+
+/**
+ * A route is split by COD only when both COD and prepaid samples were quoted for it and they
+ * rank services differently (COD fees differ by carrier). Otherwise one rule serves both, so a
+ * prepaid-only sample set does not exclude COD orders from every rule.
+ */
+function codSplitSlots(
+  ranked: ReadonlyMap<string, string>,
+  scenarios: readonly RateOptimizationScenario[],
+): Set<string> {
+  const rankings = new Map<
+    string,
+    { cod: Set<string>; prepaid: Set<string> }
+  >();
+  for (const scenario of scenarios) {
+    const ranking = ranked.get(scenario.id);
+    if (ranking === undefined) continue;
+    const key = slotKey(scenario);
+    const slot = rankings.get(key) ?? { cod: new Set(), prepaid: new Set() };
+    (scenario.isCod ? slot.cod : slot.prepaid).add(ranking);
+    rankings.set(key, slot);
+  }
+  const split = new Set<string>();
+  for (const [key, slot] of rankings)
+    if (
+      slot.cod.size > 0 &&
+      slot.prepaid.size > 0 &&
+      (slot.cod.size !== slot.prepaid.size ||
+        [...slot.cod].some((ranking) => !slot.prepaid.has(ranking)))
+    )
+      split.add(key);
+  return split;
 }
 
 export function optimizeRateScenarios(input: RateOptimizationInput): {
@@ -302,19 +353,40 @@ export function optimizeRateScenarios(input: RateOptimizationInput): {
     {
       serviceId: string;
       fallbacks: string[];
+      codScope: CodScope;
       scenarios: RateOptimizationScenario[];
     }
   >();
   const uncoveredScenarioIds: string[] = [];
+  const rankedByScenario = new Map(
+    input.scenarios.map((scenario) => [
+      scenario.id,
+      rank(
+        input.objective,
+        scenario.candidates,
+        weights,
+        input.maxDeliveryDays ?? null,
+        input.priceTieTolerancePct ?? DEFAULT_PRICE_TIE_TOLERANCE_PCT,
+      ),
+    ]),
+  );
+  const splitSlots = codSplitSlots(
+    new Map(
+      [...rankedByScenario]
+        .filter(([, ranked]) => ranked.length > 0)
+        .map(([id, ranked]) => [
+          id,
+          ranked
+            .slice(0, 11)
+            .map((candidate) => candidate.serviceId)
+            .join(','),
+        ]),
+    ),
+    input.scenarios,
+  );
 
   for (const scenario of input.scenarios) {
-    const ranked = rank(
-      input.objective,
-      scenario.candidates,
-      weights,
-      input.maxDeliveryDays ?? null,
-      input.priceTieTolerancePct ?? DEFAULT_PRICE_TIE_TOLERANCE_PCT,
-    );
+    const ranked = rankedByScenario.get(scenario.id) ?? [];
     const winner = ranked[0];
     if (!winner) {
       uncoveredScenarioIds.push(scenario.id);
@@ -337,17 +409,23 @@ export function optimizeRateScenarios(input: RateOptimizationInput): {
     const fallbacks = ranked
       .slice(1, 11)
       .map((candidate) => candidate.serviceId);
+    const codScope: CodScope = splitSlots.has(slotKey(scenario))
+      ? scenario.isCod
+        ? 'COD'
+        : 'PREPAID'
+      : 'ANY';
     const groupKey = [
       scenario.warehouseId,
       scenario.weightMinExclusiveG,
       scenario.weightMaxG,
-      scenario.isCod,
+      codScope,
       winner.serviceId,
       fallbacks.join(','),
     ].join('|');
     const group = groups.get(groupKey) ?? {
       serviceId: winner.serviceId,
       fallbacks,
+      codScope,
       scenarios: [],
     };
     group.scenarios.push(scenario);
@@ -389,7 +467,12 @@ export function optimizeRateScenarios(input: RateOptimizationInput): {
         warehouseId: sample.warehouseId,
         exceptionTenantId: null,
         priority,
-        condition: conditionFor(provinceCodes, sample, input.objective),
+        condition: conditionFor(
+          provinceCodes,
+          sample,
+          input.objective,
+          group.codScope,
+        ),
         action: {
           carrierServiceId: group.serviceId,
           fallbackServiceIds: group.fallbacks,
@@ -399,7 +482,7 @@ export function optimizeRateScenarios(input: RateOptimizationInput): {
           provinceCodes,
           weightMinExclusiveG: sample.weightMinExclusiveG,
           weightMaxG: sample.weightMaxG,
-          isCod: sample.isCod,
+          isCod: group.codScope === 'COD',
         },
       });
       priority += 1;

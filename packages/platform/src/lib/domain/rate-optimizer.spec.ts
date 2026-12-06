@@ -207,3 +207,68 @@ it.each([
     ]),
   });
 });
+
+describe('optimizeRateScenarios COD condition', () => {
+  const codPredicates = (rule: { condition: unknown } | undefined) =>
+    JSON.stringify(rule?.condition).match(/"field":"isCod"[^}]*/g) ?? [];
+
+  it('returns a rule without a COD condition when only prepaid samples were quoted', () => {
+    const result = optimizeRateScenarios({
+      objective: 'CHEAPEST',
+      scenarios: [scenario()],
+    });
+
+    expect(result.rules).toHaveLength(1);
+    expect(codPredicates(result.rules[0])).toEqual([]);
+    expect(result.rules[0]?.coverage.isCod).toBe(false);
+  });
+
+  it('returns one rule without a COD condition when COD and prepaid samples pick the same services', () => {
+    const result = optimizeRateScenarios({
+      objective: 'CHEAPEST',
+      scenarios: [
+        scenario({ id: 'prepaid' }),
+        scenario({ id: 'cod', isCod: true }),
+      ],
+    });
+
+    expect(result.rules).toHaveLength(1);
+    expect(result.rules[0]?.scenarioIds).toEqual(['prepaid', 'cod']);
+    expect(codPredicates(result.rules[0])).toEqual([]);
+  });
+
+  it('returns separate COD and prepaid rules when the COD fee changes the winner', () => {
+    const prepaid = scenario({ id: 'prepaid' });
+    const cod = scenario({
+      id: 'cod',
+      isCod: true,
+      candidates: prepaid.candidates.map((candidate) =>
+        candidate.serviceId === cheap
+          ? { ...candidate, priceVnd: 30000 }
+          : candidate,
+      ),
+    });
+
+    const result = optimizeRateScenarios({
+      objective: 'CHEAPEST',
+      scenarios: [prepaid, cod],
+    });
+
+    expect(result.rules).toHaveLength(2);
+    const prepaidRule = result.rules.find((rule) =>
+      rule.scenarioIds.includes('prepaid'),
+    );
+    const codRule = result.rules.find((rule) =>
+      rule.scenarioIds.includes('cod'),
+    );
+    expect(prepaidRule?.action.carrierServiceId).toBe(cheap);
+    expect(codRule?.action.carrierServiceId).toBe(fast);
+    expect(codPredicates(prepaidRule)).toEqual([
+      '"field":"isCod","operator":"EQ","value":false',
+    ]);
+    expect(codPredicates(codRule)).toEqual([
+      '"field":"isCod","operator":"EQ","value":true',
+    ]);
+    expect(codRule?.coverage.isCod).toBe(true);
+  });
+});
