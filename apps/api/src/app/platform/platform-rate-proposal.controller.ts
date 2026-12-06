@@ -116,7 +116,7 @@ export class PlatformRateProposalController {
   @Post('proposals/:id/approve')
   @ApiOperation({
     summary:
-      'Approve a proposal: create and publish its rules, then record the decision',
+      'Approve a proposal: publish its rules, remove the rules of earlier proposals for the same tier, then record the decision',
   })
   async approve(
     @CurrentUser() actor: AuthPrincipal,
@@ -158,14 +158,11 @@ export class PlatformRateProposalController {
       id,
     );
     for (const ruleId of previous) {
-      // A rule already disabled or removed by hand needs no replacement.
+      // Rules of an earlier proposal for the same tier are replaced, enabled or not. Removal is
+      // a soft delete that keeps the version history; a rule already removed is skipped.
       await this.rules
         .get(actor, ruleId)
-        .then((rule) =>
-          rule.isEnabled
-            ? this.rules.disable(actor, ruleId, rule.version, reason)
-            : rule,
-        )
+        .then((rule) => this.rules.remove(actor, ruleId, rule.version, reason))
         .catch(() => undefined);
     }
     return this.proposals.decide(
