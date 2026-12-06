@@ -143,6 +143,9 @@ function fixture(realtime?: RealtimeEventBusPort) {
     inventoryStock: {
       groupBy: jest.fn().mockResolvedValue([{ lotId: 'lot' }]),
     },
+    shipment: {
+      findMany: jest.fn().mockResolvedValue([]),
+    },
   };
   const raw = jest.fn().mockResolvedValue([
     {
@@ -1023,6 +1026,226 @@ describe('picking use-case authorization, evidence and idempotency', () => {
     });
     expect(result.lines[0]).not.toHaveProperty('tenantId');
     expect(result.lines[0]).not.toHaveProperty('codAmount');
+    expect(result.lines[0]).not.toHaveProperty('bookingFailed');
+    expect(f.db.withOrcaContext).toHaveBeenCalledTimes(1);
+  });
+  describe('PickingService.lines booking failure enrichment', () => {
+    const makePickRow = (
+      id: string,
+      fulfillmentOrderId: string,
+      rowTenantId = tenantId,
+      parcelNo = 1,
+    ) => ({
+      ...line,
+      id,
+      tenantId: rowTenantId,
+      pickedQty: 100,
+      orcaInventoryReservationFulfillmentItemLotId: [
+        { qty: 100, consumedQty: 100 },
+      ],
+      orcaFulfillmentItem: {
+        id: `item-${id}`,
+        fulfillmentOrderId,
+        fulfillmentOrder: {
+          id: fulfillmentOrderId,
+          status: 'PICKED',
+          parentOrderId: 'order',
+          sequenceNo: parcelNo,
+          parentOrder: { externalOrderCode: `ORD-${parcelNo}` },
+        },
+      },
+    });
+
+    it('batches packing.read lookup, flags only PACKED_AWAITING_LABEL with latest FAILED and no active outbound shipment, and strips sensitive fields', async () => {
+      const f = fixture();
+      const t2 = '00000000-0000-4000-8000-000000000099';
+      f.fulfillmentItemLot.findMany.mockResolvedValue([
+        makePickRow('l1', 'parcel-failed', tenantId, 2),
+        makePickRow('l2', 'parcel-failed', tenantId, 2),
+        makePickRow('l3', 'parcel-retrying', tenantId, 3),
+        makePickRow('l4', 'parcel-cancelled', tenantId, 4),
+        makePickRow('l5', 'parcel-zero-shipments', t2, 5),
+      ]);
+      f.fulfillmentOrder.findMany.mockResolvedValue([
+        { id: 'parcel-failed', tenantId },
+        { id: 'parcel-retrying', tenantId },
+        { id: 'parcel-cancelled', tenantId },
+        { id: 'parcel-zero-shipments', tenantId: t2 },
+      ]);
+      f.shipment.findMany.mockResolvedValue([
+        {
+          id: 'ship-failed-latest',
+          tenantId,
+          fulfillmentOrderId: 'parcel-failed',
+          bookingState: 'FAILED',
+          active: false,
+          createdAt: new Date('2026-12-06T07:00:00Z'),
+          updatedAt: new Date('2026-12-06T07:05:00Z'),
+        },
+        {
+          id: 'ship-retrying-active',
+          tenantId,
+          fulfillmentOrderId: 'parcel-retrying',
+          bookingState: 'INTENT',
+          active: true,
+          createdAt: new Date('2026-12-06T07:10:00Z'),
+          updatedAt: new Date('2026-12-06T07:10:00Z'),
+        },
+        {
+          id: 'ship-retrying-old-failed',
+          tenantId,
+          fulfillmentOrderId: 'parcel-retrying',
+          bookingState: 'FAILED',
+          active: false,
+          createdAt: new Date('2026-12-06T07:00:00Z'),
+          updatedAt: new Date('2026-12-06T07:00:00Z'),
+        },
+        {
+          id: 'ship-cancelled-latest',
+          tenantId,
+          fulfillmentOrderId: 'parcel-cancelled',
+          bookingState: 'CANCELLED',
+          active: false,
+          createdAt: new Date('2026-12-06T07:10:00Z'),
+          updatedAt: new Date('2026-12-06T07:10:00Z'),
+        },
+        {
+          id: 'ship-cancelled-old-failed',
+          tenantId,
+          fulfillmentOrderId: 'parcel-cancelled',
+          bookingState: 'FAILED',
+          active: false,
+          createdAt: new Date('2026-12-06T07:00:00Z'),
+          updatedAt: new Date('2026-12-06T07:00:00Z'),
+        },
+      ]);
+
+      const result = await f.picking.lines(
+        'wave',
+        context('execution.read'),
+        undefined,
+        false,
+        false,
+        undefined,
+        true,
+      );
+
+      expect(f.db.withOrcaContext).toHaveBeenCalledTimes(2);
+      expect(f.db.withOrcaContext).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          actorScope: 'PLATFORM',
+          platformUserId: actor,
+          warehouseId,
+          action: 'packing.read',
+        }),
+        expect.any(Function),
+      );
+      expect(f.fulfillmentOrder.findMany).toHaveBeenCalledTimes(1);
+      expect(f.fulfillmentOrder.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            warehouseId,
+            status: 'PACKED_AWAITING_LABEL',
+          }),
+        }),
+      );
+      expect(f.shipment.findMany).toHaveBeenCalledTimes(1);
+      expect(f.shipment.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            warehouseId,
+            direction: 'OUTBOUND',
+          }),
+          orderBy: [
+            { createdAt: 'desc' },
+            { updatedAt: 'desc' },
+            { id: 'desc' },
+          ],
+        }),
+      );
+
+      expect(result.lines[0]).toMatchObject({
+        id: 'l1',
+        fulfillmentOrderId: 'parcel-failed',
+        bookingFailed: true,
+      });
+      expect(result.lines[1]).toMatchObject({
+        id: 'l2',
+        fulfillmentOrderId: 'parcel-failed',
+        bookingFailed: true,
+      });
+      for (const nonFailed of result.lines.slice(2)) {
+        expect(nonFailed).not.toHaveProperty('bookingFailed');
+      }
+      for (const item of result.lines) {
+        expect(item).not.toHaveProperty('tenantId');
+        expect(item).not.toHaveProperty('failureCode');
+        expect(item).not.toHaveProperty('codAmount');
+        expect(item).not.toHaveProperty('recipientName');
+      }
+    });
+
+    it('skips packing.read transaction when page is empty or no parcels are PACKED_AWAITING_LABEL', async () => {
+      const f = fixture();
+      f.fulfillmentItemLot.findMany.mockResolvedValue([]);
+
+      const empty = await f.picking.lines(
+        'wave',
+        context('execution.read'),
+        undefined,
+        false,
+        false,
+        undefined,
+        true,
+      );
+      expect(empty.lines).toEqual([]);
+      expect(f.db.withOrcaContext).toHaveBeenCalledTimes(1);
+
+      f.fulfillmentItemLot.findMany.mockResolvedValue([
+        makePickRow('l1', 'parcel-packed'),
+      ]);
+      f.fulfillmentOrder.findMany.mockResolvedValue([]);
+      const noAwaiting = await f.picking.lines(
+        'wave',
+        context('execution.read'),
+        undefined,
+        false,
+        false,
+        undefined,
+        true,
+      );
+      expect(noAwaiting.lines[0]).not.toHaveProperty('bookingFailed');
+      expect(f.shipment.findMany).not.toHaveBeenCalled();
+    });
+
+    it('fails closed if wave assignment is revoked before packing.read re-verification', async () => {
+      const f = fixture();
+      f.fulfillmentItemLot.findMany.mockResolvedValue([
+        makePickRow('l1', 'parcel-failed'),
+      ]);
+      f.pickWave.findFirst
+        .mockResolvedValueOnce({
+          id: 'wave',
+          waveCode: 'PICK',
+          assignedToPlatformUserId: actor,
+          status: 'COMPLETED',
+        })
+        .mockResolvedValueOnce(null);
+
+      await expect(
+        f.picking.lines(
+          'wave',
+          context('execution.read'),
+          undefined,
+          false,
+          false,
+          undefined,
+          true,
+        ),
+      ).rejects.toMatchObject({ code: 'PICK.NOT_FOUND' });
+      expect(f.shipment.findMany).not.toHaveBeenCalled();
+    });
   });
   it('rejects absent waves and pages replacement history beyond 500 lines', async () => {
     const f = fixture();

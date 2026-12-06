@@ -403,9 +403,10 @@ export class PickingService {
     scanContract = false,
     includeDisplayCode = false,
     sellerId?: string,
+    includeBookingFailure = false,
   ) {
     this.scope(context, 'execution.read');
-    return this.db.withOrcaContext(context, async (tx) => {
+    const detail = await this.db.withOrcaContext(context, async (tx) => {
       const manager = await this.role(tx, context, false);
       const wave = await tx.pickWave.findFirst({
         where: {
@@ -460,6 +461,7 @@ export class PickingService {
         // repeats RLS checks and can exhaust the transaction on a 500-line wave.
         select: {
           id: true,
+          tenantId: true,
           productId: true,
           lotId: true,
           version: true,
@@ -505,14 +507,21 @@ export class PickingService {
         select: { id: true, aggregateId: true, evidenceRefs: true },
       });
       return {
-        id: wave.id,
-        waveCode: wave.waveCode,
-        ...(includeDisplayCode && wave.displayCode
-          ? { displayCode: wave.displayCode }
-          : {}),
-        status: wave.status,
-        assigneeId: wave.assignedToPlatformUserId,
-        nextCursor: page.length > 500 ? (rows[499]?.id ?? null) : null,
+        wave: {
+          id: wave.id,
+          waveCode: wave.waveCode,
+          ...(includeDisplayCode && wave.displayCode
+            ? { displayCode: wave.displayCode }
+            : {}),
+          status: wave.status,
+          assigneeId: wave.assignedToPlatformUserId,
+          nextCursor: page.length > 500 ? (rows[499]?.id ?? null) : null,
+        },
+        rowRefs: rows.map((row) => ({
+          id: row.id,
+          tenantId: row.tenantId,
+          fulfillmentOrderId: row.orcaFulfillmentItem.fulfillmentOrder.id,
+        })),
         lines: rows.map((row) => ({
           id: row.id,
           version: row.version,
@@ -541,6 +550,130 @@ export class PickingService {
           shortage: shorts.find((s) => s.aggregateId === row.id) ?? null,
         })),
       };
+    });
+
+    const failedParcelIds =
+      includeBookingFailure && detail.rowRefs.length > 0
+        ? await this.loadBookingFailureParcelIds(
+            detail.wave.id,
+            detail.rowRefs,
+            context,
+          )
+        : new Set<string>();
+
+    return {
+      ...detail.wave,
+      lines: detail.lines.map((line) => ({
+        ...line,
+        ...(failedParcelIds.has(line.fulfillmentOrderId)
+          ? { bookingFailed: true }
+          : {}),
+      })),
+    };
+  }
+
+  private async loadBookingFailureParcelIds(
+    waveId: string,
+    rowRefs: { id: string; tenantId: string; fulfillmentOrderId: string }[],
+    context: OrcaPlatformRlsContext & { warehouseId: string },
+  ): Promise<Set<string>> {
+    const packingContext: OrcaPlatformRlsContext & { warehouseId: string } = {
+      ...context,
+      action: 'packing.read',
+    };
+    const rowIds = rowRefs.map((row) => row.id);
+    const uniqueParcels = Array.from(
+      new Map(
+        rowRefs.map((row) => [
+          `${row.tenantId}:${row.fulfillmentOrderId}`,
+          {
+            tenantId: row.tenantId,
+            fulfillmentOrderId: row.fulfillmentOrderId,
+          },
+        ]),
+      ).values(),
+    );
+
+    return this.db.withOrcaContext(packingContext, async (tx) => {
+      const manager = await this.role(tx, packingContext, false);
+      const wave = await tx.pickWave.findFirst({
+        where: {
+          id: waveId,
+          warehouseId: packingContext.warehouseId,
+          ...(!manager
+            ? { assignedToPlatformUserId: packingContext.platformUserId }
+            : {}),
+        },
+        select: { id: true },
+      });
+      if (!wave)
+        throw pickError(
+          'NOT_FOUND',
+          'Wave is outside this assignment.',
+          'NOT_FOUND',
+        );
+
+      const awaitingLabelParcels = await tx.fulfillmentOrder.findMany({
+        where: {
+          warehouseId: packingContext.warehouseId,
+          status: 'PACKED_AWAITING_LABEL',
+          OR: uniqueParcels.map((parcel) => ({
+            id: parcel.fulfillmentOrderId,
+            tenantId: parcel.tenantId,
+          })),
+          items: {
+            some: {
+              orcaFulfillmentItemLotFulfillmentItemId: {
+                some: {
+                  id: { in: rowIds },
+                  pickWaveId: wave.id,
+                  warehouseId: packingContext.warehouseId,
+                },
+              },
+            },
+          },
+        },
+        select: { id: true, tenantId: true },
+      });
+      if (awaitingLabelParcels.length === 0) return new Set<string>();
+
+      const shipments = await tx.shipment.findMany({
+        where: {
+          warehouseId: packingContext.warehouseId,
+          direction: 'OUTBOUND',
+          OR: awaitingLabelParcels.map((parcel) => ({
+            fulfillmentOrderId: parcel.id,
+            tenantId: parcel.tenantId,
+          })),
+        },
+        select: {
+          id: true,
+          tenantId: true,
+          fulfillmentOrderId: true,
+          bookingState: true,
+          active: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+        orderBy: [{ createdAt: 'desc' }, { updatedAt: 'desc' }, { id: 'desc' }],
+      });
+
+      const activeParcels = new Set<string>();
+      const latestBookingState = new Map<string, string>();
+      for (const shipment of shipments) {
+        const key = `${shipment.tenantId}:${shipment.fulfillmentOrderId}`;
+        if (shipment.active) activeParcels.add(key);
+        if (!latestBookingState.has(key))
+          latestBookingState.set(key, shipment.bookingState);
+      }
+
+      const failedParcelIds = new Set<string>();
+      for (const parcel of awaitingLabelParcels) {
+        const key = `${parcel.tenantId}:${parcel.id}`;
+        if (!activeParcels.has(key) && latestBookingState.get(key) === 'FAILED')
+          failedParcelIds.add(parcel.id);
+      }
+      return failedParcelIds;
     });
   }
   async previewWave(input: PickWavePreviewDto, context: OrcaRlsContext) {
