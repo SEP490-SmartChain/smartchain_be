@@ -137,6 +137,29 @@ describe('OperationsExceptionWorklistService', () => {
     expect(result.focusedItem).not.toHaveProperty('_cursorPrimaryTsUs');
   });
 
+  it('returns scoped items and counts when the database has no collection status', async () => {
+    const { service } = createFixture({ collection: null });
+
+    const result = await service.list(actor);
+
+    expect(result.items.map((item) => item.id)).toEqual([hashExceptionId]);
+    expect(result.counts).toEqual({ all: 1, mine: 0, unassigned: 1 });
+    expect(result.collection).toEqual({
+      status: 'NOT_READY',
+      queuesScanned: 0,
+      checkedAt: null,
+      lastSuccessAt: null,
+    });
+  });
+
+  it('rejects malformed collection metadata', async () => {
+    const { service } = createFixture({ collection: [] });
+
+    await expect(service.list(actor)).rejects.toMatchObject({
+      code: 'OPERATIONS.WORKLIST_INVALID_PROJECTION',
+    });
+  });
+
   it('encodes microsecond-precision nextCursor when hasNext is true and decodes it with matching filters', async () => {
     const { tx, service } = createFixture({ hasNext: true });
     const firstPage = await service.list(actor, {

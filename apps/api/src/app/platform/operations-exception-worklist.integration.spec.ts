@@ -203,6 +203,28 @@ function safeUrl(key: string): string {
       await expect(service.list(ctx('WAREHOUSE_STAFF'))).rejects.toMatchObject({
         code: 'OPERATIONS.FORBIDDEN',
       });
+
+      const managerContext = ctx('WAREHOUSE_MANAGER');
+      const managerPage = await service.list(managerContext);
+      expect(managerPage.items.map((item) => item.id)).toEqual([overdue.id]);
+      expect(managerPage.counts).toEqual({ all: 1, mine: 0, unassigned: 1 });
+
+      const collectionState = await owner.operationsCollectionState.delete({
+        where: { id: 1 },
+      });
+      try {
+        await expect(service.list(managerContext)).resolves.toEqual({
+          ...managerPage,
+          collection: {
+            status: 'NOT_READY',
+            queuesScanned: 0,
+            checkedAt: null,
+            lastSuccessAt: null,
+          },
+        });
+      } finally {
+        await owner.operationsCollectionState.create({ data: collectionState });
+      }
     });
   },
 );
