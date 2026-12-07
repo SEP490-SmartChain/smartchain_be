@@ -789,7 +789,15 @@ export class OperationsExceptionWorklistService {
       );
     }
 
-    const rawCollection = rawResult['collection'];
+    const rawCollection =
+      rawResult['collection'] === null
+        ? {
+            status: 'NOT_READY',
+            queuesScanned: 0,
+            checkedAt: null,
+            lastSuccessAt: null,
+          }
+        : rawResult['collection'];
     if (!isRecord(rawCollection)) {
       throw worklistError(
         'WORKLIST_INVALID_PROJECTION',
