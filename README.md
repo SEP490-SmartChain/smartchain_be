@@ -1,5 +1,13 @@
 # ORCA Backend
 
+Backend cung cấp API cho ứng dụng ORCA và xử lý các công việc nền của kho, vận chuyển và tài chính.
+Ví dụ, khi kế toán tải bảng kê COD từ giao diện web, API tiếp nhận tệp và worker đối chiếu từng vận đơn.
+
+**Chạy trên máy cá nhân:** chuẩn bị Node.js 22, npm 10 và Docker, sau đó làm theo
+[hướng dẫn cài đặt lần đầu](#6-chạy-local) ngay trong repo này. Sau khi đã khởi tạo database,
+dùng `npm run dev` để chạy API cùng worker. Mở [API health](http://localhost:3000/api/health)
+để kiểm tra API đã phản hồi, rồi mở frontend trong một Terminal riêng.
+
 ORCA là nền tảng SaaS đa tenant điều phối kho vận, tự động chọn kho và hãng vận chuyển,
 theo dõi giao nhận, đối soát cước và tích hợp ERP/WMS/3PL. Backend được tổ chức dưới dạng Nx
 monorepo theo kiến trúc Modular Monolith: một codebase, các package nghiệp vụ có ranh giới phụ
@@ -295,10 +303,16 @@ Windows PowerShell:
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-Sau khi đã có `.env`, khởi động hạ tầng local:
+Trong `.env` của bản cài mới, đặt `S3_SECRET_KEY` thành một giá trị local có ít nhất 8 ký tự
+để MinIO khởi động được. Kiểm tra `DIRECT_DATABASE_URL`, `DATABASE_URL` và `WORKER_DATABASE_URL`
+cùng trỏ tới database PostgreSQL local của bạn. Mẫu dùng `localhost:5432/orca`, với một role
+riêng cho migration, API và worker. Khi chạy cùng frontend, đặt `AUTH_WEB_ORIGIN=http://localhost:2324`.
+
+Từ thư mục gốc repo, khởi động các dịch vụ và tạo bucket lưu tệp:
 
 ```bash
-docker compose -f infrastructure/docker/docker-compose.yml up -d --wait
+docker compose --env-file .env -f infrastructure/docker/docker-compose.yml up -d --wait postgres redis mongo minio mailpit
+docker compose --env-file .env -f infrastructure/docker/docker-compose.yml run --rm minio-init
 ```
 
 Khởi tạo bảng và role ứng dụng trước lần chạy API đầu tiên. Với cấu hình local mặc định trong
@@ -344,10 +358,11 @@ Bảng tài khoản mẫu phục vụ dev & test local:
 | `kho@orca.test`        | `Demo@123456` | PLATFORM | `WAREHOUSE_MANAGER` + `WAREHOUSE_STAFF` | Một người làm trọn xuất kho: tự giao đợt soạn, lấy hàng, đóng gói, bàn giao (DEMO-RSV-HN) |
 | `accountant@orca.test` | `Demo@123456` | PLATFORM | `ORCA_ACCOUNTANT`                       | Kế toán nền tảng ORCA                                                                     |
 
-Chạy API ở chế độ watch:
+Chạy backend ở chế độ phát triển. Lệnh sau khởi động cả API và worker. Giữ Terminal này mở
+trong khi dùng frontend để các tác vụ nền tiếp tục xử lý:
 
 ```bash
-npm exec nx -- serve api
+npm run dev
 ```
 
 API chạy tại `http://localhost:3000/api`, health check tại
@@ -374,10 +389,11 @@ npm exec nx -- build api
 node dist/apps/api/main.cjs
 ```
 
-Worker và Mock 3PL chạy trong terminal riêng khi cần:
+Khi muốn theo dõi log riêng của từng tiến trình, có thể chạy `npm exec nx -- serve api` và
+`npm exec nx -- serve worker` ở hai Terminal thay cho `npm run dev`. Để mô phỏng hãng vận chuyển,
+mở thêm một Terminal và chạy:
 
 ```bash
-npm exec nx -- serve worker
 npm exec nx -- serve mock3pl
 ```
 
