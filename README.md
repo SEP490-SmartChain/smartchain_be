@@ -289,24 +289,19 @@ trong `node_modules`. Không copy `node_modules` hoặc engine giữa Windows, m
 nối tới cổng loopback đóng; chỉ chấp nhận lỗi database-unreachable `P1001`, không chấp nhận lỗi
 thiếu engine. Kiểm tra này không dùng `.env` hay truy cập database của ứng dụng.
 
-Tạo `.env` từ file mẫu nếu máy chưa có file này.
-
-macOS/Linux:
+Trong **bản clone mới**, tạo `.env` trước khi chạy Docker hay migration. Lệnh Node.js
+sau dùng được trong Terminal và PowerShell. Nó sinh khóa ngẫu nhiên độc lập cho JWT access,
+JWT refresh, reset mật khẩu, mã hóa thông tin hãng và MinIO. Chỉ cần chạy một lần:
 
 ```bash
-[ -f .env ] || cp .env.example .env
+node -e "const fs = require('node:fs'); const crypto = require('node:crypto'); const template = fs.readFileSync('.env.example', 'utf8'); const local = template.replace(/^([A-Z0-9_]+)=@LOCAL_RANDOM_HEX_32@/gm, (_, key) => key + '=' + crypto.randomBytes(32).toString('hex')); fs.writeFileSync('.env', local, { flag: 'wx', mode: 0o600 });"
 ```
 
-Windows PowerShell:
-
-```powershell
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-```
-
-Trong `.env` của bản cài mới, đặt `S3_SECRET_KEY` thành một giá trị local có ít nhất 8 ký tự
-để MinIO khởi động được. Kiểm tra `DIRECT_DATABASE_URL`, `DATABASE_URL` và `WORKER_DATABASE_URL`
-cùng trỏ tới database PostgreSQL local của bạn. Mẫu dùng `localhost:5432/orca`, với một role
-riêng cho migration, API và worker. Khi chạy cùng frontend, đặt `AUTH_WEB_ORIGIN=http://localhost:2324`.
+Nếu thấy `EEXIST`, thư mục đã có `.env` và lệnh giữ nguyên file đó. Khi cần quay bằng cấu hình
+sạch, thực hiện bước này trong một bản clone mới. Prisma dùng `.env` khi chạy migration trực
+tiếp. Mẫu đặt cả ba URL PostgreSQL về `localhost:5432/orca` với role riêng cho migration, API
+và worker. MongoDB, Redis, SMTP và MinIO cũng dùng dịch vụ local. Giao diện web dùng origin
+`http://localhost:2324`. Giữ file vừa tạo để các lần chạy sau dùng lại cùng bộ khóa.
 
 Từ thư mục gốc repo, khởi động các dịch vụ và tạo bucket lưu tệp:
 
