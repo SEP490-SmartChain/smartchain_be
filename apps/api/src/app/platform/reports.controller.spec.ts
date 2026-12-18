@@ -105,6 +105,37 @@ describe('SS-1029 HTTP authorization, contracts and safe failures', () => {
     expect((await get('/v1/reports/audit')).status).toBe(403);
     expect(logs.audit).not.toHaveBeenCalled();
   });
+  it('returns the separate carrier preview for Admin without accepting an environment override', async () => {
+    iam.authenticate.mockResolvedValue(actor('ORCA_ADMIN'));
+    const data = {
+      schemaVersion: 1,
+      kind: 'carriers',
+      sections: [
+        { id: 'carriers', metrics: [], groups: [], status: 'AVAILABLE' },
+      ],
+      sandboxPreview: {
+        id: 'carriers',
+        status: 'AVAILABLE',
+        metrics: [
+          {
+            key: 'parcels',
+            value: '21',
+            unit: 'count',
+            basis: 'active_confirmed_outbound_booking_cohort',
+          },
+        ],
+        groups: [],
+      },
+    };
+    reports.view.mockResolvedValue(data);
+    const response = await get('/v1/reports/carriers');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ success: true, data });
+    expect((await get('/v1/reports/carriers?environment=SANDBOX')).status).toBe(
+      400,
+    );
+    expect(reports.view).toHaveBeenCalledTimes(1);
+  });
   it('rejects a client-supplied seller override', async () => {
     expect((await get(`/v1/reports/seller?tenantId=${id}`)).status).toBe(400);
     expect(reports.view).not.toHaveBeenCalled();

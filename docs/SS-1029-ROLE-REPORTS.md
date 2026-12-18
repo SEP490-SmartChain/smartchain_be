@@ -66,6 +66,11 @@ There are no report export or audit update/delete endpoints in this change.
   confirmed/completed outbound bookings on production carrier accounts. Sandbox
   and unknown accounts cannot support real-service claims. Carrier/status groups
   cap at 200 and mark partial at that limit.
+  When the selected dates and authorized warehouses contain only sandbox bookings
+  with known accounts, the API keeps production counts at zero and the rate null
+  in `sections`. A separate optional `sandboxPreview` section supplies the same
+  metrics and groups for the dashboard's labelled test view. Any production match
+  suppresses the preview. Unknown accounts never contribute to either view.
 - Service fees sum immutable billable-event accrual exactly once; COD principal,
   deposits, invoice copies and ledger mirrors are not added as revenue. Warehouse
   fee attribution is unavailable where the events do not contain this evidence.
