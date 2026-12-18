@@ -104,6 +104,12 @@ export class ReportViewDto {
   @ApiProperty() to!: string;
   @ApiProperty() timezone = 'Asia/Ho_Chi_Minh';
   @ApiProperty({ type: [ReportSectionDto] }) sections!: ReportSectionDto[];
+  @ApiPropertyOptional({
+    type: ReportSectionDto,
+    description:
+      'UC-150 only. Separate test-account results when no production bookings match. Never include these in production KPIs.',
+  })
+  sandboxPreview?: ReportSectionDto;
 }
 export class ReportWarehouseDto {
   @ApiProperty() id!: string;

@@ -35,6 +35,58 @@ const money = (
   basis: string,
 ): ReportMetricDto => ({ key, value, unit: 'VND', basis });
 
+interface CarrierGroup extends ReportGroupDto {
+  environment: 'PRODUCTION' | 'SANDBOX';
+  total: string;
+  delivered: string | null;
+  failed: string | null;
+  in_progress: string | null;
+  cancelled: string | null;
+}
+
+function carrierSection(rows: readonly CarrierGroup[]): ReportSectionDto {
+  const totals = rows[0];
+  const groups = rows.map(({ key, value }) => ({ key, value }));
+  const terminal =
+    BigInt(totals?.delivered ?? '0') + BigInt(totals?.failed ?? '0');
+  const success =
+    terminal > 0n
+      ? (
+          Number((BigInt(totals?.delivered ?? '0') * 10000n) / terminal) / 100
+        ).toFixed(2)
+      : null;
+  return {
+    id: 'carriers',
+    status: groups.length === 200 ? 'PARTIAL' : 'AVAILABLE',
+    metrics: [
+      count(
+        'parcels',
+        totals?.total ?? '0',
+        'active_confirmed_outbound_booking_cohort',
+      ),
+      count('delivered', totals?.delivered ?? '0', 'terminal_delivered'),
+      count('failed', totals?.failed ?? '0', 'terminal_failed_or_returned'),
+      count(
+        'inProgress',
+        totals?.in_progress ?? '0',
+        'nonterminal_not_counted_as_failure',
+      ),
+      count(
+        'cancelled',
+        totals?.cancelled ?? '0',
+        'cancelled_excluded_from_terminal_rate',
+      ),
+      {
+        key: 'deliveryRate',
+        value: success,
+        unit: 'percent',
+        basis: 'delivered_divided_by_delivered_failed_returned',
+      },
+    ],
+    groups,
+  };
+}
+
 @Injectable()
 export class ReportQueryService {
   constructor(
@@ -310,6 +362,7 @@ export class ReportQueryService {
         : Prisma.empty;
       const period = Prisma.sql`created_at>=${range.start} AND created_at<${range.end}`;
       const sections: ReportSectionDto[] = [];
+      let sandboxPreview: ReportSectionDto | undefined;
       if (kind === 'seller') {
         const inWarehouse = query.warehouseId
           ? Prisma.sql`AND EXISTS(SELECT 1 FROM fulfillment_orders f WHERE f.parent_order_id=o.id AND f.tenant_id=o.tenant_id AND f.warehouse_id=${query.warehouseId}::uuid)`
@@ -493,62 +546,37 @@ export class ReportQueryService {
         });
       }
       if (kind === 'carriers') {
-        const production = Prisma.sql`AND EXISTS(SELECT 1 FROM carrier_accounts a WHERE a.id=shipments.carrier_account_id AND a.warehouse_id=shipments.warehouse_id AND a.environment='PRODUCTION')`;
-        const groups = await tx.$queryRaw<
-          ReportGroupDto[]
-        >`SELECT carrier_id::text||':'||status::text AS key,count(*)::text value FROM shipments WHERE ${period} ${warehouse} AND active AND direction='OUTBOUND' AND booking_state IN ('CONFIRMED','COMPLETED') ${production} GROUP BY carrier_id,status ORDER BY carrier_id,status LIMIT 200`;
-        const [totals] = await tx.$queryRaw<
-          {
-            total: string;
-            delivered: string;
-            failed: string;
-            in_progress: string;
-            cancelled: string;
-          }[]
-        >`SELECT count(*)::text total,count(*) FILTER(WHERE status='DELIVERED')::text delivered,count(*) FILTER(WHERE status IN ('RETURNED','FAILED'))::text failed,count(*) FILTER(WHERE status NOT IN ('DELIVERED','RETURNED','FAILED','CANCELLED'))::text in_progress,count(*) FILTER(WHERE status='CANCELLED')::text cancelled FROM shipments WHERE ${period} ${warehouse} AND active AND direction='OUTBOUND' AND booking_state IN ('CONFIRMED','COMPLETED') ${production}`;
-        const terminal =
-          BigInt(totals?.delivered ?? '0') + BigInt(totals?.failed ?? '0');
-        const success =
-          terminal > 0n
-            ? (
-                Number((BigInt(totals?.delivered ?? '0') * 10000n) / terminal) /
-                100
-              ).toFixed(2)
-            : null;
-        sections.push({
-          id: 'carriers',
-          status: groups.length === 200 ? 'PARTIAL' : 'AVAILABLE',
-          metrics: [
-            count(
-              'parcels',
-              totals?.total ?? '0',
-              'active_confirmed_outbound_booking_cohort',
-            ),
-            count('delivered', totals?.delivered ?? '0', 'terminal_delivered'),
-            count(
-              'failed',
-              totals?.failed ?? '0',
-              'terminal_failed_or_returned',
-            ),
-            count(
-              'inProgress',
-              totals?.in_progress ?? '0',
-              'nonterminal_not_counted_as_failure',
-            ),
-            count(
-              'cancelled',
-              totals?.cancelled ?? '0',
-              'cancelled_excluded_from_terminal_rate',
-            ),
-            {
-              key: 'deliveryRate',
-              value: success,
-              unit: 'percent',
-              basis: 'delivered_divided_by_delivered_failed_returned',
-            },
-          ],
-          groups,
-        });
+        // Choose one environment inside the authorized period and warehouse scope.
+        // Window totals include all matching groups, even beyond the chart limit.
+        const rows = await tx.$queryRaw<CarrierGroup[]>`
+          WITH grouped AS (
+            SELECT s.carrier_id, s.status, a.environment, count(*) AS qty,
+              bool_or(a.environment = 'PRODUCTION') OVER () AS has_production
+            FROM (
+              SELECT carrier_id, status, warehouse_id, carrier_account_id
+              FROM shipments WHERE ${period} ${warehouse}
+                AND active AND direction='OUTBOUND' AND booking_state IN ('CONFIRMED','COMPLETED')
+            ) s
+            JOIN carrier_accounts a ON a.id = s.carrier_account_id
+              AND a.warehouse_id = s.warehouse_id AND a.carrier_id = s.carrier_id
+            WHERE a.environment IN ('PRODUCTION','SANDBOX')
+            GROUP BY s.carrier_id, s.status, a.environment
+          )
+          SELECT environment, carrier_id::text || ':' || status::text AS key, qty::text AS value,
+            sum(qty) OVER ()::text AS total,
+            sum(qty) FILTER (WHERE status='DELIVERED') OVER ()::text AS delivered,
+            sum(qty) FILTER (WHERE status IN ('RETURNED','FAILED')) OVER ()::text AS failed,
+            sum(qty) FILTER (WHERE status NOT IN ('DELIVERED','RETURNED','FAILED','CANCELLED')) OVER ()::text AS in_progress,
+            sum(qty) FILTER (WHERE status='CANCELLED') OVER ()::text AS cancelled
+          FROM grouped
+          WHERE environment='PRODUCTION' OR NOT has_production
+          ORDER BY carrier_id, status LIMIT 200`;
+        if (rows[0]?.environment === 'SANDBOX') {
+          sandboxPreview = carrierSection(rows);
+          sections.push(carrierSection([]));
+        } else {
+          sections.push(carrierSection(rows));
+        }
       }
       if (kind === 'finance' || (kind === 'seller' && auth.owner)) {
         // Events are the single accrual basis; invoice/ledger mirrors are never added again.
@@ -652,6 +680,7 @@ export class ReportQueryService {
         to: range.to,
         timezone: 'Asia/Ho_Chi_Minh',
         sections,
+        ...(sandboxPreview ? { sandboxPreview } : {}),
       };
     });
   }

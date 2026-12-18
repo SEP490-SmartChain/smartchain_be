@@ -106,6 +106,8 @@ export class ReportsController {
   @ApiOperation({
     summary:
       'UC-150: production parcel outcomes, excluding sandbox and unknown accounts',
+    description:
+      'When no production bookings match, sandboxPreview may contain separate sandbox-only results for the same dates and authorized warehouses.',
   })
   carriers(
     @CurrentUser() actor: AuthPrincipal,
