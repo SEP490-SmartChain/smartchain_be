@@ -2,15 +2,18 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   Param,
   ParseUUIDPipe,
   Post,
   Query,
+  StreamableFile,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
+  ApiProduces,
   ApiProperty,
   ApiTags,
 } from '@nestjs/swagger';
@@ -35,6 +38,8 @@ import {
   WorkflowListQueryDto,
 } from '@orca/inventory';
 import type { OrcaDatabaseAction } from '@orca/db';
+import { ShipmentLabelStorage } from '@orca/shared';
+import { RawResponse } from '../common/http/raw-response.decorator';
 import {
   ApiCreatedEnvelope,
   ApiOkEnvelope,
@@ -68,6 +73,7 @@ export class ReturnWorkflowController {
   constructor(
     private readonly service: ReturnWorkflowService,
     private readonly stock: ReturnStockService,
+    private readonly labels: ShipmentLabelStorage,
   ) {}
   private context(
     actor: AuthPrincipal,
@@ -102,6 +108,29 @@ export class ReturnWorkflowController {
     @Query() q: WorkflowListQueryDto,
   ) {
     return this.service.list(this.context(actor, 'returns.read', wh), q.cursor);
+  }
+  @Get(':returnId/labels/:shipmentId')
+  @RequireOrcaAction('returns.read')
+  @RequireRoles('SELLER_OWNER')
+  @RawResponse()
+  @ApiProduces('application/pdf')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  async label(
+    @CurrentUser() actor: AuthPrincipal,
+    @Param('warehouseId', ParseUUIDPipe) wh: string,
+    @Param('returnId', ParseUUIDPipe) returnId: string,
+    @Param('shipmentId', ParseUUIDPipe) shipmentId: string,
+  ) {
+    const key = await this.service.returnLabelKey(
+      this.context(actor, 'returns.read', wh),
+      returnId,
+      shipmentId,
+    );
+    return new StreamableFile(await this.labels.get(key), {
+      type: 'application/pdf',
+      disposition: 'inline',
+    });
   }
   @Get('eligible')
   @RequireOrcaAction('returns.create')

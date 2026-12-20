@@ -30,6 +30,11 @@ export class ReturnHeaderResponseDto {
   @ApiProperty({ type: String, nullable: true, format: 'date-time' })
   inspectionDueAt!: string | null;
   @ApiProperty() inspectionOverdue!: boolean;
+  @ApiProperty({ type: String, format: 'uuid', nullable: true })
+  reverseLabelShipmentId!: string | null;
+  @ApiProperty({ type: String, nullable: true }) reverseCarrierCode!:
+    | string
+    | null;
   @ApiProperty({ type: String, nullable: true }) reverseTrackingNumber!:
     | string
     | null;

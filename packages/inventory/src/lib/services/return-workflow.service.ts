@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService, type OrcaRlsContext } from '@orca/db';
-import { EvidenceStorage, RealtimeEventBusPort } from '@orca/shared';
+import {
+  EvidenceStorage,
+  RealtimeEventBusPort,
+  shipmentLabelKey,
+} from '@orca/shared';
 import { InventoryClock } from '../adapters/inventory-clock';
 import { inventoryError } from '../domain/inventory-operation.errors';
 import { matchesReturnParcelScan } from '../domain/return-parcel-scan';
@@ -49,9 +53,35 @@ const INCLUDE = {
   },
   orcaShipmentReturnOrderId: {
     orderBy: [{ active: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
-    select: { trackingNumber: true, bookingState: true, status: true },
+    select: {
+      id: true,
+      active: true,
+      direction: true,
+      labelUrl: true,
+      trackingNumber: true,
+      bookingState: true,
+      status: true,
+      carrier: { select: { code: true } },
+    },
   },
 } satisfies Prisma.ReturnOrderInclude;
+
+function returnPdfId(
+  tenantId: string,
+  shipment?: Prisma.ShipmentGetPayload<
+    typeof INCLUDE.orcaShipmentReturnOrderId
+  >,
+) {
+  if (
+    !shipment?.active ||
+    shipment.direction !== 'RETURN' ||
+    shipment.status === 'CANCELLED'
+  )
+    return null;
+  return shipment.labelUrl === shipmentLabelKey(tenantId, shipment.id, 'pdf')
+    ? shipment.id
+    : null;
+}
 @Injectable()
 export class ReturnWorkflowService {
   constructor(
@@ -173,6 +203,41 @@ export class ReturnWorkflowService {
       return { items };
     });
   }
+  async returnLabelKey(
+    context: OrcaRlsContext,
+    returnId: string,
+    shipmentId: string,
+  ) {
+    return this.run(context, 'returns.read', ['SELLER_OWNER'], async (tx) => {
+      if (
+        context.actorScope !== 'TENANT' ||
+        !context.tenantId ||
+        !context.warehouseId
+      )
+        throw inventoryError(
+          'FORBIDDEN',
+          'Seller and warehouse scope required.',
+        );
+      const key = shipmentLabelKey(context.tenantId, shipmentId, 'pdf');
+      const shipment = await tx.shipment.findFirst({
+        where: {
+          id: shipmentId,
+          tenantId: context.tenantId,
+          warehouseId: context.warehouseId,
+          returnOrderId: returnId,
+          direction: 'RETURN',
+          active: true,
+          status: { not: 'CANCELLED' },
+          labelUrl: key,
+        },
+        select: { id: true },
+      });
+      if (!shipment)
+        throw inventoryError('NOT_FOUND', 'Return label unavailable.');
+      return key;
+    });
+  }
+
   async list(context: OrcaRlsContext, cursor?: string) {
     return this.run(
       context,
@@ -233,6 +298,12 @@ export class ReturnWorkflowService {
               r.orcaShipmentReturnOrderId[0]?.bookingState ?? null,
             reverseTrackingNumber:
               r.orcaShipmentReturnOrderId[0]?.trackingNumber ?? null,
+            reverseCarrierCode:
+              r.orcaShipmentReturnOrderId[0]?.carrier.code ?? null,
+            reverseLabelShipmentId:
+              context.actorScope === 'TENANT'
+                ? returnPdfId(r.tenantId, r.orcaShipmentReturnOrderId[0])
+                : null,
             reverseShipmentStatus:
               r.orcaShipmentReturnOrderId[0]?.status ?? null,
             warehouseNoticeStatus: notices.get(r.id) ?? null,

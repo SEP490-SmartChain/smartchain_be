@@ -2,12 +2,12 @@
   "schemaVersion": 1,
   "generatedBy": "scripts/p3/check-contracts.mjs",
   "endpointCount": { "requests": 21, "responses": 23, "wireInterfaces": 70 },
-  "sourceSha": "dd2ef9ff6d874dfc983606410660cf269a7cccecd08b4b2158ff3fdc2fbcc7ed",
-  "wireSha": "92f811460f19b15880c340455a5db28d3b6fe03696403cb90323bb781a7f3eca",
-  "fixturesSha": "db87190777fd06dcdc0d46abed9b70fa497879d8f519a65d1661c330119fa4f6",
+  "sourceSha": "1b08bb896cdab7bb54d757de30f78b62ba0d0ecd9582c1e5ad55d19a4bcd2033",
+  "wireSha": "d28c4ebcc6d60106863f9d73b6ed611f963010dcf71dfc55f06946539dd76e54",
+  "fixturesSha": "08fab62ae074ca3063d74d9d483c5b7c73738ec4e2def556f60310c539ab1cc5",
   "files": {
-    "docs/p3/contracts/p3-wire.generated.ts": "92f811460f19b15880c340455a5db28d3b6fe03696403cb90323bb781a7f3eca",
-    "docs/p3/contracts/canonical-fixtures.json": "db87190777fd06dcdc0d46abed9b70fa497879d8f519a65d1661c330119fa4f6"
+    "docs/p3/contracts/p3-wire.generated.ts": "d28c4ebcc6d60106863f9d73b6ed611f963010dcf71dfc55f06946539dd76e54",
+    "docs/p3/contracts/canonical-fixtures.json": "08fab62ae074ca3063d74d9d483c5b7c73738ec4e2def556f60310c539ab1cc5"
   },
   "sources": [
     {
@@ -20,7 +20,7 @@
     },
     {
       "path": "apps/api/src/app/inventory/return-workflow.controller.ts",
-      "sha256": "090f84d5483564b39aa3be0af9ee0b69eb38bf302f6a00e74068768fe43e9f8c"
+      "sha256": "ec67983c691f3437806fd934eaed523738763512c819127337dc262a90438b1c"
     },
     {
       "path": "packages/inventory/src/lib/dto/inventory-workflow.dto.ts",
@@ -28,7 +28,7 @@
     },
     {
       "path": "packages/inventory/src/lib/dto/return-workflow.dto.ts",
-      "sha256": "c9de6b62df7a0b49f9e1ed6daa12769016ce114a81ad3b33b85c3bd9d154a351"
+      "sha256": "2d1aef44dc13d7bb03d915a9e873fc813df9d4b7ec9c737af112f2a4cc00422a"
     },
     {
       "path": "packages/inventory/src/lib/services/lot-recall.service.ts",
