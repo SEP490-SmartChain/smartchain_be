@@ -248,6 +248,7 @@ const AUDIT: readonly ControllerAudit[] = [
         'WAREHOUSE_STAFF',
       ],
       bins: RECEIVERS,
+      label: OWNER,
       eligible: ['SELLER_OWNER', 'OPS_DISPATCHER'],
       pickupDefault: ['SELLER_OWNER', 'OPS_DISPATCHER'],
       request: ['SELLER_OWNER', 'OPS_DISPATCHER'],

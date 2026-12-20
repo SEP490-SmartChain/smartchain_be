@@ -27,6 +27,7 @@ const roles = [
   'SELLER_STAFF',
 ] as const;
 const returnRoles = {
+  label: ['SELLER_OWNER'],
   list: [
     'SELLER_OWNER',
     'OPS_DISPATCHER',

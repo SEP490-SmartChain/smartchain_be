@@ -16,6 +16,134 @@ const tenantContext: OrcaRlsContext = {
   action: 'returns.read',
 };
 
+describe('Return PDF access', () => {
+  const owner = { ...tenantContext, warehouseId: warehouseA };
+  const platform: OrcaRlsContext = {
+    actorScope: 'PLATFORM',
+    platformUserId: sellerUserId,
+    action: 'returns.read',
+    warehouseId: warehouseA,
+  };
+  const returnId = '00000400-0000-4000-8000-000000000001';
+  const id = '00000500-0000-4000-8000-000000000001';
+  const labelUrl = `shipment-labels/${tenantId}/${id}.pdf`;
+  const shipment = {
+    id,
+    tenantId,
+    warehouseId: warehouseA,
+    returnOrderId: returnId,
+    active: true,
+    direction: 'RETURN',
+    status: 'DELIVERED',
+    labelUrl,
+    carrier: { code: 'GHTK' },
+  };
+
+  function setup(changes: Partial<typeof shipment> = {}, allowed = true) {
+    const row = { ...shipment, ...changes };
+    const findFirst = jest.fn().mockResolvedValue(null);
+    const findMany = jest.fn().mockResolvedValue([
+      {
+        id: returnId,
+        tenantId,
+        requestedAt: new Date(),
+        orcaReturnLineReturnOrderId: [],
+        orcaShipmentReturnOrderId: [row],
+      },
+    ]);
+    const tx = {
+      shipment: { findFirst },
+      returnOrder: { findMany },
+      inventoryTransaction: { findMany: jest.fn().mockResolvedValue([]) },
+      $queryRaw: jest.fn().mockResolvedValue([{ allowed }]),
+    } as unknown as Prisma.TransactionClient;
+    const db = {
+      withOrcaContext: (
+        _context: OrcaRlsContext,
+        work: (client: Prisma.TransactionClient) => Promise<unknown>,
+      ) => work(tx),
+    } as unknown as PrismaService;
+    return {
+      service: new ReturnWorkflowService(db, { now: () => new Date() }),
+      findFirst,
+      findMany,
+    };
+  }
+
+  it('matches the exact seller, warehouse, return and active PDF before returning the key', async () => {
+    const { service, findFirst } = setup();
+    findFirst.mockResolvedValue({ id });
+    expect((await service.list(owner)).items[0]?.reverseLabelShipmentId).toBe(
+      id,
+    );
+    await expect(service.returnLabelKey(owner, returnId, id)).resolves.toBe(
+      labelUrl,
+    );
+    expect(findFirst).toHaveBeenCalledWith({
+      where: {
+        id,
+        tenantId,
+        warehouseId: warehouseA,
+        returnOrderId: returnId,
+        direction: 'RETURN',
+        active: true,
+        status: { not: 'CANCELLED' },
+        labelUrl,
+      },
+      select: { id: true },
+    });
+  });
+
+  it.each([{ warehouseId: warehouseB }, { tenantId: sellerUserId }])(
+    'denies a missing match in scope %j',
+    async (scope) => {
+      const { service, findFirst } = setup();
+      await expect(
+        service.returnLabelKey({ ...owner, ...scope }, returnId, id),
+      ).rejects.toThrow();
+      expect(findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining(scope) }),
+      );
+    },
+  );
+
+  it.each([
+    { active: false },
+    { status: 'CANCELLED' },
+    { direction: 'OUTBOUND' },
+    { labelUrl: 'other.pdf' },
+    { labelUrl: labelUrl.replace('.pdf', '.html') },
+  ])('hides an unavailable label %j', async (changes) => {
+    const { service } = setup(changes);
+    expect(
+      (await service.list(owner)).items[0]?.reverseLabelShipmentId,
+    ).toBeNull();
+  });
+
+  it('hides the seller label from platform users', async () => {
+    const { service, findFirst } = setup();
+    expect(
+      (await service.list(platform)).items[0]?.reverseLabelShipmentId,
+    ).toBeNull();
+    await expect(
+      service.returnLabelKey(platform, returnId, id),
+    ).rejects.toMatchObject({ category: 'AUTHORIZATION' });
+    expect(findFirst).not.toHaveBeenCalled();
+  });
+
+  it('rejects a failed live owner check before listing or reading a label', async () => {
+    const { service, findMany, findFirst } = setup({}, false);
+    await expect(service.list(owner)).rejects.toMatchObject({
+      category: 'AUTHORIZATION',
+    });
+    await expect(
+      service.returnLabelKey(owner, returnId, id),
+    ).rejects.toMatchObject({ category: 'AUTHORIZATION' });
+    expect(findMany).not.toHaveBeenCalled();
+    expect(findFirst).not.toHaveBeenCalled();
+  });
+});
+
 describe('ReturnWorkflowService.sellerWarehouses (P2-4)', () => {
   const fixedNow = new Date('2026-12-02T12:00:00.000Z');
   const clock: InventoryClock = { now: () => fixedNow };

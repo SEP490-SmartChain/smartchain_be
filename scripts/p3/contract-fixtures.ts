@@ -380,6 +380,8 @@ export function responseFixtures(): P3Responses {
           inspectionOverdue: false,
           reverseBookingState: 'UNKNOWN',
           reverseTrackingNumber: 'RETURN-TRACK-P3-001',
+          reverseCarrierCode: 'GHN',
+          reverseLabelShipmentId: null,
           reverseShipmentStatus: 'INTENT',
           warehouseNoticeStatus: 'SENT',
           lines: [
